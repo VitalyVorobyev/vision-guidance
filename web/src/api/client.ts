@@ -34,6 +34,7 @@ export const api = {
       | "e4_uncertainty_ablation"
       | "e3_ekf_vs_no_ekf"
       | "e2_coarse_vs_hybrid"
+      | "e5_nominal_vs_calib_mismatch"
       | "e0_pbvs_vs_ibvs"
       | "e0_calib_mismatch",
   ) =>

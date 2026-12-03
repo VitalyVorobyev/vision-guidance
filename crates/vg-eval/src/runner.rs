@@ -62,6 +62,9 @@ fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> R
 
 /// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
+    if cfg.id.is_e5_laser() {
+        return crate::laser_runner::run_laser_scenario(cfg);
+    }
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         return crate::image_runner::run_image_scenario(cfg);
     }
@@ -419,6 +422,8 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             nees,
             recovery_event: None,
             overlay,
+            profile_3d_world_m: Vec::new(),
+            estimated_normal_world: None,
         });
 
         q = act.q;

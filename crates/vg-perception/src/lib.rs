@@ -4,6 +4,7 @@
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;
+pub mod laser3d;
 pub mod prior;
 pub mod reacquire;
 
@@ -13,6 +14,7 @@ pub use external::{
     extract_unknown_contour,
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
+pub use laser3d::{LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome};
 #[cfg(feature = "ml-bridge")]
 pub use prior::HttpPriorClient;
 pub use prior::{

@@ -165,6 +165,52 @@ impl Default for CalibrationUncertainty {
     }
 }
 
+/// Calibrated laser light-sheet plane `n · X_cam + offset_m = 0` in the eye-in-hand camera frame.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LaserPlaneCalibration {
+    /// Unit normal vector expressed in the eye-in-hand camera frame (pointing from sheet toward camera).
+    pub normal_cam: [f64; 3],
+    /// Distance from camera optical centre to the laser sheet in SI metres (`> 0`).
+    pub offset_m: f64,
+}
+
+impl Default for LaserPlaneCalibration {
+    fn default() -> Self {
+        // ~35 deg triangulation angle between camera optical axis and laser light sheet,
+        // intersecting X_cam = +18 mm ahead of TCP at nominal Z_cam = 0.35 m.
+        let nx = -35.0_f64.to_radians().cos();
+        let nz = -35.0_f64.to_radians().sin();
+        let offset_m = -(nx * 0.018 + nz * 0.35);
+        Self {
+            normal_cam: [nx, 0.0, nz],
+            offset_m,
+        }
+    }
+}
+
+/// 3D calibrated laser-profile seam & local Darboux surface frame observation (E5).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalSurfaceSeamObservation {
+    /// Detected 3D seam point in world metres.
+    pub seam_point_world_m: [f64; 3],
+    /// Unit seam travel tangent in world frame.
+    pub tangent_world: [f64; 3],
+    /// Outward surface unit normal in world frame.
+    pub normal_world: [f64; 3],
+    /// Surface binormal (`tangent × normal`) in world frame.
+    pub binormal_world: [f64; 3],
+    /// Mean analytic `|dP/dc|` conditioning factor along the valid profile (mm/px).
+    pub mean_mm_per_px: f64,
+    /// Count of valid triangulated 3D profile points.
+    pub valid_points: usize,
+    /// Count of samples rejected for grazing ray-sheet incidence (`LaserProfileReject::GrazingRay`).
+    pub grazing_rejected: usize,
+    /// Propagated 1-sigma 3D position uncertainty `[sx, sy, sz]` (mm).
+    pub pos_sigma_mm: [f64; 3],
+    /// Downsampled 3D stripe points in world metres for telemetry & Studio 3D rendering.
+    pub profile_points_world_m: Vec<[f64; 3]>,
+}
+
 /// Propagated 2D task-space variance for [`LocalEdgeObservation`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskCovariance2D {
@@ -230,6 +276,9 @@ pub struct CalibrationSet {
     /// Calibration uncertainty priors (noise floor, hand-eye SE(3) sigma).
     #[serde(default)]
     pub uncertainty: CalibrationUncertainty,
+    /// Calibrated eye-in-hand laser light sheet (`n · X_cam + offset_m = 0`).
+    #[serde(default)]
+    pub laser_plane: LaserPlaneCalibration,
     /// Semantic provenance label (e.g., `"true-sim-v1"` or `"assumed-nominal-v1"`).
     pub version: String,
 }
@@ -466,6 +515,12 @@ pub struct StepRecord {
     /// Optional 2D pixel overlay snapshot (present on camera capture steps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
+    /// Optional downsampled 3D laser-profile points in world metres (E5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_3d_world_m: Vec<[f64; 3]>,
+    /// Optional estimated outward 3D surface unit normal at seam (E5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_normal_world: Option<[f64; 3]>,
 }
 
 /// Aggregated metrics across a complete experiment run.
@@ -590,6 +645,7 @@ mod tests {
             external: cam_cal,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
             version: "test-v1".to_owned(),
         };
         let _true_cal = TrueCalibration::new(cal_set.clone());
@@ -636,6 +692,8 @@ mod tests {
                 nees: None,
                 recovery_event: None,
                 overlay: None,
+                profile_3d_world_m: Vec::new(),
+                estimated_normal_world: None,
             }],
             summary: RunSummary {
                 total_steps: 1,

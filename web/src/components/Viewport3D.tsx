@@ -51,6 +51,41 @@ function SegmentCylinder({
   );
 }
 
+function LaserSheetFan({
+  origin,
+  profile,
+}: {
+  origin: [number, number, number];
+  profile: [number, number, number][];
+}) {
+  const geometry = useMemo(() => {
+    const geom = new THREE.BufferGeometry();
+    if (profile.length < 2) return geom;
+    const verts: number[] = [];
+    for (let i = 0; i < profile.length - 1; i++) {
+      const a = profile[i]!;
+      const b = profile[i + 1]!;
+      verts.push(origin[0], origin[1], origin[2], a[0], a[1], a[2], b[0], b[1], b[2]);
+    }
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    geom.computeVertexNormals();
+    return geom;
+  }, [origin, profile]);
+
+  if (profile.length < 2) return null;
+  return (
+    <mesh geometry={geometry}>
+      <meshBasicMaterial
+        color="#ef4444"
+        transparent
+        opacity={0.18}
+        side={THREE.DoubleSide}
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
 function statusHex(status: ControllerStatus): string {
   if (status === "stopped") return "#f43f5e";
   if (status === "hold") return "#f59e0b";
@@ -81,6 +116,14 @@ export function Viewport3D() {
     const slice = runData.log.steps.slice(0, stepIndex + 1);
     return slice.map((s) => s.true_world_se3_tcp.translation);
   }, [runData, stepIndex]);
+
+  const laserProfile = step?.profile_3d_world_m ?? [];
+  const normalArrow = useMemo<[number, number, number][]>(() => {
+    if (!step?.estimated_normal_world || laserProfile.length === 0) return [];
+    const mid = laserProfile[Math.floor(laserProfile.length / 2)]!;
+    const n = step.estimated_normal_world;
+    return [mid, [mid[0] + n[0] * 0.06, mid[1] + n[1] * 0.06, mid[2] + n[2] * 0.06]];
+  }, [step, laserProfile]);
 
   if (!runData || !step) {
     return (
@@ -114,6 +157,17 @@ export function Viewport3D() {
           {/* True workpiece contour at current simulated time */}
           {trueContourPts.length >= 2 && (
             <Line points={trueContourPts} color="#22d3ee" lineWidth={2.2} />
+          )}
+
+          {/* E5 3D Laser profile, sheet fan, and Darboux surface normal */}
+          {laserProfile.length >= 2 && (
+            <group>
+              <Line points={laserProfile} color="#ef4444" lineWidth={3.0} />
+              <LaserSheetFan origin={step.true_world_se3_cam.translation} profile={laserProfile} />
+            </group>
+          )}
+          {normalArrow.length === 2 && (
+            <Line points={normalArrow} color="#a855f7" lineWidth={2.6} />
           )}
 
           {/* Object frame axes */}
@@ -198,7 +252,7 @@ export function Viewport3D() {
           </group>
         </SceneCanvas>
 
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-2 rounded-control border border-line bg-surface/85 px-2 py-1 text-[11px] text-fg backdrop-blur-xs">
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface/85 px-2 py-1 text-[11px] text-fg backdrop-blur-xs">
           <span className="inline-block size-2 rounded-full bg-cyan-400" />
           <span>True Contour</span>
           <span
@@ -206,6 +260,14 @@ export function Viewport3D() {
             style={{ backgroundColor: statusHex(step.command.status) }}
           />
           <span>TCP Trail</span>
+          {laserProfile.length >= 2 && (
+            <>
+              <span className="ml-1 inline-block size-2 rounded-full bg-red-500" />
+              <span>Laser 3D</span>
+              <span className="ml-1 inline-block size-2 rounded-full bg-purple-500" />
+              <span>Normal</span>
+            </>
+          )}
         </div>
       </div>
     </SceneColorsProvider>

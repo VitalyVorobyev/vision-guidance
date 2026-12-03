@@ -27,6 +27,11 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare raw coarse region prior against deterministic two-pass EdgeTracker subpixel refinement",
   },
   {
+    value: "e5_nominal_vs_calib_mismatch",
+    label: "E5: Laser Calib Mismatch vs Nominal",
+    tooltip: "Compare calibrated 3D laser-stripe surface following against unmodeled laser-plane tilt/offset",
+  },
+  {
     value: "e0_pbvs_vs_ibvs",
     label: "E0: PBVS vs IBVS",
     tooltip: "Compare 6-DOF position-based vs image-based visual servoing",

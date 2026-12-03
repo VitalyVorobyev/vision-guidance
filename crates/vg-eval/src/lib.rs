@@ -4,6 +4,7 @@
 pub mod benchmark;
 pub mod hybrid_eval;
 pub mod image_runner;
+pub mod laser_runner;
 pub mod metrics;
 pub mod runner;
 pub mod scenarios;
@@ -17,6 +18,9 @@ pub use hybrid_eval::{
 };
 pub use image_runner::{
     E2ShapeResult, E2SuiteReport, run_e2_contour_suite, run_image_scenario, scene_shape_for_preset,
+};
+pub use laser_runner::{
+    E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with_diagnostics, surface_for_scenario,
 };
 pub use metrics::{ComparisonReport, SweepPoint, compare_logs, summarize_run};
 pub use runner::{UPSTREAM_PINS, run_scenario, run_sweep};

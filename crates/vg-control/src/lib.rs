@@ -8,6 +8,7 @@ pub mod ibvs;
 pub mod jacobian;
 pub mod pbvs;
 pub mod safety;
+pub mod surface3d;
 pub mod uncertainty;
 
 pub use contour::{
@@ -20,4 +21,5 @@ pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 pub use pbvs::{PbvsConfig, PbvsController};
 pub use safety::{SafetyConfig, SafetyMonitor};
+pub use surface3d::{Surface3dControlConfig, Surface3dController, desired_surface_camera_rotation};
 pub use uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};
