@@ -1,30 +1,51 @@
-# Implementation agent brief
+# AGENTS.md — Implementation Agent Brief & Engineering Rules
 
-## Assignment
+Guidance for coding agents and contributors working in `vision-guidance`.
 
-Bootstrap `vision-guidance` as a new Rust-first workspace. Read all documents in this kit, then inspect the current upstream repositories, especially `etendue` and `vision-metrology`. Treat this kit as intent and acceptance criteria, not a frozen architecture. Resolve implementation details from actual code and existing conventions.
+## Read First (Context Protocol)
 
-Implement a thin end-to-end software-in-the-loop experiment first. Make successive changes demonstrable, testable and reviewable. Do not spend the first iteration building infrastructure for hypothetical future requirements.
+Before planning or editing code, read these documents in order:
 
-## Working principles
+1. [`docs/dev/system-design.md`](docs/dev/system-design.md) — crate dependency DAG, numbered architectural invariants, and the ADR index ([`docs/dev/adr/`](docs/dev/adr/)).
+2. [`docs/dev/status.md`](docs/dev/status.md) — what is actually implemented, measured metrics (with fidelity tags and seeds), and current limitations.
+3. [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md) — audited state of `etendue`, `vision-metrology`, `calibration-rs`, and `lab-ui`.
+4. [`CONTRIBUTING.md`](CONTRIBUTING.md) — mandatory quality gates, PR workflow, and documentation sync rules.
+5. [`docs/DESIGN.md`](docs/DESIGN.md), [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md) — overarching research intent and acceptance gates.
 
-- Prefer existing Rust libraries and shared `lab-ui` React packages. Use Python for ML research, training or evaluation when it is the practical choice; do not require Python for the classical runtime unnecessarily.
-- Inspect actual APIs, dependency versions, coordinate conventions and licenses before choosing integrations. Do not assume a capability described in a README is already suitable for online execution.
-- Extend the owning upstream library only for reusable missing primitives. Do not fork kinematics, camera projection, calibration, metrology or UI packages into this project. Propose small upstream changes if needed; avoid unrelated modifications and breaking changes. Check whether corresponding issues already exist.
-- Keep the experiment runner headless and deterministic. A studio is a consumer, not the source of truth. Start with a CLI, logs and simple plots; add an interactive workbench when the experiment warrants it.
-- Make failures observable: timestamps, frame IDs, quality, missing data, loss of tracking and command limits. Do not silently substitute ground truth, fabricate geometry or treat an unobserved surface normal as known.
-- Separate simulated time from wall-clock execution time. Report both where relevant. Rendering throughput is not sensor frame rate.
-- Do not require hardware for initial CI. No automatic real-robot motion. Physical deployment is a later explicit integration and safety-validation activity.
-- Document what is actually implemented, measured and still missing. Avoid speculative APIs, unnecessary abstractions and large dependency additions.
+Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing state from git history, and keep them updated in every PR.
 
-## First implementation pass
+## Working Principles
 
-1. Audit etendue's scene/frame tree, kinematics, trajectory execution, camera projection and synthetic observations. Check whether an incremental execution API already exists or can be extracted from existing components.
-2. Define one simple planar scene, one robot and one camera configuration. Use the existing robot model and camera geometry.
-3. Establish a deterministic stepping loop with synthetic observations and a simple bounded pose or velocity correction. Demonstrate that observations change future motion; do not replay a precomputed successful trajectory.
-4. Log true state, observed state, assumed calibration, commands and task errors separately. Demonstrate a disturbance, a delayed observation and a missing observation.
-5. Add headless regression tests and an example invocation. Document upstream gaps, choices and results. Then advance towards the first image-driven experiment.
+- Prefer existing Rust libraries (`etendue`, `vision-metrology`, `vision-calibration-core`) and shared `@vitavision/*` `lab-ui` React packages. Use Python for ML research/training/evaluation only when practical; keep the classical runtime pure Rust.
+- Inspect actual APIs, dependency versions, coordinate conventions, and licenses before choosing integrations. Do not assume a README capability exists or fits online execution without verifying code.
+- Extend the owning upstream library only for reusable missing primitives (with explicit authorization). Never fork kinematics, camera projection, calibration, metrology, or UI packages into this workspace.
+- Keep the experiment runner headless and deterministic. Any studio/UI is a pure consumer of the Rust runner, never the source of truth.
+- Make failures observable: timestamps, frame IDs, quality, missing data, loss of tracking, saturation, and singularity guards. Never silently substitute ground truth, fabricate geometry, or treat an unobserved surface normal as known.
+- Separate simulated time (`sim_time_s`) from wall-clock execution time (`wall_time_ms`). Report both where relevant.
+- Do not require hardware for CI. No automatic real-robot motion.
+- Document what is actually implemented, measured, and still missing. Keep PRs scoped, demonstrable, testable, and reviewable.
 
-## Deliverables
+## Mandatory Invariants
 
-Working code in the new workspace, a concise README, reproducible examples, tests, and an implementation status report with actual metrics and limitations. Keep this starter kit's roadmap adjustable based on evidence. Do not publish packages, open upstream issues or modify upstream repositories without the appropriate authorization.
+1. **No truth leakage**: `TrueCalibration`, true workpiece poses, and true object geometry must never be passed into `vg-perception` or `vg-control`.
+2. **Explicit frame & unit conventions**: Internal 3D geometry uses SI metres (`f64`) and `a_se3_b` transforms (`etendue` / `calibration-rs`); `vision-metrology::metric` uses millimetres (`f32` storage). All conversions cross `vg_core::bridge` with unit tests.
+3. **Single `nalgebra` and `vision-calibration-core` graph**: `nalgebra = "0.34"` and `etendue_core::calibration` are shared across all workspace crates.
+4. **Exposure-time pose association**: Every observation carries `capture_time_s`, `arrival_time_s`, `frame_id`, `assumed_world_se3_camera_at_capture`, `quality`, and `ObservationStatus`.
+5. **Determinism**: Seeded `ChaCha8Rng` only (`rand` `default-features = false`, no OS entropy). JSON parsed/serialized with `serde_json`'s `float_roundtrip`.
+6. **Docs move with the code**: Every PR must update `docs/dev/status.md` and `CHANGELOG.md` (`[Unreleased]`), plus `docs/dev/system-design.md` / ADRs when contracts or architecture change.
+
+## Verification Gates
+
+Run all applicable gates before committing or opening a PR:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+When `web/` exists, also run:
+
+```bash
+cd web && bun run typecheck && bun run build
+```

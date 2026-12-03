@@ -1,0 +1,504 @@
+//! Shared domain contracts: fidelity tiers, calibration isolation newtypes,
+//! observation envelopes, controller commands, task errors, and experiment logs.
+
+use etendue_core::calibration::CameraParams;
+use nalgebra::{Isometry3, Point2};
+use serde::{Deserialize, Serialize};
+
+/// Evidence fidelity tier attached to every run and metric table entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FidelityTier {
+    /// Mode A: exact projected features with controlled synthetic perturbations.
+    Analytical,
+    /// Mode B: fast synthetic grayscale images with SDF blur and seeded sensor noise.
+    SyntheticImage,
+    /// Mode C: physically motivated rendering (Blender Cycles / optical models).
+    PhysicallyRendered,
+    /// Offline replay of logged real sensor/robot streams.
+    ReplayedReal,
+    /// Live hardware cell execution.
+    LivePhysical,
+}
+
+/// Logical camera identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+pub enum CameraId {
+    /// Camera mounted on the robot flange (`ur5e/tool0`).
+    EyeInHand,
+    /// Fixed overhead workcell camera in `world`.
+    External,
+    /// Named auxiliary camera.
+    Named(String),
+}
+
+/// Explicit validity status of an observation envelope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationStatus {
+    /// Delivered on time with valid feature support.
+    Valid,
+    /// Valid measurement that arrived after a simulated transport/compute delay.
+    Delayed,
+    /// Measurement age exceeded the controller freshness threshold.
+    Stale,
+    /// Frame dropped or feature tracking failed.
+    Lost,
+    /// Multiple competing geometric hypotheses / ambiguous corner or branch.
+    Ambiguous,
+    /// Target features fell outside the camera frustum or border margin.
+    OutOfView,
+}
+
+impl ObservationStatus {
+    /// Whether this status carries usable feedback (`Valid` or `Delayed`).
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        matches!(self, Self::Valid | Self::Delayed)
+    }
+}
+
+/// Timestamped observation wrapper carrying exposure-time camera pose and quality.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObservationEnvelope<T> {
+    /// Monotonic frame sequence number.
+    pub seq: u64,
+    /// Originating sensor.
+    pub camera_id: CameraId,
+    /// Simulated exposure capture timestamp (seconds).
+    pub capture_time_s: f64,
+    /// Simulated delivery timestamp when perception output reached the controller (seconds).
+    pub arrival_time_s: f64,
+    /// Coordinate frame identifier (`"world"`, `"cam_eih"`, etc.).
+    pub frame_id: String,
+    /// Assumed camera pose in world at `capture_time_s` (never true ground truth!).
+    pub assumed_world_se3_camera_at_capture: Isometry3<f64>,
+    /// Scalar quality score in `[0.0, 1.0]`.
+    pub quality: f64,
+    /// Explicit observation status.
+    pub status: ObservationStatus,
+    /// Typed observation payload; `None` when lost or out of view.
+    pub payload: Option<T>,
+}
+
+/// Coplanar or 3D point-feature observation used by PBVS/IBVS baselines (E0).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PointSetObservation {
+    /// Feature coordinates in the target/object frame (metres, `z = 0`).
+    pub object_points_m: Vec<[f64; 3]>,
+    /// Observed pixel coordinates `[u, v]` (integer pixel-centre convention).
+    pub observed_pixels: Vec<[f64; 2]>,
+    /// Desired goal pixel coordinates `[u*, v*]` for IBVS.
+    pub goal_pixels: Vec<[f64; 2]>,
+}
+
+/// Local planar edge observation on the assumed workplane (in **metres**, world frame).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalEdgeObservation {
+    /// Observed closest point on the edge in world coordinates (metres, on assumed table).
+    pub edge_point_world_m: [f64; 3],
+    /// Unit travel tangent in world XY (metres/metres).
+    pub tangent_world: [f64; 2],
+    /// Left-hand unit normal `(-t_y, t_x)` in world XY.
+    pub normal_world: [f64; 2],
+    /// Observed signed lateral offset of the current TCP projection from the edge (mm).
+    pub lateral_error_mm: f64,
+    /// Observed local signed curvature (1/mm).
+    pub curvature_inv_mm: f64,
+    /// Fraction of edge tracker stations that succeeded in `[0.0, 1.0]`.
+    pub support: f64,
+    /// Residual RMS of subpixel caliper fits (pixels).
+    pub residual_rms_px: f64,
+    /// Optional 2D pixel overlay snapshot for replay/UI inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlaySnapshot2D>,
+}
+
+/// Calibration parameters for one camera and its parent mount.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CameraCalibration {
+    /// Intrinsic + distortion + sensor model (`vision-calibration-core`).
+    pub params: CameraParams,
+    /// Image resolution `[width, height]`.
+    pub resolution: [u32; 2],
+    /// Pose of camera in its parent frame (`ur5e/tool0` for eye-in-hand, `world` for external).
+    pub parent_se3_camera: Isometry3<f64>,
+}
+
+/// Complete calibration bundle for the two-camera planar workcell.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CalibrationSet {
+    /// Robot-mounted eye-in-hand camera calibration.
+    pub eye_in_hand: CameraCalibration,
+    /// Overhead external camera calibration.
+    pub external: CameraCalibration,
+    /// Worktable plane pose in world (`world_se3_table`, metres).
+    pub world_se3_table: Isometry3<f64>,
+    /// Semantic provenance label (e.g., `"true-sim-v1"` or `"assumed-nominal-v1"`).
+    pub version: String,
+}
+
+/// Ground-truth calibration used **strictly** by the simulator and independent evaluator.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TrueCalibration(CalibrationSet);
+
+impl TrueCalibration {
+    /// Wrap a ground-truth calibration bundle.
+    #[must_use]
+    pub const fn new(inner: CalibrationSet) -> Self {
+        Self(inner)
+    }
+
+    /// Borrow the underlying calibration bundle (only for simulator / evaluator).
+    #[must_use]
+    pub const fn inner(&self) -> &CalibrationSet {
+        &self.0
+    }
+}
+
+/// Assumed calibration provided to perception and control (may contain deliberate mismatch).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AssumedCalibration(CalibrationSet);
+
+impl AssumedCalibration {
+    /// Wrap an assumed calibration bundle.
+    #[must_use]
+    pub const fn new(inner: CalibrationSet) -> Self {
+        Self(inner)
+    }
+
+    /// Borrow the assumed calibration bundle.
+    #[must_use]
+    pub const fn inner(&self) -> &CalibrationSet {
+        &self.0
+    }
+}
+
+/// Controller operational state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerStatus {
+    /// Actively tracking visual feedback.
+    Tracking,
+    /// Target error within convergence tolerance.
+    Converged,
+    /// Conservative zero-velocity hold due to stale/lost observation.
+    Hold,
+    /// Latched safe stop after prolonged observation loss or kinematic failure.
+    Stopped,
+    /// Commanded velocity was scaled down to respect joint velocity/position limits.
+    LimitSaturated,
+    /// Adaptive Jacobian damping active near kinematic singularity.
+    SingularityGuard,
+}
+
+/// Command emitted by a visual controller at one simulation step.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RobotCommand {
+    /// Commanded joint velocities (rad/s, length = robot DOF).
+    pub joint_vel_rad_s: Vec<f64>,
+    /// Requested TCP twist `[vx, vy, vz, wx, wy, wz]` in robot base frame (m/s, rad/s).
+    pub tcp_twist_base: [f64; 6],
+    /// Resulting controller status.
+    pub status: ControllerStatus,
+    /// Human-readable reason when holding, stopped, or saturated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Task-level ground-truth errors computed independently by `vg-eval`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskError {
+    /// Signed lateral cross-track error in object/path frame (mm).
+    pub cross_track_mm: f64,
+    /// Signed longitudinal along-track progress error (mm).
+    pub along_track_mm: f64,
+    /// Signed stand-off distance error relative to desired working distance (mm).
+    pub standoff_mm: f64,
+    /// Signed planar yaw error (deg).
+    pub yaw_deg: f64,
+    /// Euclidean 3D position error to desired pose (mm).
+    pub pose_pos_mm: f64,
+    /// Geodesic SO(3) orientation error (deg).
+    pub pose_rot_deg: f64,
+    /// Normalized path completion in `[0.0, 1.0]`.
+    pub progress_frac: f64,
+}
+
+/// Compact summary of the latest observation delivered at a simulation step.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObservationSummary {
+    /// Sequence number of the observation used (`None` if none arrived yet).
+    pub seq: Option<u64>,
+    /// Observation validity status.
+    pub status: ObservationStatus,
+    /// End-to-end age `t_sim - capture_time_s` in milliseconds.
+    pub age_ms: f64,
+    /// Scalar observation quality in `[0.0, 1.0]`.
+    pub quality: f64,
+    /// Observed lateral error reported by perception (mm), if available.
+    pub observed_lateral_mm: Option<f64>,
+}
+
+/// 2D pixel-space point in millimetres on the workplane (for contour payloads).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Point2Mm {
+    /// X coordinate (mm).
+    pub x: f32,
+    /// Y coordinate (mm).
+    pub y: f32,
+}
+
+impl From<Point2<f64>> for Point2Mm {
+    fn from(p: Point2<f64>) -> Self {
+        Self {
+            x: p.x as f32,
+            y: p.y as f32,
+        }
+    }
+}
+
+/// 2D overlay point in image pixel coordinates for UI inspection.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OverlayPoint2D {
+    /// Pixel column `u`.
+    pub u: f32,
+    /// Pixel row `v`.
+    pub v: f32,
+    /// Whether this station/point was accepted (`true`) or rejected (`false`).
+    pub valid: bool,
+}
+
+/// 2D overlay polyline in image pixel coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OverlayPolyline2D {
+    /// Semantic layer label (`"prior"`, `"tracked"`, `"target"`, `"desired"`).
+    pub label: String,
+    /// Ordered pixel vertices `[u, v]`.
+    pub points: Vec<[f32; 2]>,
+    /// Whether the polyline is closed.
+    pub closed: bool,
+}
+
+/// Pixel-space 2D inspection overlays for a single camera frame.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OverlaySnapshot2D {
+    /// Camera image width in pixels.
+    pub width: u32,
+    /// Camera image height in pixels.
+    pub height: u32,
+    /// Polylines in pixel coordinates.
+    pub polylines: Vec<OverlayPolyline2D>,
+    /// Individual tracked/rejected stations or feature points.
+    pub points: Vec<OverlayPoint2D>,
+}
+
+/// Complete record of a single simulation step.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StepRecord {
+    /// Step index (`0..`).
+    pub step: usize,
+    /// Simulated timestamp (seconds).
+    pub sim_time_s: f64,
+    /// Host wall-clock execution duration for this step (milliseconds).
+    pub wall_step_ms: f64,
+    /// True joint positions `q` (rad).
+    pub q: Vec<f64>,
+    /// True joint velocities `q_dot` (rad/s).
+    pub q_dot: Vec<f64>,
+    /// True TCP pose in world (`world_se3_tcp`, metres).
+    pub true_world_se3_tcp: Isometry3<f64>,
+    /// True eye-in-hand camera pose in world (`world_se3_cam_eih`, metres).
+    pub true_world_se3_cam: Isometry3<f64>,
+    /// True workpiece pose in world (`world_se3_object`, metres).
+    pub true_world_se3_object: Isometry3<f64>,
+    /// Latest observation metadata seen by the controller.
+    pub observation: ObservationSummary,
+    /// Assumed calibration version tag used by perception/control.
+    pub assumed_calibration_version: String,
+    /// Command issued by controller.
+    pub command: RobotCommand,
+    /// Whether the kinematic actuator saturated velocity/acceleration/position.
+    pub actuator_saturated: bool,
+    /// Yoshikawa manipulability index at `q`.
+    pub manipulability: f64,
+    /// Minimum distance to any active joint position limit (radians).
+    pub min_joint_margin_rad: f64,
+    /// Ground-truth task errors for this step.
+    pub error: TaskError,
+    /// Optional 2D pixel overlay snapshot (present on camera capture steps).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlaySnapshot2D>,
+}
+
+/// Aggregated metrics across a complete experiment run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunSummary {
+    /// Number of simulation steps executed.
+    pub total_steps: usize,
+    /// Total simulated duration (seconds).
+    pub total_sim_time_s: f64,
+    /// Total host wall-clock runtime (milliseconds).
+    pub total_wall_time_ms: f64,
+    /// Cross-track RMS error (mm).
+    pub cross_track_rms_mm: f64,
+    /// 95th-percentile absolute cross-track error (mm).
+    pub cross_track_p95_mm: f64,
+    /// Maximum absolute cross-track error (mm).
+    pub cross_track_max_mm: f64,
+    /// Planar yaw RMS error (deg).
+    pub yaw_rms_deg: f64,
+    /// 95th-percentile absolute yaw error (deg).
+    pub yaw_p95_deg: f64,
+    /// Maximum absolute yaw error (deg).
+    pub yaw_max_deg: f64,
+    /// Stand-off RMS error (mm).
+    pub standoff_rms_mm: f64,
+    /// First time errors entered and stayed within convergence band (`None` if never settled).
+    pub settling_time_s: Option<f64>,
+    /// Peak overshoot after crossing the target (mm).
+    pub overshoot_mm: f64,
+    /// Fraction of steps where joint limits or velocity bounds saturated.
+    pub saturation_fraction: f64,
+    /// Minimum Yoshikawa manipulability observed.
+    pub min_manipulability: f64,
+    /// Minimum joint-limit margin observed (rad).
+    pub min_joint_margin_rad: f64,
+    /// Percentage of steps with usable (`Valid`/`Delayed`) observations.
+    pub tracking_coverage_pct: f64,
+    /// Count of steps with `Lost`, `Stale`, or `OutOfView` observations.
+    pub lost_steps: usize,
+    /// Mean observation age (ms) on usable steps.
+    pub mean_latency_ms: f64,
+    /// 95th-percentile observation age (ms) on usable steps.
+    pub p95_latency_ms: f64,
+    /// Final normalized progress along the task path.
+    pub final_progress_frac: f64,
+    /// Overall pass/fail verdict against the scenario's declared gate.
+    pub success: bool,
+    /// Explicit reasons when `success` is `false` or warnings occurred.
+    pub failure_reasons: Vec<String>,
+}
+
+/// Complete, replayable experiment log emitted by `vg-eval`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExperimentLog {
+    /// Log schema version (`1`).
+    pub schema_version: u32,
+    /// Scenario identifier.
+    pub scenario_id: String,
+    /// Fidelity tier of the run.
+    pub fidelity: FidelityTier,
+    /// Explicit deterministic seed.
+    pub seed: u64,
+    /// Pinned upstream revision metadata.
+    pub upstream_pins: String,
+    /// Serialized scenario configuration JSON.
+    pub config: serde_json::Value,
+    /// Ordered per-step records.
+    pub steps: Vec<StepRecord>,
+    /// Aggregated run metrics.
+    pub summary: RunSummary,
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+
+    use super::*;
+
+    #[test]
+    fn experiment_log_float_roundtrip_is_exact() {
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 1200.123456789,
+                    fy: 1200.987654321,
+                    cx: 320.0,
+                    cy: 240.0,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let cal_set = CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            world_se3_table: Isometry3::identity(),
+            version: "test-v1".to_owned(),
+        };
+        let _true_cal = TrueCalibration::new(cal_set.clone());
+        let assumed = AssumedCalibration::new(cal_set);
+
+        let log = ExperimentLog {
+            schema_version: 1,
+            scenario_id: "unit-roundtrip".to_owned(),
+            fidelity: FidelityTier::Analytical,
+            seed: 7,
+            upstream_pins: "etendue@c412a90,vision-metrology@74faeee".to_owned(),
+            config: serde_json::json!({"dt_s": 0.01}),
+            steps: vec![StepRecord {
+                step: 0,
+                sim_time_s: 0.01,
+                wall_step_ms: 0.125,
+                q: vec![0.0, -std::f64::consts::FRAC_PI_2],
+                q_dot: vec![0.1, -0.2],
+                true_world_se3_tcp: Isometry3::identity(),
+                true_world_se3_cam: Isometry3::identity(),
+                true_world_se3_object: Isometry3::identity(),
+                observation: ObservationSummary {
+                    seq: Some(1),
+                    status: ObservationStatus::Valid,
+                    age_ms: 10.0,
+                    quality: 0.99,
+                    observed_lateral_mm: Some(0.1234567),
+                },
+                assumed_calibration_version: assumed.inner().version.clone(),
+                command: RobotCommand {
+                    joint_vel_rad_s: vec![0.1, -0.2],
+                    tcp_twist_base: [0.0; 6],
+                    status: ControllerStatus::Tracking,
+                    reason: None,
+                },
+                actuator_saturated: false,
+                manipulability: 0.042,
+                min_joint_margin_rad: 1.5,
+                error: TaskError::default(),
+                overlay: None,
+            }],
+            summary: RunSummary {
+                total_steps: 1,
+                total_sim_time_s: 0.01,
+                total_wall_time_ms: 0.2,
+                cross_track_rms_mm: 0.0,
+                cross_track_p95_mm: 0.0,
+                cross_track_max_mm: 0.0,
+                yaw_rms_deg: 0.0,
+                yaw_p95_deg: 0.0,
+                yaw_max_deg: 0.0,
+                standoff_rms_mm: 0.0,
+                settling_time_s: Some(0.01),
+                overshoot_mm: 0.0,
+                saturation_fraction: 0.0,
+                min_manipulability: 0.042,
+                min_joint_margin_rad: 1.5,
+                tracking_coverage_pct: 100.0,
+                lost_steps: 0,
+                mean_latency_ms: 10.0,
+                p95_latency_ms: 10.0,
+                final_progress_frac: 1.0,
+                success: true,
+                failure_reasons: vec![],
+            },
+        };
+
+        let json = serde_json::to_string(&log).unwrap();
+        let back: ExperimentLog = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.steps[0].q[1].to_bits(), log.steps[0].q[1].to_bits());
+        assert_eq!(back.summary, log.summary);
+    }
+}
