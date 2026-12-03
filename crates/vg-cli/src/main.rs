@@ -7,9 +7,10 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
-    BenchmarkTier, ControllerMode, ScenarioConfig, ScenarioId, compare_logs,
-    format_benchmark_markdown, generate_frozen_prior_assets, list_scenarios, run_benchmark_suite,
-    run_e2_contour_suite, run_e2_hybrid_ablation, run_scenario, run_sweep,
+    BenchmarkTier, ControllerMode, ParityTolerance, ScenarioConfig, ScenarioId,
+    compare_desktop_vs_device, compare_logs, format_benchmark_markdown,
+    generate_frozen_prior_assets, list_scenarios, run_benchmark_suite, run_e2_contour_suite,
+    run_e2_hybrid_ablation, run_replay_dataset, run_scenario, run_sweep,
 };
 
 #[derive(Parser)]
@@ -95,6 +96,24 @@ enum Command {
         /// Optional JSON output path for the benchmark report.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Replay a Mode C physically rendered or replayed-real PNG dataset manifest.
+    ReplayDataset {
+        /// Path to `manifest.json`.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Optional JSON output path for the emitted ExperimentLog.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Verify desktop-vs-embedded (i.MX95) parity between two ExperimentLog files.
+    DiffEmbedded {
+        /// Desktop reference ExperimentLog JSON path.
+        #[arg(long)]
+        desktop: PathBuf,
+        /// Embedded device ExperimentLog JSON path.
+        #[arg(long)]
+        device: PathBuf,
     },
 }
 
@@ -285,6 +304,33 @@ fn main() -> Result<()> {
             if let Some(path) = out {
                 fs::write(&path, serde_json::to_string_pretty(&report)?)?;
                 println!("wrote {}", path.display());
+            }
+        }
+        Command::ReplayDataset { manifest, out } => {
+            let log = run_replay_dataset(&manifest)?;
+            print_summary(&log);
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&log)?)?;
+                println!("wrote {}", path.display());
+            }
+        }
+        Command::DiffEmbedded { desktop, device } => {
+            let desktop_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&desktop)?)?;
+            let device_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&device)?)?;
+            let report =
+                compare_desktop_vs_device(&desktop_log, &device_log, &ParityTolerance::default());
+            println!(
+                "Embedded Parity: steps={} max_obs_lat_diff={:.4}mm max_sigma_diff={:.4}mm max_twist_diff={:.5}m/s status_mismatches={} mode_mismatches={} passed={}",
+                report.steps_compared,
+                report.max_obs_lat_diff_mm,
+                report.max_sigma_diff_mm,
+                report.max_twist_diff_mps,
+                report.status_mismatches,
+                report.mode_mismatches,
+                report.passed
+            );
+            if !report.passed {
+                bail!("Embedded parity failed: {:?}", report.failure_reasons);
             }
         }
     }

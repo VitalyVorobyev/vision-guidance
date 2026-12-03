@@ -31,6 +31,10 @@ pub struct GlareSpot {
     pub radius_mm: f64,
     /// Additive peak intensity (DN).
     pub peak_dn: f64,
+    /// Optional specular reflection half-angle lobe sigma (rad). When `Some`, glare intensity
+    /// attenuates physically as viewing incidence tilts away from the vertical coaxial lobe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specular_lobe_rad: Option<f64>,
 }
 
 /// Rendering appearance and noise parameters for Mode B grayscale synthesis.
@@ -172,7 +176,18 @@ fn sample_surface_intensity(
         let dy_g = py_mm - g.center_obj_mm[1];
         let r_sq = dx_g * dx_g + dy_g * dy_g;
         let two_sig_sq = 2.0 * g.radius_mm.max(0.5).powi(2);
-        val += g.peak_dn * (-r_sq / two_sig_sq).exp();
+        let angular_atten = if let Some(lobe_rad) = g.specular_lobe_rad {
+            let view_dist = (origin.x - px_m)
+                .hypot(origin.y - py_m)
+                .hypot(origin.z)
+                .max(1e-6);
+            let theta = (origin.z.abs() / view_dist).clamp(-1.0, 1.0).acos();
+            let sigma_a = lobe_rad.max(0.02);
+            (-0.5 * (theta / sigma_a).powi(2)).exp()
+        } else {
+            1.0
+        };
+        val += g.peak_dn * angular_atten * (-r_sq / two_sig_sq).exp();
     }
 
     val
@@ -333,6 +348,7 @@ mod tests {
                 center_obj_mm: [20.0, -5.0],
                 radius_mm: 12.0,
                 peak_dn: 200.0,
+                specular_lobe_rad: None,
             }],
             motion_blur_samples: 5,
             ..RenderConfig::default()

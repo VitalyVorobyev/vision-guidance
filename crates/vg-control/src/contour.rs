@@ -8,6 +8,7 @@ use vg_core::{
     AssumedCalibration, ControllerStatus, LocalEdgeObservation, ObservationEnvelope, RobotCommand,
 };
 
+use crate::active_view::{ActiveViewpointConfig, ActiveViewpointOptimizer};
 use crate::error::Result;
 use crate::estimator::{EdgeStateEstimator, EkfConfig};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
@@ -68,6 +69,9 @@ pub struct ContourControlConfig {
     /// Timestamp-aware EKF parameters (used when `use_ekf_delay_comp` is `true`).
     #[serde(default)]
     pub ekf: EkfConfig,
+    /// Redundant 2-DOF active optical viewpoint configuration (specular glare avoidance).
+    #[serde(default)]
+    pub active_view: ActiveViewpointConfig,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
     /// DLS velocity resolution config.
@@ -91,6 +95,7 @@ impl Default for ContourControlConfig {
             prior_sigma_lat_mm: default_prior_sigma_lat(),
             use_ekf_delay_comp: false,
             ekf: EkfConfig::default(),
+            active_view: ActiveViewpointConfig::default(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
         }
@@ -118,6 +123,8 @@ pub struct ContourFollowerController {
     safety: SafetyMonitor,
     gate: InnovationGate,
     ekf: EdgeStateEstimator,
+    active_view: ActiveViewpointOptimizer,
+    last_t_sim: Option<f64>,
     last_is_predicted: bool,
 }
 
@@ -130,6 +137,8 @@ impl ContourFollowerController {
             safety: SafetyMonitor::new(cfg.safety),
             gate: InnovationGate::new(),
             ekf: EdgeStateEstimator::new(cfg.ekf),
+            active_view: ActiveViewpointOptimizer::new(cfg.active_view),
+            last_t_sim: None,
             last_is_predicted: false,
             cfg,
         }
@@ -156,6 +165,10 @@ impl ContourFollowerController {
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
+        let dt_s = self
+            .last_t_sim
+            .map_or(0.01, |prev| (t_sim - prev).clamp(1e-4, 0.2));
+        self.last_t_sim = Some(t_sim);
         let base_se3_tool0 = model.tcp_pose(q);
         let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
         let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
@@ -238,12 +251,8 @@ impl ContourFollowerController {
         );
 
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
-        let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
         let desired_lat_m = mm_to_m(self.cfg.desired_lateral_offset_mm);
-        let lat_err_m = signed_lat_m - desired_lat_m;
-
         let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
-        let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
 
         // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
         let speed_scale = 1.0
@@ -252,11 +261,18 @@ impl ContourFollowerController {
                 + speed_uncertainty_term);
         let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
 
-        let v_world = t_w * v_tangent + obj_ff_vel_world
-            - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
-            - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
+        let [tilt_roll, tilt_pitch] = if self.cfg.active_view.enabled {
+            self.active_view.update(dt_s, obs)
+        } else {
+            [0.0, 0.0]
+        };
+        let r_nom = desired_downward_camera_rotation(obs.tangent_world);
+        let r_desired = if tilt_roll != 0.0 || tilt_pitch != 0.0 {
+            r_nom * UnitQuaternion::from_euler_angles(tilt_roll, tilt_pitch, 0.0)
+        } else {
+            r_nom
+        };
 
-        let r_desired = desired_downward_camera_rotation(obs.tangent_world);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
         let omega_ff_world = Vector3::new(
             0.0,
@@ -265,6 +281,26 @@ impl ContourFollowerController {
         );
         let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
+
+        let v_world = if self.cfg.active_view.enabled {
+            let lever_world = assumed_world_se3_cam_now.rotation
+                * Vector3::new(0.0, 0.0, self.cfg.desired_standoff_m);
+            let focus_now = cam_pos_w + lever_world;
+            let lat_err_m = (focus_now - edge_w).dot(&n_w) - desired_lat_m;
+            let z_err_m = focus_now.z - table_z_m;
+            let v_focus = t_w * v_tangent + obj_ff_vel_world
+                - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
+                - Vector3::z() * (self.cfg.gain_standoff * z_err_m);
+            let w_world = assumed_world_se3_cam_now.rotation * w_cam;
+            v_focus - w_world.cross(&lever_world)
+        } else {
+            let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
+            let lat_err_m = signed_lat_m - desired_lat_m;
+            let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
+            t_w * v_tangent + obj_ff_vel_world
+                - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
+                - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m)
+        };
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
 
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];

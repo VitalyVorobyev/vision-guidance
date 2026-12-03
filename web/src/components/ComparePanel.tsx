@@ -32,6 +32,11 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare calibrated 3D laser-stripe surface following against unmodeled laser-plane tilt/offset",
   },
   {
+    value: "active_view_vs_fixed",
+    label: "E5: Active Viewpoint vs Fixed",
+    tooltip: "Compare redundant 2-DOF active camera tilt against fixed perpendicular view under directional specular glare",
+  },
+  {
     value: "e0_pbvs_vs_ibvs",
     label: "E0: PBVS vs IBVS",
     tooltip: "Compare 6-DOF position-based vs image-based visual servoing",

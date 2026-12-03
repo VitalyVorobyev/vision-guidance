@@ -328,10 +328,22 @@ pub fn track_local_edge(
     let metric_local = active_curve_px.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
 
     let cam_in_table = assumed.inner().world_se3_table.inverse() * assumed_world_se3_cam_at_capture;
-    let cam_xy_mm = Point2f::new(
+    let cam_z_in_table = cam_in_table.rotation * Vector3::z();
+    let fallback_cam_xy = Point2f::new(
         m_to_mm(cam_in_table.translation.vector.x) as f32,
         m_to_mm(cam_in_table.translation.vector.y) as f32,
     );
+    let cam_xy_mm = if cam_z_in_table.z > -0.999998 {
+        pixel_to_plane(
+            &vm_cam,
+            &vm_pose,
+            &Plane3::xy(),
+            Point2f::new(w as f32 * 0.5, h as f32 * 0.5),
+        )
+        .unwrap_or(fallback_cam_xy)
+    } else {
+        fallback_cam_xy
+    };
     let nearest = metric_local.nearest(cam_xy_mm, 2.0)?;
     let cp = metric_local.at(nearest.s).unwrap_or_else(|| {
         metric_local
@@ -356,9 +368,15 @@ pub fn track_local_edge(
     let tangent_world = [t_world3.x / t_norm, t_world3.y / t_norm];
     let normal_world = [-tangent_world[1], tangent_world[0]];
 
+    let focus_world_m = assumed.inner().world_se3_table
+        * Point3::new(
+            mm_to_m(f64::from(cam_xy_mm.x)),
+            mm_to_m(f64::from(cam_xy_mm.y)),
+            0.0,
+        );
     let delta_mm = [
-        m_to_mm(assumed_world_se3_cam_at_capture.translation.vector.x - edge_world_m.x),
-        m_to_mm(assumed_world_se3_cam_at_capture.translation.vector.y - edge_world_m.y),
+        m_to_mm(focus_world_m.x - edge_world_m.x),
+        m_to_mm(focus_world_m.y - edge_world_m.y),
     ];
     let lateral_error_mm = delta_mm[0] * normal_world[0] + delta_mm[1] * normal_world[1];
 

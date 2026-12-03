@@ -46,3 +46,4 @@ Notice the strict separation:
 - [ADR 0004](adr/0004-fast-image-synthesis-and-metrology-pipeline.md): Mode B SDF image synthesis (`RayCache`) and `vg-perception` (`vision-metrology`) pipeline.
 - [ADR 0005](adr/0005-replay-log-and-workbench-studio.md): Replay log API (`vg-server`) and `@vitavision/*` Guidance Studio (`web/`).
 - [ADR 0006](adr/0006-perturbation-model-and-benchmark-metrics.md): Staged latency, actuator dynamics, Mode B photometric hazards, and Monte Carlo benchmark metrics.
+- [ADR 0007](adr/0007-mode-c-replay-and-embedded-imx95-contract.md): Mode C replay dataset manifest (`PhysicallyRendered`/`ReplayedReal`) and embedded i.MX95 parity verification contract.
