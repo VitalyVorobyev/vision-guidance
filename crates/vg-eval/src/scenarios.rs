@@ -23,6 +23,26 @@ pub enum ShapePreset {
     BracketL,
     /// Plate with internal circular hole.
     PlateWithHole,
+    /// Scaled/aspect-ratio plate variant for E6 teach-and-repeat transfer.
+    PlateVariant,
+}
+
+/// Strategy for acquiring the initial contour prior from external images (E2/E6).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ExternalPriorMode {
+    /// Classical Otsu thresholding + connected components + EdgeTracker refinement.
+    #[default]
+    Otsu,
+    /// Unrefined coarse semantic prior mask lifted directly to table (ablation baseline).
+    CoarseMaskOnly,
+    /// Exchangeable coarse neural-style prior refined by deterministic two-pass `EdgeTracker`.
+    HybridSubpixelFromPrior,
+    /// Replay an offline frozen `PriorProposal` JSON file refined by two-pass `EdgeTracker`.
+    FrozenJsonPrior {
+        /// Path relative to workspace root or absolute path to JSON fixture.
+        path: String,
+    },
 }
 
 /// Built-in benchmark scenario identifiers.
@@ -43,6 +63,8 @@ pub enum ScenarioId {
     E1ExternalLineOpenLoop,
     /// E2: Unknown planar contour extraction suite (Kidney, BracketL, PlateWithHole, Distractor).
     E2UnknownContourSuite,
+    /// E2: Textured hybrid ablation comparing coarse semantic prior vs subpixel-refined contour.
+    E2HybridTexturedAblation,
     /// E3: Dynamic moving/rotating workpiece tracked with timestamp-aware EKF delay compensation.
     E3DynamicConstantVelocity,
     /// E3: Oscillating workpiece under variable latency jitter tracked with EKF.
@@ -63,6 +85,10 @@ pub enum ScenarioId {
     E4ServoLagBurstLoss,
     /// E4 uncertainty ablation: glare & low contrast controlled with CovarianceAware policy.
     E4UncertaintyAblation,
+    /// E6: Teach-and-repeat transfer to a rigidly translated/rotated workpiece via hybrid prior.
+    E6TeachRepeatRigid,
+    /// E6: Teach-and-repeat transfer to a scaled/aspect-ratio variant via frozen prior + EdgeTracker.
+    E6TeachRepeatVariant,
 }
 
 impl ScenarioId {
@@ -77,6 +103,7 @@ impl ScenarioId {
             Self::E0LostObservationStop => "e0_lost_observation_stop",
             Self::E1ExternalLineOpenLoop => "e1_external_line_open_loop",
             Self::E2UnknownContourSuite => "e2_unknown_contour_suite",
+            Self::E2HybridTexturedAblation => "e2_hybrid_textured_ablation",
             Self::E3DynamicConstantVelocity => "e3_dynamic_constant_velocity",
             Self::E3DynamicSinusoidal => "e3_dynamic_sinusoidal",
             Self::E3MultirateOcclusionRecovery => "e3_multirate_occlusion_recovery",
@@ -87,6 +114,8 @@ impl ScenarioId {
             Self::E4HarshPhotometric => "e4_harsh_photometric",
             Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
             Self::E4UncertaintyAblation => "e4_uncertainty_ablation",
+            Self::E6TeachRepeatRigid => "e6_teach_repeat_rigid",
+            Self::E6TeachRepeatVariant => "e6_teach_repeat_variant",
         }
     }
 
@@ -101,6 +130,7 @@ impl ScenarioId {
             "e0_lost_observation_stop" => Some(Self::E0LostObservationStop),
             "e1_external_line_open_loop" => Some(Self::E1ExternalLineOpenLoop),
             "e2_unknown_contour_suite" => Some(Self::E2UnknownContourSuite),
+            "e2_hybrid_textured_ablation" => Some(Self::E2HybridTexturedAblation),
             "e3_dynamic_constant_velocity" => Some(Self::E3DynamicConstantVelocity),
             "e3_dynamic_sinusoidal" => Some(Self::E3DynamicSinusoidal),
             "e3_multirate_occlusion_recovery" => Some(Self::E3MultirateOcclusionRecovery),
@@ -111,6 +141,8 @@ impl ScenarioId {
             "e4_harsh_photometric" => Some(Self::E4HarshPhotometric),
             "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
             "e4_uncertainty_ablation" => Some(Self::E4UncertaintyAblation),
+            "e6_teach_repeat_rigid" => Some(Self::E6TeachRepeatRigid),
+            "e6_teach_repeat_variant" => Some(Self::E6TeachRepeatVariant),
             _ => None,
         }
     }
@@ -225,6 +257,9 @@ pub struct ScenarioConfig {
     /// Inject synthetic adversarial false global hypotheses to test geometric gate rejection.
     #[serde(default)]
     pub inject_false_proposals: bool,
+    /// External initial acquisition mode (classical Otsu, coarse mask, or hybrid prior->subpixel).
+    #[serde(default)]
+    pub external_prior_mode: ExternalPriorMode,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -256,6 +291,7 @@ impl ScenarioConfig {
             global_reloc_fps: 0.0,
             global_reloc_delay_s: 0.08,
             inject_false_proposals: false,
+            external_prior_mode: ExternalPriorMode::default(),
             gate,
         };
 
@@ -386,6 +422,37 @@ impl ScenarioConfig {
                     },
                 )
             },
+            ScenarioId::E2HybridTexturedAblation => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 203;
+                base.duration_s = 3.2;
+                base.controller = ControllerMode::OpenLoopBaseline;
+                base.object_motion = ObjectMotion::Static;
+                base.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
+                base.contour_offset_mm = -3.0;
+                base.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
+                base.render = RenderConfig {
+                    bg_dn: 62.0,
+                    fg_dn: 162.0,
+                    edge_sigma_mm: 0.34,
+                    grad_x_dn_per_m: 15.0,
+                    noise_std_dn: 6.5,
+                    occlusion_rect_px: None,
+                    fg_texture_amp_dn: 14.0,
+                    bg_texture_amp_dn: 22.0,
+                    texture_freq_per_mm: 0.24,
+                    glare_spots: Vec::new(),
+                    motion_blur_samples: 1,
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.55),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.0),
+                    expect_stopped: false,
+                };
+                base
+            }
             ScenarioId::E3DynamicConstantVelocity => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
@@ -617,6 +684,46 @@ impl ScenarioConfig {
                 };
                 base
             }
+            ScenarioId::E6TeachRepeatRigid => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 601;
+                base.duration_s = 3.5;
+                base.shape_preset = ShapePreset::Plate;
+                base.initial_object_pose = Pose2D::from_mm_deg(18.0, -12.0, 14.0);
+                base.object_motion = ObjectMotion::Static;
+                base.contour_offset_mm = -2.5;
+                base.contour.desired_lateral_offset_mm = -2.5;
+                base.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.55),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(4.0),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E6TeachRepeatVariant => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 602;
+                base.duration_s = 3.5;
+                base.shape_preset = ShapePreset::PlateVariant;
+                base.initial_object_pose = Pose2D::from_mm_deg(-6.0, 8.0, -9.0);
+                base.object_motion = ObjectMotion::Static;
+                base.contour_offset_mm = -2.5;
+                base.contour.desired_lateral_offset_mm = -2.5;
+                base.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
+                    path: "assets/priors/e6_variant_prior.json".to_owned(),
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.60),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(4.0),
+                    expect_stopped: false,
+                };
+                base
+            }
         }
     }
 }
@@ -680,6 +787,14 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             description: "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset across Kidney, BracketL, PlateWithHole, and distractors.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E2HybridTexturedAblation,
+            slug: ScenarioId::E2HybridTexturedAblation.slug().to_owned(),
+            title: "E2: Hybrid Semantic-to-Subpixel Ablation".to_owned(),
+            description: "Textured Kidney contour initialized from a noisy coarse region prior and locked onto subpixel edges via two-pass EdgeTracker.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioDescriptor {
             id: ScenarioId::E3DynamicConstantVelocity,
@@ -758,6 +873,22 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             slug: ScenarioId::E4UncertaintyAblation.slug().to_owned(),
             title: "E4: Covariance-Aware Glare Control".to_owned(),
             description: "Boundary glare saturation filtering + propagated TaskCovariance2D controlling speed, gain, and Mahalanobis gating.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E6TeachRepeatRigid,
+            slug: ScenarioId::E6TeachRepeatRigid.slug().to_owned(),
+            title: "E6: Teach-and-Repeat (Rigid Shift)".to_owned(),
+            description: "Transfers taught metric offset path onto a +18/-12 mm, +14 deg shifted plate via semantic prior + subpixel EdgeTracker.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E6TeachRepeatVariant,
+            slug: ScenarioId::E6TeachRepeatVariant.slug().to_owned(),
+            title: "E6: Teach-and-Repeat (Scaled Variant)".to_owned(),
+            description: "Transfers taught metric offset path onto a 135x90 mm variant plate via frozen JSON prior + subpixel EdgeTracker.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },

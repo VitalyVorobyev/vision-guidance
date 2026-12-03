@@ -4,6 +4,7 @@
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;
+pub mod prior;
 pub mod reacquire;
 
 pub use error::{PerceptionError, Result};
@@ -12,6 +13,13 @@ pub use external::{
     extract_unknown_contour,
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
+#[cfg(feature = "ml-bridge")]
+pub use prior::HttpPriorClient;
+pub use prior::{
+    ClassicalOtsuProvider, HybridAcquisitionOutcome, HybridPriorConfig, JsonFilePriorProvider,
+    PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider, TaskPrompt,
+    extract_contour_from_prior, lift_coarse_prior_only,
+};
 pub use reacquire::{
     GlobalContourModel, GlobalPoseProposal, GlobalVerifyOutcome, HierarchicalTrackOutcome,
     ReacquireConfig, build_global_contour_model, find_global_proposal,

@@ -8,8 +8,8 @@ use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
     BenchmarkTier, ControllerMode, ScenarioConfig, ScenarioId, compare_logs,
-    format_benchmark_markdown, list_scenarios, run_benchmark_suite, run_e2_contour_suite,
-    run_scenario, run_sweep,
+    format_benchmark_markdown, generate_frozen_prior_assets, list_scenarios, run_benchmark_suite,
+    run_e2_contour_suite, run_e2_hybrid_ablation, run_scenario, run_sweep,
 };
 
 #[derive(Parser)]
@@ -71,6 +71,15 @@ enum Command {
         /// Deterministic RNG seed.
         #[arg(long, default_value_t = 202)]
         seed: u64,
+    },
+    /// Run the E2 hybrid semantic-prior vs subpixel ablation benchmark.
+    E2Hybrid {
+        /// Deterministic RNG seed.
+        #[arg(long, default_value_t = 203)]
+        seed: u64,
+        /// Optionally regenerate frozen JSON prior assets into directory.
+        #[arg(long)]
+        write_assets: Option<PathBuf>,
     },
     /// Run a multi-seed Monte Carlo benchmark across perturbation tiers.
     Bench {
@@ -241,6 +250,26 @@ fn main() -> Result<()> {
                     c.diagnostics.holes_detected,
                     c.diagnostics.distractors_ignored,
                     c.fold_defect_detected_on_large_offset
+                );
+            }
+        }
+        Command::E2Hybrid { seed, write_assets } => {
+            if let Some(dir) = write_assets {
+                generate_frozen_prior_assets(&dir)?;
+                println!("generated frozen prior JSON fixtures in {}", dir.display());
+            }
+            let report = run_e2_hybrid_ablation(seed)?;
+            println!(
+                "E2 Hybrid Semantic-to-Subpixel Ablation (seed={}, improvement={:.2}x, success={})",
+                report.seed, report.hybrid_vs_coarse_improvement_factor, report.success
+            );
+            for c in &report.cases {
+                println!(
+                    "  {:<24} acq_rms={:?} run_rms={:?} run_max={:?}",
+                    c.strategy,
+                    c.initial_acq_rms_mm,
+                    c.run_cross_track_rms_mm,
+                    c.run_cross_track_max_mm
                 );
             }
         }

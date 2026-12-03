@@ -1,0 +1,28 @@
+[project]
+name = "vg-ml-sidecar"
+version = "0.1.0"
+description = "Optional Python semantic region prior sidecar (SAM2/FastSAM/DINOv3) for vision-guidance"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "fastapi>=0.115,<1.0",
+  "numpy>=1.26,<3.0",
+  "pillow>=10.0,<12.0",
+  "pydantic>=2.9,<3.0",
+  "uvicorn>=0.32,<1.0",
+]
+
+[project.optional-dependencies]
+sam = ["torch>=2.4", "ultralytics>=8.3"]
+dino = ["torch>=2.4", "transformers>=4.46"]
+
+[project.scripts]
+vg-ml-server = "vg_ml.server:main"
+vg-ml-export = "vg_ml.export_priors:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["vg_ml"]

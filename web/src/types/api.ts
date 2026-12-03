@@ -16,7 +16,8 @@ export type ShapePreset =
   | "plate"
   | "kidney"
   | "bracket_l"
-  | "plate_with_hole";
+  | "plate_with_hole"
+  | "plate_variant";
 
 export type ObservationStatus =
   | "valid"
@@ -156,6 +157,7 @@ export interface RunSummary {
   false_recovery_count?: number;
   nees_mean?: number | null;
   uncertainty_coverage_95_pct?: number | null;
+  prior_provenance?: string | null;
   success: boolean;
   failure_reasons: string[];
 }

@@ -22,6 +22,11 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare uncompensated 40 ms delayed feedback against Darboux EKF velocity feedforward on a moving part",
   },
   {
+    value: "e2_coarse_vs_hybrid",
+    label: "E2: Coarse Mask vs Hybrid Subpixel",
+    tooltip: "Compare raw coarse region prior against deterministic two-pass EdgeTracker subpixel refinement",
+  },
+  {
     value: "e0_pbvs_vs_ibvs",
     label: "E0: PBVS vs IBVS",
     tooltip: "Compare 6-DOF position-based vs image-based visual servoing",

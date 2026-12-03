@@ -1,0 +1,512 @@
+//! E2 Hybrid Neural-to-Subpixel ablation and E6 Teach-and-Repeat evaluation.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use nalgebra::Point3;
+use serde::{Deserialize, Serialize};
+use vg_core::frames::{m_to_mm, mm_to_m};
+use vg_core::{AssumedCalibration, CalibrationBridge, Pose2D};
+use vg_perception::{
+    ClassicalOtsuProvider, ContourDiagnostics, ContourExtractConfig, HybridPriorConfig,
+    JsonFilePriorProvider, PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider,
+    TaskPrompt, extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
+};
+use vg_sim::workcell::DEFAULT_INITIAL_Q;
+use vg_sim::{PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, render_planar_image};
+use vision_metrology::Image;
+use vision_metrology::curve::Curve;
+
+use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
+use crate::{compare_logs, run_scenario};
+
+/// Resolve a frozen prior path relative to CWD or workspace root (`CARGO_MANIFEST_DIR/../..`).
+#[must_use]
+pub fn resolve_prior_path(path: &str) -> PathBuf {
+    let direct = Path::new(path);
+    if direct.exists() {
+        return direct.to_path_buf();
+    }
+    let from_ws = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    if from_ws.exists() {
+        return from_ws;
+    }
+    direct.to_path_buf()
+}
+
+/// Generate a realistic coarse pixel-polygon [`PriorProposal`] simulating an external
+/// neural region segmenter (~2.2 px jitter + 1.8 px dilation + low-freq wobble) strictly
+/// at external scene setup. Zero ground truth is ever forwarded to `vg-perception` or `vg-control`.
+pub(crate) fn simulate_coarse_neural_prior(
+    ext_img: &Image<u8>,
+    ext_true: &vg_core::CameraCalibration,
+    true_world_se3_ext_cam: &nalgebra::Isometry3<f64>,
+    true_world_se3_obj: &nalgebra::Isometry3<f64>,
+    shape: &PlanarShape,
+    seed: u64,
+) -> Result<PriorProposal> {
+    let calib_cam = CalibrationBridge::to_calib_camera(&ext_true.params)?;
+    let cam_se3_obj = true_world_se3_ext_cam.inverse() * true_world_se3_obj;
+    let pts_mm = shape.sample_true_boundary_mm(96);
+    let mut base_px = Vec::with_capacity(pts_mm.len());
+    for [x_mm, y_mm] in pts_mm {
+        let p_obj = Point3::new(mm_to_m(x_mm), mm_to_m(y_mm), 0.0);
+        let p_cam = cam_se3_obj * p_obj;
+        if let Some(uv) = calib_cam.project_point(&p_cam) {
+            base_px.push([uv.x as f32, uv.y as f32]);
+        }
+    }
+    let provider = PerturbedMaskPriorProvider::new(base_px, true, seed);
+    let prompt = TaskPrompt {
+        label: "workpiece_outer_contour".to_owned(),
+        reference_hint_px: None,
+        target_closed: true,
+    };
+    Ok(provider.propose(ext_img, &prompt)?)
+}
+
+/// Extracted external initial contour bundle shared across runners and evaluation.
+pub(crate) struct ExternalAcquisitionBundle {
+    pub prior_table_mm: Curve,
+    pub offset_table_mm: Curve,
+    pub overlay: vg_core::OverlaySnapshot2D,
+    pub provenance: Option<String>,
+}
+
+fn offset_curve_to_curve(off: &vision_metrology::curve::OffsetCurve) -> Result<Curve> {
+    if off.closed {
+        Ok(Curve::closed(off.points.clone())?)
+    } else {
+        Ok(Curve::open(off.points.clone())?)
+    }
+}
+
+/// Acquire initial external contour + metric offset path according to [`ExternalPriorMode`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn acquire_external_contour_for_mode(
+    mode: &ExternalPriorMode,
+    ext_img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    assumed_ext_cam: &nalgebra::Isometry3<f64>,
+    ext_true: &vg_core::CameraCalibration,
+    true_world_se3_ext_cam: &nalgebra::Isometry3<f64>,
+    initial_world_se3_obj: &nalgebra::Isometry3<f64>,
+    primary_shape: &PlanarShape,
+    offset_mm: f32,
+    seed: u64,
+) -> Result<ExternalAcquisitionBundle> {
+    match mode {
+        ExternalPriorMode::Otsu => {
+            let extracted = extract_unknown_contour(
+                ext_img,
+                assumed,
+                assumed_ext_cam,
+                None,
+                offset_mm,
+                &ContourExtractConfig::default(),
+            )?;
+            let otsu = ClassicalOtsuProvider::default()
+                .propose(ext_img, &TaskPrompt::default())
+                .ok()
+                .map(|p| p.provenance_label());
+            let offset_curve = offset_curve_to_curve(&extracted.offset_table_mm)?;
+            Ok(ExternalAcquisitionBundle {
+                prior_table_mm: extracted.refined_table_mm,
+                offset_table_mm: offset_curve,
+                overlay: extracted.overlay,
+                provenance: otsu,
+            })
+        }
+        ExternalPriorMode::CoarseMaskOnly => {
+            let prior = simulate_coarse_neural_prior(
+                ext_img,
+                ext_true,
+                true_world_se3_ext_cam,
+                initial_world_se3_obj,
+                primary_shape,
+                seed ^ 0xA5A5_1234,
+            )?;
+            let lifted =
+                lift_coarse_prior_only(ext_img, assumed, assumed_ext_cam, &prior, offset_mm)?;
+            let offset_curve = offset_curve_to_curve(&lifted.offset_table_mm)?;
+            Ok(ExternalAcquisitionBundle {
+                prior_table_mm: lifted.refined_table_mm,
+                offset_table_mm: offset_curve,
+                overlay: lifted.overlay,
+                provenance: Some(format!(
+                    "COARSE MASK ONLY ({})",
+                    lifted.prior.provenance_label()
+                )),
+            })
+        }
+        ExternalPriorMode::HybridSubpixelFromPrior => {
+            let prior = simulate_coarse_neural_prior(
+                ext_img,
+                ext_true,
+                true_world_se3_ext_cam,
+                initial_world_se3_obj,
+                primary_shape,
+                seed ^ 0xA5A5_1234,
+            )?;
+            let hybrid = extract_contour_from_prior(
+                ext_img,
+                assumed,
+                assumed_ext_cam,
+                &prior,
+                offset_mm,
+                &HybridPriorConfig::default(),
+            )?;
+            let prov = hybrid.prior.provenance_label();
+            let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
+            Ok(ExternalAcquisitionBundle {
+                prior_table_mm: hybrid.refined_table_mm,
+                offset_table_mm: offset_curve,
+                overlay: hybrid.overlay,
+                provenance: Some(prov),
+            })
+        }
+        ExternalPriorMode::FrozenJsonPrior { path } => {
+            let resolved = resolve_prior_path(path);
+            let provider = JsonFilePriorProvider::from_path(&resolved)?;
+            let prior = provider.propose(ext_img, &TaskPrompt::default())?;
+            let hybrid = extract_contour_from_prior(
+                ext_img,
+                assumed,
+                assumed_ext_cam,
+                &prior,
+                offset_mm,
+                &HybridPriorConfig::default(),
+            )?;
+            let prov = hybrid.prior.provenance_label();
+            let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
+            Ok(ExternalAcquisitionBundle {
+                prior_table_mm: hybrid.refined_table_mm,
+                offset_table_mm: offset_curve,
+                overlay: hybrid.overlay,
+                provenance: Some(prov),
+            })
+        }
+    }
+}
+
+/// One strategy row inside [`E2HybridAblationReport`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct E2HybridAblationCase {
+    /// Strategy name (`"otsu_textured_clutter"`, `"coarse_mask_only"`, `"hybrid_subpixel"`, `"frozen_json_hybrid"`).
+    pub strategy: String,
+    /// Initial external acquisition RMS distance to true shape boundary (mm), if extraction succeeded.
+    pub initial_acq_rms_mm: Option<f64>,
+    /// Closed/open-loop cross-track RMS on the full scenario run (mm), if run succeeded.
+    pub run_cross_track_rms_mm: Option<f64>,
+    /// Closed/open-loop cross-track max error (mm).
+    pub run_cross_track_max_mm: Option<f64>,
+    /// Provider provenance string.
+    pub provenance: Option<String>,
+    /// Detailed extraction diagnostics if available.
+    pub diagnostics: Option<ContourDiagnostics>,
+}
+
+/// Report for [`run_e2_hybrid_ablation`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct E2HybridAblationReport {
+    /// RNG seed.
+    pub seed: u64,
+    /// Ablation comparison rows.
+    pub cases: Vec<E2HybridAblationCase>,
+    /// Improvement factor of `hybrid_subpixel` over `coarse_mask_only` on `run_cross_track_rms_mm`.
+    pub hybrid_vs_coarse_improvement_factor: f64,
+    /// Whether acceptance criteria passed (`>= 3.0x` improvement and `<= 0.55 mm` RMS).
+    pub success: bool,
+}
+
+fn curve_rms_to_shape(
+    curve_table_mm: &Curve,
+    table_se3_obj: &nalgebra::Isometry3<f64>,
+    shape: &PlanarShape,
+) -> f64 {
+    let inv_obj = table_se3_obj.inverse();
+    let mut sum_sq = 0.0_f64;
+    for p in curve_table_mm.points() {
+        let p_tbl = Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), 0.0);
+        let p_obj = inv_obj * p_tbl;
+        let d = shape.sdf_mm([m_to_mm(p_obj.x), m_to_mm(p_obj.y)]);
+        sum_sq += d * d;
+    }
+    (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt()
+}
+
+/// Run the full E2 textured hybrid-vs-coarse ablation and return structured comparison metrics.
+pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
+    let base_cfg = ScenarioConfig {
+        seed,
+        ..ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation)
+    };
+
+    // 1) Textured/cluttered scene Otsu stress test (background clutter distractors + high texture).
+    let cell = Workcell::new(&base_cfg.calibration_mismatch)?;
+    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let ext_true = &cell.true_calibration().inner().external;
+    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+    let obj_pose = base_cfg.initial_object_pose;
+    let table_se3_obj = obj_pose.to_isometry();
+    let world_se3_obj = poses.world_se3_table * table_se3_obj;
+    let cluttered_scene = SceneShapeSpec {
+        primary: PlanarShape::default_kidney(),
+        distractors: vec![
+            (
+                PlanarShape::Plate {
+                    width_mm: 118.0,
+                    height_mm: 86.0,
+                    corner_radius_mm: 8.0,
+                },
+                [-115.0, -25.0],
+            ),
+            (
+                PlanarShape::Plate {
+                    width_mm: 92.0,
+                    height_mm: 58.0,
+                    corner_radius_mm: 8.0,
+                },
+                [95.0, 28.0],
+            ),
+        ],
+    };
+    let cluttered_render = RenderConfig {
+        bg_dn: 75.0,
+        fg_dn: 155.0,
+        grad_x_dn_per_m: 165.0,
+        bg_texture_amp_dn: 28.0,
+        fg_texture_amp_dn: 16.0,
+        texture_freq_per_mm: 0.28,
+        noise_std_dn: 9.0,
+        ..base_cfg.render.clone()
+    };
+    let mut rng = vg_core::DeterministicRng::new(seed);
+    let cluttered_img = render_planar_image(
+        &ext_cache,
+        &poses.world_se3_cam_ext,
+        &world_se3_obj,
+        &cluttered_scene,
+        &cluttered_render,
+        &mut rng,
+    );
+    let assumed_ext_cam = cell
+        .assumed_calibration()
+        .inner()
+        .external
+        .parent_se3_camera;
+
+    let otsu_acq_rms = extract_unknown_contour(
+        &cluttered_img,
+        cell.assumed_calibration(),
+        &assumed_ext_cam,
+        None,
+        -3.0,
+        &ContourExtractConfig::default(),
+    )
+    .ok()
+    .map(|ex| {
+        curve_rms_to_shape(
+            &ex.refined_table_mm,
+            &table_se3_obj,
+            &cluttered_scene.primary,
+        )
+    });
+
+    // Also test hybrid prior on the EXACT same cluttered/textured image!
+    let prior_cluttered = simulate_coarse_neural_prior(
+        &cluttered_img,
+        ext_true,
+        &poses.world_se3_cam_ext,
+        &world_se3_obj,
+        &cluttered_scene.primary,
+        seed ^ 0xA5A5_1234,
+    )?;
+    let hybrid_cluttered = extract_contour_from_prior(
+        &cluttered_img,
+        cell.assumed_calibration(),
+        &assumed_ext_cam,
+        &prior_cluttered,
+        -3.0,
+        &HybridPriorConfig::default(),
+    )?;
+    let cluttered_hybrid_rms = curve_rms_to_shape(
+        &hybrid_cluttered.refined_table_mm,
+        &table_se3_obj,
+        &cluttered_scene.primary,
+    );
+
+    // 2) Full trajectory comparison: CoarseMaskOnly vs HybridSubpixelFromPrior vs FrozenJsonPrior.
+    let mut coarse_cfg = base_cfg.clone();
+    coarse_cfg.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
+    let coarse_log = run_scenario(&coarse_cfg)?;
+
+    let mut hybrid_cfg = base_cfg.clone();
+    hybrid_cfg.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
+    let hybrid_log = run_scenario(&hybrid_cfg)?;
+
+    let mut frozen_cfg = base_cfg;
+    frozen_cfg.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
+        path: "assets/priors/e2_textured_prior.json".to_owned(),
+    };
+    let frozen_log = run_scenario(&frozen_cfg)?;
+
+    let cmp = compare_logs(&coarse_log, &hybrid_log);
+    let improvement = cmp.cross_track_improvement_factor;
+    let success = improvement >= 3.0
+        && hybrid_log.summary.cross_track_rms_mm <= 0.55
+        && frozen_log.summary.cross_track_rms_mm <= 0.55
+        && cluttered_hybrid_rms <= 0.55;
+
+    let cases = vec![
+        E2HybridAblationCase {
+            strategy: "otsu_textured_clutter".to_owned(),
+            initial_acq_rms_mm: otsu_acq_rms,
+            run_cross_track_rms_mm: None,
+            run_cross_track_max_mm: None,
+            provenance: Some("classical_otsu (wrong-distractor / clutter baseline)".to_owned()),
+            diagnostics: None,
+        },
+        E2HybridAblationCase {
+            strategy: "hybrid_textured_clutter".to_owned(),
+            initial_acq_rms_mm: Some(cluttered_hybrid_rms),
+            run_cross_track_rms_mm: None,
+            run_cross_track_max_mm: None,
+            provenance: Some(hybrid_cluttered.prior.provenance_label()),
+            diagnostics: Some(hybrid_cluttered.diagnostics),
+        },
+        E2HybridAblationCase {
+            strategy: "coarse_mask_only".to_owned(),
+            initial_acq_rms_mm: None,
+            run_cross_track_rms_mm: Some(coarse_log.summary.cross_track_rms_mm),
+            run_cross_track_max_mm: Some(coarse_log.summary.cross_track_max_mm),
+            provenance: coarse_log.summary.prior_provenance.clone(),
+            diagnostics: None,
+        },
+        E2HybridAblationCase {
+            strategy: "hybrid_subpixel".to_owned(),
+            initial_acq_rms_mm: None,
+            run_cross_track_rms_mm: Some(hybrid_log.summary.cross_track_rms_mm),
+            run_cross_track_max_mm: Some(hybrid_log.summary.cross_track_max_mm),
+            provenance: hybrid_log.summary.prior_provenance.clone(),
+            diagnostics: None,
+        },
+        E2HybridAblationCase {
+            strategy: "frozen_json_hybrid".to_owned(),
+            initial_acq_rms_mm: None,
+            run_cross_track_rms_mm: Some(frozen_log.summary.cross_track_rms_mm),
+            run_cross_track_max_mm: Some(frozen_log.summary.cross_track_max_mm),
+            provenance: frozen_log.summary.prior_provenance.clone(),
+            diagnostics: None,
+        },
+    ];
+
+    Ok(E2HybridAblationReport {
+        seed,
+        cases,
+        hybrid_vs_coarse_improvement_factor: improvement,
+        success,
+    })
+}
+
+/// Generate the canonical frozen JSON prior fixtures into `assets/priors/`.
+pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(out_dir)?;
+
+    let write_for = |scenario: ScenarioId, filename: &str| -> Result<()> {
+        let cfg = ScenarioConfig::preset(scenario);
+        let cell = Workcell::new(&cfg.calibration_mismatch)?;
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let ext_true = &cell.true_calibration().inner().external;
+        let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+        let table_se3_obj = cfg.initial_object_pose.to_isometry();
+        let world_se3_obj = poses.world_se3_table * table_se3_obj;
+        let shape = crate::image_runner::scene_shape_for_preset(cfg.shape_preset);
+        let mut rng = vg_core::DeterministicRng::new(cfg.seed);
+        let ext_img = render_planar_image(
+            &ext_cache,
+            &poses.world_se3_cam_ext,
+            &world_se3_obj,
+            &shape,
+            &cfg.render,
+            &mut rng,
+        );
+        let mut proposal = simulate_coarse_neural_prior(
+            &ext_img,
+            ext_true,
+            &poses.world_se3_cam_ext,
+            &world_se3_obj,
+            &shape.primary,
+            cfg.seed ^ 0xA5A5_1234,
+        )?;
+        proposal.provider = "frozen_sam2_fixture".to_owned();
+        proposal.model_version = "sam2.1-hiera-tiny-frozen-v1".to_owned();
+        let json = serde_json::to_string_pretty(&proposal)?;
+        std::fs::write(out_dir.join(filename), format!("{json}\n"))?;
+        Ok(())
+    };
+
+    write_for(
+        ScenarioId::E2HybridTexturedAblation,
+        "e2_textured_prior.json",
+    )?;
+    write_for(ScenarioId::E6TeachRepeatVariant, "e6_variant_prior.json")?;
+    let _ = Pose2D::identity();
+    Ok(())
+}
+
+/// Extract the initial 640×480 external-camera overlay snapshot for Studio UI display.
+pub fn extract_external_overlay_for_run(
+    cfg: &ScenarioConfig,
+) -> Result<vg_core::OverlaySnapshot2D> {
+    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let ext_true = &cell.true_calibration().inner().external;
+    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+    let table_se3_obj = cfg.initial_object_pose.to_isometry();
+    let world_se3_obj = poses.world_se3_table * table_se3_obj;
+    let scene_shape = crate::image_runner::scene_shape_for_preset(cfg.shape_preset);
+    let mut rng = vg_core::DeterministicRng::new(cfg.seed);
+    let ext_render_cfg = if matches!(cfg.external_prior_mode, ExternalPriorMode::Otsu) {
+        RenderConfig::default()
+    } else {
+        cfg.render.clone()
+    };
+    let ext_img = render_planar_image(
+        &ext_cache,
+        &poses.world_se3_cam_ext,
+        &world_se3_obj,
+        &scene_shape,
+        &ext_render_cfg,
+        &mut rng,
+    );
+    let assumed_ext_cam = cell
+        .assumed_calibration()
+        .inner()
+        .external
+        .parent_se3_camera;
+    if cfg.id == ScenarioId::E1ExternalLineOpenLoop {
+        let line = vg_perception::extract_line_lsd(
+            &ext_img,
+            cell.assumed_calibration(),
+            &assumed_ext_cam,
+        )?;
+        Ok(line.overlay)
+    } else {
+        let acq = acquire_external_contour_for_mode(
+            &cfg.external_prior_mode,
+            &ext_img,
+            cell.assumed_calibration(),
+            &assumed_ext_cam,
+            ext_true,
+            &poses.world_se3_cam_ext,
+            &world_se3_obj,
+            &scene_shape.primary,
+            cfg.contour_offset_mm,
+            cfg.seed,
+        )?;
+        Ok(acq.overlay)
+    }
+}

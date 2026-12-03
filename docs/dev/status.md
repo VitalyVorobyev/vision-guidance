@@ -1,17 +1,17 @@
 # Implementation Status
 
-Last updated: PR #7 (`feat/e3-ekf-multirate-recovery`, 2026-12-03).
+Last updated: PR #8 (`feat/hybrid-semantic-to-subpixel`, 2026-12-03).
 
 ## Crate & Component Matrix
 
 | Component | Status | Notes |
 |---|---|---|
-| `vg-core` | Implemented (PR #1, PR #5–#7) | Frames/units, `CalibrationBridge`, `TrueCalibration`/`AssumedCalibration`, `CalibrationUncertainty`, `TaskCovariance2D`, `RecoveryEvent` (`Tier2LocalRecovered`, `Tier3GlobalProposalAccepted`, `Tier3GlobalProposalRejected`, `SafeStopLatched`), `ObservationSummary::is_predicted`, `StepRecord::nees`, `DeterministicRng`, `ExperimentLog` schema. |
+| `vg-core` | Implemented (PR #1, PR #5–#8) | Frames/units, `CalibrationBridge`, `TrueCalibration`/`AssumedCalibration`, `CalibrationUncertainty`, `TaskCovariance2D`, `RecoveryEvent`, `ObservationSummary::is_predicted`, `RunSummary::prior_provenance`, `DeterministicRng`, `ExperimentLog` schema. |
 | `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6) | Incremental UR5e workcell (`etendue`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` SDF + texture/glare/motion-blur `RayCache` rasterizer. |
-| `vg-perception` | Implemented (PR #3, PR #6, PR #7) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection & ray-plane `TaskCovariance2D`, plus `reacquire` 3-tier hierarchical tracker (`EdgeTracker` -> `corr::displacement` -> slow `ShapeMatcher` + native `EdgeTracker` geometric consistency gate). |
+| `vg-perception` | Implemented (PR #3, PR #6–#8) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection & ray-plane `TaskCovariance2D`, `reacquire` 3-tier recovery, plus `prior` (`RegionPriorProvider`, `ClassicalOtsuProvider`, `PerturbedMaskPriorProvider`, `JsonFilePriorProvider`, optional `ml-bridge` `HttpPriorClient`, two-pass `extract_contour_from_prior`). |
 | `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy` + `InnovationGate` + timestamp-aware Darboux-frame `EdgeStateEstimator` EKF velocity feedforward & bounded prediction), `OpenLoopPathController`, `SafetyMonitor`. |
-| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#7) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95% coverage, sweeps, E2 suite, `bench` harness, and E3 dynamic/multirate recovery suite. |
-| `vg-server` & `web/` | Implemented (PR #4, PR #6, PR #7) | Axum API + `@vitavision/*` Guidance Studio (3D cell, 2D stage with `2σ` overlay, PlaybackBar **Multirate Event Track** + `EKF PRED` badge, `±2σ` telemetry, `ComparePanel` E0/E3/E4 presets, Sweep/Log). |
+| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#8) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95% coverage, sweeps, E2/E3/E6 suites (`vg-cli e2-hybrid`), `bench` harness, and `assets/priors/` frozen JSON fixtures. |
+| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#8) | Axum API + `@vitavision/*` Guidance Studio (5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0/E2/E3/E4 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
 
 ## Measured Experiment Results
 
@@ -68,7 +68,19 @@ Last updated: PR #7 (`feat/e3-ekf-multirate-recovery`, 2026-12-03).
 | `e3_multirate_occlusion_recovery` | `0.5 s` occlusion + `7.5/3.5 mm` jump + `4 Hz` `ShapeMatcher` | 303 | 2.412 | — | `recoveries = 4`, `accepted_tier3 = 2`, mean recovery `0.128 s` |
 | `e3_false_proposal_rejection` | 3 adversarial `+28/-22 mm, +25 deg` global proposals | 304 | 0.476 | — | `rejected = 3/3`, **`false_recovery_count = 0`** |
 
+### PR #8 E2 Hybrid Semantic-to-Subpixel Ablation & E6 Teach-and-Repeat (`SyntheticImage`)
+
+| Scenario / Strategy | Fidelity | Seed | CT / Acq RMS (mm) | Max (mm) | Yaw RMS (deg) | Notes |
+|---|---|---:|---:|---:|---:|---|
+| `otsu_textured_clutter` | `SyntheticImage` | 203 | 94.542 | — | — | Naive Otsu locks onto background clutter distractor |
+| `hybrid_textured_clutter` | `SyntheticImage` | 203 | **0.474** | — | — | Same cluttered frame via `RegionPriorProvider` + two-pass `EdgeTracker` |
+| `e2_hybrid_textured_ablation` (`CoarseMaskOnly`) | `SyntheticImage` | 203 | 1.414 | 2.917 | — | Unrefined noisy mask fails sub-mm accuracy |
+| `e2_hybrid_textured_ablation` (`HybridSubpixelFromPrior`) | `SyntheticImage` | 203 | **0.457** | **0.576** | — | **3.09× lower CT RMS** than coarse mask (`mean_shift` snapped to true edge) |
+| `e2_hybrid_textured_ablation` (`FrozenJsonPrior`) | `SyntheticImage` | 203 | **0.457** | **0.576** | — | Replays `assets/priors/e2_textured_prior.json` bit-identically without Python |
+| `e6_teach_repeat_rigid` | `SyntheticImage` | 601 | **0.152** | **0.372** | 3.096 | Rigid `+18/-12 mm, +14 deg` shift with `-2.5 mm` taught metric offset |
+| `e6_teach_repeat_variant` | `SyntheticImage` | 602 | **0.212** | **0.371** | 3.515 | Scaled `136×88 mm` plate variant from `assets/priors/e6_variant_prior.json` |
+
 ## Known Limitations
 
 - `vg_core::bridge` supports `ProjectionParams::Pinhole`, `DistortionParams::None | BrownConrady5`, and `SensorParams::Identity` (Scheimpflug tilt is rejected explicitly).
-- E5 (3D stereo/laser surface following), E6 (teach & repeat), hybrid semantic-to-subpixel E2 ablation, and E7 (i.MX95 / physical adapters) remain post-E3 tracks.
+- E5 3D laser-stripe surface following, active optical viewpoint control, and Mode C / i.MX95 embedded parity contracts remain on the PR #9–#10 track.

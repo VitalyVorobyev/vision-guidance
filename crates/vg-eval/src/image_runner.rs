@@ -31,6 +31,7 @@ use vg_sim::{
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
+use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
@@ -72,15 +73,20 @@ pub fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
             half_width_mm: 24.0,
         }),
         ShapePreset::Plate => SceneShapeSpec::single(PlanarShape::Plate {
-            width_mm: 105.0,
+            width_mm: 112.0,
             height_mm: 72.0,
-            corner_radius_mm: 8.0,
+            corner_radius_mm: 28.0,
         }),
         ShapePreset::Kidney => SceneShapeSpec::single(PlanarShape::default_kidney()),
         ShapePreset::BracketL => SceneShapeSpec::single(PlanarShape::default_bracket()),
         ShapePreset::PlateWithHole => {
             SceneShapeSpec::single(PlanarShape::default_plate_with_hole())
         }
+        ShapePreset::PlateVariant => SceneShapeSpec::single(PlanarShape::Plate {
+            width_mm: 136.0,
+            height_mm: 88.0,
+            corner_radius_mm: 34.0,
+        }),
     }
 }
 
@@ -256,12 +262,20 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     let initial_world_se3_obj = true_poses_init.world_se3_table * initial_table_se3_obj;
     let scene_shape = scene_shape_for_preset(cfg.shape_preset);
 
+    let ext_render_cfg = if matches!(
+        cfg.external_prior_mode,
+        crate::scenarios::ExternalPriorMode::Otsu
+    ) {
+        RenderConfig::default()
+    } else {
+        cfg.render.clone()
+    };
     let ext_img = render_planar_image(
         &ext_cache,
         &true_poses_init.world_se3_cam_ext,
         &initial_world_se3_obj,
         &scene_shape,
-        &RenderConfig::default(),
+        &ext_render_cfg,
         &mut rng,
     );
 
@@ -272,8 +286,8 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         .parent_se3_camera;
     let assumed_table = cell.assumed_calibration().inner().world_se3_table;
 
-    // E1 uses LSD external line extraction; E2/E4 use unknown contour extraction.
-    let (prior_curve_opt, waypoints_world_m, tangents_world, mut init_overlay) = if cfg.id
+    // E1 uses LSD external line extraction; E2/E4/E6 use Otsu or hybrid prior acquisition.
+    let (prior_curve_opt, waypoints_world_m, tangents_world, prior_provenance) = if cfg.id
         == crate::ScenarioId::E1ExternalLineOpenLoop
     {
         let line = extract_line_lsd(&ext_img, cell.assumed_calibration(), &assumed_ext_cam)?;
@@ -289,19 +303,27 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             ]);
             tans.push(line.tangent_world);
         }
-        (None, wps, tans, Some(line.overlay))
+        (None, wps, tans, None)
     } else {
-        let extracted = extract_unknown_contour(
+        let acq = acquire_external_contour_for_mode(
+            &cfg.external_prior_mode,
             &ext_img,
             cell.assumed_calibration(),
             &assumed_ext_cam,
-            None,
+            ext_true,
+            &true_poses_init.world_se3_cam_ext,
+            &initial_world_se3_obj,
+            &scene_shape.primary,
             cfg.contour_offset_mm,
-            &ContourExtractConfig::default(),
+            cfg.seed,
         )?;
 
-        // Build open-loop fallback waypoints from the extracted refined metric curve.
-        let resampled = extracted.refined_table_mm.resample(2.5)?;
+        let wp_source = if cfg.contour.desired_lateral_offset_mm.abs() > 1e-6 {
+            &acq.offset_table_mm
+        } else {
+            &acq.prior_table_mm
+        };
+        let resampled = wp_source.resample(2.5)?;
         let frames = resampled.frames(6.0)?;
         let mut wps = Vec::with_capacity(resampled.points().len());
         let mut tans = Vec::with_capacity(resampled.points().len());
@@ -317,12 +339,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             wps.push([p_w.x, p_w.y, p_w.z]);
             tans.push([t_w.x / tn, t_w.y / tn]);
         }
-        (
-            Some(extracted.refined_table_mm),
-            wps,
-            tans,
-            Some(extracted.overlay),
-        )
+        (Some(acq.prior_table_mm), wps, tans, acq.provenance)
     };
 
     // Place camera at start of extracted path via IK.
@@ -411,11 +428,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         let true_world_se3_obj = poses.world_se3_table * true_table_se3_obj;
         let assumed_cam_pose_now = cell.assumed_world_se3_cam_eih(&q);
 
-        let mut step_overlay = if step_idx == 0 {
-            init_overlay.take()
-        } else {
-            None
-        };
+        let mut step_overlay = None;
         let mut recovery_event: Option<RecoveryEvent> = None;
 
         // Slow asynchronous Tier-3 global relocalization capture (when enabled).
@@ -785,8 +798,15 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         let (_b_mm, sdf_mm, true_cw_tan) = scene_shape
             .primary
             .nearest_boundary_and_tangent_mm(tcp_xy_mm);
-        // Inside part (sdf < 0) is +normal side of CW contour.
-        let cross_track_mm = (-sdf_mm) - cfg.contour.desired_lateral_offset_mm;
+        let signed_sdf_along_n = if active_prior_curve
+            .as_ref()
+            .is_some_and(|c| c.signed_area().unwrap_or(0.0) < 0.0)
+        {
+            sdf_mm
+        } else {
+            -sdf_mm
+        };
+        let cross_track_mm = signed_sdf_along_n - cfg.contour.desired_lateral_offset_mm;
         let tcp_x_in_obj = tcp_in_obj.rotation * Vector3::x();
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
@@ -854,6 +874,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
 
     let total_wall_time_ms = run_start.elapsed().as_secs_f64() * 1000.0;
     let mut summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
+    summary.prior_provenance = prior_provenance;
 
     if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
         let suite = run_e2_contour_suite(cfg.seed)?;

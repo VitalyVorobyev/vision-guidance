@@ -25,12 +25,14 @@ export function CameraStage2D() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const setActiveCamera = useGuidanceStore((s) => s.setActiveCamera);
   const frameData = useGuidanceStore((s) => s.frameData);
+  const runData = useGuidanceStore((s) => s.runData);
   const loadingFrame = useGuidanceStore((s) => s.loadingFrame);
 
   const [view, setView] = useState<StageView | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [showPrior, setShowPrior] = useState(true);
-  const [showTracked, setShowTracked] = useState(true);
+  const [showRefined, setShowRefined] = useState(true);
+  const [showOffset, setShowOffset] = useState(true);
   const [showUncertainty, setShowUncertainty] = useState(true);
   const [showStations, setShowStations] = useState(true);
 
@@ -38,11 +40,17 @@ export function CameraStage2D() {
     if (!frameData) return [];
     const items: PolylineSetItem[] = [];
     for (const pl of frameData.overlay.polylines) {
-      const isPrior = pl.label === "prior_arc" || pl.label === "raw_mask";
+      const isPrior =
+        pl.label === "semantic_prior" || pl.label === "prior_arc" || pl.label === "raw_mask";
+      const isOffset = pl.label === "offset_contour" || pl.label === "target";
       const isUncertainty = pl.label === "uncertainty_2sigma";
+      const isRefined = !isPrior && !isOffset && !isUncertainty;
+
       if (isPrior && !showPrior) continue;
+      if (isOffset && !showOffset) continue;
       if (isUncertainty && !showUncertainty) continue;
-      if (!isPrior && !isUncertainty && !showTracked) continue;
+      if (isRefined && !showRefined) continue;
+
       const flat: number[] = [];
       for (const [u, v] of pl.points) {
         flat.push(u, v);
@@ -50,14 +58,22 @@ export function CameraStage2D() {
       if (pl.closed && pl.points.length > 0) {
         flat.push(pl.points[0]![0], pl.points[0]![1]);
       }
+      const stroke = isPrior
+        ? "#f59e0b"
+        : isOffset
+          ? "#10b981"
+          : isUncertainty
+            ? "#f43f5e"
+            : "#22d3ee";
       items.push({
         id: pl.label,
         points: flat,
-        stroke: isPrior ? "#f59e0b" : isUncertainty ? "#f43f5e" : "#06b6d4",
+        stroke,
+        ...(isPrior ? { dash: [5, 4] } : {}),
       });
     }
     return items;
-  }, [frameData, showPrior, showTracked, showUncertainty]);
+  }, [frameData, showPrior, showRefined, showOffset, showUncertainty]);
 
   const stationPoints: PointSetItem[] = useMemo(() => {
     if (!frameData || !showStations) return [];
@@ -66,13 +82,15 @@ export function CameraStage2D() {
       x: pt.u,
       y: pt.v,
       kind: pt.valid ? "circle" : "cross",
-      color: pt.valid ? "#22c55e" : "#ef4444",
+      color: pt.valid ? "#84cc16" : "#ef4444",
     }));
   }, [frameData, showStations]);
 
+  const provenance = runData?.log.summary.prior_provenance;
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-surface">
-      <div className="flex shrink-0 items-center justify-between border-b border-line px-2.5 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-line px-2.5 py-1.5">
         <ChoiceGroup
           ariaLabel="Camera view"
           value={activeCamera}
@@ -80,6 +98,13 @@ export function CameraStage2D() {
           onValueChange={setActiveCamera}
         />
         <div className="flex items-center gap-1.5">
+          {provenance && (
+            <span title={provenance}>
+              <Badge tone="info">
+                Prior: {provenance.split("·")[0]?.trim() ?? provenance}
+              </Badge>
+            </span>
+          )}
           {loadingFrame && <Badge tone="info">Syncing…</Badge>}
           {frameData && (
             <Badge tone="normal">
@@ -103,8 +128,14 @@ export function CameraStage2D() {
                 <StageToolbarDivider />
                 <StageLayersMenu
                   layers={[
-                    { id: "prior", label: "Prior / Mask", swatch: "#f59e0b", visible: showPrior },
-                    { id: "tracked", label: "Tracked Edge", swatch: "#06b6d4", visible: showTracked },
+                    { id: "prior", label: "Semantic Prior", swatch: "#f59e0b", visible: showPrior },
+                    {
+                      id: "refined",
+                      label: "Subpixel Refined",
+                      swatch: "#22d3ee",
+                      visible: showRefined,
+                    },
+                    { id: "offset", label: "Metric Offset", swatch: "#10b981", visible: showOffset },
                     {
                       id: "uncertainty",
                       label: "2σ Uncertainty",
@@ -113,14 +144,15 @@ export function CameraStage2D() {
                     },
                     {
                       id: "stations",
-                      label: "Caliper Stations",
-                      swatch: "#22c55e",
+                      label: "Calipers",
+                      swatch: "#84cc16",
                       visible: showStations,
                     },
                   ]}
                   onVisibleChange={(id, vis) => {
                     if (id === "prior") setShowPrior(vis);
-                    if (id === "tracked") setShowTracked(vis);
+                    if (id === "refined") setShowRefined(vis);
+                    if (id === "offset") setShowOffset(vis);
                     if (id === "uncertainty") setShowUncertainty(vis);
                     if (id === "stations") setShowStations(vis);
                   }}

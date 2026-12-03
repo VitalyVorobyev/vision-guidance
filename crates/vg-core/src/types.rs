@@ -532,6 +532,9 @@ pub struct RunSummary {
     /// Empirical 95% uncertainty credible-interval coverage percentage.
     #[serde(default)]
     pub uncertainty_coverage_95_pct: Option<f64>,
+    /// Optional semantic prior provenance string (`"provider · model_version · license"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_provenance: Option<String>,
     /// Overall pass/fail verdict against the scenario's declared gate.
     pub success: bool,
     /// Explicit reasons when `success` is `false` or warnings occurred.
@@ -662,6 +665,7 @@ mod tests {
                 false_recovery_count: 0,
                 nees_mean: None,
                 uncertainty_coverage_95_pct: None,
+                prior_provenance: None,
                 success: true,
                 failure_reasons: vec![],
             },

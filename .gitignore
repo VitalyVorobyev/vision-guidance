@@ -8,3 +8,6 @@ web/tsconfig.tsbuildinfo
 *.log
 runs/
 Cargo.lock
+ml/.venv/
+ml/**/__pycache__/
+ml/*.egg-info/

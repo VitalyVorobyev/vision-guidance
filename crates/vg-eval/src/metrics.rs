@@ -283,6 +283,7 @@ pub fn summarize_run(
         false_recovery_count,
         nees_mean,
         uncertainty_coverage_95_pct,
+        prior_provenance: None,
         success: failure_reasons.is_empty(),
         failure_reasons,
     }
