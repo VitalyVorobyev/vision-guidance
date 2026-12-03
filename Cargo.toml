@@ -6,6 +6,7 @@ members = [
     "crates/vg-control",
     "crates/vg-eval",
     "crates/vg-cli",
+    "crates/vg-server",
 ]
 resolver = "3"
 
@@ -38,8 +39,16 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 anyhow = "1"
 approx = "0.5"
+axum = "0.8"
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 libm = "0.2"
+png = "0.18"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Deterministic seeded RNG only (default-features = false excludes OS entropy)
 rand = { version = "0.10", default-features = false }

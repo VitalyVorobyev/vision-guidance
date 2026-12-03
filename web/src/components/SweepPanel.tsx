@@ -1,0 +1,154 @@
+import { useMemo } from "react";
+import { LineChart, type Series } from "@vitavision/charts";
+import { Badge, Button, Table, type Column } from "@vitavision/ui";
+import { Activity, RefreshCw } from "lucide-react";
+import { useGuidanceStore } from "../store/useGuidanceStore";
+import type { StepRecord, SweepPoint } from "../types/api";
+
+export function SweepPanel() {
+  const activeScenario = useGuidanceStore((s) => s.activeScenario);
+  const sweepData = useGuidanceStore((s) => s.sweepData);
+  const loadingSweep = useGuidanceStore((s) => s.loadingSweep);
+  const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
+  const runData = useGuidanceStore((s) => s.runData);
+  const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
+
+  const sweepSeries: Series[] = useMemo(() => {
+    if (sweepData.length === 0) return [];
+    return [
+      {
+        name: "Cross-Track RMS (mm)",
+        points: sweepData.map((p) => ({ x: p.param_value, y: p.cross_track_rms_mm })),
+      },
+      {
+        name: "Yaw RMS (deg)",
+        points: sweepData.map((p) => ({ x: p.param_value, y: p.yaw_rms_deg })),
+      },
+    ];
+  }, [sweepData]);
+
+  const sweepColumns: Column<SweepPoint>[] = useMemo(
+    () => [
+      { key: "delay", header: "Delay (ms)", numeric: true, cell: (r) => r.param_value.toFixed(0) },
+      {
+        key: "ct",
+        header: "CT RMS (mm)",
+        numeric: true,
+        cell: (r) => r.cross_track_rms_mm.toFixed(3),
+      },
+      {
+        key: "max",
+        header: "CT Max (mm)",
+        numeric: true,
+        cell: (r) => r.cross_track_max_mm.toFixed(3),
+      },
+      { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg.toFixed(3) },
+      {
+        key: "gate",
+        header: "Gate",
+        cell: (r) => (
+          <Badge tone={r.success ? "normal" : "defect"}>{r.success ? "PASS" : "FAIL"}</Badge>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const stepRows = useMemo(() => {
+    const steps = runData?.log.steps ?? [];
+    // Sample every 10th step (10 Hz summary) for crisp readable log inspection.
+    return steps.filter((_, idx) => idx % 10 === 0);
+  }, [runData]);
+
+  const stepColumns: Column<StepRecord>[] = useMemo(
+    () => [
+      { key: "step", header: "Step", numeric: true, cell: (r) => String(r.step) },
+      { key: "t", header: "t_sim (s)", numeric: true, cell: (r) => r.sim_time_s.toFixed(2) },
+      {
+        key: "obs",
+        header: "Obs",
+        cell: (r) => (
+          <Badge tone={r.observation.status === "valid" || r.observation.status === "delayed" ? "normal" : "defect"}>
+            {r.observation.status}
+          </Badge>
+        ),
+      },
+      {
+        key: "ctrl",
+        header: "Ctrl",
+        cell: (r) => <Badge tone={r.command.status === "stopped" ? "defect" : "info"}>{r.command.status}</Badge>,
+      },
+      {
+        key: "ct",
+        header: "True CT (mm)",
+        numeric: true,
+        cell: (r) => r.error.cross_track_mm.toFixed(3),
+      },
+      {
+        key: "obs_lat",
+        header: "Obs Lat (mm)",
+        numeric: true,
+        cell: (r) =>
+          r.observation.observed_lateral_mm !== null
+            ? r.observation.observed_lateral_mm.toFixed(3)
+            : "—",
+      },
+      {
+        key: "inspect",
+        header: "Jump",
+        cell: (r) => (
+          <Button size="sm" variant="secondary" onClick={() => setStepIndex(r.step)}>
+            Inspect
+          </Button>
+        ),
+      },
+    ],
+    [setStepIndex],
+  );
+
+  return (
+    <div className="flex h-full flex-col gap-3 overflow-y-auto bg-ground p-3">
+      <div className="flex items-center justify-between rounded-panel border border-line bg-surface p-2.5">
+        <div className="flex items-center gap-2 text-xs font-medium text-fg">
+          <Activity className="size-4 text-signal" />
+          <span>Latency Sweep ({activeScenario})</span>
+        </div>
+        <Button size="sm" onClick={() => void runLatencySweep()} disabled={loadingSweep}>
+          <RefreshCw className={`size-3.5 ${loadingSweep ? "animate-spin" : ""}`} />
+          Run 0–120 ms Sweep
+        </Button>
+      </div>
+
+      {sweepData.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="rounded-panel border border-line bg-surface p-2.5">
+            <LineChart
+              series={sweepSeries}
+              label="Error vs Observation Transport Delay"
+              xLabel="Delay (ms)"
+              yLabel="RMS error"
+              height={210}
+            />
+          </div>
+          <div className="rounded-panel border border-line bg-surface">
+            <Table
+              columns={sweepColumns}
+              rows={sweepData}
+              rowKey={(r) => String(r.param_value)}
+              caption="Latency sweep points"
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-panel border border-line bg-surface">
+        <Table
+          columns={stepColumns}
+          rows={stepRows}
+          rowKey={(r) => String(r.step)}
+          caption="Sampled ExperimentLog (truth vs assumed observation)"
+        />
+      </div>
+    </div>
+  );
+}

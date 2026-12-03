@@ -1,0 +1,206 @@
+import { useMemo } from "react";
+import { LineChart, type Series } from "@vitavision/charts";
+import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
+import { GitCompare, RefreshCw } from "lucide-react";
+import { useGuidanceStore } from "../store/useGuidanceStore";
+import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
+
+const COMPARE_PRESETS: ChoiceOption<
+  "e4_feedback_vs_open" | "e0_pbvs_vs_ibvs" | "e0_calib_mismatch"
+>[] = [
+  {
+    value: "e4_feedback_vs_open",
+    label: "E4: Closed-Loop vs Open-Loop",
+    tooltip: "Compare image-driven eye-in-hand feedback against open-loop under step disturbance",
+  },
+  {
+    value: "e0_pbvs_vs_ibvs",
+    label: "E0: PBVS vs IBVS",
+    tooltip: "Compare 6-DOF position-based vs image-based visual servoing",
+  },
+  {
+    value: "e0_calib_mismatch",
+    label: "E0: Calib Mismatch vs Nominal",
+    tooltip: "Compare unmodeled 3 mm / 1.5 deg hand-eye offset against nominal calibration",
+  },
+];
+
+interface DeltaRow {
+  key: string;
+  metric: string;
+  baseline: string;
+  candidate: string;
+  delta: string;
+  improved: boolean | null;
+}
+
+export function ComparePanel() {
+  const comparePreset = useGuidanceStore((s) => s.comparePreset);
+  const compareData = useGuidanceStore((s) => s.compareData);
+  const loadingCompare = useGuidanceStore((s) => s.loadingCompare);
+  const runCompare = useGuidanceStore((s) => s.runCompare);
+
+  const errorSeries: Series[] = useMemo(() => {
+    if (!compareData) return [];
+    return [
+      {
+        name: `Baseline (${compareData.baseline.log.scenario_id})`,
+        points: compareData.baseline.log.steps.map((s) => ({
+          x: s.sim_time_s,
+          y: Math.abs(s.error.cross_track_mm),
+        })),
+      },
+      {
+        name: `Candidate (${compareData.candidate.log.scenario_id})`,
+        points: compareData.candidate.log.steps.map((s) => ({
+          x: s.sim_time_s,
+          y: Math.abs(s.error.cross_track_mm),
+        })),
+      },
+    ];
+  }, [compareData]);
+
+  const rows: DeltaRow[] = useMemo(() => {
+    if (!compareData) return [];
+    const a = compareData.baseline.log.summary;
+    const b = compareData.candidate.log.summary;
+    const d = compareData.comparison;
+    return [
+      {
+        key: "ct_rms",
+        metric: "Cross-Track RMS (mm)",
+        baseline: a.cross_track_rms_mm.toFixed(3),
+        candidate: b.cross_track_rms_mm.toFixed(3),
+        delta: `${d.delta_cross_track_rms_mm >= 0 ? "+" : ""}${d.delta_cross_track_rms_mm.toFixed(3)}`,
+        improved:
+          d.delta_cross_track_rms_mm < -1e-4
+            ? true
+            : d.delta_cross_track_rms_mm > 1e-4
+              ? false
+              : null,
+      },
+      {
+        key: "ct_max",
+        metric: "Cross-Track Max (mm)",
+        baseline: a.cross_track_max_mm.toFixed(3),
+        candidate: b.cross_track_max_mm.toFixed(3),
+        delta: `${d.delta_cross_track_max_mm >= 0 ? "+" : ""}${d.delta_cross_track_max_mm.toFixed(3)}`,
+        improved:
+          d.delta_cross_track_max_mm < -1e-4
+            ? true
+            : d.delta_cross_track_max_mm > 1e-4
+              ? false
+              : null,
+      },
+      {
+        key: "yaw_rms",
+        metric: "Yaw RMS (deg)",
+        baseline: a.yaw_rms_deg.toFixed(3),
+        candidate: b.yaw_rms_deg.toFixed(3),
+        delta: `${d.delta_yaw_rms_deg >= 0 ? "+" : ""}${d.delta_yaw_rms_deg.toFixed(3)}`,
+        improved:
+          d.delta_yaw_rms_deg < -1e-4 ? true : d.delta_yaw_rms_deg > 1e-4 ? false : null,
+      },
+      {
+        key: "cov",
+        metric: "Tracking Coverage (%)",
+        baseline: a.tracking_coverage_pct.toFixed(1),
+        candidate: b.tracking_coverage_pct.toFixed(1),
+        delta: `${(b.tracking_coverage_pct - a.tracking_coverage_pct).toFixed(1)}%`,
+        improved: null,
+      },
+    ];
+  }, [compareData]);
+
+  const columns: Column<DeltaRow>[] = useMemo(
+    () => [
+      { key: "metric", header: "Metric", cell: (r) => <span className="text-xs font-medium">{r.metric}</span> },
+      { key: "base", header: "Baseline", numeric: true, cell: (r) => r.baseline },
+      { key: "cand", header: "Candidate", numeric: true, cell: (r) => r.candidate },
+      {
+        key: "delta",
+        header: "Delta",
+        numeric: true,
+        cell: (r) => (
+          <Badge
+            tone={r.improved === true ? "normal" : r.improved === false ? "defect" : "info"}
+          >
+            {r.delta}
+          </Badge>
+        ),
+      },
+    ],
+    [],
+  );
+
+  return (
+    <div className="flex h-full flex-col gap-3 overflow-y-auto bg-ground p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-line bg-surface p-2.5">
+        <div className="flex items-center gap-2">
+          <GitCompare className="size-4 text-signal" />
+          <ChoiceGroup
+            ariaLabel="Comparison preset"
+            value={comparePreset}
+            options={COMPARE_PRESETS}
+            onValueChange={(p) => void runCompare(p)}
+          />
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => void runCompare()} disabled={loadingCompare}>
+          <RefreshCw className={`size-3.5 ${loadingCompare ? "animate-spin" : ""}`} />
+          Re-run Comparison
+        </Button>
+      </div>
+
+      {compareData ? (
+        <>
+          <ReadoutStrip
+            items={[
+              {
+                label: "Improvement",
+                value: `${compareData.comparison.cross_track_improvement_factor.toFixed(2)}×`,
+              },
+              {
+                label: "Baseline Verdict",
+                value: compareData.baseline.log.summary.success ? "PASS" : "FAIL",
+              },
+              {
+                label: "Candidate Verdict",
+                value: compareData.candidate.log.summary.success ? "PASS" : "FAIL",
+              },
+              {
+                label: "Wall Time",
+                value: `${(
+                  compareData.baseline.log.summary.total_wall_time_ms +
+                  compareData.candidate.log.summary.total_wall_time_ms
+                ).toFixed(0)} ms`,
+              },
+            ]}
+          />
+
+          <div className="rounded-panel border border-line bg-surface p-2.5">
+            <LineChart
+              series={errorSeries}
+              label="Absolute Cross-Track Error Over Simulated Time"
+              xLabel="Simulated time (s)"
+              yLabel="|cross_track| (mm)"
+              height={240}
+            />
+          </div>
+
+          <div className="rounded-panel border border-line bg-surface">
+            <Table
+              columns={columns}
+              rows={rows}
+              rowKey={(r) => r.key}
+              caption="Side-by-side deterministic comparison"
+            />
+          </div>
+        </>
+      ) : (
+        <div className="grid flex-1 place-items-center text-xs text-fg-muted">
+          Running paired experiment comparison…
+        </div>
+      )}
+    </div>
+  );
+}

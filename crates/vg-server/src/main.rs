@@ -1,0 +1,57 @@
+//! Local Axum server entrypoint for Vision Guidance Studio.
+
+use std::fs;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::Parser;
+use tracing::info;
+use vg_core::ExperimentLog;
+use vg_server::{AppState, build_router};
+
+#[derive(Parser)]
+#[command(
+    name = "vg-server",
+    about = "HTTP/JSON backend for Vision Guidance Studio"
+)]
+struct Args {
+    /// Listen host.
+    #[arg(long, default_value = "127.0.0.1")]
+    host: String,
+    /// Listen port.
+    #[arg(long, default_value_t = 8787)]
+    port: u16,
+    /// Optional path to built SPA directory (e.g. `web/dist`).
+    #[arg(long)]
+    static_dir: Option<PathBuf>,
+    /// Optional saved ExperimentLog JSON to preload as `replay-0`.
+    #[arg(long)]
+    log: Option<PathBuf>,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "vg_server=info,tower_http=info".into()),
+        )
+        .init();
+
+    let args = Args::parse();
+    let state = AppState::new();
+    if let Some(log_path) = args.log {
+        let raw = fs::read_to_string(&log_path)?;
+        let parsed: ExperimentLog = serde_json::from_str(&raw)?;
+        let id = state.preload_log(parsed)?;
+        info!("preloaded {} as {id}", log_path.display());
+    }
+
+    let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;
+    let app = build_router(state, args.static_dir);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    info!("vg-server listening on http://{addr}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}

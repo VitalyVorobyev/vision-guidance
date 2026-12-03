@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: PR #3 (`feat/image-synthesis-and-metrology-e1-e2-e4`, 2026-12-03).
+Last updated: PR #4 (`feat/guidance-studio-workbench`, 2026-12-03).
 
 ## Crate & Component Matrix
 
@@ -11,7 +11,7 @@ Last updated: PR #3 (`feat/image-synthesis-and-metrology-e1-e2-e4`, 2026-12-03).
 | `vg-perception` | Implemented (PR #3) | Image-driven external LSD (`extract_line_lsd`), unknown contour extraction (`extract_unknown_contour` via Otsu -> `boundaries_of_mask` -> two-pass `EdgeTracker` -> `Curve::offset`), and online eye-in-hand `track_local_edge` strictly using `AssumedCalibration`. |
 | `vg-control` | Implemented (PR #2, PR #3) | `DlsVelocityResolver` with adaptive singularity damping, `PbvsController`, `IbvsController`, `ContourFollowerController` (with curvature yaw feedforward), `OpenLoopPathController`, `SafetyMonitor` (`Hold` -> `Stopped`). |
 | `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator, latency sweeps, E2 contour suite, and CLI (`list`, `run`, `compare`, `sweep`, `replay`, `e2-suite`). |
-| `vg-server` & `web/` | Planned (PR #4) | Axum replay/runner API and `@vitavision/*` React Guidance Studio. |
+| `vg-server` & `web/` | Implemented (PR #4) | Axum replay/runner API (`/api/health`, `/api/scenarios`, `/api/run`, `/api/compare`, `/api/sweep`, `/api/runs/:id/frame/:step`) + `@vitavision/*` React Guidance Studio (3D UR5e cell, 2D camera stage, playback bar, telemetry charts, Compare, Sweep/Log). |
 
 ## Measured Experiment Results
 
@@ -42,5 +42,4 @@ Last updated: PR #3 (`feat/image-synthesis-and-metrology-e1-e2-e4`, 2026-12-03).
 ## Known Limitations
 
 - `vg_core::bridge` supports `ProjectionParams::Pinhole`, `DistortionParams::None | BrownConrady5`, and `SensorParams::Identity` (Scheimpflug tilt is rejected explicitly).
-- Interactive Guidance Studio (`vg-server` + `web/`) is planned for PR #4.
 - E3 (dynamic moving objects benchmark), E5 (3D stereo/laser surface following), E6 (teach & repeat), and E7 (i.MX95 / physical adapters) remain post-central-milestone tracks.
