@@ -19,6 +19,7 @@ Notice the strict separation:
 - `vg-perception` and `vg-control` **never** depend on `vg-sim`. They consume `ObservationEnvelope<T>` and `AssumedCalibration` from `vg-core` only.
 - `vg-eval` orchestrates `vg-sim`, `vg-perception`, and `vg-control`, logging both `TrueCalibration`/true poses (for independent evaluation only) and controller inputs.
 - `vg-cli` and `vg-server` are thin shells over `vg-eval`; the React Studio in `web/` is strictly a visual consumer and replay UI.
+- Optional ML region-prior inference lives in an isolated `uv`-managed Python sidecar (`ml/`, communicating over HTTP JSON under `vg-perception --features ml-bridge` or via frozen JSON `assets/priors/`), strictly separated from the deterministic Rust subpixel metrology core.
 
 ## Numbered Invariants
 

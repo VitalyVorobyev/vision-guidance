@@ -18,8 +18,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
 use vg_eval::{
-    ComparisonReport, ControllerMode, ScenarioConfig, ScenarioDescriptor, ScenarioId, ShapePreset,
-    SweepPoint, UncertaintyPolicy, compare_logs, list_scenarios, run_scenario, run_sweep,
+    ComparisonReport, ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioDescriptor,
+    ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy, compare_logs,
+    extract_external_overlay_for_run, list_scenarios, run_scenario, run_sweep,
     scene_shape_for_preset,
 };
 use vg_sim::{
@@ -46,6 +47,7 @@ struct CachedRun {
     eih_cache: RayCache,
     ext_cache: RayCache,
     scene_shape: SceneShapeSpec,
+    ext_overlay: Option<OverlaySnapshot2D>,
 }
 
 /// Shared application state.
@@ -316,6 +318,11 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
             half_width_mm: 24.0,
         })
     };
+    let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        extract_external_overlay_for_run(&cfg).ok()
+    } else {
+        None
+    };
     Ok(CachedRun {
         cfg,
         log,
@@ -323,6 +330,7 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
         eih_cache,
         ext_cache,
         scene_shape,
+        ext_overlay,
     })
 }
 
@@ -457,6 +465,14 @@ async fn compare_handler(
                 ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
             )
         }
+        Some("e2_coarse_vs_hybrid") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
+            base.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
+            (
+                base,
+                ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation),
+            )
+        }
         _ => {
             let b = req
                 .baseline
@@ -580,10 +596,9 @@ async fn frame_handler(
             })
     } else {
         cached
-            .log
-            .steps
-            .first()
-            .and_then(|s| s.overlay.clone())
+            .ext_overlay
+            .clone()
+            .or_else(|| cached.log.steps.first().and_then(|s| s.overlay.clone()))
             .unwrap_or(OverlaySnapshot2D {
                 width: res[0],
                 height: res[1],
