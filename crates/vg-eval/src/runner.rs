@@ -16,7 +16,7 @@ use vg_core::{
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    KinematicActuator, ObservationQueue, Workcell, observe_local_edge_mode_a,
+    ActuatorLimits, ActuatorState, ObservationQueue, Workcell, observe_local_edge_mode_a,
     observe_point_set_mode_a, project_target_points_with_calib,
 };
 
@@ -33,6 +33,17 @@ fn setpoint_target_points_m() -> Vec<[f64; 3]> {
         [0.04, 0.04, 0.0],
         [-0.04, 0.04, 0.0],
     ]
+}
+
+pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
+    if limits.joint_bias_rad.is_empty() {
+        q.to_vec()
+    } else {
+        q.iter()
+            .enumerate()
+            .map(|(i, &qi)| qi + limits.joint_bias_rad.get(i).copied().unwrap_or(0.0))
+            .collect()
+    }
 }
 
 fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> Result<Vec<f64>> {
@@ -83,7 +94,9 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     let initial_world_se3_cam = initial_world_se3_obj * initial_cam_offset * object_se3_cam_goal;
 
     let mut q = solve_initial_q(&cell, &initial_world_se3_cam)?;
+    let mut true_q = apply_joint_bias(&q, &cfg.actuator);
     let mut q_dot = vec![0.0_f64; cell.robot().dof()];
+    let mut act_state = ActuatorState::new(cell.robot().dof());
 
     let target_pts = setpoint_target_points_m();
     let true_eih = &cell.true_calibration().inner().eye_in_hand;
@@ -133,7 +146,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         let step_wall_start = Instant::now();
         let t_sim = step_idx as f64 * cfg.dt_s;
 
-        let poses = cell.resolve_true_poses(&q);
+        let poses = cell.resolve_true_poses(&true_q);
         let true_table_se3_obj = cfg
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, t_sim);
@@ -324,14 +337,15 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             .and_then(|e| e.payload.as_ref())
             .and_then(|p| p.overlay.clone());
 
-        // Step simulated kinematic actuator toward commanded joint velocities.
-        let act = KinematicActuator::step(
+        // Step simulated stateful actuator toward commanded joint velocities.
+        let act = act_state.step(
             cell.robot(),
             &cfg.actuator,
             &q,
             &q_dot,
             &command.joint_vel_rad_s,
             cfg.dt_s,
+            &mut rng,
         );
 
         let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
@@ -355,6 +369,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         });
 
         q = act.q;
+        true_q = act.true_q;
         q_dot = act.q_dot;
     }
 

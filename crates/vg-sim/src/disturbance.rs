@@ -84,6 +84,44 @@ impl ObjectMotion {
     }
 }
 
+/// Staged perception and transport latency distribution (seconds).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PipelineLatencyModel {
+    /// Camera sensor exposure time (s).
+    #[serde(default)]
+    pub exposure_s: f64,
+    /// Sensor readout and frame transfer time (s).
+    #[serde(default)]
+    pub readout_transfer_s: f64,
+    /// Mean perception inference time (s).
+    #[serde(default)]
+    pub inference_mean_s: f64,
+    /// Uniform half-range jitter of inference time (s).
+    #[serde(default)]
+    pub inference_jitter_s: f64,
+    /// Command/observation transport delay (s).
+    #[serde(default)]
+    pub transport_s: f64,
+}
+
+/// 2-state Markov burst frame-loss model.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BurstDropModel {
+    /// Probability of entering a burst-drop state on any captured frame in `[0, 1]`.
+    pub enter_drop_prob: f64,
+    /// Probability of recovering from a burst-drop state on the next frame in `(0, 1]`.
+    pub recover_prob: f64,
+}
+
+impl Default for BurstDropModel {
+    fn default() -> Self {
+        Self {
+            enter_drop_prob: 0.0,
+            recover_prob: 1.0,
+        }
+    }
+}
+
 /// Camera frame rate, transport delay, jitter, dropout windows, and pixel noise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimingPerturbations {
@@ -99,6 +137,12 @@ pub struct TimingPerturbations {
     pub random_dropout_prob: f64,
     /// Gaussian pixel coordinate / sensor noise standard deviation (px).
     pub pixel_noise_std_px: f64,
+    /// Optional staged pipeline latency breakdown (overrides scalar `delay_s`/`jitter_s` when `Some`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline_latency: Option<PipelineLatencyModel>,
+    /// Optional Markov burst frame-loss model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst_drop: Option<BurstDropModel>,
 }
 
 impl Default for TimingPerturbations {
@@ -110,6 +154,8 @@ impl Default for TimingPerturbations {
             dropout_windows: Vec::new(),
             random_dropout_prob: 0.0,
             pixel_noise_std_px: 0.15,
+            pipeline_latency: None,
+            burst_drop: None,
         }
     }
 }

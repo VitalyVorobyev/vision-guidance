@@ -4,6 +4,7 @@
 **/.DS_Store
 web/node_modules
 web/dist
+web/tsconfig.tsbuildinfo
 *.log
 runs/
 Cargo.lock

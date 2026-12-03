@@ -74,6 +74,7 @@ cargo run -p vg-server -- --static-dir web/dist
 - [docs/DESIGN.md](docs/DESIGN.md) — system boundaries, simulation, and data contracts.
 - [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) — staged demonstrators (E0–E7) and evaluation protocol.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — implementation sequence and acceptance gates.
+- [docs/research.md](docs/research.md) — field research landscape, ranked opportunities, and precision intelligent guidance thesis.
 - [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) — upstream repositories, pinned revisions, and integration audit.
 - [docs/dev/system-design.md](docs/dev/system-design.md) — crate architecture, numbered invariants, and ADR index.
 - [docs/dev/status.md](docs/dev/status.md) — living implementation status, measured metrics, and limitations.

@@ -132,6 +132,13 @@ export interface RunSummary {
   mean_latency_ms: number;
   p95_latency_ms: number;
   final_progress_frac: number;
+  control_jerk_rms_rad_s3?: number;
+  along_track_speed_err_rms_mm_s?: number;
+  recovery_count?: number;
+  mean_time_to_recovery_s?: number | null;
+  false_recovery_count?: number;
+  nees_mean?: number | null;
+  uncertainty_coverage_95_pct?: number | null;
   success: boolean;
   failure_reasons: string[];
 }

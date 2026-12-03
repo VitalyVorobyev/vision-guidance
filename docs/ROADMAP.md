@@ -15,6 +15,17 @@ Treat the sequence below as a dependency order, not an inflexible schedule. A tw
 
 Advance to calibrated 3D surface/edge following, teach & repeat across object variants, two-camera coordination, more realistic rendering, embedded deployment and physical-cell validation. Choose priority based on experimental evidence and the team's industrial applications. Do not block the central milestone on these tracks.
 
+### Phase 2 Research & Engineering Sequence (aligned with `docs/research.md`)
+
+| Increment | Focus | Primary Gate |
+|---|---|---|
+| 7 — High-fidelity perturbations & benchmark harness | Staged pipeline latency, Markov burst drops, servo lag/bias, Mode B photometric hazards, Monte Carlo `bench` CLI | Seeded reproducibility + documented baseline degradation |
+| 8 — Uncertainty propagation & covariance-aware control | Analytical ray/hand-eye covariance, glare saturation rejection, Mahalanobis gating, NEES/95% coverage | `CovarianceAware` improves glare RMS over `Nominal`; calibrated NEES |
+| 9 — E3 dynamic tracking & multirate recovery | Timestamp-aware EKF delay comp + 3-tier recovery (`EdgeTracker` -> `TranslationEstimator` -> `ShapeMatcher` gate) | `>= 2x` dynamic RMS reduction; `0` false recoveries on adversarial proposals |
+| 10 — Hybrid neural-to-subpixel (E2 ablation & E6) | `RegionPriorProvider` trait, Python ML sidecar (`ml/`), E2 cluttered ablation & E6 cross-variant teach-and-repeat | Hybrid beats coarse mask by `>= 3x`; cross-variant transfer within gate |
+| 11 — E5 calibrated 3D laser surface/seam following | Calibrated light sheet + `laser_line_to_profile` + continuous Darboux frame + 6-DOF seam servoing | `<= 0.6 mm` tilted / `<= 1.0 mm` curved RMS; grazing-ray `Hold -> Stopped` |
+| 12 — Active viewpoint & Mode C / i.MX95 contracts | Uncertainty/glare viewpoint optimization + `ReplayDatasetManifest` + Verdin i.MX95 parity schema | Active glare avoidance improvement + offline Mode C/`ReplayedReal` ingestion |
+
 ## Parallel tracks (optional)
 
 - Geometry: coordinate the existing vision-metrology backlog and missing boundary/curve operators; use a temporary narrow experimental implementation only when necessary to unblock the demonstrator, with a plan to upstream reusable code.

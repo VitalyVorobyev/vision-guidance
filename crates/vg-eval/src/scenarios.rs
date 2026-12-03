@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D};
-use vg_sim::{ActuatorLimits, CalibrationMismatch, ObjectMotion, TimingPerturbations};
+use vg_sim::{
+    ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, ObjectMotion,
+    PipelineLatencyModel, RenderConfig, TimingPerturbations,
+};
 
 /// Procedural workpiece shape preset for Mode B image experiments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +49,10 @@ pub enum ScenarioId {
     E4OpenLoopBaseline,
     /// E4: Eye-in-hand camera pixel occlusion triggering safe `Hold` -> `Stopped`.
     E4OcclusionHoldStop,
+    /// E4 harsh baseline: low contrast, surface texture, and saturated glare spots.
+    E4HarshPhotometric,
+    /// E4 harsh baseline: servo lag, command delay, staged latency, and Markov burst loss.
+    E4ServoLagBurstLoss,
 }
 
 impl ScenarioId {
@@ -63,6 +70,8 @@ impl ScenarioId {
             Self::E4EyeInHandContourFollow => "e4_eye_in_hand_contour_follow",
             Self::E4OpenLoopBaseline => "e4_open_loop_baseline",
             Self::E4OcclusionHoldStop => "e4_occlusion_hold_stop",
+            Self::E4HarshPhotometric => "e4_harsh_photometric",
+            Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
         }
     }
 
@@ -80,6 +89,8 @@ impl ScenarioId {
             "e4_eye_in_hand_contour_follow" => Some(Self::E4EyeInHandContourFollow),
             "e4_open_loop_baseline" => Some(Self::E4OpenLoopBaseline),
             "e4_occlusion_hold_stop" => Some(Self::E4OcclusionHoldStop),
+            "e4_harsh_photometric" => Some(Self::E4HarshPhotometric),
+            "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
             _ => None,
         }
     }
@@ -182,6 +193,9 @@ pub struct ScenarioConfig {
     /// Optional `[start_s, end_s]` window where rendered eye-in-hand images are occluded.
     #[serde(default)]
     pub render_occlusion_window: Option<(f64, f64)>,
+    /// Mode B rendering appearance and photometric hazard configuration.
+    #[serde(default)]
+    pub render: RenderConfig,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -209,6 +223,7 @@ impl ScenarioConfig {
             shape_preset: ShapePreset::StraightEdge,
             contour_offset_mm: 0.0,
             render_occlusion_window: None,
+            render: RenderConfig::default(),
             gate,
         };
 
@@ -394,6 +409,66 @@ impl ScenarioConfig {
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
+            ScenarioId::E4HarshPhotometric => Self {
+                id,
+                seed: 404,
+                render: RenderConfig {
+                    bg_dn: 78.0,
+                    fg_dn: 136.0,
+                    edge_sigma_mm: 0.34,
+                    grad_x_dn_per_m: 35.0,
+                    noise_std_dn: 4.5,
+                    occlusion_rect_px: None,
+                    fg_texture_amp_dn: 9.0,
+                    bg_texture_amp_dn: 7.0,
+                    texture_freq_per_mm: 0.18,
+                    glare_spots: vec![
+                        GlareSpot {
+                            center_obj_mm: [28.0, 18.0],
+                            radius_mm: 10.0,
+                            peak_dn: 215.0,
+                        },
+                        GlareSpot {
+                            center_obj_mm: [-22.0, -14.0],
+                            radius_mm: 8.5,
+                            peak_dn: 205.0,
+                        },
+                    ],
+                    motion_blur_samples: 3,
+                },
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
+            },
+            ScenarioId::E4ServoLagBurstLoss => Self {
+                id,
+                seed: 405,
+                actuator: ActuatorLimits {
+                    tau_servo_s: 0.035,
+                    command_delay_steps: 2,
+                    repeatability_std_rad: 1.5e-4,
+                    joint_bias_rad: vec![0.0; 6],
+                    ..ActuatorLimits::default()
+                },
+                timing: TimingPerturbations {
+                    camera_fps: 20.0,
+                    delay_s: 0.0,
+                    jitter_s: 0.0,
+                    dropout_windows: Vec::new(),
+                    random_dropout_prob: 0.0,
+                    pixel_noise_std_px: 0.15,
+                    pipeline_latency: Some(PipelineLatencyModel {
+                        exposure_s: 0.008,
+                        readout_transfer_s: 0.004,
+                        inference_mean_s: 0.018,
+                        inference_jitter_s: 0.004,
+                        transport_s: 0.003,
+                    }),
+                    burst_drop: Some(BurstDropModel {
+                        enter_drop_prob: 0.08,
+                        recover_prob: 0.50,
+                    }),
+                },
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
+            },
         }
     }
 }
@@ -479,6 +554,22 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             slug: ScenarioId::E4OcclusionHoldStop.slug().to_owned(),
             title: "E4: Image Occlusion Hold -> Stop".to_owned(),
             description: "Occludes rendered eye-in-hand camera frames mid-contour to verify EdgeTracker loss reporting and safe latched stop.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4HarshPhotometric,
+            slug: ScenarioId::E4HarshPhotometric.slug().to_owned(),
+            title: "E4: Harsh Photometric Stress Baseline".to_owned(),
+            description: "Low-contrast textured Kidney under localized saturated glare spots and exposure motion blur.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4ServoLagBurstLoss,
+            slug: ScenarioId::E4ServoLagBurstLoss.slug().to_owned(),
+            title: "E4: Servo Lag & Burst Loss Baseline".to_owned(),
+            description: "Staged pipeline latency, Markov burst frame drops, 35 ms servo lag, and 2-step command delay.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },

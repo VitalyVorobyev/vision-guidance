@@ -44,3 +44,4 @@ Notice the strict separation:
 - [ADR 0003](adr/0003-visual-control-and-safety-policy.md): Visual servoing formulations (PBVS, IBVS, contour follower), Jacobian damping, and `Hold`/`Stopped` safety policy.
 - [ADR 0004](adr/0004-fast-image-synthesis-and-metrology-pipeline.md): Mode B SDF image synthesis (`RayCache`) and `vg-perception` (`vision-metrology`) pipeline.
 - [ADR 0005](adr/0005-replay-log-and-workbench-studio.md): Replay log API (`vg-server`) and `@vitavision/*` Guidance Studio (`web/`).
+- [ADR 0006](adr/0006-perturbation-model-and-benchmark-metrics.md): Staged latency, actuator dynamics, Mode B photometric hazards, and Monte Carlo benchmark metrics.

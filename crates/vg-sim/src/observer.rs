@@ -7,8 +7,8 @@ use nalgebra::{Isometry3, Point3};
 use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, CameraId, DeterministicRng, LocalEdgeObservation,
-    ObservationEnvelope, ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
-    PointSetObservation, TrueCalibration,
+    ObservationEnvelope, ObservationStatus, ObservationTimings, OverlayPoint2D, OverlayPolyline2D,
+    OverlaySnapshot2D, PointSetObservation, TrueCalibration,
 };
 use vision_metrology::Point2f;
 use vision_metrology::fit::{FitConfig, fit_line};
@@ -22,6 +22,7 @@ use crate::error::Result;
 pub struct ObservationQueue<T> {
     pending: VecDeque<ObservationEnvelope<T>>,
     seq: u64,
+    in_burst_drop: bool,
 }
 
 impl<T: Clone> Default for ObservationQueue<T> {
@@ -37,11 +38,12 @@ impl<T: Clone> ObservationQueue<T> {
         Self {
             pending: VecDeque::new(),
             seq: 0,
+            in_burst_drop: false,
         }
     }
 
     /// Enqueue a newly captured observation (or a dropped-frame marker) with
-    /// deterministic delay + jitter.
+    /// deterministic staged delay + jitter + optional Markov burst dropouts.
     #[allow(clippy::too_many_arguments)]
     pub fn push_capture(
         &mut self,
@@ -60,20 +62,57 @@ impl<T: Clone> ObservationQueue<T> {
             .iter()
             .any(|&(start, end)| capture_time_s >= start && capture_time_s <= end);
         let random_drop = rng.bernoulli(timing.random_dropout_prob);
+        let burst_drop = if let Some(burst) = timing.burst_drop {
+            if self.in_burst_drop {
+                if rng.bernoulli(burst.recover_prob) {
+                    self.in_burst_drop = false;
+                }
+            } else if rng.bernoulli(burst.enter_drop_prob) {
+                self.in_burst_drop = true;
+            }
+            self.in_burst_drop
+        } else {
+            false
+        };
 
-        let effective_payload = if in_dropout_window || random_drop {
+        let effective_payload = if in_dropout_window || random_drop || burst_drop {
             status = ObservationStatus::Lost;
             None
         } else {
             payload
         };
 
-        let jitter = if timing.jitter_s > 0.0 {
-            rng.uniform_range(-timing.jitter_s, timing.jitter_s)
+        let (timings, delay) = if let Some(pl) = timing.pipeline_latency {
+            let inf_jit = if pl.inference_jitter_s > 0.0 {
+                rng.uniform_range(-pl.inference_jitter_s, pl.inference_jitter_s)
+            } else {
+                0.0
+            };
+            let inf_s = (pl.inference_mean_s + inf_jit).max(0.0);
+            let t = ObservationTimings {
+                exposure_s: pl.exposure_s.max(0.0),
+                readout_s: pl.readout_transfer_s.max(0.0),
+                inference_s: inf_s,
+                transport_s: pl.transport_s.max(0.0),
+            };
+            let total = t.total_delay_s();
+            (t, total)
         } else {
-            0.0
+            let jitter = if timing.jitter_s > 0.0 {
+                rng.uniform_range(-timing.jitter_s, timing.jitter_s)
+            } else {
+                0.0
+            };
+            let delay = (timing.delay_s + jitter).max(0.0);
+            (
+                ObservationTimings {
+                    transport_s: delay,
+                    ..ObservationTimings::default()
+                },
+                delay,
+            )
         };
-        let delay = (timing.delay_s + jitter).max(0.0);
+
         if status == ObservationStatus::Valid && delay > 1e-4 {
             status = ObservationStatus::Delayed;
         }
@@ -91,6 +130,7 @@ impl<T: Clone> ObservationQueue<T> {
                 0.0
             },
             status,
+            timings,
             payload: effective_payload,
         });
     }
@@ -336,6 +376,8 @@ mod tests {
             dropout_windows: vec![(0.10, 0.20)],
             random_dropout_prob: 0.0,
             pixel_noise_std_px: 0.0,
+            pipeline_latency: None,
+            burst_drop: None,
         };
 
         q.push_capture(
@@ -388,5 +430,66 @@ mod tests {
         let obs = obs.unwrap();
         assert!(obs.lateral_error_mm.abs() < 0.05);
         assert!((obs.tangent_world[0] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn burst_drop_and_pipeline_latency_are_deterministic() {
+        use crate::disturbance::{BurstDropModel, PipelineLatencyModel};
+
+        let timing = TimingPerturbations {
+            camera_fps: 25.0,
+            delay_s: 0.0,
+            jitter_s: 0.0,
+            dropout_windows: vec![],
+            random_dropout_prob: 0.0,
+            pixel_noise_std_px: 0.0,
+            pipeline_latency: Some(PipelineLatencyModel {
+                exposure_s: 0.008,
+                readout_transfer_s: 0.004,
+                inference_mean_s: 0.020,
+                inference_jitter_s: 0.005,
+                transport_s: 0.002,
+            }),
+            burst_drop: Some(BurstDropModel {
+                enter_drop_prob: 0.25,
+                recover_prob: 0.4,
+            }),
+        };
+
+        let run_seq = |seed| {
+            let mut q = ObservationQueue::new();
+            let mut rng = DeterministicRng::new(seed);
+            let mut out = Vec::new();
+            for i in 0..20 {
+                let t = f64::from(i) * 0.04;
+                q.push_capture(
+                    CameraId::EyeInHand,
+                    t,
+                    Isometry3::identity(),
+                    &timing,
+                    &mut rng,
+                    ObservationStatus::Valid,
+                    1.0,
+                    Some(i),
+                );
+                out.push(q.poll_ready(t + 0.1).unwrap());
+            }
+            out
+        };
+
+        let a = run_seq(33);
+        let b = run_seq(33);
+        assert_eq!(a.len(), b.len());
+        for (ea, eb) in a.iter().zip(&b) {
+            assert_eq!(ea.status, eb.status);
+            assert_eq!(ea.arrival_time_s.to_bits(), eb.arrival_time_s.to_bits());
+            assert_eq!(
+                ea.timings.total_delay_s().to_bits(),
+                eb.timings.total_delay_s().to_bits()
+            );
+            assert!(ea.timings.exposure_s > 0.0);
+        }
+        assert!(a.iter().any(|e| e.status == ObservationStatus::Lost));
+        assert!(a.iter().any(|e| e.status == ObservationStatus::Delayed));
     }
 }

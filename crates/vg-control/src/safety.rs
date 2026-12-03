@@ -114,6 +114,7 @@ mod tests {
             assumed_world_se3_camera_at_capture: Isometry3::identity(),
             quality: 1.0,
             status,
+            timings: Default::default(),
             payload,
         }
     }
