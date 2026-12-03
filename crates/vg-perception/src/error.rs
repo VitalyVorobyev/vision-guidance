@@ -1,0 +1,22 @@
+//! Typed errors for `vg-perception`.
+
+use thiserror::Error;
+
+/// Errors returned by image-driven perception operators.
+#[derive(Debug, Error)]
+pub enum PerceptionError {
+    /// Core camera or unit bridge failure.
+    #[error("core bridge error: {0}")]
+    Core(#[from] vg_core::CoreError),
+
+    /// Upstream `vision-metrology` operator failure.
+    #[error("metrology error: {0}")]
+    Metrology(#[from] vision_metrology::Error),
+
+    /// No valid unclipped contour or line could be extracted from the image.
+    #[error("perception failed: {0}")]
+    NoValidFeature(String),
+}
+
+/// Result alias for `vg-perception`.
+pub type Result<T> = std::result::Result<T, PerceptionError>;

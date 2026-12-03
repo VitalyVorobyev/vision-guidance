@@ -8,7 +8,10 @@ pub mod jacobian;
 pub mod pbvs;
 pub mod safety;
 
-pub use contour::{ContourControlConfig, ContourFollowerController, OpenLoopPathController};
+pub use contour::{
+    ContourControlConfig, ContourFollowerController, OpenLoopPathController,
+    desired_downward_camera_rotation,
+};
 pub use error::{ControlError, Result};
 pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};

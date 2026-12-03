@@ -51,6 +51,9 @@ fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> R
 
 /// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
+    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        return crate::image_runner::run_image_scenario(cfg);
+    }
     let run_start = Instant::now();
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
     let mut rng = DeterministicRng::new(cfg.seed);
@@ -370,7 +373,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     })
 }
 
-fn effective_obs_status<T>(
+pub(crate) fn effective_obs_status<T>(
     t_sim: f64,
     env: &ObservationEnvelope<T>,
     max_stale_s: f64,

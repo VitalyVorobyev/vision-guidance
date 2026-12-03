@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
-    ControllerMode, ScenarioConfig, ScenarioId, compare_logs, list_scenarios, run_scenario,
-    run_sweep,
+    ControllerMode, ScenarioConfig, ScenarioId, compare_logs, list_scenarios, run_e2_contour_suite,
+    run_scenario, run_sweep,
 };
 
 #[derive(Parser)]
@@ -64,6 +64,12 @@ enum Command {
     Replay {
         /// Path to ExperimentLog JSON.
         log: PathBuf,
+    },
+    /// Run the E2 unknown-contour extraction benchmark suite across all shapes.
+    E2Suite {
+        /// Deterministic RNG seed.
+        #[arg(long, default_value_t = 202)]
+        seed: u64,
     },
 }
 
@@ -202,6 +208,25 @@ fn main() -> Result<()> {
             let raw = fs::read_to_string(&log)?;
             let parsed: ExperimentLog = serde_json::from_str(&raw)?;
             print_summary(&parsed);
+        }
+        Command::E2Suite { seed } => {
+            let report = run_e2_contour_suite(seed)?;
+            println!(
+                "E2 Unknown Contour Suite (seed={}, success={})",
+                report.seed, report.success
+            );
+            for c in &report.cases {
+                println!(
+                    "  {:<22} stair_rms={:.4}mm refined_rms={:.4}mm max={:.4}mm holes={} distractors_ignored={} fold_detected={}",
+                    c.case_name,
+                    c.staircase_rms_mm,
+                    c.refined_rms_mm,
+                    c.refined_max_mm,
+                    c.diagnostics.holes_detected,
+                    c.diagnostics.distractors_ignored,
+                    c.fold_defect_detected_on_large_offset
+                );
+            }
         }
     }
     Ok(())
