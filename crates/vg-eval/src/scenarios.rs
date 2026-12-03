@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig, UncertaintyPolicy};
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
-    ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, ObjectMotion,
-    PipelineLatencyModel, RenderConfig, TimingPerturbations,
+    ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
+    ObjectMotion, PipelineLatencyModel, RenderConfig, TimingPerturbations,
 };
 
 /// Procedural workpiece shape preset for Mode B image experiments.
@@ -85,6 +85,14 @@ pub enum ScenarioId {
     E4ServoLagBurstLoss,
     /// E4 uncertainty ablation: glare & low contrast controlled with CovarianceAware policy.
     E4UncertaintyAblation,
+    /// E5: Calibrated 3D laser-stripe surface & V-groove seam following on a tilted 3D plane.
+    E5TiltedPlaneLaser,
+    /// E5: Calibrated 3D laser-stripe seam following over a curved cylindrical panel (zero normal flips).
+    E5CurvedSurfaceSeam,
+    /// E5: Unmodeled laser-plane calibration mismatch (1.5 deg tilt, 2.2 mm offset) quantifying degradation.
+    E5LaserCalibMismatch,
+    /// E5: Grazing ray-sheet incidence rejected explicitly by `LaserProfileReject::GrazingRay` -> `Stopped`.
+    E5GrazingRayGuard,
     /// E6: Teach-and-repeat transfer to a rigidly translated/rotated workpiece via hybrid prior.
     E6TeachRepeatRigid,
     /// E6: Teach-and-repeat transfer to a scaled/aspect-ratio variant via frozen prior + EdgeTracker.
@@ -114,6 +122,10 @@ impl ScenarioId {
             Self::E4HarshPhotometric => "e4_harsh_photometric",
             Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
             Self::E4UncertaintyAblation => "e4_uncertainty_ablation",
+            Self::E5TiltedPlaneLaser => "e5_tilted_plane_laser",
+            Self::E5CurvedSurfaceSeam => "e5_curved_surface_seam",
+            Self::E5LaserCalibMismatch => "e5_laser_calib_mismatch",
+            Self::E5GrazingRayGuard => "e5_grazing_ray_guard",
             Self::E6TeachRepeatRigid => "e6_teach_repeat_rigid",
             Self::E6TeachRepeatVariant => "e6_teach_repeat_variant",
         }
@@ -141,10 +153,26 @@ impl ScenarioId {
             "e4_harsh_photometric" => Some(Self::E4HarshPhotometric),
             "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
             "e4_uncertainty_ablation" => Some(Self::E4UncertaintyAblation),
+            "e5_tilted_plane_laser" => Some(Self::E5TiltedPlaneLaser),
+            "e5_curved_surface_seam" => Some(Self::E5CurvedSurfaceSeam),
+            "e5_laser_calib_mismatch" => Some(Self::E5LaserCalibMismatch),
+            "e5_grazing_ray_guard" => Some(Self::E5GrazingRayGuard),
             "e6_teach_repeat_rigid" => Some(Self::E6TeachRepeatRigid),
             "e6_teach_repeat_variant" => Some(Self::E6TeachRepeatVariant),
             _ => None,
         }
+    }
+
+    /// Whether this scenario executes the E5 3D calibrated laser-stripe runner.
+    #[must_use]
+    pub const fn is_e5_laser(self) -> bool {
+        matches!(
+            self,
+            Self::E5TiltedPlaneLaser
+                | Self::E5CurvedSurfaceSeam
+                | Self::E5LaserCalibMismatch
+                | Self::E5GrazingRayGuard
+        )
     }
 }
 
@@ -260,6 +288,9 @@ pub struct ScenarioConfig {
     /// External initial acquisition mode (classical Otsu, coarse mask, or hybrid prior->subpixel).
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
+    /// Deliberate unmodeled laser light-sheet calibration mismatch (E5).
+    #[serde(default)]
+    pub laser_mismatch: LaserCalibrationMismatch,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -292,6 +323,7 @@ impl ScenarioConfig {
             global_reloc_delay_s: 0.08,
             inject_false_proposals: false,
             external_prior_mode: ExternalPriorMode::default(),
+            laser_mismatch: LaserCalibrationMismatch::default(),
             gate,
         };
 
@@ -684,6 +716,67 @@ impl ScenarioConfig {
                 };
                 base
             }
+            ScenarioId::E5TiltedPlaneLaser => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 501;
+                base.duration_s = 3.2;
+                base.object_motion = ObjectMotion::Static;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.60),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(2.5),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5CurvedSurfaceSeam => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 502;
+                base.duration_s = 3.5;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(1.0),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.5),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5LaserCalibMismatch => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 503;
+                base.laser_mismatch = LaserCalibrationMismatch {
+                    normal_tilt_deg: 1.5,
+                    offset_mm: 2.2,
+                    force_grazing_incidence: false,
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(6.0),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(6.0),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5GrazingRayGuard => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 504;
+                base.duration_s = 2.5;
+                base.laser_mismatch = LaserCalibrationMismatch {
+                    force_grazing_incidence: true,
+                    ..LaserCalibrationMismatch::default()
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: None,
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: None,
+                    expect_stopped: true,
+                };
+                base
+            }
             ScenarioId::E6TeachRepeatRigid => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
@@ -873,6 +966,38 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             slug: ScenarioId::E4UncertaintyAblation.slug().to_owned(),
             title: "E4: Covariance-Aware Glare Control".to_owned(),
             description: "Boundary glare saturation filtering + propagated TaskCovariance2D controlling speed, gain, and Mahalanobis gating.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E5TiltedPlaneLaser,
+            slug: ScenarioId::E5TiltedPlaneLaser.slug().to_owned(),
+            title: "E5: Tilted Plane Laser-Seam Following".to_owned(),
+            description: "Calibrated 20 Hz laser-stripe triangulation over a 9/-10 deg tilted V-groove plane with 6-DOF Darboux surface tracking.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E5CurvedSurfaceSeam,
+            slug: ScenarioId::E5CurvedSurfaceSeam.slug().to_owned(),
+            title: "E5: Curved Cylindrical Surface Seam".to_owned(),
+            description: "3D laser-stripe surface tracking over a R=280 mm curved arch panel with 8 deg roll and sign-continuous normal estimation.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E5LaserCalibMismatch,
+            slug: ScenarioId::E5LaserCalibMismatch.slug().to_owned(),
+            title: "E5: Laser Plane Calibration Mismatch".to_owned(),
+            description: "Quantifies observable 3D standoff/cross-track degradation under unmodeled 1.5 deg / 2.2 mm laser-sheet error.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E5GrazingRayGuard,
+            slug: ScenarioId::E5GrazingRayGuard.slug().to_owned(),
+            title: "E5: Grazing-Ray Conditioning Guard".to_owned(),
+            description: "Rejects near-parallel ray/sheet samples via LaserProfileReject::GrazingRay and cleanly latches Hold -> Stopped.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },

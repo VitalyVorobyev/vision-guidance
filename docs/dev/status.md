@@ -1,17 +1,17 @@
 # Implementation Status
 
-Last updated: PR #8 (`feat/hybrid-semantic-to-subpixel`, 2026-12-03).
+Last updated: PR #9 (`feat/e5-3d-laser-surface-following`, 2026-12-03).
 
 ## Crate & Component Matrix
 
 | Component | Status | Notes |
 |---|---|---|
-| `vg-core` | Implemented (PR #1, PR #5–#8) | Frames/units, `CalibrationBridge`, `TrueCalibration`/`AssumedCalibration`, `CalibrationUncertainty`, `TaskCovariance2D`, `RecoveryEvent`, `ObservationSummary::is_predicted`, `RunSummary::prior_provenance`, `DeterministicRng`, `ExperimentLog` schema. |
-| `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6) | Incremental UR5e workcell (`etendue`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` SDF + texture/glare/motion-blur `RayCache` rasterizer. |
-| `vg-perception` | Implemented (PR #3, PR #6–#8) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection & ray-plane `TaskCovariance2D`, `reacquire` 3-tier recovery, plus `prior` (`RegionPriorProvider`, `ClassicalOtsuProvider`, `PerturbedMaskPriorProvider`, `JsonFilePriorProvider`, optional `ml-bridge` `HttpPriorClient`, two-pass `extract_contour_from_prior`). |
-| `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy` + `InnovationGate` + timestamp-aware Darboux-frame `EdgeStateEstimator` EKF velocity feedforward & bounded prediction), `OpenLoopPathController`, `SafetyMonitor`. |
-| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#8) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95% coverage, sweeps, E2/E3/E6 suites (`vg-cli e2-hybrid`), `bench` harness, and `assets/priors/` frozen JSON fixtures. |
-| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#8) | Axum API + `@vitavision/*` Guidance Studio (5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0/E2/E3/E4 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
+| `vg-core` | Implemented (PR #1, PR #5–#9) | Frames/units, `CalibrationBridge` (`to_vm_laser_plane`), `TrueCalibration`/`AssumedCalibration`, `LaserPlaneCalibration`, `LocalSurfaceSeamObservation`, `TaskCovariance2D`, `RecoveryEvent`, `StepRecord::{profile_3d_world_m, estimated_normal_world}`, `DeterministicRng`, `ExperimentLog` schema. |
+| `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6, PR #9) | Incremental UR5e workcell (`etendue`, `new_with_laser`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` & `Surface3D` V-groove ray/sheet laser-stripe rasterizer, `LaserCalibrationMismatch`. |
+| `vg-perception` | Implemented (PR #3, PR #6–#9) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection & ray-plane `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` hybrid semantic-to-subpixel pipeline, plus `laser3d` (`LaserSeamTracker` over `vision-metrology::laser` + `laser_line_to_profile`, quadratic groove fit, sign-continuous Darboux frame). |
+| `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7, PR #9) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy` + `InnovationGate` + EKF), 6-DOF `Surface3dController` (lookahead seam buffering + `Hold -> Stopped` on grazing), `OpenLoopPathController`, `SafetyMonitor`. |
+| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#9) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95% coverage, sweeps, E2/E3/E5/E6 suites (`vg-cli e2-hybrid`), `bench` harness, and `assets/priors/` frozen JSON fixtures. |
+| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#9) | Axum API + `@vitavision/*` Guidance Studio (3D cell with laser profile + sheet fan + Darboux normal, 5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0/E2/E3/E4/E5 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
 
 ## Measured Experiment Results
 
@@ -80,7 +80,16 @@ Last updated: PR #8 (`feat/hybrid-semantic-to-subpixel`, 2026-12-03).
 | `e6_teach_repeat_rigid` | `SyntheticImage` | 601 | **0.152** | **0.372** | 3.096 | Rigid `+18/-12 mm, +14 deg` shift with `-2.5 mm` taught metric offset |
 | `e6_teach_repeat_variant` | `SyntheticImage` | 602 | **0.212** | **0.371** | 3.515 | Scaled `136×88 mm` plate variant from `assets/priors/e6_variant_prior.json` |
 
+### PR #9 E5 Calibrated 3D Laser-Stripe Surface & Spatial Seam Following (`SyntheticImage`)
+
+| Scenario | Seed | 3D Pos RMS (mm) | Cross-Track RMS (mm) | Standoff RMS (mm) | Normal Err RMS (deg) | Flips / Notes |
+|---|---:|---:|---:|---:|---:|---|
+| `e5_tilted_plane_laser` | 501 | **0.038** | 0.010 | 0.037 | **0.01** | `9/-10 deg` tilted V-groove plane, **0 normal flips** |
+| `e5_curved_surface_seam` | 502 | **0.255** | 0.020 | 0.254 | **1.61** | `R = 280 mm` cylindrical panel + `8 deg` roll, **0 normal flips** |
+| `e5_laser_calib_mismatch` | 503 | 14.799 | 0.010 | 14.799 | — | Observable 3D standoff bias under `1.5 deg / 2.2 mm` laser-sheet mismatch |
+| `e5_grazing_ray_guard` | 504 | — | — | — | — | `grazing_rejected = 6250`, cleanly latches `Hold -> Stopped` |
+
 ## Known Limitations
 
 - `vg_core::bridge` supports `ProjectionParams::Pinhole`, `DistortionParams::None | BrownConrady5`, and `SensorParams::Identity` (Scheimpflug tilt is rejected explicitly).
-- E5 3D laser-stripe surface following, active optical viewpoint control, and Mode C / i.MX95 embedded parity contracts remain on the PR #9–#10 track.
+- Active optical viewpoint control (specular glare avoidance), Mode C offline/real replay datasets, and i.MX95 embedded parity contracts remain on PR #10.

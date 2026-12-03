@@ -127,6 +127,8 @@ export interface StepRecord {
   nees?: number | null;
   recovery_event?: RecoveryEvent | null;
   overlay?: OverlaySnapshot2D;
+  profile_3d_world_m?: [number, number, number][];
+  estimated_normal_world?: [number, number, number] | null;
 }
 
 export interface RunSummary {

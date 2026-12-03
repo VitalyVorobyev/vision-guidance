@@ -16,7 +16,7 @@ use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, TrueCalibration,
 };
 
-use crate::disturbance::CalibrationMismatch;
+use crate::disturbance::{CalibrationMismatch, LaserCalibrationMismatch};
 use crate::error::Result;
 
 const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
@@ -108,6 +108,7 @@ pub fn default_assumed_calibration(table_centre_world_m: [f64; 3]) -> Calibratio
             UnitQuaternion::identity(),
         ),
         uncertainty: CalibrationUncertainty::default(),
+        laser_plane: vg_core::LaserPlaneCalibration::default(),
         version: "nominal-v1".to_owned(),
     }
 }
@@ -118,6 +119,15 @@ impl Workcell {
     /// The worktable centre in world coordinates is aligned directly under the
     /// eye-in-hand camera at `DEFAULT_INITIAL_Q` with ~0.35 m nominal stand-off.
     pub fn new(mismatch: &CalibrationMismatch) -> Result<Self> {
+        Self::new_with_laser(mismatch, &LaserCalibrationMismatch::default())
+    }
+
+    /// Load the bundled UR5e model and construct a two-camera workcell with
+    /// independent hand-eye AND laser-plane calibration mismatches.
+    pub fn new_with_laser(
+        mismatch: &CalibrationMismatch,
+        laser_mismatch: &LaserCalibrationMismatch,
+    ) -> Result<Self> {
         let manifest: RobotManifest = serde_json::from_str(UR5E_MANIFEST_JSON)?;
         let model = RobotModel::from_urdf_str(UR5E_URDF, &manifest)?;
 
@@ -129,8 +139,16 @@ impl Workcell {
             tcp_at_init.translation.vector.z - 0.39,
         ];
 
-        let assumed_set = default_assumed_calibration(table_centre);
-        let true_set = mismatch.apply_to_true(&assumed_set);
+        let mut assumed_set = default_assumed_calibration(table_centre);
+        if laser_mismatch.force_grazing_incidence {
+            assumed_set = laser_mismatch.apply_to_set(&assumed_set);
+        }
+        let true_set_eih = mismatch.apply_to_true(&assumed_set);
+        let true_set = if laser_mismatch.force_grazing_incidence {
+            true_set_eih
+        } else {
+            laser_mismatch.apply_to_set(&true_set_eih)
+        };
 
         let mut scene = SceneSpec::new();
         scene.version = SCENE_VERSION;

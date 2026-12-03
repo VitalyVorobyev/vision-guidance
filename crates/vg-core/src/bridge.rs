@@ -8,13 +8,14 @@ use nalgebra::Isometry3;
 use vision_metrology::{
     Vec3f,
     metric::{
-        BrownConrady5 as VmBrownConrady5, CameraModel as VmCameraModel,
+        BrownConrady5 as VmBrownConrady5, CameraModel as VmCameraModel, LaserPlane as VmLaserPlane,
         PinholeIntrinsics as VmPinholeIntrinsics, Pose3 as VmPose3,
     },
 };
 
 use crate::error::{CoreError, Result};
-use crate::frames::MM_PER_M;
+use crate::frames::{MM_PER_M, m_to_mm};
+use crate::types::LaserPlaneCalibration;
 
 /// Bridge between `vision-calibration-core` / `etendue` and `vision-metrology::metric`.
 pub struct CalibrationBridge;
@@ -105,6 +106,18 @@ impl CalibrationBridge {
                 axis_angle.z as f32,
             ),
         )
+    }
+
+    /// Convert [`LaserPlaneCalibration`] (SI metres, `f64`) to `vision-metrology::metric::LaserPlane` (mm, `f32`).
+    pub fn to_vm_laser_plane(cal: &LaserPlaneCalibration) -> Result<VmLaserPlane> {
+        let n = Vec3f::new(
+            cal.normal_cam[0] as f32,
+            cal.normal_cam[1] as f32,
+            cal.normal_cam[2] as f32,
+        );
+        let d_mm = m_to_mm(cal.offset_m) as f32;
+        VmLaserPlane::new(n, d_mm)
+            .map_err(|e| CoreError::UnsupportedCameraModel(format!("invalid laser plane: {e}")))
     }
 }
 
@@ -204,5 +217,20 @@ mod tests {
         );
         let err = CalibrationBridge::to_vm_camera(&params).unwrap_err();
         assert!(matches!(err, CoreError::UnsupportedCameraModel(_)));
+    }
+
+    #[test]
+    fn laser_plane_bridge_preserves_normal_and_mm_offset() {
+        let cal = LaserPlaneCalibration::default();
+        let vm_plane = CalibrationBridge::to_vm_laser_plane(&cal).expect("valid default sheet");
+        let n = vm_plane.normal();
+        let dot = f64::from(n.x) * cal.normal_cam[0]
+            + f64::from(n.y) * cal.normal_cam[1]
+            + f64::from(n.z) * cal.normal_cam[2];
+        assert!(dot.abs() > 0.99999, "unit normal altered: dot={dot}");
+        assert!(
+            (f64::from(vm_plane.offset()) - m_to_mm(cal.offset_m)).abs() < 1e-2,
+            "offset mismatch"
+        );
     }
 }

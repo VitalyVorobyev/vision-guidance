@@ -865,6 +865,8 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             nees,
             recovery_event,
             overlay: step_overlay,
+            profile_3d_world_m: Vec::new(),
+            estimated_normal_world: None,
         });
 
         q = act.q;

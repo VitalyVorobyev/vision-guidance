@@ -21,11 +21,11 @@ use vg_eval::{
     ComparisonReport, ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioDescriptor,
     ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy, compare_logs,
     extract_external_overlay_for_run, list_scenarios, run_scenario, run_sweep,
-    scene_shape_for_preset,
+    scene_shape_for_preset, surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Workcell, render_planar_image,
+    Surface3D, Workcell, render_laser_stripe_image, render_planar_image,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -48,6 +48,7 @@ struct CachedRun {
     ext_cache: RayCache,
     scene_shape: SceneShapeSpec,
     ext_overlay: Option<OverlaySnapshot2D>,
+    surface_3d: Option<Surface3D>,
 }
 
 /// Shared application state.
@@ -305,11 +306,16 @@ fn border_rays_z1(
 }
 
 fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<CachedRun> {
-    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let ext = &cell.true_calibration().inner().external;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
     let ext_cache = RayCache::build(&ext.params, ext.resolution)?;
+    let surface_3d = if cfg.id.is_e5_laser() {
+        Some(surface_for_scenario(&cfg, cell.table_centre_world_m()))
+    } else {
+        None
+    };
     let scene_shape = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         scene_shape_for_preset(cfg.shape_preset)
     } else {
@@ -318,11 +324,12 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
             half_width_mm: 24.0,
         })
     };
-    let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        extract_external_overlay_for_run(&cfg).ok()
-    } else {
-        None
-    };
+    let ext_overlay =
+        if cfg.fidelity == vg_core::FidelityTier::SyntheticImage && !cfg.id.is_e5_laser() {
+            extract_external_overlay_for_run(&cfg).ok()
+        } else {
+            None
+        };
     Ok(CachedRun {
         cfg,
         log,
@@ -331,6 +338,7 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
         ext_cache,
         scene_shape,
         ext_overlay,
+        surface_3d,
     })
 }
 
@@ -356,11 +364,17 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         })
         .collect();
 
-    let boundary = cached.scene_shape.primary.sample_true_boundary_mm(120);
-    let true_contour_obj_mm = boundary
-        .into_iter()
-        .map(|[x, y]| [x as f32, y as f32])
-        .collect();
+    let true_contour_obj_mm = if cached.surface_3d.is_some() {
+        Vec::new()
+    } else {
+        cached
+            .scene_shape
+            .primary
+            .sample_true_boundary_mm(120)
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
+    };
 
     let true_cal = cached.cell.true_calibration().inner();
     let eih_border_rays_z1 = border_rays_z1(
@@ -473,6 +487,10 @@ async fn compare_handler(
                 ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation),
             )
         }
+        Some("e5_nominal_vs_calib_mismatch") => (
+            ScenarioConfig::preset(ScenarioId::E5LaserCalibMismatch),
+            ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser),
+        ),
         _ => {
             let b = req
                 .baseline
@@ -572,14 +590,26 @@ async fn frame_handler(
 
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
-    let img = render_planar_image(
-        cache,
-        &cam_pose,
-        &step.true_world_se3_object,
-        &cached.scene_shape,
-        &render_cfg,
-        &mut frame_rng,
-    );
+    let img = if !is_ext && let Some(ref surf) = cached.surface_3d {
+        let cal = cached.cell.true_calibration().inner();
+        render_laser_stripe_image(
+            surf,
+            &cam_pose,
+            &cal.eye_in_hand,
+            &cal.laser_plane,
+            cached.cfg.render.noise_std_dn.min(3.5),
+            &mut frame_rng,
+        )
+    } else {
+        render_planar_image(
+            cache,
+            &cam_pose,
+            &step.true_world_se3_object,
+            &cached.scene_shape,
+            &render_cfg,
+            &mut frame_rng,
+        )
+    };
     let png_base64 = encode_gray_png_base64(&img)?;
 
     let overlay = if !is_ext {
