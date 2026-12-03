@@ -790,10 +790,37 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         obs_summary.is_predicted = contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation against true SDF boundary of `scene_shape.primary`.
-        let tcp_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+        // Under active viewpoint tilt, intersect the optical axis with the table plane (`z = table_z_m`),
+        // which coincides with `poses.world_se3_tcp.xy` identically whenever tilt == 0.
+        let (eval_pose_obj, standoff_mm) = if cfg.contour.active_view.enabled {
+            let cam_p = poses.world_se3_cam_eih.translation.vector;
+            let cam_z = poses.world_se3_cam_eih.rotation * Vector3::z();
+            let t_hit = if cam_z.z.abs() > 1e-6 {
+                ((table_z_m - cam_p.z) / cam_z.z).clamp(0.05, 0.80)
+            } else {
+                cfg.contour.desired_standoff_m
+            };
+            let focus_world = cam_p + cam_z * t_hit;
+            let focus_iso = Isometry3::from_parts(
+                Translation3::from(focus_world),
+                poses.world_se3_cam_eih.rotation,
+            );
+            (
+                true_world_se3_obj.inverse() * focus_iso,
+                m_to_mm(t_hit - cfg.contour.desired_standoff_m),
+            )
+        } else {
+            (
+                true_world_se3_obj.inverse() * poses.world_se3_tcp,
+                m_to_mm(
+                    (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
+                        - cfg.contour.desired_standoff_m,
+                ),
+            )
+        };
         let tcp_xy_mm = [
-            m_to_mm(tcp_in_obj.translation.vector.x),
-            m_to_mm(tcp_in_obj.translation.vector.y),
+            m_to_mm(eval_pose_obj.translation.vector.x),
+            m_to_mm(eval_pose_obj.translation.vector.y),
         ];
         let (_b_mm, sdf_mm, true_cw_tan) = scene_shape
             .primary
@@ -807,17 +834,13 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             -sdf_mm
         };
         let cross_track_mm = signed_sdf_along_n - cfg.contour.desired_lateral_offset_mm;
-        let tcp_x_in_obj = tcp_in_obj.rotation * Vector3::x();
+        let tcp_x_in_obj = eval_pose_obj.rotation * Vector3::x();
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
         let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
         if yaw_deg.abs() > 90.0 && active_prior_curve.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
         }
-        let standoff_mm = m_to_mm(
-            (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                - cfg.contour.desired_standoff_m,
-        );
         let progress_frac = if active_prior_curve.is_some() {
             (hint_s_mm / total_curve_len_mm).clamp(0.0, 1.0)
         } else {

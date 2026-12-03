@@ -1,0 +1,385 @@
+//! Mode C physically rendered / replayed-real PNG dataset ingestion and deterministic replay runner.
+
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use nalgebra::Isometry3;
+use serde::{Deserialize, Serialize};
+use vg_control::{ContourControlConfig, ContourFollowerController};
+use vg_core::frames::m_to_mm;
+use vg_core::{
+    AssumedCalibration, CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier,
+    ObservationEnvelope, ObservationSummary, ObservationTimings, StepRecord, TaskError,
+};
+use vg_perception::{LocalTrackerConfig, track_local_edge};
+use vg_sim::workcell::DEFAULT_INITIAL_Q;
+use vg_sim::{PlanarShape, RayCache, Workcell, render_planar_image};
+use vision_metrology::{Image, Point2f, curve::Curve};
+
+use crate::image_runner::scene_shape_for_preset;
+use crate::metrics::summarize_run;
+use crate::runner::UPSTREAM_PINS;
+use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset};
+
+/// Single timestamped PNG frame entry inside a [`ReplayDatasetManifest`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReplayFrameEntry {
+    /// Monotonic camera frame identifier.
+    pub frame_id: u64,
+    /// Capture timestamp (simulated / hardware clock seconds).
+    pub capture_time_s: f64,
+    /// Arrival timestamp into the guidance pipeline (seconds).
+    pub arrival_time_s: f64,
+    /// Path to 8-bit grayscale (or RGB) PNG image, resolved relative to the manifest file.
+    pub image_path: String,
+    /// Assumed eye-in-hand camera pose in world frame at `capture_time_s`.
+    pub assumed_world_se3_camera: Isometry3<f64>,
+    /// Joint positions `q` recorded at exposure time (rad).
+    #[serde(default)]
+    pub q_at_capture: Vec<f64>,
+    /// Optional ground-truth object pose in world (only used for offline accuracy evaluation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional_true_world_se3_object: Option<Isometry3<f64>>,
+}
+
+/// Canonical manifest schema for Mode C (`PhysicallyRendered` / `ReplayedReal`) PNG datasets.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReplayDatasetManifest {
+    /// Schema revision (`1`).
+    pub schema_version: u32,
+    /// Dataset / experiment slug.
+    pub dataset_id: String,
+    /// Evidence fidelity tier (`PhysicallyRendered` or `ReplayedReal`).
+    pub fidelity: FidelityTier,
+    /// Assumed calibration bundle used by `vg-perception` & `vg-control`.
+    pub assumed_calibration: CalibrationSet,
+    /// Optional shape preset for independent ground-truth SDF scoring when ground-truth pose exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape_preset: Option<ShapePreset>,
+    /// Initial contour prior curve in assumed table coordinates (mm).
+    pub initial_prior_table_mm: Vec<[f32; 2]>,
+    /// Whether the contour prior is closed.
+    pub closed: bool,
+    /// Contour controller settings.
+    #[serde(default)]
+    pub contour_control: ContourControlConfig,
+    /// Acceptance gate applied to the replay summary.
+    #[serde(default)]
+    pub gate: AcceptanceGate,
+    /// Ordered sequence of captured camera frames.
+    pub frames: Vec<ReplayFrameEntry>,
+}
+
+fn load_gray_png(path: &Path) -> Result<Image<u8>> {
+    let file = File::open(path)
+        .with_context(|| format!("failed to open replay PNG frame {}", path.display()))?;
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder.read_info()?;
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut buf)?;
+    let w = info.width as usize;
+    let h = info.height as usize;
+    let gray = match info.color_type {
+        png::ColorType::Grayscale => buf[..w * h].to_vec(),
+        png::ColorType::Rgb => buf[..w * h * 3]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| {
+                ((u16::from(c[0]) * 77 + u16::from(c[1]) * 150 + u16::from(c[2]) * 29) >> 8) as u8
+            })
+            .collect(),
+        png::ColorType::Rgba => buf[..w * h * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                ((u16::from(c[0]) * 77 + u16::from(c[1]) * 150 + u16::from(c[2]) * 29) >> 8) as u8
+            })
+            .collect(),
+        other => bail!("unsupported PNG color type {other:?} in {}", path.display()),
+    };
+    Ok(Image::from_vec(w, h, gray)?)
+}
+
+fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
+    let file = File::create(path)?;
+    let w = BufWriter::new(file);
+    let mut encoder = png::Encoder::new(w, img.width() as u32, img.height() as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(img.data())?;
+    Ok(())
+}
+
+/// Execute deterministic replay of a Mode C PNG dataset manifest through `vg-perception` + `vg-control`
+/// and emit a standard [`ExperimentLog`].
+pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
+    let run_start = Instant::now();
+    let raw = std::fs::read_to_string(manifest_path)
+        .with_context(|| format!("failed to read manifest {}", manifest_path.display()))?;
+    let manifest: ReplayDatasetManifest = serde_json::from_str(&raw)?;
+    if manifest.frames.is_empty() {
+        bail!("replay dataset manifest has zero frames");
+    }
+
+    let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let assumed = AssumedCalibration::new(manifest.assumed_calibration.clone());
+    let cell_for_robot = Workcell::new(&Default::default())?;
+    let robot = cell_for_robot.robot();
+    let mut ctrl = ContourFollowerController::new(manifest.contour_control);
+
+    let prior_pts: Vec<Point2f> = manifest
+        .initial_prior_table_mm
+        .iter()
+        .map(|&[x, y]| Point2f::new(x, y))
+        .collect();
+    let prior_curve = if manifest.closed {
+        Curve::closed(prior_pts)?
+    } else {
+        Curve::open(prior_pts)?
+    };
+    let shape_opt: Option<PlanarShape> = manifest
+        .shape_preset
+        .map(|p| scene_shape_for_preset(p).primary);
+
+    let tracker_cfg = LocalTrackerConfig::default();
+    let mut hint_s_mm = 0.0_f64;
+    let total_len_mm = f64::from(prior_curve.length()).max(1.0);
+    let mut steps = Vec::with_capacity(manifest.frames.len());
+
+    for (idx, frame) in manifest.frames.iter().enumerate() {
+        let step_start = Instant::now();
+        let img_path = base_dir.join(&frame.image_path);
+        let img = load_gray_png(&img_path)?;
+
+        let outcome = track_local_edge(
+            &img,
+            &assumed,
+            &frame.assumed_world_se3_camera,
+            &prior_curve,
+            hint_s_mm,
+            &tracker_cfg,
+        )?;
+        hint_s_mm = outcome.updated_s_mm;
+
+        let q = if frame.q_at_capture.len() == robot.dof() {
+            frame.q_at_capture.clone()
+        } else {
+            DEFAULT_INITIAL_Q.to_vec()
+        };
+
+        let obs_env = ObservationEnvelope {
+            seq: frame.frame_id,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: frame.capture_time_s,
+            arrival_time_s: frame.arrival_time_s,
+            frame_id: "cam_eih".to_owned(),
+            assumed_world_se3_camera_at_capture: frame.assumed_world_se3_camera,
+            status: outcome.status,
+            quality: outcome.quality,
+            timings: ObservationTimings::default(),
+            payload: outcome.observation.clone(),
+        };
+
+        let command = ctrl.step(frame.arrival_time_s, robot, &q, &assumed, Some(&obs_env))?;
+
+        let (error, perc_err_mm) = if let (Some(shape), Some(true_obj)) = (
+            shape_opt.as_ref(),
+            frame.optional_true_world_se3_object.as_ref(),
+        ) {
+            let p_in_obj = true_obj.inverse() * frame.assumed_world_se3_camera;
+            let (_b, sdf_mm, _) = shape.nearest_boundary_and_tangent_mm([
+                m_to_mm(p_in_obj.translation.vector.x),
+                m_to_mm(p_in_obj.translation.vector.y),
+            ]);
+            let ct = -sdf_mm;
+            let obs_perc_err = outcome.observation.as_ref().map(|o| {
+                let pe_obj = true_obj.inverse() * nalgebra::Point3::from(o.edge_point_world_m);
+                shape.sdf_mm([m_to_mm(pe_obj.x), m_to_mm(pe_obj.y)]).abs()
+            });
+            (
+                TaskError {
+                    cross_track_mm: ct,
+                    along_track_mm: hint_s_mm,
+                    standoff_mm: 0.0,
+                    yaw_deg: 0.0,
+                    pose_pos_mm: ct.abs(),
+                    pose_rot_deg: 0.0,
+                    progress_frac: (hint_s_mm / total_len_mm).clamp(0.0, 1.0),
+                },
+                obs_perc_err,
+            )
+        } else {
+            let lat = outcome
+                .observation
+                .as_ref()
+                .map_or(0.0, |o| o.lateral_error_mm);
+            (
+                TaskError {
+                    cross_track_mm: lat,
+                    along_track_mm: hint_s_mm,
+                    standoff_mm: 0.0,
+                    yaw_deg: 0.0,
+                    pose_pos_mm: lat.abs(),
+                    pose_rot_deg: 0.0,
+                    progress_frac: (hint_s_mm / total_len_mm).clamp(0.0, 1.0),
+                },
+                None,
+            )
+        };
+
+        let sigma_lat_mm = outcome
+            .observation
+            .as_ref()
+            .and_then(|o| o.covariance)
+            .map(|c| c.var_lat_mm2.sqrt());
+        let sigma_yaw_deg = outcome
+            .observation
+            .as_ref()
+            .and_then(|o| o.covariance)
+            .map(|c| c.var_yaw_deg2.sqrt());
+
+        steps.push(StepRecord {
+            step: idx,
+            sim_time_s: frame.arrival_time_s,
+            wall_step_ms: step_start.elapsed().as_secs_f64() * 1000.0,
+            q: q.clone(),
+            q_dot: vec![0.0; robot.dof()],
+            true_world_se3_tcp: frame.assumed_world_se3_camera,
+            true_world_se3_cam: frame.assumed_world_se3_camera,
+            true_world_se3_object: frame
+                .optional_true_world_se3_object
+                .unwrap_or_else(Isometry3::identity),
+            observation: ObservationSummary {
+                seq: Some(frame.frame_id),
+                status: outcome.status,
+                age_ms: ((frame.arrival_time_s - frame.capture_time_s) * 1000.0).max(0.0),
+                quality: outcome.quality,
+                observed_lateral_mm: outcome.observation.as_ref().map(|o| o.lateral_error_mm),
+                sigma_lat_mm,
+                sigma_yaw_deg,
+                perception_lat_err_mm: perc_err_mm,
+                is_predicted: ctrl.last_step_was_predicted(),
+            },
+            assumed_calibration_version: assumed.inner().version.clone(),
+            command,
+            actuator_saturated: false,
+            manipulability: robot.manipulability(&q),
+            min_joint_margin_rad: std::f64::consts::PI,
+            error,
+            nees: None,
+            recovery_event: None,
+            overlay: Some(outcome.overlay),
+            profile_3d_world_m: Vec::new(),
+            estimated_normal_world: None,
+        });
+    }
+
+    let summary = summarize_run(
+        &steps,
+        run_start.elapsed().as_secs_f64() * 1000.0,
+        &manifest.gate,
+    );
+    Ok(ExperimentLog {
+        schema_version: 1,
+        scenario_id: manifest.dataset_id,
+        fidelity: manifest.fidelity,
+        seed: 0,
+        upstream_pins: UPSTREAM_PINS.to_owned(),
+        config: serde_json::to_value(manifest.contour_control)?,
+        steps,
+        summary,
+    })
+}
+
+/// Export a synthetic closed-loop scenario run into an on-disk Mode C PNG dataset (`manifest.json` + `frames/*.png`)
+/// for integration tests and offline hardware-in-the-loop replay validation.
+pub fn write_synthetic_replay_dataset(
+    out_dir: &Path,
+    cfg: &ScenarioConfig,
+    fidelity: FidelityTier,
+    max_frames: usize,
+) -> Result<PathBuf> {
+    let frames_dir = out_dir.join("frames");
+    std::fs::create_dir_all(&frames_dir)?;
+
+    let log = crate::run_scenario(cfg)?;
+    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let eih = &cell.true_calibration().inner().eye_in_hand;
+    let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
+    let scene_shape = scene_shape_for_preset(cfg.shape_preset);
+    let mut rng = DeterministicRng::new(cfg.seed ^ 0xBEEF);
+
+    let initial_obj = cfg.initial_object_pose.to_isometry();
+    let true_table = cell.true_calibration().inner().world_se3_table;
+    let pts_mm = scene_shape.primary.sample_true_boundary_mm(96);
+    let initial_prior_table_mm: Vec<[f32; 2]> = pts_mm
+        .iter()
+        .map(|&[x, y]| {
+            let p_tbl =
+                initial_obj * nalgebra::Point3::new(vg_core::mm_to_m(x), vg_core::mm_to_m(y), 0.0);
+            [
+                vg_core::m_to_mm(p_tbl.x) as f32,
+                vg_core::m_to_mm(p_tbl.y) as f32,
+            ]
+        })
+        .collect();
+    let _ = true_table;
+
+    let stride = (log.steps.len() / max_frames.max(1)).max(1);
+    let mut entries = Vec::new();
+    for (frame_idx, step) in log
+        .steps
+        .iter()
+        .step_by(stride)
+        .take(max_frames)
+        .enumerate()
+    {
+        let filename = format!("frames/frame_{frame_idx:04}.png");
+        let img = render_planar_image(
+            &eih_cache,
+            &step.true_world_se3_cam,
+            &step.true_world_se3_object,
+            &scene_shape,
+            &cfg.render,
+            &mut rng,
+        );
+        save_gray_png(&out_dir.join(&filename), &img)?;
+        let assumed_cam = cell.assumed_world_se3_cam_eih(&step.q);
+        entries.push(ReplayFrameEntry {
+            frame_id: frame_idx as u64,
+            capture_time_s: step.sim_time_s,
+            arrival_time_s: step.sim_time_s + 0.01,
+            image_path: filename,
+            assumed_world_se3_camera: assumed_cam,
+            q_at_capture: step.q.clone(),
+            optional_true_world_se3_object: Some(step.true_world_se3_object),
+        });
+    }
+
+    let manifest = ReplayDatasetManifest {
+        schema_version: 1,
+        dataset_id: format!("{}_replay", cfg.id.slug()),
+        fidelity,
+        assumed_calibration: cell.assumed_calibration().inner().clone(),
+        shape_preset: Some(cfg.shape_preset),
+        initial_prior_table_mm,
+        closed: true,
+        contour_control: cfg.contour,
+        gate: AcceptanceGate {
+            max_cross_track_rms_mm: Some(1.0),
+            max_final_pos_mm: None,
+            max_yaw_rms_deg: None,
+            expect_stopped: false,
+        },
+        frames: entries,
+    };
+    let manifest_path = out_dir.join("manifest.json");
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+    Ok(manifest_path)
+}

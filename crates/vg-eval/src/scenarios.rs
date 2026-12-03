@@ -93,6 +93,8 @@ pub enum ScenarioId {
     E5LaserCalibMismatch,
     /// E5: Grazing ray-sheet incidence rejected explicitly by `LaserProfileReject::GrazingRay` -> `Stopped`.
     E5GrazingRayGuard,
+    /// E5: Active 2-DOF optical viewpoint tilt within <=15 deg cone avoiding directional specular glare.
+    E5ActiveGlareAvoidance,
     /// E6: Teach-and-repeat transfer to a rigidly translated/rotated workpiece via hybrid prior.
     E6TeachRepeatRigid,
     /// E6: Teach-and-repeat transfer to a scaled/aspect-ratio variant via frozen prior + EdgeTracker.
@@ -126,6 +128,7 @@ impl ScenarioId {
             Self::E5CurvedSurfaceSeam => "e5_curved_surface_seam",
             Self::E5LaserCalibMismatch => "e5_laser_calib_mismatch",
             Self::E5GrazingRayGuard => "e5_grazing_ray_guard",
+            Self::E5ActiveGlareAvoidance => "e5_active_glare_avoidance",
             Self::E6TeachRepeatRigid => "e6_teach_repeat_rigid",
             Self::E6TeachRepeatVariant => "e6_teach_repeat_variant",
         }
@@ -157,6 +160,7 @@ impl ScenarioId {
             "e5_curved_surface_seam" => Some(Self::E5CurvedSurfaceSeam),
             "e5_laser_calib_mismatch" => Some(Self::E5LaserCalibMismatch),
             "e5_grazing_ray_guard" => Some(Self::E5GrazingRayGuard),
+            "e5_active_glare_avoidance" => Some(Self::E5ActiveGlareAvoidance),
             "e6_teach_repeat_rigid" => Some(Self::E6TeachRepeatRigid),
             "e6_teach_repeat_variant" => Some(Self::E6TeachRepeatVariant),
             _ => None,
@@ -640,11 +644,13 @@ impl ScenarioConfig {
                             center_obj_mm: [28.0, 18.0],
                             radius_mm: 10.0,
                             peak_dn: 215.0,
+                            specular_lobe_rad: None,
                         },
                         GlareSpot {
                             center_obj_mm: [-22.0, -14.0],
                             radius_mm: 8.5,
                             peak_dn: 205.0,
+                            specular_lobe_rad: None,
                         },
                     ],
                     motion_blur_samples: 3,
@@ -705,11 +711,13 @@ impl ScenarioConfig {
                             center_obj_mm: [34.0, 35.0],
                             radius_mm: 7.5,
                             peak_dn: 235.0,
+                            specular_lobe_rad: None,
                         },
                         GlareSpot {
                             center_obj_mm: [44.0, 5.0],
                             radius_mm: 7.5,
                             peak_dn: 235.0,
+                            specular_lobe_rad: None,
                         },
                     ],
                     motion_blur_samples: 3,
@@ -774,6 +782,55 @@ impl ScenarioConfig {
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: None,
                     expect_stopped: true,
+                };
+                base
+            }
+            ScenarioId::E5ActiveGlareAvoidance => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 505;
+                base.duration_s = 3.8;
+                base.object_motion = ObjectMotion::Static;
+                base.contour.uncertainty_policy = UncertaintyPolicy::CovarianceAware;
+                base.contour.prior_sigma_lat_mm = 0.6;
+                base.contour.active_view.enabled = true;
+                base.render = RenderConfig {
+                    bg_dn: 90.0,
+                    fg_dn: 150.0,
+                    edge_sigma_mm: 0.34,
+                    grad_x_dn_per_m: 25.0,
+                    noise_std_dn: 5.0,
+                    occlusion_rect_px: None,
+                    fg_texture_amp_dn: 6.0,
+                    bg_texture_amp_dn: 5.0,
+                    texture_freq_per_mm: 0.18,
+                    glare_spots: vec![
+                        GlareSpot {
+                            center_obj_mm: [6.0, 56.0],
+                            radius_mm: 8.0,
+                            peak_dn: 220.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                        GlareSpot {
+                            center_obj_mm: [30.0, 40.0],
+                            radius_mm: 15.0,
+                            peak_dn: 360.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                        GlareSpot {
+                            center_obj_mm: [44.5, 8.0],
+                            radius_mm: 15.0,
+                            peak_dn: 360.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                    ],
+                    motion_blur_samples: 2,
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.90),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(10.0),
+                    expect_stopped: false,
                 };
                 base
             }
@@ -998,6 +1055,14 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             slug: ScenarioId::E5GrazingRayGuard.slug().to_owned(),
             title: "E5: Grazing-Ray Conditioning Guard".to_owned(),
             description: "Rejects near-parallel ray/sheet samples via LaserProfileReject::GrazingRay and cleanly latches Hold -> Stopped.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E5ActiveGlareAvoidance,
+            slug: ScenarioId::E5ActiveGlareAvoidance.slug().to_owned(),
+            title: "E5: Active Optical Viewpoint Glare Avoidance".to_owned(),
+            description: "Modulates redundant camera pitch/roll inside a <=15 deg incidence cone to dodge directional specular glare lobes.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },

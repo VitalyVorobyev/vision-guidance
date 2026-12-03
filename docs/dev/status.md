@@ -1,17 +1,17 @@
 # Implementation Status
 
-Last updated: PR #9 (`feat/e5-3d-laser-surface-following`, 2026-12-03).
+Last updated: PR #10 (`feat/active-viewpoint-and-replay-contracts`, 2026-12-03).
 
 ## Crate & Component Matrix
 
 | Component | Status | Notes |
 |---|---|---|
 | `vg-core` | Implemented (PR #1, PR #5–#9) | Frames/units, `CalibrationBridge` (`to_vm_laser_plane`), `TrueCalibration`/`AssumedCalibration`, `LaserPlaneCalibration`, `LocalSurfaceSeamObservation`, `TaskCovariance2D`, `RecoveryEvent`, `StepRecord::{profile_3d_world_m, estimated_normal_world}`, `DeterministicRng`, `ExperimentLog` schema. |
-| `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6, PR #9) | Incremental UR5e workcell (`etendue`, `new_with_laser`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` & `Surface3D` V-groove ray/sheet laser-stripe rasterizer, `LaserCalibrationMismatch`. |
-| `vg-perception` | Implemented (PR #3, PR #6–#9) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection & ray-plane `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` hybrid semantic-to-subpixel pipeline, plus `laser3d` (`LaserSeamTracker` over `vision-metrology::laser` + `laser_line_to_profile`, quadratic groove fit, sign-continuous Darboux frame). |
-| `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7, PR #9) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy` + `InnovationGate` + EKF), 6-DOF `Surface3dController` (lookahead seam buffering + `Hold -> Stopped` on grazing), `OpenLoopPathController`, `SafetyMonitor`. |
-| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#9) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95% coverage, sweeps, E2/E3/E5/E6 suites (`vg-cli e2-hybrid`), `bench` harness, and `assets/priors/` frozen JSON fixtures. |
-| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#9) | Axum API + `@vitavision/*` Guidance Studio (3D cell with laser profile + sheet fan + Darboux normal, 5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0/E2/E3/E4/E5 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
+| `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6, PR #9, PR #10) | Incremental UR5e workcell (`etendue`, `new_with_laser`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` & `Surface3D` laser rasterizer, `LaserCalibrationMismatch`, directional `GlareSpot::specular_lobe_rad`. |
+| `vg-perception` | Implemented (PR #3, PR #6–#10) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection, optical-axis focus table projection & `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` hybrid pipeline, and `laser3d` (`LaserSeamTracker`). |
+| `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7, PR #9, PR #10) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy`, `InnovationGate`, Darboux EKF, `ActiveViewpointOptimizer`), 6-DOF `Surface3dController`, `OpenLoopPathController`, `SafetyMonitor`. |
+| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#10) | Deterministic runner, E0–E6 suites, `vg-cli {e2-hybrid, bench, replay-dataset, diff-embedded}`, Mode C `ReplayDatasetManifest` PNG ingestion, `compare_desktop_vs_device` i.MX95 parity verifier (`ADR 0007`). |
+| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#10) | Axum API + `@vitavision/*` Guidance Studio (`Viewport3D` 3D laser profile/sheet fan/normal, 5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0–E5 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
 
 ## Measured Experiment Results
 
@@ -89,7 +89,16 @@ Last updated: PR #9 (`feat/e5-3d-laser-surface-following`, 2026-12-03).
 | `e5_laser_calib_mismatch` | 503 | 14.799 | 0.010 | 14.799 | — | Observable 3D standoff bias under `1.5 deg / 2.2 mm` laser-sheet mismatch |
 | `e5_grazing_ray_guard` | 504 | — | — | — | — | `grazing_rejected = 6250`, cleanly latches `Hold -> Stopped` |
 
+### PR #10 Active Optical Viewpoint, Mode C Replay & Embedded i.MX95 Parity Contract
+
+| Scenario / Contract | Fidelity | Seed | Cross-Track RMS (mm) | Obs Quality / Parity | Notes |
+|---|---|---:|---:|---:|---|
+| `e5_active_glare_avoidance` (Fixed View `0 deg`) | `SyntheticImage` | 505 | 0.812 | quality `0.468` | Fixed perpendicular view hits full specular reflection lobes (`360 DN`) |
+| `e5_active_glare_avoidance` (**Active View** `<= 6.5 deg`) | `SyntheticImage` | 505 | **0.778** | quality **0.503** | Redundant pitch/roll tilts off glare lobe with zero pivot slip (`w × lever` canceled) |
+| `e4_eye_in_hand_contour_follow_replay` (15 PNG frames) | `ReplayedReal` | — | **<= 0.80** | `15/15` steps | Mode C manifest + grayscale PNG replay via `vg-cli replay-dataset` |
+| Desktop vs i.MX95 Parity Contract (`vg-cli diff-embedded`) | `ReplayedReal` | — | — | `passed = true` | Enforces `<= 0.05 mm` obs/sigma diff, `<= 0.005 m/s` twist diff, `0` status/mode mismatches |
+
 ## Known Limitations
 
 - `vg_core::bridge` supports `ProjectionParams::Pinhole`, `DistortionParams::None | BrownConrady5`, and `SensorParams::Identity` (Scheimpflug tilt is rejected explicitly).
-- Active optical viewpoint control (specular glare avoidance), Mode C offline/real replay datasets, and i.MX95 embedded parity contracts remain on PR #10.
+- Mode D live-hardware adapters (physical robot arm / GenICam / live i.MX95 NPU runner over hardware bus) remain gated out of CI by policy (`ADR 0007` defines the replay & parity boundary prior to lab integration).
