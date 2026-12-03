@@ -19,7 +19,8 @@ use tower_http::trace::TraceLayer;
 use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
 use vg_eval::{
     ComparisonReport, ControllerMode, ScenarioConfig, ScenarioDescriptor, ScenarioId, ShapePreset,
-    SweepPoint, compare_logs, list_scenarios, run_scenario, run_sweep, scene_shape_for_preset,
+    SweepPoint, UncertaintyPolicy, compare_logs, list_scenarios, run_scenario, run_sweep,
+    scene_shape_for_preset,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
@@ -440,6 +441,14 @@ async fn compare_handler(
                 ..ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)
             },
         ),
+        Some("e4_uncertainty_ablation") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation);
+            base.contour.uncertainty_policy = UncertaintyPolicy::Nominal;
+            (
+                base,
+                ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation),
+            )
+        }
         _ => {
             let b = req
                 .baseline
@@ -532,9 +541,9 @@ async fn frame_handler(
         occlusion_rect_px: if occluded {
             Some([0, 0, res[0], res[1]])
         } else {
-            None
+            cached.cfg.render.occlusion_rect_px
         },
-        ..RenderConfig::default()
+        ..cached.cfg.render.clone()
     };
 
     let mut frame_rng =

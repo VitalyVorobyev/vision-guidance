@@ -11,6 +11,23 @@ use vg_core::{
 use crate::error::Result;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};
+
+fn default_uncertainty_slowdown() -> f64 {
+    1.2
+}
+
+fn default_max_sigma_lat() -> f64 {
+    3.5
+}
+
+fn default_mahalanobis_gate_sq() -> f64 {
+    11.34
+}
+
+fn default_prior_sigma_lat() -> f64 {
+    1.5
+}
 
 /// Tuning parameters for [`ContourFollowerController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,6 +46,21 @@ pub struct ContourControlConfig {
     pub gain_yaw: f64,
     /// Curvature-based tangential speed reduction factor (mm).
     pub curvature_slowdown_mm: f64,
+    /// How propagated observation covariance modulates speed, gain, and gating.
+    #[serde(default)]
+    pub uncertainty_policy: UncertaintyPolicy,
+    /// Tangential speed slowdown factor per mm of measurement 1-sigma uncertainty.
+    #[serde(default = "default_uncertainty_slowdown")]
+    pub uncertainty_slowdown_per_mm: f64,
+    /// Maximum allowable total 1-sigma lateral uncertainty before holding (mm).
+    #[serde(default = "default_max_sigma_lat")]
+    pub max_sigma_lat_mm: f64,
+    /// Squared Mahalanobis innovation gate threshold (chi-square, 2 DOF).
+    #[serde(default = "default_mahalanobis_gate_sq")]
+    pub mahalanobis_gate_sq: f64,
+    /// Prior expected lateral disturbance 1-sigma for Kalman gain scaling (mm).
+    #[serde(default = "default_prior_sigma_lat")]
+    pub prior_sigma_lat_mm: f64,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
     /// DLS velocity resolution config.
@@ -45,6 +77,11 @@ impl Default for ContourControlConfig {
             gain_standoff: 3.0,
             gain_yaw: 3.5,
             curvature_slowdown_mm: 20.0,
+            uncertainty_policy: UncertaintyPolicy::Nominal,
+            uncertainty_slowdown_per_mm: default_uncertainty_slowdown(),
+            max_sigma_lat_mm: default_max_sigma_lat(),
+            mahalanobis_gate_sq: default_mahalanobis_gate_sq(),
+            prior_sigma_lat_mm: default_prior_sigma_lat(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
         }
@@ -70,6 +107,7 @@ pub struct ContourFollowerController {
     cfg: ContourControlConfig,
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
+    gate: InnovationGate,
 }
 
 impl ContourFollowerController {
@@ -79,6 +117,7 @@ impl ContourFollowerController {
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             safety: SafetyMonitor::new(cfg.safety),
+            gate: InnovationGate::new(),
             cfg,
         }
     }
@@ -98,6 +137,26 @@ impl ContourFollowerController {
         }
         let env = latest_obs.expect("safety verified payload exists");
         let obs = env.payload.as_ref().expect("safety verified payload");
+
+        let (curvature_inv_mm, speed_uncertainty_term, gain_scale) = match self.gate.evaluate(
+            t_sim,
+            env.seq,
+            obs,
+            self.cfg.uncertainty_policy,
+            self.cfg.uncertainty_slowdown_per_mm,
+            self.cfg.max_sigma_lat_mm,
+            self.cfg.mahalanobis_gate_sq,
+            self.cfg.prior_sigma_lat_mm,
+        ) {
+            UncertaintyDecision::Accept {
+                curvature_inv_mm,
+                speed_uncertainty_term,
+                gain_scale,
+            } => (curvature_inv_mm, speed_uncertainty_term, gain_scale),
+            UncertaintyDecision::Hold { status, reason } => {
+                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            }
+        };
 
         let base_se3_tool0 = model.tcp_pose(q);
         let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
@@ -119,17 +178,20 @@ impl ContourFollowerController {
         let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
         let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
 
-        // Smoothly modulate tangential speed around high-curvature corners.
-        let speed_scale = 1.0 / (1.0 + self.cfg.curvature_slowdown_mm * obs.curvature_inv_mm.abs());
+        // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
+        let speed_scale = 1.0
+            / (1.0
+                + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs()
+                + speed_uncertainty_term);
         let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
 
         let v_world = t_w * v_tangent
-            - n_w * (self.cfg.gain_lateral * lat_err_m)
+            - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
             - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
 
         let r_desired = desired_downward_camera_rotation(obs.tangent_world);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * obs.curvature_inv_mm * 1000.0);
+        let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.0);
         let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;

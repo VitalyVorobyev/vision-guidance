@@ -173,6 +173,32 @@ pub fn summarize_run(
         Some(recovery_durations.iter().sum::<f64>() / recovery_durations.len() as f64)
     };
 
+    let nees_vals: Vec<f64> = steps.iter().filter_map(|s| s.nees).collect();
+    let nees_mean = if nees_vals.is_empty() {
+        None
+    } else {
+        Some(nees_vals.iter().sum::<f64>() / nees_vals.len() as f64)
+    };
+    let cov_samples: Vec<(f64, f64)> = steps
+        .iter()
+        .filter(|s| s.observation.status.is_usable())
+        .filter_map(|s| {
+            Some((
+                s.observation.perception_lat_err_mm?,
+                s.observation.sigma_lat_mm?,
+            ))
+        })
+        .collect();
+    let uncertainty_coverage_95_pct = if cov_samples.is_empty() {
+        None
+    } else {
+        let covered = cov_samples
+            .iter()
+            .filter(|&&(err, sig)| err.abs() <= 1.96 * sig)
+            .count();
+        Some(100.0 * covered as f64 / cov_samples.len() as f64)
+    };
+
     let mut failure_reasons = Vec::new();
     if let Some(max_ct) = gate.max_cross_track_rms_mm
         && cross_track_rms_mm > max_ct
@@ -236,8 +262,8 @@ pub fn summarize_run(
         recovery_count,
         mean_time_to_recovery_s,
         false_recovery_count: 0,
-        nees_mean: None,
-        uncertainty_coverage_95_pct: None,
+        nees_mean,
+        uncertainty_coverage_95_pct,
         success: failure_reasons.is_empty(),
         failure_reasons,
     }

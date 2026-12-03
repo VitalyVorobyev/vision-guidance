@@ -1,7 +1,7 @@
 //! Built-in scenario catalog and serializable experiment configurations.
 
 use serde::{Deserialize, Serialize};
-use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
+use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig, UncertaintyPolicy};
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, ObjectMotion,
@@ -53,6 +53,8 @@ pub enum ScenarioId {
     E4HarshPhotometric,
     /// E4 harsh baseline: servo lag, command delay, staged latency, and Markov burst loss.
     E4ServoLagBurstLoss,
+    /// E4 uncertainty ablation: glare & low contrast controlled with CovarianceAware policy.
+    E4UncertaintyAblation,
 }
 
 impl ScenarioId {
@@ -72,6 +74,7 @@ impl ScenarioId {
             Self::E4OcclusionHoldStop => "e4_occlusion_hold_stop",
             Self::E4HarshPhotometric => "e4_harsh_photometric",
             Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
+            Self::E4UncertaintyAblation => "e4_uncertainty_ablation",
         }
     }
 
@@ -91,6 +94,7 @@ impl ScenarioId {
             "e4_occlusion_hold_stop" => Some(Self::E4OcclusionHoldStop),
             "e4_harsh_photometric" => Some(Self::E4HarshPhotometric),
             "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
+            "e4_uncertainty_ablation" => Some(Self::E4UncertaintyAblation),
             _ => None,
         }
     }
@@ -469,6 +473,40 @@ impl ScenarioConfig {
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
+            ScenarioId::E4UncertaintyAblation => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 406;
+                base.object_motion = ObjectMotion::Static;
+                base.contour.uncertainty_policy = UncertaintyPolicy::CovarianceAware;
+                base.contour.prior_sigma_lat_mm = 0.9;
+                base.contour.uncertainty_slowdown_per_mm = 1.2;
+                base.render = RenderConfig {
+                    bg_dn: 80.0,
+                    fg_dn: 130.0,
+                    edge_sigma_mm: 0.34,
+                    grad_x_dn_per_m: 30.0,
+                    noise_std_dn: 8.5,
+                    occlusion_rect_px: None,
+                    fg_texture_amp_dn: 9.0,
+                    bg_texture_amp_dn: 7.0,
+                    texture_freq_per_mm: 0.18,
+                    glare_spots: vec![
+                        GlareSpot {
+                            center_obj_mm: [34.0, 35.0],
+                            radius_mm: 7.5,
+                            peak_dn: 235.0,
+                        },
+                        GlareSpot {
+                            center_obj_mm: [44.0, 5.0],
+                            radius_mm: 7.5,
+                            peak_dn: 235.0,
+                        },
+                    ],
+                    motion_blur_samples: 3,
+                };
+                base
+            }
         }
     }
 }
@@ -570,6 +608,14 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             slug: ScenarioId::E4ServoLagBurstLoss.slug().to_owned(),
             title: "E4: Servo Lag & Burst Loss Baseline".to_owned(),
             description: "Staged pipeline latency, Markov burst frame drops, 35 ms servo lag, and 2-step command delay.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4UncertaintyAblation,
+            slug: ScenarioId::E4UncertaintyAblation.slug().to_owned(),
+            title: "E4: Covariance-Aware Glare Control".to_owned(),
+            description: "Boundary glare saturation filtering + propagated TaskCovariance2D controlling speed, gain, and Mahalanobis gating.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },

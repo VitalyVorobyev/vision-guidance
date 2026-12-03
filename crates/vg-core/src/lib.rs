@@ -12,9 +12,9 @@ pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 pub use rng::DeterministicRng;
 pub use types::{
-    AssumedCalibration, CalibrationSet, CameraCalibration, CameraId, ControllerStatus,
-    ExperimentLog, FidelityTier, LocalEdgeObservation, ObservationEnvelope, ObservationStatus,
-    ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
-    Point2Mm, PointSetObservation, RobotCommand, RunSummary, StepRecord, TaskError,
-    TrueCalibration,
+    AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
+    ControllerStatus, ExperimentLog, FidelityTier, LocalEdgeObservation, ObservationEnvelope,
+    ObservationStatus, ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D,
+    OverlaySnapshot2D, Point2Mm, PointSetObservation, RobotCommand, RunSummary, StepRecord,
+    TaskCovariance2D, TaskError, TrueCalibration,
 };

@@ -28,7 +28,13 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
-  comparePreset: (preset: "e4_feedback_vs_open" | "e0_pbvs_vs_ibvs" | "e0_calib_mismatch") =>
+  comparePreset: (
+    preset:
+      | "e4_feedback_vs_open"
+      | "e4_uncertainty_ablation"
+      | "e0_pbvs_vs_ibvs"
+      | "e0_calib_mismatch",
+  ) =>
     requestJson<CompareResponse>("/api/compare", {
       method: "POST",
       body: JSON.stringify({ preset }),

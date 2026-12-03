@@ -83,6 +83,9 @@ export interface ObservationSummary {
   age_ms: number;
   quality: number;
   observed_lateral_mm: number | null;
+  sigma_lat_mm?: number | null;
+  sigma_yaw_deg?: number | null;
+  perception_lat_err_mm?: number | null;
 }
 
 export interface RobotCommand {
@@ -108,6 +111,7 @@ export interface StepRecord {
   manipulability: number;
   min_joint_margin_rad: number;
   error: TaskError;
+  nees?: number | null;
   overlay?: OverlaySnapshot2D;
 }
 
