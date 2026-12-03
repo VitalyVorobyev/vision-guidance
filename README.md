@@ -33,12 +33,39 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 | Crate | Purpose |
 |---|---|
 | `vg-core` | Frame conventions (`a_se3_b`), m ↔ mm `CalibrationBridge`, truth/assumed calibration isolation, deterministic RNG, and experiment log schema. |
-| `vg-sim` | Incremental UR5e workcell simulator (backed by `etendue`), bounded kinematic actuator, moving-object disturbances, delayed/lossy observation queue, and Mode B fast image synthesis. *(PR #2 / PR #3)* |
-| `vg-perception` | Image-driven contour extraction and local eye-in-hand edge tracking composed from `vision-metrology`. *(PR #3)* |
-| `vg-control` | Adaptive DLS Jacobian velocity resolver, PBVS, IBVS, and contour-following controller with explicit `Hold` / `Stopped` safety states. *(PR #2)* |
-| `vg-eval` | Deterministic experiment runner, independent metric evaluator, and parameter sweeps for E0, E1, E2, E4. *(PR #2 / PR #3)* |
-| `vg-cli` | Headless CLI (`list`, `run`, `compare`, `sweep`, `replay`). *(PR #2)* |
-| `vg-server` & `web/` | Axum replay/runner API and `@vitavision/*` React Guidance Studio workbench. *(PR #4)* |
+| `vg-sim` | Incremental UR5e workcell simulator (backed by `etendue`), bounded kinematic actuator, moving-object disturbances, delayed/lossy observation queue, and Mode B fast SDF image synthesis. |
+| `vg-perception` | Image-driven external line/contour extraction and online eye-in-hand `EdgeTracker` composed over `vision-metrology`. |
+| `vg-control` | Adaptive DLS Jacobian velocity resolver, PBVS, IBVS, and contour-following controller (with curvature yaw feedforward and `Hold` -> `Stopped` safety). |
+| `vg-eval` | Deterministic experiment runner, independent metric evaluator, E2 contour suite, and latency sweeps for E0, E1, E2, E4. |
+| `vg-cli` | Headless CLI (`list`, `run`, `compare`, `sweep`, `replay`, `e2-suite`). |
+| `vg-server` & `web/` | Axum HTTP/JSON server and `@vitavision/*` React Guidance Studio workbench. |
+
+## Quickstart
+
+### Headless CLI
+
+```bash
+cargo run -p vg-cli -- list
+cargo run -p vg-cli -- e2-suite
+cargo run -p vg-cli -- compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
+```
+
+### Interactive Guidance Studio
+
+```bash
+# Terminal 1: start the Rust simulation/replay server
+cargo run -p vg-server -- --port 8787
+
+# Terminal 2: start the React workbench
+cd web && bun install && bun run dev
+```
+
+Or build the SPA and host everything from `vg-server`:
+
+```bash
+cd web && bun run build && cd ..
+cargo run -p vg-server -- --static-dir web/dist
+```
 
 ## Start Here
 
@@ -52,10 +79,11 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 - [docs/dev/status.md](docs/dev/status.md) — living implementation status, measured metrics, and limitations.
 - [docs/dev/upstream-gaps.md](docs/dev/upstream-gaps.md) — audited upstream gaps and proposed additions.
 
-## Quick Verification
+## Verification Gates
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cd web && bun run typecheck && bun run build
 ```

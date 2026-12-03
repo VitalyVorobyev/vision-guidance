@@ -1,0 +1,608 @@
+//! Axum HTTP/JSON server and static SPA host for the Vision Guidance Studio workbench.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use nalgebra::{Isometry3, Point2};
+use serde::{Deserialize, Serialize};
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
+use vg_eval::{
+    ComparisonReport, ControllerMode, ScenarioConfig, ScenarioDescriptor, ScenarioId, ShapePreset,
+    SweepPoint, compare_logs, list_scenarios, run_scenario, run_sweep, scene_shape_for_preset,
+};
+use vg_sim::{
+    CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
+    Workcell, render_planar_image,
+};
+
+const UR5E_CHAIN_LINKS: [&str; 8] = [
+    "base_link_inertia",
+    "shoulder_link",
+    "upper_arm_link",
+    "forearm_link",
+    "wrist_1_link",
+    "wrist_2_link",
+    "wrist_3_link",
+    "tool0",
+];
+
+/// Cached run artifacts kept in memory for on-demand frame PNG rendering.
+struct CachedRun {
+    cfg: ScenarioConfig,
+    log: ExperimentLog,
+    cell: Workcell,
+    eih_cache: RayCache,
+    ext_cache: RayCache,
+    scene_shape: SceneShapeSpec,
+}
+
+/// Shared application state.
+#[derive(Clone)]
+pub struct AppState {
+    runs: Arc<RwLock<HashMap<String, Arc<CachedRun>>>>,
+    next_id: Arc<RwLock<u64>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AppState {
+    /// Create empty server state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            runs: Arc::new(RwLock::new(HashMap::new())),
+            next_id: Arc::new(RwLock::new(1)),
+        }
+    }
+
+    /// Preload an offline [`ExperimentLog`] for replay under run ID `"replay-0"`.
+    pub fn preload_log(&self, log: ExperimentLog) -> anyhow::Result<String> {
+        let cfg: ScenarioConfig = serde_json::from_value(log.config.clone())
+            .unwrap_or_else(|_| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
+        let cached = build_cached_run(cfg, log)?;
+        let id = "replay-0".to_owned();
+        self.runs
+            .write()
+            .expect("runs lock")
+            .insert(id.clone(), Arc::new(cached));
+        Ok(id)
+    }
+
+    fn alloc_run_id(&self) -> String {
+        let mut guard = self.next_id.write().expect("id lock");
+        let id = *guard;
+        *guard += 1;
+        format!("run-{id}")
+    }
+}
+
+/// Request payload for `POST /api/run`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RunRequest {
+    /// Scenario slug (`e4_eye_in_hand_contour_follow`, etc.).
+    pub scenario: String,
+    /// Optional RNG seed override.
+    pub seed: Option<u64>,
+    /// Optional shape preset override (`kidney`, `bracket_l`, etc.).
+    pub shape_preset: Option<ShapePreset>,
+    /// Optional controller mode override.
+    pub controller: Option<ControllerMode>,
+    /// Optional mid-run lateral step shift (mm).
+    pub disturbance_mm: Option<f64>,
+    /// Optional mid-run yaw step shift (deg).
+    pub disturbance_yaw_deg: Option<f64>,
+    /// Optional observation delay override (ms).
+    pub delay_ms: Option<f64>,
+    /// Optional dropout window toggle.
+    pub dropout_enabled: Option<bool>,
+    /// Optional hand-eye calibration Y mismatch (mm).
+    pub calib_mismatch_mm: Option<f64>,
+    /// Optional hand-eye calibration yaw mismatch (deg).
+    pub calib_mismatch_deg: Option<f64>,
+    /// Optional contour offset (mm).
+    pub contour_offset_mm: Option<f32>,
+}
+
+/// Complete run response consumed by the Guidance Studio.
+#[derive(Clone, Debug, Serialize)]
+pub struct RunResponse {
+    /// Server-side cached run identifier (used by `/api/runs/:id/frame/:step`).
+    pub run_id: String,
+    /// Full deterministic experiment log.
+    pub log: ExperimentLog,
+    /// Nominal worktable centre in world coordinates (metres).
+    pub table_centre_world_m: [f64; 3],
+    /// External overhead camera pose in world frame.
+    pub external_camera_pose: Isometry3<f64>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for eye-in-hand camera frustum.
+    pub eih_border_rays_z1: Vec<f32>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for external camera frustum.
+    pub ext_border_rays_z1: Vec<f32>,
+    /// Sampled ground-truth outer contour in object frame (mm) for 3D visualization.
+    pub true_contour_obj_mm: Vec<[f32; 2]>,
+    /// Per-step UR5e kinematic joint positions `[[x, y, z]; 8]` in world metres.
+    pub link_keyframes: Vec<Vec<[f32; 3]>>,
+}
+
+/// Request payload for `POST /api/compare`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompareRequest {
+    /// Named comparison preset (`"e4_feedback_vs_open"`, `"e0_pbvs_vs_ibvs"`, `"e0_calib_mismatch"`).
+    pub preset: Option<String>,
+    /// Explicit baseline config (when `preset` is omitted).
+    pub baseline: Option<RunRequest>,
+    /// Explicit candidate config (when `preset` is omitted).
+    pub candidate: Option<RunRequest>,
+}
+
+/// Paired comparison response.
+#[derive(Clone, Debug, Serialize)]
+pub struct CompareResponse {
+    /// Baseline run response.
+    pub baseline: RunResponse,
+    /// Candidate run response.
+    pub candidate: RunResponse,
+    /// Quantitative metric deltas.
+    pub comparison: ComparisonReport,
+}
+
+/// Request payload for `POST /api/sweep`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SweepRequest {
+    /// Scenario slug.
+    pub scenario: String,
+    /// Delays in milliseconds to sweep.
+    pub delays_ms: Vec<f64>,
+    /// Optional RNG seed override.
+    pub seed: Option<u64>,
+}
+
+/// Query params for `GET /api/runs/:run_id/frame/:step_index`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct FrameQuery {
+    /// `"eih"` (default) or `"ext"`.
+    pub camera: Option<String>,
+}
+
+/// Rendered camera frame PNG + pixel overlays for a scrubbed simulation step.
+#[derive(Clone, Debug, Serialize)]
+pub struct FrameResponse {
+    /// Run identifier.
+    pub run_id: String,
+    /// Step index.
+    pub step_index: usize,
+    /// Camera selector (`"eih"` or `"ext"`).
+    pub camera: String,
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Base64-encoded 8-bit grayscale PNG image.
+    pub png_base64: String,
+    /// Pixel-space overlays at this step.
+    pub overlay: OverlaySnapshot2D,
+}
+
+/// Typed HTTP API error wrapper.
+pub struct ApiError(StatusCode, String);
+
+impl ApiError {
+    fn bad_request(msg: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, msg.into())
+    }
+
+    fn not_found(msg: impl Into<String>) -> Self {
+        Self(StatusCode::NOT_FOUND, msg.into())
+    }
+
+    fn internal(err: impl std::fmt::Display) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+    }
+}
+
+fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiError> {
+    let id = ScenarioId::from_slug(&req.scenario)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
+    let mut cfg = ScenarioConfig::preset(id);
+
+    if let Some(seed) = req.seed {
+        cfg.seed = seed;
+    }
+    if let Some(shape) = req.shape_preset {
+        cfg.shape_preset = shape;
+    }
+    if let Some(ctrl) = req.controller {
+        cfg.controller = ctrl;
+    }
+    if let Some(delay_ms) = req.delay_ms {
+        cfg.timing.delay_s = (delay_ms.max(0.0)) * 1e-3;
+    }
+    if req.disturbance_mm.is_some() || req.disturbance_yaw_deg.is_some() {
+        let dy = req.disturbance_mm.unwrap_or(0.0);
+        let dyaw = req.disturbance_yaw_deg.unwrap_or(0.0);
+        if dy.abs() > 1e-6 || dyaw.abs() > 1e-6 {
+            cfg.object_motion = ObjectMotion::StepShift {
+                at_s: cfg.duration_s * 0.42,
+                delta_x_mm: 0.0,
+                delta_y_mm: dy,
+                delta_yaw_deg: dyaw,
+            };
+        } else {
+            cfg.object_motion = ObjectMotion::Static;
+        }
+    }
+    if let Some(dropout) = req.dropout_enabled {
+        if dropout {
+            if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+                cfg.render_occlusion_window = Some((0.8, 1.45));
+                cfg.timing.dropout_windows.clear();
+            } else {
+                cfg.timing.dropout_windows = vec![(0.8, 1.45)];
+            }
+        } else {
+            cfg.render_occlusion_window = None;
+            cfg.timing.dropout_windows.clear();
+        }
+    }
+    if let Some(mm) = req.calib_mismatch_mm {
+        cfg.calibration_mismatch.eih_dy_mm = mm;
+    }
+    if let Some(deg) = req.calib_mismatch_deg {
+        cfg.calibration_mismatch.eih_dyaw_deg = deg;
+    }
+    if let Some(off) = req.contour_offset_mm {
+        cfg.contour_offset_mm = off;
+        cfg.contour.desired_lateral_offset_mm = f64::from(off);
+    }
+    Ok(cfg)
+}
+
+fn border_rays_z1(
+    params: &etendue_core::calibration::CameraParams,
+    res: [u32; 2],
+) -> Result<Vec<f32>, ApiError> {
+    let model = CalibrationBridge::to_calib_camera(params).map_err(ApiError::internal)?;
+    let w = f64::from(res[0]);
+    let h = f64::from(res[1]);
+    let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+    let mut out = Vec::with_capacity(12);
+    for [u, v] in corners {
+        let ray = model.backproject_pixel(&Point2::new(u, v));
+        let dz = if ray.direction.z.abs() > 1e-9 {
+            ray.direction.z
+        } else {
+            1.0
+        };
+        out.push((ray.direction.x / dz) as f32);
+        out.push((ray.direction.y / dz) as f32);
+        out.push(1.0_f32);
+    }
+    Ok(out)
+}
+
+fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<CachedRun> {
+    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let eih = &cell.true_calibration().inner().eye_in_hand;
+    let ext = &cell.true_calibration().inner().external;
+    let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
+    let ext_cache = RayCache::build(&ext.params, ext.resolution)?;
+    let scene_shape = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        scene_shape_for_preset(cfg.shape_preset)
+    } else {
+        SceneShapeSpec::single(PlanarShape::StraightEdge {
+            half_length_mm: 95.0,
+            half_width_mm: 24.0,
+        })
+    };
+    Ok(CachedRun {
+        cfg,
+        log,
+        cell,
+        eih_cache,
+        ext_cache,
+        scene_shape,
+    })
+}
+
+fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
+    let link_indices: Vec<usize> = UR5E_CHAIN_LINKS
+        .iter()
+        .filter_map(|name| cached.cell.robot().link_index(name))
+        .collect();
+
+    let link_keyframes: Vec<Vec<[f32; 3]>> = cached
+        .log
+        .steps
+        .iter()
+        .map(|s| {
+            let poses = cached.cell.robot().link_poses(&s.q);
+            link_indices
+                .iter()
+                .map(|&idx| {
+                    let t = poses[idx].translation.vector;
+                    [t.x as f32, t.y as f32, t.z as f32]
+                })
+                .collect()
+        })
+        .collect();
+
+    let boundary = cached.scene_shape.primary.sample_true_boundary_mm(120);
+    let true_contour_obj_mm = boundary
+        .into_iter()
+        .map(|[x, y]| [x as f32, y as f32])
+        .collect();
+
+    let true_cal = cached.cell.true_calibration().inner();
+    let eih_border_rays_z1 = border_rays_z1(
+        &true_cal.eye_in_hand.params,
+        true_cal.eye_in_hand.resolution,
+    )?;
+    let ext_border_rays_z1 =
+        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+
+    Ok(RunResponse {
+        run_id,
+        log: cached.log.clone(),
+        table_centre_world_m: cached.cell.table_centre_world_m(),
+        external_camera_pose: true_cal.external.parent_se3_camera,
+        eih_border_rays_z1,
+        ext_border_rays_z1,
+        true_contour_obj_mm,
+        link_keyframes,
+    })
+}
+
+fn execute_and_cache(state: &AppState, cfg: ScenarioConfig) -> Result<RunResponse, ApiError> {
+    let log = run_scenario(&cfg).map_err(ApiError::internal)?;
+    let cached = Arc::new(build_cached_run(cfg, log).map_err(ApiError::internal)?);
+    let run_id = state.alloc_run_id();
+    state
+        .runs
+        .write()
+        .expect("runs lock")
+        .insert(run_id.clone(), Arc::clone(&cached));
+    to_run_response(run_id, &cached)
+}
+
+fn encode_gray_png_base64(img: &vision_metrology::Image<u8>) -> Result<String, ApiError> {
+    let mut buf = Vec::with_capacity(img.width() * img.height() + 128);
+    {
+        let mut encoder = png::Encoder::new(&mut buf, img.width() as u32, img.height() as u32);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(ApiError::internal)?;
+        writer
+            .write_image_data(img.data())
+            .map_err(ApiError::internal)?;
+    }
+    Ok(BASE64_STANDARD.encode(buf))
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "ok",
+        "service": "vg-server",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+async fn scenarios() -> Json<Vec<ScenarioDescriptor>> {
+    Json(list_scenarios())
+}
+
+async fn run_handler(
+    State(state): State<AppState>,
+    Json(req): Json<RunRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    let cfg = build_config_from_request(&req)?;
+    let resp = execute_and_cache(&state, cfg)?;
+    Ok(Json(resp))
+}
+
+async fn compare_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CompareRequest>,
+) -> Result<Json<CompareResponse>, ApiError> {
+    let (base_cfg, cand_cfg) = match req.preset.as_deref() {
+        Some("e4_feedback_vs_open") => (
+            ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline),
+            ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow),
+        ),
+        Some("e0_pbvs_vs_ibvs") => (
+            ScenarioConfig::preset(ScenarioId::E0IbvsConverge),
+            ScenarioConfig::preset(ScenarioId::E0PbvsConverge),
+        ),
+        Some("e0_calib_mismatch") => (
+            ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch),
+            ScenarioConfig {
+                calibration_mismatch: CalibrationMismatch::default(),
+                ..ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)
+            },
+        ),
+        _ => {
+            let b = req
+                .baseline
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("missing baseline config or preset"))?;
+            let c = req
+                .candidate
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("missing candidate config or preset"))?;
+            (build_config_from_request(b)?, build_config_from_request(c)?)
+        }
+    };
+
+    let baseline = execute_and_cache(&state, base_cfg)?;
+    let candidate = execute_and_cache(&state, cand_cfg)?;
+    let comparison = compare_logs(&baseline.log, &candidate.log);
+    Ok(Json(CompareResponse {
+        baseline,
+        candidate,
+        comparison,
+    }))
+}
+
+async fn sweep_handler(Json(req): Json<SweepRequest>) -> Result<Json<Vec<SweepPoint>>, ApiError> {
+    let id = ScenarioId::from_slug(&req.scenario)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
+    let mut cfg = ScenarioConfig::preset(id);
+    if let Some(seed) = req.seed {
+        cfg.seed = seed;
+    }
+    let delays = if req.delays_ms.is_empty() {
+        vec![0.0, 20.0, 40.0, 80.0, 120.0]
+    } else {
+        req.delays_ms
+    };
+    let points = run_sweep(&cfg, &delays).map_err(ApiError::internal)?;
+    Ok(Json(points))
+}
+
+async fn frame_handler(
+    State(state): State<AppState>,
+    Path((run_id, step_index)): Path<(String, usize)>,
+    Query(query): Query<FrameQuery>,
+) -> Result<Json<FrameResponse>, ApiError> {
+    let cached = {
+        let map = state.runs.read().expect("runs lock");
+        map.get(&run_id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?
+    };
+
+    let step = cached
+        .log
+        .steps
+        .get(step_index)
+        .ok_or_else(|| ApiError::not_found(format!("step {step_index} out of range")))?;
+
+    let camera_choice = query.camera.as_deref().unwrap_or("eih");
+    let is_ext = camera_choice == "ext";
+    let (cache, cam_pose, res) = if is_ext {
+        (
+            &cached.ext_cache,
+            cached
+                .cell
+                .true_calibration()
+                .inner()
+                .external
+                .parent_se3_camera,
+            cached.cell.true_calibration().inner().external.resolution,
+        )
+    } else {
+        (
+            &cached.eih_cache,
+            step.true_world_se3_cam,
+            cached
+                .cell
+                .true_calibration()
+                .inner()
+                .eye_in_hand
+                .resolution,
+        )
+    };
+
+    let occluded = !is_ext
+        && cached
+            .cfg
+            .render_occlusion_window
+            .is_some_and(|(s, e)| step.sim_time_s >= s && step.sim_time_s <= e);
+    let render_cfg = RenderConfig {
+        occlusion_rect_px: if occluded {
+            Some([0, 0, res[0], res[1]])
+        } else {
+            None
+        },
+        ..RenderConfig::default()
+    };
+
+    let mut frame_rng =
+        DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
+    let img = render_planar_image(
+        cache,
+        &cam_pose,
+        &step.true_world_se3_object,
+        &cached.scene_shape,
+        &render_cfg,
+        &mut frame_rng,
+    );
+    let png_base64 = encode_gray_png_base64(&img)?;
+
+    let overlay = if !is_ext {
+        // Carry forward latest available eye-in-hand overlay up to `step_index`.
+        cached.log.steps[..=step_index]
+            .iter()
+            .rev()
+            .find_map(|s| s.overlay.clone())
+            .unwrap_or(OverlaySnapshot2D {
+                width: res[0],
+                height: res[1],
+                polylines: Vec::new(),
+                points: Vec::new(),
+            })
+    } else {
+        cached
+            .log
+            .steps
+            .first()
+            .and_then(|s| s.overlay.clone())
+            .unwrap_or(OverlaySnapshot2D {
+                width: res[0],
+                height: res[1],
+                polylines: Vec::new(),
+                points: Vec::new(),
+            })
+    };
+
+    Ok(Json(FrameResponse {
+        run_id,
+        step_index,
+        camera: if is_ext { "ext" } else { "eih" }.to_owned(),
+        width: res[0],
+        height: res[1],
+        png_base64,
+        overlay,
+    }))
+}
+
+/// Build the Axum [`Router`] with optional static SPA directory hosting.
+pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let api = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/scenarios", get(scenarios))
+        .route("/api/run", post(run_handler))
+        .route("/api/compare", post(compare_handler))
+        .route("/api/sweep", post(sweep_handler))
+        .route("/api/runs/{run_id}/frame/{step_index}", get(frame_handler))
+        .with_state(state)
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http());
+
+    if let Some(dir) = static_dir {
+        let index = dir.join("index.html");
+        api.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)))
+    } else {
+        api
+    }
+}
