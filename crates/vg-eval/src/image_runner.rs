@@ -21,13 +21,13 @@ use vg_perception::{
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    KinematicActuator, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Workcell, render_planar_image,
+    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
+    render_planar_image, render_planar_image_with_motion,
 };
 use vision_metrology::curve::Curve;
 
 use crate::metrics::summarize_run;
-use crate::runner::{UPSTREAM_PINS, effective_obs_status};
+use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 
 /// Per-shape summary inside the E2 unknown-contour benchmark suite.
@@ -328,7 +328,10 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         desired_downward_camera_rotation(start_tan),
     );
     let mut q = solve_cam_pose_ik(&cell, &start_cam_pose, &DEFAULT_INITIAL_Q)?;
+    let mut true_q = apply_joint_bias(&q, &cfg.actuator);
     let mut q_dot = vec![0.0_f64; cell.robot().dof()];
+    let mut act_state = ActuatorState::new(cell.robot().dof());
+    let mut prev_cam_pos: Option<Vector3<f64>> = None;
 
     let mut contour_ctrl = ContourFollowerController::new(cfg.contour);
     let mut open_loop_ctrl =
@@ -350,7 +353,13 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         let step_wall_start = Instant::now();
         let t_sim = step_idx as f64 * cfg.dt_s;
 
-        let poses = cell.resolve_true_poses(&q);
+        let poses = cell.resolve_true_poses(&true_q);
+        let cam_pos_now = poses.world_se3_cam_eih.translation.vector;
+        let cam_vel_world = prev_cam_pos.map_or([0.0; 3], |prev| {
+            let d = (cam_pos_now - prev) / cfg.dt_s.max(1e-6);
+            [d.x, d.y, d.z]
+        });
+        prev_cam_pos = Some(cam_pos_now);
         let true_table_se3_obj = cfg
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, t_sim);
@@ -376,17 +385,27 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 occlusion_rect_px: if occluded_now {
                     Some([0, 0, eih_true.resolution[0], eih_true.resolution[1]])
                 } else {
-                    None
+                    cfg.render.occlusion_rect_px
                 },
-                ..RenderConfig::default()
+                ..cfg.render.clone()
             };
+            let exposure_s = cfg.timing.pipeline_latency.map_or(
+                if render_cfg.motion_blur_samples > 1 {
+                    0.008
+                } else {
+                    0.0
+                },
+                |p| p.exposure_s,
+            );
 
-            let eih_img = render_planar_image(
+            let eih_img = render_planar_image_with_motion(
                 &eih_cache,
                 &poses.world_se3_cam_eih,
                 &true_world_se3_obj,
                 &scene_shape,
                 &render_cfg,
+                cam_vel_world,
+                exposure_s,
                 &mut rng,
             );
 
@@ -505,13 +524,14 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         };
 
         let manip = cell.robot().manipulability(&q);
-        let act = KinematicActuator::step(
+        let act = act_state.step(
             cell.robot(),
             &cfg.actuator,
             &q,
             &q_dot,
             &command.joint_vel_rad_s,
             cfg.dt_s,
+            &mut rng,
         );
 
         let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
@@ -535,6 +555,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         });
 
         q = act.q;
+        true_q = act.true_q;
         q_dot = act.q_dot;
     }
 

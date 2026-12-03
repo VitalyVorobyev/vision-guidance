@@ -11,6 +11,7 @@ Before planning or editing code, read these documents in order:
 3. [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md) — audited state of `etendue`, `vision-metrology`, `calibration-rs`, and `lab-ui`.
 4. [`CONTRIBUTING.md`](CONTRIBUTING.md) — mandatory quality gates, PR workflow, and documentation sync rules.
 5. [`docs/DESIGN.md`](docs/DESIGN.md), [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md) — overarching research intent and acceptance gates.
+6. [`docs/research.md`](docs/research.md) — December 2026 field research landscape, architectural thesis ("precision intelligent visual guidance"), and ranked research priorities.
 
 Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing state from git history, and keep them updated in every PR.
 

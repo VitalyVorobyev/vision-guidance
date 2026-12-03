@@ -59,6 +59,31 @@ impl ObservationStatus {
     }
 }
 
+/// Staged observation latency breakdown from exposure through transport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ObservationTimings {
+    /// Camera integration / exposure duration (s).
+    #[serde(default)]
+    pub exposure_s: f64,
+    /// Sensor readout and frame transfer duration (s).
+    #[serde(default)]
+    pub readout_s: f64,
+    /// Perception / tracking inference duration (s).
+    #[serde(default)]
+    pub inference_s: f64,
+    /// Transport / IPC delivery duration to controller (s).
+    #[serde(default)]
+    pub transport_s: f64,
+}
+
+impl ObservationTimings {
+    /// Sum of post-capture pipeline stages (half exposure + readout + inference + transport).
+    #[must_use]
+    pub fn total_delay_s(&self) -> f64 {
+        0.5 * self.exposure_s + self.readout_s + self.inference_s + self.transport_s
+    }
+}
+
 /// Timestamped observation wrapper carrying exposure-time camera pose and quality.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ObservationEnvelope<T> {
@@ -78,6 +103,9 @@ pub struct ObservationEnvelope<T> {
     pub quality: f64,
     /// Explicit observation status.
     pub status: ObservationStatus,
+    /// Breakdown of exposure, readout, inference, and transport latency.
+    #[serde(default)]
+    pub timings: ObservationTimings,
     /// Typed observation payload; `None` when lost or out of view.
     pub payload: Option<T>,
 }
@@ -375,6 +403,27 @@ pub struct RunSummary {
     pub p95_latency_ms: f64,
     /// Final normalized progress along the task path.
     pub final_progress_frac: f64,
+    /// Joint command jerk RMS across the run (rad/s^3).
+    #[serde(default)]
+    pub control_jerk_rms_rad_s3: f64,
+    /// Along-track speed regulation RMS error against nominal tangential speed (mm/s).
+    #[serde(default)]
+    pub along_track_speed_err_rms_mm_s: f64,
+    /// Count of successful tracking recoveries after Hold/lost intervals.
+    #[serde(default)]
+    pub recovery_count: usize,
+    /// Mean time from observation loss/Hold onset to verified tracking recovery (s).
+    #[serde(default)]
+    pub mean_time_to_recovery_s: Option<f64>,
+    /// Count of false/erroneous relocalization locks accepted.
+    #[serde(default)]
+    pub false_recovery_count: usize,
+    /// Mean normalized estimation error squared (NEES) when covariance is available.
+    #[serde(default)]
+    pub nees_mean: Option<f64>,
+    /// Empirical 95% uncertainty credible-interval coverage percentage.
+    #[serde(default)]
+    pub uncertainty_coverage_95_pct: Option<f64>,
     /// Overall pass/fail verdict against the scenario's declared gate.
     pub success: bool,
     /// Explicit reasons when `success` is `false` or warnings occurred.
@@ -491,6 +540,13 @@ mod tests {
                 mean_latency_ms: 10.0,
                 p95_latency_ms: 10.0,
                 final_progress_frac: 1.0,
+                control_jerk_rms_rad_s3: 0.0,
+                along_track_speed_err_rms_mm_s: 0.0,
+                recovery_count: 0,
+                mean_time_to_recovery_s: None,
+                false_recovery_count: 0,
+                nees_mean: None,
+                uncertainty_coverage_95_pct: None,
                 success: true,
                 failure_reasons: vec![],
             },

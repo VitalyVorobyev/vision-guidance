@@ -14,6 +14,7 @@ pub use rng::DeterministicRng;
 pub use types::{
     AssumedCalibration, CalibrationSet, CameraCalibration, CameraId, ControllerStatus,
     ExperimentLog, FidelityTier, LocalEdgeObservation, ObservationEnvelope, ObservationStatus,
-    ObservationSummary, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
-    PointSetObservation, RobotCommand, RunSummary, StepRecord, TaskError, TrueCalibration,
+    ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    Point2Mm, PointSetObservation, RobotCommand, RunSummary, StepRecord, TaskError,
+    TrueCalibration,
 };

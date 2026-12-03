@@ -1,0 +1,192 @@
+//! Multi-seed Monte Carlo benchmark harness across perturbation tiers.
+
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use vg_core::FidelityTier;
+
+use crate::runner::run_scenario;
+use crate::scenarios::{ScenarioConfig, ScenarioId};
+
+/// Standard perturbation tier filter for headless benchmarks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BenchmarkTier {
+    /// Nominal E0 analytical and E4 synthetic-image scenarios.
+    Nominal,
+    /// Photometric stress scenarios (low contrast, texture, glare, motion blur).
+    Photometric,
+    /// Timing and actuation stress scenarios (servo lag, FIFO delay, burst loss).
+    Timing,
+    /// All benchmark tiers combined.
+    All,
+}
+
+impl BenchmarkTier {
+    /// Parse tier slug (`all`, `nominal`, `photometric`, `timing`).
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "all" => Ok(Self::All),
+            "nominal" => Ok(Self::Nominal),
+            "photometric" => Ok(Self::Photometric),
+            "timing" => Ok(Self::Timing),
+            other => {
+                bail!("unknown benchmark tier `{other}` (expected all|nominal|photometric|timing)")
+            }
+        }
+    }
+
+    fn scenarios(self) -> Vec<(BenchmarkTier, ScenarioId)> {
+        let mut out = Vec::new();
+        if matches!(self, Self::Nominal | Self::All) {
+            out.push((Self::Nominal, ScenarioId::E0LineFollowDisturbance));
+            out.push((Self::Nominal, ScenarioId::E4EyeInHandContourFollow));
+        }
+        if matches!(self, Self::Photometric | Self::All) {
+            out.push((Self::Photometric, ScenarioId::E4HarshPhotometric));
+        }
+        if matches!(self, Self::Timing | Self::All) {
+            out.push((Self::Timing, ScenarioId::E4ServoLagBurstLoss));
+        }
+        out
+    }
+}
+
+/// Aggregated statistics across `n_seeds` seeded runs of a scenario.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BenchmarkEntry {
+    /// Perturbation tier.
+    pub tier: BenchmarkTier,
+    /// Scenario identifier slug.
+    pub scenario_id: String,
+    /// Evidence fidelity tier.
+    pub fidelity: FidelityTier,
+    /// Deterministic seeds executed.
+    pub seeds: Vec<u64>,
+    /// Mean cross-track RMS across seeds (mm).
+    pub mean_cross_track_rms_mm: f64,
+    /// Worst-seed peak cross-track error (mm).
+    pub worst_cross_track_max_mm: f64,
+    /// Mean yaw RMS across seeds (deg).
+    pub mean_yaw_rms_deg: f64,
+    /// Mean joint jerk RMS across seeds (rad/s^3).
+    pub mean_jerk_rms_rad_s3: f64,
+    /// Mean observation coverage percentage across seeds.
+    pub mean_coverage_pct: f64,
+    /// Total recovery events observed across seeds.
+    pub total_recoveries: usize,
+    /// Fraction of seeds passing the scenario's declared gate in `[0.0, 1.0]`.
+    pub pass_rate: f64,
+    /// Total wall execution time across all seeds (ms).
+    pub total_wall_time_ms: f64,
+}
+
+/// Complete report produced by [`run_benchmark_suite`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BenchmarkReport {
+    /// Selected benchmark tier filter.
+    pub tier: BenchmarkTier,
+    /// Base seed used to derive per-run seeds.
+    pub base_seed: u64,
+    /// Number of deterministic seeds run per scenario.
+    pub num_seeds: usize,
+    /// Per-scenario aggregated entries.
+    pub entries: Vec<BenchmarkEntry>,
+}
+
+/// Execute multi-seed Monte Carlo evaluation over the requested `tier`.
+pub fn run_benchmark_suite(
+    tier: BenchmarkTier,
+    num_seeds: usize,
+    base_seed: u64,
+) -> Result<BenchmarkReport> {
+    let n = num_seeds.max(1);
+    let specs = tier.scenarios();
+    let mut entries = Vec::with_capacity(specs.len());
+
+    for (entry_tier, id) in specs {
+        let base_cfg = ScenarioConfig::preset(id);
+        let mut seeds = Vec::with_capacity(n);
+        let mut ct_rms_sum = 0.0;
+        let mut worst_max = 0.0_f64;
+        let mut yaw_rms_sum = 0.0;
+        let mut jerk_sum = 0.0;
+        let mut cov_sum = 0.0;
+        let mut total_recoveries = 0usize;
+        let mut pass_count = 0usize;
+        let mut wall_sum = 0.0;
+
+        for k in 0..n {
+            let seed = base_seed + k as u64 * 17;
+            seeds.push(seed);
+            let mut cfg = base_cfg.clone();
+            cfg.seed = seed;
+            let log = run_scenario(&cfg)?;
+            let s = &log.summary;
+            ct_rms_sum += s.cross_track_rms_mm;
+            worst_max = worst_max.max(s.cross_track_max_mm);
+            yaw_rms_sum += s.yaw_rms_deg;
+            jerk_sum += s.control_jerk_rms_rad_s3;
+            cov_sum += s.tracking_coverage_pct;
+            total_recoveries += s.recovery_count;
+            if s.success {
+                pass_count += 1;
+            }
+            wall_sum += s.total_wall_time_ms;
+        }
+
+        let inv_n = 1.0 / n as f64;
+        entries.push(BenchmarkEntry {
+            tier: entry_tier,
+            scenario_id: id.slug().to_owned(),
+            fidelity: base_cfg.fidelity,
+            seeds,
+            mean_cross_track_rms_mm: ct_rms_sum * inv_n,
+            worst_cross_track_max_mm: worst_max,
+            mean_yaw_rms_deg: yaw_rms_sum * inv_n,
+            mean_jerk_rms_rad_s3: jerk_sum * inv_n,
+            mean_coverage_pct: cov_sum * inv_n,
+            total_recoveries,
+            pass_rate: pass_count as f64 * inv_n,
+            total_wall_time_ms: wall_sum,
+        });
+    }
+
+    Ok(BenchmarkReport {
+        tier,
+        base_seed,
+        num_seeds: n,
+        entries,
+    })
+}
+
+/// Format [`BenchmarkReport`] as a GitHub-flavored Markdown summary table.
+#[must_use]
+pub fn format_benchmark_markdown(report: &BenchmarkReport) -> String {
+    let mut out = String::from(
+        "| Tier | Scenario | Fidelity | Seeds | Mean CT RMS (mm) | Worst Max (mm) | Mean Yaw RMS (deg) | Mean Jerk (rad/s^3) | Coverage | Recoveries | Pass Rate | Wall (ms) |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n",
+    );
+    for e in &report.entries {
+        out.push_str(&format!(
+            "| `{:?}` | `{}` | `{:?}` | {} | {:.3} | {:.3} | {:.3} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
+            e.tier,
+            e.scenario_id,
+            e.fidelity,
+            e.num_seeds_display(),
+            e.mean_cross_track_rms_mm,
+            e.worst_cross_track_max_mm,
+            e.mean_yaw_rms_deg,
+            e.mean_jerk_rms_rad_s3,
+            e.mean_coverage_pct,
+            e.total_recoveries,
+            e.pass_rate * 100.0,
+            e.total_wall_time_ms,
+        ));
+    }
+    out
+}
+
+impl BenchmarkEntry {
+    fn num_seeds_display(&self) -> usize {
+        self.seeds.len()
+    }
+}

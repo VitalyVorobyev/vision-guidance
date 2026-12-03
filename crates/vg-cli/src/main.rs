@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
-    ControllerMode, ScenarioConfig, ScenarioId, compare_logs, list_scenarios, run_e2_contour_suite,
+    BenchmarkTier, ControllerMode, ScenarioConfig, ScenarioId, compare_logs,
+    format_benchmark_markdown, list_scenarios, run_benchmark_suite, run_e2_contour_suite,
     run_scenario, run_sweep,
 };
 
@@ -70,6 +71,21 @@ enum Command {
         /// Deterministic RNG seed.
         #[arg(long, default_value_t = 202)]
         seed: u64,
+    },
+    /// Run a multi-seed Monte Carlo benchmark across perturbation tiers.
+    Bench {
+        /// Benchmark tier (`all`, `nominal`, `photometric`, `timing`).
+        #[arg(long, default_value = "all")]
+        tier: String,
+        /// Number of deterministic seeds per scenario.
+        #[arg(long, default_value_t = 3)]
+        seeds: usize,
+        /// Starting base RNG seed.
+        #[arg(long, default_value_t = 500)]
+        base_seed: u64,
+        /// Optional JSON output path for the benchmark report.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -226,6 +242,20 @@ fn main() -> Result<()> {
                     c.diagnostics.distractors_ignored,
                     c.fold_defect_detected_on_large_offset
                 );
+            }
+        }
+        Command::Bench {
+            tier,
+            seeds,
+            base_seed,
+            out,
+        } => {
+            let parsed_tier = BenchmarkTier::parse(&tier)?;
+            let report = run_benchmark_suite(parsed_tier, seeds, base_seed)?;
+            println!("{}", format_benchmark_markdown(&report));
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&report)?)?;
+                println!("wrote {}", path.display());
             }
         }
     }

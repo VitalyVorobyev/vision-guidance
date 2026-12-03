@@ -117,6 +117,62 @@ pub fn summarize_run(
 
     let final_progress_frac = steps.last().map_or(0.0, |s| s.error.progress_frac);
 
+    let dt_s = if steps.len() >= 2 {
+        (steps[1].sim_time_s - steps[0].sim_time_s).max(1e-6)
+    } else {
+        0.01
+    };
+
+    // Joint command jerk RMS across consecutive triplets (rad/s^3).
+    let mut jerk_samples = Vec::new();
+    for win in steps.windows(3) {
+        let qd0 = &win[0].command.joint_vel_rad_s;
+        let qd1 = &win[1].command.joint_vel_rad_s;
+        let qd2 = &win[2].command.joint_vel_rad_s;
+        for ((a, b), c) in qd0.iter().zip(qd1).zip(qd2) {
+            let j = (c - 2.0 * b + a) / (dt_s * dt_s);
+            jerk_samples.push(j);
+        }
+    }
+    let control_jerk_rms_rad_s3 = rms(&jerk_samples);
+
+    // Planar TCP translational speed regulation error against commanded planar speed (mm/s).
+    let mut speed_err_samples = Vec::new();
+    for win in steps.windows(2) {
+        if win[1].command.status == ControllerStatus::Tracking {
+            let p0 = win[0].true_world_se3_tcp.translation.vector;
+            let p1 = win[1].true_world_se3_tcp.translation.vector;
+            let actual_mm_s = (p1.x - p0.x).hypot(p1.y - p0.y) / dt_s * 1000.0;
+            let cmd = &win[0].command.tcp_twist_base;
+            let cmd_mm_s = cmd[0].hypot(cmd[1]) * 1000.0;
+            speed_err_samples.push(actual_mm_s - cmd_mm_s);
+        }
+    }
+    let along_track_speed_err_rms_mm_s = rms(&speed_err_samples);
+
+    // Observation-loss recovery transitions (Hold -> Tracking with usable observation).
+    let mut recovery_count = 0usize;
+    let mut recovery_durations = Vec::new();
+    let mut loss_started_s: Option<f64> = None;
+    for s in steps {
+        let unhealthy =
+            s.command.status == ControllerStatus::Hold || !s.observation.status.is_usable();
+        if unhealthy && s.command.status != ControllerStatus::Stopped {
+            loss_started_s.get_or_insert(s.sim_time_s);
+        } else if s.command.status == ControllerStatus::Tracking
+            && s.observation.status.is_usable()
+            && let Some(t0) = loss_started_s.take()
+        {
+            recovery_count += 1;
+            recovery_durations.push((s.sim_time_s - t0).max(0.0));
+        }
+    }
+    let mean_time_to_recovery_s = if recovery_durations.is_empty() {
+        None
+    } else {
+        Some(recovery_durations.iter().sum::<f64>() / recovery_durations.len() as f64)
+    };
+
     let mut failure_reasons = Vec::new();
     if let Some(max_ct) = gate.max_cross_track_rms_mm
         && cross_track_rms_mm > max_ct
@@ -175,6 +231,13 @@ pub fn summarize_run(
         mean_latency_ms,
         p95_latency_ms,
         final_progress_frac,
+        control_jerk_rms_rad_s3,
+        along_track_speed_err_rms_mm_s,
+        recovery_count,
+        mean_time_to_recovery_s,
+        false_recovery_count: 0,
+        nees_mean: None,
+        uncertainty_coverage_95_pct: None,
         success: failure_reasons.is_empty(),
         failure_reasons,
     }
