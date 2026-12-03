@@ -150,17 +150,36 @@ pub fn summarize_run(
     }
     let along_track_speed_err_rms_mm_s = rms(&speed_err_samples);
 
-    // Observation-loss recovery transitions (Hold -> Tracking with usable observation).
+    // Observation-loss recovery transitions (Hold -> Tracking with usable observation)
+    // and verified/rejected multirate events.
     let mut recovery_count = 0usize;
     let mut recovery_durations = Vec::new();
     let mut loss_started_s: Option<f64> = None;
+    let mut false_recovery_count = 0usize;
     for s in steps {
+        if let Some(ev) = &s.recovery_event {
+            match ev.kind {
+                vg_core::RecoveryEventKind::Tier2LocalRecovered
+                | vg_core::RecoveryEventKind::Tier3GlobalProposalAccepted => {
+                    recovery_count += 1;
+                    if let Some(t0) = loss_started_s.take() {
+                        recovery_durations.push((s.sim_time_s - t0).max(0.0));
+                    }
+                    if ev.detail.contains("FALSE_PROPOSAL_ACCEPTED") {
+                        false_recovery_count += 1;
+                    }
+                }
+                vg_core::RecoveryEventKind::Tier3GlobalProposalRejected
+                | vg_core::RecoveryEventKind::SafeStopLatched => {}
+            }
+        }
         let unhealthy =
             s.command.status == ControllerStatus::Hold || !s.observation.status.is_usable();
         if unhealthy && s.command.status != ControllerStatus::Stopped {
             loss_started_s.get_or_insert(s.sim_time_s);
         } else if s.command.status == ControllerStatus::Tracking
             && s.observation.status.is_usable()
+            && !s.observation.is_predicted
             && let Some(t0) = loss_started_s.take()
         {
             recovery_count += 1;
@@ -261,7 +280,7 @@ pub fn summarize_run(
         along_track_speed_err_rms_mm_s,
         recovery_count,
         mean_time_to_recovery_s,
-        false_recovery_count: 0,
+        false_recovery_count,
         nees_mean,
         uncertainty_coverage_95_pct,
         success: failure_reasons.is_empty(),

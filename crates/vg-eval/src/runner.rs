@@ -237,7 +237,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             }
         };
 
-        let (obs_summary, nees) = if is_setpoint {
+        let (mut obs_summary, nees) = if is_setpoint {
             let summary = match latest_pt_obs.as_ref() {
                 Some(env) => ObservationSummary {
                     seq: Some(env.seq),
@@ -248,6 +248,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    is_predicted: false,
                 },
                 None => ObservationSummary {
                     seq: None,
@@ -258,6 +259,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    is_predicted: false,
                 },
             };
             (summary, None)
@@ -299,6 +301,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                             sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
                             sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
                             perception_lat_err_mm: perc_lat,
+                            is_predicted: false,
                         },
                         nees_val,
                     )
@@ -313,11 +316,13 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                         sigma_lat_mm: None,
                         sigma_yaw_deg: None,
                         perception_lat_err_mm: None,
+                        is_predicted: false,
                     },
                     None,
                 ),
             }
         };
+        obs_summary.is_predicted = contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation (never visible to controller).
         let error = if is_setpoint {
@@ -412,6 +417,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             min_joint_margin_rad: act.min_joint_margin_rad,
             error,
             nees,
+            recovery_event: None,
             overlay,
         });
 

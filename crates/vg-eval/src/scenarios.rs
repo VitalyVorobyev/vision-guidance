@@ -43,6 +43,14 @@ pub enum ScenarioId {
     E1ExternalLineOpenLoop,
     /// E2: Unknown planar contour extraction suite (Kidney, BracketL, PlateWithHole, Distractor).
     E2UnknownContourSuite,
+    /// E3: Dynamic moving/rotating workpiece tracked with timestamp-aware EKF delay compensation.
+    E3DynamicConstantVelocity,
+    /// E3: Oscillating workpiece under variable latency jitter tracked with EKF.
+    E3DynamicSinusoidal,
+    /// E3: Temporary occlusion + part jump recovered via slow async `ShapeMatcher` + geometric gate.
+    E3MultirateOcclusionRecovery,
+    /// E3: Injects deliberately false global relocalization proposals to test geometric rejection.
+    E3FalseProposalRejection,
     /// E4: Central milestone — eye-in-hand contour following under Mode B images & disturbance.
     E4EyeInHandContourFollow,
     /// E4: Open-loop baseline under identical setup & disturbance for comparison.
@@ -69,6 +77,10 @@ impl ScenarioId {
             Self::E0LostObservationStop => "e0_lost_observation_stop",
             Self::E1ExternalLineOpenLoop => "e1_external_line_open_loop",
             Self::E2UnknownContourSuite => "e2_unknown_contour_suite",
+            Self::E3DynamicConstantVelocity => "e3_dynamic_constant_velocity",
+            Self::E3DynamicSinusoidal => "e3_dynamic_sinusoidal",
+            Self::E3MultirateOcclusionRecovery => "e3_multirate_occlusion_recovery",
+            Self::E3FalseProposalRejection => "e3_false_proposal_rejection",
             Self::E4EyeInHandContourFollow => "e4_eye_in_hand_contour_follow",
             Self::E4OpenLoopBaseline => "e4_open_loop_baseline",
             Self::E4OcclusionHoldStop => "e4_occlusion_hold_stop",
@@ -89,6 +101,10 @@ impl ScenarioId {
             "e0_lost_observation_stop" => Some(Self::E0LostObservationStop),
             "e1_external_line_open_loop" => Some(Self::E1ExternalLineOpenLoop),
             "e2_unknown_contour_suite" => Some(Self::E2UnknownContourSuite),
+            "e3_dynamic_constant_velocity" => Some(Self::E3DynamicConstantVelocity),
+            "e3_dynamic_sinusoidal" => Some(Self::E3DynamicSinusoidal),
+            "e3_multirate_occlusion_recovery" => Some(Self::E3MultirateOcclusionRecovery),
+            "e3_false_proposal_rejection" => Some(Self::E3FalseProposalRejection),
             "e4_eye_in_hand_contour_follow" => Some(Self::E4EyeInHandContourFollow),
             "e4_open_loop_baseline" => Some(Self::E4OpenLoopBaseline),
             "e4_occlusion_hold_stop" => Some(Self::E4OcclusionHoldStop),
@@ -200,6 +216,15 @@ pub struct ScenarioConfig {
     /// Mode B rendering appearance and photometric hazard configuration.
     #[serde(default)]
     pub render: RenderConfig,
+    /// Optional slow async Tier-3 global relocalization rate (Hz, `0.0` disables).
+    #[serde(default)]
+    pub global_reloc_fps: f64,
+    /// Optional slow Tier-3 relocalization transport/compute delay (s).
+    #[serde(default)]
+    pub global_reloc_delay_s: f64,
+    /// Inject synthetic adversarial false global hypotheses to test geometric gate rejection.
+    #[serde(default)]
+    pub inject_false_proposals: bool,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -228,6 +253,9 @@ impl ScenarioConfig {
             contour_offset_mm: 0.0,
             render_occlusion_window: None,
             render: RenderConfig::default(),
+            global_reloc_fps: 0.0,
+            global_reloc_delay_s: 0.08,
+            inject_false_proposals: false,
             gate,
         };
 
@@ -358,6 +386,88 @@ impl ScenarioConfig {
                     },
                 )
             },
+            ScenarioId::E3DynamicConstantVelocity => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 301;
+                base.object_motion = ObjectMotion::ConstantVelocity {
+                    vx_mm_s: 8.0,
+                    vy_mm_s: -5.0,
+                    omega_deg_s: 1.5,
+                };
+                base.timing = TimingPerturbations {
+                    camera_fps: 25.0,
+                    delay_s: 0.04,
+                    ..TimingPerturbations::default()
+                };
+                base.contour.use_ekf_delay_comp = true;
+                base.contour.nominal_speed_m_s = 0.038;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(1.2),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.0),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E3DynamicSinusoidal => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 302;
+                base.object_motion = ObjectMotion::Sinusoidal {
+                    amp_y_mm: 6.5,
+                    freq_hz: 0.35,
+                    start_s: 0.4,
+                };
+                base.timing = TimingPerturbations {
+                    camera_fps: 25.0,
+                    delay_s: 0.035,
+                    jitter_s: 0.008,
+                    ..TimingPerturbations::default()
+                };
+                base.contour.use_ekf_delay_comp = true;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(1.5),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.2),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E3MultirateOcclusionRecovery => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 303;
+                base.duration_s = 4.0;
+                base.object_motion = ObjectMotion::StepShift {
+                    at_s: 1.05,
+                    delta_x_mm: 3.5,
+                    delta_y_mm: 7.5,
+                    delta_yaw_deg: 2.5,
+                };
+                base.render_occlusion_window = Some((0.85, 1.35));
+                base.global_reloc_fps = 4.0;
+                base.global_reloc_delay_s = 0.08;
+                base.contour.use_ekf_delay_comp = true;
+                base.contour.safety.max_dropout_s = 1.2;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(2.5),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(4.0),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E3FalseProposalRejection => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 304;
+                base.global_reloc_fps = 3.0;
+                base.global_reloc_delay_s = 0.08;
+                base.inject_false_proposals = true;
+                base.contour.use_ekf_delay_comp = true;
+                base
+            }
             ScenarioId::E4EyeInHandContourFollow => Self {
                 fidelity: FidelityTier::SyntheticImage,
                 initial_offset_mm_deg: [0.0; 4],
@@ -570,6 +680,38 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             description: "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset across Kidney, BracketL, PlateWithHole, and distractors.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E3DynamicConstantVelocity,
+            slug: ScenarioId::E3DynamicConstantVelocity.slug().to_owned(),
+            title: "E3: Dynamic Object Constant-Velocity EKF".to_owned(),
+            description: "Moving/rotating Kidney (8, -5 mm/s, 1.5 deg/s) with 40 ms camera delay tracked via timestamp-aware Darboux EKF.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E3DynamicSinusoidal,
+            slug: ScenarioId::E3DynamicSinusoidal.slug().to_owned(),
+            title: "E3: Dynamic Object Sinusoidal Jitter EKF".to_owned(),
+            description: "Sinusoidally oscillating Kidney contour under 35 ms + 8 ms jitter compensated by EKF velocity feedforward.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E3MultirateOcclusionRecovery,
+            slug: ScenarioId::E3MultirateOcclusionRecovery.slug().to_owned(),
+            title: "E3: Multirate Occlusion & ShapeMatcher Recovery".to_owned(),
+            description: "0.5 s eye-in-hand occlusion + 8 mm part shift recovered via 4 Hz ShapeMatcher relocalization gated on native EdgeTracker pixels.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E3FalseProposalRejection,
+            slug: ScenarioId::E3FalseProposalRejection.slug().to_owned(),
+            title: "E3: False Global Proposal Rejection".to_owned(),
+            description: "Injects adversarial global hypotheses into the slow relocalization queue to verify zero false recoveries.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioDescriptor {
             id: ScenarioId::E4EyeInHandContourFollow,

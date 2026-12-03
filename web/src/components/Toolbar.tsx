@@ -30,6 +30,9 @@ export function Toolbar() {
             {summary.success ? "PASS" : "FAIL"} · {activeScenario}
           </Badge>
         )}
+        {summary && (summary.recovery_count ?? 0) > 0 && (
+          <Badge tone="info">recoveries:{summary.recovery_count}</Badge>
+        )}
       </div>
 
       <div className="flex items-center gap-2">

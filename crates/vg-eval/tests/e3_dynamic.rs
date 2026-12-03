@@ -1,0 +1,102 @@
+use vg_core::RecoveryEventKind;
+use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
+
+#[test]
+fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
+    let ekf_cfg = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
+    let mut no_ekf_cfg = ekf_cfg.clone();
+    no_ekf_cfg.contour.use_ekf_delay_comp = false;
+
+    let with_ekf = run_scenario(&ekf_cfg).unwrap();
+    let without_ekf = run_scenario(&no_ekf_cfg).unwrap();
+
+    eprintln!(
+        "E3 const vel: EKF ct_rms={:.3}mm yaw={:.2}deg | No-EKF ct_rms={:.3}mm yaw={:.2}deg",
+        with_ekf.summary.cross_track_rms_mm,
+        with_ekf.summary.yaw_rms_deg,
+        without_ekf.summary.cross_track_rms_mm,
+        without_ekf.summary.yaw_rms_deg,
+    );
+
+    assert!(
+        with_ekf.summary.success,
+        "E3 constant-velocity EKF failed gate: {:?}",
+        with_ekf.summary.failure_reasons
+    );
+    assert!(
+        with_ekf.summary.cross_track_rms_mm * 1.4 <= without_ekf.summary.cross_track_rms_mm,
+        "expected EKF ({:.3}) to substantially beat non-EKF ({:.3})",
+        with_ekf.summary.cross_track_rms_mm,
+        without_ekf.summary.cross_track_rms_mm
+    );
+
+    let sin_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E3DynamicSinusoidal)).unwrap();
+    eprintln!(
+        "E3 sinusoidal: ct_rms={:.3}mm yaw={:.2}deg success={}",
+        sin_log.summary.cross_track_rms_mm, sin_log.summary.yaw_rms_deg, sin_log.summary.success
+    );
+    assert!(
+        sin_log.summary.success,
+        "E3 sinusoidal failed gate: {:?}",
+        sin_log.summary.failure_reasons
+    );
+}
+
+#[test]
+fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals() {
+    let rec = run_scenario(&ScenarioConfig::preset(
+        ScenarioId::E3MultirateOcclusionRecovery,
+    ))
+    .unwrap();
+    let accepted = rec
+        .steps
+        .iter()
+        .filter(|s| {
+            s.recovery_event
+                .as_ref()
+                .is_some_and(|e| e.kind == RecoveryEventKind::Tier3GlobalProposalAccepted)
+        })
+        .count();
+    eprintln!(
+        "E3 recovery: ct_rms={:.3}mm recoveries={} accepted_tier3={} mean_ttr={:?} success={}",
+        rec.summary.cross_track_rms_mm,
+        rec.summary.recovery_count,
+        accepted,
+        rec.summary.mean_time_to_recovery_s,
+        rec.summary.success
+    );
+    assert!(rec.summary.recovery_count >= 1);
+    assert!(accepted >= 1, "expected Tier-3 ShapeMatcher recovery");
+    assert!(
+        rec.summary.success,
+        "E3 recovery failed gate: {:?}",
+        rec.summary.failure_reasons
+    );
+
+    let false_rej = run_scenario(&ScenarioConfig::preset(
+        ScenarioId::E3FalseProposalRejection,
+    ))
+    .unwrap();
+    let rejected = false_rej
+        .steps
+        .iter()
+        .filter(|s| {
+            s.recovery_event
+                .as_ref()
+                .is_some_and(|e| e.kind == RecoveryEventKind::Tier3GlobalProposalRejected)
+        })
+        .count();
+    eprintln!(
+        "E3 false proposal rejection: false_rec={} rejected={} ct_rms={:.3}mm success={}",
+        false_rej.summary.false_recovery_count,
+        rejected,
+        false_rej.summary.cross_track_rms_mm,
+        false_rej.summary.success
+    );
+    assert_eq!(false_rej.summary.false_recovery_count, 0);
+    assert!(
+        rejected >= 3,
+        "expected all 3 adversarial proposals rejected"
+    );
+    assert!(false_rej.summary.success);
+}

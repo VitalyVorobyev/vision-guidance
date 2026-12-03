@@ -15,6 +15,6 @@ pub use types::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
     ControllerStatus, ExperimentLog, FidelityTier, LocalEdgeObservation, ObservationEnvelope,
     ObservationStatus, ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, Point2Mm, PointSetObservation, RobotCommand, RunSummary, StepRecord,
-    TaskCovariance2D, TaskError, TrueCalibration,
+    OverlaySnapshot2D, Point2Mm, PointSetObservation, RecoveryEvent, RecoveryEventKind,
+    RobotCommand, RunSummary, StepRecord, TaskCovariance2D, TaskError, TrueCalibration,
 };

@@ -12,18 +12,23 @@ use vg_control::{
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CameraId, DeterministicRng, ExperimentLog, LocalEdgeObservation, ObservationEnvelope,
-    ObservationStatus, ObservationSummary, StepRecord, TaskError,
+    CameraId, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
+    ObservationEnvelope, ObservationStatus, ObservationSummary, RecoveryEvent, RecoveryEventKind,
+    StepRecord, TaskError,
 };
 use vg_perception::{
-    ContourDiagnostics, ContourExtractConfig, LocalTrackerConfig, extract_line_lsd,
-    extract_unknown_contour, track_local_edge,
+    ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
+    GlobalVerifyOutcome, LocalTrackerConfig, ReacquireConfig, build_global_contour_model,
+    extract_line_lsd, extract_unknown_contour, find_global_proposal,
+    make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
+    track_local_edge, verify_global_proposal,
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
-    render_planar_image, render_planar_image_with_motion,
+    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
+    TimingPerturbations, Workcell, render_planar_image, render_planar_image_with_motion,
 };
+use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
 use crate::metrics::summarize_run;
@@ -339,13 +344,53 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     let mut edge_queue: ObservationQueue<LocalEdgeObservation> = ObservationQueue::new();
     let mut latest_edge_obs: Option<ObservationEnvelope<LocalEdgeObservation>> = None;
 
+    let mut active_prior_curve = prior_curve_opt;
+    let global_model_opt: Option<GlobalContourModel> = if cfg.global_reloc_fps > 0.0
+        && let Some(ref c) = active_prior_curve
+    {
+        Some(build_global_contour_model(
+            &ext_img,
+            c,
+            cell.assumed_calibration(),
+            &assumed_ext_cam,
+        )?)
+    } else {
+        None
+    };
+
+    let mut global_queue: ObservationQueue<GlobalPoseProposal> = ObservationQueue::new();
+    let global_timing = TimingPerturbations {
+        camera_fps: cfg.global_reloc_fps.max(1.0),
+        delay_s: cfg.global_reloc_delay_s,
+        jitter_s: 0.005,
+        dropout_windows: Vec::new(),
+        random_dropout_prob: 0.0,
+        pixel_noise_std_px: 0.0,
+        pipeline_latency: None,
+        burst_drop: None,
+    };
+    let global_period_s = if cfg.global_reloc_fps > 0.0 {
+        1.0 / cfg.global_reloc_fps
+    } else {
+        f64::INFINITY
+    };
+    let mut next_global_capture_s = 0.25_f64;
+    let mut next_false_inject_idx = 0usize;
+    let false_inject_times = [0.9_f64, 1.8, 2.7];
+
+    let mut prev_eih_img: Option<Image<u8>> = None;
+    let mut latest_unoccluded_eih: Option<(Image<u8>, Isometry3<f64>)> = None;
+    let mut last_eih_usable = true;
+    let mut stop_event_emitted = false;
+    let reacq_cfg = ReacquireConfig::default();
+
     let n_steps = (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize;
     let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
     let mut next_capture_s = 0.0_f64;
     let mut hint_s_mm = 0.0_f64;
     let mut steps = Vec::with_capacity(n_steps);
 
-    let total_curve_len_mm = prior_curve_opt
+    let total_curve_len_mm = active_prior_curve
         .as_ref()
         .map_or(1.0, |c| f64::from(c.length()).max(1.0));
 
@@ -371,9 +416,64 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         } else {
             None
         };
+        let mut recovery_event: Option<RecoveryEvent> = None;
+
+        // Slow asynchronous Tier-3 global relocalization capture (when enabled).
+        if let Some(ref gmodel) = global_model_opt
+            && t_sim + 1e-12 >= next_global_capture_s
+        {
+            next_global_capture_s += global_period_s;
+            let ext_cur = render_planar_image(
+                &ext_cache,
+                &true_poses_init.world_se3_cam_ext,
+                &true_world_se3_obj,
+                &scene_shape,
+                &RenderConfig::default(),
+                &mut rng,
+            );
+            if let Ok(Some(prop)) = find_global_proposal(
+                &ext_cur,
+                gmodel,
+                cell.assumed_calibration(),
+                &assumed_ext_cam,
+                &reacq_cfg,
+            ) {
+                global_queue.push_capture(
+                    CameraId::External,
+                    t_sim,
+                    assumed_ext_cam,
+                    &global_timing,
+                    &mut rng,
+                    ObservationStatus::Valid,
+                    f64::from(prop.score),
+                    Some(prop),
+                );
+            }
+        }
+
+        // Optional adversarial false-proposal injection at scheduled timestamps.
+        if cfg.inject_false_proposals
+            && let Some(&t_inj) = false_inject_times.get(next_false_inject_idx)
+            && t_sim + 1e-12 >= t_inj
+            && let Some(ref cur) = active_prior_curve
+        {
+            next_false_inject_idx += 1;
+            if let Ok(fake) = make_adversarial_false_proposal(cur, [28.0, -22.0], 25.0) {
+                global_queue.push_capture(
+                    CameraId::External,
+                    t_sim,
+                    assumed_ext_cam,
+                    &global_timing,
+                    &mut rng,
+                    ObservationStatus::Delayed,
+                    0.91,
+                    Some(fake),
+                );
+            }
+        }
 
         if cfg.controller == ControllerMode::ContourClosedLoop
-            && let Some(ref prior_curve) = prior_curve_opt
+            && active_prior_curve.is_some()
             && t_sim + 1e-12 >= next_capture_s
         {
             next_capture_s += cam_period_s;
@@ -408,22 +508,72 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 exposure_s,
                 &mut rng,
             );
+            if !occluded_now {
+                latest_unoccluded_eih = Some((eih_img.clone(), assumed_cam_pose_now));
+            }
 
             let tracker_cfg = LocalTrackerConfig {
                 reject_glare_stations: cfg.contour.uncertainty_policy
                     != vg_control::UncertaintyPolicy::Nominal,
                 ..LocalTrackerConfig::default()
             };
-            let outcome = track_local_edge(
-                &eih_img,
-                cell.assumed_calibration(),
-                &assumed_cam_pose_now,
-                prior_curve,
-                hint_s_mm,
-                &tracker_cfg,
-            )?;
+
+            let outcome = if cfg.global_reloc_fps > 0.0 || prev_eih_img.is_some() {
+                let hier = track_hierarchical_edge(
+                    &eih_img,
+                    prev_eih_img.as_ref(),
+                    cell.assumed_calibration(),
+                    &assumed_cam_pose_now,
+                    active_prior_curve.as_ref().expect("checked some"),
+                    hint_s_mm,
+                    &tracker_cfg,
+                )?;
+                if hier.tier2_recovered {
+                    if let Some(shifted) = hier.shifted_prior_table_mm {
+                        active_prior_curve = Some(shifted);
+                    }
+                    recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::Tier2LocalRecovered,
+                        detail: "Tier-2 local registration recovered tracking".to_owned(),
+                    });
+                }
+                hier.track
+            } else {
+                track_local_edge(
+                    &eih_img,
+                    cell.assumed_calibration(),
+                    &assumed_cam_pose_now,
+                    active_prior_curve.as_ref().expect("checked some"),
+                    hint_s_mm,
+                    &tracker_cfg,
+                )?
+            };
+
+            if !occluded_now {
+                prev_eih_img = Some(eih_img);
+            }
             hint_s_mm = outcome.updated_s_mm;
+            last_eih_usable = outcome.status.is_usable();
             step_overlay = Some(outcome.overlay);
+
+            // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
+            if cfg.contour.use_ekf_delay_comp
+                && outcome.status.is_usable()
+                && let (Some(obs), Some(cur_curve)) =
+                    (outcome.observation.as_ref(), active_prior_curve.as_ref())
+                && let Some(ref_pt) = cur_curve.at(hint_s_mm as f32)
+            {
+                let obs_t = assumed_table.inverse() * Point3::from(obs.edge_point_world_m);
+                let obs_mm = [m_to_mm(obs_t.x) as f32, m_to_mm(obs_t.y) as f32];
+                let dn = (obs_mm[0] - ref_pt.point.x) * ref_pt.normal.x
+                    + (obs_mm[1] - ref_pt.point.y) * ref_pt.normal.y;
+                if dn.abs() > 0.25 && dn.abs() < 12.0 {
+                    let shift = [0.6 * dn * ref_pt.normal.x, 0.6 * dn * ref_pt.normal.y];
+                    if let Ok(shifted) = shift_curve_table_mm(cur_curve, shift) {
+                        active_prior_curve = Some(shifted);
+                    }
+                }
+            }
 
             edge_queue.push_capture(
                 CameraId::EyeInHand,
@@ -435,6 +585,79 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 outcome.quality,
                 outcome.observation,
             );
+        }
+
+        // Poll slow global relocalization queue and run the Geometric Consistency Gate.
+        if cfg.controller == ControllerMode::ContourClosedLoop
+            && let Some(g_env) = global_queue.poll_ready(t_sim)
+            && let Some(prop) = g_env.payload
+            && let Some((ref cur_eih_img, ref cur_cam_pose)) = latest_unoccluded_eih
+        {
+            match verify_global_proposal(
+                cur_eih_img,
+                cell.assumed_calibration(),
+                cur_cam_pose,
+                &prop,
+                &reacq_cfg,
+            )? {
+                GlobalVerifyOutcome::Accepted {
+                    updated_prior_table_mm,
+                    track,
+                } => {
+                    let shift_mag = active_prior_curve
+                        .as_ref()
+                        .and_then(|cur| {
+                            Some((
+                                cur.points().first()?,
+                                updated_prior_table_mm.points().first()?,
+                            ))
+                        })
+                        .map_or_else(
+                            || prop.shift_table_mm[0].hypot(prop.shift_table_mm[1]),
+                            |(a, b)| f64::from((b.x - a.x).hypot(b.y - a.y)),
+                        );
+                    if prop.is_synthetic_false {
+                        recovery_event = Some(RecoveryEvent {
+                            kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
+                            detail: "FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned(),
+                        });
+                    } else if !last_eih_usable || shift_mag > 2.5 {
+                        active_prior_curve = Some(updated_prior_table_mm);
+                        hint_s_mm = track.updated_s_mm;
+                        last_eih_usable = true;
+                        contour_ctrl.reset_after_recovery();
+                        let instant_timing = TimingPerturbations {
+                            delay_s: 0.0,
+                            jitter_s: 0.0,
+                            ..TimingPerturbations::default()
+                        };
+                        edge_queue.push_capture(
+                            CameraId::EyeInHand,
+                            t_sim,
+                            *cur_cam_pose,
+                            &instant_timing,
+                            &mut rng,
+                            track.status,
+                            track.quality,
+                            track.observation,
+                        );
+                        step_overlay = Some(track.overlay);
+                        recovery_event = Some(RecoveryEvent {
+                            kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
+                            detail: format!(
+                                "Tier-3 ShapeMatcher relocalized (score={:.2}, shift={:.1}mm)",
+                                prop.score, shift_mag
+                            ),
+                        });
+                    }
+                }
+                GlobalVerifyOutcome::Rejected { reason } => {
+                    recovery_event = Some(RecoveryEvent {
+                        kind: RecoveryEventKind::Tier3GlobalProposalRejected,
+                        detail: reason,
+                    });
+                }
+            }
         }
 
         if cfg.controller == ControllerMode::ContourClosedLoop
@@ -462,8 +685,18 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 latest_edge_obs.as_ref(),
             )?,
         };
+        if command.status == ControllerStatus::Stopped && !stop_event_emitted {
+            stop_event_emitted = true;
+            recovery_event = Some(RecoveryEvent {
+                kind: RecoveryEventKind::SafeStopLatched,
+                detail: command
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "stopped".to_owned()),
+            });
+        }
 
-        let (obs_summary, nees) = if cfg.controller == ControllerMode::ContourClosedLoop {
+        let (mut obs_summary, nees) = if cfg.controller == ControllerMode::ContourClosedLoop {
             match latest_edge_obs.as_ref() {
                 Some(env) => {
                     let eff = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
@@ -505,6 +738,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                             sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
                             sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
                             perception_lat_err_mm: perc_lat,
+                            is_predicted: false,
                         },
                         nees_val,
                     )
@@ -519,6 +753,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                         sigma_lat_mm: None,
                         sigma_yaw_deg: None,
                         perception_lat_err_mm: None,
+                        is_predicted: false,
                     },
                     None,
                 ),
@@ -534,10 +769,12 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    is_predicted: false,
                 },
                 None,
             )
         };
+        obs_summary.is_predicted = contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation against true SDF boundary of `scene_shape.primary`.
         let tcp_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
@@ -554,14 +791,14 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
         let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
-        if prior_curve_opt.is_none() && yaw_deg.abs() > 90.0 {
+        if yaw_deg.abs() > 90.0 && active_prior_curve.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
         }
         let standoff_mm = m_to_mm(
             (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
                 - cfg.contour.desired_standoff_m,
         );
-        let progress_frac = if prior_curve_opt.is_some() {
+        let progress_frac = if active_prior_curve.is_some() {
             (hint_s_mm / total_curve_len_mm).clamp(0.0, 1.0)
         } else {
             (step_idx as f64 / n_steps.max(1) as f64).clamp(0.0, 1.0)
@@ -606,6 +843,7 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             min_joint_margin_rad: act.min_joint_margin_rad,
             error,
             nees,
+            recovery_event,
             overlay: step_overlay,
         });
 

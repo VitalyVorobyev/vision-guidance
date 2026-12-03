@@ -449,6 +449,14 @@ async fn compare_handler(
                 ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation),
             )
         }
+        Some("e3_ekf_vs_no_ekf") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
+            base.contour.use_ekf_delay_comp = false;
+            (
+                base,
+                ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
+            )
+        }
         _ => {
             let b = req
                 .baseline
