@@ -1,0 +1,19 @@
+//! Core types, frame conventions, unit/model bridges, calibration isolation,
+//! deterministic RNG, and experiment log schema for `vision-guidance`.
+
+pub mod bridge;
+pub mod error;
+pub mod frames;
+pub mod rng;
+pub mod types;
+
+pub use bridge::CalibrationBridge;
+pub use error::{CoreError, Result};
+pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
+pub use rng::DeterministicRng;
+pub use types::{
+    AssumedCalibration, CalibrationSet, CameraCalibration, CameraId, ControllerStatus,
+    ExperimentLog, FidelityTier, LocalEdgeObservation, ObservationEnvelope, ObservationStatus,
+    ObservationSummary, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
+    PointSetObservation, RobotCommand, RunSummary, StepRecord, TaskError, TrueCalibration,
+};
