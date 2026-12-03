@@ -8,7 +8,7 @@ use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, CameraId, DeterministicRng, LocalEdgeObservation,
     ObservationEnvelope, ObservationStatus, ObservationTimings, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, PointSetObservation, TrueCalibration,
+    OverlaySnapshot2D, PointSetObservation, TaskCovariance2D, TrueCalibration,
 };
 use vision_metrology::Point2f;
 use vision_metrology::fit::{FitConfig, fit_line};
@@ -325,6 +325,46 @@ pub fn observe_local_edge_mode_a(
     ];
     let lateral_error_mm = delta_mm[0] * normal_world[0] + delta_mm[1] * normal_world[1];
 
+    // Propagate Mode A analytical measurement + calibration covariance.
+    let mid_px = pixels[pixels.len() / 2];
+    let p0 = pixel_to_plane(
+        &vm_cam,
+        &vm_pose,
+        &plane,
+        Point2f::new(mid_px[0] as f32, mid_px[1] as f32),
+    );
+    let px_step = pixel_to_plane(
+        &vm_cam,
+        &vm_pose,
+        &plane,
+        Point2f::new(mid_px[0] as f32 + 1.0, mid_px[1] as f32),
+    );
+    let mm_per_px = match (p0, px_step) {
+        (Some(a), Some(b)) => f64::from((b - a).norm()).max(0.1),
+        _ => 0.65,
+    };
+    let unc = &assumed_cal.inner().uncertainty;
+    let sigma_px = f64::from(line_fit.rms).max(unc.pixel_noise_floor_px);
+    let n_eff = (table_pts_mm.len() as f64).max(1.0);
+    let meas_var_lat = (sigma_px * mm_per_px).powi(2) / n_eff;
+    let span_mm = (half_span_m * 2.0 * 1000.0).max(10.0);
+    let meas_var_yaw_deg2 = ((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt()))
+        .to_degrees()
+        .powi(2)
+        / n_eff.sqrt();
+    let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
+    let cal_var_lat =
+        unc.eih_pos_sigma_mm.powi(2) + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2);
+    let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
+    let covariance = TaskCovariance2D {
+        var_lat_mm2: meas_var_lat + cal_var_lat,
+        var_yaw_deg2: meas_var_yaw_deg2 + cal_var_yaw_deg2,
+        cov_lat_yaw: 0.0,
+        measurement_sigma_lat_mm: meas_var_lat.sqrt(),
+        calibration_sigma_lat_mm: cal_var_lat.sqrt(),
+        saturated_station_frac: 0.0,
+    };
+
     let overlay = OverlaySnapshot2D {
         width: assumed_eih.resolution[0],
         height: assumed_eih.resolution[1],
@@ -354,6 +394,7 @@ pub fn observe_local_edge_mode_a(
             curvature_inv_mm: 0.0,
             support: table_pts_mm.len() as f64 / n_samples as f64,
             residual_rms_px: f64::from(line_fit.rms),
+            covariance: Some(covariance),
             overlay: Some(overlay),
         }),
     ))

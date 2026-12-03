@@ -31,6 +31,7 @@ export function CameraStage2D() {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [showPrior, setShowPrior] = useState(true);
   const [showTracked, setShowTracked] = useState(true);
+  const [showUncertainty, setShowUncertainty] = useState(true);
   const [showStations, setShowStations] = useState(true);
 
   const polylines: PolylineSetItem[] = useMemo(() => {
@@ -38,8 +39,10 @@ export function CameraStage2D() {
     const items: PolylineSetItem[] = [];
     for (const pl of frameData.overlay.polylines) {
       const isPrior = pl.label === "prior_arc" || pl.label === "raw_mask";
+      const isUncertainty = pl.label === "uncertainty_2sigma";
       if (isPrior && !showPrior) continue;
-      if (!isPrior && !showTracked) continue;
+      if (isUncertainty && !showUncertainty) continue;
+      if (!isPrior && !isUncertainty && !showTracked) continue;
       const flat: number[] = [];
       for (const [u, v] of pl.points) {
         flat.push(u, v);
@@ -50,11 +53,11 @@ export function CameraStage2D() {
       items.push({
         id: pl.label,
         points: flat,
-        stroke: isPrior ? "#f59e0b" : "#06b6d4",
+        stroke: isPrior ? "#f59e0b" : isUncertainty ? "#f43f5e" : "#06b6d4",
       });
     }
     return items;
-  }, [frameData, showPrior, showTracked]);
+  }, [frameData, showPrior, showTracked, showUncertainty]);
 
   const stationPoints: PointSetItem[] = useMemo(() => {
     if (!frameData || !showStations) return [];
@@ -103,6 +106,12 @@ export function CameraStage2D() {
                     { id: "prior", label: "Prior / Mask", swatch: "#f59e0b", visible: showPrior },
                     { id: "tracked", label: "Tracked Edge", swatch: "#06b6d4", visible: showTracked },
                     {
+                      id: "uncertainty",
+                      label: "2σ Uncertainty",
+                      swatch: "#f43f5e",
+                      visible: showUncertainty,
+                    },
+                    {
                       id: "stations",
                       label: "Caliper Stations",
                       swatch: "#22c55e",
@@ -112,6 +121,7 @@ export function CameraStage2D() {
                   onVisibleChange={(id, vis) => {
                     if (id === "prior") setShowPrior(vis);
                     if (id === "tracked") setShowTracked(vis);
+                    if (id === "uncertainty") setShowUncertainty(vis);
                     if (id === "stations") setShowStations(vis);
                   }}
                 />

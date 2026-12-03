@@ -121,6 +121,67 @@ pub struct PointSetObservation {
     pub goal_pixels: Vec<[f64; 2]>,
 }
 
+fn default_pixel_noise_floor() -> f64 {
+    0.15
+}
+
+fn default_eih_pos_sigma() -> f64 {
+    0.15
+}
+
+fn default_eih_rot_sigma() -> f64 {
+    0.05
+}
+
+fn default_table_z_sigma() -> f64 {
+    0.20
+}
+
+/// Prior calibration uncertainty model (noise floors & hand-eye SE(3) 1-sigma bounds).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CalibrationUncertainty {
+    /// Minimum pixel localization 1-sigma noise floor (px).
+    #[serde(default = "default_pixel_noise_floor")]
+    pub pixel_noise_floor_px: f64,
+    /// Assumed eye-in-hand translation uncertainty 1-sigma per axis (mm).
+    #[serde(default = "default_eih_pos_sigma")]
+    pub eih_pos_sigma_mm: f64,
+    /// Assumed eye-in-hand rotation uncertainty 1-sigma (deg).
+    #[serde(default = "default_eih_rot_sigma")]
+    pub eih_rot_sigma_deg: f64,
+    /// Assumed worktable plane Z uncertainty 1-sigma (mm).
+    #[serde(default = "default_table_z_sigma")]
+    pub table_z_sigma_mm: f64,
+}
+
+impl Default for CalibrationUncertainty {
+    fn default() -> Self {
+        Self {
+            pixel_noise_floor_px: default_pixel_noise_floor(),
+            eih_pos_sigma_mm: default_eih_pos_sigma(),
+            eih_rot_sigma_deg: default_eih_rot_sigma(),
+            table_z_sigma_mm: default_table_z_sigma(),
+        }
+    }
+}
+
+/// Propagated 2D task-space variance for [`LocalEdgeObservation`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskCovariance2D {
+    /// Total lateral localization variance (mm^2, measurement + calibration).
+    pub var_lat_mm2: f64,
+    /// Total planar yaw localization variance (deg^2, measurement + calibration).
+    pub var_yaw_deg2: f64,
+    /// Cross-covariance between lateral error (mm) and yaw error (deg).
+    pub cov_lat_yaw: f64,
+    /// Measurement-only 1-sigma lateral uncertainty (mm).
+    pub measurement_sigma_lat_mm: f64,
+    /// Calibration-induced 1-sigma lateral uncertainty (mm).
+    pub calibration_sigma_lat_mm: f64,
+    /// Fraction of tracked edge stations rejected due to specular glare saturation in `[0, 1]`.
+    pub saturated_station_frac: f64,
+}
+
 /// Local planar edge observation on the assumed workplane (in **metres**, world frame).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalEdgeObservation {
@@ -138,6 +199,9 @@ pub struct LocalEdgeObservation {
     pub support: f64,
     /// Residual RMS of subpixel caliper fits (pixels).
     pub residual_rms_px: f64,
+    /// Propagated task-space covariance combining measurement and calibration uncertainty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covariance: Option<TaskCovariance2D>,
     /// Optional 2D pixel overlay snapshot for replay/UI inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
@@ -163,6 +227,9 @@ pub struct CalibrationSet {
     pub external: CameraCalibration,
     /// Worktable plane pose in world (`world_se3_table`, metres).
     pub world_se3_table: Isometry3<f64>,
+    /// Calibration uncertainty priors (noise floor, hand-eye SE(3) sigma).
+    #[serde(default)]
+    pub uncertainty: CalibrationUncertainty,
     /// Semantic provenance label (e.g., `"true-sim-v1"` or `"assumed-nominal-v1"`).
     pub version: String,
 }
@@ -267,6 +334,15 @@ pub struct ObservationSummary {
     pub quality: f64,
     /// Observed lateral error reported by perception (mm), if available.
     pub observed_lateral_mm: Option<f64>,
+    /// Propagated 1-sigma lateral uncertainty (mm), if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigma_lat_mm: Option<f64>,
+    /// Propagated 1-sigma planar yaw uncertainty (deg), if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigma_yaw_deg: Option<f64>,
+    /// Independent ground-truth perception lateral error at capture time (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception_lat_err_mm: Option<f64>,
 }
 
 /// 2D pixel-space point in millimetres on the workplane (for contour payloads).
@@ -355,6 +431,9 @@ pub struct StepRecord {
     pub min_joint_margin_rad: f64,
     /// Ground-truth task errors for this step.
     pub error: TaskError,
+    /// Normalized estimation error squared against truth (when covariance is reported).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nees: Option<f64>,
     /// Optional 2D pixel overlay snapshot (present on camera capture steps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
@@ -478,6 +557,7 @@ mod tests {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
             world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
             version: "test-v1".to_owned(),
         };
         let _true_cal = TrueCalibration::new(cal_set.clone());
@@ -505,6 +585,9 @@ mod tests {
                     age_ms: 10.0,
                     quality: 0.99,
                     observed_lateral_mm: Some(0.1234567),
+                    sigma_lat_mm: Some(0.30),
+                    sigma_yaw_deg: Some(0.25),
+                    perception_lat_err_mm: Some(0.05),
                 },
                 assumed_calibration_version: assumed.inner().version.clone(),
                 command: RobotCommand {
@@ -517,6 +600,7 @@ mod tests {
                 manipulability: 0.042,
                 min_joint_margin_rad: 1.5,
                 error: TaskError::default(),
+                nees: None,
                 overlay: None,
             }],
             summary: RunSummary {

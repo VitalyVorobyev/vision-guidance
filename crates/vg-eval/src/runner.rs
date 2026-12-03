@@ -237,14 +237,17 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             }
         };
 
-        let obs_summary = if is_setpoint {
-            match latest_pt_obs.as_ref() {
+        let (obs_summary, nees) = if is_setpoint {
+            let summary = match latest_pt_obs.as_ref() {
                 Some(env) => ObservationSummary {
                     seq: Some(env.seq),
                     status: effective_obs_status(t_sim, env, cfg.pbvs.safety.max_stale_s),
                     age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
                     quality: env.quality,
                     observed_lateral_mm: None,
+                    sigma_lat_mm: None,
+                    sigma_yaw_deg: None,
+                    perception_lat_err_mm: None,
                 },
                 None => ObservationSummary {
                     seq: None,
@@ -252,24 +255,67 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     age_ms: 0.0,
                     quality: 0.0,
                     observed_lateral_mm: None,
+                    sigma_lat_mm: None,
+                    sigma_yaw_deg: None,
+                    perception_lat_err_mm: None,
                 },
-            }
+            };
+            (summary, None)
         } else {
             match latest_edge_obs.as_ref() {
-                Some(env) => ObservationSummary {
-                    seq: Some(env.seq),
-                    status: effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s),
-                    age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
-                    quality: env.quality,
-                    observed_lateral_mm: env.payload.as_ref().map(|p| p.lateral_error_mm),
-                },
-                None => ObservationSummary {
-                    seq: None,
-                    status: ObservationStatus::Lost,
-                    age_ms: 0.0,
-                    quality: 0.0,
-                    observed_lateral_mm: None,
-                },
+                Some(env) => {
+                    let eff = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
+                    let cov = env.payload.as_ref().and_then(|p| p.covariance);
+                    let mut perc_lat = None;
+                    let mut nees_val = None;
+                    if eff.is_usable()
+                        && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
+                    {
+                        let obj_cap = poses.world_se3_table
+                            * cfg
+                                .object_motion
+                                .table_se3_object(&cfg.initial_object_pose, env.capture_time_s);
+                        let p_obj = obj_cap.inverse() * Point3::from(obs.edge_point_world_m);
+                        let est_lat = m_to_mm(p_obj.y);
+                        let t_true_w = obj_cap.rotation * Vector3::x();
+                        let est_yaw_deg = wrap_angle_rad(
+                            obs.tangent_world[1].atan2(obs.tangent_world[0])
+                                - t_true_w.y.atan2(t_true_w.x),
+                        )
+                        .to_degrees();
+                        perc_lat = Some(est_lat);
+                        nees_val = Some(
+                            0.5 * ((est_lat * est_lat) / cov.var_lat_mm2.max(1e-6)
+                                + (est_yaw_deg * est_yaw_deg) / cov.var_yaw_deg2.max(1e-6)),
+                        );
+                    }
+                    (
+                        ObservationSummary {
+                            seq: Some(env.seq),
+                            status: eff,
+                            age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
+                            quality: env.quality,
+                            observed_lateral_mm: env.payload.as_ref().map(|p| p.lateral_error_mm),
+                            sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
+                            sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
+                            perception_lat_err_mm: perc_lat,
+                        },
+                        nees_val,
+                    )
+                }
+                None => (
+                    ObservationSummary {
+                        seq: None,
+                        status: ObservationStatus::Lost,
+                        age_ms: 0.0,
+                        quality: 0.0,
+                        observed_lateral_mm: None,
+                        sigma_lat_mm: None,
+                        sigma_yaw_deg: None,
+                        perception_lat_err_mm: None,
+                    },
+                    None,
+                ),
             }
         };
 
@@ -365,6 +411,7 @@ pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             manipulability: manip,
             min_joint_margin_rad: act.min_joint_margin_rad,
             error,
+            nees,
             overlay,
         });
 

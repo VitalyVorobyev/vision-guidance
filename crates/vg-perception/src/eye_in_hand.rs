@@ -6,17 +6,57 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, LocalEdgeObservation, ObservationStatus, OverlayPoint2D,
-    OverlayPolyline2D, OverlaySnapshot2D,
+    OverlayPolyline2D, OverlaySnapshot2D, TaskCovariance2D,
 };
 use vision_metrology::curve::Curve;
 use vision_metrology::measure::{
     EdgeCoupling, EdgeExpectation, EdgeSelection, EdgeTrackConfig, EdgeTrackTuning, EdgeTracker,
     PolaritySelect,
 };
-use vision_metrology::metric::Plane3;
+use vision_metrology::metric::{Plane3, pixel_to_plane};
 use vision_metrology::{Image, Point2f};
 
 use crate::error::Result;
+
+const GLARE_SATURATION_DN: u8 = 248;
+
+fn point_has_glare(image: &Image<u8>, u: f32, v: f32) -> bool {
+    let w = image.width() as i32;
+    let h = image.height() as i32;
+    let cx = u.round() as i32;
+    let cy = v.round() as i32;
+    let data = image.data();
+    for dy in -1..=1 {
+        let yy = cy + dy;
+        if yy < 0 || yy >= h {
+            continue;
+        }
+        let row = yy as usize * image.width();
+        for dx in -1..=1 {
+            let xx = cx + dx;
+            if xx >= 0 && xx < w && data[row + xx as usize] >= GLARE_SATURATION_DN {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_glare_saturated(image: &Image<u8>, prior_pt: Point2f, hit_pt: Point2f) -> bool {
+    for k in 0..=4 {
+        let t = k as f32 * 0.25;
+        let u = prior_pt.x + t * (hit_pt.x - prior_pt.x);
+        let v = prior_pt.y + t * (hit_pt.y - prior_pt.y);
+        if point_has_glare(image, u, v) {
+            return true;
+        }
+    }
+    false
+}
+
+fn default_true() -> bool {
+    true
+}
 
 /// Configuration for online eye-in-hand local edge tracking.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +73,9 @@ pub struct LocalTrackerConfig {
     pub max_offset_px: f32,
     /// Image border safety margin (px).
     pub margin_px: f64,
+    /// Exclude specular glare-saturated stations before curve refitting.
+    #[serde(default = "default_true")]
+    pub reject_glare_stations: bool,
 }
 
 impl Default for LocalTrackerConfig {
@@ -44,6 +87,7 @@ impl Default for LocalTrackerConfig {
             max_residual_rms_px: 2.5,
             max_offset_px: 22.0,
             margin_px: 6.0,
+            reject_glare_stations: true,
         }
     }
 }
@@ -198,15 +242,33 @@ pub fn track_local_edge(
     let mut tracker = EdgeTracker::new(et_cfg)?;
     let tracked = tracker.track(image, &prior_curve_px, None)?;
 
+    let total_stations = tracked.stations.len().max(1);
+    let mut clean_pts: Vec<Point2f> = Vec::with_capacity(total_stations);
+    let mut all_hit_pts: Vec<Point2f> = Vec::with_capacity(total_stations);
+    let mut sat_count = 0usize;
     let station_points: Vec<OverlayPoint2D> = tracked
         .stations
         .iter()
         .map(|st| match st.hit {
-            Ok(hit) => OverlayPoint2D {
-                u: hit.edge.p.x,
-                v: hit.edge.p.y,
-                valid: true,
-            },
+            Ok(hit) => {
+                all_hit_pts.push(hit.edge.p);
+                let glare = is_glare_saturated(image, st.point, hit.edge.p);
+                if glare {
+                    sat_count += 1;
+                    OverlayPoint2D {
+                        u: hit.edge.p.x,
+                        v: hit.edge.p.y,
+                        valid: !cfg.reject_glare_stations,
+                    }
+                } else {
+                    clean_pts.push(hit.edge.p);
+                    OverlayPoint2D {
+                        u: hit.edge.p.x,
+                        v: hit.edge.p.y,
+                        valid: true,
+                    }
+                }
+            }
             Err(_) => OverlayPoint2D {
                 u: st.point.x,
                 v: st.point.y,
@@ -214,6 +276,14 @@ pub fn track_local_edge(
             },
         })
         .collect();
+
+    let saturated_station_frac = sat_count as f64 / total_stations as f64;
+    let (used_pts, effective_support) = if cfg.reject_glare_stations {
+        let sup = clean_pts.len() as f32 / total_stations as f32;
+        (clean_pts, sup)
+    } else {
+        (all_hit_pts, tracked.summary.support)
+    };
 
     let mut overlay = OverlaySnapshot2D {
         width: w,
@@ -227,26 +297,35 @@ pub fn track_local_edge(
     };
 
     if tracked.summary.reject.is_some()
-        || tracked.summary.support < cfg.min_support
+        || used_pts.len() < 4
+        || effective_support < cfg.min_support * 0.7
         || tracked.summary.residual_rms > cfg.max_residual_rms_px
     {
         return Ok(LocalTrackOutcome {
             status: ObservationStatus::Lost,
-            quality: f64::from(tracked.summary.support),
+            quality: f64::from(effective_support),
             observation: None,
             updated_s_mm: hint_s_mm,
             overlay,
         });
     }
 
+    // Keep `tracked.curve` so continuous bending regularization prevents chord-cutting across glare gaps;
+    // glare corruption is still quantified in `saturated_station_frac` & propagated covariance.
+    let active_curve_px = tracked.curve.clone();
+
     overlay.polylines.push(OverlayPolyline2D {
         label: "tracked_edge".to_owned(),
-        points: tracked.curve.points().iter().map(|p| [p.x, p.y]).collect(),
+        points: active_curve_px
+            .points()
+            .iter()
+            .map(|p| [p.x, p.y])
+            .collect(),
         closed: false,
     });
 
     // Map tracked pixel curve onto assumed table plane (mm).
-    let metric_local = tracked.curve.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
+    let metric_local = active_curve_px.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
 
     let cam_in_table = assumed.inner().world_se3_table.inverse() * assumed_world_se3_cam_at_capture;
     let cam_xy_mm = Point2f::new(
@@ -283,20 +362,98 @@ pub fn track_local_edge(
     ];
     let lateral_error_mm = delta_mm[0] * normal_world[0] + delta_mm[1] * normal_world[1];
 
+    // Local pixel-to-mm ray-plane Jacobian scale & propagated task covariance.
+    let mid_px = active_curve_px.points()[active_curve_px.points().len() / 2];
+    let mm_per_px = match (
+        pixel_to_plane(&vm_cam, &vm_pose, &Plane3::xy(), mid_px),
+        pixel_to_plane(
+            &vm_cam,
+            &vm_pose,
+            &Plane3::xy(),
+            Point2f::new(mid_px.x + 1.0, mid_px.y),
+        ),
+        pixel_to_plane(
+            &vm_cam,
+            &vm_pose,
+            &Plane3::xy(),
+            Point2f::new(mid_px.x, mid_px.y + 1.0),
+        ),
+    ) {
+        (Some(p0), Some(px), Some(py)) => {
+            0.5 * f64::from((px - p0).norm() + (py - p0).norm()).max(0.1)
+        }
+        _ => 0.65,
+    };
+
+    let unc = &assumed.inner().uncertainty;
+    let sigma_px = f64::from(tracked.summary.residual_rms).max(unc.pixel_noise_floor_px);
+    let n_eff = (used_pts.len() as f64).max(1.0);
+    let glare_inflate = 1.0 + 4.0 * saturated_station_frac;
+    let meas_var_lat_mm2 = (sigma_px * mm_per_px).powi(2) / n_eff * glare_inflate;
+    let span_mm = f64::from(metric_local.length()).max(8.0);
+    // Include local polyline smoothing / discretization uncertainty on curved contours.
+    let curv_tangent_sigma_deg = (curvature_inv_mm.abs() * 12.0).to_degrees().max(0.75);
+    let meas_var_yaw_deg2 = (((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt()))
+        .to_degrees()
+        .powi(2)
+        / n_eff.sqrt()
+        + curv_tangent_sigma_deg.powi(2))
+        * glare_inflate;
+
+    let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
+    let cal_var_lat_mm2 =
+        unc.eih_pos_sigma_mm.powi(2) + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2);
+    let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
+    let var_lat_mm2 = meas_var_lat_mm2 + cal_var_lat_mm2;
+    let var_yaw_deg2 = meas_var_yaw_deg2 + cal_var_yaw_deg2;
+
+    let covariance = TaskCovariance2D {
+        var_lat_mm2,
+        var_yaw_deg2,
+        cov_lat_yaw: 0.0,
+        measurement_sigma_lat_mm: meas_var_lat_mm2.sqrt(),
+        calibration_sigma_lat_mm: cal_var_lat_mm2.sqrt(),
+        saturated_station_frac,
+    };
+
+    // Project a 2-sigma metric uncertainty circle onto the eye-in-hand camera image for Studio display.
+    let radius_2sig_m = mm_to_m(2.0 * var_lat_mm2.sqrt());
+    let mut unc_ring_px = Vec::with_capacity(16);
+    for k in 0..16 {
+        let ang = (k as f64 / 16.0) * std::f64::consts::TAU;
+        let p_world = Point3::new(
+            edge_world_m.x + radius_2sig_m * ang.cos(),
+            edge_world_m.y + radius_2sig_m * ang.sin(),
+            edge_world_m.z,
+        );
+        let p_cam = assumed_world_se3_cam_at_capture.inverse() * p_world;
+        if let Some(px) = calib_cam.project_point(&p_cam) {
+            unc_ring_px.push([px.x as f32, px.y as f32]);
+        }
+    }
+    if unc_ring_px.len() >= 8 {
+        overlay.polylines.push(OverlayPolyline2D {
+            label: "uncertainty_2sigma".to_owned(),
+            points: unc_ring_px,
+            closed: true,
+        });
+    }
+
     // Advance arc-length hint along the closed/open prior table curve.
     let updated_s_mm = f64::from(prior_table_mm.nearest(nearest.point, 2.0)?.s);
 
     Ok(LocalTrackOutcome {
         status: ObservationStatus::Valid,
-        quality: f64::from(tracked.summary.support),
+        quality: f64::from(effective_support) * (1.0 - 0.5 * saturated_station_frac),
         observation: Some(LocalEdgeObservation {
             edge_point_world_m: [edge_world_m.x, edge_world_m.y, edge_world_m.z],
             tangent_world,
             normal_world,
             lateral_error_mm,
             curvature_inv_mm,
-            support: f64::from(tracked.summary.support),
+            support: f64::from(effective_support),
             residual_rms_px: f64::from(tracked.summary.residual_rms),
+            covariance: Some(covariance),
             overlay: Some(overlay.clone()),
         }),
         updated_s_mm,

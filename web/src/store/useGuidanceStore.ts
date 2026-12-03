@@ -13,6 +13,12 @@ import type {
 
 export type WorkspaceTab = "studio" | "compare" | "sweep";
 
+export type ComparePresetId =
+  | "e4_feedback_vs_open"
+  | "e4_uncertainty_ablation"
+  | "e0_pbvs_vs_ibvs"
+  | "e0_calib_mismatch";
+
 interface GuidanceState {
   workspaceTab: WorkspaceTab;
   setWorkspaceTab: (t: WorkspaceTab) => void;
@@ -50,10 +56,10 @@ interface GuidanceState {
   loadingFrame: boolean;
   fetchFrame: (idx?: number, cam?: "eih" | "ext") => Promise<void>;
 
-  comparePreset: "e4_feedback_vs_open" | "e0_pbvs_vs_ibvs" | "e0_calib_mismatch";
+  comparePreset: ComparePresetId;
   compareData: CompareResponse | null;
   loadingCompare: boolean;
-  runCompare: (preset?: "e4_feedback_vs_open" | "e0_pbvs_vs_ibvs" | "e0_calib_mismatch") => Promise<void>;
+  runCompare: (preset?: ComparePresetId) => Promise<void>;
 
   sweepData: SweepPoint[];
   loadingSweep: boolean;

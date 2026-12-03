@@ -18,3 +18,4 @@ pub use runner::{UPSTREAM_PINS, run_scenario, run_sweep};
 pub use scenarios::{
     ControllerMode, ScenarioConfig, ScenarioDescriptor, ScenarioId, ShapePreset, list_scenarios,
 };
+pub use vg_control::UncertaintyPolicy;

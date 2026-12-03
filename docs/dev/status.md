@@ -1,17 +1,17 @@
 # Implementation Status
 
-Last updated: PR #5 (`feat/perturbations-and-benchmark-harness`, 2026-12-03).
+Last updated: PR #6 (`feat/uncertainty-aware-control`, 2026-12-03).
 
 ## Crate & Component Matrix
 
 | Component | Status | Notes |
 |---|---|---|
-| `vg-core` | Implemented (PR #1, PR #5) | Frames/units, `CalibrationBridge`, `TrueCalibration`/`AssumedCalibration`, `DeterministicRng`, `ExperimentLog` schema + `ObservationTimings` + jerk/speed/recovery/NEES summary fields. |
-| `vg-sim` | Implemented (PR #2, PR #3, PR #5) | Incremental UR5e workcell (`etendue`), stateful `ActuatorState` (servo lag, FIFO command delay, repeatability, hidden joint bias), staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode B `PlanarShape` SDF + texture/glare/motion-blur `RayCache` rasterizer. |
-| `vg-perception` | Implemented (PR #3) | Image-driven external LSD (`extract_line_lsd`), unknown contour extraction (`extract_unknown_contour` via Otsu -> `boundaries_of_mask` -> two-pass `EdgeTracker` -> `Curve::offset`), and online eye-in-hand `track_local_edge` strictly using `AssumedCalibration`. |
-| `vg-control` | Implemented (PR #2, PR #3) | `DlsVelocityResolver` with adaptive singularity damping, `PbvsController`, `IbvsController`, `ContourFollowerController` (with curvature yaw feedforward), `OpenLoopPathController`, `SafetyMonitor` (`Hold` -> `Stopped`). |
-| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator, latency sweeps, E2 contour suite, multi-seed Monte Carlo `bench` harness, and CLI (`list`, `run`, `compare`, `sweep`, `replay`, `e2-suite`, `bench`). |
-| `vg-server` & `web/` | Implemented (PR #4) | Axum replay/runner API (`/api/health`, `/api/scenarios`, `/api/run`, `/api/compare`, `/api/sweep`, `/api/runs/:id/frame/:step`) + `@vitavision/*` React Guidance Studio (3D UR5e cell, 2D camera stage, playback bar, telemetry charts, Compare, Sweep/Log). |
+| `vg-core` | Implemented (PR #1, PR #5, PR #6) | Frames/units, `CalibrationBridge`, `TrueCalibration`/`AssumedCalibration`, `CalibrationUncertainty`, `TaskCovariance2D`, `StepRecord::nees`, `DeterministicRng`, `ExperimentLog` schema + `ObservationTimings` + benchmark summary fields. |
+| `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6) | Incremental UR5e workcell (`etendue`), stateful `ActuatorState` (servo lag, FIFO command delay, repeatability, hidden joint bias), staged `PipelineLatencyModel`, Markov `BurstDropModel`, Mode A variance propagation, Mode B `PlanarShape` SDF + texture/glare/motion-blur `RayCache` rasterizer. |
+| `vg-perception` | Implemented (PR #3, PR #6) | Image-driven external LSD (`extract_line_lsd`), unknown contour extraction (`extract_unknown_contour`), and online eye-in-hand `track_local_edge` with glare saturation detection, finite-difference ray-plane Jacobian `TaskCovariance2D`, and projected `uncertainty_2sigma` Studio ring. |
+| `vg-control` | Implemented (PR #2, PR #3, PR #6) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (curvature yaw feedforward, `UncertaintyPolicy` + sequence-deduplicated `InnovationGate` Huber outlier attenuation), `OpenLoopPathController`, `SafetyMonitor` (`Hold` -> `Stopped`). |
+| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5, PR #6) | Deterministic runner (`dt = 0.01s`), independent ground-truth evaluator + capture-time NEES / 95%-interval coverage, latency sweeps, E2 contour suite, `bench` harness, and `e4_uncertainty_ablation`. |
+| `vg-server` & `web/` | Implemented (PR #4, PR #6) | Axum replay/runner API + `@vitavision/*` React Guidance Studio (3D UR5e cell, 2D camera stage with `2σ` uncertainty ring, telemetry `±2σ` error bands & NEES/95%-coverage readouts, Compare with `e4_uncertainty_ablation` preset, Sweep/Log). |
 
 ## Measured Experiment Results
 
@@ -47,6 +47,16 @@ Last updated: PR #5 (`feat/perturbations-and-benchmark-harness`, 2026-12-03).
 | `Nominal` | `e4_eye_in_hand_contour_follow` | `SyntheticImage` | 0.484 | 2.749 | 2.952 | 463.01 | 99.6% | 3 |
 | `Photometric` | `e4_harsh_photometric` | `SyntheticImage` | 0.490 | 2.863 | 2.696 | 498.04 | 99.6% | 3 |
 | `Timing` | `e4_servo_lag_burst_loss` | `SyntheticImage` | 0.617 | 3.134 | 2.325 | 570.27 | 88.9% | 20 |
+
+### PR #6 Uncertainty Propagation & Glare Ablation (`SyntheticImage`)
+
+| Case / Policy | Calibration Mismatch | Seed | Cross-track RMS / Max (mm) | Jerk RMS (rad/s^3) | Mean NEES | 95% Unc Coverage | Notes |
+|---|---|---|---|---:|---:|---:|---|
+| `e4_eye_in_hand_contour_follow` | None | 401 | 0.485 / 2.745 | — | 0.018 | 100.0% | Conservative calibrated variance under zero cal error |
+| `e4_eye_in_hand_contour_follow` | `0.25 mm / 0.15 deg` | 401 | — | — | 0.221 | 100.0% | Matches 1-sigma `CalibrationUncertainty` |
+| `e4_uncertainty_ablation` (`Nominal`) | None | 406 | 0.267 / 0.566 | 701.5 | — | — | Glare + low contrast without covariance modulation |
+| `e4_uncertainty_ablation` (`Heuristic`) | None | 406 | 0.131 / 0.325 | 405.5 | — | — | Holds on raw `support < 0.72` or `rms > 1.8 px` |
+| `e4_uncertainty_ablation` (`CovarianceAware`) | None | 406 | **0.252 / 0.521** | 737.5 | — | — | Beats `Nominal` CT RMS & max; passes all gates |
 
 ## Known Limitations
 

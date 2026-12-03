@@ -12,7 +12,9 @@ use etendue_scene::{
 use nalgebra::{Isometry3, Translation3, UnitQuaternion};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::downward_camera_pose;
-use vg_core::{AssumedCalibration, CalibrationSet, CameraCalibration, TrueCalibration};
+use vg_core::{
+    AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, TrueCalibration,
+};
 
 use crate::disturbance::CalibrationMismatch;
 use crate::error::Result;
@@ -105,6 +107,7 @@ pub fn default_assumed_calibration(table_centre_world_m: [f64; 3]) -> Calibratio
             ),
             UnitQuaternion::identity(),
         ),
+        uncertainty: CalibrationUncertainty::default(),
         version: "nominal-v1".to_owned(),
     }
 }

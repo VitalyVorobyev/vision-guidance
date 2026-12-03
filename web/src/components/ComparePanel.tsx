@@ -2,16 +2,19 @@ import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
 import { GitCompare, RefreshCw } from "lucide-react";
-import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 
-const COMPARE_PRESETS: ChoiceOption<
-  "e4_feedback_vs_open" | "e0_pbvs_vs_ibvs" | "e0_calib_mismatch"
->[] = [
+const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   {
     value: "e4_feedback_vs_open",
     label: "E4: Closed-Loop vs Open-Loop",
     tooltip: "Compare image-driven eye-in-hand feedback against open-loop under step disturbance",
+  },
+  {
+    value: "e4_uncertainty_ablation",
+    label: "E4: Nominal vs Covariance-Aware",
+    tooltip: "Compare nominal feedback vs covariance-aware speed/gain/Mahalanobis control under glare",
   },
   {
     value: "e0_pbvs_vs_ibvs",
@@ -107,6 +110,29 @@ export function ComparePanel() {
         baseline: a.tracking_coverage_pct.toFixed(1),
         candidate: b.tracking_coverage_pct.toFixed(1),
         delta: `${(b.tracking_coverage_pct - a.tracking_coverage_pct).toFixed(1)}%`,
+        improved: null,
+      },
+      {
+        key: "jerk",
+        metric: "Joint Jerk RMS (rad/s³)",
+        baseline: (a.control_jerk_rms_rad_s3 ?? 0).toFixed(1),
+        candidate: (b.control_jerk_rms_rad_s3 ?? 0).toFixed(1),
+        delta: `${((b.control_jerk_rms_rad_s3 ?? 0) - (a.control_jerk_rms_rad_s3 ?? 0)).toFixed(1)}`,
+        improved:
+          (b.control_jerk_rms_rad_s3 ?? 0) < (a.control_jerk_rms_rad_s3 ?? 0) - 5 ? true : null,
+      },
+      {
+        key: "nees",
+        metric: "Mean NEES / 95% Cov",
+        baseline:
+          a.nees_mean != null
+            ? `${a.nees_mean.toFixed(2)} (${(a.uncertainty_coverage_95_pct ?? 0).toFixed(0)}%)`
+            : "—",
+        candidate:
+          b.nees_mean != null
+            ? `${b.nees_mean.toFixed(2)} (${(b.uncertainty_coverage_95_pct ?? 0).toFixed(0)}%)`
+            : "—",
+        delta: "calibrated",
         improved: null,
       },
     ];

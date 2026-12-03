@@ -13,8 +13,13 @@ export function TelemetryPanel() {
   const summary = runData?.log.summary;
   const current = steps[stepIndex];
 
-  const errorSeries: Series[] = useMemo(
-    () => [
+  const hasUncertainty = useMemo(
+    () => steps.some((s) => s.observation.sigma_lat_mm != null),
+    [steps],
+  );
+
+  const errorSeries: Series[] = useMemo(() => {
+    const out: Series[] = [
       {
         name: "Cross-Track (mm)",
         points: steps.map((s) => ({ x: s.sim_time_s, y: s.error.cross_track_mm })),
@@ -23,9 +28,27 @@ export function TelemetryPanel() {
         name: "Yaw (°)",
         points: steps.map((s) => ({ x: s.sim_time_s, y: s.error.yaw_deg })),
       },
-    ],
-    [steps],
-  );
+    ];
+    if (hasUncertainty) {
+      out.push(
+        {
+          name: "+2σ Lat (mm)",
+          points: steps.map((s) => ({
+            x: s.sim_time_s,
+            y: 2 * (s.observation.sigma_lat_mm ?? 0),
+          })),
+        },
+        {
+          name: "-2σ Lat (mm)",
+          points: steps.map((s) => ({
+            x: s.sim_time_s,
+            y: -2 * (s.observation.sigma_lat_mm ?? 0),
+          })),
+        },
+      );
+    }
+    return out;
+  }, [steps, hasUncertainty]);
 
   const kinSeries: Series[] = useMemo(
     () => [
@@ -90,8 +113,17 @@ export function TelemetryPanel() {
           { label: "CT Max", value: `${summary.cross_track_max_mm.toFixed(3)} mm` },
           { label: "Yaw RMS", value: `${summary.yaw_rms_deg.toFixed(2)}°` },
           { label: "Coverage", value: `${summary.tracking_coverage_pct.toFixed(1)}%` },
-          { label: "Mean Lat", value: `${summary.mean_latency_ms.toFixed(1)} ms` },
-          { label: "Min Manip", value: summary.min_manipulability.toFixed(4) },
+          {
+            label: "NEES Mean",
+            value: summary.nees_mean != null ? summary.nees_mean.toFixed(2) : "—",
+          },
+          {
+            label: "95% Unc Cov",
+            value:
+              summary.uncertainty_coverage_95_pct != null
+                ? `${summary.uncertainty_coverage_95_pct.toFixed(0)}%`
+                : "—",
+          },
         ]}
       />
 
