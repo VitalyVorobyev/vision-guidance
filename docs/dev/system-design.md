@@ -42,3 +42,4 @@ Notice the strict separation:
 - [ADR 0001](adr/0001-workspace-and-upstream-pins.md): Workspace structure, upstream Git pins, and `nalgebra`/`vision-calibration-core` unification.
 - [ADR 0002](adr/0002-closed-loop-simulation-and-truth-isolation.md): Incremental simulation architecture, observation envelopes, and truth isolation.
 - [ADR 0003](adr/0003-visual-control-and-safety-policy.md): Visual servoing formulations (PBVS, IBVS, contour follower), Jacobian damping, and `Hold`/`Stopped` safety policy.
+- [ADR 0004](adr/0004-fast-image-synthesis-and-metrology-pipeline.md): Mode B SDF image synthesis (`RayCache`) and `vg-perception` (`vision-metrology`) pipeline.

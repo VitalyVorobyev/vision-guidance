@@ -5,6 +5,23 @@ use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{ActuatorLimits, CalibrationMismatch, ObjectMotion, TimingPerturbations};
 
+/// Procedural workpiece shape preset for Mode B image experiments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapePreset {
+    /// Rounded bar with long straight edges (E1).
+    StraightEdge,
+    /// Rounded rectangular plate.
+    Plate,
+    /// Non-convex kidney-shaped contour (E2 & E4 central demonstrator).
+    #[default]
+    Kidney,
+    /// Concave L-bracket.
+    BracketL,
+    /// Plate with internal circular hole.
+    PlateWithHole,
+}
+
 /// Built-in benchmark scenario identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +36,16 @@ pub enum ScenarioId {
     E0CalibrationMismatch,
     /// E0: Prolonged observation loss triggering `Hold` then latched `Stopped`.
     E0LostObservationStop,
+    /// E1: External camera Mode B image -> LSD line localization -> open-loop robot execution.
+    E1ExternalLineOpenLoop,
+    /// E2: Unknown planar contour extraction suite (Kidney, BracketL, PlateWithHole, Distractor).
+    E2UnknownContourSuite,
+    /// E4: Central milestone — eye-in-hand contour following under Mode B images & disturbance.
+    E4EyeInHandContourFollow,
+    /// E4: Open-loop baseline under identical setup & disturbance for comparison.
+    E4OpenLoopBaseline,
+    /// E4: Eye-in-hand camera pixel occlusion triggering safe `Hold` -> `Stopped`.
+    E4OcclusionHoldStop,
 }
 
 impl ScenarioId {
@@ -31,6 +58,11 @@ impl ScenarioId {
             Self::E0LineFollowDisturbance => "e0_line_follow_disturbance",
             Self::E0CalibrationMismatch => "e0_calibration_mismatch",
             Self::E0LostObservationStop => "e0_lost_observation_stop",
+            Self::E1ExternalLineOpenLoop => "e1_external_line_open_loop",
+            Self::E2UnknownContourSuite => "e2_unknown_contour_suite",
+            Self::E4EyeInHandContourFollow => "e4_eye_in_hand_contour_follow",
+            Self::E4OpenLoopBaseline => "e4_open_loop_baseline",
+            Self::E4OcclusionHoldStop => "e4_occlusion_hold_stop",
         }
     }
 
@@ -43,6 +75,11 @@ impl ScenarioId {
             "e0_line_follow_disturbance" => Some(Self::E0LineFollowDisturbance),
             "e0_calibration_mismatch" => Some(Self::E0CalibrationMismatch),
             "e0_lost_observation_stop" => Some(Self::E0LostObservationStop),
+            "e1_external_line_open_loop" => Some(Self::E1ExternalLineOpenLoop),
+            "e2_unknown_contour_suite" => Some(Self::E2UnknownContourSuite),
+            "e4_eye_in_hand_contour_follow" => Some(Self::E4EyeInHandContourFollow),
+            "e4_open_loop_baseline" => Some(Self::E4OpenLoopBaseline),
+            "e4_occlusion_hold_stop" => Some(Self::E4OcclusionHoldStop),
             _ => None,
         }
     }
@@ -136,6 +173,15 @@ pub struct ScenarioConfig {
     pub ibvs: IbvsConfig,
     /// Contour follower parameters.
     pub contour: ContourControlConfig,
+    /// Procedural workpiece preset for Mode B image runs.
+    #[serde(default)]
+    pub shape_preset: ShapePreset,
+    /// Metric offset applied to extracted contours (mm).
+    #[serde(default)]
+    pub contour_offset_mm: f32,
+    /// Optional `[start_s, end_s]` window where rendered eye-in-hand images are occluded.
+    #[serde(default)]
+    pub render_occlusion_window: Option<(f64, f64)>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -144,62 +190,55 @@ impl ScenarioConfig {
     /// Construct the canonical default configuration for `id`.
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {
+        let base_e0 = |id, seed, duration_s, controller, gate| Self {
+            id,
+            fidelity: FidelityTier::Analytical,
+            seed,
+            dt_s: 0.01,
+            duration_s,
+            controller,
+            initial_offset_mm_deg: [35.0, -25.0, 40.0, 12.0],
+            initial_object_pose: Pose2D::identity(),
+            object_motion: ObjectMotion::Static,
+            timing: TimingPerturbations::default(),
+            calibration_mismatch: CalibrationMismatch::default(),
+            actuator: ActuatorLimits::default(),
+            pbvs: PbvsConfig::default(),
+            ibvs: IbvsConfig::default(),
+            contour: ContourControlConfig::default(),
+            shape_preset: ShapePreset::StraightEdge,
+            contour_offset_mm: 0.0,
+            render_occlusion_window: None,
+            gate,
+        };
+
         match id {
-            ScenarioId::E0PbvsConverge => Self {
+            ScenarioId::E0PbvsConverge => base_e0(
                 id,
-                fidelity: FidelityTier::Analytical,
-                seed: 101,
-                dt_s: 0.01,
-                duration_s: 3.0,
-                controller: ControllerMode::Pbvs,
-                initial_offset_mm_deg: [35.0, -25.0, 40.0, 12.0],
-                initial_object_pose: Pose2D::identity(),
-                object_motion: ObjectMotion::Static,
-                timing: TimingPerturbations::default(),
-                calibration_mismatch: CalibrationMismatch::default(),
-                actuator: ActuatorLimits::default(),
-                pbvs: PbvsConfig::default(),
-                ibvs: IbvsConfig::default(),
-                contour: ContourControlConfig::default(),
-                gate: AcceptanceGate {
+                101,
+                3.0,
+                ControllerMode::Pbvs,
+                AcceptanceGate {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: Some(0.5),
                     max_yaw_rms_deg: None,
                     expect_stopped: false,
                 },
-            },
-            ScenarioId::E0IbvsConverge => Self {
+            ),
+            ScenarioId::E0IbvsConverge => base_e0(
                 id,
-                fidelity: FidelityTier::Analytical,
-                seed: 102,
-                dt_s: 0.01,
-                duration_s: 4.2,
-                controller: ControllerMode::Ibvs,
-                initial_offset_mm_deg: [35.0, -25.0, 40.0, 12.0],
-                initial_object_pose: Pose2D::identity(),
-                object_motion: ObjectMotion::Static,
-                timing: TimingPerturbations::default(),
-                calibration_mismatch: CalibrationMismatch::default(),
-                actuator: ActuatorLimits::default(),
-                pbvs: PbvsConfig::default(),
-                ibvs: IbvsConfig::default(),
-                contour: ContourControlConfig::default(),
-                gate: AcceptanceGate {
+                102,
+                4.2,
+                ControllerMode::Ibvs,
+                AcceptanceGate {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: Some(0.8),
                     max_yaw_rms_deg: None,
                     expect_stopped: false,
                 },
-            },
+            ),
             ScenarioId::E0LineFollowDisturbance => Self {
-                id,
-                fidelity: FidelityTier::Analytical,
-                seed: 103,
-                dt_s: 0.01,
-                duration_s: 3.6,
-                controller: ControllerMode::ContourClosedLoop,
                 initial_offset_mm_deg: [-80.0, 4.0, 0.0, 2.0],
-                initial_object_pose: Pose2D::identity(),
                 object_motion: ObjectMotion::StepShift {
                     at_s: 1.4,
                     delta_x_mm: 0.0,
@@ -210,72 +249,150 @@ impl ScenarioConfig {
                     delay_s: 0.02,
                     ..TimingPerturbations::default()
                 },
-                calibration_mismatch: CalibrationMismatch::default(),
-                actuator: ActuatorLimits::default(),
-                pbvs: PbvsConfig::default(),
-                ibvs: IbvsConfig::default(),
-                contour: ContourControlConfig::default(),
-                gate: AcceptanceGate {
-                    max_cross_track_rms_mm: Some(1.6),
-                    max_final_pos_mm: None,
-                    max_yaw_rms_deg: Some(1.5),
-                    expect_stopped: false,
-                },
+                ..base_e0(
+                    id,
+                    103,
+                    3.6,
+                    ControllerMode::ContourClosedLoop,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: Some(1.6),
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: Some(1.5),
+                        expect_stopped: false,
+                    },
+                )
             },
             ScenarioId::E0CalibrationMismatch => Self {
-                id,
-                fidelity: FidelityTier::Analytical,
-                seed: 104,
-                dt_s: 0.01,
-                duration_s: 3.0,
-                controller: ControllerMode::ContourClosedLoop,
                 initial_offset_mm_deg: [-70.0, 0.0, 0.0, 0.0],
-                initial_object_pose: Pose2D::identity(),
-                object_motion: ObjectMotion::Static,
-                timing: TimingPerturbations::default(),
                 calibration_mismatch: CalibrationMismatch {
                     eih_dx_mm: 0.0,
                     eih_dy_mm: 3.0,
                     eih_dz_mm: 0.0,
                     eih_dyaw_deg: 1.5,
                 },
-                actuator: ActuatorLimits::default(),
-                pbvs: PbvsConfig::default(),
-                ibvs: IbvsConfig::default(),
-                contour: ContourControlConfig::default(),
-                gate: AcceptanceGate {
-                    // Calibration mismatch creates a measurable bias (~3 mm); report cleanly without failing.
-                    max_cross_track_rms_mm: Some(5.0),
-                    max_final_pos_mm: None,
-                    max_yaw_rms_deg: Some(3.0),
-                    expect_stopped: false,
-                },
+                ..base_e0(
+                    id,
+                    104,
+                    3.0,
+                    ControllerMode::ContourClosedLoop,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: Some(5.0),
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: Some(3.0),
+                        expect_stopped: false,
+                    },
+                )
             },
             ScenarioId::E0LostObservationStop => Self {
-                id,
-                fidelity: FidelityTier::Analytical,
-                seed: 105,
-                dt_s: 0.01,
-                duration_s: 2.5,
-                controller: ControllerMode::ContourClosedLoop,
                 initial_offset_mm_deg: [-60.0, 0.0, 0.0, 0.0],
-                initial_object_pose: Pose2D::identity(),
-                object_motion: ObjectMotion::Static,
                 timing: TimingPerturbations {
                     dropout_windows: vec![(0.8, 2.5)],
                     ..TimingPerturbations::default()
                 },
-                calibration_mismatch: CalibrationMismatch::default(),
-                actuator: ActuatorLimits::default(),
-                pbvs: PbvsConfig::default(),
-                ibvs: IbvsConfig::default(),
-                contour: ContourControlConfig::default(),
+                ..base_e0(
+                    id,
+                    105,
+                    2.5,
+                    ControllerMode::ContourClosedLoop,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: None,
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: None,
+                        expect_stopped: true,
+                    },
+                )
+            },
+            ScenarioId::E1ExternalLineOpenLoop => Self {
+                fidelity: FidelityTier::SyntheticImage,
+                initial_offset_mm_deg: [0.0; 4],
+                initial_object_pose: Pose2D::from_mm_deg(10.0, -14.0, 16.0),
+                shape_preset: ShapePreset::StraightEdge,
+                ..base_e0(
+                    id,
+                    201,
+                    2.8,
+                    ControllerMode::OpenLoopBaseline,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: Some(0.5),
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: Some(1.5),
+                        expect_stopped: false,
+                    },
+                )
+            },
+            ScenarioId::E2UnknownContourSuite => Self {
+                fidelity: FidelityTier::SyntheticImage,
+                initial_offset_mm_deg: [0.0; 4],
+                initial_object_pose: Pose2D::from_mm_deg(8.0, -6.0, 14.0),
+                shape_preset: ShapePreset::Kidney,
+                contour_offset_mm: -3.0,
+                ..base_e0(
+                    id,
+                    202,
+                    1.0,
+                    ControllerMode::OpenLoopBaseline,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: Some(1.0),
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: Some(4.0),
+                        expect_stopped: false,
+                    },
+                )
+            },
+            ScenarioId::E4EyeInHandContourFollow => Self {
+                fidelity: FidelityTier::SyntheticImage,
+                initial_offset_mm_deg: [0.0; 4],
+                initial_object_pose: Pose2D::from_mm_deg(6.0, -5.0, 12.0),
+                object_motion: ObjectMotion::StepShift {
+                    at_s: 2.0,
+                    delta_x_mm: 0.0,
+                    delta_y_mm: 4.5,
+                    delta_yaw_deg: 2.0,
+                },
+                timing: TimingPerturbations {
+                    camera_fps: 20.0,
+                    delay_s: 0.015,
+                    ..TimingPerturbations::default()
+                },
+                shape_preset: ShapePreset::Kidney,
+                contour: ContourControlConfig {
+                    nominal_speed_m_s: 0.04,
+                    gain_lateral: 5.0,
+                    gain_yaw: 6.5,
+                    curvature_slowdown_mm: 35.0,
+                    ..ContourControlConfig::default()
+                },
+                ..base_e0(
+                    id,
+                    401,
+                    4.5,
+                    ControllerMode::ContourClosedLoop,
+                    AcceptanceGate {
+                        max_cross_track_rms_mm: Some(1.0),
+                        max_final_pos_mm: None,
+                        max_yaw_rms_deg: Some(3.0),
+                        expect_stopped: false,
+                    },
+                )
+            },
+            ScenarioId::E4OpenLoopBaseline => Self {
+                id,
+                controller: ControllerMode::OpenLoopBaseline,
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
+            },
+            ScenarioId::E4OcclusionHoldStop => Self {
+                id,
+                seed: 403,
+                duration_s: 2.5,
+                object_motion: ObjectMotion::Static,
+                render_occlusion_window: Some((0.8, 2.5)),
                 gate: AcceptanceGate {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: None,
                     expect_stopped: true,
                 },
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
         }
     }
@@ -323,6 +440,46 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             title: "E0: Observation Loss Safety Hold -> Stop".to_owned(),
             description: "Verifies zero-velocity Hold followed by latched Stopped when camera frames drop out past max_dropout_s.".to_owned(),
             fidelity: FidelityTier::Analytical,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E1ExternalLineOpenLoop,
+            slug: ScenarioId::E1ExternalLineOpenLoop.slug().to_owned(),
+            title: "E1: External LSD Line Guidance".to_owned(),
+            description: "Mode B external camera image -> LsdDetector -> calibrated pixel_to_plane path -> open-loop UR5e execution.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::OpenLoopBaseline,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E2UnknownContourSuite,
+            slug: ScenarioId::E2UnknownContourSuite.slug().to_owned(),
+            title: "E2: Unknown Planar Contour Suite".to_owned(),
+            description: "Otsu + boundaries_of_mask + two-pass EdgeTracker + Curve::offset across Kidney, BracketL, PlateWithHole, and distractors.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::OpenLoopBaseline,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4EyeInHandContourFollow,
+            slug: ScenarioId::E4EyeInHandContourFollow.slug().to_owned(),
+            title: "E4: Eye-in-Hand Contour Following (Milestone)".to_owned(),
+            description: "External acquisition of unseen Kidney contour + live 20 Hz eye-in-hand EdgeTracker closed-loop tracking under step disturbance.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4OpenLoopBaseline,
+            slug: ScenarioId::E4OpenLoopBaseline.slug().to_owned(),
+            title: "E4: Open-Loop Contour Baseline".to_owned(),
+            description: "Identical external acquisition and mid-run disturbance as E4 without live eye-in-hand visual feedback.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::OpenLoopBaseline,
+        },
+        ScenarioDescriptor {
+            id: ScenarioId::E4OcclusionHoldStop,
+            slug: ScenarioId::E4OcclusionHoldStop.slug().to_owned(),
+            title: "E4: Image Occlusion Hold -> Stop".to_owned(),
+            description: "Occludes rendered eye-in-hand camera frames mid-contour to verify EdgeTracker loss reporting and safe latched stop.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
     ]

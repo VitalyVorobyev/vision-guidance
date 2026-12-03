@@ -1,0 +1,23 @@
+[package]
+name = "vg-perception"
+description = "Image-driven external localization and eye-in-hand local edge tracking composed over vision-metrology"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+etendue-core = { workspace = true }
+nalgebra = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+vg-core = { workspace = true }
+vision-metrology = { workspace = true }
+
+[dev-dependencies]
+approx = { workspace = true }
+
+[lints]
+workspace = true

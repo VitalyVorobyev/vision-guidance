@@ -1,0 +1,564 @@
+//! Image-driven Mode B experiment runners for E1 (external LSD),
+//! E2 (unknown contour extraction & topology), and E4 (eye-in-hand contour following).
+
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use etendue_kinematics::IkOptions;
+use nalgebra::{Isometry3, Point3, Translation3, Vector3};
+use serde::{Deserialize, Serialize};
+use vg_control::{
+    ContourFollowerController, OpenLoopPathController, desired_downward_camera_rotation,
+};
+use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
+use vg_core::{
+    CameraId, DeterministicRng, ExperimentLog, LocalEdgeObservation, ObservationEnvelope,
+    ObservationStatus, ObservationSummary, StepRecord, TaskError,
+};
+use vg_perception::{
+    ContourDiagnostics, ContourExtractConfig, LocalTrackerConfig, extract_line_lsd,
+    extract_unknown_contour, track_local_edge,
+};
+use vg_sim::workcell::DEFAULT_INITIAL_Q;
+use vg_sim::{
+    KinematicActuator, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
+    Workcell, render_planar_image,
+};
+use vision_metrology::curve::Curve;
+
+use crate::metrics::summarize_run;
+use crate::runner::{UPSTREAM_PINS, effective_obs_status};
+use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
+
+/// Per-shape summary inside the E2 unknown-contour benchmark suite.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct E2ShapeResult {
+    /// Human-readable shape test case name.
+    pub case_name: String,
+    /// Raw mask staircase RMS distance to true analytic SDF boundary (mm).
+    pub staircase_rms_mm: f64,
+    /// Subpixel `EdgeTracker`-refined contour RMS distance to true SDF boundary (mm).
+    pub refined_rms_mm: f64,
+    /// Maximum refined boundary error (mm).
+    pub refined_max_mm: f64,
+    /// Detailed extraction diagnostics (holes, distractors, support, offset defects).
+    pub diagnostics: ContourDiagnostics,
+    /// Whether a deliberate large offset triggered an explicit `fold` defect.
+    pub fold_defect_detected_on_large_offset: bool,
+}
+
+/// Complete report for E2 unknown planar contour evaluation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct E2SuiteReport {
+    /// Deterministic seed used for rendering.
+    pub seed: u64,
+    /// Per-shape results.
+    pub cases: Vec<E2ShapeResult>,
+    /// Overall pass status.
+    pub success: bool,
+}
+
+/// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
+#[must_use]
+pub fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
+    match preset {
+        ShapePreset::StraightEdge => SceneShapeSpec::single(PlanarShape::StraightEdge {
+            half_length_mm: 110.0,
+            half_width_mm: 24.0,
+        }),
+        ShapePreset::Plate => SceneShapeSpec::single(PlanarShape::Plate {
+            width_mm: 105.0,
+            height_mm: 72.0,
+            corner_radius_mm: 8.0,
+        }),
+        ShapePreset::Kidney => SceneShapeSpec::single(PlanarShape::default_kidney()),
+        ShapePreset::BracketL => SceneShapeSpec::single(PlanarShape::default_bracket()),
+        ShapePreset::PlateWithHole => {
+            SceneShapeSpec::single(PlanarShape::default_plate_with_hole())
+        }
+    }
+}
+
+fn evaluate_curve_against_shape_mm(
+    curve_table_mm: &Curve,
+    table_se3_obj: &Isometry3<f64>,
+    shape: &PlanarShape,
+) -> (f64, f64) {
+    let mut sum_sq = 0.0_f64;
+    let mut max_err = 0.0_f64;
+    let inv_obj = table_se3_obj.inverse();
+    for p in curve_table_mm.points() {
+        let p_table_m = Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), 0.0);
+        let p_obj_m = inv_obj * p_table_m;
+        let d_mm = shape.sdf_mm([m_to_mm(p_obj_m.x), m_to_mm(p_obj_m.y)]).abs();
+        sum_sq += d_mm * d_mm;
+        max_err = max_err.max(d_mm);
+    }
+    let rms = (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt();
+    (rms, max_err)
+}
+
+/// Execute the E2 unknown planar contour benchmark suite (`Kidney`, `BracketL`,
+/// `PlateWithHole`, `Plate` + distractor) from Mode B external images.
+pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
+    let cell = Workcell::new(&Default::default())?;
+    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let ext_true = &cell.true_calibration().inner().external;
+    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+    let mut rng = DeterministicRng::new(seed);
+
+    let test_cases = vec![
+        (
+            "kidney",
+            SceneShapeSpec::single(PlanarShape::default_kidney()),
+            vg_core::Pose2D::from_mm_deg(8.0, -6.0, 14.0),
+            -35.0_f32,
+        ),
+        (
+            "bracket_l",
+            SceneShapeSpec::single(PlanarShape::default_bracket()),
+            vg_core::Pose2D::from_mm_deg(-10.0, 8.0, -12.0),
+            -28.0_f32,
+        ),
+        (
+            "plate_with_hole",
+            SceneShapeSpec::single(PlanarShape::default_plate_with_hole()),
+            vg_core::Pose2D::from_mm_deg(5.0, 4.0, 8.0),
+            -10.0_f32,
+        ),
+        (
+            "plate_with_distractor",
+            SceneShapeSpec {
+                primary: PlanarShape::Plate {
+                    width_mm: 100.0,
+                    height_mm: 68.0,
+                    corner_radius_mm: 7.0,
+                },
+                distractors: vec![(
+                    PlanarShape::Plate {
+                        width_mm: 32.0,
+                        height_mm: 24.0,
+                        corner_radius_mm: 4.0,
+                    },
+                    [92.0, 46.0],
+                )],
+            },
+            vg_core::Pose2D::from_mm_deg(-18.0, -8.0, 6.0),
+            -5.0_f32,
+        ),
+    ];
+
+    let mut cases = Vec::with_capacity(test_cases.len());
+    let mut all_ok = true;
+
+    for (name, scene_shape, obj_pose, large_offset_mm) in test_cases {
+        let table_se3_obj = obj_pose.to_isometry();
+        let world_se3_obj = poses.world_se3_table * table_se3_obj;
+
+        let img = render_planar_image(
+            &ext_cache,
+            &poses.world_se3_cam_ext,
+            &world_se3_obj,
+            &scene_shape,
+            &RenderConfig::default(),
+            &mut rng,
+        );
+
+        let extracted = extract_unknown_contour(
+            &img,
+            cell.assumed_calibration(),
+            &cell
+                .assumed_calibration()
+                .inner()
+                .external
+                .parent_se3_camera,
+            None,
+            -3.0,
+            &ContourExtractConfig::default(),
+        )?;
+
+        let (stair_rms, _) = evaluate_curve_against_shape_mm(
+            &extracted.staircase_table_mm,
+            &table_se3_obj,
+            &scene_shape.primary,
+        );
+        let (ref_rms, ref_max) = evaluate_curve_against_shape_mm(
+            &extracted.refined_table_mm,
+            &table_se3_obj,
+            &scene_shape.primary,
+        );
+
+        // Also test a large inward offset on the concave shape to verify explicit Fold detection.
+        let large_off = extracted
+            .refined_table_mm
+            .offset(large_offset_mm, &Default::default())?;
+        let fold_detected = !large_off.is_valid();
+
+        if ref_rms > 0.25 || ref_rms >= stair_rms {
+            all_ok = false;
+        }
+
+        cases.push(E2ShapeResult {
+            case_name: name.to_owned(),
+            staircase_rms_mm: stair_rms,
+            refined_rms_mm: ref_rms,
+            refined_max_mm: ref_max,
+            diagnostics: extracted.diagnostics,
+            fold_defect_detected_on_large_offset: fold_detected,
+        });
+    }
+
+    Ok(E2SuiteReport {
+        seed,
+        cases,
+        success: all_ok,
+    })
+}
+
+fn solve_cam_pose_ik(
+    cell: &Workcell,
+    world_se3_cam: &Isometry3<f64>,
+    seed_q: &[f64],
+) -> Result<Vec<f64>> {
+    let tool0_se3_cam = cell
+        .assumed_calibration()
+        .inner()
+        .eye_in_hand
+        .parent_se3_camera;
+    let base_se3_tool0 = world_se3_cam * tool0_se3_cam.inverse();
+    let sol = cell
+        .robot()
+        .ik(&base_se3_tool0, seed_q, &IkOptions::default())
+        .context("IK failed for start contour pose")?;
+    Ok(sol.q)
+}
+
+/// Run an image-driven experiment (E1, E2, or E4) using Mode B fast image synthesis
+/// and `vg-perception` (`vision-metrology`).
+pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
+    let run_start = Instant::now();
+    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let mut rng = DeterministicRng::new(cfg.seed);
+    let table_z_m = cell.table_centre_world_m()[2];
+
+    let ext_true = &cell.true_calibration().inner().external;
+    let eih_true = &cell.true_calibration().inner().eye_in_hand;
+    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+    let eih_cache = RayCache::build(&eih_true.params, eih_true.resolution)?;
+
+    let true_poses_init = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let initial_table_se3_obj = cfg.initial_object_pose.to_isometry();
+    let initial_world_se3_obj = true_poses_init.world_se3_table * initial_table_se3_obj;
+    let scene_shape = scene_shape_for_preset(cfg.shape_preset);
+
+    let ext_img = render_planar_image(
+        &ext_cache,
+        &true_poses_init.world_se3_cam_ext,
+        &initial_world_se3_obj,
+        &scene_shape,
+        &RenderConfig::default(),
+        &mut rng,
+    );
+
+    let assumed_ext_cam = cell
+        .assumed_calibration()
+        .inner()
+        .external
+        .parent_se3_camera;
+    let assumed_table = cell.assumed_calibration().inner().world_se3_table;
+
+    // E1 uses LSD external line extraction; E2/E4 use unknown contour extraction.
+    let (prior_curve_opt, waypoints_world_m, tangents_world, mut init_overlay) = if cfg.id
+        == crate::ScenarioId::E1ExternalLineOpenLoop
+    {
+        let line = extract_line_lsd(&ext_img, cell.assumed_calibration(), &assumed_ext_cam)?;
+        let n_wp = 50usize;
+        let mut wps = Vec::with_capacity(n_wp + 1);
+        let mut tans = Vec::with_capacity(n_wp + 1);
+        for i in 0..=n_wp {
+            let u = 0.12 + 0.76 * (i as f64 / n_wp as f64);
+            wps.push([
+                line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
+                line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
+                table_z_m + cfg.contour.desired_standoff_m,
+            ]);
+            tans.push(line.tangent_world);
+        }
+        (None, wps, tans, Some(line.overlay))
+    } else {
+        let extracted = extract_unknown_contour(
+            &ext_img,
+            cell.assumed_calibration(),
+            &assumed_ext_cam,
+            None,
+            cfg.contour_offset_mm,
+            &ContourExtractConfig::default(),
+        )?;
+
+        // Build open-loop fallback waypoints from the extracted refined metric curve.
+        let resampled = extracted.refined_table_mm.resample(2.5)?;
+        let frames = resampled.frames(6.0)?;
+        let mut wps = Vec::with_capacity(resampled.points().len());
+        let mut tans = Vec::with_capacity(resampled.points().len());
+        for (p, t) in resampled.points().iter().zip(&frames.tangents) {
+            let p_w = assumed_table
+                * Point3::new(
+                    mm_to_m(f64::from(p.x)),
+                    mm_to_m(f64::from(p.y)),
+                    cfg.contour.desired_standoff_m,
+                );
+            let t_w = assumed_table.rotation * Vector3::new(f64::from(t.x), f64::from(t.y), 0.0);
+            let tn = t_w.x.hypot(t_w.y).max(1e-12);
+            wps.push([p_w.x, p_w.y, p_w.z]);
+            tans.push([t_w.x / tn, t_w.y / tn]);
+        }
+        (
+            Some(extracted.refined_table_mm),
+            wps,
+            tans,
+            Some(extracted.overlay),
+        )
+    };
+
+    // Place camera at start of extracted path via IK.
+    let start_pos = waypoints_world_m[0];
+    let start_tan = tangents_world[0];
+    let start_cam_pose = Isometry3::from_parts(
+        Translation3::new(start_pos[0], start_pos[1], start_pos[2]),
+        desired_downward_camera_rotation(start_tan),
+    );
+    let mut q = solve_cam_pose_ik(&cell, &start_cam_pose, &DEFAULT_INITIAL_Q)?;
+    let mut q_dot = vec![0.0_f64; cell.robot().dof()];
+
+    let mut contour_ctrl = ContourFollowerController::new(cfg.contour);
+    let mut open_loop_ctrl =
+        OpenLoopPathController::new(cfg.contour, waypoints_world_m.clone(), tangents_world);
+    let mut edge_queue: ObservationQueue<LocalEdgeObservation> = ObservationQueue::new();
+    let mut latest_edge_obs: Option<ObservationEnvelope<LocalEdgeObservation>> = None;
+
+    let n_steps = (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize;
+    let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
+    let mut next_capture_s = 0.0_f64;
+    let mut hint_s_mm = 0.0_f64;
+    let mut steps = Vec::with_capacity(n_steps);
+
+    let total_curve_len_mm = prior_curve_opt
+        .as_ref()
+        .map_or(1.0, |c| f64::from(c.length()).max(1.0));
+
+    for step_idx in 0..n_steps {
+        let step_wall_start = Instant::now();
+        let t_sim = step_idx as f64 * cfg.dt_s;
+
+        let poses = cell.resolve_true_poses(&q);
+        let true_table_se3_obj = cfg
+            .object_motion
+            .table_se3_object(&cfg.initial_object_pose, t_sim);
+        let true_world_se3_obj = poses.world_se3_table * true_table_se3_obj;
+        let assumed_cam_pose_now = cell.assumed_world_se3_cam_eih(&q);
+
+        let mut step_overlay = if step_idx == 0 {
+            init_overlay.take()
+        } else {
+            None
+        };
+
+        if cfg.controller == ControllerMode::ContourClosedLoop
+            && let Some(ref prior_curve) = prior_curve_opt
+            && t_sim + 1e-12 >= next_capture_s
+        {
+            next_capture_s += cam_period_s;
+
+            let occluded_now = cfg
+                .render_occlusion_window
+                .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
+            let render_cfg = RenderConfig {
+                occlusion_rect_px: if occluded_now {
+                    Some([0, 0, eih_true.resolution[0], eih_true.resolution[1]])
+                } else {
+                    None
+                },
+                ..RenderConfig::default()
+            };
+
+            let eih_img = render_planar_image(
+                &eih_cache,
+                &poses.world_se3_cam_eih,
+                &true_world_se3_obj,
+                &scene_shape,
+                &render_cfg,
+                &mut rng,
+            );
+
+            let outcome = track_local_edge(
+                &eih_img,
+                cell.assumed_calibration(),
+                &assumed_cam_pose_now,
+                prior_curve,
+                hint_s_mm,
+                &LocalTrackerConfig::default(),
+            )?;
+            hint_s_mm = outcome.updated_s_mm;
+            step_overlay = Some(outcome.overlay);
+
+            edge_queue.push_capture(
+                CameraId::EyeInHand,
+                t_sim,
+                assumed_cam_pose_now,
+                &cfg.timing,
+                &mut rng,
+                outcome.status,
+                outcome.quality,
+                outcome.observation,
+            );
+        }
+
+        if cfg.controller == ControllerMode::ContourClosedLoop
+            && let Some(env) = edge_queue.poll_ready(t_sim)
+        {
+            latest_edge_obs = Some(env);
+        }
+
+        let command = match cfg.controller {
+            ControllerMode::ContourClosedLoop => contour_ctrl.step(
+                t_sim,
+                cell.robot(),
+                &q,
+                cell.assumed_calibration(),
+                latest_edge_obs.as_ref(),
+            )?,
+            ControllerMode::OpenLoopBaseline => {
+                open_loop_ctrl.step(cell.robot(), &q, cell.assumed_calibration())
+            }
+            _ => contour_ctrl.step(
+                t_sim,
+                cell.robot(),
+                &q,
+                cell.assumed_calibration(),
+                latest_edge_obs.as_ref(),
+            )?,
+        };
+
+        let obs_summary = if cfg.controller == ControllerMode::ContourClosedLoop {
+            match latest_edge_obs.as_ref() {
+                Some(env) => ObservationSummary {
+                    seq: Some(env.seq),
+                    status: effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s),
+                    age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
+                    quality: env.quality,
+                    observed_lateral_mm: env.payload.as_ref().map(|p| p.lateral_error_mm),
+                },
+                None => ObservationSummary {
+                    seq: None,
+                    status: ObservationStatus::Lost,
+                    age_ms: 0.0,
+                    quality: 0.0,
+                    observed_lateral_mm: None,
+                },
+            }
+        } else {
+            ObservationSummary {
+                seq: Some(0),
+                status: ObservationStatus::Valid,
+                age_ms: 0.0,
+                quality: 1.0,
+                observed_lateral_mm: None,
+            }
+        };
+
+        // Independent ground-truth evaluation against true SDF boundary of `scene_shape.primary`.
+        let tcp_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+        let tcp_xy_mm = [
+            m_to_mm(tcp_in_obj.translation.vector.x),
+            m_to_mm(tcp_in_obj.translation.vector.y),
+        ];
+        let (_b_mm, sdf_mm, true_cw_tan) = scene_shape
+            .primary
+            .nearest_boundary_and_tangent_mm(tcp_xy_mm);
+        // Inside part (sdf < 0) is +normal side of CW contour.
+        let cross_track_mm = (-sdf_mm) - cfg.contour.desired_lateral_offset_mm;
+        let tcp_x_in_obj = tcp_in_obj.rotation * Vector3::x();
+        let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
+        let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
+        let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
+        if prior_curve_opt.is_none() && yaw_deg.abs() > 90.0 {
+            yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
+        }
+        let standoff_mm = m_to_mm(
+            (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
+                - cfg.contour.desired_standoff_m,
+        );
+        let progress_frac = if prior_curve_opt.is_some() {
+            (hint_s_mm / total_curve_len_mm).clamp(0.0, 1.0)
+        } else {
+            (step_idx as f64 / n_steps.max(1) as f64).clamp(0.0, 1.0)
+        };
+
+        let error = TaskError {
+            cross_track_mm,
+            along_track_mm: hint_s_mm,
+            standoff_mm,
+            yaw_deg,
+            pose_pos_mm: cross_track_mm.hypot(standoff_mm),
+            pose_rot_deg: yaw_deg.abs(),
+            progress_frac,
+        };
+
+        let manip = cell.robot().manipulability(&q);
+        let act = KinematicActuator::step(
+            cell.robot(),
+            &cfg.actuator,
+            &q,
+            &q_dot,
+            &command.joint_vel_rad_s,
+            cfg.dt_s,
+        );
+
+        let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
+        steps.push(StepRecord {
+            step: step_idx,
+            sim_time_s: t_sim,
+            wall_step_ms,
+            q: q.clone(),
+            q_dot: q_dot.clone(),
+            true_world_se3_tcp: poses.world_se3_tcp,
+            true_world_se3_cam: poses.world_se3_cam_eih,
+            true_world_se3_object: true_world_se3_obj,
+            observation: obs_summary,
+            assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
+            command,
+            actuator_saturated: act.saturated,
+            manipulability: manip,
+            min_joint_margin_rad: act.min_joint_margin_rad,
+            error,
+            overlay: step_overlay,
+        });
+
+        q = act.q;
+        q_dot = act.q_dot;
+    }
+
+    let total_wall_time_ms = run_start.elapsed().as_secs_f64() * 1000.0;
+    let mut summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
+
+    if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
+        let suite = run_e2_contour_suite(cfg.seed)?;
+        if !suite.success {
+            summary.success = false;
+            summary
+                .failure_reasons
+                .push("E2 contour suite failed accuracy gate".to_owned());
+        }
+    }
+
+    Ok(ExperimentLog {
+        schema_version: 1,
+        scenario_id: cfg.id.slug().to_owned(),
+        fidelity: cfg.fidelity,
+        seed: cfg.seed,
+        upstream_pins: UPSTREAM_PINS.to_owned(),
+        config: serde_json::to_value(cfg)?,
+        steps,
+        summary,
+    })
+}

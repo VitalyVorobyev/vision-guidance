@@ -129,7 +129,9 @@ impl ContourFollowerController {
 
         let r_desired = desired_downward_camera_rotation(obs.tangent_world);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw;
+        let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * obs.curvature_inv_mm * 1000.0);
+        let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
+            + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
 
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];

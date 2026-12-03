@@ -2,6 +2,7 @@
 members = [
     "crates/vg-core",
     "crates/vg-sim",
+    "crates/vg-perception",
     "crates/vg-control",
     "crates/vg-eval",
     "crates/vg-cli",
@@ -20,6 +21,7 @@ repository = "https://github.com/VitalyVorobyev/vision-guidance"
 # Internal workspace crates
 vg-core = { path = "crates/vg-core" }
 vg-sim = { path = "crates/vg-sim" }
+vg-perception = { path = "crates/vg-perception" }
 vg-control = { path = "crates/vg-control" }
 vg-eval = { path = "crates/vg-eval" }
 
@@ -37,6 +39,7 @@ thiserror = "2"
 anyhow = "1"
 approx = "0.5"
 clap = { version = "4", features = ["derive"] }
+libm = "0.2"
 
 # Deterministic seeded RNG only (default-features = false excludes OS entropy)
 rand = { version = "0.10", default-features = false }

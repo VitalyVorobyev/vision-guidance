@@ -30,7 +30,7 @@ impl Default for DlsConfig {
             manipulability_threshold: 0.015,
             velocity_scale: 0.5,
             max_linear_speed_m_s: 0.25,
-            max_angular_speed_rad_s: 0.8,
+            max_angular_speed_rad_s: 1.6,
         }
     }
 }

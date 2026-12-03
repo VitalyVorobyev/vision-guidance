@@ -16,7 +16,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 vg-control = { workspace = true }
 vg-core = { workspace = true }
+vg-perception = { workspace = true }
 vg-sim = { workspace = true }
+vision-metrology = { workspace = true }
 
 [dev-dependencies]
 approx = { workspace = true }
