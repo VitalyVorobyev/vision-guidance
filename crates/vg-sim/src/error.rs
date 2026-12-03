@@ -1,0 +1,30 @@
+//! Typed errors for `vg-sim`.
+
+use thiserror::Error;
+
+/// Simulation setup and stepping errors.
+#[derive(Debug, Error)]
+pub enum SimError {
+    /// Failed to parse or validate robot manifest / URDF.
+    #[error("robot model error: {0}")]
+    Robot(#[from] etendue_kinematics::Error),
+
+    /// Scene validation or frame-graph construction error.
+    #[error("scene validation error: {0}")]
+    Scene(#[from] etendue_scene::ValidationError),
+
+    /// JSON parsing failure for bundled robot manifest.
+    #[error("manifest JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    /// Core conversion or camera model error.
+    #[error("core error: {0}")]
+    Core(#[from] vg_core::CoreError),
+
+    /// Metrology operator error.
+    #[error("metrology error: {0}")]
+    Metrology(#[from] vision_metrology::Error),
+}
+
+/// Result alias for `vg-sim`.
+pub type Result<T> = std::result::Result<T, SimError>;

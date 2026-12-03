@@ -11,3 +11,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Self-contained BSD-3-Clause UR5e kinematic model assets (`assets/robots/ur5e/`).
 - Long-term context documentation: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/dev/system-design.md`, `docs/dev/status.md`, `docs/dev/upstream-gaps.md`, and ADRs 0001–0003.
 - Crate `vg-core`: frame/unit utilities, `CalibrationBridge` (`vision-calibration-core` <-> `vision-metrology::metric`), `TrueCalibration`/`AssumedCalibration` isolation, `DeterministicRng`, and `ExperimentLog` schema.
+- Crate `vg-sim`: incremental UR5e workcell (`etendue-kinematics` + `etendue-scene`), velocity/acceleration/position-bounded `KinematicActuator`, `ObjectMotion` disturbances, `CalibrationMismatch`, delayed/lossy `ObservationQueue`, and Mode A analytical point-set and local-edge observers.
+- Crate `vg-control`: adaptive DLS Jacobian velocity resolver (`DlsVelocityResolver`), camera-to-TCP twist adjoint, `PbvsController`, `IbvsController`, `ContourFollowerController`, `OpenLoopPathController`, and `SafetyMonitor` (`Hold` -> latched `Stopped`).
+- Crates `vg-eval` & `vg-cli`: headless deterministic E0 experiment suite (`e0_pbvs_converge`, `e0_ibvs_converge`, `e0_line_follow_disturbance`, `e0_calibration_mismatch`, `e0_lost_observation_stop`), latency sweeps, side-by-side comparison, and regression tests.
