@@ -9,6 +9,7 @@ use vg_core::{
 };
 
 use crate::error::Result;
+use crate::estimator::{EdgeStateEstimator, EkfConfig};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
 use crate::uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};
@@ -61,6 +62,12 @@ pub struct ContourControlConfig {
     /// Prior expected lateral disturbance 1-sigma for Kalman gain scaling (mm).
     #[serde(default = "default_prior_sigma_lat")]
     pub prior_sigma_lat_mm: f64,
+    /// Enable timestamp-aware Darboux EKF delay compensation and velocity feedforward.
+    #[serde(default)]
+    pub use_ekf_delay_comp: bool,
+    /// Timestamp-aware EKF parameters (used when `use_ekf_delay_comp` is `true`).
+    #[serde(default)]
+    pub ekf: EkfConfig,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
     /// DLS velocity resolution config.
@@ -82,6 +89,8 @@ impl Default for ContourControlConfig {
             max_sigma_lat_mm: default_max_sigma_lat(),
             mahalanobis_gate_sq: default_mahalanobis_gate_sq(),
             prior_sigma_lat_mm: default_prior_sigma_lat(),
+            use_ekf_delay_comp: false,
+            ekf: EkfConfig::default(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
         }
@@ -108,18 +117,33 @@ pub struct ContourFollowerController {
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
     gate: InnovationGate,
+    ekf: EdgeStateEstimator,
+    last_is_predicted: bool,
 }
 
 impl ContourFollowerController {
     /// Create a new closed-loop contour follower.
     #[must_use]
-    pub const fn new(cfg: ContourControlConfig) -> Self {
+    pub fn new(cfg: ContourControlConfig) -> Self {
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             safety: SafetyMonitor::new(cfg.safety),
             gate: InnovationGate::new(),
+            ekf: EdgeStateEstimator::new(cfg.ekf),
+            last_is_predicted: false,
             cfg,
         }
+    }
+
+    /// Whether the most recent control step used EKF forward prediction without a fresh frame.
+    #[must_use]
+    pub const fn last_step_was_predicted(&self) -> bool {
+        self.last_is_predicted
+    }
+
+    /// Reset estimator/safety loss state after an externally verified Tier-3 global recovery.
+    pub fn reset_after_recovery(&mut self) {
+        self.ekf.reinitialize();
     }
 
     /// Compute joint velocity command from the latest [`LocalEdgeObservation`].
@@ -132,15 +156,62 @@ impl ContourFollowerController {
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
-            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
-        }
-        let env = latest_obs.expect("safety verified payload exists");
-        let obs = env.payload.as_ref().expect("safety verified payload");
+        let base_se3_tool0 = model.tcp_pose(q);
+        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
+        self.ekf
+            .record_camera_pose(t_sim, assumed_world_se3_cam_now);
+        self.last_is_predicted = false;
+
+        let mut obj_ff_vel_world = Vector3::zeros();
+        let mut obj_omega_z = 0.0_f64;
+        let obs_seq: u64;
+
+        let active_obs: LocalEdgeObservation = if self.cfg.use_ekf_delay_comp {
+            if let Some(est) = self.ekf.step(t_sim, latest_obs, &assumed_world_se3_cam_now) {
+                // Keep SafetyMonitor synchronized when observation is healthy or short-predicted.
+                if latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some()) {
+                    if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+                        return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+                    }
+                } else {
+                    self.last_is_predicted = est.is_predicted;
+                }
+                obj_ff_vel_world = Vector3::new(
+                    est.object_normal_vel_world_m_s[0],
+                    est.object_normal_vel_world_m_s[1],
+                    0.0,
+                );
+                obj_omega_z = est.object_omega_rad_s;
+                obs_seq = latest_obs.map_or(0, |e| e.seq);
+                est.observation
+            } else {
+                if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+                    return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+                }
+                let env = latest_obs.expect("safety verified payload exists");
+                obs_seq = env.seq;
+                env.payload
+                    .as_ref()
+                    .expect("safety verified payload")
+                    .clone()
+            }
+        } else {
+            if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            }
+            let env = latest_obs.expect("safety verified payload exists");
+            obs_seq = env.seq;
+            env.payload
+                .as_ref()
+                .expect("safety verified payload")
+                .clone()
+        };
+        let obs = &active_obs;
 
         let (curvature_inv_mm, speed_uncertainty_term, gain_scale) = match self.gate.evaluate(
             t_sim,
-            env.seq,
+            obs_seq,
             obs,
             self.cfg.uncertainty_policy,
             self.cfg.uncertainty_slowdown_per_mm,
@@ -157,10 +228,6 @@ impl ContourFollowerController {
                 return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
             }
         };
-
-        let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-        let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
 
         let t_w = Vector3::new(obs.tangent_world[0], obs.tangent_world[1], 0.0);
         let n_w = Vector3::new(obs.normal_world[0], obs.normal_world[1], 0.0);
@@ -185,13 +252,17 @@ impl ContourFollowerController {
                 + speed_uncertainty_term);
         let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
 
-        let v_world = t_w * v_tangent
+        let v_world = t_w * v_tangent + obj_ff_vel_world
             - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
             - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
 
         let r_desired = desired_downward_camera_rotation(obs.tangent_world);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.0);
+        let omega_ff_world = Vector3::new(
+            0.0,
+            0.0,
+            v_tangent * curvature_inv_mm * 1000.0 + obj_omega_z,
+        );
         let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;

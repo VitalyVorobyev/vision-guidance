@@ -4,6 +4,7 @@
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;
+pub mod reacquire;
 
 pub use error::{PerceptionError, Result};
 pub use external::{
@@ -11,3 +12,9 @@ pub use external::{
     extract_unknown_contour,
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
+pub use reacquire::{
+    GlobalContourModel, GlobalPoseProposal, GlobalVerifyOutcome, HierarchicalTrackOutcome,
+    ReacquireConfig, build_global_contour_model, find_global_proposal,
+    make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
+    verify_global_proposal,
+};

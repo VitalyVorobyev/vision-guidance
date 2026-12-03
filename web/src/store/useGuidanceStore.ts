@@ -16,6 +16,7 @@ export type WorkspaceTab = "studio" | "compare" | "sweep";
 export type ComparePresetId =
   | "e4_feedback_vs_open"
   | "e4_uncertainty_ablation"
+  | "e3_ekf_vs_no_ekf"
   | "e0_pbvs_vs_ibvs"
   | "e0_calib_mismatch";
 

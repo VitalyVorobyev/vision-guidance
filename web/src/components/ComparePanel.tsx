@@ -17,6 +17,11 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare nominal feedback vs covariance-aware speed/gain/Mahalanobis control under glare",
   },
   {
+    value: "e3_ekf_vs_no_ekf",
+    label: "E3: Delayed vs Darboux EKF",
+    tooltip: "Compare uncompensated 40 ms delayed feedback against Darboux EKF velocity feedforward on a moving part",
+  },
+  {
     value: "e0_pbvs_vs_ibvs",
     label: "E0: PBVS vs IBVS",
     tooltip: "Compare 6-DOF position-based vs image-based visual servoing",

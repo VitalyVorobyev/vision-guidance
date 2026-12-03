@@ -3,6 +3,7 @@
 
 pub mod contour;
 pub mod error;
+pub mod estimator;
 pub mod ibvs;
 pub mod jacobian;
 pub mod pbvs;
@@ -14,6 +15,7 @@ pub use contour::{
     desired_downward_camera_rotation,
 };
 pub use error::{ControlError, Result};
+pub use estimator::{EdgeStateEstimator, EkfConfig, EstimatedEdgeState};
 pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 pub use pbvs::{PbvsConfig, PbvsController};

@@ -321,6 +321,29 @@ pub struct TaskError {
     pub progress_frac: f64,
 }
 
+/// Explicit lifecycle / recovery event emitted by hierarchical perception or safety logic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryEventKind {
+    /// Recovered via Tier-2 local image registration / widened local search.
+    Tier2LocalRecovered,
+    /// Slow Tier-3 global relocalization passed the geometric consistency gate.
+    Tier3GlobalProposalAccepted,
+    /// Slow Tier-3 global proposal failed verification (logged without corrupting state).
+    Tier3GlobalProposalRejected,
+    /// Safety monitor latched conservative zero-velocity stop.
+    SafeStopLatched,
+}
+
+/// Recovery or verification event recorded at a simulation step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryEvent {
+    /// Event category.
+    pub kind: RecoveryEventKind,
+    /// Human-readable diagnostic note.
+    pub detail: String,
+}
+
 /// Compact summary of the latest observation delivered at a simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ObservationSummary {
@@ -343,6 +366,9 @@ pub struct ObservationSummary {
     /// Independent ground-truth perception lateral error at capture time (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perception_lat_err_mm: Option<f64>,
+    /// Whether the controller is currently forward-predicting state across a short frame gap.
+    #[serde(default)]
+    pub is_predicted: bool,
 }
 
 /// 2D pixel-space point in millimetres on the workplane (for contour payloads).
@@ -434,6 +460,9 @@ pub struct StepRecord {
     /// Normalized estimation error squared against truth (when covariance is reported).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nees: Option<f64>,
+    /// Optional multirate recovery / verification event emitted during this step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_event: Option<RecoveryEvent>,
     /// Optional 2D pixel overlay snapshot (present on camera capture steps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
@@ -588,6 +617,7 @@ mod tests {
                     sigma_lat_mm: Some(0.30),
                     sigma_yaw_deg: Some(0.25),
                     perception_lat_err_mm: Some(0.05),
+                    is_predicted: false,
                 },
                 assumed_calibration_version: assumed.inner().version.clone(),
                 command: RobotCommand {
@@ -601,6 +631,7 @@ mod tests {
                 min_joint_margin_rad: 1.5,
                 error: TaskError::default(),
                 nees: None,
+                recovery_event: None,
                 overlay: None,
             }],
             summary: RunSummary {

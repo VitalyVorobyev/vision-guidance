@@ -77,6 +77,17 @@ export interface TaskError {
   progress_frac: number;
 }
 
+export type RecoveryEventKind =
+  | "tier2_local_recovered"
+  | "tier3_global_proposal_accepted"
+  | "tier3_global_proposal_rejected"
+  | "safe_stop_latched";
+
+export interface RecoveryEvent {
+  kind: RecoveryEventKind;
+  detail: string;
+}
+
 export interface ObservationSummary {
   seq: number | null;
   status: ObservationStatus;
@@ -86,6 +97,7 @@ export interface ObservationSummary {
   sigma_lat_mm?: number | null;
   sigma_yaw_deg?: number | null;
   perception_lat_err_mm?: number | null;
+  is_predicted?: boolean;
 }
 
 export interface RobotCommand {
@@ -112,6 +124,7 @@ export interface StepRecord {
   min_joint_margin_rad: number;
   error: TaskError;
   nees?: number | null;
+  recovery_event?: RecoveryEvent | null;
   overlay?: OverlaySnapshot2D;
 }
 
