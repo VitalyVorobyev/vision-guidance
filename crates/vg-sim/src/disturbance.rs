@@ -1,0 +1,149 @@
+//! Independent workpiece motion, timing perturbations, and deliberate calibration mismatch.
+
+use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+use serde::{Deserialize, Serialize};
+use vg_core::frames::mm_to_m;
+use vg_core::{CalibrationSet, Pose2D};
+
+/// Independent motion / disturbance of the workpiece in the table plane (`z = 0`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ObjectMotion {
+    /// Stationary target at `initial_pose`.
+    #[default]
+    Static,
+    /// Instantaneous step disturbance at `at_s` (mm and deg in table XY plane).
+    StepShift {
+        /// Simulation time when the shift occurs (s).
+        at_s: f64,
+        /// Lateral/X shift in table frame (mm).
+        delta_x_mm: f64,
+        /// Lateral/Y shift in table frame (mm).
+        delta_y_mm: f64,
+        /// Yaw shift around `+Z` (deg).
+        delta_yaw_deg: f64,
+    },
+    /// Constant planar drift velocity in the table frame.
+    ConstantVelocity {
+        /// Velocity along table X (mm/s).
+        vx_mm_s: f64,
+        /// Velocity along table Y (mm/s).
+        vy_mm_s: f64,
+        /// Angular velocity around `+Z` (deg/s).
+        omega_deg_s: f64,
+    },
+    /// Sinusoidal lateral oscillation starting at `start_s`.
+    Sinusoidal {
+        /// Lateral Y amplitude (mm).
+        amp_y_mm: f64,
+        /// Oscillation frequency (Hz).
+        freq_hz: f64,
+        /// Start time (s).
+        start_s: f64,
+    },
+}
+
+impl ObjectMotion {
+    /// Evaluate `table_se3_object(t)` given `initial_pose` in the table plane.
+    #[must_use]
+    pub fn table_se3_object(&self, initial_pose: &Pose2D, t_s: f64) -> Isometry3<f64> {
+        let mut p = *initial_pose;
+        match *self {
+            Self::Static => {}
+            Self::StepShift {
+                at_s,
+                delta_x_mm,
+                delta_y_mm,
+                delta_yaw_deg,
+            } if t_s >= at_s => {
+                p.x_m += mm_to_m(delta_x_mm);
+                p.y_m += mm_to_m(delta_y_mm);
+                p.yaw_rad += delta_yaw_deg.to_radians();
+            }
+            Self::StepShift { .. } => {}
+            Self::ConstantVelocity {
+                vx_mm_s,
+                vy_mm_s,
+                omega_deg_s,
+            } => {
+                p.x_m += mm_to_m(vx_mm_s * t_s);
+                p.y_m += mm_to_m(vy_mm_s * t_s);
+                p.yaw_rad += omega_deg_s.to_radians() * t_s;
+            }
+            Self::Sinusoidal {
+                amp_y_mm,
+                freq_hz,
+                start_s,
+            } if t_s >= start_s => {
+                let phase = 2.0 * std::f64::consts::PI * freq_hz * (t_s - start_s);
+                p.y_m += mm_to_m(amp_y_mm * phase.sin());
+            }
+            Self::Sinusoidal { .. } => {}
+        }
+        p.to_isometry()
+    }
+}
+
+/// Camera frame rate, transport delay, jitter, dropout windows, and pixel noise.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimingPerturbations {
+    /// Camera capture rate (Hz).
+    pub camera_fps: f64,
+    /// Mean transport/processing delay from capture to controller arrival (s).
+    pub delay_s: f64,
+    /// Uniform half-range timing jitter around `delay_s` (s).
+    pub jitter_s: f64,
+    /// Explicit `[start_s, end_s]` intervals during which camera frames are dropped.
+    pub dropout_windows: Vec<(f64, f64)>,
+    /// Independent per-frame random dropout probability in `[0, 1]`.
+    pub random_dropout_prob: f64,
+    /// Gaussian pixel coordinate / sensor noise standard deviation (px).
+    pub pixel_noise_std_px: f64,
+}
+
+impl Default for TimingPerturbations {
+    fn default() -> Self {
+        Self {
+            camera_fps: 25.0,
+            delay_s: 0.0,
+            jitter_s: 0.0,
+            dropout_windows: Vec::new(),
+            random_dropout_prob: 0.0,
+            pixel_noise_std_px: 0.15,
+        }
+    }
+}
+
+/// Deliberate mismatch injected into the ground-truth eye-in-hand calibration
+/// relative to `AssumedCalibration`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalibrationMismatch {
+    /// True hand-eye offset along tool0 X relative to assumed (mm).
+    pub eih_dx_mm: f64,
+    /// True hand-eye offset along tool0 Y relative to assumed (mm).
+    pub eih_dy_mm: f64,
+    /// True hand-eye offset along tool0 Z relative to assumed (mm).
+    pub eih_dz_mm: f64,
+    /// True hand-eye yaw offset around tool0 Z relative to assumed (deg).
+    pub eih_dyaw_deg: f64,
+}
+
+impl CalibrationMismatch {
+    /// Apply this physical mismatch to produce the simulator's `TrueCalibration`
+    /// while leaving `AssumedCalibration` untouched.
+    #[must_use]
+    pub fn apply_to_true(&self, assumed: &CalibrationSet) -> CalibrationSet {
+        let mut out = assumed.clone();
+        let delta = Isometry3::from_parts(
+            Translation3::new(
+                mm_to_m(self.eih_dx_mm),
+                mm_to_m(self.eih_dy_mm),
+                mm_to_m(self.eih_dz_mm),
+            ),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), self.eih_dyaw_deg.to_radians()),
+        );
+        out.eye_in_hand.parent_se3_camera *= delta;
+        out.version = format!("{}+true-mismatch", assumed.version);
+        out
+    }
+}

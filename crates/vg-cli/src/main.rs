@@ -1,0 +1,208 @@
+//! Headless CLI for running, comparing, sweeping, and replaying `vision-guidance` experiments.
+
+use std::fs;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use vg_core::ExperimentLog;
+use vg_eval::{
+    ControllerMode, ScenarioConfig, ScenarioId, compare_logs, list_scenarios, run_scenario,
+    run_sweep,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "vg-cli",
+    about = "Headless runner for vision-guidance experiments"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List available built-in experiment scenarios.
+    List,
+    /// Run a scenario deterministically and optionally save its ExperimentLog JSON.
+    Run {
+        /// Scenario slug (e.g. e0_pbvs_converge, e0_line_follow_disturbance).
+        scenario: String,
+        /// Override deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Override observation transport delay in milliseconds.
+        #[arg(long)]
+        delay_ms: Option<f64>,
+        /// Override controller mode (pbvs, ibvs, contour_closed_loop, open_loop_baseline).
+        #[arg(long)]
+        controller: Option<String>,
+        /// Output JSON path for ExperimentLog.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Compare closed-loop vs open-loop (or two scenarios) side-by-side.
+    Compare {
+        /// Baseline scenario slug.
+        baseline: String,
+        /// Candidate scenario slug.
+        candidate: String,
+        /// Override controller for baseline (optional).
+        #[arg(long)]
+        baseline_controller: Option<String>,
+    },
+    /// Run a latency sweep on a scenario.
+    Sweep {
+        /// Scenario slug.
+        scenario: String,
+        /// Comma-separated delays in ms (e.g. 0,20,40,80,120).
+        #[arg(long, default_value = "0,20,40,80,120")]
+        delays_ms: String,
+    },
+    /// Replay and summarize a saved ExperimentLog JSON file.
+    Replay {
+        /// Path to ExperimentLog JSON.
+        log: PathBuf,
+    },
+}
+
+fn parse_scenario(slug: &str) -> Result<ScenarioId> {
+    ScenarioId::from_slug(slug)
+        .with_context(|| format!("unknown scenario `{slug}`; run `vg-cli list`"))
+}
+
+fn parse_controller(name: &str) -> Result<ControllerMode> {
+    match name {
+        "pbvs" => Ok(ControllerMode::Pbvs),
+        "ibvs" => Ok(ControllerMode::Ibvs),
+        "contour_closed_loop" => Ok(ControllerMode::ContourClosedLoop),
+        "open_loop_baseline" => Ok(ControllerMode::OpenLoopBaseline),
+        _ => bail!("unknown controller `{name}`"),
+    }
+}
+
+fn print_summary(log: &ExperimentLog) {
+    let s = &log.summary;
+    println!(
+        "scenario={} fidelity={:?} seed={} steps={} sim={:.2}s wall={:.2}ms success={}",
+        log.scenario_id,
+        log.fidelity,
+        log.seed,
+        s.total_steps,
+        s.total_sim_time_s,
+        s.total_wall_time_ms,
+        s.success
+    );
+    println!(
+        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={:.4}deg max={:.4}deg | standoff_rms={:.4}mm",
+        s.cross_track_rms_mm,
+        s.cross_track_p95_mm,
+        s.cross_track_max_mm,
+        s.yaw_rms_deg,
+        s.yaw_max_deg,
+        s.standoff_rms_mm
+    );
+    println!(
+        "  coverage={:.1}% lost_steps={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
+        s.tracking_coverage_pct,
+        s.lost_steps,
+        s.mean_latency_ms,
+        s.min_manipulability,
+        s.saturation_fraction * 100.0,
+        log.steps.last().map_or(0.0, |st| st.error.pose_pos_mm)
+    );
+    if !s.failure_reasons.is_empty() {
+        println!("  failures: {:?}", s.failure_reasons);
+    }
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Command::List => {
+            for d in list_scenarios() {
+                println!(
+                    "{:<28} [{:?}] {} — {}",
+                    d.slug, d.fidelity, d.title, d.description
+                );
+            }
+        }
+        Command::Run {
+            scenario,
+            seed,
+            delay_ms,
+            controller,
+            out,
+        } => {
+            let mut cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
+            if let Some(s) = seed {
+                cfg.seed = s;
+            }
+            if let Some(d) = delay_ms {
+                cfg.timing.delay_s = d * 1e-3;
+            }
+            if let Some(c) = controller {
+                cfg.controller = parse_controller(&c)?;
+            }
+            let log = run_scenario(&cfg)?;
+            print_summary(&log);
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&log)?)?;
+                println!("wrote {}", path.display());
+            }
+        }
+        Command::Compare {
+            baseline,
+            candidate,
+            baseline_controller,
+        } => {
+            let mut base_cfg = ScenarioConfig::preset(parse_scenario(&baseline)?);
+            if let Some(c) = baseline_controller {
+                base_cfg.controller = parse_controller(&c)?;
+            }
+            let cand_cfg = ScenarioConfig::preset(parse_scenario(&candidate)?);
+            let base_log = run_scenario(&base_cfg)?;
+            let cand_log = run_scenario(&cand_cfg)?;
+            let cmp = compare_logs(&base_log, &cand_log);
+            println!("--- Baseline ---");
+            print_summary(&base_log);
+            println!("--- Candidate ---");
+            print_summary(&cand_log);
+            println!(
+                "Delta: cross_track_rms={:+.4}mm ({:.2}x improvement), yaw_rms={:+.4}deg",
+                cmp.delta_cross_track_rms_mm,
+                cmp.cross_track_improvement_factor,
+                cmp.delta_yaw_rms_deg
+            );
+        }
+        Command::Sweep {
+            scenario,
+            delays_ms,
+        } => {
+            let cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
+            let values: Vec<f64> = delays_ms
+                .split(',')
+                .map(|s| s.trim().parse::<f64>())
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let pts = run_sweep(&cfg, &values)?;
+            for p in pts {
+                println!(
+                    "delay_ms={:<6.1} rms={:.4}mm max={:.4}mm yaw_rms={:.4}deg wall={:.2}ms success={}",
+                    p.param_value,
+                    p.cross_track_rms_mm,
+                    p.cross_track_max_mm,
+                    p.yaw_rms_deg,
+                    p.wall_time_ms,
+                    p.success
+                );
+            }
+        }
+        Command::Replay { log } => {
+            let raw = fs::read_to_string(&log)?;
+            let parsed: ExperimentLog = serde_json::from_str(&raw)?;
+            print_summary(&parsed);
+        }
+    }
+    Ok(())
+}

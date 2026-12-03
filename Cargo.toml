@@ -1,6 +1,10 @@
 [workspace]
 members = [
     "crates/vg-core",
+    "crates/vg-sim",
+    "crates/vg-control",
+    "crates/vg-eval",
+    "crates/vg-cli",
 ]
 resolver = "3"
 
@@ -13,8 +17,16 @@ authors = ["Vitaly Vorobyev <vitaly.munchen@gmail.com>"]
 repository = "https://github.com/VitalyVorobyev/vision-guidance"
 
 [workspace.dependencies]
+# Internal workspace crates
+vg-core = { path = "crates/vg-core" }
+vg-sim = { path = "crates/vg-sim" }
+vg-control = { path = "crates/vg-control" }
+vg-eval = { path = "crates/vg-eval" }
+
 # Upstream pinned repositories (do not fork kinematics, camera projection, or metrology)
 etendue-core = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c412a90574de95efd1d8cfc2fd1e78f7bac01d85" }
+etendue-kinematics = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c412a90574de95efd1d8cfc2fd1e78f7bac01d85" }
+etendue-scene = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c412a90574de95efd1d8cfc2fd1e78f7bac01d85" }
 vision-metrology = { git = "https://github.com/VitalyVorobyev/vision-metrology.git", rev = "74faeee364c224157bedd55f5e2b4fac999c64e2" }
 
 # Math & serialization (nalgebra 0.34 is hard-pinned to match etendue & calibration-rs)
@@ -22,7 +34,9 @@ nalgebra = { version = "0.34", features = ["serde-serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
+anyhow = "1"
 approx = "0.5"
+clap = { version = "4", features = ["derive"] }
 
 # Deterministic seeded RNG only (default-features = false excludes OS entropy)
 rand = { version = "0.10", default-features = false }

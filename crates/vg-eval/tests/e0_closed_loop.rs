@@ -1,0 +1,158 @@
+use vg_core::ControllerStatus;
+use vg_eval::{ControllerMode, ScenarioConfig, ScenarioId, compare_logs, run_scenario};
+
+#[test]
+fn e0_runs_are_bit_deterministic_for_identical_seed() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+    let a = run_scenario(&cfg).unwrap();
+    let b = run_scenario(&cfg).unwrap();
+
+    assert_eq!(a.steps.len(), b.steps.len());
+    for (sa, sb) in a.steps.iter().zip(&b.steps) {
+        assert_eq!(sa.q.len(), sb.q.len());
+        for (qa, qb) in sa.q.iter().zip(&sb.q) {
+            assert_eq!(qa.to_bits(), qb.to_bits());
+        }
+        assert_eq!(
+            sa.error.cross_track_mm.to_bits(),
+            sb.error.cross_track_mm.to_bits()
+        );
+        assert_eq!(sa.command.status, sb.command.status);
+    }
+}
+
+#[test]
+fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
+    let pbvs_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E0PbvsConverge)).unwrap();
+    let pbvs_last = pbvs_log.steps.last().unwrap();
+    assert!(
+        pbvs_log.summary.success,
+        "PBVS failed: {:?}",
+        pbvs_log.summary.failure_reasons
+    );
+    assert!(
+        pbvs_last.error.pose_pos_mm < 0.5,
+        "PBVS final pos err {} mm",
+        pbvs_last.error.pose_pos_mm
+    );
+    assert!(
+        pbvs_last.error.pose_rot_deg < 0.5,
+        "PBVS final rot err {} deg",
+        pbvs_last.error.pose_rot_deg
+    );
+
+    let ibvs_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E0IbvsConverge)).unwrap();
+    let ibvs_last = ibvs_log.steps.last().unwrap();
+    assert!(
+        ibvs_log.summary.success,
+        "IBVS failed: {:?}",
+        ibvs_log.summary.failure_reasons
+    );
+    assert!(
+        ibvs_last.error.pose_pos_mm < 0.5,
+        "IBVS final pos err {} mm",
+        ibvs_last.error.pose_pos_mm
+    );
+    assert!(
+        ibvs_last.error.pose_rot_deg < 0.5,
+        "IBVS final rot err {} deg",
+        ibvs_last.error.pose_rot_deg
+    );
+}
+
+#[test]
+fn e0_closed_loop_beats_open_loop_under_step_disturbance() {
+    let closed_cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+    let mut open_cfg = closed_cfg.clone();
+    open_cfg.controller = ControllerMode::OpenLoopBaseline;
+
+    let closed_log = run_scenario(&closed_cfg).unwrap();
+    let open_log = run_scenario(&open_cfg).unwrap();
+    let cmp = compare_logs(&open_log, &closed_log);
+
+    assert!(
+        closed_log.summary.success,
+        "closed-loop failed: {:?}",
+        closed_log.summary.failure_reasons
+    );
+    assert!(
+        cmp.cross_track_improvement_factor > 3.3,
+        "expected >70% RMS reduction (>3.3x), got {:.2}x (open={:.3}mm, closed={:.3}mm)",
+        cmp.cross_track_improvement_factor,
+        open_log.summary.cross_track_rms_mm,
+        closed_log.summary.cross_track_rms_mm
+    );
+}
+
+#[test]
+fn e0_delayed_observation_shifts_transient_without_diverging() {
+    let mut zero_delay = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+    zero_delay.timing.delay_s = 0.0;
+
+    let mut delayed = zero_delay.clone();
+    delayed.timing.delay_s = 0.08;
+
+    let log0 = run_scenario(&zero_delay).unwrap();
+    let log80 = run_scenario(&delayed).unwrap();
+
+    assert!(log80.summary.mean_latency_ms > 70.0);
+    assert!(
+        (log80.summary.cross_track_rms_mm - log0.summary.cross_track_rms_mm).abs() > 0.05,
+        "expected measurable transient shift from 80 ms delay"
+    );
+    assert!(
+        log80.summary.cross_track_rms_mm < 2.5,
+        "delayed controller diverged: {} mm",
+        log80.summary.cross_track_rms_mm
+    );
+}
+
+#[test]
+fn e0_dropout_triggers_hold_and_prolonged_loss_latches_stop() {
+    let mut hold_recover = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+    hold_recover.timing.dropout_windows = vec![(0.5, 0.85)];
+    let recover_log = run_scenario(&hold_recover).unwrap();
+    assert!(
+        recover_log
+            .steps
+            .iter()
+            .any(|s| s.command.status == ControllerStatus::Hold),
+        "expected Hold during 0.35s dropout window"
+    );
+    assert!(
+        recover_log
+            .steps
+            .last()
+            .is_some_and(|s| s.command.status == ControllerStatus::Tracking),
+        "expected recovery back to Tracking after short dropout"
+    );
+
+    let stop_log =
+        run_scenario(&ScenarioConfig::preset(ScenarioId::E0LostObservationStop)).unwrap();
+    assert!(
+        stop_log.summary.success,
+        "prolonged loss failed: {:?}",
+        stop_log.summary.failure_reasons
+    );
+    let last = stop_log.steps.last().unwrap();
+    assert_eq!(last.command.status, ControllerStatus::Stopped);
+    assert!(last.command.joint_vel_rad_s.iter().all(|&v| v == 0.0));
+}
+
+#[test]
+fn e0_calibration_mismatch_produces_measurable_bias() {
+    let log = run_scenario(&ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)).unwrap();
+    assert!(log.summary.success);
+    let last = log.steps.last().unwrap();
+    // 3 mm hand-eye Y offset should manifest as ~3 mm steady-state cross-track bias.
+    assert!(
+        (last.error.cross_track_mm.abs() - 3.0).abs() < 0.75,
+        "expected ~3 mm steady-state bias, got {} mm",
+        last.error.cross_track_mm
+    );
+    assert!(
+        (last.error.yaw_deg.abs() - 1.5).abs() < 0.5,
+        "expected ~1.5 deg yaw bias, got {} deg",
+        last.error.yaw_deg
+    );
+}

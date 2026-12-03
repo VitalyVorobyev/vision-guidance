@@ -1,0 +1,19 @@
+[package]
+name = "vg-cli"
+description = "Headless CLI for running, comparing, sweeping, and replaying vision-guidance experiments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+vg-core = { workspace = true }
+vg-eval = { workspace = true }
+
+[lints]
+workspace = true
