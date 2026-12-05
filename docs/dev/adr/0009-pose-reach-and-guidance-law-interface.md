@@ -84,7 +84,7 @@ It has no motion model for the part. The existing Darboux-frame EKF (`EdgeStateE
 Scored against truth by `vg-eval` only (`PoseReachMetrics`):
 
 - **Final pose error**: distance (mm) and angle (deg) between the true camera pose and `true_world_se3_part · part_se3_cam_goal` at the last step.
-- **Success**: final error within the declared tolerance (default 1.0 mm and 0.5°), and the law did not latch a safety stop.
+- **Success**: final error within the declared tolerance (default 1.0 mm and 0.5°). As implemented, a latched safety stop does not by itself make a trial a failure in the Monte Carlo count; it is reported separately (`stopped_trials`, and as a failure reason in single runs). Making a stop disqualifying is an open G1 item.
 - **Time to converge**: first time after which the true pose error stays inside the tolerance until the end of the run; `None` is reported as "did not converge".
 - **Path length** and **peak speed** of the true camera origin; **start distance** for reference.
 - **FOV exit**: any step with a model point outside the true image.
