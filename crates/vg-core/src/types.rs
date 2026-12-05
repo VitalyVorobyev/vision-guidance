@@ -506,7 +506,8 @@ pub struct StepRecord {
     pub sim_time_s: f64,
     /// Host wall-clock execution duration for this step (milliseconds).
     pub wall_step_ms: f64,
-    /// True joint positions `q` (rad).
+    /// Encoder-side joint positions `q` (rad) as seen by the controller. The true joint
+    /// state (hidden bias and repeatability jitter) is not logged.
     pub q: Vec<f64>,
     /// True joint velocities `q_dot` (rad/s).
     pub q_dot: Vec<f64>,

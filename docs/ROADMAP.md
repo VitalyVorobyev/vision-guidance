@@ -26,7 +26,7 @@ Results at tier A or B are statements about the simulator. None of them is a cla
 | When | Items | Why this order |
 |---|---|---|
 | **Now** | The open G1 items listed in track 1 | G1 pose reach with guidance-law comparison is implemented and measured at tiers A and B (`g1_pose_reach_*`, `vg-cli pose-reach-mc`, [ADR 0009](dev/adr/0009-pose-reach-and-guidance-law-interface.md)) and shown in the Studio (single run, law comparison, Monte Carlo trials with convergence-basin plots). |
-| **Next** | S2 the book; track 3 learned-vision research (L0 first) | Each is independent of the others, needs no hardware, and removes a current overstatement or gap: the mathematics is undocumented, and no learned model has run. (R1, real UR5e meshes in the Studio, is implemented; see track 4 for what is checked by tests and what was only looked at.) |
+| **Next** | S2 the book; track 3 learned-vision research (L0 first) | Each is independent of the others, needs no hardware, and removes a current overstatement or gap: the book covers only chapters 1–5 so far, and no learned model has run. (R1, real UR5e meshes in the Studio, is implemented; see track 4 for what is checked by tests and what was only looked at.) |
 | **Later** | R2 tier C rendering, R3 tier R real data, E2–E4 embedded device work, tier L hardware | These need a renderer pipeline, recorded data or physical devices. Their interfaces exist; evidence does not. |
 
 Open defects listed under [Engineering hygiene](#engineering-hygiene-open-defects) are small and can be taken at any time.
