@@ -43,7 +43,15 @@ function fallbackPipeline(step: StepRecord | undefined): PipelineStageMeta[] {
   return stages.map((stage) => ({ stage, label: GENERIC_LABEL[stage], detail: "" }));
 }
 
-function LiveValue({ stage, step }: { stage: PipelineStageId; step: StepRecord }) {
+function LiveValue({
+  stage,
+  step,
+  pose,
+}: {
+  stage: PipelineStageId;
+  step: StepRecord;
+  pose: boolean;
+}) {
   const o = step.observation;
   const mono = "font-mono text-[11px] text-fg";
   switch (stage) {
@@ -80,7 +88,9 @@ function LiveValue({ stage, step }: { stage: PipelineStageId; step: StepRecord }
           <span className="flex flex-wrap items-center gap-1.5">
             <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
             <span className={mono}>
-              cross-track {step.error.cross_track_mm.toFixed(2)} mm
+              {pose
+                ? `to goal ${step.error.pose_pos_mm.toFixed(2)} mm · ${step.error.pose_rot_deg.toFixed(2)}°`
+                : `cross-track ${step.error.cross_track_mm.toFixed(2)} mm`}
             </span>
           </span>
           {step.command.reason && (
@@ -101,7 +111,15 @@ function LiveValue({ stage, step }: { stage: PipelineStageId; step: StepRecord }
   }
 }
 
-function PipelineStrip({ step, pipeline }: { step: StepRecord; pipeline?: PipelineStageMeta[] | undefined }) {
+function PipelineStrip({
+  step,
+  pipeline,
+  pose,
+}: {
+  step: StepRecord;
+  pipeline?: PipelineStageMeta[] | undefined;
+  pose: boolean;
+})  {
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
@@ -118,7 +136,7 @@ function PipelineStrip({ step, pipeline }: { step: StepRecord; pipeline?: Pipeli
               <p className="mt-0.5 text-[11px] leading-snug text-fg-muted">{st.detail}</p>
             )}
             <div className="mt-1 min-h-5 border-t border-line/60 pt-1">
-              <LiveValue stage={st.stage} step={step} />
+              <LiveValue stage={st.stage} step={step} pose={pose} />
             </div>
           </div>
           {i < stages.length - 1 && (
@@ -165,12 +183,99 @@ function GateRow({
   );
 }
 
+const fmtN = (v: number | null | undefined, d = 2) => (v != null && Number.isFinite(v) ? v.toFixed(d) : "—");
+
+/** Result of a pose-reach run in plain words, then the detection accuracy (scoring-only truth). */
+function PoseReachResult({ run }: { run: RunResponse }) {
+  const pr = run.pose_reach!;
+  const m = pr.metrics;
+  const tol = pr.tolerance;
+  const det = pr.detection;
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[11px] leading-snug text-fg-muted">
+        Law: <span className="font-medium text-fg">{pr.law_label}</span>
+        {pr.use_estimator &&
+          (pr.estimator_applied ? " with target pose filter" : " (filter requested but not used by this law)")}
+        . Started {fmtN(pr.draw.start_offset_pos_mm, 1)} mm and {fmtN(pr.draw.start_offset_rot_deg, 1)}° away from the goal.
+      </p>
+      <table className="w-full text-[11px]">
+        <tbody>
+          <GateRow label="Final position error" measured={m.final_pos_err_mm} limit={tol.pos_mm} unit="mm" pass={m.final_pos_err_mm <= tol.pos_mm} />
+          <GateRow label="Final orientation error" measured={m.final_rot_err_deg} limit={tol.rot_deg} unit="°" pass={m.final_rot_err_deg <= tol.rot_deg} />
+          <tr className="border-t border-line/60">
+            <td className="py-1 pr-2 text-fg-muted">Time to converge</td>
+            <td colSpan={3} className="py-1 text-right font-mono text-fg">
+              {m.time_to_converge_s != null ? `${m.time_to_converge_s.toFixed(2)} s` : "never settled within tolerance"}
+            </td>
+          </tr>
+          <tr className="border-t border-line/60">
+            <td className="py-1 pr-2 text-fg-muted">Path / peak speed</td>
+            <td colSpan={3} className="py-1 text-right font-mono text-fg">
+              {fmtN(m.path_length_mm, 0)} mm · {fmtN(m.peak_speed_mm_s, 0)} mm/s
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      {m.failure_reasons.length > 0 && (
+        <ul className="list-disc pl-4 text-[11px] text-rose-500">
+          {m.failure_reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+      <div className="rounded-control border border-line bg-ground/50 p-2">
+        <div className="text-[11px] font-semibold text-fg">Part detection accuracy</div>
+        <p className="mb-1 text-[10px] leading-snug text-fg-muted">
+          How well the part pose was measured from the images. The true pose is shown for scoring
+          only; the controller never sees it.
+        </p>
+        {det.last ? (
+          <table className="w-full font-mono text-[11px]">
+            <thead>
+              <tr className="text-left text-[10px] text-fg-muted">
+                <th className="font-normal" />
+                <th className="font-normal">x (mm)</th>
+                <th className="font-normal">y (mm)</th>
+                <th className="font-normal">yaw (°)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="pr-2 font-sans text-fg-muted">measured</td>
+                {det.last.detected_mm_deg.map((v, i) => (
+                  <td key={i}>{v.toFixed(2)}</td>
+                ))}
+              </tr>
+              <tr>
+                <td className="pr-2 font-sans text-fg-muted">truth</td>
+                {det.last.true_mm_deg.map((v, i) => (
+                  <td key={i}>{v.toFixed(2)}</td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        ) : (
+          <p className="text-[11px] text-fg-muted">No detection was recorded.</p>
+        )}
+        <p className="mt-1 text-[11px] text-fg-muted">
+          Over {det.count} detections: position error RMS {fmtN(det.pos_err_rms_mm)} mm (max{" "}
+          {fmtN(det.pos_err_max_mm)}), yaw error RMS {fmtN(det.yaw_err_rms_deg)}° (max{" "}
+          {fmtN(det.yaw_err_max_deg)}).
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function GoalCard({ run }: { run: RunResponse }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const dirty = useGuidanceStore((s) => s.paramsDirty);
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
+  const pose = run.pose_reach;
+  const ok = pose ? pose.metrics.success : sum.success;
   const gates = gatesOf(run);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
@@ -182,7 +287,7 @@ function GoalCard({ run }: { run: RunResponse }) {
             <h2 className="text-sm leading-snug font-semibold text-fg">
               {meta?.title ?? run.log.scenario_id}
             </h2>
-            <Badge tone={sum.success ? "normal" : "defect"}>{sum.success ? "Pass" : "Fail"}</Badge>
+            <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-fg-muted">
             {meta?.goal ?? meta?.description ?? "No scenario description available."}
@@ -205,6 +310,12 @@ function GoalCard({ run }: { run: RunResponse }) {
           </div>
         )}
 
+        {pose ? (
+          <div>
+            <div className="mb-0.5 text-[11px] font-semibold text-fg">Result</div>
+            <PoseReachResult run={run} />
+          </div>
+        ) : (
         <div>
           <div className="mb-0.5 text-[11px] font-semibold text-fg">Measured vs. limit</div>
           <table className="w-full text-[11px]">
@@ -253,6 +364,7 @@ function GoalCard({ run }: { run: RunResponse }) {
             </ul>
           )}
         </div>
+        )}
       </div>
     </Section>
   );
@@ -309,7 +421,7 @@ export function TaskTab() {
             Each control step passes data down this chain. Values are live at t ={" "}
             {step.sim_time_s.toFixed(2)} s.
           </p>
-          <PipelineStrip step={step} pipeline={meta?.pipeline} />
+          <PipelineStrip step={step} pipeline={meta?.pipeline} pose={!!runData.pose_reach} />
         </Section>
       )}
       <HowSimulated note={meta?.fidelity_note} />

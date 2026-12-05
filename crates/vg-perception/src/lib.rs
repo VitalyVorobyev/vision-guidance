@@ -5,6 +5,7 @@ pub mod error;
 pub mod external;
 pub mod eye_in_hand;
 pub mod laser3d;
+pub mod part_pose;
 pub mod prior;
 pub mod reacquire;
 
@@ -15,6 +16,7 @@ pub use external::{
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
 pub use laser3d::{LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome};
+pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 #[cfg(feature = "ml-bridge")]
 pub use prior::HttpPriorClient;
 pub use prior::{

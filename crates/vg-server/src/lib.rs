@@ -18,10 +18,12 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
 use vg_eval::{
-    CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, ScenarioConfig,
+    CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
+    LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, ScenarioConfig,
     ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy,
-    compare_logs, extract_external_overlay_for_run, list_scenarios, run_scenario_with_frame_sink,
-    run_sweep, scene_shape_for_preset, surface_for_scenario,
+    compare_logs, extract_external_overlay_for_run, list_scenarios, run_pose_reach_monte_carlo,
+    run_pose_reach_with_sink, run_scenario_with_frame_sink, run_sweep, scene_shape_for_preset,
+    surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
@@ -41,6 +43,13 @@ const UR5E_CHAIN_LINKS: [&str; 8] = [
 
 /// Maximum number of evictable runs kept in memory (a preloaded replay run is not counted).
 pub const MAX_CACHED_RUNS: usize = 8;
+
+/// Largest number of Monte Carlo trials per law variant on a tier A pose-reach scenario.
+pub const MAX_MC_TRIALS_TIER_A: usize = 500;
+
+/// Largest number of Monte Carlo trials per law variant on a tier B pose-reach scenario
+/// (every run renders and processes ~125 images).
+pub const MAX_MC_TRIALS_TIER_B: usize = 60;
 
 /// Upper bound on encoded frame bytes cached per run before the oldest entries are dropped.
 const FRAME_CACHE_BUDGET_BYTES: usize = 48 * 1024 * 1024;
@@ -115,6 +124,8 @@ struct CachedRun {
     capture_stride_steps: usize,
     /// Scheduled perturbations derived from `cfg`.
     events: Vec<ScenarioEvent>,
+    /// Pose-reach task, draw and metrics (G1 scenarios only).
+    pose_reach: Option<PoseReachReport>,
     frame_cache: Mutex<FrameCache>,
 }
 
@@ -243,6 +254,14 @@ pub struct RunRequest {
     pub calib_mismatch_deg: Option<f64>,
     /// Optional contour offset (mm).
     pub contour_offset_mm: Option<f32>,
+    /// Guidance law (`look_then_move`, `pbvs`, `ibvs`, `hybrid_2_5d`); pose-reach (G1)
+    /// scenarios only.
+    pub guidance_law: Option<GuidanceLawKind>,
+    /// Put the target pose filter / delay compensation in the loop; pose-reach (G1)
+    /// scenarios only. Has no effect on look-then-move.
+    pub use_estimator: Option<bool>,
+    /// Optional hand-eye calibration mismatch along the optical axis (mm).
+    pub calib_mismatch_z_mm: Option<f64>,
 }
 
 /// Complete run response consumed by the Guidance Studio.
@@ -269,6 +288,85 @@ pub struct RunResponse {
     pub capture_stride_steps: usize,
     /// Scheduled perturbations of this run on the simulation time axis.
     pub events: Vec<ScenarioEvent>,
+    /// Pose-reach task, seeded draw, detected-vs-true part pose and metrics. Present only
+    /// for pose-reach (G1) scenarios. Truth in here is for scoring and display.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pose_reach: Option<PoseReachReport>,
+}
+
+/// Request payload for `POST /api/pose-reach/compare`: the fields of [`RunRequest`]
+/// (scenario, seed and perturbation overrides; `guidance_law` is ignored) plus the laws.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PoseReachCompareRequest {
+    /// Scenario, seed and perturbation overrides shared by every law.
+    #[serde(flatten)]
+    pub run: RunRequest,
+    /// Two to four distinct guidance laws.
+    pub laws: Vec<GuidanceLawKind>,
+}
+
+/// One law's row in a [`PoseReachCompareResponse`].
+#[derive(Clone, Debug, Serialize)]
+pub struct PoseReachCompareRow {
+    /// Guidance law.
+    pub law: GuidanceLawKind,
+    /// Display name.
+    pub law_label: String,
+    /// Estimator actually in the loop.
+    pub estimator_applied: bool,
+    /// Run identifier of the corresponding entry in `runs`.
+    pub run_id: String,
+    /// Metrics of the run.
+    pub metrics: PoseReachMetrics,
+}
+
+/// Response of `POST /api/pose-reach/compare`.
+#[derive(Clone, Debug, Serialize)]
+pub struct PoseReachCompareResponse {
+    /// Scenario slug.
+    pub scenario: String,
+    /// Seed shared by all runs.
+    pub seed: u64,
+    /// Declared final-pose tolerance.
+    pub tolerance: PoseTolerance,
+    /// One metrics row per law, in request order.
+    pub rows: Vec<PoseReachCompareRow>,
+    /// One full run per law, in request order.
+    pub runs: Vec<RunResponse>,
+    /// Wall-clock time of the whole comparison (ms).
+    pub wall_time_ms: f64,
+}
+
+/// Which estimator variants a Monte Carlo batch runs for the closed-loop laws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstimatorMode {
+    /// Without the estimator only.
+    #[default]
+    Off,
+    /// With the estimator only (look-then-move still runs without it).
+    On,
+    /// Both variants of every closed-loop law.
+    Both,
+}
+
+/// Request payload for `POST /api/pose-reach/monte-carlo`: the fields of [`RunRequest`]
+/// (scenario and perturbation overrides; `seed`, `guidance_law` and `use_estimator` are
+/// ignored) plus the batch parameters.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PoseReachMonteCarloRequest {
+    /// Scenario and perturbation overrides shared by every trial.
+    #[serde(flatten)]
+    pub run: RunRequest,
+    /// Trials per law variant (1 ..= [`MAX_MC_TRIALS_TIER_A`] / [`MAX_MC_TRIALS_TIER_B`]).
+    pub trials: usize,
+    /// Seed of trial 0 (default 1000); trial `k` uses `base_seed + k`.
+    pub base_seed: Option<u64>,
+    /// Laws to run (default: all four).
+    pub laws: Option<Vec<GuidanceLawKind>>,
+    /// Estimator variants (default `off`).
+    #[serde(default)]
+    pub estimator: EstimatorMode,
 }
 
 /// Request payload for `POST /api/compare`.
@@ -414,6 +512,31 @@ fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiErro
         cfg.contour_offset_mm = off;
         cfg.contour.desired_lateral_offset_mm = f64::from(off);
     }
+    if let Some(mm) = req.calib_mismatch_z_mm {
+        cfg.calibration_mismatch.eih_dz_mm = mm;
+    }
+    match cfg.pose_reach.as_mut() {
+        Some(pr) => {
+            if let Some(law) = req.guidance_law {
+                pr.law = law;
+            }
+            if let Some(est) = req.use_estimator {
+                pr.use_estimator = est;
+            }
+            // A scalar delay override replaces the scenario's staged latency model.
+            if req.delay_ms.is_some() {
+                cfg.timing.pipeline_latency = None;
+            }
+        }
+        None => {
+            if req.guidance_law.is_some() || req.use_estimator.is_some() {
+                return Err(ApiError::bad_request(format!(
+                    "`guidance_law` / `use_estimator` apply to pose-reach (g1_*) scenarios only, not `{}`",
+                    req.scenario
+                )));
+            }
+        }
+    }
     Ok(cfg)
 }
 
@@ -456,6 +579,15 @@ fn build_cached_run(
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
 ) -> anyhow::Result<CachedRun> {
+    build_cached_run_with_report(cfg, log, eih_frames, None)
+}
+
+fn build_cached_run_with_report(
+    cfg: ScenarioConfig,
+    log: ExperimentLog,
+    eih_frames: Vec<CapturedEihFrame>,
+    pose_reach: Option<PoseReachReport>,
+) -> anyhow::Result<CachedRun> {
     let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let ext = &cell.true_calibration().inner().external;
@@ -466,7 +598,9 @@ fn build_cached_run(
     } else {
         None
     };
-    let scene_shape = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+    let scene_shape = if let Some(pr) = cfg.pose_reach.as_ref() {
+        SceneShapeSpec::single(pr.part.shape())
+    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         scene_shape_for_preset(cfg.shape_preset)
     } else {
         SceneShapeSpec::single(PlanarShape::StraightEdge {
@@ -474,12 +608,14 @@ fn build_cached_run(
             half_width_mm: 24.0,
         })
     };
-    let ext_overlay =
-        if cfg.fidelity == vg_core::FidelityTier::SyntheticImage && !cfg.id.is_e5_laser() {
-            extract_external_overlay_for_run(&cfg).ok()
-        } else {
-            None
-        };
+    let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage
+        && !cfg.id.is_e5_laser()
+        && cfg.pose_reach.is_none()
+    {
+        extract_external_overlay_for_run(&cfg).ok()
+    } else {
+        None
+    };
     let capture_stride_steps = capture_stride_steps(&eih_frames);
     let events = cfg.scheduled_events();
     Ok(CachedRun {
@@ -494,6 +630,7 @@ fn build_cached_run(
         eih_frames,
         capture_stride_steps,
         events,
+        pose_reach,
         frame_cache: Mutex::new(FrameCache::default()),
     })
 }
@@ -522,6 +659,12 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
 
     let true_contour_obj_mm = if cached.surface_3d.is_some() {
         Vec::new()
+    } else if let Some(pr) = cached.cfg.pose_reach.as_ref() {
+        pr.part
+            .outline_mm()
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
     } else {
         cached
             .scene_shape
@@ -551,15 +694,25 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         link_keyframes,
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
+        pose_reach: cached.pose_reach.clone(),
     })
 }
 
 fn execute_and_cache(state: &AppState, cfg: ScenarioConfig) -> Result<RunResponse, ApiError> {
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
-    let log =
-        run_scenario_with_frame_sink(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
-    let cached = Arc::new(build_cached_run(cfg, log, eih_frames).map_err(ApiError::internal)?);
+    let (log, report) = if cfg.pose_reach.is_some() {
+        let outcome =
+            run_pose_reach_with_sink(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
+        (outcome.log, Some(outcome.report))
+    } else {
+        let log = run_scenario_with_frame_sink(&cfg, Some(&mut eih_frames))
+            .map_err(ApiError::internal)?;
+        (log, None)
+    };
+    let cached = Arc::new(
+        build_cached_run_with_report(cfg, log, eih_frames, report).map_err(ApiError::internal)?,
+    );
     let run_id = state.alloc_run_id();
     state
         .runs
@@ -689,6 +842,125 @@ async fn compare_handler(
     .await
     .map_err(ApiError::internal)??;
     Ok(Json(resp))
+}
+
+async fn pose_reach_compare_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PoseReachCompareRequest>,
+) -> Result<Json<PoseReachCompareResponse>, ApiError> {
+    let base_cfg = build_config_from_request(&req.run)?;
+    let Some(spec) = base_cfg.pose_reach.as_ref() else {
+        return Err(ApiError::bad_request(format!(
+            "`{}` is not a pose-reach (g1_*) scenario",
+            req.run.scenario
+        )));
+    };
+    let tolerance = spec.tolerance;
+    let laws = req.laws.clone();
+    let distinct = laws.iter().enumerate().all(|(i, l)| !laws[..i].contains(l));
+    if !(2..=4).contains(&laws.len()) || !distinct {
+        return Err(ApiError::bad_request(
+            "`laws` must list 2 to 4 distinct guidance laws",
+        ));
+    }
+
+    let resp =
+        tokio::task::spawn_blocking(move || -> Result<PoseReachCompareResponse, ApiError> {
+            let start = std::time::Instant::now();
+            let mut rows = Vec::with_capacity(laws.len());
+            let mut runs = Vec::with_capacity(laws.len());
+            for law in laws {
+                let mut cfg = base_cfg.clone();
+                if let Some(pr) = cfg.pose_reach.as_mut() {
+                    pr.law = law;
+                }
+                let run = execute_and_cache(&state, cfg)?;
+                let report = run
+                    .pose_reach
+                    .as_ref()
+                    .ok_or_else(|| ApiError::internal("pose-reach run produced no report"))?;
+                rows.push(PoseReachCompareRow {
+                    law,
+                    law_label: report.law_label.clone(),
+                    estimator_applied: report.estimator_applied,
+                    run_id: run.run_id.clone(),
+                    metrics: report.metrics.clone(),
+                });
+                runs.push(run);
+            }
+            Ok(PoseReachCompareResponse {
+                scenario: base_cfg.id.slug().to_owned(),
+                seed: base_cfg.seed,
+                tolerance,
+                rows,
+                runs,
+                wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+            })
+        })
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+async fn pose_reach_monte_carlo_handler(
+    Json(req): Json<PoseReachMonteCarloRequest>,
+) -> Result<Json<MonteCarloReport>, ApiError> {
+    let cfg = build_config_from_request(&req.run)?;
+    if cfg.pose_reach.is_none() {
+        return Err(ApiError::bad_request(format!(
+            "`{}` is not a pose-reach (g1_*) scenario",
+            req.run.scenario
+        )));
+    }
+    let max_trials = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        MAX_MC_TRIALS_TIER_B
+    } else {
+        MAX_MC_TRIALS_TIER_A
+    };
+    if req.trials == 0 || req.trials > max_trials {
+        return Err(ApiError::bad_request(format!(
+            "`trials` must be between 1 and {max_trials} for a tier {} scenario",
+            cfg.fidelity.code()
+        )));
+    }
+    let laws = req
+        .laws
+        .clone()
+        .unwrap_or_else(|| GuidanceLawKind::ALL.to_vec());
+    let mut variants: Vec<LawVariant> = Vec::new();
+    for law in laws {
+        let mut push = |use_estimator: bool| {
+            let v = LawVariant { law, use_estimator };
+            if !variants.contains(&v) {
+                variants.push(v);
+            }
+        };
+        if !law.supports_estimator() {
+            push(false);
+            continue;
+        }
+        match req.estimator {
+            EstimatorMode::Off => push(false),
+            EstimatorMode::On => push(true),
+            EstimatorMode::Both => {
+                push(false);
+                push(true);
+            }
+        }
+    }
+    if variants.is_empty() {
+        return Err(ApiError::bad_request("`laws` must not be empty"));
+    }
+    let base_seed = req.base_seed.unwrap_or(1000);
+    let trials = req.trials;
+    // CPU-bound batch: keep it off the async workers.
+    let report = tokio::task::spawn_blocking(move || {
+        run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+    Ok(Json(report))
 }
 
 async fn sweep_handler(Json(req): Json<SweepRequest>) -> Result<Json<Vec<SweepPoint>>, ApiError> {
@@ -903,6 +1175,11 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/run", post(run_handler))
         .route("/api/compare", post(compare_handler))
         .route("/api/sweep", post(sweep_handler))
+        .route("/api/pose-reach/compare", post(pose_reach_compare_handler))
+        .route(
+            "/api/pose-reach/monte-carlo",
+            post(pose_reach_monte_carlo_handler),
+        )
         .route("/api/runs/{run_id}/frame/{step_index}", get(frame_handler))
         .with_state(state)
         .layer(CorsLayer::permissive())

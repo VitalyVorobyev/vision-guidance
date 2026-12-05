@@ -1,5 +1,7 @@
 import type {
   CompareResponse,
+  McResponse,
+  PoseCompareResponse,
   FrameResponse,
   RunRequest,
   RunResponse,
@@ -42,6 +44,25 @@ export const api = {
     requestJson<CompareResponse>("/api/compare", {
       method: "POST",
       body: JSON.stringify({ preset }),
+    }),
+
+  poseCompare: (body: RunRequest & { laws: string[] }) =>
+    requestJson<PoseCompareResponse>("/api/pose-reach/compare", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  poseMonteCarlo: (
+    body: RunRequest & {
+      trials: number;
+      base_seed?: number;
+      laws?: string[];
+      estimator?: "off" | "on" | "both";
+    },
+  ) =>
+    requestJson<McResponse>("/api/pose-reach/monte-carlo", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 
   sweep: (scenario: string, delays_ms: number[], seed?: number) =>

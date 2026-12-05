@@ -55,6 +55,169 @@ export interface ScenarioDescriptor {
   pipeline?: PipelineStageMeta[];
   /** What is simulated exactly and what is not. */
   fidelity_note?: string;
+  /** G1 pose-reach scenarios only: the selectable guidance laws (empty/absent otherwise). */
+  guidance_laws?: GuidanceLawMeta[];
+  default_guidance_law?: string | null;
+  pose_tolerance?: PoseTolerance | null;
+}
+
+export type GuidanceLawId = "look_then_move" | "pbvs" | "ibvs" | "hybrid_2_5d";
+
+export interface GuidanceLawMeta {
+  id: GuidanceLawId | string;
+  label: string;
+  description: string;
+  supports_estimator: boolean;
+}
+
+export interface PoseTolerance {
+  pos_mm: number;
+  rot_deg: number;
+}
+
+export interface DetectionSample {
+  capture_time_s: number;
+  detected_mm_deg: [number, number, number];
+  true_mm_deg: [number, number, number];
+  pos_err_mm: number;
+  yaw_err_deg: number;
+}
+
+export interface PoseReachMetrics {
+  final_pos_err_mm: number;
+  final_rot_err_deg: number;
+  success: boolean;
+  time_to_converge_s: number | null;
+  path_length_mm: number;
+  start_distance_mm: number;
+  peak_speed_mm_s: number;
+  fov_exit: boolean;
+  fov_exit_steps: number;
+  lost_frames: number;
+  total_frames: number;
+  saturation_steps: number;
+  saturation_fraction: number;
+  singularity_guard_steps: number;
+  stopped: boolean;
+  failure_reasons: string[];
+}
+
+export interface PoseReachInfo {
+  scenario: string;
+  fidelity: FidelityTier;
+  seed: number;
+  law: string;
+  law_label: string;
+  use_estimator: boolean;
+  estimator_applied: boolean;
+  part_se3_cam_goal: Isometry3Json;
+  true_world_se3_cam_goal: Isometry3Json;
+  tolerance: PoseTolerance;
+  feature_points_m: [number, number, number][];
+  goal_pixels: [number, number][];
+  part_outline_mm: [number, number][];
+  draw: {
+    part_pose_mm_deg: [number, number, number];
+    start_offset: number[];
+    start_offset_pos_mm: number;
+    start_offset_rot_deg: number;
+    rejected_draws: number;
+    initial_q: number[];
+  };
+  detection: {
+    count: number;
+    first: DetectionSample | null;
+    last: DetectionSample | null;
+    pos_err_rms_mm: number;
+    pos_err_max_mm: number;
+    yaw_err_rms_deg: number;
+    yaw_err_max_deg: number;
+  };
+  metrics: PoseReachMetrics;
+  time_s: number[];
+  pos_err_mm: number[];
+  rot_err_deg: number[];
+}
+
+export interface PoseCompareRow {
+  law: string;
+  law_label: string;
+  estimator_applied: boolean;
+  run_id: string;
+  metrics: PoseReachMetrics;
+}
+
+export interface PoseCompareResponse {
+  scenario: string;
+  seed: number;
+  tolerance: PoseTolerance;
+  rows: PoseCompareRow[];
+  runs: RunResponse[];
+  wall_time_ms: number;
+}
+
+export interface Quantiles {
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+export interface McSummary {
+  law: string;
+  use_estimator: boolean;
+  label: string;
+  trials: number;
+  successes: number;
+  success_rate: number;
+  final_pos_err_mm: Quantiles;
+  final_rot_err_deg: Quantiles;
+  converged: number;
+  time_to_converge_s: Quantiles | null;
+  fov_exit_trials: number;
+  observation_loss_trials: number;
+  saturation_trials: number;
+  mean_saturation_fraction: number;
+  singularity_guard_trials: number;
+  stopped_trials: number;
+  mean_path_length_mm: number;
+  mean_peak_speed_mm_s: number;
+}
+
+export interface McRecord {
+  trial: number;
+  seed: number;
+  law: string;
+  use_estimator: boolean;
+  start_offset_pos_mm: number;
+  start_offset_rot_deg: number;
+  part_pose_mm_deg: [number, number, number];
+  success: boolean;
+  final_pos_err_mm: number;
+  final_rot_err_deg: number;
+  time_to_converge_s: number | null;
+  path_length_mm: number;
+  peak_speed_mm_s: number;
+  fov_exit: boolean;
+  lost_frames: number;
+  saturation_fraction: number;
+  singularity_guard_steps: number;
+  stopped: boolean;
+  failure: string | null;
+}
+
+export interface McResponse {
+  scenario: string;
+  fidelity: FidelityTier;
+  base_seed: number;
+  trials: number;
+  tolerance: PoseTolerance;
+  part_box: { x_mm: number; y_mm: number; yaw_deg: number };
+  start_box: { xy_mm: number; z_mm: [number, number]; yaw_deg: number; tilt_deg: number };
+  perturbations: string;
+  summary: McSummary[];
+  records: McRecord[];
+  sim_duration_s: number;
+  wall_time_ms: number;
 }
 
 export type PipelineStageId = "camera" | "perception" | "estimator" | "controller" | "robot";
@@ -211,6 +374,10 @@ export interface RunRequest {
   calib_mismatch_mm?: number;
   calib_mismatch_deg?: number;
   contour_offset_mm?: number;
+  /** G1 pose-reach scenarios only; the server answers 400 for any other scenario. */
+  guidance_law?: string;
+  use_estimator?: boolean;
+  calib_mismatch_z_mm?: number;
 }
 
 export interface RunResponse {
@@ -225,6 +392,8 @@ export interface RunResponse {
   /** Camera frames are captured every this many sim steps. Absent on older servers. */
   capture_stride_steps?: number;
   events?: RunEvent[];
+  /** Present only for G1 pose-reach scenarios. */
+  pose_reach?: PoseReachInfo;
 }
 
 export interface ComparisonReport {

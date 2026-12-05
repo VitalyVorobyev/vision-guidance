@@ -220,6 +220,7 @@ function ChartCard({
   readout,
   hovering,
   xEnd,
+  logY = false,
   overlays,
   cursor,
   onHover,
@@ -234,6 +235,8 @@ function ChartCard({
   readout: { label: string; text: string; colour?: string }[];
   hovering: boolean;
   xEnd: number;
+  /** log10 y axis, for errors that fall over several decades */
+  logY?: boolean;
   overlays: ReturnType<typeof chartOverlays>;
   cursor: number;
   onHover: (t: number | null) => void;
@@ -247,8 +250,12 @@ function ChartCard({
         if (s.band) vals.push(s.band.lower[i] ?? NaN, s.band.upper[i] ?? NaN);
       });
     }
+    if (logY) {
+      const all = [...vals, ...refs.map((r) => r.value)].filter((v) => Number.isFinite(v) && v > 0);
+      return [Math.min(...all, 1e-2) * 0.8, Math.max(...all, 1) * 1.3] as [number, number];
+    }
     return yRange(vals, refs.map((r) => r.value));
-  }, [series, refs]);
+  }, [series, refs, logY]);
 
   return (
     <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1">
@@ -279,6 +286,7 @@ function ChartCard({
         height={116}
         xDomain={[0, xEnd]}
         yDomain={yDomain}
+        logY={logY}
         showLegend={false}
         bands={overlays.bands}
         markers={overlays.markers}
@@ -418,6 +426,15 @@ function Plots({ run }: { run: RunResponse }) {
     setPlaying(false);
     setStepIndex(stepAtTime(run, t));
   };
+  const pose = run.pose_reach;
+  const FLOOR = 1e-2;
+  const poseSeries = (name: string, v: number[]): Series[] => [
+    {
+      name,
+      colour: seriesColour(0),
+      points: steps.map((s, i) => ({ x: s.sim_time_s, y: Math.max(FLOOR, v[i] ?? NaN) })),
+    },
+  ];
   const common = { xEnd: endT, overlays, cursor: playT, onHover: setHoverT, onPick: pick, hovering };
 
   const crossRefs: RefLine[] =
@@ -448,6 +465,31 @@ function Plots({ run }: { run: RunResponse }) {
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
       <EventChips events={events} run={run} />
       <div className="grid grid-cols-2 gap-2 p-2 @3xl:grid-cols-4">
+        {pose ? (
+          <>
+            <ChartCard
+              title="Position error to goal"
+              unit="mm, log scale"
+              caption="Distance of the camera from the goal pose. Good: falls steadily and stays under the dashed tolerance line."
+              series={poseSeries("Position error", steps.map((s) => s.error.pose_pos_mm))}
+              refs={[{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }]}
+              readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_pos_mm, 2) }]}
+              logY
+              {...common}
+            />
+            <ChartCard
+              title="Orientation error to goal"
+              unit="°, log scale"
+              caption="Angle between the camera and the goal orientation. Good: falls and stays under the dashed tolerance line."
+              series={poseSeries("Orientation error", steps.map((s) => s.error.pose_rot_deg))}
+              refs={[{ value: pose.tolerance.rot_deg, label: `tolerance ${pose.tolerance.rot_deg}°` }]}
+              readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_rot_deg, 2) }]}
+              logY
+              {...common}
+            />
+          </>
+        ) : (
+          <>
         <ChartCard
           title="Cross-track error"
           unit="mm"
@@ -471,6 +513,8 @@ function Plots({ run }: { run: RunResponse }) {
           readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
           {...common}
         />
+          </>
+        )}
         <ChartCard
           title="Observation age"
           unit="ms"

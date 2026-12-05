@@ -5,11 +5,14 @@ pub mod active_view;
 pub mod contour;
 pub mod error;
 pub mod estimator;
+pub mod guidance;
+pub mod hybrid25d;
 pub mod ibvs;
 pub mod jacobian;
 pub mod pbvs;
 pub mod safety;
 pub mod surface3d;
+pub mod target_estimator;
 pub mod uncertainty;
 
 pub use active_view::{ActiveViewpointConfig, ActiveViewpointOptimizer};
@@ -19,9 +22,15 @@ pub use contour::{
 };
 pub use error::{ControlError, Result};
 pub use estimator::{EdgeStateEstimator, EkfConfig, EstimatedEdgeState};
+pub use guidance::{
+    GuidanceConfig, GuidanceLaw, GuidanceLawKind, LookThenMoveConfig, LookThenMoveController,
+    PoseReachTask, build_guidance_law,
+};
+pub use hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-pub use pbvs::{PbvsConfig, PbvsController};
+pub use pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
 pub use safety::{SafetyConfig, SafetyMonitor};
 pub use surface3d::{Surface3dControlConfig, Surface3dController, desired_surface_camera_rotation};
+pub use target_estimator::{TargetFilterConfig, TargetPoseFilter};
 pub use uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};

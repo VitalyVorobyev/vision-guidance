@@ -69,6 +69,10 @@ export function timelineEvents(run: RunResponse | null): TimelineEvent[] {
       tone: RECOVERY_TONE[ev.kind] ?? "muted",
     });
   }
+  const ttc = run.pose_reach?.metrics.time_to_converge_s;
+  if (ttc != null) {
+    out.push({ id: "converged", label: "Within tolerance for good", t0: ttc, t1: null, tone: "normal" });
+  }
   return out.sort((a, b) => a.t0 - b.t0);
 }
 

@@ -8,7 +8,13 @@ This document is the experiment **design**. Each section ends with an *Implement
 
 Use exact projected features with optional perturbations. Start with a fixed target and an eye-in-hand camera; converge from multiple initial errors. Compare PBVS and IBVS on the same task when feasible, then feedforward plus feedback for motion along a straight line. Vary gains, depth assumptions, calibration, delay, dropouts, initial pose and singularity proximity. Measure convergence, overshoot, settling time, residual and command saturation. Establish that the next simulated pose depends on the observation and that an injected disturbance is corrected. Include a lost-observation case.
 
-> **Implementation status (tier A).** Implemented: `e0_pbvs_converge`, `e0_ibvs_converge`, `e0_line_follow_disturbance`, `e0_calibration_mismatch`, `e0_lost_observation_stop`, latency sweep. Not implemented: convergence from **multiple** initial errors (one start pose is tested), gain / depth-assumption / singularity-proximity sweeps, a hybrid 2.5D law. These are roadmap item G1 (pose reach with guidance-law comparison).
+> **Implementation status (tier A).** Implemented: `e0_pbvs_converge`, `e0_ibvs_converge`, `e0_line_follow_disturbance`, `e0_calibration_mismatch`, `e0_lost_observation_stop`, latency sweep. Convergence from **multiple** initial errors and a hybrid 2.5D law are implemented in the G1 pose-reach family (below). Not implemented: gain / depth-assumption / singularity-proximity sweeps. These are roadmap item G1 (pose reach with guidance-law comparison).
+
+## G1 — Pose reach with guidance-law comparison
+
+Detect a planar part of known shape at an unknown pose and bring the eye-in-hand camera to a specified pose relative to it, from a start pose that is off in position, orientation and stand-off. Run the same seeded conditions through four guidance laws — look-then-move, PBVS, IBVS, hybrid 2.5D — each with and without the target pose filter, and compare them by Monte Carlo: success rate against a declared tolerance, final error quantiles, time to converge, path length, peak speed, loss of the part from view, saturation and singularity events. Vary one perturbation per scenario: none, hand-eye error, measurement latency, a wide start box.
+
+> **Implementation status (tiers A and B).** Implemented: `g1_pose_reach_reference` and `g1_pose_reach_wide_start` (tier A, exact projected model points plus pixel noise), `g1_pose_reach_nominal`, `g1_pose_reach_calib_mismatch`, `g1_pose_reach_latency` (tier B, part pose measured from the rendered image by contour registration); `vg-cli run <scenario> --law <law> [--estimator]` and `vg-cli pose-reach-mc`. Definitions are in [ADR 0009](dev/adr/0009-pose-reach-and-guidance-law-interface.md). Not implemented: other part shapes, clutter/occlusion/photometric stress, a moving part, online depth or plane-normal estimation, Studio views.
 
 ## E1 — External-camera metric guidance
 

@@ -15,6 +15,7 @@ import { StalePill } from "./StalePill";
 const TARGET_COLOR = "#22d3ee"; // target path (true contour)
 const TRAVELLED_COLOR = "#f59e0b"; // path the tool has actually travelled
 const TARGET_POINT_COLOR = "#a3e635"; // where on the target the tool should be
+const START_COLOR = "#f43f5e"; // G1 start pose
 
 function transformObjMmToWorld(
   iso: Isometry3Json,
@@ -171,10 +172,17 @@ export function Viewport3D() {
     return best;
   }, [step, trueContourPts]);
 
+  const pose = runData?.pose_reach;
+  // Pose reach is about the camera's pose, so its travelled path is the camera's; contour
+  // following travels with the tool.
   const tcpPath = useMemo<[number, number, number][]>(
-    () => runData?.log.steps.map((s) => s.true_world_se3_tcp.translation) ?? [],
-    [runData],
+    () =>
+      runData?.log.steps.map((s) =>
+        pose ? s.true_world_se3_cam.translation : s.true_world_se3_tcp.translation,
+      ) ?? [],
+    [runData, pose],
   );
+  const startPose = runData?.log.steps[0]?.true_world_se3_cam;
 
   const laserProfile = step?.profile_3d_world_m ?? [];
   const normalArrow = useMemo<[number, number, number][]>(() => {
@@ -232,7 +240,7 @@ export function Viewport3D() {
           )}
 
           {/* Where the tool should be right now: the closest point on the target path */}
-          {targetPoint && (
+          {!pose && targetPoint && (
             <mesh position={targetPoint}>
               <sphereGeometry args={[0.008, 16, 16]} />
               <meshBasicMaterial color={TARGET_POINT_COLOR} />
@@ -285,6 +293,33 @@ export function Viewport3D() {
           {/* Path the tool has actually travelled so far */}
           <TravelledTrail points={tcpPath} upTo={stepIndex} />
 
+          {/* G1: where the camera must end up (ghost) and where it started */}
+          {pose && (
+            <group
+              position={pose.true_world_se3_cam_goal.translation}
+              quaternion={pose.true_world_se3_cam_goal.rotation}
+            >
+              <FrameAxes size={0.05} />
+              {runData.eih_border_rays_z1.length >= 12 && (
+                <CameraFrustum
+                  borderRays={runData.eih_border_rays_z1}
+                  depth={0.3}
+                  active={false}
+                  onSelect={() => undefined}
+                />
+              )}
+            </group>
+          )}
+          {pose && startPose && (
+            <group position={startPose.translation} quaternion={startPose.rotation}>
+              <FrameAxes size={0.035} />
+              <mesh>
+                <sphereGeometry args={[0.007, 12, 12]} />
+                <meshBasicMaterial color={START_COLOR} />
+              </mesh>
+            </group>
+          )}
+
           {/* TCP frame */}
           <group
             position={step.true_world_se3_tcp.translation}
@@ -328,9 +363,19 @@ export function Viewport3D() {
 
         <StalePill />
         <div className="pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs">
-          <LegendRow color={TARGET_COLOR} label="Target path (to follow)" />
-          <LegendRow color={TRAVELLED_COLOR} label="Travelled path (so far)" />
-          <LegendRow color={TARGET_POINT_COLOR} dot label="Target point (nearest now)" />
+          <LegendRow color={TARGET_COLOR} label={pose ? "Part outline" : "Target path (to follow)"} />
+          <LegendRow
+            color={TRAVELLED_COLOR}
+            label={pose ? "Camera path (so far)" : "Travelled path (so far)"}
+          />
+          {pose ? (
+            <>
+              <LegendRow color={TARGET_POINT_COLOR} label="Goal camera pose (ghost frustum + axes)" />
+              <LegendRow color={START_COLOR} dot label="Start pose" />
+            </>
+          ) : (
+            <LegendRow color={TARGET_POINT_COLOR} dot label="Target point (nearest now)" />
+          )}
           {laserProfile.length >= 2 && (
             <LegendRow color="#ef4444" label="Laser stripe" />
           )}
@@ -340,12 +385,19 @@ export function Viewport3D() {
               className="inline-block size-2 shrink-0 rounded-full"
               style={{ backgroundColor: statusHex(step.command.status) }}
             />
-            <span>
-              error {step.error.cross_track_mm >= 0 ? "+" : "−"}
-              {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · yaw{" "}
-              {step.error.yaw_deg >= 0 ? "+" : "−"}
-              {Math.abs(step.error.yaw_deg).toFixed(1)}° · {step.command.status}
-            </span>
+            {pose ? (
+              <span>
+                to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
+                {step.command.status}
+              </span>
+            ) : (
+              <span>
+                error {step.error.cross_track_mm >= 0 ? "+" : "−"}
+                {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · yaw{" "}
+                {step.error.yaw_deg >= 0 ? "+" : "−"}
+                {Math.abs(step.error.yaw_deg).toFixed(1)}° · {step.command.status}
+              </span>
+            )}
           </div>
         </div>
         </div>

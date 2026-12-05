@@ -59,13 +59,13 @@ export function Toolbar() {
           vision-guidance
         </span>
         <span className="hidden text-xs text-fg-muted lg:inline">UR5e Visual Guidance Studio</span>
-        <Badge tone="info">{fidelityLabel}</Badge>
-        {summary && (
+        {inStudio && <Badge tone="info">{fidelityLabel}</Badge>}
+        {inStudio && summary && (
           <Badge tone={summary.success ? "normal" : "defect"}>
             {summary.success ? "Gate passed" : "Gate failed"}
           </Badge>
         )}
-        {summary && (summary.recovery_count ?? 0) > 0 && (
+        {inStudio && summary && (summary.recovery_count ?? 0) > 0 && (
           <Badge tone="info">recoveries: {summary.recovery_count}</Badge>
         )}
       </div>

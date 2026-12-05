@@ -25,7 +25,7 @@ Results at tier A or B are statements about the simulator. None of them is a cla
 
 | When | Items | Why this order |
 |---|---|---|
-| **Now** | G1 pose reach with guidance-law comparison | The simplest guidance task — arrive at a pose relative to a detected object — is covered only by one start pose on an exact four-point target. It is the base case for every other task and the natural place to compare guidance laws fairly. |
+| **Now** | The open G1 items listed in track 1 | G1 pose reach with guidance-law comparison is implemented and measured at tiers A and B (`g1_pose_reach_*`, `vg-cli pose-reach-mc`, [ADR 0009](dev/adr/0009-pose-reach-and-guidance-law-interface.md)) and shown in the Studio (single run, law comparison, Monte Carlo trials with convergence-basin plots). |
 | **Next** | R1 real UR5e meshes in the Studio; S2 the book; track 3 learned-vision research (L0 first) | Each is independent of the others, needs no hardware, and removes a current overstatement or gap: the robot is drawn from primitives, the mathematics is undocumented, and no learned model has run. |
 | **Later** | R2 tier C rendering, R3 tier R real data, E2–E4 embedded device work, tier L hardware | These need a renderer pipeline, recorded data or physical devices. Their interfaces exist; evidence does not. |
 
@@ -35,7 +35,7 @@ Open defects listed under [Engineering hygiene](#engineering-hygiene-open-defect
 
 | Item | Goal | Acceptance gate | Status | Tier |
 |---|---|---|---|---|
-| **G1 Pose reach with guidance-law comparison** *(next up)* | Bring the camera to a specified pose relative to a **detected** object, starting from an imperfect pose, and compare guidance laws on identical conditions: look-then-move (one measurement, then open-loop motion), PBVS, IBVS, hybrid 2.5D; each with and without the state estimator. | *Proposed.* Monte Carlo over seeded random start poses (position, orientation, stand-off) and declared perturbations (pixel noise, hand-eye error, delay). For every law report success rate with numerator/denominator against a declared final-pose tolerance, final position/orientation error p50/p95, time to converge, feature-loss and saturation rate. The object pose must come from perception on tier B images, not from exact features. | open | A, then B |
+| **G1 Pose reach with guidance-law comparison** | Bring the camera to a specified pose relative to a **detected** object, starting from an imperfect pose, and compare guidance laws on identical conditions: look-then-move (one measurement, then open-loop motion), PBVS, IBVS, hybrid 2.5D; each with and without the target pose filter. | Met at tiers A and B. Seeded Monte Carlo (`vg-cli pose-reach-mc`, base seed 1000) over random part poses and start poses, tolerance 1.0 mm / 0.5°; per law: success rate with numerator/denominator, final error p50/p95, time to converge, FOV-exit, lost-frame and saturation figures. Part pose measured from tier B images (max error 0.009 mm / 0.040° over 24 draws). Results (full tables in [`status.md`](dev/status.md)): tier B nominal and 118 ms latency — every law 50/50; tier B hand-eye error with 3 mm stand-off component — IBVS and hybrid 50/50, look-then-move, PBVS and every law fed through the pose filter 0/50 (final error 3.0 mm); tier A with independent 0.15 px point noise — unfiltered IBVS 112/200 and hybrid 66/200, all others 200/200; tier A wide start box — hybrid + filter and look-then-move 200/200, PBVS 184/200, IBVS 101/200 (part leaves the image, singularity guard, stop). Gates: `crates/vg-eval/tests/g1_pose_reach.rs`. **Open:** Studio views (frontend); one part shape and a planar, static, untextured part only; IBVS depth is the constant goal stand-off and the hybrid law takes the plane normal from the task (no online depth or normal estimation); no clutter, occlusion or photometric stress in the G1 family; tier B Monte Carlo is N = 50 on one base seed; no moving part; no tier C/R/L evidence. | partial | B |
 | G1a Setpoint convergence on exact features | PBVS and IBVS converge on a fixed four-point target from one start offset. | `e0_pbvs_converge` final error ≤ 0.5 mm, `e0_ibvs_converge` ≤ 0.8 mm (measured 0.040 mm and 0.483 mm). One start pose, exact projected features. | done | A |
 | **G2 Planar contour following** | Follow a previously unseen planar contour with a wrist camera, correcting lateral offset and yaw live, and beat open-loop execution under a disturbance. | `e4_eye_in_hand_contour_follow` ≤ 1.0 mm cross-track RMS and lower RMS than `e4_open_loop_baseline` (0.485 mm vs 1.466 mm). Hold then stop on loss (`e4_occlusion_hold_stop`). | done | B |
 | G2a External-camera open-loop guidance | Locate an edge or contour once in an overhead image and execute the path without feedback. | `e1_external_line_open_loop` ≤ 0.5 mm RMS (0.044 mm); `e2_unknown_contour_suite` boundary RMS per shape (0.028–0.042 mm). | done | B |
@@ -127,7 +127,7 @@ Small, concrete, independent of the tracks above.
 | 2 | Uncertainty-aware visual guidance with calibrated geometry | P5, P6 | Partial: covariance is conservative, not calibrated; the benefit over a heuristic is not shown. |
 | 3 | Multirate semantic/global + geometric/local feedback | P3 (classical global matcher), L3 | The multirate structure and verification gate exist with a classical slow channel. No semantic channel. |
 | 4 | Semantic-to-metric task transfer between part variants | G6, L4 | Open. |
-| 5 | Robust visual servoing under calibration/latency error | G1, G4, P7 | Partial: single-condition studies exist (`e0_calibration_mismatch`, latency sweep, estimator); the systematic law comparison is G1. |
+| 5 | Robust visual servoing under calibration/latency error | G1, G4, P7 | Partial: the systematic law comparison under hand-eye error and latency is measured in simulation (G1, tiers A and B). Open: robustness beyond the declared G1 conditions and any evidence above tier B. |
 | 6 | Active optical inspection driven by uncertainty | G5 | Partial: glare-driven tilt on one seed; not driven by an information measure. |
 | 7 | Simulation-driven optical/algorithm/control co-design | R2 | Open; needs tier C optics. Not planned beyond R2. |
 | 8 | Embedded teacher→student perception on i.MX95 | E3, E4 | Open; depends on track 3. |
@@ -147,7 +147,7 @@ The earlier roadmap listed twelve increments and marked 7–12 "Done". Their tru
 | Increment | Original gate (abridged) | Now | True status | Reason |
 |---|---|---|---|---|
 | 1 Simulation loop | Observation changes motion; seeded runs reproduce; disturbance, delay, dropout tested | foundation of all tracks | done (A) | — |
-| 2 Control baseline | PBVS / IBVS baselines, line following, sweep, explicit failure status | G1a, G4 | done (A) | One start pose only; the systematic comparison is G1. |
+| 2 Control baseline | PBVS / IBVS baselines, line following, sweep, explicit failure status | G1a, G4 | done (A) | One start pose only; the multi-start, four-law comparison is G1 (tiers A and B). |
 | 3 Real image operators | External-camera localisation, metric motion, open-loop baseline | G2a | done (B) | — |
 | 4 Unknown contours | Ordered metric contour and offset path; "compare classical and learned segmentation where practical" | P1, G2b, L1 | **partial** (B) | No learned segmentation has run; the suite scenario does not apply its offset (H1). |
 | 5 Eye-in-hand feedback | Follow a held-out contour, beat open loop, hold/stop on loss | G2 | done (B) | — |
@@ -163,7 +163,7 @@ Experiments in [`docs/EXPERIMENTS.md`](EXPERIMENTS.md):
 
 | Experiment | Roadmap items | Status |
 |---|---|---|
-| E0 Ideal visual feedback | G1a, G4 (line following), then G1 | done at tier A for one start pose; multi-start comparison open (G1) |
+| E0 Ideal visual feedback | G1a, G4 (line following), then G1 | done at tier A for one start pose; multi-start four-law comparison measured in G1 (tiers A and B) |
 | E1 External-camera metric guidance | G2a | done (B), line case |
 | E2 Unknown planar contour | P1, P8, L1 | classical done (B); learned comparison open |
 | E3 Dynamic object tracking | G4, P3, L3 | classical done (B); learned comparison open |
