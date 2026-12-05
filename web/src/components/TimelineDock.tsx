@@ -1,0 +1,507 @@
+import { useMemo, useState } from "react";
+import { LineChart, seriesColour, type Series } from "@vitavision/charts";
+import { Button, Tooltip } from "@vitavision/ui";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Pause,
+  Play,
+  RotateCcw,
+} from "lucide-react";
+import { useGuidanceStore, type PlaybackSpeed } from "../store/useGuidanceStore";
+import {
+  chartOverlays,
+  gatesOf,
+  stepAtTime,
+  timelineEvents,
+  type TimelineEvent,
+} from "../lib/runModel";
+import type { RunResponse } from "../types/api";
+import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
+
+/** Height of the transport row; the dock never shrinks below it so play controls stay reachable. */
+export const TRANSPORT_H = 46;
+
+const SPEED_OPTIONS: ChoiceOption<"0.25" | "0.5" | "1" | "2">[] = [
+  { value: "0.25", label: "0.25×" },
+  { value: "0.5", label: "0.5×" },
+  { value: "1", label: "1×" },
+  { value: "2", label: "2×" },
+];
+
+const EVENT_DOT: Record<TimelineEvent["tone"], string> = {
+  warn: "bg-amber-400",
+  normal: "bg-emerald-400",
+  defect: "bg-rose-500",
+  muted: "bg-sky-400",
+};
+
+function Transport({
+  open,
+  onToggleOpen,
+}: {
+  open: boolean;
+  onToggleOpen: () => void;
+}) {
+  const runData = useGuidanceStore((s) => s.runData);
+  const stepIndex = useGuidanceStore((s) => s.stepIndex);
+  const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
+  const playing = useGuidanceStore((s) => s.playing);
+  const setPlaying = useGuidanceStore((s) => s.setPlaying);
+  const togglePlay = useGuidanceStore((s) => s.togglePlay);
+  const playbackSpeed = useGuidanceStore((s) => s.playbackSpeed);
+  const setPlaybackSpeed = useGuidanceStore((s) => s.setPlaybackSpeed);
+
+  const steps = runData?.log.steps ?? [];
+  const total = steps.length;
+  const current = steps[stepIndex];
+  const endT = steps[total - 1]?.sim_time_s ?? 0;
+
+  return (
+    <div
+      className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-3"
+      style={{ height: TRANSPORT_H }}
+    >
+      <div className="flex items-center gap-1">
+        <Tooltip content="Back to start">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setPlaying(false);
+              setStepIndex(0);
+            }}
+            aria-label="Back to start"
+          >
+            <RotateCcw className="size-3.5" />
+          </Button>
+        </Tooltip>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => setStepIndex(stepIndex - 1)}
+          disabled={stepIndex <= 0}
+          aria-label="Previous step"
+        >
+          <ChevronLeft className="size-3.5" />
+        </Button>
+        <Tooltip content="Replays the recorded run at the chosen speed. It does not re-run the simulation.">
+          <Button size="sm" onClick={togglePlay} disabled={total === 0} className="w-34">
+            {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+            {playing ? "Pause" : "Play recording"}
+          </Button>
+        </Tooltip>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => setStepIndex(stepIndex + 1)}
+          disabled={stepIndex >= total - 1}
+          aria-label="Next step"
+        >
+          <ChevronRight className="size-3.5" />
+        </Button>
+      </div>
+
+      <ChoiceGroup
+        ariaLabel="Playback speed (times real time)"
+        value={String(playbackSpeed) as "0.25" | "0.5" | "1" | "2"}
+        options={SPEED_OPTIONS}
+        onValueChange={(v) => setPlaybackSpeed(Number(v) as PlaybackSpeed)}
+        className="shrink-0 flex-nowrap"
+      />
+
+      <input
+        type="range"
+        min={0}
+        max={Math.max(0, total - 1)}
+        value={stepIndex}
+        disabled={total === 0}
+        onChange={(e) => {
+          setPlaying(false);
+          setStepIndex(Number(e.target.value));
+        }}
+        aria-label="Timeline position (simulation step)"
+        className="h-1.5 min-w-20 flex-1 cursor-pointer accent-[var(--color-signal)]"
+      />
+
+      <span className="w-40 shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-fg-muted">
+        {current
+          ? `t ${current.sim_time_s.toFixed(2)} / ${endT.toFixed(2)} s · step ${stepIndex}`
+          : "no run"}
+      </span>
+
+      <Tooltip content={open ? "Hide plots" : "Show plots"}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onToggleOpen}
+          aria-label={open ? "Hide plots" : "Show plots"}
+          aria-expanded={open}
+        >
+          {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+        </Button>
+      </Tooltip>
+    </div>
+  );
+}
+
+interface RefLine {
+  value: number;
+  label: string;
+}
+
+/** y range that holds the data, the reference lines and zero, with a little headroom. */
+function yRange(values: number[], refs: number[], includeZero = true): [number, number] {
+  const all = [...values, ...refs, ...(includeZero ? [0] : [])].filter(Number.isFinite);
+  if (all.length === 0) return [-1, 1];
+  let lo = Math.min(...all);
+  let hi = Math.max(...all);
+  if (hi - lo < 1e-9) {
+    lo -= 1;
+    hi += 1;
+  }
+  const pad = (hi - lo) * 0.08;
+  return [lo - pad, hi + pad];
+}
+
+/**
+ * Observation age is a sawtooth: it resets to the delay when an image arrives and grows until
+ * the next one. Per image (same `seq`) we draw two lines: the age on arrival (the pipeline
+ * delay) and the age just before the next image replaces it (the worst the controller acts
+ * on). Lost steps lift the pen, so dropouts show as gaps.
+ */
+function ageEnvelope(steps: RunResponse["log"]["steps"]): Series[] {
+  const fresh: { x: number; y: number }[] = [];
+  const worst: { x: number; y: number }[] = [];
+  let i = 0;
+  while (i < steps.length) {
+    const st = steps[i]!;
+    if (st.observation.status === "lost") {
+      fresh.push({ x: st.sim_time_s, y: NaN });
+      worst.push({ x: st.sim_time_s, y: NaN });
+      i++;
+      continue;
+    }
+    const seq = st.observation.seq;
+    let j = i;
+    while (
+      j + 1 < steps.length &&
+      seq != null &&
+      steps[j + 1]!.observation.seq === seq &&
+      steps[j + 1]!.observation.status !== "lost"
+    ) {
+      j++;
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = i; k <= j; k++) {
+      const a = steps[k]!.observation.age_ms;
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, a);
+    }
+    fresh.push({ x: st.sim_time_s, y: lo });
+    worst.push({ x: steps[j]!.sim_time_s, y: hi });
+    i = j + 1;
+  }
+  return [
+    { name: "Just before next image", colour: seriesColour(0), points: worst },
+    { name: "On arrival", colour: seriesColour(1), points: fresh },
+  ];
+}
+
+function ChartCard({
+  title,
+  unit,
+  caption,
+  series,
+  refs,
+  readout,
+  hovering,
+  xEnd,
+  overlays,
+  cursor,
+  onHover,
+  onPick,
+}: {
+  title: string;
+  unit: string;
+  caption: string;
+  series: Series[];
+  refs: RefLine[];
+  /** value text at the hovered time, or at the playhead; the swatch ties it to its line */
+  readout: { label: string; text: string; colour?: string }[];
+  hovering: boolean;
+  xEnd: number;
+  overlays: ReturnType<typeof chartOverlays>;
+  cursor: number;
+  onHover: (t: number | null) => void;
+  onPick: (t: number) => void;
+}) {
+  const yDomain = useMemo(() => {
+    const vals: number[] = [];
+    for (const s of series) {
+      s.points.forEach((p, i) => {
+        vals.push(p.y);
+        if (s.band) vals.push(s.band.lower[i] ?? NaN, s.band.upper[i] ?? NaN);
+      });
+    }
+    return yRange(vals, refs.map((r) => r.value));
+  }, [series, refs]);
+
+  return (
+    <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1">
+      <figcaption className="truncate text-xs font-semibold text-fg">
+        {title} <span className="font-normal text-fg-muted">({unit})</span>
+      </figcaption>
+      {/* Fixed-height row: legend on the left, value at hover/playhead on the right. */}
+      <div className="flex h-4 items-center justify-between gap-2 overflow-hidden whitespace-nowrap">
+        <span
+          className={`flex min-w-0 items-center gap-2 font-mono text-[11px] ${hovering ? "text-signal" : "text-fg"}`}
+          aria-live="off"
+        >
+          {readout.map((r) => (
+            <span key={r.label} className="flex items-center gap-1">
+              {r.colour && (
+                <span className="inline-block h-0.5 w-3 shrink-0 rounded" style={{ backgroundColor: r.colour }} />
+              )}
+              {r.text}
+            </span>
+          ))}
+        </span>
+      </div>
+      <LineChart
+        series={series}
+        label={`${title} in ${unit} over simulated time`}
+        xLabel="time (s)"
+        variant="fluid"
+        height={116}
+        xDomain={[0, xEnd]}
+        yDomain={yDomain}
+        showLegend={false}
+        bands={overlays.bands}
+        markers={overlays.markers}
+        cursor={cursor}
+        onHover={onHover}
+        onPick={onPick}
+        underlay={(x, y) => (
+          <g pointerEvents="none">
+            {refs.map((r) => {
+              const py = y.project(r.value);
+              const x0 = x.project(x.domain[0]);
+              const x1 = x.project(x.domain[1]);
+              return (
+                <g key={r.label}>
+                  <line
+                    x1={x0}
+                    x2={x1}
+                    y1={py}
+                    y2={py}
+                    strokeDasharray="4 3"
+                    strokeWidth={1}
+                    className="stroke-amber-500"
+                  />
+                  <text
+                    x={x1 - 3}
+                    y={r.value >= 0 ? py - 3 : py + 10}
+                    textAnchor="end"
+                    fontSize={9}
+                    className="fill-amber-500"
+                  >
+                    {r.label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+        className="mt-0.5"
+      />
+      <p className="mt-0.5 text-[11px] leading-snug text-fg-muted">
+        {caption}
+      </p>
+    </figure>
+  );
+}
+
+function EventChips({ events, run }: { events: TimelineEvent[]; run: RunResponse }) {
+  const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
+  const setPlaying = useGuidanceStore((s) => s.setPlaying);
+  if (events.length === 0) return null;
+  return (
+    <div className="flex h-6 shrink-0 items-center gap-1.5 overflow-hidden border-b border-line/60 px-3 text-[11px] text-fg-muted">
+      <span className="shrink-0">Events (click to jump):</span>
+      {events.slice(0, 12).map((e) => (
+        <button
+          key={e.id}
+          type="button"
+          onClick={() => {
+            setPlaying(false);
+            setStepIndex(stepAtTime(run, e.t0));
+          }}
+          className="flex shrink-0 items-center gap-1 rounded-control border border-line px-1.5 leading-4 hover:border-fg-muted/60 hover:text-fg focus-visible:outline-2 focus-visible:outline-signal"
+        >
+          <span className={`inline-block size-1.5 rounded-full ${EVENT_DOT[e.tone]}`} />
+          <span className="max-w-48 truncate">{e.label}</span>
+          <span className="font-mono">
+            {e.t0.toFixed(2)}
+            {e.t1 != null ? `–${e.t1.toFixed(2)}` : ""} s
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Plots({ run }: { run: RunResponse }) {
+  const stepIndex = useGuidanceStore((s) => s.stepIndex);
+  const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
+  const setPlaying = useGuidanceStore((s) => s.setPlaying);
+  const [hoverT, setHoverT] = useState<number | null>(null);
+
+  const steps = run.log.steps;
+  const endT = steps[steps.length - 1]?.sim_time_s ?? 1;
+  const gates = useMemo(() => gatesOf(run), [run]);
+  const events = useMemo(() => timelineEvents(run), [run]);
+  const overlays = useMemo(() => chartOverlays(events), [events]);
+
+  const model = useMemo(() => {
+    const t = steps.map((s) => s.sim_time_s);
+    const hasSigma = steps.some((s) => s.observation.sigma_lat_mm != null);
+    const crossTrue = steps.map((s) => s.error.cross_track_mm);
+    const est = steps.map((s) => s.observation.observed_lateral_mm ?? NaN);
+    const two = steps.map((s) =>
+      s.observation.observed_lateral_mm != null && s.observation.sigma_lat_mm != null
+        ? 2 * s.observation.sigma_lat_mm
+        : NaN,
+    );
+    const crossSeries: Series[] = [
+      { name: "True error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: crossTrue[i]! })) },
+    ];
+    if (hasSigma) {
+      crossSeries.push({
+        name: "Camera estimate",
+        colour: seriesColour(1),
+        points: t.map((x, i) => ({ x, y: est[i]! })),
+        band: {
+          lower: est.map((e, i) => e - two[i]!),
+          upper: est.map((e, i) => e + two[i]!),
+          label: "± 2σ",
+        },
+      });
+    }
+    const yaw = steps.map((s) => s.error.yaw_deg);
+    const age = steps.map((s) => (s.observation.status === "lost" ? NaN : s.observation.age_ms));
+    const manip = steps.map((s) => s.manipulability);
+    return {
+      hasSigma,
+      crossTrue,
+      est,
+      two,
+      yaw,
+      age,
+      manip,
+      crossSeries,
+      yawSeries: [{ name: "Yaw error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: yaw[i]! })) }] as Series[],
+      ageSeries: ageEnvelope(steps),
+      manipSeries: [{ name: "Manipulability", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: manip[i]! })) }] as Series[],
+    };
+  }, [steps]);
+
+  const idx = hoverT != null ? stepAtTime(run, hoverT) : stepIndex;
+  const hovering = hoverT != null;
+  const fmt = (v: number | undefined, d: number) => (v != null && Number.isFinite(v) ? v.toFixed(d) : "—");
+  const playT = steps[stepIndex]?.sim_time_s ?? 0;
+
+  const pick = (t: number) => {
+    setPlaying(false);
+    setStepIndex(stepAtTime(run, t));
+  };
+  const common = { xEnd: endT, overlays, cursor: playT, onHover: setHoverT, onPick: pick, hovering };
+
+  const crossRefs: RefLine[] =
+    gates.crossTrackRmsMm != null
+      ? [
+          { value: gates.crossTrackRmsMm, label: `RMS limit ${gates.crossTrackRmsMm} mm` },
+          { value: -gates.crossTrackRmsMm, label: `−${gates.crossTrackRmsMm} mm` },
+        ]
+      : [];
+  const yawRefs: RefLine[] =
+    gates.yawRmsDeg != null
+      ? [
+          { value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` },
+          { value: -gates.yawRmsDeg, label: `−${gates.yawRmsDeg}°` },
+        ]
+      : [];
+  const manipRefs: RefLine[] =
+    gates.manipulabilityGuard != null
+      ? [{ value: gates.manipulabilityGuard, label: `guard ${gates.manipulabilityGuard}` }]
+      : [];
+
+  const estText =
+    model.hasSigma && Number.isFinite(model.est[idx] ?? NaN)
+      ? `${fmt(model.est[idx], 2)}±${fmt(model.two[idx], 2)}`
+      : "";
+
+  return (
+    <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <EventChips events={events} run={run} />
+      <div className="grid grid-cols-2 gap-2 p-2 @3xl:grid-cols-4">
+        <ChartCard
+          title="Cross-track error"
+          unit="mm"
+          caption={`Sideways distance from the target path. Good: near 0, inside the dashed limit.${model.hasSigma ? " Two lines: true error, and the camera's estimate with its ±2σ band." : ""}`}
+          series={model.crossSeries}
+          refs={crossRefs}
+          readout={[
+            { label: "true", text: fmt(model.crossTrue[idx], 2), colour: seriesColour(0) },
+            ...(estText
+              ? [{ label: "est", text: estText, colour: seriesColour(1) }]
+              : []),
+          ]}
+          {...common}
+        />
+        <ChartCard
+          title="Yaw error"
+          unit="°"
+          caption="How far the tool is rotated from the contour direction. Good: near 0, inside the dashed limit."
+          series={model.yawSeries}
+          refs={yawRefs}
+          readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
+          {...common}
+        />
+        <ChartCard
+          title="Observation age"
+          unit="ms"
+          caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
+          series={model.ageSeries}
+          refs={[]}
+          readout={[
+            { label: "now", text: fmt(model.age[idx], 0) },
+          ]}
+          {...common}
+        />
+        <ChartCard
+          title="Manipulability"
+          unit="unitless"
+          caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
+          series={model.manipSeries}
+          refs={manipRefs}
+          readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
+          {...common}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function TimelineDock({ open, onToggleOpen }: { open: boolean; onToggleOpen: () => void }) {
+  const runData = useGuidanceStore((s) => s.runData);
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+      <Transport open={open} onToggleOpen={onToggleOpen} />
+      {open && runData && <Plots run={runData} />}
+    </div>
+  );
+}

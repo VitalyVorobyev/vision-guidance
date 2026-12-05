@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { Line } from "@react-three/drei";
 import {
@@ -9,6 +10,11 @@ import {
 } from "@vitavision/three-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { ControllerStatus, Isometry3Json } from "../types/api";
+import { StalePill } from "./StalePill";
+
+const TARGET_COLOR = "#22d3ee"; // target path (true contour)
+const TRAVELLED_COLOR = "#f59e0b"; // path the tool has actually travelled
+const TARGET_POINT_COLOR = "#a3e635"; // where on the target the tool should be
 
 function transformObjMmToWorld(
   iso: Isometry3Json,
@@ -22,6 +28,9 @@ function transformObjMmToWorld(
   return [v.x, v.y, v.z];
 }
 
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** A link between two joints. Unit-height cylinder scaled to length, so no geometry is rebuilt per step. */
 function SegmentCylinder({
   a,
   b,
@@ -33,22 +42,35 @@ function SegmentCylinder({
   radius: number;
   color: string;
 }) {
-  const va = new THREE.Vector3(...a);
-  const vb = new THREE.Vector3(...b);
-  const diff = new THREE.Vector3().subVectors(vb, va);
+  const diff = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const len = diff.length();
   if (len < 1e-4) return null;
-  const mid = new THREE.Vector3().addVectors(va, vb).multiplyScalar(0.5);
-  const quat = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    diff.clone().normalize(),
-  );
+  const quat = new THREE.Quaternion().setFromUnitVectors(UP, diff.divideScalar(len));
   return (
-    <mesh position={[mid.x, mid.y, mid.z]} quaternion={quat}>
-      <cylinderGeometry args={[radius, radius, len, 14]} />
+    <mesh
+      position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]}
+      quaternion={quat}
+      scale={[1, len, 1]}
+    >
+      <cylinderGeometry args={[radius, radius, 1, 14]} />
       <meshStandardMaterial color={color} metalness={0.45} roughness={0.35} />
     </mesh>
   );
+}
+
+/**
+ * The travelled path. The whole run's polyline is uploaded once; playback only moves the
+ * draw range, instead of rebuilding a growing line geometry on every step.
+ */
+function TravelledTrail({ points, upTo }: { points: [number, number, number][]; upTo: number }) {
+  const ref = useRef<{ geometry: { instanceCount: number } } | null>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.geometry.instanceCount = Math.max(0, upTo);
+    invalidate();
+  }, [upTo, points, invalidate]);
+  if (points.length < 2) return null;
+  return <Line ref={ref as never} points={points} color={TRAVELLED_COLOR} lineWidth={2.5} />;
 }
 
 function LaserSheetFan({
@@ -93,6 +115,18 @@ function statusHex(status: ControllerStatus): string {
   return "#10b981";
 }
 
+function LegendRow({ color, label, dot }: { color: string; label: string; dot?: boolean }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span
+        className={`inline-block shrink-0 ${dot ? "size-2 rounded-full" : "h-0.5 w-3 rounded"}`}
+        style={{ backgroundColor: color }}
+      />
+      <span>{label}</span>
+    </div>
+  );
+}
+
 export function Viewport3D() {
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -111,11 +145,36 @@ export function Viewport3D() {
     return pts;
   }, [runData, step]);
 
-  const tcpTrail = useMemo<[number, number, number][]>(() => {
-    if (!runData) return [];
-    const slice = runData.log.steps.slice(0, stepIndex + 1);
-    return slice.map((s) => s.true_world_se3_tcp.translation);
-  }, [runData, stepIndex]);
+  // The target path in the workpiece's own frame: built once per run, posed by a group.
+  const contourLocal = useMemo<[number, number, number][]>(() => {
+    if (!runData || runData.true_contour_obj_mm.length === 0) return [];
+    const pts = runData.true_contour_obj_mm.map(
+      (p) => [p[0] / 1000, p[1] / 1000, 0.002] as [number, number, number],
+    );
+    pts.push(pts[0]!);
+    return pts;
+  }, [runData]);
+
+  // The point on the target path closest to the tool's footprint on the table.
+  const targetPoint = useMemo<[number, number, number] | null>(() => {
+    if (!step || trueContourPts.length === 0) return null;
+    const [tx, ty] = step.true_world_se3_tcp.translation;
+    let best = trueContourPts[0]!;
+    let bestD = Infinity;
+    for (const p of trueContourPts) {
+      const d = (p[0] - tx) ** 2 + (p[1] - ty) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }, [step, trueContourPts]);
+
+  const tcpPath = useMemo<[number, number, number][]>(
+    () => runData?.log.steps.map((s) => s.true_world_se3_tcp.translation) ?? [],
+    [runData],
+  );
 
   const laserProfile = step?.profile_3d_world_m ?? [];
   const normalArrow = useMemo<[number, number, number][]>(() => {
@@ -137,12 +196,20 @@ export function Viewport3D() {
 
   return (
     <SceneColorsProvider colors={{}}>
-      <div className="relative h-full w-full bg-ground">
+      <div className="flex h-full w-full flex-col bg-surface">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-line px-2.5 text-xs">
+          <span className="font-semibold whitespace-nowrap text-fg">3D scene</span>
+          <span className="truncate text-[11px] text-fg-muted">
+            Drag to orbit. Click a camera frustum to view through it.
+          </span>
+        </div>
+        <div className="relative min-h-0 flex-1 bg-ground">
         <SceneCanvas
           className="h-full w-full"
           up={[0, 0, 1]}
-          eye={[tc[0] + 0.72, tc[1] - 0.72, tc[2] + 0.62]}
-          target={[tc[0] * 0.65, tc[1] * 0.65, tc[2] + 0.16]}
+          // Frame the whole cell: robot base (origin), the arm, the table and the workpiece.
+          eye={[tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85]}
+          target={[tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2]}
           grid={1.4}
           label="UR5e visual guidance cell"
         >
@@ -155,8 +222,21 @@ export function Viewport3D() {
           </mesh>
 
           {/* True workpiece contour at current simulated time */}
-          {trueContourPts.length >= 2 && (
-            <Line points={trueContourPts} color="#22d3ee" lineWidth={2.2} />
+          {contourLocal.length >= 2 && (
+            <group
+              position={step.true_world_se3_object.translation}
+              quaternion={step.true_world_se3_object.rotation}
+            >
+              <Line points={contourLocal} color={TARGET_COLOR} lineWidth={2.8} />
+            </group>
+          )}
+
+          {/* Where the tool should be right now: the closest point on the target path */}
+          {targetPoint && (
+            <mesh position={targetPoint}>
+              <sphereGeometry args={[0.008, 16, 16]} />
+              <meshBasicMaterial color={TARGET_POINT_COLOR} />
+            </mesh>
           )}
 
           {/* E5 3D Laser profile, sheet fan, and Darboux surface normal */}
@@ -202,14 +282,8 @@ export function Viewport3D() {
             </group>
           )}
 
-          {/* Executed TCP trajectory trail */}
-          {tcpTrail.length >= 2 && (
-            <Line
-              points={tcpTrail}
-              color={statusHex(step.command.status)}
-              lineWidth={2.5}
-            />
-          )}
+          {/* Path the tool has actually travelled so far */}
+          <TravelledTrail points={tcpPath} upTo={stepIndex} />
 
           {/* TCP frame */}
           <group
@@ -252,22 +326,28 @@ export function Viewport3D() {
           </group>
         </SceneCanvas>
 
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface/85 px-2 py-1 text-[11px] text-fg backdrop-blur-xs">
-          <span className="inline-block size-2 rounded-full bg-cyan-400" />
-          <span>True Contour</span>
-          <span
-            className="ml-1 inline-block size-2 rounded-full"
-            style={{ backgroundColor: statusHex(step.command.status) }}
-          />
-          <span>TCP Trail</span>
+        <StalePill />
+        <div className="pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs">
+          <LegendRow color={TARGET_COLOR} label="Target path (to follow)" />
+          <LegendRow color={TRAVELLED_COLOR} label="Travelled path (so far)" />
+          <LegendRow color={TARGET_POINT_COLOR} dot label="Target point (nearest now)" />
           {laserProfile.length >= 2 && (
-            <>
-              <span className="ml-1 inline-block size-2 rounded-full bg-red-500" />
-              <span>Laser 3D</span>
-              <span className="ml-1 inline-block size-2 rounded-full bg-purple-500" />
-              <span>Normal</span>
-            </>
+            <LegendRow color="#ef4444" label="Laser stripe" />
           )}
+          {normalArrow.length === 2 && <LegendRow color="#a855f7" label="Surface normal" />}
+          <div className="mt-0.5 flex items-center gap-1.5 border-t border-line/60 pt-1 font-mono">
+            <span
+              className="inline-block size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: statusHex(step.command.status) }}
+            />
+            <span>
+              error {step.error.cross_track_mm >= 0 ? "+" : "−"}
+              {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · yaw{" "}
+              {step.error.yaw_deg >= 0 ? "+" : "−"}
+              {Math.abs(step.error.yaw_deg).toFixed(1)}° · {step.command.status}
+            </span>
+          </div>
+        </div>
         </div>
       </div>
     </SceneColorsProvider>

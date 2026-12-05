@@ -1,16 +1,69 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
-import { AppShell, NavRail, NavRailItem, StatusBar } from "@vitavision/workbench";
+import {
+  AppShell,
+  NavRail,
+  NavRailItem,
+  SplitPane,
+  StatusBar,
+} from "@vitavision/workbench";
 import { Activity, Eye, GitCompare } from "lucide-react";
 import { CameraStage2D } from "./components/CameraStage2D";
 import { ComparePanel } from "./components/ComparePanel";
-import { ControlRail } from "./components/ControlRail";
-import { PlaybackBar } from "./components/PlaybackBar";
+import { Inspector } from "./components/Inspector";
 import { SweepPanel } from "./components/SweepPanel";
-import { TelemetryPanel } from "./components/TelemetryPanel";
+import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
+import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { useGuidanceStore, type WorkspaceTab } from "./store/useGuidanceStore";
+
+const DOCK_KEY = "vision-guidance-dock-h";
+const DOCK_DEFAULT = 340;
+
+/** 3D scene and camera side by side, the timeline dock (transport + plots) underneath. */
+function StudioMain() {
+  const [dockH, setDockH] = useState<number>(() => {
+    const saved = Number(window.localStorage.getItem(DOCK_KEY));
+    // Default: ~38% of the window so short screens keep room for the views.
+    const fallback = Math.max(240, Math.min(DOCK_DEFAULT, Math.round(window.innerHeight * 0.38)));
+    return Number.isFinite(saved) && saved >= TRANSPORT_H ? saved : fallback;
+  });
+  const open = dockH > TRANSPORT_H + 8;
+  const [lastOpen, setLastOpen] = useState(() => Math.max(dockH, 240));
+
+  const resize = (h: number) => {
+    setDockH(h);
+    if (h > TRANSPORT_H + 8) {
+      setLastOpen(h);
+      window.localStorage.setItem(DOCK_KEY, String(Math.round(h)));
+    }
+  };
+
+  return (
+    <div className="h-full bg-ground">
+      <SplitPane
+        orientation="vertical"
+        sizedPane="end"
+        size={dockH}
+        onSizeChange={resize}
+        minSize={TRANSPORT_H}
+        maxSize="75%"
+        aria-label="Resize timeline dock"
+      >
+        <div className="grid h-full min-h-0 grid-cols-1 gap-px bg-line md:grid-cols-2">
+          <div className="min-h-0 min-w-0 overflow-hidden">
+            <Viewport3D />
+          </div>
+          <div className="min-h-0 min-w-0 overflow-hidden">
+            <CameraStage2D />
+          </div>
+        </div>
+        <TimelineDock open={open} onToggleOpen={() => resize(open ? TRANSPORT_H : lastOpen)} />
+      </SplitPane>
+    </div>
+  );
+}
 
 export function App() {
   const init = useGuidanceStore((s) => s.init);
@@ -18,6 +71,9 @@ export function App() {
   const setWorkspaceTab = useGuidanceStore((s) => s.setWorkspaceTab);
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
+  const dirty = useGuidanceStore((s) => s.paramsDirty);
+
+  usePlaybackClock();
 
   useEffect(() => {
     initTheme();
@@ -29,17 +85,7 @@ export function App() {
 
   const mainSurface =
     workspaceTab === "studio" ? (
-      <div className="flex h-full flex-col overflow-hidden bg-ground">
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-px bg-line xl:grid-cols-2">
-          <div className="min-h-0 overflow-hidden">
-            <Viewport3D />
-          </div>
-          <div className="min-h-0 overflow-hidden">
-            <CameraStage2D />
-          </div>
-        </div>
-        <PlaybackBar />
-      </div>
+      <StudioMain />
     ) : workspaceTab === "compare" ? (
       <ComparePanel />
     ) : (
@@ -50,9 +96,11 @@ export function App() {
     { label: "Scenario", value: runData?.log.scenario_id },
     { label: "Fidelity", value: runData?.log.fidelity },
     { label: "Seed", value: runData ? String(runData.log.seed) : undefined },
+    { label: "Run", value: runData ? (dirty ? "settings changed" : "up to date") : undefined },
   ];
 
   const statusEnd = [
+    { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
     {
       label: "CT RMS",
       value: summary ? `${summary.cross_track_rms_mm.toFixed(3)} mm` : undefined,
@@ -74,9 +122,9 @@ export function App() {
   return (
     <TooltipProvider>
       <AppShell
-        storageKey="vision-guidance-shell"
-        leftSize={{ defaultSize: 300, minSize: 260, maxSize: 420, collapsible: true }}
-        rightSize={{ defaultSize: 410, minSize: 320, maxSize: 640, collapsible: true }}
+        storageKey="vision-guidance-shell-v2"
+        rightSize={{ defaultSize: 360, minSize: 300, maxSize: 560, collapsible: true }}
+        rightLabel="Inspector"
         header={<Toolbar />}
         rail={
           <NavRail
@@ -92,9 +140,8 @@ export function App() {
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
           </NavRail>
         }
-        left={<ControlRail />}
         main={mainSurface}
-        right={<TelemetryPanel />}
+        right={workspaceTab === "studio" ? <Inspector /> : undefined}
         bottom={<StatusBar start={statusStart} end={statusEnd} />}
       />
       <Toaster />

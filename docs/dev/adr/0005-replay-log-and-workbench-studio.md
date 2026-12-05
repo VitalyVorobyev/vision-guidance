@@ -20,3 +20,10 @@
 
 - Zero simulation or metrology logic exists in frontend code; UI is a pure deterministic replay/control consumer.
 - Both live local runs and offline saved `ExperimentLog` files share the same visualization pipeline.
+
+## Amendment (Studio redesign)
+
+- **Frames**: for image-based runners `vg-server` captures the exact eye-in-hand image fed to perception through a passive `vg_eval::EihFrameSink` and serves it (`source: "tracker_input"`, with the frame's own `step_index` / `sim_time_s`). On-demand re-rendering remains only as a labelled fallback (`source: "re_render"`) for analytical scenarios, runners without a sink, and the external camera. Encoded frames are cached per run; the run cache is LRU-bounded.
+- **Explanatory text is backend data**: each scenario's `goal`, `success_criteria` (generated from its `AcceptanceGate`), `pipeline` and `fidelity_note` come from `/api/scenarios`; the frontend holds no per-scenario prose.
+- **Layout**: the tabbed left rail and the telemetry column are replaced by a single right inspector (`Task | Scenario | Perturb | Control`) and a timeline dock under the 3D and camera views.
+
