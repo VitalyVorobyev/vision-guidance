@@ -6,19 +6,43 @@ use nalgebra::{Isometry3, Point2};
 use serde::{Deserialize, Serialize};
 
 /// Evidence fidelity tier attached to every run and metric table entry.
+///
+/// The five tiers are defined in `docs/dev/adr/0008-fidelity-vocabulary.md`. Only
+/// [`Self::Analytical`] and [`Self::SyntheticImage`] are produced by this workspace today.
+/// The tier describes where the *observations* came from; it says nothing about whether a
+/// learned model was involved. A replay manifest (`vg_eval::ReplayDatasetManifest`) is an
+/// ingestion format that can carry tier B, C or R data; it is not a tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FidelityTier {
-    /// Mode A: exact projected features with controlled synthetic perturbations.
+    /// Tier A — analytical: exact projected features with controlled synthetic perturbations;
+    /// no image is formed.
     Analytical,
-    /// Mode B: fast synthetic grayscale images with SDF blur and seeded sensor noise.
+    /// Tier B — synthetic image: fast rasterised grayscale images (SDF blur, seeded sensor
+    /// noise, procedural texture/glare) processed by the real perception operators.
     SyntheticImage,
-    /// Mode C: physically motivated rendering (Blender Cycles / optical models).
+    /// Tier C — physically rendered: images from an offline physically based renderer.
+    /// Not implemented; no tier C data exists.
     PhysicallyRendered,
-    /// Offline replay of logged real sensor/robot streams.
+    /// Tier R — replayed real: recorded real camera/robot streams replayed offline.
+    /// The ingestion path exists; no real data has been recorded.
     ReplayedReal,
-    /// Live hardware cell execution.
+    /// Tier L — live hardware: a physical cell in the loop. Not implemented; kept out of CI.
     LivePhysical,
+}
+
+impl FidelityTier {
+    /// Single-letter tier code used in documentation and reports (`A`, `B`, `C`, `R`, `L`).
+    #[must_use]
+    pub const fn code(self) -> char {
+        match self {
+            Self::Analytical => 'A',
+            Self::SyntheticImage => 'B',
+            Self::PhysicallyRendered => 'C',
+            Self::ReplayedReal => 'R',
+            Self::LivePhysical => 'L',
+        }
+    }
 }
 
 /// Logical camera identifier.
@@ -587,7 +611,8 @@ pub struct RunSummary {
     /// Empirical 95% uncertainty credible-interval coverage percentage.
     #[serde(default)]
     pub uncertainty_coverage_95_pct: Option<f64>,
-    /// Optional semantic prior provenance string (`"provider · model_version · license"`).
+    /// Optional region-prior provenance string (`"provider · model_version · license"`).
+    /// `truth_perturbed_sim` marks a simulated prior derived from ground truth, not a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_provenance: Option<String>,
     /// Overall pass/fail verdict against the scenario's declared gate.

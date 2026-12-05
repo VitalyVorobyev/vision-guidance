@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
+from vg_ml.backends import PLANNED_BACKENDS, get_backend
 from vg_ml.protocol import PriorProposal, ProposeRequest, TaskPrompt
 from vg_ml.server import app
 
@@ -34,3 +36,32 @@ def test_propose_roundtrip_on_synthetic_plate() -> None:
     assert 110.0 <= max(xs) <= 120.0
     assert 30.0 <= min(ys) <= 40.0
     assert 80.0 <= max(ys) <= 90.0
+
+
+def test_numpy_backend_is_the_only_implemented_backend() -> None:
+    backend = get_backend("numpy")
+    assert backend.name == "numpy_coarse_segment"
+    # Provenance must name the algorithm that ran, never a learned model.
+    for field in (backend.name, backend.model_version):
+        assert "sam" not in field.lower()
+        assert "dino" not in field.lower()
+
+
+@pytest.mark.parametrize("name", PLANNED_BACKENDS)
+def test_planned_learned_backends_fail_loudly_instead_of_falling_back(name: str) -> None:
+    with pytest.raises(NotImplementedError, match="not implemented"):
+        get_backend(name)
+
+
+def test_unknown_backend_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown backend"):
+        get_backend("does_not_exist")
+
+
+def test_server_reports_unimplemented_backend_as_501(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VG_ML_BACKEND", "sam2")
+    img = np.full((8, 8), 30, dtype=np.uint8)
+    req = ProposeRequest(width=8, height=8, image_u8_b64=base64.b64encode(img.tobytes()).decode("ascii"))
+    resp = TestClient(app).post("/propose", json=req.model_dump())
+    assert resp.status_code == 501
+    assert "not implemented" in resp.json()["detail"]

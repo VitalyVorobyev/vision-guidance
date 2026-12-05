@@ -44,4 +44,3 @@ class PriorProposal(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     boundary_px: list[list[float]]
     closed: bool
-    semantic_anchor_px: Optional[list[float]] = None

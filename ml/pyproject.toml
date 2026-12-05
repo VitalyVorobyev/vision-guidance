@@ -1,7 +1,7 @@
 [project]
 name = "vg-ml-sidecar"
 version = "0.1.0"
-description = "Optional Python semantic region prior sidecar (SAM2/FastSAM/DINOv3) for vision-guidance"
+description = "Optional Python region-prior sidecar for vision-guidance (NumPy baseline only; no learned model integrated yet)"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [

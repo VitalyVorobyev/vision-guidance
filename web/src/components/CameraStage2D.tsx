@@ -161,7 +161,7 @@ export function CameraStage2D() {
                 <StageToolbarDivider />
                 <StageLayersMenu
                   layers={[
-                    { id: "prior", label: "Semantic Prior", swatch: "#f59e0b", visible: showPrior },
+                    { id: "prior", label: "Coarse Prior", swatch: "#f59e0b", visible: showPrior },
                     {
                       id: "refined",
                       label: "Subpixel Refined",

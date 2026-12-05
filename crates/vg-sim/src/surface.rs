@@ -1,5 +1,5 @@
 //! Parametric 3D curved surfaces with engraved V-groove seams, analytical Darboux frames,
-//! ray/laser-sheet intersection, and Mode B Gaussian laser-stripe image synthesis.
+//! ray/laser-sheet intersection, and tier B Gaussian laser-stripe image synthesis.
 
 use nalgebra::{Isometry3, Point3, Rotation3, Translation3, Vector3};
 use serde::{Deserialize, Serialize};
@@ -252,7 +252,7 @@ impl Surface3D {
     }
 }
 
-/// Render a realistic Mode B grayscale laser-stripe image (`320×240`) by intersecting
+/// Render a realistic tier B grayscale laser-stripe image (`320×240`) by intersecting
 /// `true_laser_plane` with `surface` and projecting the 3D stripe into `true_cam`.
 #[must_use]
 pub fn render_laser_stripe_image(

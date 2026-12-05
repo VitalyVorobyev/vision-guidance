@@ -246,6 +246,13 @@ pub fn summarize_run(
     if gate.expect_stopped && !saw_stopped {
         failure_reasons.push("expected controller to latch Stopped on observation loss".to_owned());
     }
+    // Accepting an injected false relocalization proposal is a failure in every scenario;
+    // the count is non-zero only when `inject_false_proposals` is set and the gate let one in.
+    if false_recovery_count > 0 {
+        failure_reasons.push(format!(
+            "false_recovery_count {false_recovery_count} > 0 (injected false relocalization proposal accepted)"
+        ));
+    }
 
     RunSummary {
         total_steps,

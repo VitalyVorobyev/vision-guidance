@@ -20,3 +20,8 @@ Closed-loop visual contour following (E1, E2, E4) requires deterministic, sub-mi
 
 - Zero forked edge/contour/offset code; `vision-metrology` handles all image operators.
 - Closed-loop E4 tests run deterministically in milliseconds per simulation.
+
+## Amendment (2026-12-05, roadmap and docs clean-up)
+
+- **Vocabulary**: "Mode B" in this ADR is **tier B (synthetic image)** in the vocabulary of [ADR 0008](0008-fidelity-vocabulary.md). The rasteriser is a fast signed-distance renderer with blur, noise, procedural texture and glare. It is not a physically based renderer and its images are not real images.
+- **Timing**: "sub-millisecond image synthesis" and "closed-loop E4 tests run deterministically in milliseconds per simulation" are not what is measured. The closed-loop E4 scenario (`e4_eye_in_hand_contour_follow`, 4.49 s simulated, 450 steps, 20 Hz camera) takes about **4–6 s wall-clock in a debug build** (5.8 s measured on the development machine on 2026-12-05) and about **0.36 s in a release build** on the same machine. Analytical (tier A) runs are in the millisecond range (about 20 ms debug, 1.5 ms release for `e0_pbvs_converge`). The run is deterministic for a fixed seed; that part of the claim holds.

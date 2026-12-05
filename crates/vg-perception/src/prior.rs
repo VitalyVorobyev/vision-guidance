@@ -1,10 +1,27 @@
-//! Exchangeable semantic region/prior providers separated from deterministic
+//! Exchangeable coarse region-prior providers separated from deterministic
 //! subpixel metrology (`vision-metrology::measure::EdgeTracker`).
 //!
 //! A [`RegionPriorProvider`] takes an image and a [`TaskPrompt`] and returns a coarse
 //! [`PriorProposal`] in pixel coordinates with explicit provenance metadata.
 //! [`extract_contour_from_prior`] then refines that coarse proposal on image gradients
 //! via two-pass subpixel [`EdgeTracker`] and lifts both curves onto the workplane.
+//!
+//! # What is and is not implemented
+//!
+//! No learned model is integrated. The providers in this module are:
+//!
+//! - [`ClassicalOtsuProvider`] — classical thresholding, computed from the image.
+//! - [`PerturbedMaskPriorProvider`] — a **simulation** of a coarse segmenter: it perturbs a
+//!   polygon handed to it by the evaluation harness, which derives that polygon from ground
+//!   truth. It never looks at the image.
+//! - [`JsonFilePriorProvider`] — replays a stored [`PriorProposal`]; the files bundled under
+//!   `assets/priors/` were written from the simulated provider above.
+//! - `HttpPriorClient` (feature `ml-bridge`) — transport to the Python sidecar, whose only
+//!   implemented backend is a NumPy threshold baseline.
+//!
+//! Results obtained with the simulated or frozen-simulated prior measure the classical
+//! refinement stage given a coarse boundary of a chosen error level. They are not evidence
+//! about any learned model. See `docs/dev/adr/0008-fidelity-vocabulary.md`.
 
 use std::path::Path;
 use std::time::Instant;
@@ -55,14 +72,17 @@ impl Default for TaskPrompt {
     }
 }
 
-/// Coarse pixel-space boundary proposal emitted by a semantic or classical provider.
+/// Coarse pixel-space boundary proposal emitted by a learned, simulated or classical provider.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PriorProposal {
-    /// Provider identifier (e.g., `"classical_otsu"`, `"perturbed_neural_sim"`, `"sam2_tiny"`).
+    /// Provider identifier (e.g. `"classical_otsu"`, `"truth_perturbed_sim"`). Must name
+    /// what actually produced the boundary; a learned-model name is only valid on output
+    /// that a learned model produced.
     pub provider: String,
     /// Model / algorithm version tag.
     pub model_version: String,
-    /// Model license identifier for auditability.
+    /// License identifier of the model or algorithm for auditability (`"n/a"` for the
+    /// simulated provider, which uses no model).
     pub license: String,
     /// Wall-clock inference time in milliseconds.
     pub wall_ms: f64,
@@ -72,9 +92,6 @@ pub struct PriorProposal {
     pub boundary_px: Vec<[f32; 2]>,
     /// Whether `boundary_px` represents a closed loop.
     pub closed: bool,
-    /// Optional semantic anchor pixel `[u, v]` (used by E6 teach-and-repeat).
-    #[serde(default)]
-    pub semantic_anchor_px: Option<[f32; 2]>,
 }
 
 impl PriorProposal {
@@ -88,7 +105,7 @@ impl PriorProposal {
     }
 }
 
-/// Pluggable interface for semantic / coarse boundary prior providers.
+/// Pluggable interface for coarse boundary prior providers.
 pub trait RegionPriorProvider {
     /// Unique provider name.
     fn name(&self) -> &str;
@@ -191,8 +208,6 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
                 [p.x, p.y]
             })
             .collect();
-        let anchor = centroid_px(&boundary_px);
-
         Ok(PriorProposal {
             provider: self.name().to_owned(),
             model_version: "otsu-c8-v1".to_owned(),
@@ -201,16 +216,29 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
             confidence: 0.85,
             boundary_px,
             closed: prompt.target_closed,
-            semantic_anchor_px: anchor,
         })
     }
 }
 
-/// Deterministic simulated neural-mask provider that emits a realistic coarse polygon
-/// perturbed along local normals (zero truth is ever passed into subpixel refinement).
+/// Provider label emitted by [`PerturbedMaskPriorProvider`].
+pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
+/// Algorithm version tag emitted by [`PerturbedMaskPriorProvider`]; it names no real model.
+pub const TRUTH_PERTURBED_SIM_VERSION: &str = "normal-jitter-bias-wobble-v1";
+/// License field emitted by [`PerturbedMaskPriorProvider`]: there is no model to license.
+pub const TRUTH_PERTURBED_SIM_LICENSE: &str = "n/a";
+
+/// Deterministic **simulation** of a coarse segmenter: perturbs a supplied polygon along
+/// its local normals with a constant bias, Gaussian jitter and a low-frequency wobble.
+///
+/// This is not a learned model and does not look at the image. The evaluation harness
+/// (`vg-eval`) builds `base_boundary_px` by projecting the true workpiece boundary through
+/// the true calibration, so the output is derived from ground truth and then degraded.
+/// The subpixel refinement that follows receives only the degraded polygon and the image.
+/// Results that use this provider characterise the refinement stage under a coarse prior of
+/// this error level; they must not be reported as learned-perception evidence.
 #[derive(Clone, Debug)]
 pub struct PerturbedMaskPriorProvider {
-    /// Unperturbed nominal coarse pixel polygon supplied by the scene generator.
+    /// Unperturbed pixel polygon supplied by the caller (truth-derived in `vg-eval`).
     pub base_boundary_px: Vec<[f32; 2]>,
     /// Whether the contour is closed.
     pub closed: bool,
@@ -227,7 +255,8 @@ pub struct PerturbedMaskPriorProvider {
 }
 
 impl PerturbedMaskPriorProvider {
-    /// Construct a realistic coarse neural segmentation simulator (~3.5 px bias + ~3 px noise).
+    /// Construct the simulator with its default error level: 3.6 px constant normal bias,
+    /// 3.0 px Gaussian normal jitter (1 sigma) and a 2.2 px three-lobe wobble.
     #[must_use]
     pub fn new(base_boundary_px: Vec<[f32; 2]>, closed: bool, seed: u64) -> Self {
         Self {
@@ -237,7 +266,7 @@ impl PerturbedMaskPriorProvider {
             jitter_std_px: 3.0,
             radial_bias_px: 3.6,
             wobble_amp_px: 2.2,
-            provider_label: "perturbed_neural_sim".to_owned(),
+            provider_label: TRUTH_PERTURBED_SIM_PROVIDER.to_owned(),
         }
     }
 }
@@ -280,21 +309,22 @@ impl RegionPriorProvider for PerturbedMaskPriorProvider {
             boundary_px.push([p_curr[0] + offset * nx, p_curr[1] + offset * ny]);
         }
 
-        let anchor = centroid_px(&boundary_px);
         Ok(PriorProposal {
             provider: self.provider_label.clone(),
-            model_version: "sam2-coarse-sim-v1".to_owned(),
-            license: "Apache-2.0".to_owned(),
+            model_version: TRUTH_PERTURBED_SIM_VERSION.to_owned(),
+            license: TRUTH_PERTURBED_SIM_LICENSE.to_owned(),
             wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
             confidence: 0.91,
             boundary_px,
             closed: self.closed,
-            semantic_anchor_px: anchor,
         })
     }
 }
 
 /// Offline frozen JSON prior provider for deterministic CI & regression playback without Python.
+///
+/// The provenance fields are whatever the file declares. Unknown JSON fields are ignored, so
+/// files written before `semantic_anchor_px` was removed from [`PriorProposal`] still load.
 #[derive(Clone, Debug)]
 pub struct JsonFilePriorProvider {
     proposal: PriorProposal,
@@ -332,6 +362,7 @@ impl RegionPriorProvider for JsonFilePriorProvider {
 }
 
 /// Optional HTTP client communicating with the Python `uv` sidecar (`/propose`).
+/// The sidecar currently implements only a NumPy threshold backend (no learned model).
 #[cfg(feature = "ml-bridge")]
 #[derive(Clone, Debug)]
 pub struct HttpPriorClient {
@@ -462,17 +493,8 @@ pub struct HybridAcquisitionOutcome {
     /// Mean pixel displacement between coarse prior and subpixel-refined stations.
     pub mean_refinement_shift_px: f64,
     /// Layered Studio overlay (`"semantic_prior"`, `"refined_edge"`, `"offset_contour"`, calipers).
+    /// `"semantic_prior"` is a legacy wire label for the coarse prior polygon, whatever its source.
     pub overlay: OverlaySnapshot2D,
-}
-
-fn centroid_px(pts: &[[f32; 2]]) -> Option<[f32; 2]> {
-    if pts.is_empty() {
-        return None;
-    }
-    let n = pts.len() as f32;
-    let sx = pts.iter().map(|p| p[0]).sum::<f32>();
-    let sy = pts.iter().map(|p| p[1]).sum::<f32>();
-    Some([sx / n, sy / n])
 }
 
 fn canonical_curve_from_proposal(prior: &PriorProposal) -> Result<Curve> {
@@ -752,4 +774,36 @@ pub fn extract_contour_from_prior(
         mean_refinement_shift_px,
         overlay,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_provider_declares_itself_as_simulation_and_names_no_model() {
+        let base = vec![[10.0, 10.0], [40.0, 10.0], [40.0, 30.0], [10.0, 30.0]];
+        let provider = PerturbedMaskPriorProvider::new(base, true, 7);
+        let img = Image::from_vec(4, 4, vec![0u8; 16]).unwrap();
+        let p = provider.propose(&img, &TaskPrompt::default()).unwrap();
+        assert_eq!(p.provider, TRUTH_PERTURBED_SIM_PROVIDER);
+        assert_eq!(p.model_version, TRUTH_PERTURBED_SIM_VERSION);
+        assert_eq!(p.license, TRUTH_PERTURBED_SIM_LICENSE);
+        let label = p.provenance_label().to_lowercase();
+        for model in ["sam", "dino", "neural", "apache"] {
+            assert!(!label.contains(model), "label `{label}` mentions `{model}`");
+        }
+    }
+
+    #[test]
+    fn prior_json_written_before_the_anchor_field_was_removed_still_loads() {
+        let json = r#"{
+            "provider": "legacy", "model_version": "v0", "license": "n/a",
+            "wall_ms": 0.0, "confidence": 0.5,
+            "boundary_px": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+            "closed": true, "semantic_anchor_px": [0.5, 0.5]
+        }"#;
+        let provider = JsonFilePriorProvider::from_json_str(json).unwrap();
+        assert_eq!(provider.name(), "legacy");
+    }
 }

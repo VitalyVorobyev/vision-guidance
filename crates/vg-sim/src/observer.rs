@@ -1,4 +1,4 @@
-//! Delayed/lossy observation queue and Mode A analytical observation generators.
+//! Delayed/lossy observation queue and tier A analytical observation generators.
 
 use std::collections::VecDeque;
 
@@ -178,7 +178,7 @@ pub fn project_target_points_with_calib(
     Some(out)
 }
 
-/// Mode A analytical 4-point observation for PBVS / IBVS (E0).
+/// Tier A analytical 4-point observation for PBVS / IBVS (E0).
 ///
 /// Projects true target points using `TrueCalibration` and adds seeded pixel
 /// noise, while stamping `assumed_world_se3_camera_at_capture` in the envelope.
@@ -218,7 +218,7 @@ pub fn observe_point_set_mode_a(
     Ok((ObservationStatus::Valid, 1.0, Some(obs)))
 }
 
-/// Mode A analytical local straight-edge observation for E0 line-following.
+/// Tier A analytical local straight-edge observation for E0 line-following.
 ///
 /// Projects points from the true edge (`y = 0` in `true_world_se3_object`) into
 /// `cam_eih` using `TrueCalibration`, injects pixel noise, and reconstructs the
@@ -325,7 +325,7 @@ pub fn observe_local_edge_mode_a(
     ];
     let lateral_error_mm = delta_mm[0] * normal_world[0] + delta_mm[1] * normal_world[1];
 
-    // Propagate Mode A analytical measurement + calibration covariance.
+    // Propagate tier A analytical measurement + calibration covariance.
     let mid_px = pixels[pixels.len() / 2];
     let p0 = pixel_to_plane(
         &vm_cam,

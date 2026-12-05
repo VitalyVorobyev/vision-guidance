@@ -9,6 +9,7 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 3. Implement scoped changes with regression tests.
 4. Update long-term context docs in the same PR:
    - [`docs/dev/status.md`](docs/dev/status.md) with implemented capabilities, measured metrics (with fidelity tag and seed), and known limitations.
+   - [`docs/ROADMAP.md`](docs/ROADMAP.md) when an item's status changes. An item is `done` only if its acceptance gate is checked by code in the repository.
    - [`CHANGELOG.md`](CHANGELOG.md) under `[Unreleased]`.
    - [`docs/dev/system-design.md`](docs/dev/system-design.md) and a new ADR under [`docs/dev/adr/`](docs/dev/adr/) whenever crate boundaries, data schemas, or coordinate/control conventions change.
 5. Run all quality gates locally and verify they pass cleanly.
@@ -36,7 +37,8 @@ Never commit `.DS_Store`, `target/`, `node_modules/`, or `runs/`.
 
 Whenever reporting numerical results in `docs/dev/status.md`, PR descriptions, or commit messages:
 
-- State the **fidelity tier**: `analytical`, `synthetic-image`, `physically-rendered`, `replayed-real`, or `live-physical`.
+- State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. Only A and B exist today. Do not use "Mode A/B/C/D".
+- State the **prior source** when a region prior is involved: classical, simulated (`truth_perturbed_sim`), or a named learned model with its weights version and licence. A simulated prior is never reported as a learned-model result.
 - Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration**.
 - Report failures, saturation, dropped/stale frames, and limitations alongside nominal successes.
 - Never extrapolate metrics from one fidelity tier to another without re-running.

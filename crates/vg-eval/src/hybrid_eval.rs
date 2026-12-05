@@ -1,4 +1,11 @@
-//! E2 Hybrid Neural-to-Subpixel ablation and E6 Teach-and-Repeat evaluation.
+//! E2 coarse-prior-to-subpixel ablation and E6 prior-guided acquisition evaluation.
+//!
+//! No learned model runs anywhere in this module. The "coarse prior" is produced by
+//! [`simulate_truth_perturbed_prior`], which projects the true workpiece boundary and
+//! degrades it; the frozen files under `assets/priors/` store that same simulated output.
+//! These experiments measure the classical subpixel refinement given a coarse boundary of
+//! a chosen error level, at evidence tier B (synthetic image). They say nothing about
+//! how any real segmentation model would behave.
 
 use std::path::{Path, PathBuf};
 
@@ -6,7 +13,7 @@ use anyhow::Result;
 use nalgebra::Point3;
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
-use vg_core::{AssumedCalibration, CalibrationBridge, Pose2D};
+use vg_core::{AssumedCalibration, CalibrationBridge};
 use vg_perception::{
     ClassicalOtsuProvider, ContourDiagnostics, ContourExtractConfig, HybridPriorConfig,
     JsonFilePriorProvider, PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider,
@@ -36,10 +43,21 @@ pub fn resolve_prior_path(path: &str) -> PathBuf {
     direct.to_path_buf()
 }
 
-/// Generate a realistic coarse pixel-polygon [`PriorProposal`] simulating an external
-/// neural region segmenter (~2.2 px jitter + 1.8 px dilation + low-freq wobble) strictly
-/// at external scene setup. Zero ground truth is ever forwarded to `vg-perception` or `vg-control`.
-pub(crate) fn simulate_coarse_neural_prior(
+/// Simulate the output of a coarse external segmenter as a pixel-polygon [`PriorProposal`].
+///
+/// The polygon is **derived from ground truth**: the true workpiece boundary is projected
+/// into the external image with the true calibration and true object pose, and
+/// [`PerturbedMaskPriorProvider`] then displaces every vertex along its local normal by
+/// its defaults — 3.6 px constant bias, 3.0 px Gaussian jitter (1 sigma) and a 2.2 px
+/// three-lobe wobble. The image itself is not used.
+///
+/// This is a declared simulation that lives in the evaluation harness. Downstream,
+/// `vg-perception` refinement and `vg-control` receive only the degraded polygon, the
+/// image and the assumed calibration — never the true boundary, pose or calibration.
+/// Because the prior is truth plus bounded noise, it is always roughly on the right part:
+/// it cannot pick the wrong object, miss the part, or fail the way a real model can.
+/// Results that depend on it therefore do not count as learned-model evidence.
+pub(crate) fn simulate_truth_perturbed_prior(
     ext_img: &Image<u8>,
     ext_true: &vg_core::CameraCalibration,
     true_world_se3_ext_cam: &nalgebra::Isometry3<f64>,
@@ -120,7 +138,7 @@ pub(crate) fn acquire_external_contour_for_mode(
             })
         }
         ExternalPriorMode::CoarseMaskOnly => {
-            let prior = simulate_coarse_neural_prior(
+            let prior = simulate_truth_perturbed_prior(
                 ext_img,
                 ext_true,
                 true_world_se3_ext_cam,
@@ -142,7 +160,7 @@ pub(crate) fn acquire_external_contour_for_mode(
             })
         }
         ExternalPriorMode::HybridSubpixelFromPrior => {
-            let prior = simulate_coarse_neural_prior(
+            let prior = simulate_truth_perturbed_prior(
                 ext_img,
                 ext_true,
                 true_world_se3_ext_cam,
@@ -237,7 +255,11 @@ fn curve_rms_to_shape(
     (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt()
 }
 
-/// Run the full E2 textured hybrid-vs-coarse ablation and return structured comparison metrics.
+/// Run the full E2 textured refined-vs-coarse ablation and return structured comparison metrics.
+///
+/// All prior-based rows use the simulated truth-perturbed prior; the `frozen_json_hybrid`
+/// row replays the same prior from disk and is therefore numerically identical to
+/// `hybrid_subpixel` by construction.
 pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
     let base_cfg = ScenarioConfig {
         seed,
@@ -316,7 +338,7 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
     });
 
     // Also test hybrid prior on the EXACT same cluttered/textured image!
-    let prior_cluttered = simulate_coarse_neural_prior(
+    let prior_cluttered = simulate_truth_perturbed_prior(
         &cluttered_img,
         ext_true,
         &poses.world_se3_cam_ext,
@@ -412,6 +434,10 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
 }
 
 /// Generate the canonical frozen JSON prior fixtures into `assets/priors/`.
+///
+/// The files are the simulated truth-perturbed prior (see
+/// [`simulate_truth_perturbed_prior`]) written to disk, labelled as such. They exist to
+/// exercise the frozen-file replay path deterministically; no model produced them.
 pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
 
@@ -433,7 +459,7 @@ pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
             &cfg.render,
             &mut rng,
         );
-        let mut proposal = simulate_coarse_neural_prior(
+        let mut proposal = simulate_truth_perturbed_prior(
             &ext_img,
             ext_true,
             &poses.world_se3_cam_ext,
@@ -441,8 +467,10 @@ pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
             &shape.primary,
             cfg.seed ^ 0xA5A5_1234,
         )?;
-        proposal.provider = "frozen_sam2_fixture".to_owned();
-        proposal.model_version = "sam2.1-hiera-tiny-frozen-v1".to_owned();
+        // The fixture keeps the simulated provider's own provenance labels: it is the
+        // same truth-perturbed polygon, only stored on disk. The wall-clock field is
+        // zeroed so regenerating the files is byte-for-byte reproducible.
+        proposal.wall_ms = 0.0;
         let json = serde_json::to_string_pretty(&proposal)?;
         std::fs::write(out_dir.join(filename), format!("{json}\n"))?;
         Ok(())
@@ -452,8 +480,10 @@ pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
         ScenarioId::E2HybridTexturedAblation,
         "e2_textured_prior.json",
     )?;
-    write_for(ScenarioId::E6TeachRepeatVariant, "e6_variant_prior.json")?;
-    let _ = Pose2D::identity();
+    write_for(
+        ScenarioId::E6PriorGuidedAcquisitionScaled,
+        "e6_variant_prior.json",
+    )?;
     Ok(())
 }
 

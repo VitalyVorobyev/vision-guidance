@@ -1,4 +1,4 @@
-//! Image-driven Mode B experiment runners for E1 (external LSD),
+//! Image-driven tier B experiment runners for E1 (external LSD),
 //! E2 (unknown contour extraction & topology), and E4 (eye-in-hand contour following).
 
 use std::time::Instant;
@@ -111,7 +111,7 @@ fn evaluate_curve_against_shape_mm(
 }
 
 /// Execute the E2 unknown planar contour benchmark suite (`Kidney`, `BracketL`,
-/// `PlateWithHole`, `Plate` + distractor) from Mode B external images.
+/// `PlateWithHole`, `Plate` + distractor) from tier B external images.
 pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
     let cell = Workcell::new(&Default::default())?;
     let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
@@ -245,7 +245,7 @@ fn solve_cam_pose_ik(
     Ok(sol.q)
 }
 
-/// Run an image-driven experiment (E1, E2, or E4) using Mode B fast image synthesis
+/// Run an image-driven experiment (E1, E2, or E4) using tier B fast image synthesis
 /// and `vg-perception` (`vision-metrology`).
 pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     run_image_scenario_with_sink(cfg, None)

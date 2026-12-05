@@ -1,7 +1,8 @@
 use vg_eval::{
-    ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, run_e2_hybrid_ablation,
-    run_scenario,
+    ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, generate_frozen_prior_assets,
+    resolve_prior_path, run_e2_hybrid_ablation, run_scenario,
 };
+use vg_perception::{PriorProposal, TRUTH_PERTURBED_SIM_PROVIDER};
 
 #[test]
 fn e2_hybrid_subpixel_beats_coarse_mask_and_supports_frozen_json() {
@@ -29,34 +30,49 @@ fn e2_hybrid_subpixel_beats_coarse_mask_and_supports_frozen_json() {
 }
 
 #[test]
-fn e6_teach_and_repeat_transfers_to_rigid_shift_and_scaled_variant() {
-    let rigid =
-        run_scenario(&ScenarioConfig::preset(ScenarioId::E6TeachRepeatRigid)).expect("e6 rigid");
+fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
+    let rigid = run_scenario(&ScenarioConfig::preset(
+        ScenarioId::E6PriorGuidedAcquisitionMoved,
+    ))
+    .expect("e6 moved");
     assert!(
         rigid.summary.success,
-        "E6 rigid transfer failed: rms={:.3}mm reasons={:?}",
+        "E6 moved-part acquisition failed: rms={:.3}mm reasons={:?}",
         rigid.summary.cross_track_rms_mm, rigid.summary.failure_reasons
     );
     assert!(
         rigid.summary.cross_track_rms_mm <= 0.55,
-        "E6 rigid RMS too high: {:.3}mm",
+        "E6 moved-part RMS too high: {:.3}mm",
         rigid.summary.cross_track_rms_mm
     );
+    let provenance = rigid
+        .summary
+        .prior_provenance
+        .as_deref()
+        .expect("expected prior_provenance on E6 moved-part summary");
     assert!(
-        rigid.summary.prior_provenance.is_some(),
-        "expected prior_provenance on E6 rigid summary"
+        provenance.starts_with(TRUTH_PERTURBED_SIM_PROVIDER),
+        "simulated prior must be labelled as simulation, got `{provenance}`"
     );
 
-    let variant = run_scenario(&ScenarioConfig::preset(ScenarioId::E6TeachRepeatVariant))
-        .expect("e6 variant");
+    let variant = run_scenario(&ScenarioConfig::preset(
+        ScenarioId::E6PriorGuidedAcquisitionScaled,
+    ))
+    .expect("e6 scaled");
     assert!(
         variant.summary.success,
-        "E6 scaled variant transfer failed: rms={:.3}mm reasons={:?}",
+        "E6 scaled-part acquisition failed: rms={:.3}mm reasons={:?}",
         variant.summary.cross_track_rms_mm, variant.summary.failure_reasons
+    );
+    // The frozen fixture is the same simulated prior stored on disk and says so.
+    let frozen_provenance = variant.summary.prior_provenance.as_deref().unwrap_or("");
+    assert!(
+        frozen_provenance.starts_with(TRUTH_PERTURBED_SIM_PROVIDER),
+        "frozen fixture must be labelled as simulation, got `{frozen_provenance}`"
     );
     assert!(
         variant.summary.cross_track_rms_mm <= 0.60,
-        "E6 variant RMS too high: {:.3}mm",
+        "E6 scaled-part RMS too high: {:.3}mm",
         variant.summary.cross_track_rms_mm
     );
 
@@ -72,4 +88,45 @@ fn e6_teach_and_repeat_transfers_to_rigid_shift_and_scaled_variant() {
         frozen_a.summary.cross_track_rms_mm.to_bits(),
         frozen_b.summary.cross_track_rms_mm.to_bits()
     );
+}
+
+/// The bundled frozen priors must match what the generator writes, so files and code
+/// cannot drift apart (and cannot carry labels the code does not produce).
+///
+/// Labels are compared exactly; vertices within 1e-3 px, because the generator uses
+/// platform `sin`/`hypot` whose last bit may differ between machines.
+#[test]
+fn bundled_frozen_priors_match_the_generator_output() {
+    let tmp = std::env::temp_dir().join("vg_frozen_prior_regen_test");
+    let _ = std::fs::remove_dir_all(&tmp);
+    generate_frozen_prior_assets(&tmp).expect("generate priors");
+    let load = |path: std::path::PathBuf| -> PriorProposal {
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read prior"))
+            .expect("parse prior")
+    };
+    for name in ["e2_textured_prior.json", "e6_variant_prior.json"] {
+        let generated = load(tmp.join(name));
+        let bundled = load(resolve_prior_path(&format!("assets/priors/{name}")));
+        assert_eq!(bundled.provider, TRUTH_PERTURBED_SIM_PROVIDER, "{name}");
+        assert_eq!(bundled.provider, generated.provider, "{name}");
+        assert_eq!(bundled.model_version, generated.model_version, "{name}");
+        assert_eq!(bundled.license, generated.license, "{name}");
+        assert_eq!(
+            bundled.wall_ms, 0.0,
+            "{name}: fixture must not store wall time"
+        );
+        assert_eq!(bundled.closed, generated.closed, "{name}");
+        assert_eq!(
+            bundled.boundary_px.len(),
+            generated.boundary_px.len(),
+            "{name}"
+        );
+        for (a, b) in bundled.boundary_px.iter().zip(&generated.boundary_px) {
+            assert!(
+                (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3,
+                "{name}: vertex {a:?} differs from generator output {b:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }

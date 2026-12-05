@@ -21,3 +21,13 @@
 - Zero duplicated math/camera/kinematics crates in the lockfile.
 - Reproducible builds on any machine and in GitHub Actions CI without local sibling checkouts.
 - Upgrading upstream revisions is an explicit, reviewable single-commit change in `Cargo.toml`.
+
+## Amendment (2026-12-05, roadmap and docs clean-up)
+
+The consequence "Reproducible builds on any machine" is overstated as written. The original text above is kept as history; the accurate statement is:
+
+- The **upstream source revisions** of `etendue` and `vision-metrology` are pinned to immutable Git commits in `Cargo.toml`, so those two dependencies are reproducible.
+- `Cargo.lock` is listed in `.gitignore` and is **not committed**. Every other dependency (crates.io, including `nalgebra 0.34.x` patch releases and all transitive crates) is resolved at build time, so two machines, or the same machine on two days, can build against different versions. Builds are therefore not reproducible in the strict sense, and "zero duplicated crates in the lockfile" cannot be verified from the repository.
+- Bit-exact *simulation* reproducibility (same seed, same binary) is a separate property and is tested.
+
+Committing `Cargo.lock` is an open roadmap item (`docs/ROADMAP.md`, engineering hygiene). It is not changed here because it alters CI resolution behaviour and deserves its own PR.

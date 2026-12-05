@@ -29,9 +29,13 @@ function ApplyNote() {
   );
 }
 
+/** Evidence tier letter per ADR 0008 (A analytical, B synthetic image, C/R/L not produced yet). */
 const FIDELITY_TAG: Record<string, string> = {
-  analytical: "Ana",
-  synthetic_image: "Img",
+  analytical: "A",
+  synthetic_image: "B",
+  physically_rendered: "C",
+  replayed_real: "R",
+  live_physical: "L",
 };
 
 function ScenarioPicker() {

@@ -1,10 +1,19 @@
-//! Desktop-to-i.MX95 embedded runtime parity verification contract.
+//! Log-to-log comparison contract intended for desktop-vs-embedded (i.MX95) parity checks.
+//!
+//! This module only compares two [`ExperimentLog`]s. No embedded device has produced a log
+//! yet: the single test (`tests/active_view_and_replay.rs`) compares a desktop log with a
+//! perturbed copy of itself, which is a self-test of this comparison, not device parity.
+//!
+//! What is compared, per aligned step: observed lateral error, propagated lateral sigma,
+//! the three **linear** components of the commanded TCP twist, `ObservationStatus` and
+//! `ControllerStatus`. Angular twist components, joint commands and timing are **not**
+//! compared (known gap, tracked in `docs/ROADMAP.md`, embedded track).
 
 use serde::{Deserialize, Serialize};
 use vg_core::ExperimentLog;
 
-/// Strict numerical & discrete state tolerances for comparing a desktop reference log
-/// against an edge/embedded (i.MX95 / NPU) execution log on identical input frames.
+/// Numerical & discrete-state tolerances for comparing a reference log against a second
+/// log of the same input frames (intended use: desktop reference vs embedded device).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParityTolerance {
     /// Maximum allowed difference in observed lateral edge error (mm).
@@ -37,7 +46,8 @@ pub struct EmbeddedParityReport {
     pub max_obs_lat_diff_mm: f64,
     /// Maximum absolute difference in propagated 1-sigma uncertainty (mm).
     pub max_sigma_diff_mm: f64,
-    /// Maximum absolute difference in linear/angular TCP twist components (m/s or rad/s).
+    /// Maximum absolute difference over the three linear TCP twist components (m/s).
+    /// Angular components are not compared.
     pub max_twist_diff_mps: f64,
     /// Number of steps where `ObservationStatus` differed.
     pub status_mismatches: usize,
@@ -49,7 +59,10 @@ pub struct EmbeddedParityReport {
     pub failure_reasons: Vec<String>,
 }
 
-/// Compare a desktop reference [`ExperimentLog`] against an embedded i.MX95 device log.
+/// Compare a reference [`ExperimentLog`] (`desktop`) against a second log (`device`) step by step.
+///
+/// The function has no notion of where either log came from. Twist comparison covers the
+/// linear components `tcp_twist_base[0..3]` only.
 #[must_use]
 pub fn compare_desktop_vs_device(
     desktop: &ExperimentLog,

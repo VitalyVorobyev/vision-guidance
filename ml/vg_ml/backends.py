@@ -1,4 +1,11 @@
-"""Pluggable region-prior backends (deterministic NumPy baseline + SAM2/DINO hooks)."""
+"""Region-prior backends.
+
+Only one backend is implemented: `GradientContourBackend`, a deterministic NumPy
+intensity-threshold baseline. No learned model (SAM, DINO, ...) is integrated yet.
+Names reserved for learned backends are listed in `PLANNED_BACKENDS`; requesting one
+raises `NotImplementedError` instead of silently falling back to the NumPy baseline,
+so a prior file can never carry a model name that did not produce it.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +19,7 @@ from .protocol import PriorProposal, TaskPrompt
 
 
 class PriorBackend(Protocol):
-    """Interface implemented by any neural or classical prior backend."""
+    """Interface implemented by any learned or classical prior backend."""
 
     name: str
     model_version: str
@@ -46,7 +53,7 @@ def _ray_boundary_from_mask(mask: np.ndarray, center: tuple[float, float], n_ray
 
 
 class GradientContourBackend:
-    """Lightweight dependency-free NumPy backend simulating coarse foreground segmentation."""
+    """Dependency-free NumPy intensity-threshold baseline (classical; not a learned model)."""
 
     name = "numpy_coarse_segment"
     model_version = "grad-quantile-v1"
@@ -61,7 +68,10 @@ class GradientContourBackend:
 
         ys, xs = np.nonzero(mask)
         if len(xs) == 0:
-            raise ValueError("No foreground region above 72nd intensity percentile")
+            raise ValueError(
+                "No foreground pixels at or above the threshold "
+                "(midpoint of the 15th and 95th intensity percentiles)"
+            )
 
         if prompt.reference_hint_px is not None:
             cx, cy = float(prompt.reference_hint_px[0]), float(prompt.reference_hint_px[1])
@@ -85,18 +95,25 @@ class GradientContourBackend:
             confidence=0.88,
             boundary_px=boundary,
             closed=prompt.target_closed,
-            semantic_anchor_px=[cx, cy],
         )
 
 
+#: Backend names reserved for learned models that are planned (see `docs/ROADMAP.md`,
+#: track 3) but not implemented.
+PLANNED_BACKENDS: tuple[str, ...] = ("sam2", "sam3", "dino")
+
+
 def get_backend(name: str = "numpy") -> PriorBackend:
-    """Resolve backend by name (`numpy`, or `sam2` / `dino` when optional extras are installed)."""
+    """Resolve a backend by name.
+
+    `numpy` (aliases `default`, `fallback`) is the only implemented backend. Names in
+    `PLANNED_BACKENDS` raise `NotImplementedError`; anything else raises `ValueError`.
+    """
     if name in ("numpy", "default", "fallback"):
         return GradientContourBackend()
-    if name == "sam2":
-        try:
-            import ultralytics  # type: ignore  # noqa: F401
-        except ImportError as exc:
-            raise RuntimeError("Install `uv sync --extra sam` to enable SAM2 backend") from exc
-        return GradientContourBackend()
+    if name in PLANNED_BACKENDS:
+        raise NotImplementedError(
+            f"Backend `{name}` is not implemented: no learned model is integrated in "
+            "vg-ml-sidecar yet. Use `numpy`, or see docs/ROADMAP.md (learned perception track)."
+        )
     raise ValueError(f"Unknown backend: {name}")

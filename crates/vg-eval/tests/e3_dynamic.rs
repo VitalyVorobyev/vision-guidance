@@ -1,5 +1,5 @@
-use vg_core::RecoveryEventKind;
-use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
+use vg_core::{RecoveryEvent, RecoveryEventKind};
+use vg_eval::{ScenarioConfig, ScenarioId, run_scenario, summarize_run};
 
 #[test]
 fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
@@ -99,4 +99,22 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
         "expected all 3 adversarial proposals rejected"
     );
     assert!(false_rej.summary.success);
+
+    // The gate must fail if a false proposal were ever accepted: re-score the same run
+    // with one synthetic acceptance event injected into the log.
+    let mut tampered = false_rej.steps.clone();
+    tampered[10].recovery_event = Some(RecoveryEvent {
+        kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
+        detail: "FALSE_PROPOSAL_ACCEPTED (injected by test)".to_owned(),
+    });
+    let gate = ScenarioConfig::preset(ScenarioId::E3FalseProposalRejection).gate;
+    let rescored = summarize_run(&tampered, 0.0, &gate);
+    assert_eq!(rescored.false_recovery_count, 1);
+    assert!(!rescored.success, "gate must fail on a false recovery");
+    assert!(
+        rescored
+            .failure_reasons
+            .iter()
+            .any(|r| r.contains("false_recovery_count"))
+    );
 }

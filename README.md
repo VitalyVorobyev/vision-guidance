@@ -8,37 +8,61 @@ Build a robot guidance system that uses camera observations to generate and cont
 
 This is an R&D platform for comparing classical computer vision, learned perception and hybrid methods. It is not a general-purpose robotics stack or a bin-picking project.
 
+## What exists today
+
+Read this before quoting any number from the repository.
+
+- **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image). The five tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
+- **Implemented and tested in simulation**: a deterministic closed-loop UR5e workcell, PBVS and IBVS setpoint control, planar contour following with a wrist camera, a delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and the Guidance Studio.
+- **Not implemented**: no learned model has run (the "coarse prior" in the E2/E6 scenarios is ground truth plus noise, labelled `truth_perturbed_sim`); no real image has been processed; no physically based rendering; no embedded-device run; no hardware. Robot motion is kinematic, without dynamics or contact.
+
+[docs/ROADMAP.md](docs/ROADMAP.md) is the plan; [docs/dev/status.md](docs/dev/status.md) holds the measured numbers and known limitations.
+
 ## Architecture
 
 ```text
-                  scene / robot / disturbances (true world)
-                                     │
-                           observation provider
-                    (Mode A analytical / Mode B fast images)
-                                     │
-                    perception / state estimation (assumed cal)
-                                     │
-                           visual task controller
-                         (PBVS / IBVS / contour follower)
-                                     │
-                     bounded motion / kinematic actuator
-                                     │
-                           next simulation state
+            scene / robot / disturbances (true world, vg-sim)
+                                │
+                      observation provider
+      tier A analytical        │        tier B synthetic image
+      (exact features + noise) │  (fast rasteriser: planar parts, laser stripe)
+                                │
+        tier C physically rendered, tier R replayed real, tier L live
+        hardware: NOT implemented (a PNG replay manifest can ingest
+        B/C/R images; only tier B frames exist)
+                                │
+          perception / state estimation (assumed calibration only)
+     LSD line · contour extraction · local edge tracking · re-acquisition
+     · coarse-prior refinement · laser triangulation · delay-comp. EKF
+                                │
+                     visual task controller
+     PBVS · IBVS · contour follower (+ uncertainty policy, active view)
+     · 6-DOF surface/seam follower · open-loop baseline · safety monitor
+                                │
+              bounded kinematic actuator (limits, optional lag)
+                                │
+                      next simulation state
+
+   Independent evaluator (vg-eval) reads truth and logs at every stage.
 ```
 
-The headless Rust runner is the single source of truth. Ground-truth geometry, poses, and true calibration are strictly isolated from perception and control via distinct Rust types (`TrueCalibration` vs `AssumedCalibration`).
+The headless Rust runner is the single source of truth. Ground-truth geometry, poses, and true calibration are isolated from perception and control via distinct Rust types (`TrueCalibration` vs `AssumedCalibration`).
 
 ## Workspace Crates
 
 | Crate | Purpose |
 |---|---|
-| `vg-core` | Frame conventions (`a_se3_b`), m ↔ mm `CalibrationBridge`, truth/assumed calibration isolation, deterministic RNG, and experiment log schema. |
-| `vg-sim` | Incremental UR5e workcell simulator (backed by `etendue`), bounded kinematic actuator, moving-object disturbances, delayed/lossy observation queue, and Mode B fast SDF image synthesis. |
-| `vg-perception` | Image-driven external line/contour extraction and online eye-in-hand `EdgeTracker` composed over `vision-metrology`. |
-| `vg-control` | Adaptive DLS Jacobian velocity resolver, PBVS, IBVS, and contour-following controller (with curvature yaw feedforward and `Hold` -> `Stopped` safety). |
-| `vg-eval` | Deterministic experiment runner, independent metric evaluator, E2 contour suite, and latency sweeps for E0, E1, E2, E4. |
-| `vg-cli` | Headless CLI (`list`, `run`, `compare`, `sweep`, `replay`, `e2-suite`). |
-| `vg-server` & `web/` | Axum HTTP/JSON server and `@vitavision/*` React Guidance Studio workbench. |
+| `vg-core` | Frame conventions (`a_se3_b`), m ↔ mm `CalibrationBridge` (camera and laser plane), truth/assumed calibration newtypes, `FidelityTier`, observation envelopes, task covariance, deterministic RNG, and the `ExperimentLog` schema. |
+| `vg-sim` | Incremental UR5e workcell (backed by `etendue`), kinematic actuator with limits, servo lag, command delay and hidden joint bias, moving-object disturbances, delayed/lossy observation queue with staged latency and burst drops, tier A observers, and the tier B rasterisers (planar SDF shapes with texture, glare and motion blur; 3D surface laser stripe). |
+| `vg-perception` | Classical perception composed over `vision-metrology`: LSD line and unknown-contour extraction, local eye-in-hand `EdgeTracker` with covariance, three-tier re-acquisition (`reacquire`), coarse-prior providers and refinement (`prior`; classical Otsu, a truth-perturbed simulation, frozen-file replay — no learned model), laser-stripe seam tracking (`laser3d`). |
+| `vg-control` | Damped-least-squares Jacobian velocity resolver, PBVS, IBVS, contour follower with curvature feedforward, uncertainty policy and innovation gate (`uncertainty`), Darboux-frame EKF (`estimator`), active viewpoint (`active_view`), 6-DOF surface/seam controller (`surface3d`), `Hold` → `Stopped` safety monitor. |
+| `vg-eval` | Deterministic scenario runners (analytical, image, laser), scenario catalog and metadata, independent metric evaluation and gates, E2 contour suite, coarse-prior ablation, latency sweeps, multi-seed benchmark, PNG replay-dataset ingestion, log comparison contract, passive frame sink. |
+| `vg-cli` | Headless CLI; subcommands below. |
+| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, per-step frames; optionally hosts the built SPA and preloads a saved log. |
+| `web/` | Guidance Studio: React + `@vitavision/*` workbench that replays runs computed by `vg-server`. Holds no simulation or perception logic. |
+| `ml/` | Optional `uv`-managed Python sidecar for region priors. Only a NumPy threshold backend is implemented; learned backends are planned (roadmap track 3). Not needed to build or test the Rust workspace. |
+
+Dependency graph and invariants: [docs/dev/system-design.md](docs/dev/system-design.md).
 
 ## Quickstart
 
@@ -46,39 +70,71 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 
 ```bash
 cargo run -p vg-cli -- list
-cargo run -p vg-cli -- e2-suite
+cargo run -p vg-cli -- run e4_eye_in_hand_contour_follow --out run.json
 cargo run -p vg-cli -- compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
 ```
 
-### Interactive Guidance Studio
+Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug build and about 0.4 s in release.
+
+| Subcommand | What it does |
+|---|---|
+| `list` | List scenarios with their evidence tier. |
+| `run <scenario> [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--out log.json]` | Run one scenario and optionally save its `ExperimentLog`. |
+| `compare <baseline> <candidate> [--baseline-controller ...]` | Run two scenarios and print the difference. |
+| `sweep <scenario> [--delays-ms 0,20,40,80,120]` | Observation-delay sweep. |
+| `replay <log.json>` | Print the summary of a saved `ExperimentLog`. |
+| `e2-suite [--seed N]` | Unknown-contour extraction benchmark over four shapes. |
+| `e2-hybrid [--seed N] [--write-assets DIR]` | Coarse-prior vs subpixel-refined ablation with a **simulated** prior; `--write-assets` regenerates `assets/priors/*.json`. |
+| `bench [--tier all\|nominal\|photometric\|timing] [--seeds N] [--base-seed N] [--out report.json]` | Multi-seed benchmark across perturbation sets. |
+| `replay-dataset --manifest manifest.json [--out log.json]` | Replay a PNG dataset (ingestion format for tier B, C or R images; only tier B data exists). |
+| `diff-embedded --desktop a.json --device b.json` | Compare two logs against the desktop-vs-device tolerances. No device log exists yet. |
+
+Scenario IDs renamed in the roadmap clean-up still work as input aliases: `e5_active_glare_avoidance` → `e4_active_glare_avoidance`, `e6_teach_repeat_rigid` → `e6_prior_guided_acquisition_moved`, `e6_teach_repeat_variant` → `e6_prior_guided_acquisition_scaled`.
+
+### Guidance Studio
+
+Development mode (two terminals; the Vite dev server on port 5174 proxies `/api` to the Rust server):
 
 ```bash
-# Terminal 1: start the Rust simulation/replay server
-cargo run -p vg-server -- --port 8787
+# Terminal 1: Rust simulation server on http://127.0.0.1:8787
+cargo run --release -p vg-server -- --port 8787
 
-# Terminal 2: start the React workbench
+# Terminal 2: React workbench on http://localhost:5174
 cd web && bun install && bun run dev
 ```
 
-Or build the SPA and host everything from `vg-server`:
+Single process (build the SPA once, then let `vg-server` host it at http://127.0.0.1:8787):
 
 ```bash
-cd web && bun run build && cd ..
-cargo run -p vg-server -- --static-dir web/dist
+cd web && bun install && bun run build && cd ..
+cargo run --release -p vg-server -- --static-dir web/dist
 ```
+
+Options: `--host` (default `127.0.0.1`), `--port` (default `8787`), `--static-dir <dir>`, `--log <ExperimentLog.json>` to preload a saved run as `replay-0`. Set `VG_SERVER_URL` to point the dev server at a different backend.
+
+In the Studio, pick a scenario in the inspector (this loads its defaults and runs it); after changing settings press **Run simulation** again. The run is computed on the server; the page replays it. The header shows the evidence tier, and the camera view shows the image the tracker actually processed where one exists.
+
+### Python sidecar (optional)
+
+```bash
+uv run --project ml --with pytest --with httpx pytest ml/tests
+```
+
+See [ml/README.md](ml/README.md).
 
 ## Start Here
 
+- [docs/ROADMAP.md](docs/ROADMAP.md) — **the plan**: where we are, tracks, acceptance gates, Now / Next / Later.
+- [docs/dev/status.md](docs/dev/status.md) — what is implemented, measured numbers with evidence tier and seed, known limitations.
+- [docs/dev/system-design.md](docs/dev/system-design.md) — crate dependency graph, numbered invariants, and ADR index.
+- [docs/dev/adr/0008-fidelity-vocabulary.md](docs/dev/adr/0008-fidelity-vocabulary.md) — the five evidence tiers.
+- [docs/DESIGN.md](docs/DESIGN.md) — design intent: system boundaries, simulation, and data contracts.
+- [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) — experiment designs E0–E7 with per-experiment implementation status.
+- [docs/research.md](docs/research.md) — field research landscape and ranked opportunities (mapped to roadmap items in the roadmap).
+- [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) — upstream repositories and their roles.
+- [docs/dev/upstream-gaps.md](docs/dev/upstream-gaps.md) — audited upstream state and the single gap list.
 - [AGENTS.md](AGENTS.md) — implementation-agent brief, working principles, and engineering rules.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — quality gates, PR workflow, ADR rules, and experiment reporting protocol.
-- [docs/DESIGN.md](docs/DESIGN.md) — system boundaries, simulation, and data contracts.
-- [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) — staged demonstrators (E0–E7) and evaluation protocol.
-- [docs/ROADMAP.md](docs/ROADMAP.md) — implementation sequence and acceptance gates.
-- [docs/research.md](docs/research.md) — field research landscape, ranked opportunities, and precision intelligent guidance thesis.
-- [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) — upstream repositories, pinned revisions, and integration audit.
-- [docs/dev/system-design.md](docs/dev/system-design.md) — crate architecture, numbered invariants, and ADR index.
-- [docs/dev/status.md](docs/dev/status.md) — living implementation status, measured metrics, and limitations.
-- [docs/dev/upstream-gaps.md](docs/dev/upstream-gaps.md) — audited upstream gaps and proposed additions.
 
 ## Verification Gates
 
@@ -86,5 +142,8 @@ cargo run -p vg-server -- --static-dir web/dist
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd web && bun run typecheck && bun run build
+cd web && bun run typecheck && bun run build && bun run test
+uv run --project ml --with pytest --with httpx pytest ml/tests   # optional sidecar
 ```
+
+CI runs the three `cargo` gates and the Studio typecheck and build. The Studio unit tests and the sidecar tests are run locally only.

@@ -655,12 +655,12 @@ async fn compare_handler(
             ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser),
         ),
         Some("active_view_vs_fixed") => {
-            let mut base = ScenarioConfig::preset(ScenarioId::E5ActiveGlareAvoidance);
+            let mut base = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
             base.contour.active_view.enabled = false;
             base.gate.max_cross_track_rms_mm = Some(2.5);
             (
                 base,
-                ScenarioConfig::preset(ScenarioId::E5ActiveGlareAvoidance),
+                ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance),
             )
         }
         _ => {

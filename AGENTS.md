@@ -10,7 +10,7 @@ Before planning or editing code, read these documents in order:
 2. [`docs/dev/status.md`](docs/dev/status.md) — what is actually implemented, measured metrics (with fidelity tags and seeds), and current limitations.
 3. [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md) — audited state of `etendue`, `vision-metrology`, `calibration-rs`, and `lab-ui`.
 4. [`CONTRIBUTING.md`](CONTRIBUTING.md) — mandatory quality gates, PR workflow, and documentation sync rules.
-5. [`docs/DESIGN.md`](docs/DESIGN.md), [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md) — overarching research intent and acceptance gates.
+5. [`docs/ROADMAP.md`](docs/ROADMAP.md) — the single planning document: evidence level, tracks, acceptance gates, Now / Next / Later. [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) give the design intent and experiment designs. Evidence tiers (A/B/C/R/L) are defined in [`docs/dev/adr/0008-fidelity-vocabulary.md`](docs/dev/adr/0008-fidelity-vocabulary.md).
 6. [`docs/research.md`](docs/research.md) — December 2026 field research landscape, architectural thesis ("precision intelligent visual guidance"), and ranked research priorities.
 
 Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing state from git history, and keep them updated in every PR.

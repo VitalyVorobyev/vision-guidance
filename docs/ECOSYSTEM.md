@@ -1,6 +1,8 @@
 # Existing ecosystem and integration notes
 
-Inspect the current default branches and local checkouts before implementing. The following is based on repository documentation and selected source files, not a build or runtime audit. The upstream APIs may evolve.
+Which upstream repositories this workspace builds on and what each is for. The audited, per-revision detail (what works, what is missing, how it is bridged) is in [`docs/dev/upstream-gaps.md`](dev/upstream-gaps.md); this file is the overview.
+
+The repository table and the "inspect first" notes below are based on upstream documentation and selected source files. Only `etendue`, `vision-metrology`, `calibration-rs` (through `etendue`) and `lab-ui` are actually consumed today; `calib-light`, `calib-targets-rs` and `ringgrid` are listed as possible future sources and are not dependencies.
 
 | Repository | Reuse / role |
 |---|---|
@@ -18,23 +20,13 @@ Inspect the current default branches and local checkouts before implementing. Th
 - [`etendue-scene`](https://github.com/VitalyVorobyev/etendue/blob/main/crates/etendue-scene/src/entity.rs) has camera/rig/laser/part entities and parent frame relationships. Reuse these, including camera attachment to `tool0` and external cameras in the world frame.
 - [`etendue-synth`](https://github.com/VitalyVorobyev/etendue/blob/main/crates/etendue-synth/src/lib.rs) provides projections, synthetic observations with seeded errors, image remapping, laser synthesis and ground truth. Investigate arbitrary object-edge truth and image providers beyond calibration captures.
 - [Rendering documentation](https://github.com/VitalyVorobyev/etendue/blob/main/book/src/rendering.md): Blender Cycles, depth/object-index passes, distortion/tilt remapping, sensor noise. Current documented rendering lacks defocus and vignetting. Avoid duplicating CalibLight's models; verify applicability to non-planar and dynamic scenes.
-- Main missing capability to investigate: online incremental execution and observations at arbitrary simulated time, independent moving objects and a fast image provider. Do not confuse the existing closed-loop calibration example with closed-loop motion control.
+- Incremental execution, observations at arbitrary simulated time, independently moving objects and a fast image provider are not provided by `etendue`; `vg-sim` adds them on top of `RobotModel` and `FrameGraph` (see `docs/dev/upstream-gaps.md`, section 1). The Blender rendering pipeline described upstream is **not used** here: no physically rendered (tier C) data exists.
 
-## vision-metrology: algorithmic gaps to coordinate
+## vision-metrology: algorithmic gaps
 
-See its [module documentation](https://github.com/VitalyVorobyev/vision-metrology/blob/main/crates/vision-metrology/README.md), [roadmap](https://github.com/VitalyVorobyev/vision-metrology/blob/main/docs/dev/roadmap.md) and [scope ADR](https://github.com/VitalyVorobyev/vision-metrology/blob/main/docs/dev/adr/0016-scope-what-we-do-not-build.md).
+The list of candidate additions that used to be here predated the upstream merges of December 3 and duplicated the audited list. It now lives in one place: [`docs/dev/upstream-gaps.md`](dev/upstream-gaps.md) (section 2, "Candidate-work list"), with each item checked against the pinned revision. In short: boundary extraction, prior-guided edge tracking, metric curve geometry and laser-stripe-to-profile are present upstream and used here; a sparse point tracker and 3D tangent/normal estimation are absent upstream.
 
-Previously identified candidate work (verify current issues and implementation before starting):
-
-1. Ordered mask-to-boundary extraction with holes, clipping and topology, followed by native-image refinement.
-2. Prior-guided single-boundary tracking using existing calipers, shared min-path and robust smoothing; avoid abusing the two-wall BeadTracker.
-3. Reusable metric curve geometry: arc-length sampling, tangents, nearest point, signed offsets and invalid geometry diagnostics.
-4. Sparse point tracking research gate: benchmark existing patch registration before adding pyramidal LK or feature selection.
-5. Robust pose from externally supplied correspondences: reuse existing solvers, decide ownership before adding a new public API.
-6. Calibrated laser stripe to metric 3D profiles, reusing camera/plane geometry.
-7. Local 3D tangent and independent surface-normal estimation with observability diagnostics.
-
-Existing issues #73, #89 and #90 cover multi-observation fusion, adaptive measurement placement and metric composition; do not duplicate them. These seven candidate additions were prepared previously, but direct issue creation was rejected by the GitHub integration; check whether they have since been published. The guidance workspace must not wait for all seven to land.
+Upstream references: [module documentation](https://github.com/VitalyVorobyev/vision-metrology/blob/main/crates/vision-metrology/README.md), [roadmap](https://github.com/VitalyVorobyev/vision-metrology/blob/main/docs/dev/roadmap.md) and [scope ADR](https://github.com/VitalyVorobyev/vision-metrology/blob/main/docs/dev/adr/0016-scope-what-we-do-not-build.md).
 
 ## Compatibility checks
 
