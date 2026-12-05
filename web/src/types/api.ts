@@ -389,11 +389,49 @@ export interface RunResponse {
   ext_border_rays_z1: number[];
   true_contour_obj_mm: [number, number][];
   link_keyframes: [number, number, number][][];
+  /** World pose of every robot link at every step. Absent on older servers. */
+  link_frames?: LinkFramesWire;
   /** Camera frames are captured every this many sim steps. Absent on older servers. */
   capture_stride_steps?: number;
   events?: RunEvent[];
   /** Present only for G1 pose-reach scenarios. */
   pose_reach?: PoseReachInfo;
+}
+
+/**
+ * Per-step link poses, packed. `samples[k]` holds `frames.length` poses of 7 numbers each:
+ * `[tx, ty, tz, qx, qy, qz, qw]` (`world_se3_frame`, metres). Visualisation only.
+ */
+export interface LinkFramesWire {
+  robot_id: string;
+  dt: number;
+  /** `"world"` first, then `"<robot_id>/<link>"`. */
+  frames: string[];
+  samples: number[][];
+}
+
+export interface RobotVisualInfo {
+  link: string;
+  /** Path relative to `RobotInfo.assets_url`. */
+  mesh: string;
+  available: boolean;
+  bytes: number;
+}
+
+/** `GET /api/robot`. */
+export interface RobotInfo {
+  id: string;
+  name: string;
+  base_link: string;
+  tcp_link: string;
+  assets_url: string;
+  visuals: RobotVisualInfo[];
+  /** True when every mesh of `visuals` is on the server. */
+  meshes_available: boolean;
+  /** Command that provisions the meshes, relative to the repository root. */
+  setup_command: string;
+  license: Record<string, unknown> | null;
+  source: Record<string, unknown> | null;
 }
 
 export interface ComparisonReport {

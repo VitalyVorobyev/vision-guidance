@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -27,7 +27,8 @@ use vg_eval::{
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Surface3D, Workcell, render_laser_stripe_image, render_planar_image,
+    Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image,
+    render_planar_image,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -40,6 +41,17 @@ const UR5E_CHAIN_LINKS: [&str; 8] = [
     "wrist_3_link",
     "tool0",
 ];
+
+/// URL prefix under which the robot manifest, licence and link meshes are served.
+pub const ROBOT_ASSETS_URL: &str = "/api/robot/assets/";
+
+/// Command that provisions the (uncommitted) link meshes, relative to the repository root.
+pub const ROBOT_MESH_SETUP_COMMAND: &str = "scripts/fetch-robot-meshes.sh";
+
+/// Directory holding `<robot id>/meshes/` in a source checkout (`assets/robots`).
+fn default_robot_assets_dir() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/robots"))
+}
 
 /// Maximum number of evictable runs kept in memory (a preloaded replay run is not counted).
 pub const MAX_CACHED_RUNS: usize = 8;
@@ -184,6 +196,8 @@ impl RunStore {
 pub struct AppState {
     runs: Arc<Mutex<RunStore>>,
     next_id: Arc<RwLock<u64>>,
+    /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
+    robot_assets_dir: Arc<PathBuf>,
 }
 
 impl Default for AppState {
@@ -199,7 +213,16 @@ impl AppState {
         Self {
             runs: Arc::new(Mutex::new(RunStore::default())),
             next_id: Arc::new(RwLock::new(1)),
+            robot_assets_dir: Arc::new(default_robot_assets_dir()),
         }
+    }
+
+    /// Serve robot meshes from `dir` (which holds `<robot id>/meshes/`) instead of the
+    /// source checkout's `assets/robots`.
+    #[must_use]
+    pub fn with_robot_assets_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.robot_assets_dir = Arc::new(dir.into());
+        self
     }
 
     /// Preload an offline [`ExperimentLog`] for replay under run ID `"replay-0"`.
@@ -283,6 +306,8 @@ pub struct RunResponse {
     pub true_contour_obj_mm: Vec<[f32; 2]>,
     /// Per-step UR5e kinematic joint positions `[[x, y, z]; 8]` in world metres.
     pub link_keyframes: Vec<Vec<[f32; 3]>>,
+    /// Per-step world pose of every UR5e link, for drawing the robot from its link meshes.
+    pub link_frames: LinkFrames,
     /// Sim steps between eye-in-hand camera captures fed to the tracker
     /// (1 when the run has no image capture cadence, e.g. analytical or open-loop runs).
     pub capture_stride_steps: usize,
@@ -292,6 +317,30 @@ pub struct RunResponse {
     /// for pose-reach (G1) scenarios. Truth in here is for scoring and display.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachReport>,
+}
+
+/// Number of values per pose in [`LinkFrames::samples`].
+pub const LINK_POSE_STRIDE: usize = 7;
+
+/// Per-step world poses of the robot's links: a baked scenario in the sense of
+/// `@vitavision/three`'s `FrameTree` (`dt`, `frames`, one sample per step), with each
+/// sample's poses packed as `f32` to keep the response small.
+///
+/// Visualisation only. The poses are forward kinematics
+/// ([`Workcell::link_poses_world`]) of the true joint state as far as the log holds it:
+/// the logged joint positions plus the scenario's hidden joint bias. Per-step
+/// repeatability jitter is not logged and is therefore not included.
+#[derive(Clone, Debug, Serialize)]
+pub struct LinkFrames {
+    /// Scene id of the robot; link frames are named `"<robot_id>/<link>"`.
+    pub robot_id: String,
+    /// Sample period (s): the simulation step.
+    pub dt: f64,
+    /// Frame names: `"world"` first, then every URDF link as `"<robot_id>/<link>"`.
+    pub frames: Vec<String>,
+    /// One entry per log step: `frames.len()` poses, each
+    /// `[tx, ty, tz, qx, qy, qz, qw]` (`world_se3_frame`, metres, scalar-last quaternion).
+    pub samples: Vec<Vec<f32>>,
 }
 
 /// Request payload for `POST /api/pose-reach/compare`: the fields of [`RunRequest`]
@@ -635,6 +684,72 @@ fn build_cached_run_with_report(
     })
 }
 
+/// Joint state the robot is drawn at for a logged step: the logged (encoder-side) joint
+/// positions plus the scenario's hidden joint bias, clamped to the joint limits as the
+/// actuator does. This is the true joint state except for per-step repeatability jitter,
+/// which the log does not record.
+fn display_joint_positions(cached: &CachedRun, q: &[f64]) -> Vec<f64> {
+    let bias = &cached.cfg.actuator.joint_bias_rad;
+    if bias.iter().all(|b| *b == 0.0) {
+        return q.to_vec();
+    }
+    let active = cached.cell.robot().active_joints();
+    q.iter()
+        .enumerate()
+        .map(|(i, &qi)| {
+            let biased = qi + bias.get(i).copied().unwrap_or(0.0);
+            match active.get(i) {
+                Some(joint) => biased.clamp(joint.lower, joint.upper),
+                None => biased,
+            }
+        })
+        .collect()
+}
+
+/// Bake the world pose of every link at every logged step (see [`LinkFrames`]).
+fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
+    let robot = cached.cell.robot();
+    let mut frames = Vec::with_capacity(robot.links().len() + 1);
+    frames.push("world".to_owned());
+    frames.extend(
+        robot
+            .links()
+            .iter()
+            .map(|link| format!("{UR5E_ROBOT_ID}/{link}")),
+    );
+    let samples = cached
+        .log
+        .steps
+        .iter()
+        .map(|s| {
+            let q = display_joint_positions(cached, &s.q);
+            let mut packed = Vec::with_capacity(frames.len() * LINK_POSE_STRIDE);
+            packed.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+            for pose in cached.cell.link_poses_world(&q) {
+                let t = pose.world_se3_link.translation.vector;
+                let r = pose.world_se3_link.rotation.coords;
+                packed.extend_from_slice(&[
+                    t.x as f32, t.y as f32, t.z as f32, r.x as f32, r.y as f32, r.z as f32,
+                    r.w as f32,
+                ]);
+            }
+            packed
+        })
+        .collect();
+    let dt = match cached.log.steps.as_slice() {
+        [first, second, ..] if second.sim_time_s > first.sim_time_s => {
+            second.sim_time_s - first.sim_time_s
+        }
+        _ => cached.cfg.dt_s,
+    };
+    LinkFrames {
+        robot_id: UR5E_ROBOT_ID.to_owned(),
+        dt,
+        frames,
+        samples,
+    }
+}
+
 fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
     let link_indices: Vec<usize> = UR5E_CHAIN_LINKS
         .iter()
@@ -646,7 +761,8 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         .steps
         .iter()
         .map(|s| {
-            let poses = cached.cell.robot().link_poses(&s.q);
+            let q = display_joint_positions(cached, &s.q);
+            let poses = cached.cell.robot().link_poses(&q);
             link_indices
                 .iter()
                 .map(|&idx| {
@@ -692,6 +808,7 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         ext_border_rays_z1,
         true_contour_obj_mm,
         link_keyframes,
+        link_frames: bake_link_frames(cached),
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
@@ -1167,6 +1284,169 @@ async fn frame_handler(
     Ok(Json(resp))
 }
 
+/// One link's visual mesh in a [`RobotInfo`].
+#[derive(Clone, Debug, Serialize)]
+pub struct RobotVisualInfo {
+    /// URDF link name; the mesh is expressed in that link's frame.
+    pub link: String,
+    /// Mesh path relative to [`RobotInfo::assets_url`].
+    pub mesh: String,
+    /// Whether the mesh file exists on the server.
+    pub available: bool,
+    /// File size in bytes (0 when missing).
+    pub bytes: u64,
+}
+
+/// Response of `GET /api/robot`: what a viewer needs to draw the robot from link meshes.
+#[derive(Clone, Debug, Serialize)]
+pub struct RobotInfo {
+    /// Scene id; link frames are named `"<id>/<link>"`.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Base link.
+    pub base_link: String,
+    /// TCP link.
+    pub tcp_link: String,
+    /// URL prefix of the manifest-relative files (`robot.json`, `LICENSE`, `meshes/*.glb`).
+    pub assets_url: String,
+    /// The manifest's `visuals`, each with whether its mesh file is present.
+    pub visuals: Vec<RobotVisualInfo>,
+    /// True when every mesh of `visuals` is present.
+    pub meshes_available: bool,
+    /// Command that provisions missing meshes (relative to the repository root).
+    pub setup_command: String,
+    /// The manifest's `license` block (SPDX ids and evidence).
+    pub license: serde_json::Value,
+    /// The manifest's `source` block (upstream repository and pinned revision).
+    pub source: serde_json::Value,
+}
+
+/// `(link, manifest-relative mesh path)` of every visual in the bundled manifest.
+fn manifest_visuals(manifest: &serde_json::Value) -> Vec<(String, String)> {
+    manifest["visuals"]
+        .as_array()
+        .map(|visuals| {
+            visuals
+                .iter()
+                .filter_map(|v| {
+                    Some((
+                        v["link"].as_str()?.to_owned(),
+                        v["mesh"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn robot_manifest() -> Result<serde_json::Value, ApiError> {
+    serde_json::from_str(UR5E_MANIFEST_JSON).map_err(ApiError::internal)
+}
+
+async fn robot_info_handler(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let manifest = robot_manifest()?;
+    let robot_dir = state.robot_assets_dir.join(UR5E_ROBOT_ID);
+    let mut visuals = Vec::new();
+    for (link, mesh) in manifest_visuals(&manifest) {
+        let bytes = tokio::fs::metadata(robot_dir.join(&mesh))
+            .await
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .map_or(0, |m| m.len());
+        visuals.push(RobotVisualInfo {
+            link,
+            mesh,
+            available: bytes > 0,
+            bytes,
+        });
+    }
+    let text = |key: &str| manifest[key].as_str().unwrap_or_default().to_owned();
+    let info = RobotInfo {
+        id: UR5E_ROBOT_ID.to_owned(),
+        name: text("name"),
+        base_link: text("base_link"),
+        tcp_link: text("tcp_link"),
+        assets_url: ROBOT_ASSETS_URL.to_owned(),
+        meshes_available: !visuals.is_empty() && visuals.iter().all(|v| v.available),
+        visuals,
+        setup_command: ROBOT_MESH_SETUP_COMMAND.to_owned(),
+        license: manifest["license"].clone(),
+        source: manifest["source"].clone(),
+    };
+    // Availability changes when the meshes are provisioned: never cache it.
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response())
+}
+
+/// Serve one manifest-relative robot file. Only `robot.json`, `LICENSE` and the meshes
+/// named by the manifest's `visuals` are served: the request path is matched against that
+/// list and never used to build a filesystem path, so it cannot escape the assets directory.
+async fn robot_asset_handler(
+    State(state): State<AppState>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if path == "robot.json" {
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            UR5E_MANIFEST_JSON,
+        )
+            .into_response());
+    }
+    let manifest = robot_manifest()?;
+    let (relative, content_type) = if path == "LICENSE" {
+        ("LICENSE".to_owned(), "text/plain; charset=utf-8")
+    } else if let Some((_, mesh)) = manifest_visuals(&manifest)
+        .into_iter()
+        .find(|(_, mesh)| *mesh == path)
+    {
+        (mesh, "model/gltf-binary")
+    } else {
+        return Err(ApiError::not_found(format!("no robot asset `{path}`")));
+    };
+
+    let file = state.robot_assets_dir.join(UR5E_ROBOT_ID).join(&relative);
+    let missing = || {
+        ApiError::not_found(format!(
+            "robot asset `{relative}` is not on this server; run `{ROBOT_MESH_SETUP_COMMAND}`"
+        ))
+    };
+    let meta = tokio::fs::metadata(&file).await.map_err(|_| missing())?;
+    if !meta.is_file() {
+        return Err(missing());
+    }
+    let modified_s = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let etag = format!("\"{:x}-{:x}\"", meta.len(), modified_s);
+    let etag_value = HeaderValue::from_str(&etag).map_err(ApiError::internal)?;
+    // Stored by the browser, revalidated by ETag: a rebuilt mesh is picked up at once and
+    // an unchanged one costs a 304 instead of megabytes.
+    let caching = [
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        (header::ETAG, etag_value),
+    ];
+    let unchanged = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|tag| tag.trim() == etag));
+    if unchanged {
+        return Ok((StatusCode::NOT_MODIFIED, caching).into_response());
+    }
+    let bytes = tokio::fs::read(&file).await.map_err(|_| missing())?;
+    Ok((
+        [(header::CONTENT_TYPE, HeaderValue::from_static(content_type))],
+        caching,
+        bytes,
+    )
+        .into_response())
+}
+
 /// Build the Axum [`Router`] with optional static SPA directory hosting.
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -1181,6 +1461,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(pose_reach_monte_carlo_handler),
         )
         .route("/api/runs/{run_id}/frame/{step_index}", get(frame_handler))
+        .route("/api/robot", get(robot_info_handler))
+        .route("/api/robot/assets/{*path}", get(robot_asset_handler))
         .with_state(state)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http());

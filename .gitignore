@@ -11,3 +11,5 @@ Cargo.lock
 ml/.venv/
 ml/**/__pycache__/
 ml/*.egg-info/
+# UR5e link meshes: provisioned by scripts/fetch-robot-meshes.sh, not committed (~10 MB).
+assets/robots/*/meshes/

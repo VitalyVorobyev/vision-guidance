@@ -25,6 +25,10 @@ struct Args {
     /// Optional path to built SPA directory (e.g. `web/dist`).
     #[arg(long)]
     static_dir: Option<PathBuf>,
+    /// Directory holding `<robot id>/meshes/*.glb` (default: this checkout's `assets/robots`;
+    /// fill it with `scripts/fetch-robot-meshes.sh`).
+    #[arg(long)]
+    robot_assets_dir: Option<PathBuf>,
     /// Optional saved ExperimentLog JSON to preload as `replay-0`.
     #[arg(long)]
     log: Option<PathBuf>,
@@ -40,7 +44,10 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let state = AppState::new();
+    let mut state = AppState::new();
+    if let Some(dir) = args.robot_assets_dir {
+        state = state.with_robot_assets_dir(dir);
+    }
     if let Some(log_path) = args.log {
         let raw = fs::read_to_string(&log_path)?;
         let parsed: ExperimentLog = serde_json::from_str(&raw)?;
