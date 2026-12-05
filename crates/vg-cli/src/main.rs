@@ -29,7 +29,8 @@ enum Command {
     List,
     /// Run a scenario deterministically and optionally save its ExperimentLog JSON.
     Run {
-        /// Scenario slug (e.g. e0_pbvs_converge, e0_line_follow_disturbance).
+        /// Scenario slug (e.g. e0_pbvs_converge, e0_line_follow_disturbance). Legacy slugs
+        /// renamed in the roadmap clean-up are still accepted.
         scenario: String,
         /// Override deterministic RNG seed.
         #[arg(long)]
@@ -73,7 +74,7 @@ enum Command {
         #[arg(long, default_value_t = 202)]
         seed: u64,
     },
-    /// Run the E2 hybrid semantic-prior vs subpixel ablation benchmark.
+    /// Run the E2 simulated-coarse-prior vs subpixel-refined ablation benchmark (no learned model).
     E2Hybrid {
         /// Deterministic RNG seed.
         #[arg(long, default_value_t = 203)]
@@ -97,7 +98,7 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Replay a Mode C physically rendered or replayed-real PNG dataset manifest.
+    /// Replay a PNG dataset manifest (ingestion format for tier B, C or R images).
     ReplayDataset {
         /// Path to `manifest.json`.
         #[arg(long)]
@@ -106,7 +107,8 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Verify desktop-vs-embedded (i.MX95) parity between two ExperimentLog files.
+    /// Compare two ExperimentLog files against the desktop-vs-embedded parity tolerances
+    /// (linear twist, lateral observation, sigma, statuses). No device log exists yet.
     DiffEmbedded {
         /// Desktop reference ExperimentLog JSON path.
         #[arg(long)]
@@ -173,8 +175,11 @@ fn main() -> Result<()> {
         Command::List => {
             for d in list_scenarios() {
                 println!(
-                    "{:<28} [{:?}] {} — {}",
-                    d.slug, d.fidelity, d.title, d.description
+                    "{:<36} [tier {}] {} — {}",
+                    d.slug,
+                    d.fidelity.code(),
+                    d.title,
+                    d.description
                 );
             }
         }
@@ -275,11 +280,14 @@ fn main() -> Result<()> {
         Command::E2Hybrid { seed, write_assets } => {
             if let Some(dir) = write_assets {
                 generate_frozen_prior_assets(&dir)?;
-                println!("generated frozen prior JSON fixtures in {}", dir.display());
+                println!(
+                    "generated frozen simulated-prior JSON fixtures in {}",
+                    dir.display()
+                );
             }
             let report = run_e2_hybrid_ablation(seed)?;
             println!(
-                "E2 Hybrid Semantic-to-Subpixel Ablation (seed={}, improvement={:.2}x, success={})",
+                "E2 Coarse-Prior-to-Subpixel Ablation, simulated prior (seed={}, improvement={:.2}x, success={})",
                 report.seed, report.hybrid_vs_coarse_improvement_factor, report.success
             );
             for c in &report.cases {
@@ -320,7 +328,7 @@ fn main() -> Result<()> {
             let report =
                 compare_desktop_vs_device(&desktop_log, &device_log, &ParityTolerance::default());
             println!(
-                "Embedded Parity: steps={} max_obs_lat_diff={:.4}mm max_sigma_diff={:.4}mm max_twist_diff={:.5}m/s status_mismatches={} mode_mismatches={} passed={}",
+                "Log parity comparison (linear twist only): steps={} max_obs_lat_diff={:.4}mm max_sigma_diff={:.4}mm max_twist_diff={:.5}m/s status_mismatches={} mode_mismatches={} passed={}",
                 report.steps_compared,
                 report.max_obs_lat_diff_mm,
                 report.max_sigma_diff_mm,
@@ -330,7 +338,7 @@ fn main() -> Result<()> {
                 report.passed
             );
             if !report.passed {
-                bail!("Embedded parity failed: {:?}", report.failure_reasons);
+                bail!("Log parity comparison failed: {:?}", report.failure_reasons);
             }
         }
     }

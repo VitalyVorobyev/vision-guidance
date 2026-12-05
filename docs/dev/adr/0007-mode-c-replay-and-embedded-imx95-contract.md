@@ -43,5 +43,16 @@ Before promoting any firmware/model build, the CI / HIL verification gate compar
 
 ## Consequences
 
-- Real-world shop-floor recordings and physically based renders (`Blender` / `PBRT` / `Isaac`) plug directly into `vg-cli`, `vg-eval`, and the Web Studio (`vg-server --replay`) with zero code changes.
+- Real-world shop-floor recordings and physically based renders (`Blender` / `PBRT` / `Isaac`) plug directly into `vg-cli`, `vg-eval`, and the Web Studio (`vg-server --log`; corrected 2026-12-05, the text originally named a `--replay` flag that does not exist) with zero code changes.
 - Embedded ARM/NPU quantization or float rounding drift that would break subpixel accuracy or alter `Hold` / `Stopped` safety transitions fails `vg-cli diff-embedded` deterministically before hardware motion.
+
+## Amendment (2026-12-05, roadmap and docs clean-up)
+
+The decision above stands as a description of two interfaces. Its wording claimed more than exists, so read it with these corrections. See [ADR 0008](0008-fidelity-vocabulary.md) for the vocabulary.
+
+1. **"Mode C" is retired.** This ADR used "Mode C" for the PNG replay manifest, while `docs/DESIGN.md` used it for physically based rendering. The replay manifest is an **ingestion format**: it can carry tier B (synthetic), tier C (physically rendered) or tier R (replayed real) images, and its `fidelity` field declares which. It is not a tier.
+2. **No tier C or tier R data exists.** The only replay datasets produced so far are written by `vg_eval::write_synthetic_replay_dataset` from the tier B rasteriser. The PR #10 test originally tagged those frames `ReplayedReal`; it now tags them `SyntheticImage` and is named as an ingestion-path test. The path has never been run on a rendered or a real image, so "plug directly ... with zero code changes" is an expectation, not a result.
+3. **Replay is open-loop for the robot.** `run_replay_dataset` computes and logs commands, but recorded frames cannot respond to them. It checks perception and controller outputs on fixed inputs; it is not closed-loop evidence.
+4. **No device parity has been shown.** No i.MX95 (or any embedded) run has produced a log. The "parity passed" result reported for PR #10 compared a desktop log with a hand-perturbed copy of itself. That is a self-test of `compare_desktop_vs_device`, and is now named so in the test and in `docs/dev/status.md`. The NPU/Cortex-A55 runtime split in section 2 is a design intention; nothing has been built or measured on the device.
+5. **What the comparison covers.** `compare_desktop_vs_device` compares, per aligned step: observed lateral error, lateral sigma, the three **linear** components of `tcp_twist_base`, `ObservationStatus` and `ControllerStatus`. It does **not** compare angular twist, joint velocity commands, yaw observations or timing, although the report field was documented as "linear/angular". The doc comments are corrected; the comparison itself is unchanged in this PR and extending it is an open roadmap item (track 5).
+6. **Flag name.** The Studio preloads a saved log with `vg-server --log <path>`, not `--replay`.

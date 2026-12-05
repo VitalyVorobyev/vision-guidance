@@ -2,6 +2,15 @@ import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, RefreshCw, RotateCw } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 
+/** Evidence tier labels (ADR 0008). Only tiers A and B are produced today. */
+const FIDELITY_LABEL: Record<string, string> = {
+  analytical: "Tier A · analytical",
+  synthetic_image: "Tier B · synthetic image",
+  physically_rendered: "Tier C · physically rendered",
+  replayed_real: "Tier R · replayed real",
+  live_physical: "Tier L · live hardware",
+};
+
 /** The single place a simulation is computed. Everything else only replays or edits settings. */
 function RunButton() {
   const running = useGuidanceStore((s) => s.running);
@@ -40,12 +49,8 @@ export function Toolbar() {
   // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
   const inStudio = useGuidanceStore((s) => s.workspaceTab) === "studio";
 
-  const fidelityLabel =
-    runData?.log.fidelity === "synthetic_image"
-      ? "Synthetic image"
-      : runData?.log.fidelity === "analytical"
-        ? "Analytical"
-        : (runData?.log.fidelity ?? "Ready");
+  const fidelity = runData?.log.fidelity;
+  const fidelityLabel = fidelity ? (FIDELITY_LABEL[fidelity] ?? fidelity) : "Ready";
 
   return (
     <div className="flex h-11 items-center justify-between border-b border-line bg-surface px-3">

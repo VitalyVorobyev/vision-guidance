@@ -23,8 +23,8 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   },
   {
     value: "e2_coarse_vs_hybrid",
-    label: "E2: Coarse Mask vs Hybrid Subpixel",
-    tooltip: "Compare raw coarse region prior against deterministic two-pass EdgeTracker subpixel refinement",
+    label: "E2: Coarse Prior vs Subpixel-Refined",
+    tooltip: "Compare a raw simulated coarse prior (perturbed ground truth, no learned model) against two-pass EdgeTracker subpixel refinement",
   },
   {
     value: "e5_nominal_vs_calib_mismatch",
@@ -33,7 +33,7 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   },
   {
     value: "active_view_vs_fixed",
-    label: "E5: Active Viewpoint vs Fixed",
+    label: "E4: Active Viewpoint vs Fixed",
     tooltip: "Compare redundant 2-DOF active camera tilt against fixed perpendicular view under directional specular glare",
   },
   {

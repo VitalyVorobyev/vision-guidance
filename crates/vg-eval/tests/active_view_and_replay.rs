@@ -6,11 +6,11 @@ use vg_eval::{
 
 #[test]
 fn active_viewpoint_reduces_glare_saturation_and_beats_fixed_view_baseline() {
-    let mut fixed_cfg = ScenarioConfig::preset(ScenarioId::E5ActiveGlareAvoidance);
+    let mut fixed_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
     fixed_cfg.contour.active_view.enabled = false;
     fixed_cfg.gate.max_cross_track_rms_mm = Some(2.5);
 
-    let active_cfg = ScenarioConfig::preset(ScenarioId::E5ActiveGlareAvoidance);
+    let active_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
 
     let fixed_log = run_scenario(&fixed_cfg).expect("fixed view baseline");
     let active_log = run_scenario(&active_cfg).expect("active view candidate");
@@ -52,28 +52,57 @@ fn active_viewpoint_reduces_glare_saturation_and_beats_fixed_view_baseline() {
     );
 }
 
-#[test]
-fn mode_c_replay_dataset_and_embedded_imx95_parity_contract_work_end_to_end() {
-    let tmp = std::env::temp_dir().join("vg_pr10_mode_c_replay_test");
+/// Write a short tier B (synthetic image) run as a PNG replay dataset and replay it.
+///
+/// The replay manifest is an ingestion format; the frames here come from the tier B
+/// rasteriser. No tier R (real) or tier C (physically rendered) data exists.
+fn replay_synthetic_dataset(tag: &str) -> vg_core::ExperimentLog {
+    let tmp = std::env::temp_dir().join(format!("vg_replay_ingestion_test_{tag}"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("create tempdir");
 
     let mut src_cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     src_cfg.duration_s = 1.2;
     let manifest_path =
-        write_synthetic_replay_dataset(&tmp, &src_cfg, FidelityTier::ReplayedReal, 15)
-            .expect("write mode c dataset");
+        write_synthetic_replay_dataset(&tmp, &src_cfg, 15).expect("write replay dataset");
+    let log = run_replay_dataset(&manifest_path).expect("run replay dataset");
+    let _ = std::fs::remove_dir_all(&tmp);
+    log
+}
 
-    let desktop_log = run_replay_dataset(&manifest_path).expect("run mode c replay");
-    assert_eq!(desktop_log.fidelity, FidelityTier::ReplayedReal);
-    assert_eq!(desktop_log.steps.len(), 15);
-    assert!(
-        desktop_log.summary.cross_track_rms_mm <= 0.80,
-        "Mode C replay RMS too high: {:.3} mm",
-        desktop_log.summary.cross_track_rms_mm
+/// Ingestion-path test on synthetic data: a PNG replay manifest round-trips through
+/// `vg-perception` + `vg-control`, and the log keeps the tier the manifest declares.
+#[test]
+fn replay_manifest_ingestion_path_works_on_synthetic_frames() {
+    let log = replay_synthetic_dataset("ingestion");
+    assert_eq!(log.fidelity, FidelityTier::SyntheticImage);
+    assert_eq!(log.steps.len(), 15);
+    println!(
+        "Replay ingestion (synthetic frames): steps={} ct_rms={:.3}mm usable={}",
+        log.steps.len(),
+        log.summary.cross_track_rms_mm,
+        log.steps
+            .iter()
+            .filter(|st| st.observation.status.is_usable())
+            .count()
     );
+    assert!(
+        log.summary.cross_track_rms_mm <= 0.80,
+        "synthetic replay RMS too high: {:.3} mm",
+        log.summary.cross_track_rms_mm
+    );
+}
 
-    // 1) Parity passes for tiny within-tolerance embedded quantization jitter.
+/// Self-test of the log comparison contract (`compare_desktop_vs_device`).
+///
+/// Both logs are the same desktop run; the "device" log is a hand-perturbed copy. This
+/// checks that the comparison accepts small differences and rejects large ones. It is
+/// not evidence of desktop-vs-i.MX95 parity: no device has produced a log.
+#[test]
+fn parity_comparison_contract_self_test_on_perturbed_copy_of_desktop_log() {
+    let desktop_log = replay_synthetic_dataset("parity_self_test");
+
+    // 1) Within-tolerance differences pass.
     let mut device_ok = desktop_log.clone();
     for s in &mut device_ok.steps {
         if let Some(ref mut v) = s.observation.observed_lateral_mm {
@@ -85,18 +114,16 @@ fn mode_c_replay_dataset_and_embedded_imx95_parity_contract_work_end_to_end() {
         compare_desktop_vs_device(&desktop_log, &device_ok, &ParityTolerance::default());
     assert!(
         ok_report.passed,
-        "expected parity pass: {:?}",
+        "expected comparison to pass: {:?}",
         ok_report.failure_reasons
     );
 
-    // 2) Parity fails loudly on calibration/quantization drift or status mismatch.
+    // 2) Out-of-tolerance observation drift or a status mismatch fails.
     let mut device_bad = desktop_log.clone();
     device_bad.steps[3].observation.observed_lateral_mm = Some(0.95);
     device_bad.steps[4].command.status = vg_core::ControllerStatus::Hold;
     let bad_report =
         compare_desktop_vs_device(&desktop_log, &device_bad, &ParityTolerance::default());
-    assert!(!bad_report.passed, "expected parity violation to fail");
+    assert!(!bad_report.passed, "expected comparison to fail");
     assert_eq!(bad_report.mode_mismatches, 1);
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -1,4 +1,4 @@
-//! Fast Mode B planar image synthesis with precomputed camera rays (`RayCache`),
+//! Fast tier B planar image synthesis with precomputed camera rays (`RayCache`),
 //! Gaussian-blurred SDF edges, optional illumination gradients, occlusion, and
 //! deterministic `ChaCha8Rng` sensor noise.
 
@@ -37,7 +37,7 @@ pub struct GlareSpot {
     pub specular_lobe_rad: Option<f64>,
 }
 
-/// Rendering appearance and noise parameters for Mode B grayscale synthesis.
+/// Rendering appearance and noise parameters for tier B grayscale synthesis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderConfig {
     /// Background intensity (DN, 0..255).

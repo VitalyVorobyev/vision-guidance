@@ -8,7 +8,7 @@ use vg_sim::{
     ObjectMotion, PipelineLatencyModel, RenderConfig, TimingPerturbations,
 };
 
-/// Procedural workpiece shape preset for Mode B image experiments.
+/// Procedural workpiece shape preset for tier B (synthetic image) experiments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShapePreset {
@@ -23,7 +23,7 @@ pub enum ShapePreset {
     BracketL,
     /// Plate with internal circular hole.
     PlateWithHole,
-    /// Scaled/aspect-ratio plate variant for E6 teach-and-repeat transfer.
+    /// Scaled/aspect-ratio plate variant for the E6 scaled-part acquisition scenario.
     PlateVariant,
 }
 
@@ -34,11 +34,15 @@ pub enum ExternalPriorMode {
     /// Classical Otsu thresholding + connected components + EdgeTracker refinement.
     #[default]
     Otsu,
-    /// Unrefined coarse semantic prior mask lifted directly to table (ablation baseline).
+    /// Unrefined simulated coarse prior (truth-perturbed polygon) lifted directly to the
+    /// table (ablation baseline).
     CoarseMaskOnly,
-    /// Exchangeable coarse neural-style prior refined by deterministic two-pass `EdgeTracker`.
+    /// Simulated coarse prior (truth-perturbed polygon generated inside the eval harness,
+    /// standing in for a coarse segmenter) refined by deterministic two-pass `EdgeTracker`.
+    /// No learned model is involved.
     HybridSubpixelFromPrior,
     /// Replay an offline frozen `PriorProposal` JSON file refined by two-pass `EdgeTracker`.
+    /// The bundled files under `assets/priors/` hold the same simulated prior, not model output.
     FrozenJsonPrior {
         /// Path relative to workspace root or absolute path to JSON fixture.
         path: String,
@@ -59,11 +63,11 @@ pub enum ScenarioId {
     E0CalibrationMismatch,
     /// E0: Prolonged observation loss triggering `Hold` then latched `Stopped`.
     E0LostObservationStop,
-    /// E1: External camera Mode B image -> LSD line localization -> open-loop robot execution.
+    /// E1: External camera synthetic (tier B) image -> LSD line localization -> open-loop robot execution.
     E1ExternalLineOpenLoop,
     /// E2: Unknown planar contour extraction suite (Kidney, BracketL, PlateWithHole, Distractor).
     E2UnknownContourSuite,
-    /// E2: Textured hybrid ablation comparing coarse semantic prior vs subpixel-refined contour.
+    /// E2: Textured ablation comparing a simulated coarse prior vs the subpixel-refined contour.
     E2HybridTexturedAblation,
     /// E3: Dynamic moving/rotating workpiece tracked with timestamp-aware EKF delay compensation.
     E3DynamicConstantVelocity,
@@ -73,7 +77,7 @@ pub enum ScenarioId {
     E3MultirateOcclusionRecovery,
     /// E3: Injects deliberately false global relocalization proposals to test geometric rejection.
     E3FalseProposalRejection,
-    /// E4: Central milestone — eye-in-hand contour following under Mode B images & disturbance.
+    /// E4: Central milestone — eye-in-hand contour following under synthetic (tier B) images & disturbance.
     E4EyeInHandContourFollow,
     /// E4: Open-loop baseline under identical setup & disturbance for comparison.
     E4OpenLoopBaseline,
@@ -93,12 +97,21 @@ pub enum ScenarioId {
     E5LaserCalibMismatch,
     /// E5: Grazing ray-sheet incidence rejected explicitly by `LaserProfileReject::GrazingRay` -> `Stopped`.
     E5GrazingRayGuard,
-    /// E5: Active 2-DOF optical viewpoint tilt within <=15 deg cone avoiding directional specular glare.
-    E5ActiveGlareAvoidance,
-    /// E6: Teach-and-repeat transfer to a rigidly translated/rotated workpiece via hybrid prior.
-    E6TeachRepeatRigid,
-    /// E6: Teach-and-repeat transfer to a scaled/aspect-ratio variant via frozen prior + EdgeTracker.
-    E6TeachRepeatVariant,
+    /// E4: Planar contour following with active 2-DOF camera tilt (<=15 deg cone) to avoid
+    /// directional specular glare. Built from the E4 planar preset; it is not a laser/3D run.
+    /// Accepts the legacy ID `e5_active_glare_avoidance` on input.
+    #[serde(alias = "e5_active_glare_avoidance")]
+    E4ActiveGlareAvoidance,
+    /// E6: Prior-guided acquisition of a moved (translated/rotated) plate from a simulated
+    /// truth-perturbed coarse prior, then closed-loop offset-path following. There is no teach
+    /// phase. Accepts the legacy ID `e6_teach_repeat_rigid` on input.
+    #[serde(alias = "e6_teach_repeat_rigid")]
+    E6PriorGuidedAcquisitionMoved,
+    /// E6: Prior-guided acquisition of a scaled plate variant from a frozen simulated coarse
+    /// prior file, then closed-loop offset-path following. There is no teach phase.
+    /// Accepts the legacy ID `e6_teach_repeat_variant` on input.
+    #[serde(alias = "e6_teach_repeat_variant")]
+    E6PriorGuidedAcquisitionScaled,
 }
 
 impl ScenarioId {
@@ -128,13 +141,24 @@ impl ScenarioId {
             Self::E5CurvedSurfaceSeam => "e5_curved_surface_seam",
             Self::E5LaserCalibMismatch => "e5_laser_calib_mismatch",
             Self::E5GrazingRayGuard => "e5_grazing_ray_guard",
-            Self::E5ActiveGlareAvoidance => "e5_active_glare_avoidance",
-            Self::E6TeachRepeatRigid => "e6_teach_repeat_rigid",
-            Self::E6TeachRepeatVariant => "e6_teach_repeat_variant",
+            Self::E4ActiveGlareAvoidance => "e4_active_glare_avoidance",
+            Self::E6PriorGuidedAcquisitionMoved => "e6_prior_guided_acquisition_moved",
+            Self::E6PriorGuidedAcquisitionScaled => "e6_prior_guided_acquisition_scaled",
         }
     }
 
-    /// Parse scenario slug.
+    /// Legacy slugs still accepted on input (CLI, HTTP API, JSON) and the canonical slug
+    /// each one maps to. [`Self::slug`] never returns a legacy slug.
+    pub const LEGACY_SLUGS: [(&'static str, &'static str); 3] = [
+        ("e5_active_glare_avoidance", "e4_active_glare_avoidance"),
+        ("e6_teach_repeat_rigid", "e6_prior_guided_acquisition_moved"),
+        (
+            "e6_teach_repeat_variant",
+            "e6_prior_guided_acquisition_scaled",
+        ),
+    ];
+
+    /// Parse a scenario slug; legacy slugs in [`Self::LEGACY_SLUGS`] are accepted as aliases.
     #[must_use]
     pub fn from_slug(s: &str) -> Option<Self> {
         match s {
@@ -160,9 +184,15 @@ impl ScenarioId {
             "e5_curved_surface_seam" => Some(Self::E5CurvedSurfaceSeam),
             "e5_laser_calib_mismatch" => Some(Self::E5LaserCalibMismatch),
             "e5_grazing_ray_guard" => Some(Self::E5GrazingRayGuard),
-            "e5_active_glare_avoidance" => Some(Self::E5ActiveGlareAvoidance),
-            "e6_teach_repeat_rigid" => Some(Self::E6TeachRepeatRigid),
-            "e6_teach_repeat_variant" => Some(Self::E6TeachRepeatVariant),
+            "e4_active_glare_avoidance" | "e5_active_glare_avoidance" => {
+                Some(Self::E4ActiveGlareAvoidance)
+            }
+            "e6_prior_guided_acquisition_moved" | "e6_teach_repeat_rigid" => {
+                Some(Self::E6PriorGuidedAcquisitionMoved)
+            }
+            "e6_prior_guided_acquisition_scaled" | "e6_teach_repeat_variant" => {
+                Some(Self::E6PriorGuidedAcquisitionScaled)
+            }
             _ => None,
         }
     }
@@ -323,7 +353,7 @@ pub struct ScenarioConfig {
     pub ibvs: IbvsConfig,
     /// Contour follower parameters.
     pub contour: ContourControlConfig,
-    /// Procedural workpiece preset for Mode B image runs.
+    /// Procedural workpiece preset for tier B (synthetic image) runs.
     #[serde(default)]
     pub shape_preset: ShapePreset,
     /// Metric offset applied to extracted contours (mm).
@@ -332,7 +362,7 @@ pub struct ScenarioConfig {
     /// Optional `[start_s, end_s]` window where rendered eye-in-hand images are occluded.
     #[serde(default)]
     pub render_occlusion_window: Option<(f64, f64)>,
-    /// Mode B rendering appearance and photometric hazard configuration.
+    /// Tier B rendering appearance and photometric hazard configuration.
     #[serde(default)]
     pub render: RenderConfig,
     /// Optional slow async Tier-3 global relocalization rate (Hz, `0.0` disables).
@@ -840,7 +870,7 @@ impl ScenarioConfig {
                 };
                 base
             }
-            ScenarioId::E5ActiveGlareAvoidance => {
+            ScenarioId::E4ActiveGlareAvoidance => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
                 base.seed = 505;
@@ -889,7 +919,7 @@ impl ScenarioConfig {
                 };
                 base
             }
-            ScenarioId::E6TeachRepeatRigid => {
+            ScenarioId::E6PriorGuidedAcquisitionMoved => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
                 base.seed = 601;
@@ -908,7 +938,7 @@ impl ScenarioConfig {
                 };
                 base
             }
-            ScenarioId::E6TeachRepeatVariant => {
+            ScenarioId::E6PriorGuidedAcquisitionScaled => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
                 base.seed = 602;
@@ -990,7 +1020,7 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             id: ScenarioId::E1ExternalLineOpenLoop,
             slug: ScenarioId::E1ExternalLineOpenLoop.slug().to_owned(),
             title: "E1: External LSD Line Guidance".to_owned(),
-            description: "Mode B external camera image -> LsdDetector -> calibrated pixel_to_plane path -> open-loop UR5e execution.".to_owned(),
+            description: "Synthetic (tier B) external camera image -> LsdDetector -> calibrated pixel_to_plane path -> open-loop UR5e execution.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
@@ -1005,10 +1035,10 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
         ScenarioHeader {
             id: ScenarioId::E2HybridTexturedAblation,
             slug: ScenarioId::E2HybridTexturedAblation.slug().to_owned(),
-            title: "E2: Hybrid Semantic-to-Subpixel Ablation".to_owned(),
-            description: "Textured Kidney contour initialized from a noisy coarse region prior and locked onto subpixel edges via two-pass EdgeTracker.".to_owned(),
+            title: "E2: Coarse-Prior-to-Subpixel Ablation".to_owned(),
+            description: "Textured Kidney contour initialized from a simulated coarse region prior (perturbed ground truth) and locked onto subpixel edges via two-pass EdgeTracker; traced open-loop.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
-            default_controller: ControllerMode::ContourClosedLoop,
+            default_controller: ControllerMode::OpenLoopBaseline,
         },
         ScenarioHeader {
             id: ScenarioId::E3DynamicConstantVelocity,
@@ -1091,6 +1121,14 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
+            id: ScenarioId::E4ActiveGlareAvoidance,
+            slug: ScenarioId::E4ActiveGlareAvoidance.slug().to_owned(),
+            title: "E4: Active Viewpoint Glare Avoidance".to_owned(),
+            description: "Modulates redundant camera pitch/roll inside a <=15 deg incidence cone to dodge directional specular glare lobes.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
             id: ScenarioId::E5TiltedPlaneLaser,
             slug: ScenarioId::E5TiltedPlaneLaser.slug().to_owned(),
             title: "E5: Tilted Plane Laser-Seam Following".to_owned(),
@@ -1123,26 +1161,18 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
-            id: ScenarioId::E5ActiveGlareAvoidance,
-            slug: ScenarioId::E5ActiveGlareAvoidance.slug().to_owned(),
-            title: "E5: Active Optical Viewpoint Glare Avoidance".to_owned(),
-            description: "Modulates redundant camera pitch/roll inside a <=15 deg incidence cone to dodge directional specular glare lobes.".to_owned(),
+            id: ScenarioId::E6PriorGuidedAcquisitionMoved,
+            slug: ScenarioId::E6PriorGuidedAcquisitionMoved.slug().to_owned(),
+            title: "E6: Prior-Guided Acquisition (Moved Part)".to_owned(),
+            description: "Acquires a plate moved by +18/-12 mm, +14 deg from a simulated coarse prior (perturbed ground truth) + subpixel EdgeTracker, then follows a -2.5 mm offset path closed-loop. No teach phase.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
-            id: ScenarioId::E6TeachRepeatRigid,
-            slug: ScenarioId::E6TeachRepeatRigid.slug().to_owned(),
-            title: "E6: Teach-and-Repeat (Rigid Shift)".to_owned(),
-            description: "Transfers taught metric offset path onto a +18/-12 mm, +14 deg shifted plate via semantic prior + subpixel EdgeTracker.".to_owned(),
-            fidelity: FidelityTier::SyntheticImage,
-            default_controller: ControllerMode::ContourClosedLoop,
-        },
-        ScenarioHeader {
-            id: ScenarioId::E6TeachRepeatVariant,
-            slug: ScenarioId::E6TeachRepeatVariant.slug().to_owned(),
-            title: "E6: Teach-and-Repeat (Scaled Variant)".to_owned(),
-            description: "Transfers taught metric offset path onto a 135x90 mm variant plate via frozen JSON prior + subpixel EdgeTracker.".to_owned(),
+            id: ScenarioId::E6PriorGuidedAcquisitionScaled,
+            slug: ScenarioId::E6PriorGuidedAcquisitionScaled.slug().to_owned(),
+            title: "E6: Prior-Guided Acquisition (Scaled Part)".to_owned(),
+            description: "Acquires a scaled plate variant from a frozen simulated coarse prior file (perturbed ground truth) + subpixel EdgeTracker, then follows a -2.5 mm offset path closed-loop. No teach phase.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
@@ -1203,13 +1233,13 @@ impl ScenarioId {
             | Self::E4OcclusionHoldStop
             | Self::E4HarshPhotometric
             | Self::E4ServoLagBurstLoss
-            | Self::E4UncertaintyAblation => "E4",
+            | Self::E4UncertaintyAblation
+            | Self::E4ActiveGlareAvoidance => "E4",
             Self::E5TiltedPlaneLaser
             | Self::E5CurvedSurfaceSeam
             | Self::E5LaserCalibMismatch
-            | Self::E5GrazingRayGuard
-            | Self::E5ActiveGlareAvoidance => "E5",
-            Self::E6TeachRepeatRigid | Self::E6TeachRepeatVariant => "E6",
+            | Self::E5GrazingRayGuard => "E5",
+            Self::E6PriorGuidedAcquisitionMoved | Self::E6PriorGuidedAcquisitionScaled => "E6",
         }
     }
 }
@@ -1370,6 +1400,9 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     if cfg.runner_kind() == RunnerKind::Laser && !cfg.gate.expect_stopped {
         out.push("Estimated surface normal never flips sign".to_owned());
     }
+    if cfg.inject_false_proposals {
+        out.push("No injected false relocalization proposal is accepted".to_owned());
+    }
     if cfg.id == ScenarioId::E2UnknownContourSuite {
         out.push("Contour-extraction benchmark passes on every test shape".to_owned());
     }
@@ -1382,13 +1415,13 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
 fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
     match cfg.runner_kind() {
         RunnerKind::Analytical => {
-            "Analytical: no image is rendered; observations are exact feature projections through the true camera with added pixel noise."
+            "Tier A, analytical: no image is rendered; observations are exact feature projections through the true camera with added pixel noise."
         }
         RunnerKind::Image => {
-            "Synthetic rendered images: grayscale camera images are rendered from the simulated scene and processed by the real perception operators."
+            "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser from the simulated scene and processed by the classical perception operators. Not physically rendered, not real images."
         }
         RunnerKind::Laser => {
-            "Synthetic laser stripe: a rendered laser-line image of the simulated 3D surface is processed by the real stripe-triangulation operators."
+            "Tier B, synthetic image: a rasterised laser-line image of the simulated 3D surface is processed by the stripe-triangulation operators. Not physically rendered, not real images."
         }
     }
 }
@@ -1574,7 +1607,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                         "a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement"
                     }
                     ExternalPriorMode::HybridSubpixelFromPrior => {
-                        "a simulated coarse prior polygon (perturbed ground truth standing in for a neural segmenter) refined by two-pass subpixel EdgeTracker"
+                        "a simulated coarse prior polygon (perturbed ground truth standing in for a coarse segmenter; no learned model) refined by two-pass subpixel EdgeTracker"
                     }
                     ExternalPriorMode::FrozenJsonPrior { .. } => {
                         "a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker"
@@ -1710,14 +1743,87 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         ScenarioId::E5GrazingRayGuard => {
             "Detect that the laser sheet meets the camera rays at a near-grazing angle, where triangulation is ill-conditioned, and stop safely. The perception stage must reject the unreliable samples explicitly so the robot holds and stops instead of following bad 3D data."
         }
-        ScenarioId::E5ActiveGlareAvoidance => {
+        ScenarioId::E4ActiveGlareAvoidance => {
             "Trace a flat contour where direction-dependent specular glare washes out parts of the edge. The robot may tilt its camera within a small cone to change the viewing angle and move the glare away from the edge while still following the contour."
         }
-        ScenarioId::E6TeachRepeatRigid => {
+        ScenarioId::E6PriorGuidedAcquisitionMoved => {
             "Trace a path at a fixed offset from the outline of a plate that has been moved and rotated to a new position. There is no separate teach run here: a simulated coarse prior roughly marks the part, sub-pixel edge refinement recovers its outline, and live wrist-camera feedback keeps the tool on the offset path."
         }
-        ScenarioId::E6TeachRepeatVariant => {
+        ScenarioId::E6PriorGuidedAcquisitionScaled => {
             "Trace a path at a fixed offset from the outline of a plate variant with different size and proportions. There is no separate teach run here: a frozen simulated coarse prior loaded from a file roughly marks the part, and sub-pixel edge refinement plus live wrist-camera feedback must adapt the path to the actual outline."
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_slugs_round_trip_and_match_serde_names() {
+        for d in list_scenarios() {
+            assert_eq!(d.slug, d.id.slug());
+            assert_eq!(ScenarioId::from_slug(&d.slug), Some(d.id));
+            let json = serde_json::to_string(&d.id).unwrap();
+            assert_eq!(json, format!("\"{}\"", d.slug));
+            assert!(
+                d.slug.starts_with(&d.experiment.to_lowercase()),
+                "{}: experiment {} does not match slug",
+                d.slug,
+                d.experiment
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_slugs_are_accepted_on_input_and_never_emitted() {
+        for (legacy, canonical) in ScenarioId::LEGACY_SLUGS {
+            let id = ScenarioId::from_slug(legacy).expect("legacy slug parses");
+            assert_eq!(id.slug(), canonical);
+            let from_json: ScenarioId = serde_json::from_str(&format!("\"{legacy}\"")).unwrap();
+            assert_eq!(from_json, id);
+            assert_eq!(
+                serde_json::to_string(&id).unwrap(),
+                format!("\"{canonical}\"")
+            );
+            // A saved ScenarioConfig carrying the legacy ID still deserialises.
+            let mut cfg = serde_json::to_value(ScenarioConfig::preset(id)).unwrap();
+            cfg["id"] = serde_json::Value::String(legacy.to_owned());
+            let parsed: ScenarioConfig = serde_json::from_value(cfg).unwrap();
+            assert_eq!(parsed.id, id);
+        }
+    }
+
+    #[test]
+    fn advertised_metadata_matches_the_preset_that_runs() {
+        for d in list_scenarios() {
+            let cfg = ScenarioConfig::preset(d.id);
+            assert_eq!(
+                d.default_controller, cfg.controller,
+                "{}: advertised default controller differs from the preset",
+                d.slug
+            );
+            assert_eq!(d.fidelity, cfg.fidelity, "{}: fidelity", d.slug);
+        }
+    }
+
+    #[test]
+    fn active_glare_scenario_is_a_planar_e4_run_not_a_laser_run() {
+        let id = ScenarioId::E4ActiveGlareAvoidance;
+        assert_eq!(id.experiment(), "E4");
+        assert!(!id.is_e5_laser());
+    }
+
+    #[test]
+    fn false_proposal_scenario_advertises_its_zero_false_recovery_criterion() {
+        let d = list_scenarios()
+            .into_iter()
+            .find(|d| d.id == ScenarioId::E3FalseProposalRejection)
+            .unwrap();
+        assert!(
+            d.success_criteria
+                .iter()
+                .any(|c| c.contains("false relocalization"))
+        );
     }
 }

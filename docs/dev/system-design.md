@@ -2,24 +2,37 @@
 
 ## Crate Dependency DAG
 
+Direct workspace dependencies, as declared in each crate's `Cargo.toml` (an arrow means "is depended on by"):
+
 ```text
-          vg-core
-        /    |    \
-       v     v     v
-   vg-sim  vg-perception  vg-control
-       \     |     /
-        v    v    v
-          vg-eval
-          /     \
-         v       v
-      vg-cli   vg-server  <-- consumed by web/ (Guidance Studio)
+vg-core ──────> vg-sim ───────────┐
+   │                              ├──> vg-eval ──┬──> vg-cli
+   ├──────────> vg-perception ────┤              │
+   │                              │              └──> vg-server <── HTTP/JSON ── web/
+   └──────────> vg-control ───────┘                      ^
+                                                         │
+vg-core, vg-sim ─────────────────────────────────────────┘   (direct, besides vg-eval)
+vg-core ──────> vg-cli                                        (direct, besides vg-eval)
 ```
+
+| Crate | Direct workspace dependencies |
+|---|---|
+| `vg-core` | — |
+| `vg-sim` | `vg-core` |
+| `vg-perception` | `vg-core` |
+| `vg-control` | `vg-core` |
+| `vg-eval` | `vg-core`, `vg-sim`, `vg-perception`, `vg-control` |
+| `vg-cli` | `vg-core`, `vg-eval` |
+| `vg-server` | `vg-core`, `vg-sim`, `vg-eval` |
+
+`vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and maps request fields onto `ObjectMotion` / `CalibrationMismatch`. It reaches `vg-control` types only through `vg-eval` re-exports and does not depend on `vg-perception`.
 
 Notice the strict separation:
 - `vg-perception` and `vg-control` **never** depend on `vg-sim`. They consume `ObservationEnvelope<T>` and `AssumedCalibration` from `vg-core` only.
 - `vg-eval` orchestrates `vg-sim`, `vg-perception`, and `vg-control`, logging both `TrueCalibration`/true poses (for independent evaluation only) and controller inputs.
-- `vg-cli` and `vg-server` are thin shells over `vg-eval`; the React Studio in `web/` is strictly a visual consumer and replay UI.
-- Optional ML region-prior inference lives in an isolated `uv`-managed Python sidecar (`ml/`, communicating over HTTP JSON under `vg-perception --features ml-bridge` or via frozen JSON `assets/priors/`), strictly separated from the deterministic Rust subpixel metrology core.
+- `vg-cli` is a thin shell over `vg-eval`. `vg-server` runs scenarios through `vg-eval` and additionally uses `vg-sim` for frame re-rendering. The React Studio in `web/` is strictly a visual consumer and replay UI.
+- Region priors can come from an isolated `uv`-managed Python sidecar (`ml/`, over HTTP JSON under `vg-perception --features ml-bridge`) or from frozen JSON under `assets/priors/`. **No learned model is integrated**: the sidecar's only backend is a NumPy threshold baseline, and the bundled frozen priors are a truth-perturbed simulation written by `vg-eval` (`provider = "truth_perturbed_sim"`).
+- Known boundary wart: `vg_perception::PerturbedMaskPriorProvider` is a simulation component that lives in `vg-perception`. `vg-eval` hands it a polygon projected from ground truth, which it degrades before any refinement sees it. The refinement and control paths receive only the degraded polygon, so invariant 5 holds for them, but the provider itself would sit more honestly in `vg-eval` or `vg-sim` (open item in `docs/ROADMAP.md`).
 
 ## Numbered Invariants
 
@@ -40,10 +53,11 @@ Notice the strict separation:
 
 ## ADR Index
 
-- [ADR 0001](adr/0001-workspace-and-upstream-pins.md): Workspace structure, upstream Git pins, and `nalgebra`/`vision-calibration-core` unification.
+- [ADR 0001](adr/0001-workspace-and-upstream-pins.md): Workspace structure, upstream Git pins, and `nalgebra`/`vision-calibration-core` unification. Amended 2026-12-05 (`Cargo.lock` is not committed).
 - [ADR 0002](adr/0002-closed-loop-simulation-and-truth-isolation.md): Incremental simulation architecture, observation envelopes, and truth isolation.
 - [ADR 0003](adr/0003-visual-control-and-safety-policy.md): Visual servoing formulations (PBVS, IBVS, contour follower), Jacobian damping, and `Hold`/`Stopped` safety policy.
-- [ADR 0004](adr/0004-fast-image-synthesis-and-metrology-pipeline.md): Mode B SDF image synthesis (`RayCache`) and `vg-perception` (`vision-metrology`) pipeline.
+- [ADR 0004](adr/0004-fast-image-synthesis-and-metrology-pipeline.md): Tier B SDF image synthesis (`RayCache`) and `vg-perception` (`vision-metrology`) pipeline. Amended 2026-12-05 (measured run times).
 - [ADR 0005](adr/0005-replay-log-and-workbench-studio.md): Replay log API (`vg-server`) and `@vitavision/*` Guidance Studio (`web/`).
-- [ADR 0006](adr/0006-perturbation-model-and-benchmark-metrics.md): Staged latency, actuator dynamics, Mode B photometric hazards, and Monte Carlo benchmark metrics.
-- [ADR 0007](adr/0007-mode-c-replay-and-embedded-imx95-contract.md): Mode C replay dataset manifest (`PhysicallyRendered`/`ReplayedReal`) and embedded i.MX95 parity verification contract.
+- [ADR 0006](adr/0006-perturbation-model-and-benchmark-metrics.md): Staged latency, actuator dynamics, tier B photometric hazards, and Monte Carlo benchmark metrics.
+- [ADR 0007](adr/0007-mode-c-replay-and-embedded-imx95-contract.md): PNG replay dataset manifest (an ingestion format for tier B/C/R images) and the log comparison contract intended for i.MX95 parity. Amended 2026-12-05: no tier C/R data and no device evidence exist.
+- [ADR 0008](adr/0008-fidelity-vocabulary.md): The five evidence tiers (A analytical, B synthetic image, C physically rendered, R replayed real, L live hardware) and the rules for labelling evidence.

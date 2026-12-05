@@ -21,7 +21,12 @@ def health() -> dict[str, str]:
 @app.post("/propose", response_model=PriorProposal)
 def propose(req: ProposeRequest) -> PriorProposal:
     backend_name = os.environ.get("VG_ML_BACKEND", "numpy")
-    backend = get_backend(backend_name)
+    try:
+        backend = get_backend(backend_name)
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         gray = req.decode_gray_u8()
         return backend.propose(gray, req.prompt)

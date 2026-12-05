@@ -19,7 +19,8 @@ pub use laser3d::{LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome};
 pub use prior::HttpPriorClient;
 pub use prior::{
     ClassicalOtsuProvider, HybridAcquisitionOutcome, HybridPriorConfig, JsonFilePriorProvider,
-    PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider, TaskPrompt,
+    PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider, TRUTH_PERTURBED_SIM_LICENSE,
+    TRUTH_PERTURBED_SIM_PROVIDER, TRUTH_PERTURBED_SIM_VERSION, TaskPrompt,
     extract_contour_from_prior, lift_coarse_prior_only,
 };
 pub use reacquire::{

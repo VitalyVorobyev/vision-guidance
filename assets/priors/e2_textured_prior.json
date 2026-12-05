@@ -1,8 +1,8 @@
 {
-  "provider": "frozen_sam2_fixture",
-  "model_version": "sam2.1-hiera-tiny-frozen-v1",
-  "license": "Apache-2.0",
-  "wall_ms": 0.10358400000000001,
+  "provider": "truth_perturbed_sim",
+  "model_version": "normal-jitter-bias-wobble-v1",
+  "license": "n/a",
+  "wall_ms": 0.0,
   "confidence": 0.91,
   "boundary_px": [
     [
@@ -390,9 +390,5 @@
       179.45837
     ]
   ],
-  "closed": true,
-  "semantic_anchor_px": [
-    328.5881,
-    248.44507
-  ]
+  "closed": true
 }

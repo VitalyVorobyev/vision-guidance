@@ -1,4 +1,11 @@
-//! Mode C physically rendered / replayed-real PNG dataset ingestion and deterministic replay runner.
+//! PNG replay-dataset ingestion and deterministic open-loop replay runner.
+//!
+//! A replay dataset (`manifest.json` + PNG frames) is an **ingestion format**, not a
+//! fidelity tier: the manifest declares which tier its images belong to (B synthetic,
+//! C physically rendered, or R replayed real — see ADR 0008). The declaration is taken
+//! on trust from whoever produced the dataset. The only datasets that exist today are
+//! tier B, written by [`write_synthetic_replay_dataset`]; no tier C or tier R data has
+//! been produced, so this path has never been exercised on real or rendered images.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -45,14 +52,15 @@ pub struct ReplayFrameEntry {
     pub optional_true_world_se3_object: Option<Isometry3<f64>>,
 }
 
-/// Canonical manifest schema for Mode C (`PhysicallyRendered` / `ReplayedReal`) PNG datasets.
+/// Canonical manifest schema for PNG replay datasets (an ingestion format for tier B, C or R data).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplayDatasetManifest {
     /// Schema revision (`1`).
     pub schema_version: u32,
     /// Dataset / experiment slug.
     pub dataset_id: String,
-    /// Evidence fidelity tier (`PhysicallyRendered` or `ReplayedReal`).
+    /// Evidence tier of the images, as declared by the dataset author (`SyntheticImage`,
+    /// `PhysicallyRendered` or `ReplayedReal`). It is copied into the output log unverified.
     pub fidelity: FidelityTier,
     /// Assumed calibration bundle used by `vg-perception` & `vg-control`.
     pub assumed_calibration: CalibrationSet,
@@ -116,8 +124,11 @@ fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
     Ok(())
 }
 
-/// Execute deterministic replay of a Mode C PNG dataset manifest through `vg-perception` + `vg-control`
-/// and emit a standard [`ExperimentLog`].
+/// Execute deterministic replay of a PNG dataset manifest through `vg-perception` + `vg-control`
+/// and emit a standard [`ExperimentLog`] carrying the manifest's declared fidelity tier.
+///
+/// Replay is open-loop with respect to the robot: commands are computed and logged but cannot
+/// change the recorded frames.
 pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
     let run_start = Instant::now();
     let raw = std::fs::read_to_string(manifest_path)
@@ -297,12 +308,14 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
     })
 }
 
-/// Export a synthetic closed-loop scenario run into an on-disk Mode C PNG dataset (`manifest.json` + `frames/*.png`)
-/// for integration tests and offline hardware-in-the-loop replay validation.
+/// Export a synthetic closed-loop scenario run into an on-disk PNG replay dataset
+/// (`manifest.json` + `frames/*.png`) for testing the ingestion path.
+///
+/// The frames come from the tier B rasteriser, so the manifest is always tagged
+/// [`FidelityTier::SyntheticImage`]; this function cannot label synthetic frames as real.
 pub fn write_synthetic_replay_dataset(
     out_dir: &Path,
     cfg: &ScenarioConfig,
-    fidelity: FidelityTier,
     max_frames: usize,
 ) -> Result<PathBuf> {
     let frames_dir = out_dir.join("frames");
@@ -365,7 +378,7 @@ pub fn write_synthetic_replay_dataset(
     let manifest = ReplayDatasetManifest {
         schema_version: 1,
         dataset_id: format!("{}_replay", cfg.id.slug()),
-        fidelity,
+        fidelity: FidelityTier::SyntheticImage,
         assumed_calibration: cell.assumed_calibration().inner().clone(),
         shape_preset: Some(cfg.shape_preset),
         initial_prior_table_mm,

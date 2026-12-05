@@ -1,4 +1,4 @@
-"""Optional Python research & neural region-prior sidecar for vision-guidance."""
+"""Optional Python research sidecar for region priors (no learned model integrated yet)."""
 
 from .protocol import PriorProposal, ProposeRequest, TaskPrompt
 

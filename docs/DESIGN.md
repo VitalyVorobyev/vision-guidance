@@ -1,5 +1,7 @@
 # Design intent
 
+This document states what the platform is meant to be and the rules it follows. It is not a status report: what is implemented and measured is in [`docs/dev/status.md`](dev/status.md), the plan is in [`docs/ROADMAP.md`](ROADMAP.md), and the crate structure is in [`docs/dev/system-design.md`](dev/system-design.md). Where a section describes something not yet built, it says so.
+
 ## Scope and ownership
 
 `vision-guidance` owns visual controllers, task/path-following logic, temporal perception composition, experiment orchestration, evaluation, and simulation/hardware adapters. Keep geometry, image operators, calibration, robot kinematics and rendering in existing libraries wherever reasonable.
@@ -34,13 +36,21 @@ The simulator must advance incrementally, allowing commands to affect future rob
 
 ### Observation fidelity
 
-| Mode | Purpose | Approach |
-|---|---|---|
-| A: Analytical | Fast controller development and Monte Carlo | Project exact geometry into camera observations; inject noise, bias, visibility and outliers. Only expose the observation type assumed by the algorithm. |
-| B: Fast images | Closed-loop perception and CI | Rasterize simple parts, edges, masks and textures at the current pose; include depth/visibility when needed, image blur/noise and deterministic seeds. |
-| C: Physically motivated rendering | Optical robustness, model evaluation and datasets | Reuse etendue's Blender pipeline, depth/object-index/normal passes where available, and investigate sharing calib-light's optics and noise operators. Slow rendering is acceptable in offline simulated time. |
+Evidence is labelled with one of five tiers, defined in [ADR 0008](dev/adr/0008-fidelity-vocabulary.md). The tier says where the observations came from.
 
-The modes need not be implemented together. A controller that consumes estimated geometry may share its interface across all three. Raw-image perception is exercised in B/C, not falsely credited in A. Keep labels and ground-truth passes private to evaluation unless a deliberately named oracle baseline is being run.
+| Tier | Name | Purpose | Approach | State |
+|---|---|---|---|---|
+| A | analytical | Fast controller development and Monte Carlo | Project exact geometry into camera observations; inject noise, bias, delay, visibility and outliers. Only expose the observation type assumed by the algorithm. | implemented |
+| B | synthetic image | Closed-loop perception and CI | Rasterise simple parts, edges, textures, glare and laser stripes at the current pose with blur, noise and deterministic seeds (`vg-sim`). | implemented |
+| C | physically rendered | Optical robustness, model evaluation and datasets | Offline physically based rendering (for example etendue's Blender pipeline with depth/object-index/normal passes), possibly sharing calib-light's optics and noise operators. Slow rendering is acceptable in offline simulated time. | **not implemented** |
+| R | replayed real | Sim-to-real check of perception | Recorded real camera images with poses and calibration, replayed offline. | ingestion path exists, **no real data** |
+| L | live hardware | Physical validation | Real camera and robot in the loop, behind independent safety functions. | **not implemented**, out of CI |
+
+The tiers need not be implemented together. A controller that consumes estimated geometry may share its interface across all of them. Raw-image perception is exercised in B and above, not falsely credited in A. Keep labels and ground-truth passes private to evaluation unless a deliberately named oracle baseline is being run.
+
+The PNG replay manifest (`vg_eval::ReplayDatasetManifest`, `vg-cli replay-dataset`) is an **ingestion format**, not a tier: it can carry tier B, C or R images and declares which. So far it has only carried tier B frames.
+
+A simulated stand-in must be named as one. The coarse region prior used by the E2/E6 scenarios is generated from ground truth and perturbed inside the evaluation harness (`truth_perturbed_sim`); it is a declared simulation of a coarse segmenter and results that use it are not learned-model evidence.
 
 ## Geometry and data conventions
 
@@ -60,10 +70,12 @@ Handle stale/lost/ambiguous observations, convergence, saturation and reachabili
 
 ## Hybrid and embedded perception
 
+**Current state: no learned component is integrated, and nothing has run on an embedded device.** This section states the design intent; the plan is `docs/ROADMAP.md`, tracks 3 (learned perception) and 5 (embedded).
+
 The learned component may select objects, masks, point correspondences or reinitialization candidates; geometric operators refine native image edges and estimate metric state. Consider a slower semantic layer and a faster local tracking layer, with confidence-gated refresh/reacquisition. Do not put an unconstrained neural output directly into motion commands.
 
 Start with desktop inference and frozen pretrained weights; evaluate on synthetic and held-out real data. Only then choose compact models, distillation, quantization and runtime for Toradex i.MX95. Keep inference runtime choices behind narrow boundaries. Verify the actual NPU-supported operations, conversion/delegate availability, latency, memory and thermal behaviour on-device rather than extrapolating from desktop results.
 
 ## Workbench and replay
 
-Use existing `lab-ui` components for 2D overlays, 3D scenes, plots and playback. Show input image, selected target, native measured points, estimated and desired path, commanded/executed pose, controller status and errors. The experiment log must support offline replay and comparison, including configuration, seeds, calibration versions and timing. A recording alone does not demonstrate feedback: retain a live or simulated closed-loop run.
+Implemented as `vg-server` + `web/` (Guidance Studio); see ADR 0005. Use existing `lab-ui` components for 2D overlays, 3D scenes, plots and playback. Show input image, selected target, native measured points, estimated and desired path, commanded/executed pose, controller status and errors. The experiment log must support offline replay and comparison, including configuration, seeds, calibration versions and timing. A recording alone does not demonstrate feedback: retain a live or simulated closed-loop run.

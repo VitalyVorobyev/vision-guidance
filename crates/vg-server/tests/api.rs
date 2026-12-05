@@ -286,3 +286,36 @@ async fn analytical_run_reports_events_and_ninth_run_evicts_the_first() {
         assert_eq!(status, StatusCode::OK);
     }
 }
+
+#[tokio::test]
+async fn legacy_scenario_slug_is_accepted_and_reported_under_its_canonical_id() {
+    let app = build_router(AppState::new(), None);
+
+    // The listing only advertises canonical slugs.
+    let (_, body) = get_json(&app, "/api/scenarios").await;
+    let scenarios: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    for legacy in [
+        "e5_active_glare_avoidance",
+        "e6_teach_repeat_rigid",
+        "e6_teach_repeat_variant",
+    ] {
+        assert!(scenarios.iter().all(|s| s["slug"] != legacy));
+    }
+
+    // A request that still uses a legacy slug runs the renamed scenario.
+    let run = post_run(
+        &app,
+        serde_json::json!({ "scenario": "e6_teach_repeat_rigid" }),
+    )
+    .await;
+    assert_eq!(
+        run["log"]["scenario_id"],
+        "e6_prior_guided_acquisition_moved"
+    );
+    // The prior is declared as a simulation, never as a learned model.
+    let provenance = run["log"]["summary"]["prior_provenance"].as_str().unwrap();
+    assert!(
+        provenance.starts_with("truth_perturbed_sim"),
+        "{provenance}"
+    );
+}
