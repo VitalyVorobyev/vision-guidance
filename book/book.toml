@@ -1,0 +1,32 @@
+[book]
+title = "Vision Guidance: Camera-Guided Robot Motion in Rust"
+description = "Concepts, mathematics, simulation and measured results of the vision-guidance workspace."
+authors = ["vision-guidance contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+# Renders $...$ and $$...$$ to KaTeX HTML at build time (mdbook-katex 0.9.4).
+# Restricted to the HTML renderer so that the link checker reads the plain Markdown.
+[preprocessor.katex]
+after = ["links"]
+renderers = ["html"]
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/VitalyVorobyev/vision-guidance"
+additional-css = ["theme/book-extra.css"]
+
+# Internal link check (mdbook-linkcheck 0.7.7). `optional` lets a local `mdbook build`
+# succeed without the tool; CI installs it and fails on any broken internal link.
+# Because two renderers are configured, the HTML is written to book/book/html/.
+[output.linkcheck]
+optional = true
+follow-web-links = false
+# "Potential incomplete link" warnings are false positives on LaTeX brackets such as
+# $[-\\pi, \\pi]$. Broken links are errors regardless of this setting.
+warning-policy = "ignore"

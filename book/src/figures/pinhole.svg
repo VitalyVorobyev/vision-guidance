@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" font-family="Helvetica, Arial, sans-serif">
+  <rect width="760" height="330" fill="#ffffff"/>
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#191919"/></marker>
+    <marker id="ab" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#257de0"/></marker>
+  </defs>
+  <text x="20" y="22" font-size="12" fill="#666666">Side view in the camera's x–z plane (the y–z plane is identical with y, v, f_y, c_y).</text>
+
+  <!-- optical axis -->
+  <line x1="60" y1="170" x2="720" y2="170" stroke="#191919" stroke-width="1.2" marker-end="url(#a)"/>
+  <text x="724" y="166" font-size="12" fill="#191919">z (optical axis)</text>
+  <!-- x axis (down in this drawing = +x) -->
+  <line x1="80" y1="60" x2="80" y2="300" stroke="#191919" stroke-width="1.2" marker-end="url(#a)"/>
+  <text x="88" y="304" font-size="12" fill="#191919">x</text>
+  <!-- centre of projection -->
+  <circle cx="80" cy="170" r="4" fill="#191919"/>
+  <text x="20" y="160" font-size="12" fill="#191919">camera</text>
+  <text x="20" y="175" font-size="12" fill="#191919">centre</text>
+
+  <!-- normalised plane z=1 -->
+  <line x1="200" y1="70" x2="200" y2="270" stroke="#f47230" stroke-width="2"/>
+  <text x="150" y="62" font-size="12" fill="#191919">normalised plane z = 1</text>
+
+  <!-- table plane (tilted slightly to show generality) -->
+  <line x1="600" y1="50" x2="640" y2="300" stroke="#666666" stroke-width="3"/>
+  <text x="646" y="298" font-size="12" fill="#191919">plane (table)</text>
+
+  <!-- point P and ray -->
+  <line x1="80" y1="170" x2="627" y2="238" stroke="#257de0" stroke-width="1.6" marker-end="url(#ab)"/>
+  <circle cx="630" cy="238.4" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+  <text x="644" y="236" font-size="12" font-weight="bold" fill="#191919">P = (X, Y, Z)</text>
+
+  <!-- intersection with normalised plane -->
+  <circle cx="200" cy="184.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+  <text x="210" y="204" font-size="12" fill="#191919">(x, y) = (X/Z, Y/Z)</text>
+  <text x="210" y="220" font-size="11" fill="#666666">then distortion, then u = f·x_d + c_x</text>
+
+  <!-- Z dimension -->
+  <line x1="80" y1="282" x2="630" y2="282" stroke="#c2c2c2"/>
+  <line x1="630" y1="244" x2="630" y2="288" stroke="#c2c2c2" stroke-dasharray="3 3"/>
+  <text x="350" y="278" font-size="12" text-anchor="middle" fill="#666666">depth Z</text>
+  <line x1="80" y1="48" x2="200" y2="48" stroke="#c2c2c2"/>
+  <text x="140" y="44" font-size="12" text-anchor="middle" fill="#666666">1</text>
+
+  <text x="250" y="120" font-size="12" fill="#257de0">back-projection: the pixel fixes this ray,</text>
+  <text x="250" y="136" font-size="12" fill="#257de0">a known plane fixes the point on it</text>
+</svg>
