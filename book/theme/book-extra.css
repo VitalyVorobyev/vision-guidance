@@ -1,0 +1,16 @@
+/* Figures: white card so the SVG diagrams stay readable in dark themes. */
+.content img {
+  background: #ffffff;
+  border-radius: 4px;
+  padding: 6px;
+  max-width: 100%;
+}
+
+/* Wide result tables: smaller type; mdBook's .table-wrapper already scrolls. */
+.content table {
+  font-size: 0.86em;
+}
+.content table td,
+.content table th {
+  padding: 3px 8px;
+}

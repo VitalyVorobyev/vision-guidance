@@ -43,3 +43,42 @@ jobs:
         run: bun run typecheck
       - name: Build
         run: bun run build
+
+  book:
+    name: Book build and link check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MDBOOK_VERSION: "0.4.52"
+      MDBOOK_KATEX_VERSION: "0.9.4"
+      MDBOOK_LINKCHECK_VERSION: "0.7.7"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache book tools
+        id: book-tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.book-tools
+          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}
+      - name: Install mdbook, mdbook-katex and mdbook-linkcheck (pinned)
+        if: steps.book-tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install mdbook --version "$MDBOOK_VERSION" --locked --root "$HOME/.book-tools"
+          cargo install mdbook-katex --version "$MDBOOK_KATEX_VERSION" --locked --root "$HOME/.book-tools"
+          cargo install mdbook-linkcheck --version "$MDBOOK_LINKCHECK_VERSION" --locked --root "$HOME/.book-tools"
+      - name: Put book tools on PATH
+        run: echo "$HOME/.book-tools/bin" >> "$GITHUB_PATH"
+      # book.toml marks the linkcheck renderer optional so that a local build works
+      # without it. CI must therefore prove the tool is present, or a missing binary
+      # would silently skip the check.
+      - name: Verify tool versions
+        run: |
+          mdbook --version | grep -F "$MDBOOK_VERSION"
+          mdbook-katex --version | grep -F "$MDBOOK_KATEX_VERSION"
+          mdbook-linkcheck --version | grep -F "$MDBOOK_LINKCHECK_VERSION"
+      - name: Build book (fails on broken internal links)
+        run: mdbook build book
+      - name: Check that the HTML was produced
+        run: test -f book/book/html/index.html

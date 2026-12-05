@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" width="680" height="350" font-family="Helvetica, Arial, sans-serif">
+<rect width="680" height="350" fill="#ffffff"/>
+<line x1="60" y1="274.0" x2="480" y2="274.0" stroke="#e7e7e7"/>
+<text x="54.0" y="278.0" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >0%</text>
+<line x1="60" y1="216.5" x2="480" y2="216.5" stroke="#e7e7e7"/>
+<text x="54.0" y="220.5" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >25%</text>
+<line x1="60" y1="159.0" x2="480" y2="159.0" stroke="#e7e7e7"/>
+<text x="54.0" y="163.0" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >50%</text>
+<line x1="60" y1="101.5" x2="480" y2="101.5" stroke="#e7e7e7"/>
+<text x="54.0" y="105.5" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >75%</text>
+<line x1="60" y1="44.0" x2="480" y2="44.0" stroke="#e7e7e7"/>
+<text x="54.0" y="48.0" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >100%</text>
+<text x="60.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >0</text>
+<text x="130.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >30</text>
+<text x="200.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >60</text>
+<text x="270.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >90</text>
+<text x="340.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >120</text>
+<text x="410.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >150</text>
+<text x="480.0" y="290.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >180</text>
+<line x1="60" y1="274" x2="480" y2="274" stroke="#c2c2c2"/>
+<text x="270.0" y="308.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="normal" >start orientation offset (deg), 30° bins</text>
+<text x="20.0" y="34.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal" >success rate (%) — tier A, N = 200, base seed 1000</text>
+<polyline points="95.0,44.0 165.0,44.0 235.0,49.9 305.0,44.0 375.0,120.7 445.0,114.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="95.0" cy="44.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="165.0" cy="44.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.0" cy="49.9" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="305.0" cy="44.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="375.0" cy="120.7" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="445.0" cy="114.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="95.0,138.7 165.0,113.0 235.0,150.2 305.0,136.0 375.0,206.9 445.0,264.0" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="95.0" cy="138.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="165.0" cy="113.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.0" cy="150.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="305.0" cy="136.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="375.0" cy="206.9" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="445.0" cy="264.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<polyline points="95.0,44.0 165.0,44.0 235.0,44.0 305.0,44.0 375.0,149.4 445.0,234.0" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="95.0" cy="44.0" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="165.0" cy="44.0" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.0" cy="44.0" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="305.0" cy="44.0" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="375.0" cy="149.4" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<circle cx="445.0" cy="234.0" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<polyline points="95.0,44.0 165.0,44.0 235.0,44.0 305.0,44.0 375.0,44.0 445.0,44.0" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="95.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<circle cx="165.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<circle cx="305.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<circle cx="375.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<circle cx="445.0" cy="44.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"/>
+<text x="455.0" y="48.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >Hybrid 2.5D + filter  23/23</text>
+<text x="455.0" y="118.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >PBVS  16/23</text>
+<text x="455.0" y="232.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >IBVS + filter  4/23</text>
+<text x="455.0" y="274.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >IBVS  1/23</text>
+<line x1="60" y1="328" x2="80" y2="328" stroke="#257de0" stroke-width="2"/>
+<text x="86.0" y="332.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >PBVS</text>
+<line x1="138" y1="328" x2="158" y2="328" stroke="#f47230" stroke-width="2"/>
+<text x="164.0" y="332.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >IBVS</text>
+<line x1="216" y1="328" x2="236" y2="328" stroke="#00b894" stroke-width="2"/>
+<text x="242.0" y="332.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >IBVS + filter</text>
+<line x1="357" y1="328" x2="377" y2="328" stroke="#f2a600" stroke-width="2"/>
+<text x="383.0" y="332.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >Hybrid 2.5D + filter</text>
+</svg>
