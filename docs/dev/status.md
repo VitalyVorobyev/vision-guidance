@@ -11,7 +11,7 @@ Last updated: PR #10 (`feat/active-viewpoint-and-replay-contracts`, 2026-12-03).
 | `vg-perception` | Implemented (PR #3, PR #6–#10) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection, optical-axis focus table projection & `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` hybrid pipeline, and `laser3d` (`LaserSeamTracker`). |
 | `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7, PR #9, PR #10) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy`, `InnovationGate`, Darboux EKF, `ActiveViewpointOptimizer`), 6-DOF `Surface3dController`, `OpenLoopPathController`, `SafetyMonitor`. |
 | `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#10) | Deterministic runner, E0–E6 suites, `vg-cli {e2-hybrid, bench, replay-dataset, diff-embedded}`, Mode C `ReplayDatasetManifest` PNG ingestion, `compare_desktop_vs_device` i.MX95 parity verifier (`ADR 0007`). |
-| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#10) | Axum API + `@vitavision/*` Guidance Studio (`Viewport3D` 3D laser profile/sheet fan/normal, 5-layer `CameraStage2D` toggles + provenance badge, `PlaybackBar` Multirate Event Track, `±2σ` telemetry, `ComparePanel` E0–E5 presets), plus optional `uv`-managed Python prior sidecar (`ml/`). |
+| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#10, Studio redesign) | Axum API serving the tracker's actual eye-in-hand frames (`tracker_input`; E0/E1/E2, the E4 open-loop baseline and the external camera are labelled `re_render`), cached frames, LRU run cache, and per-scenario goal/pipeline/gate metadata. `@vitavision/*` Guidance Studio: 3D scene + camera view over a shared-time-axis timeline dock (transport, event markers, cross-track / yaw / observation-age / manipulability charts), one inspector (`Task` goal + guidance loop + simulation notes, `Scenario`, `Perturb`, `Control`), single run control, `Compare` and `Sweep` workspaces, plus optional `uv`-managed Python prior sidecar (`ml/`). The robot is still drawn from primitives. |
 
 ## Measured Experiment Results
 
@@ -99,6 +99,9 @@ Last updated: PR #10 (`feat/active-viewpoint-and-replay-contracts`, 2026-12-03).
 | Desktop vs i.MX95 Parity Contract (`vg-cli diff-embedded`) | `ReplayedReal` | — | — | `passed = true` | Enforces `<= 0.05 mm` obs/sigma diff, `<= 0.005 m/s` twist diff, `0` status/mode mismatches |
 
 ## Known Limitations
+
+- Studio perturbation controls are not honoured by every runner: on the E5 laser scenarios `dropout_enabled` and `disturbance_mm` are silent no-ops (the laser runner reads neither the occlusion window nor `object_motion`).
+- Gate gaps found while writing scenario metadata: `e3_false_proposal_rejection` computes `false_recovery_count` but the gate never fails on it; `e2_unknown_contour_suite` sets `contour_offset_mm = -3` but follows the un-offset contour; `e2_hybrid_textured_ablation` advertises a closed-loop default controller but runs open-loop; `e4_open_loop_baseline` carries the same 1.0 mm gate as the closed-loop run.
 
 - `vg_core::bridge` supports `ProjectionParams::Pinhole`, `DistortionParams::None | BrownConrady5`, and `SensorParams::Identity` (Scheimpflug tilt is rejected explicitly).
 - Mode D live-hardware adapters (physical robot arm / GenICam / live i.MX95 NPU runner over hardware bus) remain gated out of CI by policy (`ADR 0007` defines the replay & parity boundary prior to lab integration).

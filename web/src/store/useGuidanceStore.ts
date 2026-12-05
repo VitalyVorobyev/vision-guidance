@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api/client";
+import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
 import type {
   CompareResponse,
   ControllerMode,
@@ -12,6 +13,18 @@ import type {
 } from "../types/api";
 
 export type WorkspaceTab = "studio" | "compare" | "sweep";
+
+export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2;
+export type CameraId = "eih" | "ext";
+
+/** Sim step length in seconds, from the run's own config (falls back to the step spacing). */
+export function stepDtS(run: RunResponse | null): number {
+  const cfg = run?.log.config as { dt_s?: unknown } | undefined;
+  if (typeof cfg?.dt_s === "number" && cfg.dt_s > 0) return cfg.dt_s;
+  const st = run?.log.steps;
+  if (st && st.length > 1) return Math.max(1e-6, st[1]!.sim_time_s - st[0]!.sim_time_s);
+  return 0.01;
+}
 
 export type ComparePresetId =
   | "e4_feedback_vs_open"
@@ -46,19 +59,25 @@ interface GuidanceState {
   running: boolean;
   error: string | null;
   runSimulation: () => Promise<void>;
+  /** True when a run parameter changed since the run on screen was computed. */
+  paramsDirty: boolean;
 
   stepIndex: number;
   setStepIndex: (idx: number) => void;
   playing: boolean;
   setPlaying: (p: boolean) => void;
-  playbackSpeed: 0.25 | 1 | 2;
-  setPlaybackSpeed: (s: 0.25 | 1 | 2) => void;
+  /** Play the recording; at the last step this restarts from the beginning. */
+  togglePlay: () => void;
+  /** Real-time ratio: 1 = one simulated second per wall-clock second. */
+  playbackSpeed: PlaybackSpeed;
+  setPlaybackSpeed: (s: PlaybackSpeed) => void;
 
-  activeCamera: "eih" | "ext";
-  setActiveCamera: (c: "eih" | "ext") => void;
+  activeCamera: CameraId;
+  setActiveCamera: (c: CameraId) => void;
+  /** Only ever a frame of `activeCamera` (or null while the first one loads). */
   frameData: FrameResponse | null;
+  /** A frame request is outstanding. UI should debounce before showing it. */
   loadingFrame: boolean;
-  fetchFrame: (idx?: number, cam?: "eih" | "ext") => Promise<void>;
 
   comparePreset: ComparePresetId;
   compareData: CompareResponse | null;
@@ -202,6 +221,30 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
   };
 }
 
+/** Bumped on every parameter edit; compared against the value captured when a run started. */
+let paramsRev = 0;
+
+const frameScheduler = new FrameScheduler<FrameResponse>({
+  fetchFrame: (k) => api.frame(k.runId, k.step, k.camera),
+  onFrame: (frame) => useGuidanceStore.setState({ frameData: frame }),
+  onPending: (loadingFrame) => useGuidanceStore.setState({ loadingFrame }),
+});
+
+/** Ask the scheduler for the frame matching the current step and camera. */
+function requestFrame(): void {
+  const { runData, stepIndex, activeCamera, playing } = useGuidanceStore.getState();
+  if (!runData) return;
+  const stride = runData.capture_stride_steps;
+  const last = runData.log.steps.length - 1;
+  const step = snapToCapture(stepIndex, stride);
+  // Stride 1 means every step is its own (re-rendered) frame: prefetching would only queue work.
+  const next = step + Math.max(1, stride ?? 1);
+  frameScheduler.want(
+    { runId: runData.run_id, camera: activeCamera, step },
+    playing && (stride ?? 1) > 1 && next <= last ? { runId: runData.run_id, camera: activeCamera, step: next } : null,
+  );
+}
+
 export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   workspaceTab: "studio",
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
@@ -218,7 +261,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   calibMismatchMm: 0,
   calibMismatchDeg: 0,
 
-  setParams: (patch) => set((s) => ({ ...s, ...patch })),
+  paramsDirty: false,
+  setParams: (patch) => {
+    const cur = get() as unknown as Record<string, unknown>;
+    const changed = Object.entries(patch).some(([k, v]) => cur[k] !== v);
+    if (!changed) return;
+    paramsRev++;
+    set((s) => ({ ...s, ...patch, paramsDirty: s.runData != null }));
+  },
 
   selectScenario: (slug) => {
     const defaults = defaultsForSlug(slug);
@@ -232,6 +282,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   runSimulation: async () => {
     const s = get();
+    const rev = paramsRev;
     set({ running: true, error: null, playing: false });
     const req: RunRequest = {
       scenario: s.activeScenario,
@@ -247,8 +298,16 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     };
     try {
       const data = await api.run(req);
-      set({ runData: data, stepIndex: 0, running: false });
-      await get().fetchFrame(0, s.activeCamera);
+      frameScheduler.reset();
+      set({
+        runData: data,
+        stepIndex: 0,
+        running: false,
+        frameData: null,
+        loadingFrame: false,
+        paramsDirty: paramsRev !== rev,
+      });
+      requestFrame();
     } catch (err) {
       set({
         running: false,
@@ -261,39 +320,38 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   setStepIndex: (idx) => {
     const maxIdx = (get().runData?.log.steps.length ?? 1) - 1;
     const clamped = Math.max(0, Math.min(maxIdx, idx));
+    if (clamped === get().stepIndex) return;
     set({ stepIndex: clamped });
-    void get().fetchFrame(clamped, get().activeCamera);
+    requestFrame();
   },
   playing: false,
-  setPlaying: (playing) => set({ playing }),
+  setPlaying: (playing) => {
+    set({ playing });
+    if (playing) requestFrame(); // starts prefetching
+  },
+  togglePlay: () => {
+    const { playing, runData, stepIndex } = get();
+    if (playing) {
+      set({ playing: false });
+      return;
+    }
+    const last = (runData?.log.steps.length ?? 1) - 1;
+    if (stepIndex >= last) get().setStepIndex(0);
+    get().setPlaying(true);
+  },
   playbackSpeed: 1,
   setPlaybackSpeed: (playbackSpeed) => set({ playbackSpeed }),
 
   activeCamera: "eih",
   setActiveCamera: (activeCamera) => {
-    set({ activeCamera });
-    void get().fetchFrame(get().stepIndex, activeCamera);
+    if (activeCamera === get().activeCamera) return;
+    // Never keep showing the other camera's image under the new tab.
+    set({ activeCamera, frameData: null });
+    frameScheduler.invalidateDisplay();
+    requestFrame();
   },
   frameData: null,
   loadingFrame: false,
-  fetchFrame: async (idx, cam) => {
-    const s = get();
-    if (!s.runData) return;
-    const targetIdx = idx ?? s.stepIndex;
-    const targetCam = cam ?? s.activeCamera;
-    set({ loadingFrame: true });
-    try {
-      const frame = await api.frame(s.runData.run_id, targetIdx, targetCam);
-      // Avoid stale overwrites when scrubbing rapidly.
-      if (get().stepIndex === targetIdx && get().activeCamera === targetCam) {
-        set({ frameData: frame, loadingFrame: false });
-      } else {
-        set({ loadingFrame: false });
-      }
-    } catch {
-      set({ loadingFrame: false });
-    }
-  },
 
   comparePreset: "e4_feedback_vs_open",
   compareData: null,

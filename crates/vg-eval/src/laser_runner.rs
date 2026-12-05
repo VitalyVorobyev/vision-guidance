@@ -15,6 +15,7 @@ use vg_perception::{LaserSeamTracker, LaserSeamTrackerConfig};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{ActuatorState, ObservationQueue, Surface3D, Workcell, render_laser_stripe_image};
 
+use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::{ScenarioConfig, ScenarioId};
@@ -67,6 +68,15 @@ pub fn run_laser_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
 
 /// Run an E5 3D laser-stripe scenario and return full diagnostics (`normal_flip_count`, `grazing_rejected`).
 pub fn run_laser_scenario_with_diagnostics(cfg: &ScenarioConfig) -> Result<E5RunDiagnostics> {
+    run_laser_scenario_with_sink(cfg, None)
+}
+
+/// Same as [`run_laser_scenario_with_diagnostics`], additionally handing every laser-stripe
+/// image fed to the tracker to an optional passive `frame_sink` (no effect on results).
+pub fn run_laser_scenario_with_sink(
+    cfg: &ScenarioConfig,
+    mut frame_sink: Option<&mut dyn EihFrameSink>,
+) -> Result<E5RunDiagnostics> {
     let run_start = Instant::now();
     let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
     let mut rng = DeterministicRng::new(cfg.seed);
@@ -150,6 +160,9 @@ pub fn run_laser_scenario_with_diagnostics(cfg: &ScenarioConfig) -> Result<E5Run
                 cfg.render.noise_std_dn.min(3.5),
                 &mut rng,
             );
+            if let Some(sink) = frame_sink.as_deref_mut() {
+                sink.on_eih_frame(step_idx, t_sim, &img);
+            }
             let travel_hint = assumed_cam_now.rotation * Vector3::x();
             let outcome = tracker.extract(
                 &img,

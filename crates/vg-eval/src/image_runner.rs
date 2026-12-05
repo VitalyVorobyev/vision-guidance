@@ -31,6 +31,7 @@ use vg_sim::{
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
+use crate::frame_sink::EihFrameSink;
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
@@ -247,6 +248,15 @@ fn solve_cam_pose_ik(
 /// Run an image-driven experiment (E1, E2, or E4) using Mode B fast image synthesis
 /// and `vg-perception` (`vision-metrology`).
 pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
+    run_image_scenario_with_sink(cfg, None)
+}
+
+/// Same as [`run_image_scenario`], additionally handing every eye-in-hand image fed to
+/// the tracker to an optional passive `frame_sink` (no effect on behaviour or results).
+pub fn run_image_scenario_with_sink(
+    cfg: &ScenarioConfig,
+    mut frame_sink: Option<&mut dyn EihFrameSink>,
+) -> Result<ExperimentLog> {
     let run_start = Instant::now();
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
     let mut rng = DeterministicRng::new(cfg.seed);
@@ -521,6 +531,9 @@ pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 exposure_s,
                 &mut rng,
             );
+            if let Some(sink) = frame_sink.as_deref_mut() {
+                sink.on_eih_frame(step_idx, t_sim, &eih_img);
+            }
             if !occluded_now {
                 latest_unoccluded_eih = Some((eih_img.clone(), assumed_cam_pose_now));
             }

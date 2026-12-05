@@ -47,6 +47,30 @@ export interface ScenarioDescriptor {
   description: string;
   fidelity: FidelityTier;
   default_controller: ControllerMode;
+  /** Experiment group, e.g. "E4". Absent on older servers. */
+  experiment?: string;
+  /** One-paragraph statement of what the guidance is trying to achieve. */
+  goal?: string;
+  success_criteria?: string[];
+  pipeline?: PipelineStageMeta[];
+  /** What is simulated exactly and what is not. */
+  fidelity_note?: string;
+}
+
+export type PipelineStageId = "camera" | "perception" | "estimator" | "controller" | "robot";
+
+export interface PipelineStageMeta {
+  stage: PipelineStageId;
+  label: string;
+  detail: string;
+}
+
+export interface RunEvent {
+  kind: string;
+  label: string;
+  t_start_s: number;
+  /** null for an instantaneous event. */
+  t_end_s: number | null;
 }
 
 export interface OverlayPoint2D {
@@ -198,6 +222,9 @@ export interface RunResponse {
   ext_border_rays_z1: number[];
   true_contour_obj_mm: [number, number][];
   link_keyframes: [number, number, number][][];
+  /** Camera frames are captured every this many sim steps. Absent on older servers. */
+  capture_stride_steps?: number;
+  events?: RunEvent[];
 }
 
 export interface ComparisonReport {
@@ -225,9 +252,18 @@ export interface SweepPoint {
   wall_time_ms: number;
 }
 
+export type FrameSource = "tracker_input" | "re_render";
+
 export interface FrameResponse {
   run_id: string;
+  /** The step the image actually corresponds to (may be earlier than requested). */
   step_index: number;
+  /** Echo of the requested step (new servers). */
+  requested_step_index?: number;
+  /** Absent on older servers. */
+  sim_time_s?: number;
+  /** Absent on older servers. */
+  source?: FrameSource;
   camera: "eih" | "ext";
   width: number;
   height: number;

@@ -1,8 +1,8 @@
 //! Axum HTTP/JSON server and static SPA host for the Vision Guidance Studio workbench.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -18,10 +18,10 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
 use vg_eval::{
-    ComparisonReport, ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioDescriptor,
-    ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy, compare_logs,
-    extract_external_overlay_for_run, list_scenarios, run_scenario, run_sweep,
-    scene_shape_for_preset, surface_for_scenario,
+    CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, ScenarioConfig,
+    ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy,
+    compare_logs, extract_external_overlay_for_run, list_scenarios, run_scenario_with_frame_sink,
+    run_sweep, scene_shape_for_preset, surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
@@ -39,7 +39,67 @@ const UR5E_CHAIN_LINKS: [&str; 8] = [
     "tool0",
 ];
 
-/// Cached run artifacts kept in memory for on-demand frame PNG rendering.
+/// Maximum number of evictable runs kept in memory (a preloaded replay run is not counted).
+pub const MAX_CACHED_RUNS: usize = 8;
+
+/// Upper bound on encoded frame bytes cached per run before the oldest entries are dropped.
+const FRAME_CACHE_BUDGET_BYTES: usize = 48 * 1024 * 1024;
+
+/// Where a served camera image came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameSource {
+    /// The exact image the tracker processed, captured during the run.
+    TrackerInput,
+    /// An illustrative image re-rendered on demand from the logged true poses.
+    ReRender,
+}
+
+/// A fully rendered and PNG-encoded camera image.
+struct EncodedFrame {
+    /// Step the image corresponds to.
+    step_index: usize,
+    sim_time_s: f64,
+    source: FrameSource,
+    width: u32,
+    height: u32,
+    png_base64: String,
+}
+
+/// `(image step, is_external_camera, source)`.
+type FrameKey = (usize, bool, FrameSource);
+
+/// Bounded FIFO cache of encoded frames for one run.
+#[derive(Default)]
+struct FrameCache {
+    frames: HashMap<FrameKey, Arc<EncodedFrame>>,
+    order: VecDeque<FrameKey>,
+    bytes: usize,
+}
+
+impl FrameCache {
+    fn get(&self, key: &FrameKey) -> Option<Arc<EncodedFrame>> {
+        self.frames.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: FrameKey, frame: Arc<EncodedFrame>) {
+        if self.frames.contains_key(&key) {
+            return;
+        }
+        self.bytes += frame.png_base64.len();
+        self.frames.insert(key, frame);
+        self.order.push_back(key);
+        while self.bytes > FRAME_CACHE_BUDGET_BYTES && self.order.len() > 1 {
+            if let Some(old) = self.order.pop_front()
+                && let Some(evicted) = self.frames.remove(&old)
+            {
+                self.bytes -= evicted.png_base64.len();
+            }
+        }
+    }
+}
+
+/// Cached run artifacts kept in memory for frame serving.
 struct CachedRun {
     cfg: ScenarioConfig,
     log: ExperimentLog,
@@ -49,12 +109,69 @@ struct CachedRun {
     scene_shape: SceneShapeSpec,
     ext_overlay: Option<OverlaySnapshot2D>,
     surface_3d: Option<Surface3D>,
+    /// Eye-in-hand images exactly as fed to perception, ordered by capture step.
+    eih_frames: Vec<CapturedEihFrame>,
+    /// Sim steps between consecutive eye-in-hand captures (1 when none were captured).
+    capture_stride_steps: usize,
+    /// Scheduled perturbations derived from `cfg`.
+    events: Vec<ScenarioEvent>,
+    frame_cache: Mutex<FrameCache>,
+}
+
+struct RunEntry {
+    run: Arc<CachedRun>,
+    last_used: u64,
+    /// Pinned entries (the preloaded replay run) are never evicted.
+    pinned: bool,
+}
+
+/// Run cache with least-recently-used eviction of unpinned entries.
+#[derive(Default)]
+struct RunStore {
+    entries: HashMap<String, RunEntry>,
+    clock: u64,
+}
+
+impl RunStore {
+    fn insert(&mut self, id: String, run: Arc<CachedRun>, pinned: bool) {
+        self.clock += 1;
+        self.entries.insert(
+            id,
+            RunEntry {
+                run,
+                last_used: self.clock,
+                pinned,
+            },
+        );
+        while self.entries.values().filter(|e| !e.pinned).count() > MAX_CACHED_RUNS {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(_, e)| !e.pinned)
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+
+    /// Look up a run and mark it as most recently used.
+    fn get(&mut self, id: &str) -> Option<Arc<CachedRun>> {
+        self.clock += 1;
+        let clock = self.clock;
+        self.entries.get_mut(id).map(|e| {
+            e.last_used = clock;
+            Arc::clone(&e.run)
+        })
+    }
 }
 
 /// Shared application state.
 #[derive(Clone)]
 pub struct AppState {
-    runs: Arc<RwLock<HashMap<String, Arc<CachedRun>>>>,
+    runs: Arc<Mutex<RunStore>>,
     next_id: Arc<RwLock<u64>>,
 }
 
@@ -69,21 +186,27 @@ impl AppState {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            runs: Arc::new(RwLock::new(HashMap::new())),
+            runs: Arc::new(Mutex::new(RunStore::default())),
             next_id: Arc::new(RwLock::new(1)),
         }
     }
 
     /// Preload an offline [`ExperimentLog`] for replay under run ID `"replay-0"`.
     pub fn preload_log(&self, log: ExperimentLog) -> anyhow::Result<String> {
-        let cfg: ScenarioConfig = serde_json::from_value(log.config.clone())
-            .unwrap_or_else(|_| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
-        let cached = build_cached_run(cfg, log)?;
+        let parsed_cfg: Option<ScenarioConfig> = serde_json::from_value(log.config.clone()).ok();
+        let cfg_known = parsed_cfg.is_some();
+        let cfg = parsed_cfg
+            .unwrap_or_else(|| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
+        let mut cached = build_cached_run(cfg, log, Vec::new())?;
+        if !cfg_known {
+            // The fallback preset only drives re-rendering; its schedule says nothing about this log.
+            cached.events.clear();
+        }
         let id = "replay-0".to_owned();
         self.runs
-            .write()
+            .lock()
             .expect("runs lock")
-            .insert(id.clone(), Arc::new(cached));
+            .insert(id.clone(), Arc::new(cached), true);
         Ok(id)
     }
 
@@ -141,6 +264,11 @@ pub struct RunResponse {
     pub true_contour_obj_mm: Vec<[f32; 2]>,
     /// Per-step UR5e kinematic joint positions `[[x, y, z]; 8]` in world metres.
     pub link_keyframes: Vec<Vec<[f32; 3]>>,
+    /// Sim steps between eye-in-hand camera captures fed to the tracker
+    /// (1 when the run has no image capture cadence, e.g. analytical or open-loop runs).
+    pub capture_stride_steps: usize,
+    /// Scheduled perturbations of this run on the simulation time axis.
+    pub events: Vec<ScenarioEvent>,
 }
 
 /// Request payload for `POST /api/compare`.
@@ -188,8 +316,15 @@ pub struct FrameQuery {
 pub struct FrameResponse {
     /// Run identifier.
     pub run_id: String,
-    /// Step index.
+    /// Step the returned image actually corresponds to: the capture step for
+    /// `tracker_input` frames, the requested step for `re_render` frames.
     pub step_index: usize,
+    /// Step index that was requested (overlays are carried forward up to this step).
+    pub requested_step_index: usize,
+    /// Simulation time of `step_index` (s).
+    pub sim_time_s: f64,
+    /// Whether the image is the tracker's actual input or an on-demand re-render.
+    pub source: FrameSource,
     /// Camera selector (`"eih"` or `"ext"`).
     pub camera: String,
     /// Image width in pixels.
@@ -305,7 +440,22 @@ fn border_rays_z1(
     Ok(out)
 }
 
-fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<CachedRun> {
+/// Mean number of sim steps between consecutive captured frames (1 when fewer than two).
+fn capture_stride_steps(frames: &[CapturedEihFrame]) -> usize {
+    match (frames.first(), frames.last()) {
+        (Some(first), Some(last)) if frames.len() >= 2 => {
+            let span = last.step_index.saturating_sub(first.step_index) as f64;
+            ((span / (frames.len() - 1) as f64).round() as usize).max(1)
+        }
+        _ => 1,
+    }
+}
+
+fn build_cached_run(
+    cfg: ScenarioConfig,
+    log: ExperimentLog,
+    eih_frames: Vec<CapturedEihFrame>,
+) -> anyhow::Result<CachedRun> {
     let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let ext = &cell.true_calibration().inner().external;
@@ -330,6 +480,8 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
         } else {
             None
         };
+    let capture_stride_steps = capture_stride_steps(&eih_frames);
+    let events = cfg.scheduled_events();
     Ok(CachedRun {
         cfg,
         log,
@@ -339,6 +491,10 @@ fn build_cached_run(cfg: ScenarioConfig, log: ExperimentLog) -> anyhow::Result<C
         scene_shape,
         ext_overlay,
         surface_3d,
+        eih_frames,
+        capture_stride_steps,
+        events,
+        frame_cache: Mutex::new(FrameCache::default()),
     })
 }
 
@@ -393,18 +549,23 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         ext_border_rays_z1,
         true_contour_obj_mm,
         link_keyframes,
+        capture_stride_steps: cached.capture_stride_steps,
+        events: cached.events.clone(),
     })
 }
 
 fn execute_and_cache(state: &AppState, cfg: ScenarioConfig) -> Result<RunResponse, ApiError> {
-    let log = run_scenario(&cfg).map_err(ApiError::internal)?;
-    let cached = Arc::new(build_cached_run(cfg, log).map_err(ApiError::internal)?);
+    // Passive sink: records the exact eye-in-hand images the tracker processes.
+    let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
+    let log =
+        run_scenario_with_frame_sink(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
+    let cached = Arc::new(build_cached_run(cfg, log, eih_frames).map_err(ApiError::internal)?);
     let run_id = state.alloc_run_id();
     state
         .runs
-        .write()
+        .lock()
         .expect("runs lock")
-        .insert(run_id.clone(), Arc::clone(&cached));
+        .insert(run_id.clone(), Arc::clone(&cached), false);
     to_run_response(run_id, &cached)
 }
 
@@ -439,7 +600,9 @@ async fn run_handler(
     Json(req): Json<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
-    let resp = execute_and_cache(&state, cfg)?;
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
     Ok(Json(resp))
 }
 
@@ -513,14 +676,19 @@ async fn compare_handler(
         }
     };
 
-    let baseline = execute_and_cache(&state, base_cfg)?;
-    let candidate = execute_and_cache(&state, cand_cfg)?;
-    let comparison = compare_logs(&baseline.log, &candidate.log);
-    Ok(Json(CompareResponse {
-        baseline,
-        candidate,
-        comparison,
-    }))
+    let resp = tokio::task::spawn_blocking(move || -> Result<CompareResponse, ApiError> {
+        let baseline = execute_and_cache(&state, base_cfg)?;
+        let candidate = execute_and_cache(&state, cand_cfg)?;
+        let comparison = compare_logs(&baseline.log, &candidate.log);
+        Ok(CompareResponse {
+            baseline,
+            candidate,
+            comparison,
+        })
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
 }
 
 async fn sweep_handler(Json(req): Json<SweepRequest>) -> Result<Json<Vec<SweepPoint>>, ApiError> {
@@ -539,47 +707,29 @@ async fn sweep_handler(Json(req): Json<SweepRequest>) -> Result<Json<Vec<SweepPo
     Ok(Json(points))
 }
 
-async fn frame_handler(
-    State(state): State<AppState>,
-    Path((run_id, step_index)): Path<(String, usize)>,
-    Query(query): Query<FrameQuery>,
-) -> Result<Json<FrameResponse>, ApiError> {
-    let cached = {
-        let map = state.runs.read().expect("runs lock");
-        map.get(&run_id)
-            .cloned()
-            .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?
-    };
-
+/// Render and PNG-encode the image for `step_index` from the logged true poses.
+fn re_render_frame(
+    cached: &CachedRun,
+    step_index: usize,
+    is_ext: bool,
+) -> Result<EncodedFrame, ApiError> {
     let step = cached
         .log
         .steps
         .get(step_index)
         .ok_or_else(|| ApiError::not_found(format!("step {step_index} out of range")))?;
-
-    let camera_choice = query.camera.as_deref().unwrap_or("eih");
-    let is_ext = camera_choice == "ext";
+    let true_cal = cached.cell.true_calibration().inner();
     let (cache, cam_pose, res) = if is_ext {
         (
             &cached.ext_cache,
-            cached
-                .cell
-                .true_calibration()
-                .inner()
-                .external
-                .parent_se3_camera,
-            cached.cell.true_calibration().inner().external.resolution,
+            true_cal.external.parent_se3_camera,
+            true_cal.external.resolution,
         )
     } else {
         (
             &cached.eih_cache,
             step.true_world_se3_cam,
-            cached
-                .cell
-                .true_calibration()
-                .inner()
-                .eye_in_hand
-                .resolution,
+            true_cal.eye_in_hand.resolution,
         )
     };
 
@@ -600,12 +750,11 @@ async fn frame_handler(
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
     let img = if !is_ext && let Some(ref surf) = cached.surface_3d {
-        let cal = cached.cell.true_calibration().inner();
         render_laser_stripe_image(
             surf,
             &cam_pose,
-            &cal.eye_in_hand,
-            &cal.laser_plane,
+            &true_cal.eye_in_hand,
+            &true_cal.laser_plane,
             cached.cfg.render.noise_std_dn.min(3.5),
             &mut frame_rng,
         )
@@ -619,42 +768,131 @@ async fn frame_handler(
             &mut frame_rng,
         )
     };
-    let png_base64 = encode_gray_png_base64(&img)?;
+    Ok(EncodedFrame {
+        step_index,
+        sim_time_s: step.sim_time_s,
+        source: FrameSource::ReRender,
+        width: img.width() as u32,
+        height: img.height() as u32,
+        png_base64: encode_gray_png_base64(&img)?,
+    })
+}
 
+/// Resolve the encoded image for a frame request, using the per-run cache.
+///
+/// Eye-in-hand requests are served from the tracker's captured input (latest capture
+/// at or before `step_index`) when the run recorded one; everything else is re-rendered.
+fn encoded_frame_for(
+    cached: &CachedRun,
+    step_index: usize,
+    is_ext: bool,
+) -> Result<Arc<EncodedFrame>, ApiError> {
+    let captured = if is_ext {
+        None
+    } else {
+        let n_before = cached
+            .eih_frames
+            .partition_point(|f| f.step_index <= step_index);
+        n_before.checked_sub(1).map(|i| &cached.eih_frames[i])
+    };
+    let key: FrameKey = match captured {
+        Some(frame) => (frame.step_index, false, FrameSource::TrackerInput),
+        None => (step_index, is_ext, FrameSource::ReRender),
+    };
+    if let Some(hit) = cached
+        .frame_cache
+        .lock()
+        .expect("frame cache lock")
+        .get(&key)
+    {
+        return Ok(hit);
+    }
+    let encoded = Arc::new(match captured {
+        Some(frame) => EncodedFrame {
+            step_index: frame.step_index,
+            sim_time_s: frame.sim_time_s,
+            source: FrameSource::TrackerInput,
+            width: frame.image.width() as u32,
+            height: frame.image.height() as u32,
+            png_base64: encode_gray_png_base64(&frame.image)?,
+        },
+        None => re_render_frame(cached, step_index, is_ext)?,
+    });
+    cached
+        .frame_cache
+        .lock()
+        .expect("frame cache lock")
+        .insert(key, Arc::clone(&encoded));
+    Ok(encoded)
+}
+
+fn build_frame_response(
+    cached: &CachedRun,
+    run_id: String,
+    step_index: usize,
+    is_ext: bool,
+) -> Result<FrameResponse, ApiError> {
+    if step_index >= cached.log.steps.len() {
+        return Err(ApiError::not_found(format!(
+            "step {step_index} out of range"
+        )));
+    }
+    let frame = encoded_frame_for(cached, step_index, is_ext)?;
+    let empty_overlay = || OverlaySnapshot2D {
+        width: frame.width,
+        height: frame.height,
+        polylines: Vec::new(),
+        points: Vec::new(),
+    };
     let overlay = if !is_ext {
         // Carry forward latest available eye-in-hand overlay up to `step_index`.
         cached.log.steps[..=step_index]
             .iter()
             .rev()
             .find_map(|s| s.overlay.clone())
-            .unwrap_or(OverlaySnapshot2D {
-                width: res[0],
-                height: res[1],
-                polylines: Vec::new(),
-                points: Vec::new(),
-            })
+            .unwrap_or_else(empty_overlay)
     } else {
         cached
             .ext_overlay
             .clone()
             .or_else(|| cached.log.steps.first().and_then(|s| s.overlay.clone()))
-            .unwrap_or(OverlaySnapshot2D {
-                width: res[0],
-                height: res[1],
-                polylines: Vec::new(),
-                points: Vec::new(),
-            })
+            .unwrap_or_else(empty_overlay)
     };
 
-    Ok(Json(FrameResponse {
+    Ok(FrameResponse {
         run_id,
-        step_index,
+        step_index: frame.step_index,
+        requested_step_index: step_index,
+        sim_time_s: frame.sim_time_s,
+        source: frame.source,
         camera: if is_ext { "ext" } else { "eih" }.to_owned(),
-        width: res[0],
-        height: res[1],
-        png_base64,
+        width: frame.width,
+        height: frame.height,
+        png_base64: frame.png_base64.clone(),
         overlay,
-    }))
+    })
+}
+
+async fn frame_handler(
+    State(state): State<AppState>,
+    Path((run_id, step_index)): Path<(String, usize)>,
+    Query(query): Query<FrameQuery>,
+) -> Result<Json<FrameResponse>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let is_ext = query.camera.as_deref() == Some("ext");
+
+    // Rendering and PNG encoding are CPU-bound: keep them off the async workers.
+    let resp = tokio::task::spawn_blocking(move || {
+        build_frame_response(&cached, run_id, step_index, is_ext)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
 }
 
 /// Build the Axum [`Router`] with optional static SPA directory hosting.

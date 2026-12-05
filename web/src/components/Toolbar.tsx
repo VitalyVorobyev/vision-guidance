@@ -1,54 +1,78 @@
-import { Badge, Button, ThemeToggle } from "@vitavision/ui";
-import { Play, RefreshCw } from "lucide-react";
+import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
+import { Play, RefreshCw, RotateCw } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+
+/** The single place a simulation is computed. Everything else only replays or edits settings. */
+function RunButton() {
+  const running = useGuidanceStore((s) => s.running);
+  const dirty = useGuidanceStore((s) => s.paramsDirty);
+  const runSimulation = useGuidanceStore((s) => s.runSimulation);
+
+  const label = running ? "Running…" : dirty ? "Re-run (settings changed)" : "Run simulation";
+  const tip = dirty
+    ? "The settings no longer match the run on screen. Compute a new run with the current settings."
+    : "Compute a new run on the server with the current settings, then replay it below.";
+  return (
+    <Tooltip content={tip}>
+      <Button
+        size="sm"
+        onClick={() => void runSimulation()}
+        disabled={running}
+        // Amber instead of the signal blue: "what you see is out of date" must read differently from "ready".
+        className={dirty && !running ? "border-amber-500 bg-amber-500 text-black hover:bg-amber-400" : ""}
+      >
+        {running ? (
+          <RefreshCw className="size-3.5 animate-spin" />
+        ) : dirty ? (
+          <RotateCw className="size-3.5" />
+        ) : (
+          <Play className="size-3.5" />
+        )}
+        {label}
+      </Button>
+    </Tooltip>
+  );
+}
 
 export function Toolbar() {
   const runData = useGuidanceStore((s) => s.runData);
-  const running = useGuidanceStore((s) => s.running);
-  const runSimulation = useGuidanceStore((s) => s.runSimulation);
-  const activeScenario = useGuidanceStore((s) => s.activeScenario);
+  const summary = runData?.log.summary;
+  // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
+  const inStudio = useGuidanceStore((s) => s.workspaceTab) === "studio";
 
   const fidelityLabel =
     runData?.log.fidelity === "synthetic_image"
-      ? "Mode B · Synthetic Image"
+      ? "Synthetic image"
       : runData?.log.fidelity === "analytical"
-        ? "Mode A · Analytical"
+        ? "Analytical"
         : (runData?.log.fidelity ?? "Ready");
-
-  const summary = runData?.log.summary;
 
   return (
     <div className="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
-      <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
         <span className="font-mono text-sm font-semibold tracking-tight text-fg">
           vision-guidance
         </span>
-        <span className="hidden text-xs text-fg-muted sm:inline">UR5e Visual Guidance Studio</span>
+        <span className="hidden text-xs text-fg-muted lg:inline">UR5e Visual Guidance Studio</span>
         <Badge tone="info">{fidelityLabel}</Badge>
         {summary && (
           <Badge tone={summary.success ? "normal" : "defect"}>
-            {summary.success ? "PASS" : "FAIL"} · {activeScenario}
+            {summary.success ? "Gate passed" : "Gate failed"}
           </Badge>
         )}
         {summary && (summary.recovery_count ?? 0) > 0 && (
-          <Badge tone="info">recoveries:{summary.recovery_count}</Badge>
+          <Badge tone="info">recoveries: {summary.recovery_count}</Badge>
         )}
       </div>
 
-      <div className="flex items-center gap-2">
-        {summary && (
-          <span className="hidden font-mono text-[11px] text-fg-muted md:inline">
-            sim {summary.total_sim_time_s.toFixed(2)}s · wall {summary.total_wall_time_ms.toFixed(1)}ms
+      <div className="flex shrink-0 items-center gap-2">
+        {inStudio && summary && (
+          <span className="hidden font-mono text-[11px] text-fg-muted xl:inline">
+            sim {summary.total_sim_time_s.toFixed(2)} s · computed in{" "}
+            {summary.total_wall_time_ms.toFixed(0)} ms
           </span>
         )}
-        <Button size="sm" onClick={() => void runSimulation()} disabled={running}>
-          {running ? (
-            <RefreshCw className="size-3.5 animate-spin" />
-          ) : (
-            <Play className="size-3.5" />
-          )}
-          Run Loop
-        </Button>
+        {inStudio && <RunButton />}
         <ThemeToggle />
       </div>
     </div>

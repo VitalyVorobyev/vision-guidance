@@ -209,6 +209,61 @@ pub struct ScenarioDescriptor {
     pub fidelity: FidelityTier,
     /// Default controller mode.
     pub default_controller: ControllerMode,
+    /// Experiment family (`"E0"` … `"E6"`).
+    #[serde(default)]
+    pub experiment: String,
+    /// Plain-language statement of what the robot is trying to achieve and why it is hard.
+    #[serde(default)]
+    pub goal: String,
+    /// Human-readable pass criteria generated from the preset [`AcceptanceGate`].
+    #[serde(default)]
+    pub success_criteria: Vec<String>,
+    /// Ordered processing chain the scenario actually runs.
+    #[serde(default)]
+    pub pipeline: Vec<PipelineStage>,
+    /// One sentence describing how observations are produced.
+    #[serde(default)]
+    pub fidelity_note: String,
+}
+
+/// Position of a [`PipelineStage`] in the camera-to-robot processing chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelineStageKind {
+    /// Image / feature acquisition.
+    Camera,
+    /// Measurement extraction from the acquired data.
+    Perception,
+    /// State estimation between perception and control.
+    Estimator,
+    /// Motion command computation.
+    Controller,
+    /// Actuator / robot model executing the command.
+    Robot,
+}
+
+/// One stage of the processing chain a scenario runs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PipelineStage {
+    /// Stage position in the chain.
+    pub stage: PipelineStageKind,
+    /// Short display name.
+    pub label: String,
+    /// One-sentence description of what this stage does in this scenario.
+    pub detail: String,
+}
+
+/// A scheduled perturbation of a run on the simulation time axis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScenarioEvent {
+    /// Machine-readable kind (`"disturbance"`, `"dropout"`, `"motion"`).
+    pub kind: String,
+    /// Human-readable description.
+    pub label: String,
+    /// Start time (s).
+    pub t_start_s: f64,
+    /// End time (s) for windows; `None` for instantaneous events.
+    pub t_end_s: Option<f64>,
 }
 
 /// Acceptance criteria evaluated by `vg-eval` at the end of a run.
@@ -878,11 +933,20 @@ impl ScenarioConfig {
     }
 }
 
-/// List all built-in scenarios with descriptions.
-#[must_use]
-pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
+/// Hand-written identity fields of one catalog entry; everything else in a
+/// [`ScenarioDescriptor`] is derived from the scenario's preset configuration.
+struct ScenarioHeader {
+    id: ScenarioId,
+    slug: String,
+    title: String,
+    description: String,
+    fidelity: FidelityTier,
+    default_controller: ControllerMode,
+}
+
+fn scenario_headers() -> Vec<ScenarioHeader> {
     vec![
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E0PbvsConverge,
             slug: ScenarioId::E0PbvsConverge.slug().to_owned(),
             title: "E0: PBVS Setpoint Convergence".to_owned(),
@@ -890,7 +954,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::Analytical,
             default_controller: ControllerMode::Pbvs,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E0IbvsConverge,
             slug: ScenarioId::E0IbvsConverge.slug().to_owned(),
             title: "E0: IBVS Setpoint Convergence".to_owned(),
@@ -898,7 +962,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::Analytical,
             default_controller: ControllerMode::Ibvs,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E0LineFollowDisturbance,
             slug: ScenarioId::E0LineFollowDisturbance.slug().to_owned(),
             title: "E0: Line Following + Step Disturbance".to_owned(),
@@ -906,7 +970,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::Analytical,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E0CalibrationMismatch,
             slug: ScenarioId::E0CalibrationMismatch.slug().to_owned(),
             title: "E0: Hand-Eye Calibration Mismatch".to_owned(),
@@ -914,7 +978,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::Analytical,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E0LostObservationStop,
             slug: ScenarioId::E0LostObservationStop.slug().to_owned(),
             title: "E0: Observation Loss Safety Hold -> Stop".to_owned(),
@@ -922,7 +986,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::Analytical,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E1ExternalLineOpenLoop,
             slug: ScenarioId::E1ExternalLineOpenLoop.slug().to_owned(),
             title: "E1: External LSD Line Guidance".to_owned(),
@@ -930,7 +994,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E2UnknownContourSuite,
             slug: ScenarioId::E2UnknownContourSuite.slug().to_owned(),
             title: "E2: Unknown Planar Contour Suite".to_owned(),
@@ -938,7 +1002,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E2HybridTexturedAblation,
             slug: ScenarioId::E2HybridTexturedAblation.slug().to_owned(),
             title: "E2: Hybrid Semantic-to-Subpixel Ablation".to_owned(),
@@ -946,7 +1010,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E3DynamicConstantVelocity,
             slug: ScenarioId::E3DynamicConstantVelocity.slug().to_owned(),
             title: "E3: Dynamic Object Constant-Velocity EKF".to_owned(),
@@ -954,7 +1018,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E3DynamicSinusoidal,
             slug: ScenarioId::E3DynamicSinusoidal.slug().to_owned(),
             title: "E3: Dynamic Object Sinusoidal Jitter EKF".to_owned(),
@@ -962,7 +1026,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E3MultirateOcclusionRecovery,
             slug: ScenarioId::E3MultirateOcclusionRecovery.slug().to_owned(),
             title: "E3: Multirate Occlusion & ShapeMatcher Recovery".to_owned(),
@@ -970,7 +1034,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E3FalseProposalRejection,
             slug: ScenarioId::E3FalseProposalRejection.slug().to_owned(),
             title: "E3: False Global Proposal Rejection".to_owned(),
@@ -978,7 +1042,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4EyeInHandContourFollow,
             slug: ScenarioId::E4EyeInHandContourFollow.slug().to_owned(),
             title: "E4: Eye-in-Hand Contour Following (Milestone)".to_owned(),
@@ -986,7 +1050,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4OpenLoopBaseline,
             slug: ScenarioId::E4OpenLoopBaseline.slug().to_owned(),
             title: "E4: Open-Loop Contour Baseline".to_owned(),
@@ -994,7 +1058,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4OcclusionHoldStop,
             slug: ScenarioId::E4OcclusionHoldStop.slug().to_owned(),
             title: "E4: Image Occlusion Hold -> Stop".to_owned(),
@@ -1002,7 +1066,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4HarshPhotometric,
             slug: ScenarioId::E4HarshPhotometric.slug().to_owned(),
             title: "E4: Harsh Photometric Stress Baseline".to_owned(),
@@ -1010,7 +1074,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4ServoLagBurstLoss,
             slug: ScenarioId::E4ServoLagBurstLoss.slug().to_owned(),
             title: "E4: Servo Lag & Burst Loss Baseline".to_owned(),
@@ -1018,7 +1082,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E4UncertaintyAblation,
             slug: ScenarioId::E4UncertaintyAblation.slug().to_owned(),
             title: "E4: Covariance-Aware Glare Control".to_owned(),
@@ -1026,7 +1090,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E5TiltedPlaneLaser,
             slug: ScenarioId::E5TiltedPlaneLaser.slug().to_owned(),
             title: "E5: Tilted Plane Laser-Seam Following".to_owned(),
@@ -1034,7 +1098,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E5CurvedSurfaceSeam,
             slug: ScenarioId::E5CurvedSurfaceSeam.slug().to_owned(),
             title: "E5: Curved Cylindrical Surface Seam".to_owned(),
@@ -1042,7 +1106,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E5LaserCalibMismatch,
             slug: ScenarioId::E5LaserCalibMismatch.slug().to_owned(),
             title: "E5: Laser Plane Calibration Mismatch".to_owned(),
@@ -1050,7 +1114,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E5GrazingRayGuard,
             slug: ScenarioId::E5GrazingRayGuard.slug().to_owned(),
             title: "E5: Grazing-Ray Conditioning Guard".to_owned(),
@@ -1058,7 +1122,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E5ActiveGlareAvoidance,
             slug: ScenarioId::E5ActiveGlareAvoidance.slug().to_owned(),
             title: "E5: Active Optical Viewpoint Glare Avoidance".to_owned(),
@@ -1066,7 +1130,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E6TeachRepeatRigid,
             slug: ScenarioId::E6TeachRepeatRigid.slug().to_owned(),
             title: "E6: Teach-and-Repeat (Rigid Shift)".to_owned(),
@@ -1074,7 +1138,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
-        ScenarioDescriptor {
+        ScenarioHeader {
             id: ScenarioId::E6TeachRepeatVariant,
             slug: ScenarioId::E6TeachRepeatVariant.slug().to_owned(),
             title: "E6: Teach-and-Repeat (Scaled Variant)".to_owned(),
@@ -1083,4 +1147,577 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             default_controller: ControllerMode::ContourClosedLoop,
         },
     ]
+}
+
+/// List all built-in scenarios with descriptions, goals, pass criteria and pipeline metadata.
+#[must_use]
+pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
+    scenario_headers()
+        .into_iter()
+        .map(|h| {
+            let cfg = ScenarioConfig::preset(h.id);
+            ScenarioDescriptor {
+                experiment: h.id.experiment().to_owned(),
+                goal: scenario_goal(h.id).to_owned(),
+                success_criteria: success_criteria_for(&cfg),
+                pipeline: pipeline_for(&cfg),
+                fidelity_note: fidelity_note_for(&cfg).to_owned(),
+                id: h.id,
+                slug: h.slug,
+                title: h.title,
+                description: h.description,
+                fidelity: h.fidelity,
+                default_controller: h.default_controller,
+            }
+        })
+        .collect()
+}
+
+/// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).
+fn fmt_num(v: f64) -> String {
+    let s = format!("{v:.2}");
+    match s.strip_suffix('0') {
+        Some(trimmed) => trimmed.to_owned(),
+        None => s,
+    }
+}
+
+impl ScenarioId {
+    /// Experiment family label (`"E0"` … `"E6"`).
+    #[must_use]
+    pub const fn experiment(self) -> &'static str {
+        match self {
+            Self::E0PbvsConverge
+            | Self::E0IbvsConverge
+            | Self::E0LineFollowDisturbance
+            | Self::E0CalibrationMismatch
+            | Self::E0LostObservationStop => "E0",
+            Self::E1ExternalLineOpenLoop => "E1",
+            Self::E2UnknownContourSuite | Self::E2HybridTexturedAblation => "E2",
+            Self::E3DynamicConstantVelocity
+            | Self::E3DynamicSinusoidal
+            | Self::E3MultirateOcclusionRecovery
+            | Self::E3FalseProposalRejection => "E3",
+            Self::E4EyeInHandContourFollow
+            | Self::E4OpenLoopBaseline
+            | Self::E4OcclusionHoldStop
+            | Self::E4HarshPhotometric
+            | Self::E4ServoLagBurstLoss
+            | Self::E4UncertaintyAblation => "E4",
+            Self::E5TiltedPlaneLaser
+            | Self::E5CurvedSurfaceSeam
+            | Self::E5LaserCalibMismatch
+            | Self::E5GrazingRayGuard
+            | Self::E5ActiveGlareAvoidance => "E5",
+            Self::E6TeachRepeatRigid | Self::E6TeachRepeatVariant => "E6",
+        }
+    }
+}
+
+impl AcceptanceGate {
+    /// Human-readable pass criteria, one line per active threshold.
+    #[must_use]
+    pub fn describe(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(v) = self.max_cross_track_rms_mm {
+            out.push(format!("Cross-track RMS ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_final_pos_mm {
+            out.push(format!("Final position error ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_yaw_rms_deg {
+            out.push(format!("Orientation RMS ≤ {}°", fmt_num(v)));
+        }
+        if self.expect_stopped {
+            out.push("Controller latches a safe stop before the run ends".to_owned());
+        }
+        out
+    }
+}
+
+/// Which headless runner executes a configuration (mirrors `run_scenario` dispatch).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunnerKind {
+    Analytical,
+    Image,
+    Laser,
+}
+
+impl ScenarioConfig {
+    fn runner_kind(&self) -> RunnerKind {
+        if self.id.is_e5_laser() {
+            RunnerKind::Laser
+        } else if self.fidelity == FidelityTier::SyntheticImage {
+            RunnerKind::Image
+        } else {
+            RunnerKind::Analytical
+        }
+    }
+
+    /// Scheduled perturbations of this run on the simulation time axis, derived from
+    /// the configuration fields the selected runner actually applies.
+    #[must_use]
+    pub fn scheduled_events(&self) -> Vec<ScenarioEvent> {
+        let kind = self.runner_kind();
+        let end_s = self.duration_s;
+        let mut events = Vec::new();
+
+        // The laser runner follows a static 3D surface and ignores `object_motion`.
+        if kind != RunnerKind::Laser {
+            match self.object_motion {
+                ObjectMotion::Static => {}
+                ObjectMotion::StepShift {
+                    at_s,
+                    delta_x_mm,
+                    delta_y_mm,
+                    delta_yaw_deg,
+                } => {
+                    let mut parts = Vec::new();
+                    if delta_x_mm.abs() > 1e-9 {
+                        parts.push(format!("{} mm in X", fmt_num(delta_x_mm)));
+                    }
+                    if delta_y_mm.abs() > 1e-9 {
+                        parts.push(format!("{} mm in Y", fmt_num(delta_y_mm)));
+                    }
+                    if delta_yaw_deg.abs() > 1e-9 {
+                        parts.push(format!("{}° yaw", fmt_num(delta_yaw_deg)));
+                    }
+                    if at_s <= end_s {
+                        events.push(ScenarioEvent {
+                            kind: "disturbance".to_owned(),
+                            label: format!("Workpiece jumps by {}", parts.join(", ")),
+                            t_start_s: at_s,
+                            t_end_s: None,
+                        });
+                    }
+                }
+                ObjectMotion::ConstantVelocity {
+                    vx_mm_s,
+                    vy_mm_s,
+                    omega_deg_s,
+                } => events.push(ScenarioEvent {
+                    kind: "motion".to_owned(),
+                    label: format!(
+                        "Workpiece drifts at ({}, {}) mm/s and rotates at {}°/s",
+                        fmt_num(vx_mm_s),
+                        fmt_num(vy_mm_s),
+                        fmt_num(omega_deg_s)
+                    ),
+                    t_start_s: 0.0,
+                    t_end_s: Some(end_s),
+                }),
+                ObjectMotion::Sinusoidal {
+                    amp_y_mm,
+                    freq_hz,
+                    start_s,
+                } => {
+                    if start_s <= end_s {
+                        events.push(ScenarioEvent {
+                            kind: "motion".to_owned(),
+                            label: format!(
+                                "Workpiece oscillates ±{} mm in Y at {} Hz",
+                                fmt_num(amp_y_mm),
+                                fmt_num(freq_hz)
+                            ),
+                            t_start_s: start_s,
+                            t_end_s: Some(end_s),
+                        });
+                    }
+                }
+            }
+        }
+
+        // Frame-drop windows are applied by the observation queue of every runner
+        // whenever the eye-in-hand camera is in the loop.
+        let eih_in_loop = match kind {
+            RunnerKind::Laser => true,
+            RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
+            RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
+        };
+        if eih_in_loop {
+            for &(start_s, stop_s) in &self.timing.dropout_windows {
+                if start_s <= end_s {
+                    events.push(ScenarioEvent {
+                        kind: "dropout".to_owned(),
+                        label: "Camera frames dropped".to_owned(),
+                        t_start_s: start_s,
+                        t_end_s: Some(stop_s.min(end_s)),
+                    });
+                }
+            }
+            // Rendered-image occlusion exists only in the planar image runner.
+            if kind == RunnerKind::Image
+                && let Some((start_s, stop_s)) = self.render_occlusion_window
+                && start_s <= end_s
+            {
+                events.push(ScenarioEvent {
+                    kind: "dropout".to_owned(),
+                    label: "Eye-in-hand image fully occluded".to_owned(),
+                    t_start_s: start_s,
+                    t_end_s: Some(stop_s.min(end_s)),
+                });
+            }
+        }
+
+        events.sort_by(|a, b| a.t_start_s.total_cmp(&b.t_start_s));
+        events
+    }
+}
+
+fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
+    let mut out = cfg.gate.describe();
+    // Extra pass conditions enforced by the runners on top of the generic gate.
+    if cfg.runner_kind() == RunnerKind::Laser && !cfg.gate.expect_stopped {
+        out.push("Estimated surface normal never flips sign".to_owned());
+    }
+    if cfg.id == ScenarioId::E2UnknownContourSuite {
+        out.push("Contour-extraction benchmark passes on every test shape".to_owned());
+    }
+    if out.is_empty() {
+        out.push("No acceptance gate configured".to_owned());
+    }
+    out
+}
+
+fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
+    match cfg.runner_kind() {
+        RunnerKind::Analytical => {
+            "Analytical: no image is rendered; observations are exact feature projections through the true camera with added pixel noise."
+        }
+        RunnerKind::Image => {
+            "Synthetic rendered images: grayscale camera images are rendered from the simulated scene and processed by the real perception operators."
+        }
+        RunnerKind::Laser => {
+            "Synthetic laser stripe: a rendered laser-line image of the simulated 3D surface is processed by the real stripe-triangulation operators."
+        }
+    }
+}
+
+/// Capture-to-controller latency phrase, or an empty string when there is none.
+fn latency_phrase(t: &TimingPerturbations) -> String {
+    if let Some(p) = t.pipeline_latency {
+        let mean_ms =
+            (p.exposure_s + p.readout_transfer_s + p.inference_mean_s + p.transport_s) * 1e3;
+        format!(
+            ", staged latency ≈ {} ms ± {} ms",
+            fmt_num(mean_ms),
+            fmt_num(p.inference_jitter_s * 1e3)
+        )
+    } else if t.delay_s > 0.0 || t.jitter_s > 0.0 {
+        let jitter = if t.jitter_s > 0.0 {
+            format!(" ± {} ms", fmt_num(t.jitter_s * 1e3))
+        } else {
+            String::new()
+        };
+        format!(", {} ms delay{jitter}", fmt_num(t.delay_s * 1e3))
+    } else {
+        String::new()
+    }
+}
+
+fn robot_stage(cfg: &ScenarioConfig) -> PipelineStage {
+    let a = &cfg.actuator;
+    let mut detail = format!(
+        "Joint-velocity commands are integrated kinematically with limits at {}% of rated velocity and {}% of rated acceleration",
+        fmt_num(a.velocity_scale * 100.0),
+        fmt_num(a.accel_scale * 100.0)
+    );
+    if a.tau_servo_s > 0.0 {
+        detail.push_str(&format!(
+            ", {} ms first-order servo lag",
+            fmt_num(a.tau_servo_s * 1e3)
+        ));
+    }
+    if a.command_delay_steps > 0 {
+        detail.push_str(&format!(", {}-step command delay", a.command_delay_steps));
+    }
+    if a.repeatability_std_rad > 0.0 {
+        detail.push_str(", random joint repeatability jitter");
+    }
+    detail.push_str("; no dynamics or contact are simulated.");
+    PipelineStage {
+        stage: PipelineStageKind::Robot,
+        label: "UR5e kinematic model".to_owned(),
+        detail,
+    }
+}
+
+fn ekf_stage() -> PipelineStage {
+    PipelineStage {
+        stage: PipelineStageKind::Estimator,
+        label: "Timestamp-aware EKF".to_owned(),
+        detail: "An extended Kalman filter on the edge state compensates the capture-to-arrival delay and supplies velocity feedforward.".to_owned(),
+    }
+}
+
+fn contour_controller_stage(cfg: &ScenarioConfig) -> PipelineStage {
+    let c = &cfg.contour;
+    let mut detail = format!(
+        "Moves along the contour at up to {} mm/s with lateral, yaw and stand-off feedback from the latest edge observation",
+        fmt_num(c.nominal_speed_m_s * 1e3)
+    );
+    if c.uncertainty_policy != UncertaintyPolicy::Nominal {
+        detail.push_str("; slows down and gates measurements using their propagated covariance");
+    }
+    if c.active_view.enabled {
+        detail.push_str(&format!(
+            "; tilts the camera by up to {}° to steer away from glare",
+            fmt_num(c.active_view.max_tilt_rad.to_degrees())
+        ));
+    }
+    detail.push_str("; holds, then latches a stop, if observations are lost.");
+    PipelineStage {
+        stage: PipelineStageKind::Controller,
+        label: "Closed-loop contour follower".to_owned(),
+        detail,
+    }
+}
+
+fn open_loop_controller_stage() -> PipelineStage {
+    PipelineStage {
+        stage: PipelineStageKind::Controller,
+        label: "Open-loop path executor".to_owned(),
+        detail: "Follows the path planned once at the start; no live camera feedback is used."
+            .to_owned(),
+    }
+}
+
+/// Ordered processing chain executed by the runner selected for `cfg`.
+fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
+    let fps = fmt_num(cfg.timing.camera_fps);
+    let latency = latency_phrase(&cfg.timing);
+    let stage = |stage, label: &str, detail: String| PipelineStage {
+        stage,
+        label: label.to_owned(),
+        detail,
+    };
+    let mut out = Vec::new();
+
+    match cfg.runner_kind() {
+        RunnerKind::Analytical => {
+            let setpoint = matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs);
+            let features = if setpoint {
+                "the four target points"
+            } else {
+                "points on the straight edge"
+            };
+            out.push(stage(
+                PipelineStageKind::Camera,
+                "Eye-in-hand camera (analytical)",
+                format!(
+                    "No image is rendered: {features} are projected through the true camera at {fps} Hz with {} px Gaussian pixel noise{latency}.",
+                    fmt_num(cfg.timing.pixel_noise_std_px)
+                ),
+            ));
+            match cfg.controller {
+                ControllerMode::Pbvs => out.push(stage(
+                    PipelineStageKind::Controller,
+                    "PBVS (position-based visual servo)",
+                    "Reconstructs the planar target pose from the observed points using the assumed calibration and drives the camera to the goal pose relative to it.".to_owned(),
+                )),
+                ControllerMode::Ibvs => out.push(stage(
+                    PipelineStageKind::Controller,
+                    "IBVS (image-based visual servo)",
+                    "Drives the four observed image points toward their goal pixel positions through the image interaction matrix.".to_owned(),
+                )),
+                ControllerMode::ContourClosedLoop => {
+                    out.push(stage(
+                        PipelineStageKind::Perception,
+                        "Line fit on back-projected points",
+                        "The noisy edge pixels are back-projected onto the assumed table plane and a line is fitted; no image operator runs.".to_owned(),
+                    ));
+                    if cfg.contour.use_ekf_delay_comp {
+                        out.push(ekf_stage());
+                    }
+                    out.push(contour_controller_stage(cfg));
+                }
+                ControllerMode::OpenLoopBaseline => out.push(open_loop_controller_stage()),
+            }
+        }
+        RunnerKind::Image => {
+            let closed_loop = cfg.controller == ControllerMode::ContourClosedLoop;
+            if closed_loop {
+                let mut detail = format!(
+                    "One rendered external overhead image for initial acquisition, then rendered eye-in-hand images at {fps} Hz{latency}."
+                );
+                if cfg.global_reloc_fps > 0.0 {
+                    detail.push_str(&format!(
+                        " The external view is re-rendered at {} Hz for relocalization.",
+                        fmt_num(cfg.global_reloc_fps)
+                    ));
+                }
+                out.push(stage(
+                    PipelineStageKind::Camera,
+                    "External + eye-in-hand cameras (synthetic images)",
+                    detail,
+                ));
+            } else {
+                out.push(stage(
+                    PipelineStageKind::Camera,
+                    "External camera (synthetic image)",
+                    "One rendered external overhead image at the start; the eye-in-hand camera is not used.".to_owned(),
+                ));
+            }
+
+            if cfg.id == ScenarioId::E1ExternalLineOpenLoop {
+                out.push(stage(
+                    PipelineStageKind::Perception,
+                    "LSD line detector",
+                    "Finds the dominant straight segment in the external image and lifts its endpoints onto the table plane with the assumed calibration.".to_owned(),
+                ));
+            } else {
+                let acquisition = match cfg.external_prior_mode {
+                    ExternalPriorMode::Otsu => {
+                        "Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image"
+                    }
+                    ExternalPriorMode::CoarseMaskOnly => {
+                        "a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement"
+                    }
+                    ExternalPriorMode::HybridSubpixelFromPrior => {
+                        "a simulated coarse prior polygon (perturbed ground truth standing in for a neural segmenter) refined by two-pass subpixel EdgeTracker"
+                    }
+                    ExternalPriorMode::FrozenJsonPrior { .. } => {
+                        "a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker"
+                    }
+                };
+                if closed_loop {
+                    let mut detail = format!(
+                        "Acquisition: {acquisition}. Live: a local EdgeTracker measures the edge near the expected contour position in every eye-in-hand frame, falling back to local re-registration against the previous frame if the edge is lost"
+                    );
+                    if cfg.contour.uncertainty_policy != UncertaintyPolicy::Nominal {
+                        detail.push_str(" and rejection of glare-saturated stations");
+                    }
+                    if cfg.global_reloc_fps > 0.0 {
+                        detail.push_str(
+                            "; ShapeMatcher relocalization proposals from the external view are accepted only after verification against the live image",
+                        );
+                    }
+                    detail.push('.');
+                    out.push(stage(
+                        PipelineStageKind::Perception,
+                        "Contour acquisition + local edge tracking",
+                        detail,
+                    ));
+                } else {
+                    out.push(stage(
+                        PipelineStageKind::Perception,
+                        "One-shot contour acquisition",
+                        format!("Acquisition: {acquisition}."),
+                    ));
+                }
+            }
+
+            if closed_loop {
+                if cfg.contour.use_ekf_delay_comp {
+                    out.push(ekf_stage());
+                }
+                out.push(contour_controller_stage(cfg));
+            } else {
+                out.push(open_loop_controller_stage());
+            }
+        }
+        RunnerKind::Laser => {
+            out.push(stage(
+                PipelineStageKind::Camera,
+                "Eye-in-hand camera + laser line (synthetic stripe image)",
+                format!(
+                    "A laser-stripe image is rendered at {fps} Hz by intersecting the true laser plane with the 3D surface{latency}."
+                ),
+            ));
+            out.push(stage(
+                PipelineStageKind::Perception,
+                "Laser stripe triangulation + seam detection",
+                "Extracts the subpixel stripe, triangulates a 3D profile with the assumed laser-plane calibration, rejects ill-conditioned grazing rays, and locates the V-groove seam and surface normal.".to_owned(),
+            ));
+            out.push(stage(
+                PipelineStageKind::Controller,
+                "6-DOF surface/seam follower",
+                "Keeps the camera at the desired stand-off and normal to the estimated surface while advancing along the seam; holds, then latches a stop, if observations are lost.".to_owned(),
+            ));
+        }
+    }
+
+    out.push(robot_stage(cfg));
+    out
+}
+
+/// Plain-language goal of each scenario: what the robot must do and why it is hard.
+const fn scenario_goal(id: ScenarioId) -> &'static str {
+    match id {
+        ScenarioId::E0PbvsConverge => {
+            "Move the camera from a deliberately offset start pose to a fixed pose above a four-point target by reconstructing the target's pose. The pose comes from noisy pixel measurements interpreted through the assumed calibration, so the final sub-millimetre position must be reached without ever seeing ground truth."
+        }
+        ScenarioId::E0IbvsConverge => {
+            "Reach the same goal view of a four-point target by steering the observed image points to their goal pixels instead of reconstructing a pose. All six camera axes are coupled through the image, so convergence from a large offset is slower and less direct than with PBVS."
+        }
+        ScenarioId::E0LineFollowDisturbance => {
+            "Travel along a straight edge while staying centred on it and aligned with it. Midway the workpiece suddenly shifts and rotates, and measurements arrive with a delay, so the robot must re-converge on the moved edge while still moving."
+        }
+        ScenarioId::E0CalibrationMismatch => {
+            "Follow a straight edge when the camera is really mounted a few millimetres and degrees away from where the controller believes it is. The controller cannot see this error, so the experiment shows how much tracking bias an uncorrected hand-eye calibration error causes."
+        }
+        ScenarioId::E0LostObservationStop => {
+            "Follow a straight edge until the camera stops delivering frames, then stop safely. The robot must not keep moving on stale information: it has to hold and then latch a stop once the outage lasts too long."
+        }
+        ScenarioId::E1ExternalLineOpenLoop => {
+            "Locate a straight workpiece edge once in an overhead camera image and trace it with the robot without any further feedback. All accuracy has to come from that single measurement and the calibration, because nothing corrects errors during the motion."
+        }
+        ScenarioId::E2UnknownContourSuite => {
+            "Extract the outline of a workpiece whose shape is not known in advance from a single overhead image and trace it open-loop. The outline is non-convex and must be measured to sub-pixel accuracy from the image alone; the run also scores the same extraction on a set of other test shapes."
+        }
+        ScenarioId::E2HybridTexturedAblation => {
+            "Extract a workpiece outline in a textured, noisy overhead image where plain thresholding is unreliable, then trace it open-loop. A simulated coarse prior only roughly marks the part; classical sub-pixel edge refinement has to turn that rough region into an accurate path."
+        }
+        ScenarioId::E3DynamicConstantVelocity => {
+            "Follow the outline of a workpiece that drifts and rotates steadily while the robot is tracing it. Camera measurements arrive tens of milliseconds late, so the robot must predict where the edge is now rather than where it was when the image was taken."
+        }
+        ScenarioId::E3DynamicSinusoidal => {
+            "Follow the outline of a workpiece that oscillates sideways while measurements arrive late and with timing jitter. The robot has to track a target that keeps reversing direction using observations whose age varies from frame to frame."
+        }
+        ScenarioId::E3MultirateOcclusionRecovery => {
+            "Keep following a contour through a short camera occlusion during which the workpiece jumps to a new position. When the view returns the edge is no longer where it was expected, so the robot must relocalize using a slower global search and verify it against the live image before trusting it."
+        }
+        ScenarioId::E3FalseProposalRejection => {
+            "Keep following a contour while deliberately wrong relocalization proposals are injected into the slow global-search channel. The robot must check every proposal against what the eye-in-hand camera actually sees and reject the false ones instead of jumping to a wrong position."
+        }
+        ScenarioId::E4EyeInHandContourFollow => {
+            "Find the outline of a previously unseen workpiece from an overhead image, then trace it with the camera on the robot's wrist correcting the path live. Midway the workpiece is shifted and rotated, so the initial plan becomes wrong and only live feedback can keep the tool on the contour."
+        }
+        ScenarioId::E4OpenLoopBaseline => {
+            "Trace the same contour under the same mid-run workpiece shift, but without live camera feedback. This is the comparison baseline: it shows the error that remains when the robot simply executes its initial plan."
+        }
+        ScenarioId::E4OcclusionHoldStop => {
+            "Trace a contour until the wrist camera's view becomes completely blocked, then stop safely. The tracker has to report that it lost the edge, and the controller must hold and latch a stop rather than continue blind."
+        }
+        ScenarioId::E4HarshPhotometric => {
+            "Trace a contour, including a mid-run workpiece shift, under poor imaging conditions: low contrast, surface texture, saturated glare spots and motion blur. The edge is much harder to measure reliably, so tracking must stay accurate with degraded measurements."
+        }
+        ScenarioId::E4ServoLagBurstLoss => {
+            "Trace a contour, including a mid-run workpiece shift, with a sluggish, delayed robot and a camera pipeline that adds latency and drops frames in bursts. Commands act late and measurements arrive late or not at all, which makes the feedback loop harder to keep stable and accurate."
+        }
+        ScenarioId::E4UncertaintyAblation => {
+            "Trace a contour whose edge is partly washed out by glare and heavy image noise. The controller uses the estimated measurement uncertainty to slow down and to discount doubtful measurements instead of trusting every reading equally."
+        }
+        ScenarioId::E5TiltedPlaneLaser => {
+            "Follow a V-groove seam on a tilted plane using a laser line and the wrist camera, keeping a fixed distance and looking straight onto the surface. The surface orientation is not given: it has to be estimated from the triangulated laser profiles while moving in all six axes."
+        }
+        ScenarioId::E5CurvedSurfaceSeam => {
+            "Follow a seam across a curved, rolled panel with the laser line, keeping distance and orientation to the surface. The surface normal changes continuously along the path, so the robot must keep re-estimating it without the estimate flipping direction."
+        }
+        ScenarioId::E5LaserCalibMismatch => {
+            "Follow a seam with the laser line when the laser plane is really tilted and offset relative to its assumed calibration. The controller cannot see this error, so the experiment measures how much 3D tracking accuracy degrades."
+        }
+        ScenarioId::E5GrazingRayGuard => {
+            "Detect that the laser sheet meets the camera rays at a near-grazing angle, where triangulation is ill-conditioned, and stop safely. The perception stage must reject the unreliable samples explicitly so the robot holds and stops instead of following bad 3D data."
+        }
+        ScenarioId::E5ActiveGlareAvoidance => {
+            "Trace a flat contour where direction-dependent specular glare washes out parts of the edge. The robot may tilt its camera within a small cone to change the viewing angle and move the glare away from the edge while still following the contour."
+        }
+        ScenarioId::E6TeachRepeatRigid => {
+            "Trace a path at a fixed offset from the outline of a plate that has been moved and rotated to a new position. There is no separate teach run here: a simulated coarse prior roughly marks the part, sub-pixel edge refinement recovers its outline, and live wrist-camera feedback keeps the tool on the offset path."
+        }
+        ScenarioId::E6TeachRepeatVariant => {
+            "Trace a path at a fixed offset from the outline of a plate variant with different size and proportions. There is no separate teach run here: a frozen simulated coarse prior loaded from a file roughly marks the part, and sub-pixel edge refinement plus live wrist-camera feedback must adapt the path to the actual outline."
+        }
+    }
 }

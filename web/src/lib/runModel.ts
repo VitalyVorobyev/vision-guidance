@@ -1,0 +1,108 @@
+import type { Band, Marker } from "@vitavision/charts";
+import type { RecoveryEventKind, RunResponse, ScenarioDescriptor } from "../types/api";
+
+/** Pass/fail limits recorded in the run's own config. Every field is optional. */
+export interface RunGates {
+  crossTrackRmsMm?: number | undefined;
+  yawRmsDeg?: number | undefined;
+  finalPosMm?: number | undefined;
+  expectStopped?: boolean | undefined;
+  manipulabilityGuard?: number | undefined;
+}
+
+const num = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+export function gatesOf(run: RunResponse | null): RunGates {
+  const cfg = run?.log.config as
+    | {
+        gate?: Record<string, unknown>;
+        contour?: { dls?: { manipulability_threshold?: unknown } };
+      }
+    | undefined;
+  const g = cfg?.gate;
+  return {
+    crossTrackRmsMm: num(g?.max_cross_track_rms_mm),
+    yawRmsDeg: num(g?.max_yaw_rms_deg),
+    finalPosMm: num(g?.max_final_pos_mm),
+    expectStopped: g?.expect_stopped === true,
+    manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
+  };
+}
+
+export interface TimelineEvent {
+  id: string;
+  label: string;
+  t0: number;
+  t1: number | null;
+  tone: "warn" | "normal" | "defect" | "muted";
+}
+
+const RECOVERY_TONE: Record<RecoveryEventKind, TimelineEvent["tone"]> = {
+  tier2_local_recovered: "normal",
+  tier3_global_proposal_accepted: "normal",
+  tier3_global_proposal_rejected: "defect",
+  safe_stop_latched: "defect",
+};
+
+/** Server-declared events (disturbance, dropout) plus recovery events found in step records. */
+export function timelineEvents(run: RunResponse | null): TimelineEvent[] {
+  if (!run) return [];
+  const out: TimelineEvent[] = [];
+  (run.events ?? []).forEach((e, i) => {
+    out.push({
+      id: `srv-${i}`,
+      label: e.label || e.kind,
+      t0: e.t_start_s,
+      t1: e.t_end_s,
+      tone: "warn",
+    });
+  });
+  for (const s of run.log.steps) {
+    const ev = s.recovery_event;
+    if (!ev) continue;
+    out.push({
+      id: `rec-${s.step}`,
+      label: ev.detail ? `${ev.kind.replace(/_/g, " ")}: ${ev.detail}` : ev.kind.replace(/_/g, " "),
+      t0: s.sim_time_s,
+      t1: null,
+      tone: RECOVERY_TONE[ev.kind] ?? "muted",
+    });
+  }
+  return out.sort((a, b) => a.t0 - b.t0);
+}
+
+export function chartOverlays(events: TimelineEvent[]): { bands: Band[]; markers: Marker[] } {
+  const bands: Band[] = [];
+  const markers: Marker[] = [];
+  for (const e of events) {
+    if (e.t1 != null && e.t1 > e.t0) bands.push({ from: e.t0, to: e.t1, tone: e.tone, label: e.label });
+    else markers.push({ position: e.t0, tone: e.tone, label: `${e.label} (${e.t0.toFixed(2)} s)` });
+  }
+  return { bands, markers };
+}
+
+/** Nearest step to a sim time (steps are uniformly spaced and sorted). */
+export function stepAtTime(run: RunResponse, t: number): number {
+  const steps = run.log.steps;
+  if (steps.length < 2) return 0;
+  const t0 = steps[0]!.sim_time_s;
+  const dt = steps[1]!.sim_time_s - t0;
+  const i = Math.round((t - t0) / (dt > 0 ? dt : 0.01));
+  return Math.max(0, Math.min(steps.length - 1, i));
+}
+
+/** Scenario metadata for the run on screen, falling back to the selected scenario. */
+export function scenarioMeta(
+  scenarios: ScenarioDescriptor[],
+  run: RunResponse | null,
+  selected: string,
+): ScenarioDescriptor | undefined {
+  const id = run?.log.scenario_id ?? selected;
+  return scenarios.find((s) => s.id === id || s.slug === id);
+}
+
+/** Group key when the server does not provide `experiment`: the slug prefix, e.g. "e4" -> "E4". */
+export function experimentOf(s: ScenarioDescriptor): string {
+  return s.experiment ?? (s.slug.split("_")[0] ?? "other").toUpperCase();
+}
