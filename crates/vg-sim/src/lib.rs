@@ -25,4 +25,7 @@ pub use raster::{
 };
 pub use shapes::{PlanarShape, SceneShapeSpec};
 pub use surface::{SeamFrame3D, Surface3D, render_laser_stripe_image};
-pub use workcell::{LinkPose, Workcell, default_assumed_calibration, default_camera_params};
+pub use workcell::{
+    LinkPose, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, default_assumed_calibration,
+    default_camera_params,
+};

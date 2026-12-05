@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { api } from "../api/client";
 import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
+import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import type {
   CompareResponse,
   ControllerMode,
   FrameResponse,
+  RobotInfo,
   RunRequest,
   RunResponse,
   ScenarioDescriptor,
@@ -93,6 +95,12 @@ interface GuidanceState {
   sweepData: SweepPoint[];
   loadingSweep: boolean;
   runLatencySweep: () => Promise<void>;
+
+  /** The robot's mesh manifest and availability; null until loaded or on an older server. */
+  robotInfo: RobotInfo | null;
+  /** What the 3D view has learned about the link meshes; anything wrong draws primitives. */
+  robotMeshHealth: MeshHealth;
+  setRobotMeshHealth: (patch: Partial<MeshHealth>) => void;
 
   init: () => Promise<void>;
 }
@@ -426,7 +434,16 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     }
   },
 
+  robotInfo: null,
+  robotMeshHealth: HEALTHY,
+  setRobotMeshHealth: (patch) => set((s) => ({ robotMeshHealth: { ...s.robotMeshHealth, ...patch } })),
+
   init: async () => {
+    // Independent of the first run: the 3D view draws primitives until this answers.
+    void api
+      .robot()
+      .then((robotInfo) => set({ robotInfo }))
+      .catch(() => set({ robotInfo: null }));
     try {
       const scenarios = await api.scenarios();
       set({ scenarios });

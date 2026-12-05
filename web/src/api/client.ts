@@ -3,6 +3,7 @@ import type {
   McResponse,
   PoseCompareResponse,
   FrameResponse,
+  RobotInfo,
   RunRequest,
   RunResponse,
   ScenarioDescriptor,
@@ -23,6 +24,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
+
+  robot: () => requestJson<RobotInfo>("/api/robot"),
 
   run: (req: RunRequest) =>
     requestJson<RunResponse>("/api/run", {

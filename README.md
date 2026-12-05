@@ -58,7 +58,7 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 | `vg-control` | Damped-least-squares Jacobian velocity resolver, PBVS, IBVS, contour follower with curvature feedforward, uncertainty policy and innovation gate (`uncertainty`), Darboux-frame EKF (`estimator`), active viewpoint (`active_view`), 6-DOF surface/seam controller (`surface3d`), `Hold` → `Stopped` safety monitor. |
 | `vg-eval` | Deterministic scenario runners (analytical, image, laser), scenario catalog and metadata, independent metric evaluation and gates, E2 contour suite, coarse-prior ablation, latency sweeps, multi-seed benchmark, PNG replay-dataset ingestion, log comparison contract, passive frame sink. |
 | `vg-cli` | Headless CLI; subcommands below. |
-| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames; optionally hosts the built SPA and preloads a saved log. |
+| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames, robot mesh assets; optionally hosts the built SPA and preloads a saved log. |
 | `web/` | Guidance Studio: React + `@vitavision/*` workbench that replays runs computed by `vg-server`. Holds no simulation or perception logic. |
 | `ml/` | Optional `uv`-managed Python sidecar for region priors. Only a NumPy threshold backend is implemented; learned backends are planned (roadmap track 3). Not needed to build or test the Rust workspace. |
 
@@ -112,7 +112,13 @@ cd web && bun install && bun run build && cd ..
 cargo run --release -p vg-server -- --static-dir web/dist
 ```
 
-Options: `--host` (default `127.0.0.1`), `--port` (default `8787`), `--static-dir <dir>`, `--log <ExperimentLog.json>` to preload a saved run as `replay-0`. Set `VG_SERVER_URL` to point the dev server at a different backend.
+Robot meshes (optional, once): the 3D view draws the UR5e from its real link meshes when they are installed, and from spheres and cylinders otherwise. The meshes (about 10 MB, BSD-3-Clause, from Universal Robots' ROS 2 description) are not committed; copy them from an [`etendue`](https://github.com/VitalyVorobyev/etendue) checkout next to this repository:
+
+```bash
+scripts/fetch-robot-meshes.sh            # or: scripts/fetch-robot-meshes.sh /path/to/etendue
+```
+
+Options: `--host` (default `127.0.0.1`), `--port` (default `8787`), `--static-dir <dir>`, `--robot-assets-dir <dir>` (default: this checkout's `assets/robots`), `--log <ExperimentLog.json>` to preload a saved run as `replay-0`. Set `VG_SERVER_URL` to point the dev server at a different backend.
 
 In the Studio, pick a scenario in the inspector (this loads its defaults and runs it); after changing settings press **Run simulation** again. The run is computed on the server; the page replays it. The header shows the evidence tier, and the camera view shows the image the tracker actually processed where one exists.
 

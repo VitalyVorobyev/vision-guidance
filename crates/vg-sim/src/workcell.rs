@@ -20,7 +20,12 @@ use crate::disturbance::{CalibrationMismatch, LaserCalibrationMismatch};
 use crate::error::Result;
 
 const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
-const UR5E_MANIFEST_JSON: &str = include_str!("../../../assets/robots/ur5e/robot.json");
+/// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
+/// built from. Its `visuals` name the per-link meshes (`meshes/<link>.glb`, link frame) that
+/// a viewer may attach to the poses of [`Workcell::link_poses_world`].
+pub const UR5E_MANIFEST_JSON: &str = include_str!("../../../assets/robots/ur5e/robot.json");
+/// Scene id of the robot: its link frames are named `"<id>/<link>"`.
+pub const UR5E_ROBOT_ID: &str = "ur5e";
 
 /// Default UR5e joint posture: shoulder lifted, elbow bent, wrist pointing straight down.
 pub const DEFAULT_INITIAL_Q: [f64; 6] = [0.0, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.0];
@@ -154,7 +159,7 @@ impl Workcell {
         scene.version = SCENE_VERSION;
         scene.description = Some("vision-guidance UR5e planar workcell".to_owned());
         scene.robots.push(RobotSpec {
-            id: "ur5e".to_owned(),
+            id: UR5E_ROBOT_ID.to_owned(),
             parent: FrameRef::world(),
             parent_se3_self: Isometry3::identity(),
             manifest: "assets/robots/ur5e/robot.json".to_owned(),
