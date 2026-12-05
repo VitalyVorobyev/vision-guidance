@@ -1,7 +1,10 @@
 //! Built-in scenario catalog and serializable experiment configurations.
 
+use crate::pose_reach::{PoseReachSpec, PoseTolerance, StartPoseBox};
 use serde::{Deserialize, Serialize};
-use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig, UncertaintyPolicy};
+use vg_control::{
+    ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, UncertaintyPolicy,
+};
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
@@ -112,6 +115,18 @@ pub enum ScenarioId {
     /// Accepts the legacy ID `e6_teach_repeat_variant` on input.
     #[serde(alias = "e6_teach_repeat_variant")]
     E6PriorGuidedAcquisitionScaled,
+    /// G1: pose reach relative to a detected part, tier A reference (exact projected model
+    /// points with pixel noise). The guidance law is a run parameter.
+    G1PoseReachReference,
+    /// G1: pose reach, tier B nominal (part pose measured from rendered images).
+    G1PoseReachNominal,
+    /// G1: pose reach, tier B with an unmodelled hand-eye calibration error.
+    G1PoseReachCalibMismatch,
+    /// G1: pose reach, tier B with staged measurement latency.
+    G1PoseReachLatency,
+    /// G1: pose reach, tier A stress case with a wide start box (large rotation about the
+    /// optical axis, large stand-off and lateral offsets) to expose each law's basin.
+    G1PoseReachWideStart,
 }
 
 impl ScenarioId {
@@ -144,6 +159,11 @@ impl ScenarioId {
             Self::E4ActiveGlareAvoidance => "e4_active_glare_avoidance",
             Self::E6PriorGuidedAcquisitionMoved => "e6_prior_guided_acquisition_moved",
             Self::E6PriorGuidedAcquisitionScaled => "e6_prior_guided_acquisition_scaled",
+            Self::G1PoseReachReference => "g1_pose_reach_reference",
+            Self::G1PoseReachNominal => "g1_pose_reach_nominal",
+            Self::G1PoseReachCalibMismatch => "g1_pose_reach_calib_mismatch",
+            Self::G1PoseReachLatency => "g1_pose_reach_latency",
+            Self::G1PoseReachWideStart => "g1_pose_reach_wide_start",
         }
     }
 
@@ -193,8 +213,26 @@ impl ScenarioId {
             "e6_prior_guided_acquisition_scaled" | "e6_teach_repeat_variant" => {
                 Some(Self::E6PriorGuidedAcquisitionScaled)
             }
+            "g1_pose_reach_reference" => Some(Self::G1PoseReachReference),
+            "g1_pose_reach_nominal" => Some(Self::G1PoseReachNominal),
+            "g1_pose_reach_calib_mismatch" => Some(Self::G1PoseReachCalibMismatch),
+            "g1_pose_reach_latency" => Some(Self::G1PoseReachLatency),
+            "g1_pose_reach_wide_start" => Some(Self::G1PoseReachWideStart),
             _ => None,
         }
+    }
+
+    /// Whether this is a pose-reach (G1) scenario, run by `crate::pose_reach`.
+    #[must_use]
+    pub const fn is_pose_reach(self) -> bool {
+        matches!(
+            self,
+            Self::G1PoseReachReference
+                | Self::G1PoseReachNominal
+                | Self::G1PoseReachCalibMismatch
+                | Self::G1PoseReachLatency
+                | Self::G1PoseReachWideStart
+        )
     }
 
     /// Whether this scenario executes the E5 3D calibrated laser-stripe runner.
@@ -239,7 +277,7 @@ pub struct ScenarioDescriptor {
     pub fidelity: FidelityTier,
     /// Default controller mode.
     pub default_controller: ControllerMode,
-    /// Experiment family (`"E0"` … `"E6"`).
+    /// Experiment family (`"E0"` … `"E6"`, `"G1"`).
     #[serde(default)]
     pub experiment: String,
     /// Plain-language statement of what the robot is trying to achieve and why it is hard.
@@ -254,6 +292,42 @@ pub struct ScenarioDescriptor {
     /// One sentence describing how observations are produced.
     #[serde(default)]
     pub fidelity_note: String,
+    /// Guidance laws this scenario can be run with (empty unless it is a pose-reach scenario).
+    #[serde(default)]
+    pub guidance_laws: Vec<GuidanceLawInfo>,
+    /// Law used when a run request names none (pose-reach scenarios only).
+    #[serde(default)]
+    pub default_guidance_law: Option<GuidanceLawKind>,
+    /// Declared final-pose tolerance (pose-reach scenarios only).
+    #[serde(default)]
+    pub pose_tolerance: Option<PoseTolerance>,
+}
+
+/// A guidance law a pose-reach scenario supports, for display.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuidanceLawInfo {
+    /// Identifier accepted as `guidance_law` in run requests.
+    pub id: GuidanceLawKind,
+    /// Short display name.
+    pub label: String,
+    /// One-sentence description.
+    pub description: String,
+    /// Whether the estimator switch changes this law's behaviour.
+    pub supports_estimator: bool,
+}
+
+/// Display metadata of every guidance law, in comparison order.
+#[must_use]
+pub fn guidance_law_catalog() -> Vec<GuidanceLawInfo> {
+    GuidanceLawKind::ALL
+        .into_iter()
+        .map(|k| GuidanceLawInfo {
+            id: k,
+            label: k.label().to_owned(),
+            description: k.description().to_owned(),
+            supports_estimator: k.supports_estimator(),
+        })
+        .collect()
 }
 
 /// Position of a [`PipelineStage`] in the camera-to-robot processing chain.
@@ -380,6 +454,9 @@ pub struct ScenarioConfig {
     /// Deliberate unmodeled laser light-sheet calibration mismatch (E5).
     #[serde(default)]
     pub laser_mismatch: LaserCalibrationMismatch,
+    /// Pose-reach task and guidance-law selection (G1 scenarios only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_reach: Option<PoseReachSpec>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -413,7 +490,37 @@ impl ScenarioConfig {
             inject_false_proposals: false,
             external_prior_mode: ExternalPriorMode::default(),
             laser_mismatch: LaserCalibrationMismatch::default(),
+            pose_reach: None,
             gate,
+        };
+        let base_g1 = |id, seed, fidelity| {
+            let spec = PoseReachSpec::default();
+            Self {
+                fidelity,
+                initial_offset_mm_deg: [0.0; 4],
+                shape_preset: ShapePreset::BracketL,
+                gate: AcceptanceGate {
+                    max_cross_track_rms_mm: None,
+                    max_final_pos_mm: Some(spec.tolerance.pos_mm),
+                    max_yaw_rms_deg: None,
+                    expect_stopped: false,
+                },
+                pose_reach: Some(spec),
+                // Same gain as PBVS and the hybrid law; light damping so that the weakly
+                // observable tilt/translation direction is not slowed down.
+                ibvs: IbvsConfig {
+                    gain: 2.5,
+                    interaction_damping: 0.005,
+                    ..IbvsConfig::default()
+                },
+                ..base_e0(
+                    id,
+                    seed,
+                    5.0,
+                    ControllerMode::Pbvs,
+                    AcceptanceGate::default(),
+                )
+            }
         };
 
         match id {
@@ -959,6 +1066,43 @@ impl ScenarioConfig {
                 };
                 base
             }
+            ScenarioId::G1PoseReachReference => base_g1(id, 701, FidelityTier::Analytical),
+            ScenarioId::G1PoseReachNominal => base_g1(id, 702, FidelityTier::SyntheticImage),
+            ScenarioId::G1PoseReachCalibMismatch => Self {
+                calibration_mismatch: CalibrationMismatch {
+                    eih_dx_mm: 2.0,
+                    eih_dy_mm: -1.5,
+                    eih_dz_mm: 3.0,
+                    eih_dyaw_deg: 1.0,
+                },
+                ..base_g1(id, 703, FidelityTier::SyntheticImage)
+            },
+            ScenarioId::G1PoseReachLatency => Self {
+                timing: TimingPerturbations {
+                    pipeline_latency: Some(PipelineLatencyModel {
+                        exposure_s: 0.004,
+                        readout_transfer_s: 0.008,
+                        inference_mean_s: 0.100,
+                        inference_jitter_s: 0.020,
+                        transport_s: 0.008,
+                    }),
+                    ..TimingPerturbations::default()
+                },
+                ..base_g1(id, 704, FidelityTier::SyntheticImage)
+            },
+            ScenarioId::G1PoseReachWideStart => {
+                let mut cfg = base_g1(id, 705, FidelityTier::Analytical);
+                cfg.duration_s = 8.0;
+                if let Some(pr) = cfg.pose_reach.as_mut() {
+                    pr.start_box = StartPoseBox {
+                        xy_mm: 60.0,
+                        z_mm: [-40.0, 120.0],
+                        yaw_deg: 170.0,
+                        tilt_deg: 12.0,
+                    };
+                }
+                cfg
+            }
         }
     }
 }
@@ -1176,6 +1320,46 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
+        ScenarioHeader {
+            id: ScenarioId::G1PoseReachReference,
+            slug: ScenarioId::G1PoseReachReference.slug().to_owned(),
+            title: "G1: Pose Reach — Analytical Reference".to_owned(),
+            description: "Reach a camera pose relative to an L-bracket from a random imperfect start, with exact projected model points (0.15 px noise). Guidance law selectable: look-then-move, PBVS, IBVS, hybrid 2.5D.".to_owned(),
+            fidelity: FidelityTier::Analytical,
+            default_controller: ControllerMode::Pbvs,
+        },
+        ScenarioHeader {
+            id: ScenarioId::G1PoseReachNominal,
+            slug: ScenarioId::G1PoseReachNominal.slug().to_owned(),
+            title: "G1: Pose Reach — Detected Part".to_owned(),
+            description: "Same task with the part pose measured from rendered wrist-camera images by contour registration to the nominal outline. Guidance law selectable.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::Pbvs,
+        },
+        ScenarioHeader {
+            id: ScenarioId::G1PoseReachCalibMismatch,
+            slug: ScenarioId::G1PoseReachCalibMismatch.slug().to_owned(),
+            title: "G1: Pose Reach — Hand-Eye Mismatch".to_owned(),
+            description: "Detected-part pose reach when the camera is really mounted [2, -1.5, 3] mm and 1 deg away from the assumed hand-eye transform. Guidance law selectable.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::Pbvs,
+        },
+        ScenarioHeader {
+            id: ScenarioId::G1PoseReachWideStart,
+            slug: ScenarioId::G1PoseReachWideStart.slug().to_owned(),
+            title: "G1: Pose Reach — Wide Start Box".to_owned(),
+            description: "Analytical stress case: start up to 170 deg rotated about the optical axis, 60 mm off laterally, -40 to +120 mm in stand-off and 12 deg tilted, conditioned on the part being in view. Exposes each law's convergence basin.".to_owned(),
+            fidelity: FidelityTier::Analytical,
+            default_controller: ControllerMode::Pbvs,
+        },
+        ScenarioHeader {
+            id: ScenarioId::G1PoseReachLatency,
+            slug: ScenarioId::G1PoseReachLatency.slug().to_owned(),
+            title: "G1: Pose Reach — Measurement Latency".to_owned(),
+            description: "Detected-part pose reach with about 118 ms ± 20 ms between exposure and the measurement reaching the controller. Guidance law selectable, with or without the target pose filter.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::Pbvs,
+        },
     ]
 }
 
@@ -1192,6 +1376,13 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 success_criteria: success_criteria_for(&cfg),
                 pipeline: pipeline_for(&cfg),
                 fidelity_note: fidelity_note_for(&cfg).to_owned(),
+                guidance_laws: if cfg.pose_reach.is_some() {
+                    guidance_law_catalog()
+                } else {
+                    Vec::new()
+                },
+                default_guidance_law: cfg.pose_reach.as_ref().map(|p| p.law),
+                pose_tolerance: cfg.pose_reach.as_ref().map(|p| p.tolerance),
                 id: h.id,
                 slug: h.slug,
                 title: h.title,
@@ -1213,7 +1404,7 @@ fn fmt_num(v: f64) -> String {
 }
 
 impl ScenarioId {
-    /// Experiment family label (`"E0"` … `"E6"`).
+    /// Experiment family label (`"E0"` … `"E6"`, `"G1"`).
     #[must_use]
     pub const fn experiment(self) -> &'static str {
         match self {
@@ -1240,6 +1431,11 @@ impl ScenarioId {
             | Self::E5LaserCalibMismatch
             | Self::E5GrazingRayGuard => "E5",
             Self::E6PriorGuidedAcquisitionMoved | Self::E6PriorGuidedAcquisitionScaled => "E6",
+            Self::G1PoseReachReference
+            | Self::G1PoseReachNominal
+            | Self::G1PoseReachCalibMismatch
+            | Self::G1PoseReachLatency
+            | Self::G1PoseReachWideStart => "G1",
         }
     }
 }
@@ -1403,6 +1599,13 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     if cfg.inject_false_proposals {
         out.push("No injected false relocalization proposal is accepted".to_owned());
     }
+    if let Some(pr) = &cfg.pose_reach {
+        out.push(format!(
+            "Final orientation error ≤ {}°",
+            fmt_num(pr.tolerance.rot_deg)
+        ));
+        out.push("The part stays measurable: no latched safe stop".to_owned());
+    }
     if cfg.id == ScenarioId::E2UnknownContourSuite {
         out.push("Contour-extraction benchmark passes on every test shape".to_owned());
     }
@@ -1524,6 +1727,45 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         label: label.to_owned(),
         detail,
     };
+    if cfg.pose_reach.is_some() {
+        let mut out = Vec::new();
+        if cfg.fidelity == FidelityTier::SyntheticImage {
+            out.push(stage(
+                PipelineStageKind::Camera,
+                "Eye-in-hand camera (rendered)",
+                format!(
+                    "A grayscale image of the L-bracket is rendered at {fps} Hz from the true camera pose with {} DN sensor noise{latency}.",
+                    fmt_num(cfg.render.noise_std_dn)
+                ),
+            ));
+            out.push(stage(
+                PipelineStageKind::Perception,
+                "Part pose by contour registration",
+                "Otsu threshold and sub-pixel edge tracking give the part contour; it is lifted onto the assumed table plane and registered to the nominal outline (multi-start ICP), giving the planar part pose and the image positions of six model points.".to_owned(),
+            ));
+        } else {
+            out.push(stage(
+                PipelineStageKind::Camera,
+                "Eye-in-hand camera (analytical)",
+                format!(
+                    "No image is rendered: six model points of the part are projected through the true camera at {fps} Hz with {} px Gaussian pixel noise{latency}.",
+                    fmt_num(cfg.timing.pixel_noise_std_px)
+                ),
+            ));
+        }
+        out.push(stage(
+            PipelineStageKind::Estimator,
+            "Target pose filter (optional)",
+            "When enabled, filters the measured part pose assuming a static part and re-projects the model points into the current camera, compensating the measurement delay. Not used by look-then-move.".to_owned(),
+        ));
+        out.push(stage(
+            PipelineStageKind::Controller,
+            "Guidance law (run parameter)",
+            "Look-then-move, PBVS, IBVS or hybrid 2.5D drives the camera to the goal pose relative to the part, using only the observation and the assumed calibration.".to_owned(),
+        ));
+        out.push(robot_stage(cfg));
+        return out;
+    }
     let mut out = Vec::new();
 
     match cfg.runner_kind() {
@@ -1748,6 +1990,21 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         }
         ScenarioId::E6PriorGuidedAcquisitionMoved => {
             "Trace a path at a fixed offset from the outline of a plate that has been moved and rotated to a new position. There is no separate teach run here: a simulated coarse prior roughly marks the part, sub-pixel edge refinement recovers its outline, and live wrist-camera feedback keeps the tool on the offset path."
+        }
+        ScenarioId::G1PoseReachReference => {
+            "Bring the wrist camera to a fixed pose above an L-shaped part whose position and rotation on the table are not known in advance, starting from a displaced and tilted pose. Here the part's model points are observed exactly (with pixel noise), so the run isolates the guidance law itself; four laws can be compared on the identical start."
+        }
+        ScenarioId::G1PoseReachNominal => {
+            "Detect an L-shaped part in the wrist-camera image, measure where it lies, and bring the camera to a fixed pose relative to it from an imperfect start. The part pose is never given: it comes from the image contour registered to the part's nominal outline, so detection error and control error both end up in the final pose."
+        }
+        ScenarioId::G1PoseReachCalibMismatch => {
+            "Reach the pose relative to the detected part when the camera is mounted a few millimetres and one degree away from where the controller believes it is. Laws that close the loop in the image are expected to tolerate this; a single look followed by blind motion cannot, and the experiment measures by how much each law misses."
+        }
+        ScenarioId::G1PoseReachWideStart => {
+            "Reach the pose relative to the part from a much worse start: rotated by up to half a turn about the viewing direction, far off to the side, too close or too far, and tilted. Large rotations and offsets are where guidance laws differ most: the part can leave the image on the way, joint limits can saturate, and image-based control takes detours."
+        }
+        ScenarioId::G1PoseReachLatency => {
+            "Reach the pose relative to the detected part when every measurement is about 120 ms old by the time the controller sees it. The camera keeps moving during that time, so stale image features mislead the controller; the target pose filter predicts them to the present, and the experiment shows what that buys for each law."
         }
         ScenarioId::E6PriorGuidedAcquisitionScaled => {
             "Trace a path at a fixed offset from the outline of a plate variant with different size and proportions. There is no separate teach run here: a frozen simulated coarse prior loaded from a file roughly marks the part, and sub-pixel edge refinement plus live wrist-camera feedback must adapt the path to the actual outline."

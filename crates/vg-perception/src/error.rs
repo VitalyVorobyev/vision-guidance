@@ -16,6 +16,10 @@ pub enum PerceptionError {
     /// No valid unclipped contour or line could be extracted from the image.
     #[error("perception failed: {0}")]
     NoValidFeature(String),
+
+    /// The target is only partly inside the image (its contour is clipped by the border).
+    #[error("target out of view: {0}")]
+    OutOfView(String),
 }
 
 /// Result alias for `vg-perception`.

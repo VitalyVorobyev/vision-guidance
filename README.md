@@ -13,7 +13,7 @@ This is an R&D platform for comparing classical computer vision, learned percept
 Read this before quoting any number from the repository.
 
 - **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image). The five tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
-- **Implemented and tested in simulation**: a deterministic closed-loop UR5e workcell, PBVS and IBVS setpoint control, planar contour following with a wrist camera, a delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and the Guidance Studio.
+- **Implemented and tested in simulation**: a deterministic closed-loop UR5e workcell, PBVS and IBVS setpoint control, pose reach relative to a part detected in the image with four interchangeable guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) and a Monte Carlo comparison, planar contour following with a wrist camera, a delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and the Guidance Studio.
 - **Not implemented**: no learned model has run (the "coarse prior" in the E2/E6 scenarios is ground truth plus noise, labelled `truth_perturbed_sim`); no real image has been processed; no physically based rendering; no embedded-device run; no hardware. Robot motion is kinematic, without dynamics or contact.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) is the plan; [docs/dev/status.md](docs/dev/status.md) holds the measured numbers and known limitations.
@@ -58,7 +58,7 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 | `vg-control` | Damped-least-squares Jacobian velocity resolver, PBVS, IBVS, contour follower with curvature feedforward, uncertainty policy and innovation gate (`uncertainty`), Darboux-frame EKF (`estimator`), active viewpoint (`active_view`), 6-DOF surface/seam controller (`surface3d`), `Hold` → `Stopped` safety monitor. |
 | `vg-eval` | Deterministic scenario runners (analytical, image, laser), scenario catalog and metadata, independent metric evaluation and gates, E2 contour suite, coarse-prior ablation, latency sweeps, multi-seed benchmark, PNG replay-dataset ingestion, log comparison contract, passive frame sink. |
 | `vg-cli` | Headless CLI; subcommands below. |
-| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, per-step frames; optionally hosts the built SPA and preloads a saved log. |
+| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames; optionally hosts the built SPA and preloads a saved log. |
 | `web/` | Guidance Studio: React + `@vitavision/*` workbench that replays runs computed by `vg-server`. Holds no simulation or perception logic. |
 | `ml/` | Optional `uv`-managed Python sidecar for region priors. Only a NumPy threshold backend is implemented; learned backends are planned (roadmap track 3). Not needed to build or test the Rust workspace. |
 
@@ -72,6 +72,7 @@ Dependency graph and invariants: [docs/dev/system-design.md](docs/dev/system-des
 cargo run -p vg-cli -- list
 cargo run -p vg-cli -- run e4_eye_in_hand_contour_follow --out run.json
 cargo run -p vg-cli -- compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
+cargo run --release -p vg-cli -- pose-reach-mc g1_pose_reach_nominal --trials 50
 ```
 
 Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug build and about 0.4 s in release.
@@ -79,7 +80,8 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | Subcommand | What it does |
 |---|---|
 | `list` | List scenarios with their evidence tier. |
-| `run <scenario> [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--out log.json]` | Run one scenario and optionally save its `ExperimentLog`. |
+| `run <scenario> [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator] [--out log.json]` | Run one scenario and optionally save its `ExperimentLog`. `--law` and `--estimator` select the guidance law and the target pose filter on the `g1_pose_reach_*` scenarios. |
+| `pose-reach-mc <g1 scenario> [--trials 50] [--base-seed 1000] [--laws a,b] [--estimator off\|on\|both] [--out report.json]` | Seeded Monte Carlo comparison of guidance laws on a pose-reach scenario: prints a Markdown table (success rate with counts, error p50/p95, time to converge, loss and saturation figures) and optionally writes every trial as JSON. |
 | `compare <baseline> <candidate> [--baseline-controller ...]` | Run two scenarios and print the difference. |
 | `sweep <scenario> [--delays-ms 0,20,40,80,120]` | Observation-delay sweep. |
 | `replay <log.json>` | Print the summary of a saved `ExperimentLog`. |

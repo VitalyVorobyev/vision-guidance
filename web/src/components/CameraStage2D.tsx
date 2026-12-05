@@ -47,13 +47,19 @@ export function CameraStage2D() {
   // The two cameras have different sizes; a zoom/pan from one is meaningless on the other.
   useEffect(() => setView(null), [activeCamera]);
 
+  const pose = runData?.pose_reach;
+
   const polylines: PolylineSetItem[] = useMemo(() => {
     if (!frameData) return [];
     const items: PolylineSetItem[] = [];
     for (const pl of frameData.overlay.polylines) {
       const isPrior =
-        pl.label === "semantic_prior" || pl.label === "prior_arc" || pl.label === "raw_mask";
-      const isOffset = pl.label === "offset_contour" || pl.label === "target";
+        pl.label === "semantic_prior" ||
+        pl.label === "prior_arc" ||
+        pl.label === "raw_mask" ||
+        pl.label === "registered_model";
+      const isOffset =
+        pl.label === "offset_contour" || pl.label === "target" || pl.label === "goal_features";
       const isUncertainty = pl.label === "uncertainty_2sigma";
       const isRefined = !isPrior && !isOffset && !isUncertainty;
 
@@ -83,8 +89,18 @@ export function CameraStage2D() {
         ...(isPrior ? { dash: [5, 4] } : {}),
       });
     }
+    // Image-space error: a short line from each current feature to where it should be.
+    if (pose && showStations) {
+      const pts = frameData.overlay.points;
+      if (pts.length === pose.goal_pixels.length) {
+        pts.forEach((pt, i) => {
+          const g = pose.goal_pixels[i]!;
+          items.push({ id: `err_${i}`, points: [pt.u, pt.v, g[0], g[1]], stroke: "#ef4444" });
+        });
+      }
+    }
     return items;
-  }, [frameData, showPrior, showRefined, showOffset, showUncertainty]);
+  }, [frameData, showPrior, showRefined, showOffset, showUncertainty, showStations, pose]);
 
   const stationPoints: PointSetItem[] = useMemo(() => {
     if (!frameData || !showStations) return [];
@@ -132,7 +148,7 @@ export function CameraStage2D() {
             <span className="shrink-0">
               <Badge tone="normal">
                 {frameData.overlay.points.filter((p) => p.valid).length}/
-                {frameData.overlay.points.length} calipers
+                {frameData.overlay.points.length} {pose ? "features" : "calipers"}
               </Badge>
             </span>
           )}
@@ -161,14 +177,24 @@ export function CameraStage2D() {
                 <StageToolbarDivider />
                 <StageLayersMenu
                   layers={[
-                    { id: "prior", label: "Coarse Prior", swatch: "#f59e0b", visible: showPrior },
+                    {
+                      id: "prior",
+                      label: pose ? "Registered part model" : "Coarse Prior",
+                      swatch: "#f59e0b",
+                      visible: showPrior,
+                    },
                     {
                       id: "refined",
-                      label: "Subpixel Refined",
+                      label: pose ? "Detected contour" : "Subpixel Refined",
                       swatch: "#22d3ee",
                       visible: showRefined,
                     },
-                    { id: "offset", label: "Metric Offset", swatch: "#10b981", visible: showOffset },
+                    {
+                      id: "offset",
+                      label: pose ? "Goal features" : "Metric Offset",
+                      swatch: "#10b981",
+                      visible: showOffset,
+                    },
                     {
                       id: "uncertainty",
                       label: "2σ Uncertainty",
@@ -177,7 +203,7 @@ export function CameraStage2D() {
                     },
                     {
                       id: "stations",
-                      label: "Calipers",
+                      label: pose ? "Current features + error" : "Calipers",
                       swatch: "#84cc16",
                       visible: showStations,
                     },

@@ -78,6 +78,9 @@ pub fn run_scenario_with_frame_sink(
     if cfg.id.is_e5_laser() {
         return Ok(crate::laser_runner::run_laser_scenario_with_sink(cfg, frame_sink)?.log);
     }
+    if cfg.pose_reach.is_some() {
+        return Ok(crate::pose_reach::run_pose_reach_with_sink(cfg, frame_sink)?.log);
+    }
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
         return crate::image_runner::run_image_scenario_with_sink(cfg, frame_sink);
     }

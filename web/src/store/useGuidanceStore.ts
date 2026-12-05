@@ -12,7 +12,7 @@ import type {
   SweepPoint,
 } from "../types/api";
 
-export type WorkspaceTab = "studio" | "compare" | "sweep";
+export type WorkspaceTab = "studio" | "compare" | "mc" | "sweep";
 
 export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2;
 export type CameraId = "eih" | "ext";
@@ -51,6 +51,12 @@ interface GuidanceState {
   dropoutEnabled: boolean;
   calibMismatchMm: number;
   calibMismatchDeg: number;
+  /** G1 pose-reach only. */
+  guidanceLaw: string;
+  useEstimator: boolean;
+  calibMismatchZMm: number;
+  /** G1: false means "use the scenario's own seed" (it is not sent). */
+  seedTouched: boolean;
 
   setParams: (patch: Partial<GuidanceParamsPatch>) => void;
   selectScenario: (slug: string) => void;
@@ -92,6 +98,9 @@ interface GuidanceState {
 }
 
 export interface GuidanceParamsPatch {
+  guidanceLaw: string;
+  useEstimator: boolean;
+  calibMismatchZMm: number;
   seed: number;
   shapePreset: ShapePreset;
   controllerOverride: ControllerMode;
@@ -260,6 +269,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   dropoutEnabled: false,
   calibMismatchMm: 0,
   calibMismatchDeg: 0,
+  guidanceLaw: "pbvs",
+  useEstimator: false,
+  calibMismatchZMm: 0,
+  seedTouched: false,
 
   paramsDirty: false,
   setParams: (patch) => {
@@ -267,12 +280,27 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const changed = Object.entries(patch).some(([k, v]) => cur[k] !== v);
     if (!changed) return;
     paramsRev++;
-    set((s) => ({ ...s, ...patch, paramsDirty: s.runData != null }));
+    set((s) => ({
+      ...s,
+      ...patch,
+      seedTouched: s.seedTouched || "seed" in patch,
+      paramsDirty: s.runData != null,
+    }));
   },
 
   selectScenario: (slug) => {
     const defaults = defaultsForSlug(slug);
-    set((s) => ({ ...s, activeScenario: slug, ...defaults }));
+    const meta = get().scenarios.find((d) => d.slug === slug);
+    set((s) => ({
+      ...s,
+      activeScenario: slug,
+      ...defaults,
+      // G1: start from the scenario's own default law, no estimator, scenario seed.
+      guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
+      useEstimator: false,
+      calibMismatchZMm: 0,
+      seedTouched: false,
+    }));
     void get().runSimulation();
   },
 
@@ -284,7 +312,19 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const s = get();
     const rev = paramsRev;
     set({ running: true, error: null, playing: false });
-    const req: RunRequest = {
+    const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
+    const isPoseReach = (meta?.guidance_laws?.length ?? 0) > 0 || s.activeScenario.startsWith("g1_");
+    // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
+    // must not be sent (the server rejects the pose-reach ones on every other scenario).
+    const req: RunRequest = isPoseReach
+      ? {
+          scenario: s.activeScenario,
+          guidance_law: s.guidanceLaw,
+          use_estimator: s.useEstimator,
+          ...(s.seedTouched ? { seed: s.seed } : {}),
+          ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
+        }
+      : {
       scenario: s.activeScenario,
       seed: s.seed,
       shape_preset: s.shapePreset,

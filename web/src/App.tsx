@@ -7,9 +7,10 @@ import {
   SplitPane,
   StatusBar,
 } from "@vitavision/workbench";
-import { Activity, Eye, GitCompare } from "lucide-react";
+import { Activity, ChartScatter, Eye, GitCompare } from "lucide-react";
 import { CameraStage2D } from "./components/CameraStage2D";
-import { ComparePanel } from "./components/ComparePanel";
+import { CompareWorkspace } from "./components/CompareWorkspace";
+import { MonteCarloPanel } from "./components/MonteCarloPanel";
 import { Inspector } from "./components/Inspector";
 import { SweepPanel } from "./components/SweepPanel";
 import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
@@ -87,7 +88,9 @@ export function App() {
     workspaceTab === "studio" ? (
       <StudioMain />
     ) : workspaceTab === "compare" ? (
-      <ComparePanel />
+      <CompareWorkspace />
+    ) : workspaceTab === "mc" ? (
+      <MonteCarloPanel />
     ) : (
       <SweepPanel />
     );
@@ -99,7 +102,21 @@ export function App() {
     { label: "Run", value: runData ? (dirty ? "settings changed" : "up to date") : undefined },
   ];
 
-  const statusEnd = [
+  const pr = runData?.pose_reach;
+  const statusEnd = pr
+    ? [
+        { label: "Gate", value: pr.metrics.success ? "pass" : "fail" },
+        { label: "Pos err", value: `${pr.metrics.final_pos_err_mm.toFixed(2)} mm` },
+        { label: "Rot err", value: `${pr.metrics.final_rot_err_deg.toFixed(2)}°` },
+        {
+          label: "Converged",
+          value:
+            pr.metrics.time_to_converge_s != null
+              ? `${pr.metrics.time_to_converge_s.toFixed(2)} s`
+              : "never",
+        },
+      ]
+    : [
     { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
     {
       label: "CT RMS",
@@ -136,6 +153,11 @@ export function App() {
               value="compare"
               label="Compare"
               icon={<GitCompare className="size-4" />}
+            />
+            <NavRailItem
+              value="mc"
+              label="Trials"
+              icon={<ChartScatter className="size-4" />}
             />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
           </NavRail>

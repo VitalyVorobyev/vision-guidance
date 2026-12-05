@@ -8,6 +8,7 @@ pub mod hybrid_eval;
 pub mod image_runner;
 pub mod laser_runner;
 pub mod metrics;
+pub mod pose_reach;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
@@ -30,12 +31,19 @@ pub use laser_runner::{
     run_laser_scenario_with_sink, surface_for_scenario,
 };
 pub use metrics::{ComparisonReport, SweepPoint, compare_logs, summarize_run};
+pub use pose_reach::{
+    DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,
+    PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseReachReport, PoseReachSpec,
+    PoseTolerance, Quantiles, StartPoseBox, TrialRecord, format_monte_carlo_markdown,
+    run_pose_reach, run_pose_reach_monte_carlo, run_pose_reach_with_sink, sample_draw,
+};
 pub use replay_dataset::{
     ReplayDatasetManifest, ReplayFrameEntry, run_replay_dataset, write_synthetic_replay_dataset,
 };
 pub use runner::{UPSTREAM_PINS, run_scenario, run_scenario_with_frame_sink, run_sweep};
 pub use scenarios::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, PipelineStage, PipelineStageKind,
-    ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, list_scenarios,
+    AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, PipelineStage,
+    PipelineStageKind, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset,
+    guidance_law_catalog, list_scenarios,
 };
-pub use vg_control::UncertaintyPolicy;
+pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};

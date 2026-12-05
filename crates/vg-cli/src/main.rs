@@ -7,10 +7,11 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
-    BenchmarkTier, ControllerMode, ParityTolerance, ScenarioConfig, ScenarioId,
-    compare_desktop_vs_device, compare_logs, format_benchmark_markdown,
-    generate_frozen_prior_assets, list_scenarios, run_benchmark_suite, run_e2_contour_suite,
-    run_e2_hybrid_ablation, run_replay_dataset, run_scenario, run_sweep,
+    BenchmarkTier, ControllerMode, GuidanceLawKind, LawVariant, ParityTolerance, PoseReachReport,
+    ScenarioConfig, ScenarioId, compare_desktop_vs_device, compare_logs, format_benchmark_markdown,
+    format_monte_carlo_markdown, generate_frozen_prior_assets, list_scenarios, run_benchmark_suite,
+    run_e2_contour_suite, run_e2_hybrid_ablation, run_pose_reach, run_pose_reach_monte_carlo,
+    run_replay_dataset, run_scenario, run_sweep,
 };
 
 #[derive(Parser)]
@@ -41,7 +42,35 @@ enum Command {
         /// Override controller mode (pbvs, ibvs, contour_closed_loop, open_loop_baseline).
         #[arg(long)]
         controller: Option<String>,
+        /// Guidance law for G1 pose-reach scenarios
+        /// (look_then_move, pbvs, ibvs, hybrid_2_5d).
+        #[arg(long)]
+        law: Option<String>,
+        /// Put the target pose filter / delay compensation in the loop (G1 scenarios).
+        #[arg(long)]
+        estimator: bool,
         /// Output JSON path for ExperimentLog.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Seeded Monte Carlo comparison of guidance laws on a G1 pose-reach scenario:
+    /// prints a Markdown table and optionally writes the full report as JSON.
+    PoseReachMc {
+        /// G1 scenario slug (e.g. g1_pose_reach_nominal).
+        scenario: String,
+        /// Number of random (part pose, start pose) draws per law.
+        #[arg(long, default_value_t = 50)]
+        trials: usize,
+        /// Seed of trial 0; trial k uses base_seed + k.
+        #[arg(long, default_value_t = 1000)]
+        base_seed: u64,
+        /// Comma-separated laws (default: all four).
+        #[arg(long)]
+        laws: Option<String>,
+        /// Estimator variants to run for the closed-loop laws: off, on or both.
+        #[arg(long, default_value = "both")]
+        estimator: String,
+        /// Optional JSON output path for the Monte Carlo report.
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -134,6 +163,54 @@ fn parse_controller(name: &str) -> Result<ControllerMode> {
     }
 }
 
+fn parse_law(name: &str) -> Result<GuidanceLawKind> {
+    GuidanceLawKind::from_slug(name).with_context(|| {
+        format!("unknown guidance law `{name}` (look_then_move, pbvs, ibvs, hybrid_2_5d)")
+    })
+}
+
+fn print_pose_reach(r: &PoseReachReport) {
+    let m = &r.metrics;
+    println!(
+        "  pose reach: law={} estimator={} start_offset={:.1}mm/{:.1}deg part_pose=[{:.1}, {:.1}]mm {:.1}deg",
+        r.law.slug(),
+        r.estimator_applied,
+        r.draw.start_offset_pos_mm,
+        r.draw.start_offset_rot_deg,
+        r.draw.part_pose_mm_deg[0],
+        r.draw.part_pose_mm_deg[1],
+        r.draw.part_pose_mm_deg[2]
+    );
+    println!(
+        "  final: pos={:.3}mm rot={:.3}deg (tolerance {}mm / {}deg) success={} converge={} path={:.1}mm peak={:.1}mm/s fov_exit={} lost_frames={}/{} saturated_steps={} singularity_steps={} stopped={}",
+        m.final_pos_err_mm,
+        m.final_rot_err_deg,
+        r.tolerance.pos_mm,
+        r.tolerance.rot_deg,
+        m.success,
+        m.time_to_converge_s
+            .map_or_else(|| "did not converge".to_owned(), |t| format!("{t:.2}s")),
+        m.path_length_mm,
+        m.peak_speed_mm_s,
+        m.fov_exit,
+        m.lost_frames,
+        m.total_frames,
+        m.saturation_steps,
+        m.singularity_guard_steps,
+        m.stopped
+    );
+    if let Some(d) = &r.detection.first {
+        println!(
+            "  first part-pose measurement: err={:.3}mm / {:.3}deg (over the run: rms {:.3}mm / {:.3}deg, n={})",
+            d.pos_err_mm,
+            d.yaw_err_deg,
+            r.detection.pos_err_rms_mm,
+            r.detection.yaw_err_rms_deg,
+            r.detection.count
+        );
+    }
+}
+
 fn print_summary(log: &ExperimentLog) {
     let s = &log.summary;
     println!(
@@ -188,6 +265,8 @@ fn main() -> Result<()> {
             seed,
             delay_ms,
             controller,
+            law,
+            estimator,
             out,
         } => {
             let mut cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
@@ -200,10 +279,72 @@ fn main() -> Result<()> {
             if let Some(c) = controller {
                 cfg.controller = parse_controller(&c)?;
             }
-            let log = run_scenario(&cfg)?;
-            print_summary(&log);
+            let log = if let Some(pr) = cfg.pose_reach.as_mut() {
+                if let Some(l) = law {
+                    pr.law = parse_law(&l)?;
+                }
+                pr.use_estimator = estimator;
+                let outcome = run_pose_reach(&cfg)?;
+                print_summary(&outcome.log);
+                print_pose_reach(&outcome.report);
+                outcome.log
+            } else {
+                if law.is_some() || estimator {
+                    bail!("--law and --estimator apply to G1 pose-reach scenarios only");
+                }
+                let log = run_scenario(&cfg)?;
+                print_summary(&log);
+                log
+            };
             if let Some(path) = out {
                 fs::write(&path, serde_json::to_string_pretty(&log)?)?;
+                println!("wrote {}", path.display());
+            }
+        }
+        Command::PoseReachMc {
+            scenario,
+            trials,
+            base_seed,
+            laws,
+            estimator,
+            out,
+        } => {
+            let cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
+            if cfg.pose_reach.is_none() {
+                bail!("`{scenario}` is not a G1 pose-reach scenario");
+            }
+            let laws: Vec<GuidanceLawKind> = match laws {
+                Some(list) => list
+                    .split(',')
+                    .map(|s| parse_law(s.trim()))
+                    .collect::<Result<_>>()?,
+                None => GuidanceLawKind::ALL.to_vec(),
+            };
+            let (off, on) = match estimator.as_str() {
+                "off" => (true, false),
+                "on" => (false, true),
+                "both" => (true, true),
+                other => bail!("unknown estimator mode `{other}` (off, on, both)"),
+            };
+            let mut variants = Vec::new();
+            for law in laws {
+                if off || !law.supports_estimator() {
+                    variants.push(LawVariant {
+                        law,
+                        use_estimator: false,
+                    });
+                }
+                if on && law.supports_estimator() {
+                    variants.push(LawVariant {
+                        law,
+                        use_estimator: true,
+                    });
+                }
+            }
+            let report = run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)?;
+            println!("{}", format_monte_carlo_markdown(&report));
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&report)?)?;
                 println!("wrote {}", path.display());
             }
         }

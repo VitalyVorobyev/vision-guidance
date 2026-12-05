@@ -124,7 +124,7 @@ async fn scenario_metadata_describes_goal_criteria_and_pipeline_for_every_scenar
         let slug = sc["slug"].as_str().unwrap();
         let experiment = sc["experiment"].as_str().unwrap();
         assert!(
-            ["E0", "E1", "E2", "E3", "E4", "E5", "E6"].contains(&experiment),
+            ["E0", "E1", "E2", "E3", "E4", "E5", "E6", "G1"].contains(&experiment),
             "{slug}: experiment `{experiment}`"
         );
         assert!(
@@ -318,4 +318,252 @@ async fn legacy_scenario_slug_is_accepted_and_reported_under_its_canonical_id() 
         provenance.starts_with("truth_perturbed_sim"),
         "{provenance}"
     );
+}
+
+async fn post_json(app: &axum::Router, uri: &str, req: Value) -> (StatusCode, Value) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(req.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    (status, json)
+}
+
+#[tokio::test]
+async fn pose_reach_scenarios_list_their_guidance_laws_and_tolerance() {
+    let app = build_router(AppState::new(), None);
+    let (_, body) = get_json(&app, "/api/scenarios").await;
+    let scenarios: Vec<Value> = serde_json::from_slice(&body).unwrap();
+
+    let g1: Vec<&Value> = scenarios
+        .iter()
+        .filter(|s| s["experiment"] == "G1")
+        .collect();
+    assert_eq!(g1.len(), 5);
+    for s in &g1 {
+        let laws: Vec<&str> = s["guidance_laws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(laws, ["look_then_move", "pbvs", "ibvs", "hybrid_2_5d"]);
+        for l in s["guidance_laws"].as_array().unwrap() {
+            assert!(!l["label"].as_str().unwrap().is_empty());
+            assert!(!l["description"].as_str().unwrap().is_empty());
+            assert_eq!(
+                l["supports_estimator"].as_bool().unwrap(),
+                l["id"] != "look_then_move"
+            );
+        }
+        assert_eq!(s["default_guidance_law"], "pbvs");
+        assert_eq!(s["pose_tolerance"]["pos_mm"], 1.0);
+        assert_eq!(s["pose_tolerance"]["rot_deg"], 0.5);
+    }
+    // Other scenarios advertise no guidance-law axis.
+    let e0 = scenarios
+        .iter()
+        .find(|s| s["slug"] == "e0_pbvs_converge")
+        .unwrap();
+    assert!(e0["guidance_laws"].as_array().unwrap().is_empty());
+    assert!(e0["default_guidance_law"].is_null());
+}
+
+#[tokio::test]
+async fn pose_reach_run_accepts_a_law_and_reports_target_errors_and_detection() {
+    let app = build_router(AppState::new(), None);
+    let run = post_run(
+        &app,
+        serde_json::json!({
+            "scenario": "g1_pose_reach_nominal",
+            "guidance_law": "hybrid_2_5d",
+            "use_estimator": true
+        }),
+    )
+    .await;
+    let pr = &run["pose_reach"];
+    assert_eq!(pr["law"], "hybrid_2_5d");
+    assert_eq!(pr["use_estimator"], true);
+    assert_eq!(pr["estimator_applied"], true);
+    assert_eq!(pr["fidelity"], "synthetic_image");
+    assert_eq!(pr["tolerance"]["pos_mm"], 1.0);
+    assert!(pr["metrics"]["success"].as_bool().unwrap());
+    assert!(pr["metrics"]["final_pos_err_mm"].as_f64().unwrap() < 0.1);
+    assert!(pr["metrics"]["time_to_converge_s"].as_f64().unwrap() < 2.5);
+
+    // Per-step pose error against the target, on the same axis as the log steps.
+    let n = run["log"]["steps"].as_array().unwrap().len();
+    assert_eq!(pr["time_s"].as_array().unwrap().len(), n);
+    assert_eq!(pr["pos_err_mm"].as_array().unwrap().len(), n);
+    assert_eq!(pr["rot_err_deg"].as_array().unwrap().len(), n);
+    // Target pose (part -> camera goal) and where it lies in the true world.
+    assert!(pr["part_se3_cam_goal"].is_object() || pr["part_se3_cam_goal"].is_array());
+    assert!(!pr["true_world_se3_cam_goal"].is_null());
+    assert_eq!(pr["goal_pixels"].as_array().unwrap().len(), 6);
+    // Detected versus true part pose, for display.
+    let first = &pr["detection"]["first"];
+    assert_eq!(first["detected_mm_deg"].as_array().unwrap().len(), 3);
+    assert_eq!(first["true_mm_deg"].as_array().unwrap().len(), 3);
+    assert!(first["pos_err_mm"].as_f64().unwrap() < 0.2);
+    for k in 0..3 {
+        let drawn = pr["draw"]["part_pose_mm_deg"][k].as_f64().unwrap();
+        let truth = first["true_mm_deg"][k].as_f64().unwrap();
+        assert!((drawn - truth).abs() < 1e-9);
+    }
+    // The part outline is served for the scene view.
+    assert!(run["true_contour_obj_mm"].as_array().unwrap().len() > 20);
+    assert!(pr["part_outline_mm"].as_array().unwrap().len() > 20);
+
+    // A tier B run serves the tracker input image.
+    let run_id = run["run_id"].as_str().unwrap();
+    let (status, body) = get_json(&app, &format!("/api/runs/{run_id}/frame/0")).await;
+    assert_eq!(status, StatusCode::OK);
+    let frame: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(frame["source"], "tracker_input");
+
+    // The law axis is rejected outside the pose-reach family.
+    let (status, _) = post_json(
+        &app,
+        "/api/run",
+        serde_json::json!({ "scenario": "e0_pbvs_converge", "guidance_law": "ibvs" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Unknown law names are rejected at deserialisation.
+    let (status, _) = post_json(
+        &app,
+        "/api/run",
+        serde_json::json!({ "scenario": "g1_pose_reach_reference", "guidance_law": "magic" }),
+    )
+    .await;
+    assert!(status.is_client_error());
+}
+
+#[tokio::test]
+async fn pose_reach_compare_runs_each_law_from_the_same_conditions() {
+    let app = build_router(AppState::new(), None);
+    let (status, cmp) = post_json(
+        &app,
+        "/api/pose-reach/compare",
+        serde_json::json!({
+            "scenario": "g1_pose_reach_reference",
+            "seed": 42,
+            "laws": ["look_then_move", "pbvs", "ibvs", "hybrid_2_5d"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cmp["scenario"], "g1_pose_reach_reference");
+    assert_eq!(cmp["seed"], 42);
+    assert_eq!(cmp["tolerance"]["pos_mm"], 1.0);
+    assert!(cmp["wall_time_ms"].as_f64().unwrap() > 0.0);
+    let rows = cmp["rows"].as_array().unwrap();
+    let runs = cmp["runs"].as_array().unwrap();
+    assert_eq!((rows.len(), runs.len()), (4, 4));
+    for (i, law) in ["look_then_move", "pbvs", "ibvs", "hybrid_2_5d"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(rows[i]["law"], *law);
+        assert_eq!(rows[i]["run_id"], runs[i]["run_id"]);
+        assert_eq!(runs[i]["pose_reach"]["law"], *law);
+        assert_eq!(rows[i]["metrics"], runs[i]["pose_reach"]["metrics"]);
+        assert!(rows[i]["metrics"]["final_pos_err_mm"].is_number());
+        // Identical seeded conditions for every law.
+        assert_eq!(runs[i]["pose_reach"]["draw"], runs[0]["pose_reach"]["draw"]);
+        assert_eq!(runs[i]["log"]["seed"], 42);
+    }
+    assert!(rows[1]["metrics"]["success"].as_bool().unwrap());
+    // Each run is cached and its frames can be fetched.
+    let id = runs[3]["run_id"].as_str().unwrap();
+    let (status, _) = get_json(&app, &format!("/api/runs/{id}/frame/0")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for bad in [
+        serde_json::json!({ "scenario": "g1_pose_reach_reference", "laws": ["pbvs"] }),
+        serde_json::json!({ "scenario": "g1_pose_reach_reference", "laws": ["pbvs", "pbvs"] }),
+        serde_json::json!({ "scenario": "e0_pbvs_converge", "laws": ["pbvs", "ibvs"] }),
+    ] {
+        let (status, _) = post_json(&app, "/api/pose-reach/compare", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn pose_reach_monte_carlo_returns_rates_records_and_wall_time() {
+    let app = build_router(AppState::new(), None);
+    let req = serde_json::json!({
+        "scenario": "g1_pose_reach_reference",
+        "trials": 12,
+        "base_seed": 7,
+        "laws": ["pbvs", "ibvs"],
+        "estimator": "both"
+    });
+    let (status, mc) = post_json(&app, "/api/pose-reach/monte-carlo", req.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mc["scenario"], "g1_pose_reach_reference");
+    assert_eq!(mc["base_seed"], 7);
+    assert_eq!(mc["trials"], 12);
+    assert!(mc["wall_time_ms"].as_f64().unwrap() > 0.0);
+    let summary = mc["summary"].as_array().unwrap();
+    assert_eq!(summary.len(), 4);
+    for row in summary {
+        assert_eq!(row["trials"], 12);
+        let successes = row["successes"].as_u64().unwrap();
+        assert!(successes <= 12);
+        assert!((row["success_rate"].as_f64().unwrap() - successes as f64 / 12.0).abs() < 1e-9);
+        assert!(row["final_pos_err_mm"]["p50"].is_number());
+        assert!(row["final_pos_err_mm"]["p95"].is_number());
+        assert!(row["final_rot_err_deg"]["p95"].is_number());
+        assert!(row["fov_exit_trials"].is_number());
+        assert!(row["saturation_trials"].is_number());
+    }
+    assert_eq!(summary[0]["law"], "pbvs");
+    assert_eq!(summary[0]["use_estimator"], false);
+    assert_eq!(summary[1]["use_estimator"], true);
+    assert_eq!(summary[0]["successes"], 12);
+    let records = mc["records"].as_array().unwrap();
+    assert_eq!(records.len(), 48);
+    assert!(records[0]["start_offset_pos_mm"].as_f64().unwrap() > 0.0);
+    assert!(records[0]["success"].is_boolean());
+
+    // Deterministic: the same request gives the same numbers.
+    let (_, again) = post_json(&app, "/api/pose-reach/monte-carlo", req).await;
+    assert_eq!(mc["summary"], again["summary"]);
+    assert_eq!(mc["records"], again["records"]);
+
+    // Bounded trial count, per tier.
+    for (scenario, trials) in [
+        (
+            "g1_pose_reach_reference",
+            vg_server::MAX_MC_TRIALS_TIER_A + 1,
+        ),
+        ("g1_pose_reach_nominal", vg_server::MAX_MC_TRIALS_TIER_B + 1),
+        ("g1_pose_reach_reference", 0),
+    ] {
+        let (status, _) = post_json(
+            &app,
+            "/api/pose-reach/monte-carlo",
+            serde_json::json!({ "scenario": scenario, "trials": trials }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = post_json(
+        &app,
+        "/api/pose-reach/monte-carlo",
+        serde_json::json!({ "scenario": "e0_pbvs_converge", "trials": 3 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

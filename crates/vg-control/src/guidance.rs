@@ -1,0 +1,349 @@
+//! Swappable guidance laws for the pose-reach task (roadmap item G1, ADR 0009).
+//!
+//! The task: bring the eye-in-hand camera to a pose defined **relative to a detected planar
+//! part**. Every law consumes the same input — the latest timestamped
+//! [`PointSetObservation`] (model points of the part located in the image) plus the assumed
+//! calibration and the joint state — and emits a [`RobotCommand`]. Nothing here sees ground
+//! truth.
+//!
+//! Laws:
+//!
+//! | Kind | Method | Reference |
+//! |---|---|---|
+//! | [`GuidanceLawKind::LookThenMove`] | one measurement, then open-loop motion | Hutchinson, Hager & Corke, "A tutorial on visual servo control", IEEE Trans. Robotics and Automation 12(5), 1996 ("static look-and-move") |
+//! | [`GuidanceLawKind::Pbvs`] | position-based visual servoing | Chaumette & Hutchinson, "Visual servo control. I. Basic approaches", IEEE Robotics & Automation Magazine 13(4), 2006 |
+//! | [`GuidanceLawKind::Ibvs`] | image-based visual servoing on point features | same |
+//! | [`GuidanceLawKind::Hybrid25d`] | 2-1/2-D visual servoing | Malis, Chaumette & Boudet, "2 1/2 D visual servoing", IEEE Trans. Robotics and Automation 15(2), 1999 |
+
+use etendue_kinematics::RobotModel;
+use nalgebra::{Isometry3, Point3};
+use serde::{Deserialize, Serialize};
+use vg_core::{
+    AssumedCalibration, CalibrationBridge, ControllerStatus, ObservationEnvelope,
+    PointSetObservation, RobotCommand,
+};
+
+use crate::error::Result;
+use crate::hybrid25d::{Hybrid25dConfig, Hybrid25dController};
+use crate::ibvs::{IbvsConfig, IbvsController};
+use crate::jacobian::{DlsConfig, DlsVelocityResolver};
+use crate::pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
+use crate::safety::{SafetyConfig, SafetyMonitor};
+
+/// Guidance law selected for a pose-reach run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuidanceLawKind {
+    /// One measurement at the start, then open-loop motion to the computed goal.
+    LookThenMove,
+    /// Position-based visual servoing.
+    Pbvs,
+    /// Image-based visual servoing on point features.
+    Ibvs,
+    /// Hybrid 2-1/2-D visual servoing (image-space translation, Cartesian rotation).
+    #[serde(rename = "hybrid_2_5d")]
+    Hybrid25d,
+}
+
+impl GuidanceLawKind {
+    /// All laws in comparison order.
+    pub const ALL: [Self; 4] = [Self::LookThenMove, Self::Pbvs, Self::Ibvs, Self::Hybrid25d];
+
+    /// Machine-readable identifier (identical to the serialised name).
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::LookThenMove => "look_then_move",
+            Self::Pbvs => "pbvs",
+            Self::Ibvs => "ibvs",
+            Self::Hybrid25d => "hybrid_2_5d",
+        }
+    }
+
+    /// Parse [`Self::slug`].
+    #[must_use]
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.slug() == s)
+    }
+
+    /// Short display name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::LookThenMove => "Look-then-move",
+            Self::Pbvs => "PBVS",
+            Self::Ibvs => "IBVS",
+            Self::Hybrid25d => "Hybrid 2.5D",
+        }
+    }
+
+    /// One-sentence description of what the law does with the observation.
+    #[must_use]
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::LookThenMove => {
+                "Measures the part pose once at the start, computes the goal camera pose from it and moves there on joint feedback alone; later images are ignored."
+            }
+            Self::Pbvs => {
+                "Reconstructs the part pose from every image through the assumed calibration and servoes the camera pose error to zero in Cartesian space."
+            }
+            Self::Ibvs => {
+                "Servoes the image positions of the part's model points to their goal pixels through the point interaction matrix; depth is the constant goal stand-off."
+            }
+            Self::Hybrid25d => {
+                "Estimates the rotation and the depth ratio from the homography between the current and goal views; rotation is servoed in Cartesian space, translation in extended image coordinates."
+            }
+        }
+    }
+
+    /// Whether the target pose filter / delay compensation changes what this law consumes.
+    ///
+    /// It does not for look-then-move, which uses a single measurement by definition.
+    #[must_use]
+    pub const fn supports_estimator(self) -> bool {
+        !matches!(self, Self::LookThenMove)
+    }
+}
+
+/// The pose-reach task as known to the controller: the goal camera pose relative to the part
+/// and the part's model points. Contains no ground truth about where the part is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PoseReachTask {
+    /// Desired camera pose expressed in the part frame (`part_se3_cam_goal`, metres).
+    pub part_se3_cam_goal: Isometry3<f64>,
+    /// Model points of the part in the part frame (metres, on the `z = 0` face).
+    pub feature_points_m: Vec<[f64; 3]>,
+}
+
+impl PoseReachTask {
+    /// Pixels at which the model points appear from the goal pose, computed with the assumed
+    /// intrinsics. `None` when a point is behind the camera or does not project.
+    #[must_use]
+    pub fn goal_pixels(&self, assumed: &AssumedCalibration) -> Option<Vec<[f64; 2]>> {
+        let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).ok()?;
+        let cam_se3_part = self.part_se3_cam_goal.inverse();
+        self.feature_points_m
+            .iter()
+            .map(|&[x, y, z]| {
+                let p = cam_se3_part * Point3::new(x, y, z);
+                if p.z <= 1e-3 {
+                    return None;
+                }
+                cam.project_point(&p).map(|px| [px.x, px.y])
+            })
+            .collect()
+    }
+
+    /// Depth of the part origin along the optical axis at the goal pose (metres).
+    #[must_use]
+    pub fn goal_depth_m(&self) -> f64 {
+        (self.part_se3_cam_goal.inverse() * Point3::origin()).z
+    }
+}
+
+/// Tuning parameters for [`LookThenMoveController`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LookThenMoveConfig {
+    /// Linear proportional gain of the open-loop move (1/s).
+    pub gain_pos: f64,
+    /// Angular proportional gain of the open-loop move (1/s).
+    pub gain_rot: f64,
+    /// Position threshold on the joint-feedback pose error for `Converged` (mm).
+    pub converge_pos_mm: f64,
+    /// Orientation threshold on the joint-feedback pose error for `Converged` (deg).
+    pub converge_rot_deg: f64,
+    /// Hold/stop thresholds while waiting for the single measurement.
+    pub safety: SafetyConfig,
+    /// DLS velocity resolution config.
+    pub dls: DlsConfig,
+}
+
+impl Default for LookThenMoveConfig {
+    fn default() -> Self {
+        let pbvs = PbvsConfig::default();
+        Self {
+            gain_pos: pbvs.gain_pos,
+            gain_rot: pbvs.gain_rot,
+            converge_pos_mm: pbvs.converge_pos_mm,
+            converge_rot_deg: pbvs.converge_rot_deg,
+            safety: pbvs.safety,
+            dls: pbvs.dls,
+        }
+    }
+}
+
+/// Look-then-move: the first usable observation fixes the goal camera pose in the assumed
+/// world frame; the robot then moves there using forward kinematics only.
+///
+/// This is the "static look-and-move" structure of Hutchinson, Hager & Corke (1996): vision
+/// provides one set-point and the loop is closed on joint feedback. It cannot correct a part
+/// pose error, a hand-eye error or a part that moves after the look.
+#[derive(Clone, Debug)]
+pub struct LookThenMoveController {
+    cfg: LookThenMoveConfig,
+    part_se3_cam_goal: Isometry3<f64>,
+    goal_world_se3_cam: Option<Isometry3<f64>>,
+    resolver: DlsVelocityResolver,
+    safety: SafetyMonitor,
+}
+
+impl LookThenMoveController {
+    /// Create the controller for the goal camera pose `part_se3_cam_goal`.
+    #[must_use]
+    pub fn new(cfg: LookThenMoveConfig, part_se3_cam_goal: Isometry3<f64>) -> Self {
+        Self {
+            resolver: DlsVelocityResolver::new(cfg.dls),
+            safety: SafetyMonitor::new(cfg.safety),
+            cfg,
+            part_se3_cam_goal,
+            goal_world_se3_cam: None,
+        }
+    }
+
+    /// The goal camera pose fixed by the look, in the assumed world frame (`None` before it).
+    #[must_use]
+    pub const fn goal_world_se3_cam(&self) -> Option<&Isometry3<f64>> {
+        self.goal_world_se3_cam.as_ref()
+    }
+
+    /// Compute the joint velocity command; observations after the first usable one are ignored.
+    pub fn step(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand> {
+        let dof = model.dof();
+        if self.goal_world_se3_cam.is_none() {
+            if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
+            }
+            let env = latest_obs.expect("safety verified payload exists");
+            let obs = env.payload.as_ref().expect("safety verified payload");
+            let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)? else {
+                return Ok(DlsVelocityResolver::zero_command(
+                    dof,
+                    ControllerStatus::Hold,
+                    "look failed: part pose could not be reconstructed",
+                ));
+            };
+            self.goal_world_se3_cam = Some(world_se3_part * self.part_se3_cam_goal);
+        }
+        let goal = self.goal_world_se3_cam.expect("goal fixed by the look");
+        let (tcp_twist, pos_err_mm, rot_err_deg) = cartesian_pose_twist(
+            model,
+            q,
+            assumed,
+            &goal,
+            self.cfg.gain_pos,
+            self.cfg.gain_rot,
+        );
+        let status =
+            if pos_err_mm <= self.cfg.converge_pos_mm && rot_err_deg <= self.cfg.converge_rot_deg {
+                ControllerStatus::Converged
+            } else {
+                ControllerStatus::Tracking
+            };
+        Ok(self.resolver.resolve(model, q, tcp_twist, status, None))
+    }
+}
+
+/// Tuning of all guidance laws for one pose-reach run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuidanceConfig {
+    /// Look-then-move parameters.
+    pub look_then_move: LookThenMoveConfig,
+    /// PBVS parameters.
+    pub pbvs: PbvsConfig,
+    /// IBVS parameters; `assumed_depth_m` is overwritten with the task's goal depth.
+    pub ibvs: IbvsConfig,
+    /// Hybrid 2.5D parameters.
+    pub hybrid: Hybrid25dConfig,
+}
+
+/// A guidance law: maps the latest observation, the assumed calibration and the joint state
+/// to a joint velocity command.
+///
+/// Implementations must use only their arguments (no ground truth) and must report loss of
+/// the target through the returned [`ControllerStatus`] rather than keep moving.
+pub trait GuidanceLaw: Send {
+    /// Which law this is.
+    fn kind(&self) -> GuidanceLawKind;
+
+    /// Compute the command at simulation time `t_sim` for joint state `q`.
+    fn step(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+    ) -> Result<RobotCommand>;
+}
+
+macro_rules! impl_guidance_law {
+    ($ty:ty, $kind:expr) => {
+        impl GuidanceLaw for $ty {
+            fn kind(&self) -> GuidanceLawKind {
+                $kind
+            }
+
+            fn step(
+                &mut self,
+                t_sim: f64,
+                model: &RobotModel,
+                q: &[f64],
+                assumed: &AssumedCalibration,
+                latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
+            ) -> Result<RobotCommand> {
+                <$ty>::step(self, t_sim, model, q, assumed, latest_obs)
+            }
+        }
+    };
+}
+
+impl_guidance_law!(LookThenMoveController, GuidanceLawKind::LookThenMove);
+impl_guidance_law!(PbvsController, GuidanceLawKind::Pbvs);
+impl_guidance_law!(IbvsController, GuidanceLawKind::Ibvs);
+impl_guidance_law!(Hybrid25dController, GuidanceLawKind::Hybrid25d);
+
+/// Construct the law `kind` for `task`.
+#[must_use]
+pub fn build_guidance_law(
+    kind: GuidanceLawKind,
+    task: &PoseReachTask,
+    cfg: &GuidanceConfig,
+) -> Box<dyn GuidanceLaw> {
+    match kind {
+        GuidanceLawKind::LookThenMove => Box::new(LookThenMoveController::new(
+            cfg.look_then_move,
+            task.part_se3_cam_goal,
+        )),
+        GuidanceLawKind::Pbvs => Box::new(PbvsController::new(cfg.pbvs, task.part_se3_cam_goal)),
+        GuidanceLawKind::Ibvs => Box::new(IbvsController::new(IbvsConfig {
+            assumed_depth_m: task.goal_depth_m(),
+            ..cfg.ibvs
+        })),
+        GuidanceLawKind::Hybrid25d => Box::new(Hybrid25dController::new(cfg.hybrid, task)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn law_slugs_round_trip_and_match_serde() {
+        for k in GuidanceLawKind::ALL {
+            assert_eq!(GuidanceLawKind::from_slug(k.slug()), Some(k));
+            assert_eq!(
+                serde_json::to_string(&k).unwrap(),
+                format!("\"{}\"", k.slug())
+            );
+        }
+        assert!(!GuidanceLawKind::LookThenMove.supports_estimator());
+        assert!(GuidanceLawKind::Ibvs.supports_estimator());
+    }
+}
