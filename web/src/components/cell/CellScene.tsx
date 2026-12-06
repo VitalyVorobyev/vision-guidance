@@ -114,7 +114,7 @@ function useConcreteTexture(): THREE.Texture | null {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(6, 6);
+    t.repeat.set(26, 26); // ≈ 2.3 m per tile on the 60 m floor (fog hides its edge)
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   }, []);
@@ -261,7 +261,7 @@ export function CellEnvironment({
     <>
       <PanelLight cell={cell} />
       <mesh position={[0, 0, cell.floor_z_m]} receiveShadow>
-        <planeGeometry args={[14, 14]} />
+        <planeGeometry args={[60, 60]} />
         <meshStandardMaterial color="#ffffff" map={concrete} roughness={0.92} />
       </mesh>
       {/* Robot pedestal: its top is the robot base plane (world z = 0). */}
@@ -334,7 +334,9 @@ export function Workpiece({ workpiece, cell }: { workpiece: WorkpieceWire; cell:
   const material = useMemo(() => {
     const m = new THREE.MeshPhysicalMaterial({
       color: albedoColour(cell.part.albedo, tex !== null),
-      metalness: 0.85,
+      // Like the tier B renderer: a diffuse albedo with a GGX highlight on top. A true metal
+      // (metalness 1) would drop the diffuse term and look dark next to the bright image.
+      metalness: 0.15,
       roughness: Math.sqrt((ax + ay) / 2),
       anisotropy: Math.min(1, Math.max(0, 1 - ax / ay)),
       anisotropyRotation: 0,

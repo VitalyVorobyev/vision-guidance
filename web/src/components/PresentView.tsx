@@ -1,0 +1,81 @@
+/**
+ * Presentation mode (`?present=1`): the lit cell full-bleed, the lead camera's synthetic image
+ * with its overlay in a corner, and a caption that says what is shown and at which evidence
+ * tier. No controls. The capture script (`web/scripts/capture-media.mjs`) drives the playhead
+ * through `window.__vgStore` and orbits the view through `window.__vgView`.
+ */
+
+import { useEffect } from "react";
+import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useViewStore } from "../store/useViewStore";
+import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
+import { FrameView } from "./CameraInset";
+import { Viewport3D } from "./Viewport3D";
+
+declare global {
+  interface Window {
+    __vgStore?: typeof useGuidanceStore;
+    __vgView?: typeof useViewStore;
+  }
+}
+
+const CAMERA_CAPTION = {
+  eih: "Wrist camera",
+  ext: "Overhead camera",
+} as const;
+
+export function PresentView() {
+  const runData = useGuidanceStore((s) => s.runData);
+  const frame = useGuidanceStore((s) => s.frameData);
+  const scenarios = useGuidanceStore((s) => s.scenarios);
+  const setMeshHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
+
+  useEffect(() => {
+    // Media capture needs the real meshes whatever the frame rate, and the photo look.
+    setMeshHealth({ forced: true });
+    // Not the remembered Studio preferences: the bare 3D view hides guides by itself.
+    useViewStore.setState({ presenting: true, viewpoint: "orbit" });
+    window.__vgStore = useGuidanceStore;
+    window.__vgView = useViewStore;
+    return () => {
+      delete window.__vgStore;
+      delete window.__vgView;
+    };
+  }, [setMeshHealth]);
+
+  const sc = scenarios.find((d) => d.slug === runData?.log.scenario_id);
+  const tierB = runData?.log.fidelity === "synthetic_image";
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-ground" data-present-ready={runData && frame ? "1" : "0"}>
+      <Viewport3D bare />
+
+      {sc && runData && (
+        <div className="pointer-events-none absolute top-4 left-4 max-w-[46%] rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm">
+          <div className="text-[13px] font-semibold tracking-tight">
+            {experimentOf(sc)} · {shortTitle(sc)}
+          </div>
+          <div className="mt-0.5 text-[11px] text-white/80">
+            {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}
+            {tierB && " (rendered, not a real camera)"} · seed {runData.log.seed}
+          </div>
+        </div>
+      )}
+
+      {frame && (
+        <figure
+          className="absolute right-4 bottom-4 w-[34%] max-w-[560px] overflow-hidden rounded-control border border-white/20 bg-black shadow-xl"
+          aria-label="Camera image"
+        >
+          <div className="relative w-full" style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
+            <FrameView frame={frame} pose={runData?.pose_reach} />
+          </div>
+          <figcaption className="flex items-center justify-between bg-black/80 px-2 py-1 text-[11px] text-white/85">
+            <span>{CAMERA_CAPTION[frame.camera]} · what perception sees</span>
+            <span className="font-mono text-white/60">t {(frame.sim_time_s ?? 0).toFixed(2)} s</span>
+          </figcaption>
+        </figure>
+      )}
+    </div>
+  );
+}

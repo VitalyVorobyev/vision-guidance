@@ -109,7 +109,17 @@ interface GuidanceState {
   robotMeshHealth: MeshHealth;
   setRobotMeshHealth: (patch: Partial<MeshHealth>) => void;
 
-  init: () => Promise<void>;
+  /** Load robot info and scenarios, then run: the default scenario, or the one in `opts`. */
+  init: (opts?: InitOptions) => Promise<void>;
+}
+
+/** What the first run should be (presentation mode); the Studio default otherwise. */
+export interface InitOptions {
+  scenario?: string | undefined;
+  shape?: ShapePreset | undefined;
+  seed?: number | undefined;
+  /** Skip the background comparison run (it is only for the Compare tab). */
+  skipCompare?: boolean | undefined;
 }
 
 export interface GuidanceParamsPatch {
@@ -276,7 +286,8 @@ function requestFrame(): void {
     { runId: runData.run_id, camera: activeCamera, step },
     playing && (stride ?? 1) > 1 && next <= last ? { runId: runData.run_id, camera: activeCamera, step: next } : null,
   );
-  if (!useViewStore.getState().insetFolded) {
+  const view = useViewStore.getState();
+  if (!view.insetFolded && !view.presenting) {
     insetScheduler.want({ runId: runData.run_id, camera: otherCamera(activeCamera), step });
   }
 }
@@ -285,6 +296,25 @@ function requestFrame(): void {
 useViewStore.subscribe((s, prev) => {
   if (s.insetFolded !== prev.insetFolded && !s.insetFolded) requestFrame();
 });
+
+/** Make `slug` the scenario on screen with its defaults, without running it. */
+function applyScenario(slug: string): void {
+  const { getState: get, setState } = useGuidanceStore;
+  const defaults = defaultsForSlug(slug);
+  const meta = get().scenarios.find((d) => d.slug === slug);
+  setState((s) => ({
+    ...s,
+    activeScenario: slug,
+    ...defaults,
+    // G1: start from the scenario's own default law, no estimator, scenario seed.
+    guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
+    useEstimator: false,
+    calibMismatchZMm: 0,
+    seedTouched: false,
+  }));
+  // Lead with the camera that drives perception; the other one goes to the inset.
+  get().setActiveCamera(primaryCamera(slug, meta?.tags));
+}
 
 export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   workspaceTab: "studio",
@@ -321,20 +351,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   },
 
   selectScenario: (slug) => {
-    const defaults = defaultsForSlug(slug);
-    const meta = get().scenarios.find((d) => d.slug === slug);
-    set((s) => ({
-      ...s,
-      activeScenario: slug,
-      ...defaults,
-      // G1: start from the scenario's own default law, no estimator, scenario seed.
-      guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
-      useEstimator: false,
-      calibMismatchZMm: 0,
-      seedTouched: false,
-    }));
-    // Lead with the camera that drives perception; the other one goes to the inset.
-    get().setActiveCamera(primaryCamera(slug, meta?.tags));
+    applyScenario(slug);
     void get().runSimulation();
   },
 
@@ -477,7 +494,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   robotMeshHealth: HEALTHY,
   setRobotMeshHealth: (patch) => set((s) => ({ robotMeshHealth: { ...s.robotMeshHealth, ...patch } })),
 
-  init: async () => {
+  init: async (opts) => {
     // Independent of the first run: the 3D view draws primitives until this answers.
     void api
       .robot()
@@ -489,7 +506,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     } catch {
       // Initial scenarios fetch failure surfaces on first run.
     }
+    if (opts?.scenario && get().scenarios.some((d) => d.slug === opts.scenario)) applyScenario(opts.scenario);
+    if (opts?.shape) set({ shapePreset: opts.shape });
+    if (opts?.seed != null) set({ seed: opts.seed, seedTouched: true });
     await get().runSimulation();
-    void get().runCompare("e4_feedback_vs_open");
+    if (!opts?.skipCompare) void get().runCompare("e4_feedback_vs_open");
   },
 }));

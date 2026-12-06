@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { Line } from "@react-three/drei";
@@ -313,7 +313,32 @@ function StepStatus({ run }: { run: RunResponse }) {
   );
 }
 
-export function Viewport3D() {
+/**
+ * Presentation mode: puts the camera at `eye` turned by the view store's `presentAzimuthDeg`
+ * about the world Z axis through `target`. The orbit controls keep a position set from outside
+ * while there is no input, so a capture script can orbit smoothly and repeatably.
+ */
+function PresentOrbit({ eye, target }: { eye: readonly number[]; target: readonly number[] }) {
+  const azimuth = useViewStore((s) => s.presentAzimuthDeg);
+  const camera = useThree((s) => s.camera);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const a = (azimuth * Math.PI) / 180;
+    const dx = eye[0]! - target[0]!;
+    const dy = eye[1]! - target[1]!;
+    camera.position.set(
+      target[0]! + dx * Math.cos(a) - dy * Math.sin(a),
+      target[1]! + dx * Math.sin(a) + dy * Math.cos(a),
+      eye[2]!,
+    );
+    camera.lookAt(target[0]!, target[1]!, target[2]!);
+    invalidate();
+  }, [azimuth, eye, target, camera, invalidate]);
+  return null;
+}
+
+/** `bare`: the scene alone (no header, legend, hints or guides), for presentation and media. */
+export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const runData = useGuidanceStore((s) => s.runData);
   const robotInfo = useGuidanceStore((s) => s.robotInfo);
   const meshHealth = useGuidanceStore((s) => s.robotMeshHealth);
@@ -386,18 +411,25 @@ export function Viewport3D() {
   // under it (a hair off-axis so the +Z-up orbit is not degenerate); its vertical FOV.
   const extView = viewpoint === "external" && cell != null;
   const extFovDeg = 2 * Math.atan(240 / 950) * (180 / Math.PI);
+  // Bare (presentation) mode frames the table and the arm closer than the Studio's overview.
   const eye: [number, number, number] = extView
     ? [ext.translation[0], ext.translation[1] - 1e-4, ext.translation[2]]
-    : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
+    : bare
+      ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
+      : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
   const target: [number, number, number] = extView
     ? [ext.translation[0], ext.translation[1], tc[2]]
-    : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
-  const guides = showGuides && !extView;
+    : bare
+      ? [tc[0] * 0.62, tc[1] * 0.62, tc[2] + 0.2]
+      : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
+  const guides = showGuides && !extView && !bare;
 
   return (
     <SceneColorsProvider colors={{}}>
       <div className="flex h-full w-full flex-col bg-surface">
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-line px-2.5 text-xs">
+        <div
+          className={`${bare ? "hidden" : "flex"} h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-line px-2.5 text-xs`}
+        >
           <span className="font-semibold whitespace-nowrap text-fg">3D scene</span>
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[11px] text-fg-muted">
@@ -443,6 +475,7 @@ export function Viewport3D() {
           {...(cell ? CELL_CANVAS_PROPS : { grid: 1.4 })}
         >
           {guides && <FrameAxes size={0.08} />}
+          {bare && !extView && <PresentOrbit eye={eye} target={target} />}
 
           {cell ? (
             <CellEnvironment cell={cell} externalCamera={extView ? undefined : ext} />
@@ -545,8 +578,8 @@ export function Viewport3D() {
           </group>
         </SceneCanvas>
 
-        <StalePill />
-        {hint && (
+        {!bare && <StalePill />}
+        {hint && !bare && (
           <div
             className="absolute top-2 left-2 max-w-[calc(100%-1rem)] rounded-control border border-line bg-surface/85 px-2 py-1 text-[10px] leading-snug text-fg-muted backdrop-blur-xs"
             role="note"
@@ -567,7 +600,9 @@ export function Viewport3D() {
             )}
           </div>
         )}
-        <div className="pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs">
+        <div
+          className={`pointer-events-none absolute bottom-2 left-2 ${bare ? "hidden" : "flex"} max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs`}
+        >
           {plannedPath.length >= 2 ? (
             <LegendRow
               color={TARGET_COLOR}
