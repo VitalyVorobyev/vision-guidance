@@ -9,6 +9,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The **Added** entries were written when each feature landed and are kept as history. Where their wording claimed more than the code shows (for example "Mode C", "teach-and-repeat", "frozen" model fixtures, "i.MX95 parity"), the **Changed** and **Fixed** entries below and `docs/dev/status.md` are authoritative.
 
 ### Added
+- **Lit cell sensor model, the new tier B default ([ADR 0012](docs/dev/adr/0012-lit-cell-sensor-model.md)).**
+  - **The model:** an overhead rectangular panel light with room ambient; a finite textured worktable (0.60 × 0.50 m) on a floor; a 3 mm part whose top face is the work plane.
+  - **Per pixel:** Lambert's exact contour integral for direct light, a soft shadow and contact occlusion on the table, a GGX highlight on the part, and the edge blur split between top face, side wall and table.
+  - **Calibration:** shading is normalised so that `bg_dn` / `fg_dn` keep their meaning.
+  - **Types:** `vg_sim::{CellAppearance, CellRenderContext, Shading}`; `Workcell::render_context()` is built lazily.
+  - **Flat model:** stays bit-identical as `Shading::Flat`, used only by the L1 study.
+  - **Cost:** about 3–4× the flat model per frame.
+- **Studio, lit workcell.** The 3D view now shows the cell the images are rendered in:
+  - the panel light (area light plus a soft-shadow spot), the textured table, the pedestal, the floor and a mid-grey room;
+  - the part as a solid plate with its holes;
+  - the UR5e in its own colours, casting no shadow (F16).
+  
+  New controls:
+  - **Guides** toggles axes and frustums;
+  - **External view** looks through the external camera's pose and field of view;
+  - the planned path from the external camera is drawn and in the legend.
+- **Studio, both cameras at once.** The scenario's lead camera is large; the other is a corner inset at the same playhead, with its own overlay. It swaps instantly, folds to a tab and moves between corners.
+- **Studio, scenario browser.** A header button opens it:
+  - scenarios grouped under what their experiment studies, with sensor, loop and condition tags;
+  - search;
+  - a preview (goal, pass criteria, pipeline, how it is simulated) before running;
+  - keyboard navigation.
+  
+  The inspector shows a summary of the scenario on screen instead of the cramped list.
+- **Presentation mode and README media.**
+  - `?present=1&scenario=…&shape=…&seed=…` shows the cell full-bleed with the lead camera's image and a caption.
+  - `web/scripts/capture-media.mjs` (`bun run media`) regenerates `docs/media/` deterministically: a hero still and E4 / G1 / E1 clips as animated WebP, each under 3 MiB.
+  - The README opens with them.
+- **API.**
+  - `RunResponse.workpiece`: exact outlines with holes, object frame, mm.
+  - `RunResponse.cell`: floor, table, light, part material, pedestal.
+  - `GET /api/cell/textures/{table,part}.png`.
+  - `ExperimentLog.planned_path_world_m`: the path perception handed the controller, not truth.
+  - `ScenarioDescriptor.experiment_title` and `tags`.
+  - All are additive, with serde defaults.
+- **Seed study:** `cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture` runs the active-view and covariance-aware comparisons on 10 seeds.
 - **Book chapter 11, "Learned perception" (roadmap S2).** Replaces the stub: where a learned model can add value in a metrology-grade pipeline and where it cannot; promptable segmentation (SAM 2.1, SAM 3 by click and by phrase) and self-supervised patch features (DINOv3 one-shot selection, with the scoring equations); the offline protocol of ADR 0010 and why the simulated click is a declared operator input; the L1 study design (scene families, development / held-out split, pre-registered gate, strengthened classical baseline); the held-out tables as printed by `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout`, a sign test on discordant scenes, and a reading that states the limits (clutter solved classically, learned win confined to procedural glare, N = 36, tier B, nothing closed-loop). Model identifiers, weights revisions and licences are quoted from the manifest. Two figures computed from the committed `results.json` by `book/scripts/make_figures_ch11.py`. Catalogue (chapter 13), references (chapter 14), preface and cross-references updated. No Rust, web or ML code changed.
 - **Learned-vision research track, first results (roadmap L0, L1; [ADR 0010](docs/dev/adr/0010-offline-learned-prior-protocol.md)).** Real pretrained models now run **offline** in the sidecar and Rust replays their frozen output; the runtime and CI stay model-free.
   - `ml/`: optional extra `learned` (torch, torchvision, transformers); `vg_ml.learned` with five methods pinned to weights revisions — `sam3_text`, `sam3_click` (`facebook/sam3`, SAM License), `sam2_click` (`facebook/sam2.1-hiera-tiny`, Apache-2.0), `dinov3_ref` (`facebook/dinov3-vits16-pretrain-lvd1689m`, DINOv3 License), `dinov3_ref_sam2`; `vg_ml.masks` (NumPy mask → polygon); `vg-ml-export-study` writing prior files and a provenance manifest; single-image backends `sam2` and `sam3` for `vg-ml-export` / the HTTP server.
@@ -43,6 +79,16 @@ The **Added** entries were written when each feature landed and are kept as hist
 - Real UR5e link meshes in the Studio (roadmap R1; visual only). `scripts/fetch-robot-meshes.sh` provisions the git-ignored `assets/robots/ur5e/meshes/*.glb` from an `etendue` checkout (BSD-3-Clause, converted from Universal Robots' ROS 2 description; provenance in `assets/robots/ur5e/robot.json`). `vg-sim`: `UR5E_MANIFEST_JSON`, `UR5E_ROBOT_ID`. `vg-server`: `GET /api/robot` (visuals and mesh availability), `GET /api/robot/assets/{*path}` (manifest, licence, meshes; manifest-whitelisted paths, `ETag` revalidation), `link_frames` on every run response (per-step world pose of every URDF link from `Workcell::link_poses_world`, `f32`), `--robot-assets-dir`, `AppState::with_robot_assets_dir`. `web/`: `Viewport3D` renders the robot with `FrameTree` + `Robot` (`@vitavision/three-react`) driven by the playhead without per-step React renders, with a fetch-once mesh cache and an automatic fallback to the primitive arm (meshes missing, load failure, no link poses, or a view too slow to draw them). ADR 0005 amended.
 
 ### Changed
+- **Tier B numbers re-measured under the lit model** (`docs/dev/status.md`, book). Two gates were re-baselined and two single-seed comparisons are no longer asserted, with before / after values in `docs/BACKLOG.md` ("Re-baselined gates"):
+  - E4 yaw RMS 3.0° → 3.5°;
+  - E2 hybrid improvement 3.0× → 2.5×;
+  - active view vs fixed view: no longer asserted (F17);
+  - covariance-aware vs nominal: no longer asserted (F18).
+  
+  The 10-seed study showed both comparisons were seed luck even under the flat model.
+- The Studio re-renders external-camera frames with the render configuration the runner used (`vg_eval::external_render_config`), not the scenario's eye-in-hand one. They differed in `e4_harsh_photometric`.
+- The worktable is finite and covers the external camera's view with ≥ 20 mm margin (tested). The robot stands on a pedestal; the floor is at world z = −0.75 m.
+- Dependencies (web): `@vitavision/three` / `three-react` gain the lit `SceneCanvas` and `Robot` options (lab-ui PR #158); `playwright` (dev) for media capture.
 - `README.md` is user-oriented and short: what the project is, what exists, the published book, how to run the Studio, and a map of the documents. The CLI reference moved to `crates/vg-cli/README.md` (an internal tool for scripted and agent-driven runs, linked from `AGENTS.md`), crate purposes to `docs/dev/system-design.md`, and the book's build notes to `book/README.md`.
 - **Planning documents split by job (planning pass, 2026-12-06).** `docs/ROADMAP.md` now covers direction, milestones M0–M3 and the six tracks with acceptance gates, and points to IDs instead of restating defects. The new `docs/BACKLOG.md` holds the queued work: defects H1–H28 (H20–H28 are newly listed from the book and status file), chores C1–C9 and capability gaps F1–F15, with size, a results-changing flag, a "Next up" order, and one GitHub issue per open row. The new `docs/OPEN-PROBLEMS.md` holds the open technical problems T1–T9 and research questions Q1–Q9, each with evidence so far and what would answer it. The history appendix moved to `docs/dev/roadmap-history.md`. `status.md` "Known limitations" now points to the backlog instead of repeating it. `AGENTS.md`, `CONTRIBUTING.md` and `README.md` link the new files. No code or measured number changed.
 - **Documentation corrected where the code contradicts it** (found while writing book chapters 6–10; every figure re-run on the current tree, tier B unless stated). `docs/dev/status.md`: `vg-cli run e2_unknown_contour_suite` fails its yaw gate (6.065° > 4.0°); `e5_laser_calib_mismatch` cross-track RMS is 0.054 mm, not 0.010; `e5_grazing_ray_guard` never tracks (hold from step 0, stop at 0.50 s); `e4_open_loop_baseline` fails the yaw gate as well; the E4 delay sweep fails the yaw gate from 40 ms; the covariance is overconfident under glare (NEES 4.25, coverage 63.5 %) and under a large calibration error (tier A, NEES 102, coverage 0 %), not only conservative; the uncertainty ablation is confounded and its heuristic row holds on 300 of 450 steps; both tier-3 proposals of the recovery scenario were verified against a pre-jump frame; `recovery_count` counts start-up; recovery tier 2 fires only in `e4_active_glare_avoidance`. `docs/ROADMAP.md`: G2a, G4 and P3 moved from `done` to `partial`; P5, P6, G3, G5 and S2 reworded; twelve new open defects H8–H19 (estimator yaw-noise unit slip, linear "EKF" with overwritten yaw and unused `pose_history`, mislabelled chi-square gate, covariance model gaps, ablation confound, `SafetyMonitor` without reset, staleness test without hysteresis, stale-frame verification, `recovery_count` semantics, replay truth fields, active-view and LSD naming). Book chapter 10 corrected: it said recovery tier 2 fired in no scenario. Figures that came from a scratch program are marked as not reproducible with a repository command. No code changed.
@@ -60,6 +106,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 - `PriorProposal::semantic_anchor_px` (Rust and Python): it was written but never read. Prior JSON files that still contain the field load unchanged.
 
 ### Fixed
+- **H27:** part outlines are exact, holes included (`PlanarShape::outline_mm`). In the 3D view, the plate with a hole was drawn with a notch and no hole, and the L-bracket collapsed to a small circle. The ray-marched boundary assumed the origin lay inside a star-shaped part. Published E2 numbers were unaffected: the suite scores against the SDF.
 - **H4:** `Cargo.lock` is committed (it was git-ignored); CI runs `cargo clippy` and `cargo test` with `--locked`, and the Pages workflow also triggers on lockfile changes.
 - **H7:** CI job `web` runs the Studio unit tests (`bun run test`, 4 Vitest files).
 - **H11 (comment only):** the doc comment of `ContourFollowerConfig::mahalanobis_gate_sq` now says what the default 11.34 is (99 % point of chi-square with 3 degrees of freedom) and what the gate compares; the value is unchanged.

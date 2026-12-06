@@ -77,6 +77,14 @@ One task, one law interface, one runner ([ADR 0009](adr/0009-pose-reach-and-guid
 
 Ground truth enters this study only inside `vg-eval`: scene generation (including the simulated operator click) and scoring.
 
+## Cell appearance and what the Studio draws (ADR 0012)
+
+- **One cell, two views.** `vg_sim::CellAppearance` (panel light, ambient, table and part materials) and the `Workcell` geometry constants (`TABLE_TOP_SIZE_M`, `FLOOR_Z_WORLD_M`, `PEDESTAL_SIZE_M`) define the cell. `Workcell::render_context()` builds the `CellRenderContext` the tier B renderer shades with, lazily, from the true table pose. The server sends the same description to the Studio (`RunResponse.cell`) and serves the albedo rasters the renderer samples (`/api/cell/textures/{table,part}.png`, 128 = mean albedo, row 0 = `+Y` edge), so the 3D view and the camera image show one cell.
+- **Geometry contract.** The work plane, table-frame `z = 0`, is the part's **top face**; perception's plane is unchanged. The tabletop is at `z = −thickness`.
+- **Outlines.** `PlanarShape::outline_mm` gives exact part outlines (outer loop counter-clockwise, holes clockwise) built from lines and arcs; `sample_true_boundary_mm` resamples them (Kidney, Bar and Plate keep their earlier samplers so E6 numbers do not move). The Studio extrudes them (`RunResponse.workpiece`).
+- **What the Studio may show.** Truth poses and outlines for display, and the planned path that perception handed the controller (`ExperimentLog.planned_path_world_m`, assumed calibration). The robot casts no shadow in the 3D view because tier B images contain no robot (F16).
+- **Studio state.** Run state lives in `useGuidanceStore`; view preferences (guides, inset fold and corner) in `useViewStore`, persisted in `localStorage`. Presentation mode (`?present=1`) never writes those preferences.
+
 ## Numbered Invariants
 
 1. **Transform naming (`a_se3_b`)**: Every `Isometry3<f64>` maps coordinates from frame `b` into frame `a` (`p_a = a_se3_b * p_b`), matching `etendue` and `calibration-rs` ADR 0009.
@@ -107,3 +115,4 @@ Ground truth enters this study only inside `vg-eval`: scene generation (includin
 - [ADR 0009](adr/0009-pose-reach-and-guidance-law-interface.md): The pose-reach task (G1), the `GuidanceLaw` interface and its four laws, part-pose measurement by contour registration, the target pose filter, and the metric and Monte Carlo definitions.
 - [ADR 0010](adr/0010-offline-learned-prior-protocol.md): Offline learned-prior protocol — what a model may see, frozen prior files and the provenance manifest, development / held-out discipline, determinism and credentials.
 - [ADR 0011](adr/0011-wasm-demo-boundary.md): The WebAssembly boundary of the book's live demos: what `vg-wasm` exposes, the no-reimplementation rule, the two wasm-enabling changes to existing crates, and the native-vs-wasm parity test.
+- [ADR 0012](adr/0012-lit-cell-sensor-model.md): The lit cell sensor model, the tier B default (amends ADR 0004): one cell appearance shared by the renderer and the Studio, the geometry contract (work plane = the part's top face, finite table, floor), the shading terms and their normalisation, the band limit on textures, the flat model kept for L1, and the re-measured gates.
