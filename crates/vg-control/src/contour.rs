@@ -159,6 +159,11 @@ impl ContourFollowerController {
         self.safety.reset();
     }
 
+    /// Explicitly latch a non-recoverable `Stopped` safety state (e.g., cross-sensor epipolar fault).
+    pub fn latch_stop(&mut self, reason: String) {
+        self.safety.latch_stop(reason);
+    }
+
     /// Reset estimator state after an externally verified Tier-3 global recovery.
     pub fn reset_after_recovery(&mut self) {
         self.filter.reinitialize();
@@ -262,7 +267,7 @@ impl ContourFollowerController {
 
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
         let desired_lat_m = mm_to_m(self.cfg.desired_lateral_offset_mm);
-        let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
+        let surface_z_m = edge_w.z;
 
         // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
         let speed_scale = 1.0
@@ -297,7 +302,7 @@ impl ContourFollowerController {
                 * Vector3::new(0.0, 0.0, self.cfg.desired_standoff_m);
             let focus_now = cam_pos_w + lever_world;
             let lat_err_m = (focus_now - edge_w).dot(&n_w) - desired_lat_m;
-            let z_err_m = focus_now.z - table_z_m;
+            let z_err_m = focus_now.z - surface_z_m;
             let v_focus = t_w * v_tangent + obj_ff_vel_world
                 - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
                 - Vector3::z() * (self.cfg.gain_standoff * z_err_m);
@@ -306,7 +311,7 @@ impl ContourFollowerController {
         } else {
             let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
             let lat_err_m = signed_lat_m - desired_lat_m;
-            let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
+            let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
             t_w * v_tangent + obj_ff_vel_world
                 - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
                 - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m)

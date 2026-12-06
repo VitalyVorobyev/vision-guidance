@@ -49,8 +49,10 @@ impl Default for TargetFilterConfig {
 #[derive(Clone, Debug)]
 pub struct TargetPoseFilter {
     cfg: TargetFilterConfig,
-    /// Filtered `[x_m, y_m, yaw_rad]` of the part in the assumed table frame.
+    /// Filtered `[x_m, y_m, yaw_rad]` of the part in the assumed table frame (planar mono fallback).
     state: Option<[f64; 3]>,
+    /// Filtered full 6-DOF `world_se3_part` pose (populated when stereo depths are present).
+    state_se3: Option<Isometry3<f64>>,
     last_seq: Option<u64>,
     /// Envelope of the last usable measurement (metadata template for predictions).
     last_usable: Option<ObservationEnvelope<PointSetObservation>>,
@@ -63,6 +65,7 @@ impl TargetPoseFilter {
         Self {
             cfg,
             state: None,
+            state_se3: None,
             last_seq: None,
             last_usable: None,
         }
@@ -71,12 +74,14 @@ impl TargetPoseFilter {
     /// Filtered part pose in the assumed world frame, if initialised.
     #[must_use]
     pub fn world_se3_part(&self, assumed: &AssumedCalibration) -> Option<Isometry3<f64>> {
-        self.state.map(|[x, y, yaw]| {
-            assumed.inner().world_se3_table
-                * Isometry3::from_parts(
-                    Translation3::new(x, y, 0.0),
-                    UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
-                )
+        self.state_se3.or_else(|| {
+            self.state.map(|[x, y, yaw]| {
+                assumed.inner().world_se3_table
+                    * Isometry3::from_parts(
+                        Translation3::new(x, y, 0.0),
+                        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
+                    )
+            })
         })
     }
 
@@ -101,32 +106,61 @@ impl TargetPoseFilter {
         {
             self.last_seq = Some(env.seq);
             if let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)? {
-                let table_se3_part = assumed.inner().world_se3_table.inverse() * world_se3_part;
-                let x_axis = table_se3_part.rotation * Vector3::x();
-                let z = [
-                    table_se3_part.translation.vector.x,
-                    table_se3_part.translation.vector.y,
-                    x_axis.y.atan2(x_axis.x),
-                ];
-                self.state = Some(match self.state {
-                    Some(s) => {
-                        let d_pos_mm = (z[0] - s[0]).hypot(z[1] - s[1]) * 1e3;
-                        let d_yaw = wrap_angle_rad(z[2] - s[2]);
-                        if d_pos_mm > self.cfg.reset_pos_mm
-                            || d_yaw.abs().to_degrees() > self.cfg.reset_yaw_deg
-                        {
-                            z
-                        } else {
-                            let a = self.cfg.alpha.clamp(1e-3, 1.0);
-                            [
-                                s[0] + a * (z[0] - s[0]),
-                                s[1] + a * (z[1] - s[1]),
-                                wrap_angle_rad(s[2] + a * d_yaw),
-                            ]
+                if obs.feature_depths_m.is_some() {
+                    let a = self.cfg.alpha.clamp(1e-3, 1.0);
+                    let next_se3 = match self.state_se3 {
+                        Some(s) => {
+                            let d_pos_mm =
+                                (world_se3_part.translation.vector - s.translation.vector).norm()
+                                    * 1e3;
+                            let d_rot_deg = (s.rotation.inverse() * world_se3_part.rotation)
+                                .angle()
+                                .to_degrees();
+                            if d_pos_mm > self.cfg.reset_pos_mm
+                                || d_rot_deg > self.cfg.reset_yaw_deg
+                            {
+                                world_se3_part
+                            } else {
+                                let t = s.translation.vector
+                                    + (world_se3_part.translation.vector - s.translation.vector)
+                                        * a;
+                                let r = s.rotation.slerp(&world_se3_part.rotation, a);
+                                Isometry3::from_parts(Translation3::from(t), r)
+                            }
                         }
-                    }
-                    None => z,
-                });
+                        None => world_se3_part,
+                    };
+                    self.state_se3 = Some(next_se3);
+                    self.state = None;
+                } else {
+                    let table_se3_part = assumed.inner().world_se3_table.inverse() * world_se3_part;
+                    let x_axis = table_se3_part.rotation * Vector3::x();
+                    let z = [
+                        table_se3_part.translation.vector.x,
+                        table_se3_part.translation.vector.y,
+                        x_axis.y.atan2(x_axis.x),
+                    ];
+                    self.state = Some(match self.state {
+                        Some(s) => {
+                            let d_pos_mm = (z[0] - s[0]).hypot(z[1] - s[1]) * 1e3;
+                            let d_yaw = wrap_angle_rad(z[2] - s[2]);
+                            if d_pos_mm > self.cfg.reset_pos_mm
+                                || d_yaw.abs().to_degrees() > self.cfg.reset_yaw_deg
+                            {
+                                z
+                            } else {
+                                let a = self.cfg.alpha.clamp(1e-3, 1.0);
+                                [
+                                    s[0] + a * (z[0] - s[0]),
+                                    s[1] + a * (z[1] - s[1]),
+                                    wrap_angle_rad(s[2] + a * d_yaw),
+                                ]
+                            }
+                        }
+                        None => z,
+                    });
+                    self.state_se3 = None;
+                }
                 self.last_usable = Some(env.clone());
             }
         }
@@ -142,7 +176,13 @@ impl TargetPoseFilter {
 
         let cam = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
         let cam_se3_part = assumed_world_se3_cam_now.inverse() * world_se3_part;
+        let is_se3 = self.state_se3.is_some();
         let mut pixels = Vec::with_capacity(payload.object_points_m.len());
+        let mut depths = Vec::with_capacity(if is_se3 {
+            payload.object_points_m.len()
+        } else {
+            0
+        });
         for &[x, y, z] in &payload.object_points_m {
             let p = cam_se3_part * Point3::new(x, y, z);
             if p.z <= 1e-3 {
@@ -152,7 +192,19 @@ impl TargetPoseFilter {
                 return Ok(None);
             };
             pixels.push([px.x, px.y]);
+            if is_se3 {
+                depths.push(p.z);
+            }
         }
+        let surface_normal_cam = if is_se3 {
+            let mut n = (cam_se3_part.rotation * Vector3::z()).normalize();
+            if n.z > 0.0 {
+                n = -n;
+            }
+            Some([n.x, n.y, n.z])
+        } else {
+            None
+        };
 
         Ok(Some(ObservationEnvelope {
             seq: template.seq,
@@ -172,9 +224,109 @@ impl TargetPoseFilter {
                 object_points_m: payload.object_points_m.clone(),
                 observed_pixels: pixels,
                 goal_pixels: payload.goal_pixels.clone(),
-                feature_depths_m: payload.feature_depths_m.clone(),
-                surface_normal_cam: payload.surface_normal_cam,
+                feature_depths_m: if is_se3 { Some(depths) } else { None },
+                surface_normal_cam,
             }),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{
+        CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+    use nalgebra::Rotation3;
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, LaserPlaneCalibration,
+    };
+
+    use super::*;
+
+    #[test]
+    fn target_pose_filter_preserves_6dof_elevation_and_tilt_with_stereo_depths() {
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 520.0,
+                    fy: 520.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let cam_model =
+            CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params).unwrap();
+        let cam_cap = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.45),
+            Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).into(),
+        );
+        let obj_pts = vec![
+            [-0.04, -0.03, 0.0],
+            [0.04, -0.03, 0.0],
+            [0.04, 0.03, 0.0],
+            [-0.04, 0.03, 0.0],
+        ];
+        let true_part = Isometry3::from_parts(
+            Translation3::new(0.02, -0.01, 0.06),
+            Rotation3::from_euler_angles(7.0_f64.to_radians(), -5.0_f64.to_radians(), 0.25).into(),
+        );
+        let cam_se3_part = cam_cap.inverse() * true_part;
+        let mut pixels = Vec::new();
+        let mut depths = Vec::new();
+        for &[x, y, z] in &obj_pts {
+            let p = cam_se3_part * Point3::new(x, y, z);
+            let px = cam_model.project_point(&p).unwrap();
+            pixels.push([px.x, px.y]);
+            depths.push(p.z);
+        }
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "eih_left".to_owned(),
+            assumed_world_se3_camera_at_capture: cam_cap,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: vg_core::ObservationTimings::default(),
+            payload: Some(PointSetObservation {
+                object_points_m: obj_pts,
+                observed_pixels: pixels.clone(),
+                goal_pixels: pixels,
+                feature_depths_m: Some(depths),
+                surface_normal_cam: None,
+            }),
+        };
+
+        let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+        let cam_now = Isometry3::from_parts(Translation3::new(0.01, 0.0, 0.42), cam_cap.rotation);
+        let pred = filter
+            .step(Some(&env), &assumed, &cam_now)
+            .unwrap()
+            .unwrap();
+        let recovered = filter.world_se3_part(&assumed).unwrap();
+        assert!((recovered.translation.vector.z - 0.06).abs() < 1e-4);
+        assert!((recovered.translation.vector - true_part.translation.vector).norm() < 1e-4);
+        assert!((recovered.rotation.inverse() * true_part.rotation).angle() < 1e-4);
+        let pred_payload = pred.payload.unwrap();
+        assert!(pred_payload.feature_depths_m.is_some());
+        let n = pred_payload.surface_normal_cam.unwrap();
+        assert!(n[2] < -0.95);
     }
 }

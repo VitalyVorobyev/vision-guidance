@@ -16,7 +16,9 @@ use vg_core::{
     ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, StereoDiagnostics,
     StereoEyeMode, StereoPlaneEstimate, StereoPoint3D, StereoRigCalibration, TaskCovariance2D,
 };
-use vision_metrology::curve::Curve;
+use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
+use vision_metrology::curve::{Curve, OffsetConfig};
+use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary};
 use vision_metrology::{Image, Point2f};
 
 use crate::error::{PerceptionError, Result};
@@ -909,26 +911,53 @@ pub struct StereoPartPoseMeasurement {
     pub overlay_right: OverlaySnapshot2D,
 }
 
-/// Recover full 6-DOF part pose, 3D plane/normal, and per-feature depths from a calibrated
-/// stereo image pair without assuming `z_table = 0`.
-pub fn measure_stereo_part_pose(
+/// Shared stereo contour plane fit across left/right subpixel contours.
+struct StereoContourPlaneFit {
+    pair: CalibratedStereoPair,
+    curve_left_px: Curve,
+    curve_right_px: Curve,
+    support_left: f64,
+    support_right: f64,
+    inliers: Vec<EpipolarCandidate>,
+    plane: StereoPlaneEstimate,
+    left_se3_plane: Isometry3<f64>,
+    contour_plane_mm: Curve,
+    diagnostics: StereoDiagnostics,
+}
+
+fn fit_contour_plane_from_stereo(
     img_left: &Image<u8>,
     img_right: &Image<u8>,
-    model: &PartModel,
     rig: &StereoRigCalibration,
-    assumed_world_se3_left: &Isometry3<f64>,
     cfg: &StereoPartPoseConfig,
-) -> Result<StereoPartPoseMeasurement> {
+) -> Result<StereoContourPlaneFit> {
     let pair = CalibratedStereoPair::from_rig(rig, cfg.pixel_sigma_px)?;
     let ext_l = extract_refined_pixel_contour(img_left, &cfg.part_pose)?;
     let ext_r = extract_refined_pixel_contour(img_right, &cfg.part_pose)?;
+    fit_curves_to_plane(
+        pair,
+        ext_l.curve,
+        ext_r.curve,
+        ext_l.support,
+        ext_r.support,
+        cfg,
+    )
+}
 
-    let len_l = f64::from(ext_l.curve.length());
+fn fit_curves_to_plane(
+    pair: CalibratedStereoPair,
+    curve_left_px: Curve,
+    curve_right_px: Curve,
+    support_left: f64,
+    support_right: f64,
+    cfg: &StereoPartPoseConfig,
+) -> Result<StereoContourPlaneFit> {
+    let len_l = f64::from(curve_left_px.length());
     let n_samples = cfg.contour_match_samples.max(12);
     let mut candidates = Vec::new();
     for i in 0..n_samples {
         let s = (i as f64 / n_samples as f64) * len_l;
-        let Some(cp) = ext_l.curve.at(s as f32) else {
+        let Some(cp) = curve_left_px.at(s as f32) else {
             continue;
         };
         find_epipolar_curve_matches(
@@ -937,7 +966,7 @@ pub fn measure_stereo_part_pose(
             [f64::from(cp.point.x), f64::from(cp.point.y)],
             [f64::from(cp.tangent.x), f64::from(cp.tangent.y)],
             [f64::from(cp.normal.x), f64::from(cp.normal.y)],
-            &ext_r.curve,
+            &curve_right_px,
             cfg.z_min_m,
             cfg.z_max_m,
             cfg.epipolar_samples,
@@ -962,37 +991,7 @@ pub fn measure_stereo_part_pose(
 
     let left_se3_plane = plane_frame_in_left_cam(&plane);
     let contour_plane_mm =
-        lift_pixel_curve_to_plane_mm(&pair.cam_left, &left_se3_plane, &ext_l.curve)?;
-    let reg = register_contour(&contour_plane_mm, model, &cfg.part_pose)?;
-    if reg.rigid_rms_mm > cfg.part_pose.max_residual_rms_mm {
-        return Err(PerceptionError::NoValidFeature(format!(
-            "stereo contour does not match model (residual {:.3} mm > {:.3} mm)",
-            reg.rigid_rms_mm, cfg.part_pose.max_residual_rms_mm
-        )));
-    }
-
-    let plane_se3_part = Isometry3::from_parts(
-        Translation3::new(mm_to_m(reg.rigid.x), mm_to_m(reg.rigid.y), 0.0),
-        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), reg.rigid.yaw),
-    );
-    let left_se3_part = left_se3_plane * plane_se3_part;
-    let world_se3_part = assumed_world_se3_left * left_se3_part;
-
-    let mut feature_pixels = Vec::with_capacity(model.feature_points_m.len());
-    let mut feature_depths_m = Vec::with_capacity(model.feature_points_m.len());
-    for &[fx, fy, fz] in &model.feature_points_m {
-        let p_cam = left_se3_part * Point3::new(fx, fy, fz);
-        if p_cam.z <= MIN_DEPTH_M {
-            return Err(PerceptionError::NoValidFeature(
-                "registered stereo feature point behind left camera".to_owned(),
-            ));
-        }
-        let px = pair.cam_left.project_point(&p_cam).ok_or_else(|| {
-            PerceptionError::NoValidFeature("feature outside left camera".to_owned())
-        })?;
-        feature_pixels.push([px.x, px.y]);
-        feature_depths_m.push(p_cam.z);
-    }
+        lift_pixel_curve_to_plane_mm(&pair.cam_left, &left_se3_plane, &curve_left_px)?;
 
     let epi_errs: Vec<f64> = inliers
         .iter()
@@ -1013,8 +1012,74 @@ pub fn measure_stereo_part_pose(
         m_to_mm((var_sum[1] / n_inl).sqrt()),
         plane.depth_sigma_mm,
     ];
+    let diagnostics = StereoDiagnostics {
+        eye_mode: StereoEyeMode::Binocular,
+        valid_matches: inliers.len(),
+        median_epipolar_err_px,
+        max_epipolar_err_px,
+        plane_rms_mm: Some(plane.rms_mm),
+        pos_sigma_mm,
+        watchdog_fault: false,
+    };
 
-    let triangulated_points_world_m: Vec<[f64; 3]> = inliers
+    Ok(StereoContourPlaneFit {
+        pair,
+        curve_left_px,
+        curve_right_px,
+        support_left,
+        support_right,
+        inliers,
+        plane,
+        left_se3_plane,
+        contour_plane_mm,
+        diagnostics,
+    })
+}
+
+/// Recover full 6-DOF part pose, 3D plane/normal, and per-feature depths from a calibrated
+/// stereo image pair without assuming `z_table = 0`.
+pub fn measure_stereo_part_pose(
+    img_left: &Image<u8>,
+    img_right: &Image<u8>,
+    model: &PartModel,
+    rig: &StereoRigCalibration,
+    assumed_world_se3_left: &Isometry3<f64>,
+    cfg: &StereoPartPoseConfig,
+) -> Result<StereoPartPoseMeasurement> {
+    let fit = fit_contour_plane_from_stereo(img_left, img_right, rig, cfg)?;
+    let reg = register_contour(&fit.contour_plane_mm, model, &cfg.part_pose)?;
+    if reg.rigid_rms_mm > cfg.part_pose.max_residual_rms_mm {
+        return Err(PerceptionError::NoValidFeature(format!(
+            "stereo contour does not match model (residual {:.3} mm > {:.3} mm)",
+            reg.rigid_rms_mm, cfg.part_pose.max_residual_rms_mm
+        )));
+    }
+
+    let plane_se3_part = Isometry3::from_parts(
+        Translation3::new(mm_to_m(reg.rigid.x), mm_to_m(reg.rigid.y), 0.0),
+        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), reg.rigid.yaw),
+    );
+    let left_se3_part = fit.left_se3_plane * plane_se3_part;
+    let world_se3_part = assumed_world_se3_left * left_se3_part;
+
+    let mut feature_pixels = Vec::with_capacity(model.feature_points_m.len());
+    let mut feature_depths_m = Vec::with_capacity(model.feature_points_m.len());
+    for &[fx, fy, fz] in &model.feature_points_m {
+        let p_cam = left_se3_part * Point3::new(fx, fy, fz);
+        if p_cam.z <= MIN_DEPTH_M {
+            return Err(PerceptionError::NoValidFeature(
+                "registered stereo feature point behind left camera".to_owned(),
+            ));
+        }
+        let px = fit.pair.cam_left.project_point(&p_cam).ok_or_else(|| {
+            PerceptionError::NoValidFeature("feature outside left camera".to_owned())
+        })?;
+        feature_pixels.push([px.x, px.y]);
+        feature_depths_m.push(p_cam.z);
+    }
+
+    let triangulated_points_world_m: Vec<[f64; 3]> = fit
+        .inliers
         .iter()
         .map(|c| {
             let p_w = assumed_world_se3_left * Point3::from_slice(&c.stereo_pt.point_cam_m);
@@ -1027,7 +1092,8 @@ pub fn measure_stereo_part_pose(
         .iter()
         .filter_map(|&[mx, my]| {
             let p_cam = left_se3_part * Point3::new(mm_to_m(mx), mm_to_m(my), 0.0);
-            pair.cam_left
+            fit.pair
+                .cam_left
                 .project_point(&p_cam)
                 .map(|px| [px.x as f32, px.y as f32])
         })
@@ -1038,7 +1104,8 @@ pub fn measure_stereo_part_pose(
         .iter()
         .filter_map(|&[mx, my]| {
             let p_cam = right_se3_part * Point3::new(mm_to_m(mx), mm_to_m(my), 0.0);
-            pair.cam_right
+            fit.pair
+                .cam_right
                 .project_point(&p_cam)
                 .map(|px| [px.x as f32, px.y as f32])
         })
@@ -1050,7 +1117,12 @@ pub fn measure_stereo_part_pose(
         polylines: vec![
             OverlayPolyline2D {
                 label: "refined_contour".to_owned(),
-                points: ext_l.curve.points().iter().map(|p| [p.x, p.y]).collect(),
+                points: fit
+                    .curve_left_px
+                    .points()
+                    .iter()
+                    .map(|p| [p.x, p.y])
+                    .collect(),
                 closed: true,
             },
             OverlayPolyline2D {
@@ -1059,7 +1131,8 @@ pub fn measure_stereo_part_pose(
                 closed: true,
             },
         ],
-        points: inliers
+        points: fit
+            .inliers
             .iter()
             .map(|c| OverlayPoint2D {
                 u: c.px_left[0] as f32,
@@ -1074,7 +1147,12 @@ pub fn measure_stereo_part_pose(
         polylines: vec![
             OverlayPolyline2D {
                 label: "refined_contour".to_owned(),
-                points: ext_r.curve.points().iter().map(|p| [p.x, p.y]).collect(),
+                points: fit
+                    .curve_right_px
+                    .points()
+                    .iter()
+                    .map(|p| [p.x, p.y])
+                    .collect(),
                 closed: true,
             },
             OverlayPolyline2D {
@@ -1083,7 +1161,8 @@ pub fn measure_stereo_part_pose(
                 closed: true,
             },
         ],
-        points: inliers
+        points: fit
+            .inliers
             .iter()
             .map(|c| OverlayPoint2D {
                 u: c.px_right[0] as f32,
@@ -1093,34 +1172,272 @@ pub fn measure_stereo_part_pose(
             .collect(),
     };
 
-    let contrast_ok = ext_l.contrast_dn >= cfg.part_pose.min_contrast_dn
-        && ext_r.contrast_dn >= cfg.part_pose.min_contrast_dn;
-    let _ = contrast_ok;
-
     Ok(StereoPartPoseMeasurement {
         world_se3_part,
         left_se3_part,
-        plane,
+        plane: fit.plane,
         feature_pixels,
         feature_depths_m,
-        surface_normal_cam: plane.normal_cam,
+        surface_normal_cam: fit.plane.normal_cam,
         triangulated_points_world_m,
         residual_rms_mm: reg.rigid_rms_mm,
         runner_up_rms_mm: reg.runner_up_rms_mm,
-        support_left: ext_l.support,
-        support_right: ext_r.support,
-        diagnostics: StereoDiagnostics {
-            eye_mode: StereoEyeMode::Binocular,
-            valid_matches: inliers.len(),
-            median_epipolar_err_px,
-            max_epipolar_err_px,
-            plane_rms_mm: Some(plane.rms_mm),
-            pos_sigma_mm,
-            watchdog_fault: false,
-        },
+        support_left: fit.support_left,
+        support_right: fit.support_right,
+        diagnostics: fit.diagnostics,
         overlay_left,
         overlay_right,
     })
+}
+
+/// Unknown-shape 3D contour acquisition result from a calibrated overhead stereo pair (G2).
+#[derive(Clone, Debug)]
+pub struct StereoContourAcquisition {
+    /// Measured 3D workpiece plane in assumed world frame (`world_se3_plane`, SI metres).
+    pub world_se3_plane: Isometry3<f64>,
+    /// Refined closed contour expressed in `world_se3_plane` XY (mm).
+    pub prior_plane_mm: Curve,
+    /// Offset follower path expressed in `world_se3_plane` XY (mm).
+    pub offset_plane_mm: Curve,
+    /// Fitted 3D local plane in the left camera frame.
+    pub plane: StereoPlaneEstimate,
+    /// Stereo matching & uncertainty diagnostics.
+    pub diagnostics: StereoDiagnostics,
+    /// Left camera acquisition overlay.
+    pub overlay_left: OverlaySnapshot2D,
+    /// Right camera acquisition overlay.
+    pub overlay_right: OverlaySnapshot2D,
+}
+
+/// Acquire an unknown closed contour and its true 3D supporting plane from an overhead
+/// calibrated stereo pair (`G2`, no CAD model and no `z_table = 0` assumption).
+pub fn acquire_stereo_contour(
+    img_left: &Image<u8>,
+    img_right: &Image<u8>,
+    rig: &StereoRigCalibration,
+    assumed_world_se3_left: &Isometry3<f64>,
+    contour_offset_mm: f32,
+    cfg: &StereoPartPoseConfig,
+) -> Result<StereoContourAcquisition> {
+    let fit = fit_contour_plane_from_stereo(img_left, img_right, rig, cfg)?;
+    let world_se3_plane = assumed_world_se3_left * fit.left_se3_plane;
+    let offset_plane_mm = if contour_offset_mm.abs() > 1e-6 {
+        let off = fit
+            .contour_plane_mm
+            .offset(contour_offset_mm, &OffsetConfig::default())?;
+        Curve::closed(off.points)?
+    } else {
+        fit.contour_plane_mm.clone()
+    };
+
+    let overlay_left = OverlaySnapshot2D {
+        width: img_left.width() as u32,
+        height: img_left.height() as u32,
+        polylines: vec![OverlayPolyline2D {
+            label: "stereo_contour".to_owned(),
+            points: fit
+                .curve_left_px
+                .points()
+                .iter()
+                .map(|p| [p.x, p.y])
+                .collect(),
+            closed: true,
+        }],
+        points: fit
+            .inliers
+            .iter()
+            .map(|c| OverlayPoint2D {
+                u: c.px_left[0] as f32,
+                v: c.px_left[1] as f32,
+                valid: true,
+            })
+            .collect(),
+    };
+    let overlay_right = OverlaySnapshot2D {
+        width: img_right.width() as u32,
+        height: img_right.height() as u32,
+        polylines: vec![OverlayPolyline2D {
+            label: "stereo_contour".to_owned(),
+            points: fit
+                .curve_right_px
+                .points()
+                .iter()
+                .map(|p| [p.x, p.y])
+                .collect(),
+            closed: true,
+        }],
+        points: fit
+            .inliers
+            .iter()
+            .map(|c| OverlayPoint2D {
+                u: c.px_right[0] as f32,
+                v: c.px_right[1] as f32,
+                valid: true,
+            })
+            .collect(),
+    };
+
+    Ok(StereoContourAcquisition {
+        world_se3_plane,
+        prior_plane_mm: fit.contour_plane_mm,
+        offset_plane_mm,
+        plane: fit.plane,
+        diagnostics: fit.diagnostics,
+        overlay_left,
+        overlay_right,
+    })
+}
+
+/// 3D panel/seam coarse prior localized by an overhead calibrated stereo pair (G3).
+#[derive(Clone, Debug)]
+pub struct StereoOverheadSeamPrior {
+    /// Entry seam point `[x, y, z]` on the measured 3D panel in assumed world frame (metres).
+    pub start_world_m: [f64; 3],
+    /// Exit seam point `[x, y, z]` on the measured 3D panel in assumed world frame (metres).
+    pub end_world_m: [f64; 3],
+    /// Unit seam travel tangent `[tx, ty, tz]` in world frame.
+    pub tangent_world: [f64; 3],
+    /// Outward surface unit normal `[nx, ny, nz]` in world frame.
+    pub normal_world: [f64; 3],
+    /// Estimated panel length along `tangent_world` (metres).
+    pub panel_length_m: f64,
+    /// Fitted 3D panel plane in the left camera frame.
+    pub plane: StereoPlaneEstimate,
+    /// Stereo triangulation & epipolar diagnostics.
+    pub diagnostics: StereoDiagnostics,
+}
+
+fn extract_panel_boundary_curve(image: &Image<u8>) -> Option<Curve> {
+    let thresh = otsu_threshold(image).max(65);
+    let mask = threshold_binary(image, thresh);
+    let loops = boundaries_of_mask(&mask, Connectivity::C8);
+    let best = loops
+        .iter()
+        .filter(|l| l.kind == LoopKind::Outer && !l.is_clipped() && l.signed_area().abs() >= 200.0)
+        .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))?;
+    let mut curve = Curve::closed(best.points.clone()).ok()?;
+    if curve.signed_area().unwrap_or(0.0) < 0.0 {
+        curve = curve.reversed();
+    }
+    let kept = simplify_polyline_rdp(curve.points(), 0.75);
+    let mut simp = Curve::closed(kept.iter().map(|&i| curve.points()[i]).collect()).ok()?;
+    if simp.signed_area().unwrap_or(0.0) < 0.0 {
+        simp = simp.reversed();
+    }
+    Some(simp)
+}
+
+/// Localize a shifted/elevated/tilted 3D panel seam from passive overhead stereo images
+/// (`G3`, without hardcoded nominal panel elevation).
+pub fn localize_surface_from_stereo_overhead(
+    img_left: &Image<u8>,
+    img_right: &Image<u8>,
+    rig: &StereoRigCalibration,
+    assumed_world_se3_left: &Isometry3<f64>,
+) -> Result<Option<StereoOverheadSeamPrior>> {
+    let Some(curve_l) = extract_panel_boundary_curve(img_left) else {
+        return Ok(None);
+    };
+    let Some(curve_r) = extract_panel_boundary_curve(img_right) else {
+        return Ok(None);
+    };
+    let pair = CalibratedStereoPair::from_rig(rig, 0.25)?;
+    let cfg = StereoPartPoseConfig {
+        plane_inlier_tol_mm: 2.5,
+        max_plane_rms_mm: 3.0,
+        max_epipolar_err_px: 3.5,
+        min_stereo_inliers: 8,
+        ..StereoPartPoseConfig::default()
+    };
+    let Ok(fit) = fit_curves_to_plane(pair, curve_l, curve_r, 1.0, 1.0, &cfg) else {
+        return Ok(None);
+    };
+
+    let pts = fit.contour_plane_mm.points();
+    if pts.len() < 8 {
+        return Ok(None);
+    }
+    let n = pts.len() as f64;
+    let mut mean = [0.0_f64; 2];
+    for p in pts {
+        mean[0] += mm_to_m(f64::from(p.x));
+        mean[1] += mm_to_m(f64::from(p.y));
+    }
+    mean[0] /= n;
+    mean[1] /= n;
+
+    let (mut cxx, mut cxy, mut cyy) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for p in pts {
+        let dx = mm_to_m(f64::from(p.x)) - mean[0];
+        let dy = mm_to_m(f64::from(p.y)) - mean[1];
+        cxx += dx * dx;
+        cxy += dx * dy;
+        cyy += dy * dy;
+    }
+    cxx /= n;
+    cxy /= n;
+    cyy /= n;
+
+    let diff = cxx - cyy;
+    let disc = (diff * diff + 4.0 * cxy * cxy).sqrt();
+    let lambda_max = 0.5 * (cxx + cyy + disc);
+    let mut axis_plane = if cxy.abs() > 1e-12 {
+        [lambda_max - cyy, cxy]
+    } else if cxx >= cyy {
+        [1.0, 0.0]
+    } else {
+        [0.0, 1.0]
+    };
+    let a_len = axis_plane[0].hypot(axis_plane[1]).max(1e-12);
+    axis_plane[0] /= a_len;
+    axis_plane[1] /= a_len;
+
+    let world_se3_plane = assumed_world_se3_left * fit.left_se3_plane;
+    let mut tangent_w = world_se3_plane.rotation * Vector3::new(axis_plane[0], axis_plane[1], 0.0);
+    // Canonicalize travel direction along +X_world.
+    if tangent_w.x < 0.0 {
+        tangent_w = -tangent_w;
+        axis_plane[0] = -axis_plane[0];
+        axis_plane[1] = -axis_plane[1];
+    }
+    tangent_w = tangent_w.normalize();
+
+    let (mut u_min, mut u_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in pts {
+        let dx = mm_to_m(f64::from(p.x)) - mean[0];
+        let dy = mm_to_m(f64::from(p.y)) - mean[1];
+        let u = dx * axis_plane[0] + dy * axis_plane[1];
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+    }
+    let panel_length_m = (u_max - u_min).max(0.02);
+    let inset_m = (0.16 * panel_length_m).clamp(0.025, 0.055);
+    let start_p = Point3::new(
+        mean[0] + axis_plane[0] * (u_min + inset_m),
+        mean[1] + axis_plane[1] * (u_min + inset_m),
+        0.0,
+    );
+    let end_p = Point3::new(
+        mean[0] + axis_plane[0] * (u_max - inset_m),
+        mean[1] + axis_plane[1] * (u_max - inset_m),
+        0.0,
+    );
+    let start_w = world_se3_plane * start_p;
+    let end_w = world_se3_plane * end_p;
+    let mut normal_w = (world_se3_plane.rotation * Vector3::z()).normalize();
+    if normal_w.z < 0.0 {
+        normal_w = -normal_w;
+    }
+
+    Ok(Some(StereoOverheadSeamPrior {
+        start_world_m: [start_w.x, start_w.y, start_w.z],
+        end_world_m: [end_w.x, end_w.y, end_w.z],
+        tangent_world: [tangent_w.x, tangent_w.y, tangent_w.z],
+        normal_world: [normal_w.x, normal_w.y, normal_w.z],
+        panel_length_m,
+        plane: fit.plane,
+        diagnostics: fit.diagnostics,
+    }))
 }
 
 /// Configuration for [`StereoEdgeTracker`].
@@ -1251,18 +1568,36 @@ impl StereoEdgeTracker {
             (true, true) => {
                 self.fuse_binocular(rig, assumed_world_se3_left, &active_plane, track_l, track_r)
             }
-            (true, false) => Ok(self.fallback_single_eye(
-                StereoEyeMode::LeftOnly,
-                track_l,
-                track_r.outcome.overlay,
-                true,
-            )),
-            (false, true) => Ok(self.fallback_single_eye(
-                StereoEyeMode::RightOnly,
-                track_r,
-                track_l.outcome.overlay,
-                false,
-            )),
+            (true, false) => {
+                if track_r.saturated_station_frac < 0.05
+                    && track_r.outcome.status != ObservationStatus::OutOfView
+                {
+                    // Right eye had negligible glare and stayed in view yet lost the edge that the left
+                    // eye tracked cleanly: report an epipolar/extrinsic disagreement to the watchdog.
+                    self.watchdog
+                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
+                }
+                Ok(self.fallback_single_eye(
+                    StereoEyeMode::LeftOnly,
+                    track_l,
+                    track_r.outcome.overlay,
+                    true,
+                ))
+            }
+            (false, true) => {
+                if track_l.saturated_station_frac < 0.05
+                    && track_l.outcome.status != ObservationStatus::OutOfView
+                {
+                    self.watchdog
+                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
+                }
+                Ok(self.fallback_single_eye(
+                    StereoEyeMode::RightOnly,
+                    track_r,
+                    track_l.outcome.overlay,
+                    false,
+                ))
+            }
             (false, false) => {
                 let both_oov = track_l.outcome.status == ObservationStatus::OutOfView
                     && track_r.outcome.status == ObservationStatus::OutOfView;
@@ -1301,26 +1636,15 @@ impl StereoEdgeTracker {
         let mut var_sum = [0.0_f64; 3];
         if let (Some(curve_l), Some(curve_r)) = (&track_l.active_curve_px, &track_r.active_curve_px)
         {
-            let mut matched = Vec::new();
-            for (idx, pt_l) in track_l.clean_points_px.iter().enumerate() {
-                let Some(cp) = curve_l.at(curve_l.nearest(*pt_l, 0.0).map_or(0.0, |n| n.s)) else {
-                    continue;
-                };
-                find_epipolar_curve_matches(
-                    &pair,
-                    idx,
-                    [f64::from(pt_l.x), f64::from(pt_l.y)],
-                    [f64::from(cp.tangent.x), f64::from(cp.tangent.y)],
-                    [f64::from(cp.normal.x), f64::from(cp.normal.y)],
-                    curve_r,
-                    self.cfg.z_min_m,
-                    self.cfg.z_max_m,
-                    16,
-                    0.92,
-                    2.5,
-                    &mut matched,
-                );
-            }
+            let matched = collect_epipolar_curve_matches(
+                &pair,
+                &track_l.clean_points_px,
+                curve_l,
+                curve_r,
+                self.cfg.z_min_m,
+                self.cfg.z_max_m,
+                2.5,
+            );
             for c in &matched {
                 epi_errs.push(c.stereo_pt.epipolar_err_px);
                 var_sum[0] += c.stereo_pt.cov_total_m2[0][0];
@@ -1329,6 +1653,25 @@ impl StereoEdgeTracker {
                 let p_w = assumed_world_se3_left * Point3::from_slice(&c.stereo_pt.point_cam_m);
                 let p_plane = active_plane.inverse() * p_w;
                 z_offsets_m.push(p_plane.z);
+            }
+            if matched.len() < 4 {
+                // Probe wider epipolar residuals so large unmodeled pitch/roll drift (>2.5 px)
+                // still reaches the watchdog without contaminating `z_offsets_m`.
+                let wide_matched = collect_epipolar_curve_matches(
+                    &pair,
+                    &track_l.clean_points_px,
+                    curve_l,
+                    curve_r,
+                    self.cfg.z_min_m,
+                    self.cfg.z_max_m,
+                    35.0,
+                );
+                if wide_matched.len() >= 4 {
+                    epi_errs.clear();
+                    for c in &wide_matched {
+                        epi_errs.push(c.stereo_pt.epipolar_err_px);
+                    }
+                }
             }
         }
 
@@ -1471,6 +1814,38 @@ impl StereoEdgeTracker {
             overlay_right,
         }
     }
+}
+
+fn collect_epipolar_curve_matches(
+    pair: &CalibratedStereoPair,
+    clean_points_px: &[Point2f],
+    curve_l: &Curve,
+    curve_r: &Curve,
+    z_min_m: f64,
+    z_max_m: f64,
+    max_epipolar_err_px: f64,
+) -> Vec<EpipolarCandidate> {
+    let mut matched = Vec::new();
+    for (idx, pt_l) in clean_points_px.iter().enumerate() {
+        let Some(cp) = curve_l.at(curve_l.nearest(*pt_l, 0.0).map_or(0.0, |n| n.s)) else {
+            continue;
+        };
+        find_epipolar_curve_matches(
+            pair,
+            idx,
+            [f64::from(pt_l.x), f64::from(pt_l.y)],
+            [f64::from(cp.tangent.x), f64::from(cp.tangent.y)],
+            [f64::from(cp.normal.x), f64::from(cp.normal.y)],
+            curve_r,
+            z_min_m,
+            z_max_m,
+            16,
+            0.92,
+            max_epipolar_err_px,
+            &mut matched,
+        );
+    }
+    matched
 }
 
 fn is_eye_clean(track: &CameraEdgeTrack, cfg: &StereoEdgeConfig) -> bool {

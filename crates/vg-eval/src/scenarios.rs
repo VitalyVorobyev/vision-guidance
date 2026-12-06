@@ -6,11 +6,12 @@ use vg_control::{
     ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
     UncertaintyPolicy,
 };
-use vg_core::{FidelityTier, Pose2D};
+use vg_core::frames::mm_to_m;
+use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
-    LaserRenderHazards, ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, Surface3D,
-    TimingPerturbations,
+    LaserRenderHazards, ObjectMotion, PipelineLatencyModel, RenderConfig, Shading,
+    StereoCalibrationMismatch, Surface3D, TimingPerturbations,
 };
 
 /// Laser triangulation sensor architecture used in E5 scenarios.
@@ -574,6 +575,18 @@ pub struct ScenarioConfig {
     /// E5 laser sensor mode, look-ahead/search control, hazards, and panel shift config.
     #[serde(default)]
     pub laser: LaserRunConfig,
+    /// Calibrated stereo rig configuration across G1, G2, and G3 (`Mono` default).
+    #[serde(default)]
+    pub stereo_rig: StereoRigMode,
+    /// Deliberate unmodeled stereo extrinsic calibration mismatch (`left_se3_right`).
+    #[serde(default)]
+    pub stereo_mismatch: StereoCalibrationMismatch,
+    /// Physical elevation of the workpiece plane above the worktable `+Z` axis (mm).
+    #[serde(default)]
+    pub part_elevation_mm: f64,
+    /// Physical tilt `[roll_deg, pitch_deg]` of the workpiece plane around table X/Y axes.
+    #[serde(default)]
+    pub part_tilt_deg: [f64; 2],
     /// When `true` (default), exclude glare-saturated edge tracker stations before refitting (H13).
     #[serde(default = "default_true")]
     pub reject_glare_stations: bool,
@@ -585,6 +598,26 @@ pub struct ScenarioConfig {
 }
 
 impl ScenarioConfig {
+    /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.
+    #[must_use]
+    pub fn table_se3_part_plane(&self) -> nalgebra::Isometry3<f64> {
+        if self.part_elevation_mm == 0.0
+            && self.part_tilt_deg[0] == 0.0
+            && self.part_tilt_deg[1] == 0.0
+        {
+            nalgebra::Isometry3::identity()
+        } else {
+            nalgebra::Isometry3::from_parts(
+                nalgebra::Translation3::new(0.0, 0.0, mm_to_m(self.part_elevation_mm)),
+                nalgebra::UnitQuaternion::from_euler_angles(
+                    self.part_tilt_deg[0].to_radians(),
+                    self.part_tilt_deg[1].to_radians(),
+                    0.0,
+                ),
+            )
+        }
+    }
+
     /// Construct the canonical default configuration for `id`.
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {
@@ -616,6 +649,10 @@ impl ScenarioConfig {
             pose_reach: None,
             surface_3d: None,
             laser: LaserRunConfig::default(),
+            stereo_rig: StereoRigMode::default(),
+            stereo_mismatch: StereoCalibrationMismatch::default(),
+            part_elevation_mm: 0.0,
+            part_tilt_deg: [0.0, 0.0],
             reject_glare_stations: true,
             custom_title: None,
             gate,
@@ -1993,6 +2030,18 @@ impl ScenarioConfig {
             || !(0.10..=1.0).contains(&self.contour.desired_standoff_m)
         {
             errors.push("contour.desired_standoff_m must be within [0.10, 1.0] m".to_owned());
+        }
+        if !self.part_elevation_mm.is_finite()
+            || !(-150.0..=150.0).contains(&self.part_elevation_mm)
+        {
+            errors.push("part_elevation_mm must be finite and within [-150, 150] mm".to_owned());
+        }
+        if !self
+            .part_tilt_deg
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 35.0)
+        {
+            errors.push("part_tilt_deg angles must be finite and within [-35, 35] deg".to_owned());
         }
         if let Some(surf) = &self.surface_3d {
             match surf {

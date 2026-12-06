@@ -306,7 +306,6 @@ pub(crate) fn register_contour(
 pub(crate) struct ExtractedPixelContour {
     pub(crate) curve: Curve,
     pub(crate) support: f64,
-    pub(crate) contrast_dn: f64,
 }
 
 /// Extract and subpixel-refine the largest unclipped outer bright contour from `image`.
@@ -390,7 +389,6 @@ pub(crate) fn extract_refined_pixel_contour(
     Ok(ExtractedPixelContour {
         curve: pass2.curve,
         support: f64::from(pass2.summary.support),
-        contrast_dn,
     })
 }
 

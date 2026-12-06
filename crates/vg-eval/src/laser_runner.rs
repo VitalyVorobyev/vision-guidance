@@ -10,16 +10,16 @@ use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationEnvelope,
     ObservationStatus, ObservationSummary, Pose2D, RecoveryEvent, RecoveryEventKind, StepRecord,
-    TaskError,
+    StereoRigMode, TaskError,
 };
 use vg_perception::{
     LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
-    localize_surface_from_overhead,
+    localize_surface_from_overhead, localize_surface_from_stereo_overhead,
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
     ActuatorState, ObservationQueue, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
-    render_surface_overhead_image,
+    render_surface_overhead_image, render_surface_stereo_view,
 };
 use vision_metrology::Image;
 
@@ -175,7 +175,11 @@ pub fn run_laser_scenario_with_sink(
     mut frame_sink: Option<&mut dyn EihFrameSink>,
 ) -> Result<E5RunDiagnostics> {
     let run_start = Instant::now();
-    let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )?;
     let mut rng = DeterministicRng::new(cfg.seed);
     let surface = surface_for_scenario(cfg, cell.table_centre_world_m());
     let surf_origin = surface.origin_world_m();
@@ -222,24 +226,97 @@ pub fn run_laser_scenario_with_sink(
 
     if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
         let true_poses_0 = cell.resolve_true_poses(&true_q);
-        let true_ext = &cell.true_calibration().inner().external;
-        let true_laser = &cell.true_calibration().inner().laser_plane;
         let delta_0_inv = world_se3_surface_delta_0.inverse();
-        let ov_img = render_surface_overhead_image(
-            &surface,
-            &(delta_0_inv * true_ext.parent_se3_camera),
-            true_ext,
-            Some(&(delta_0_inv * true_poses_0.world_se3_cam_eih)),
-            Some(true_laser),
-            cfg.render.noise_std_dn.min(2.0),
-            &mut rng,
-        );
-        if let Some(prior) =
-            localize_surface_from_overhead(&ov_img, cell.assumed_calibration(), 0.015)?
-        {
-            let tgt_t = Vector3::from_row_slice(&prior.tangent_world).normalize();
-            let tgt_n = Vector3::z();
-            let tgt_p = Vector3::from_row_slice(&prior.start_world_m)
+        let localized = if matches!(
+            cfg.stereo_rig,
+            StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+        ) {
+            let true_stereo_ext = cell
+                .true_calibration()
+                .inner()
+                .stereo_ext
+                .as_ref()
+                .context("true calibration missing stereo_ext rig")?;
+            let assumed_stereo_ext = cell
+                .assumed_calibration()
+                .inner()
+                .stereo_ext
+                .as_ref()
+                .context("assumed calibration missing stereo_ext rig")?;
+            let (assumed_ext_left, _) = cell.assumed_world_se3_cam_ext_stereo();
+            let img_l = render_surface_stereo_view(
+                &surface,
+                &(delta_0_inv * true_poses_0.world_se3_cam_ext_left),
+                &true_stereo_ext.left,
+                cfg.render.noise_std_dn.min(2.0),
+                &mut rng,
+            );
+            let img_r = render_surface_stereo_view(
+                &surface,
+                &(delta_0_inv * true_poses_0.world_se3_cam_ext_right),
+                &true_stereo_ext.right,
+                cfg.render.noise_std_dn.min(2.0),
+                &mut rng,
+            );
+            localize_surface_from_stereo_overhead(
+                &img_l,
+                &img_r,
+                assumed_stereo_ext,
+                &assumed_ext_left,
+            )?
+            .map(|p| {
+                let mut n = Vector3::from_row_slice(&p.normal_world).normalize();
+                if n.z < 0.0 {
+                    n = -n;
+                }
+                (
+                    p.start_world_m,
+                    p.end_world_m,
+                    p.tangent_world,
+                    [n.x, n.y, n.z],
+                    p.panel_length_m,
+                    format!(
+                        "stereo overhead start=({:.3}, {:.3}, {:.3}) len={:.1} mm",
+                        p.start_world_m[0],
+                        p.start_world_m[1],
+                        p.start_world_m[2],
+                        p.panel_length_m * 1000.0
+                    ),
+                )
+            })
+        } else {
+            let true_ext = &cell.true_calibration().inner().external;
+            let true_laser = &cell.true_calibration().inner().laser_plane;
+            let ov_img = render_surface_overhead_image(
+                &surface,
+                &(delta_0_inv * true_ext.parent_se3_camera),
+                true_ext,
+                Some(&(delta_0_inv * true_poses_0.world_se3_cam_eih)),
+                Some(true_laser),
+                cfg.render.noise_std_dn.min(2.0),
+                &mut rng,
+            );
+            localize_surface_from_overhead(&ov_img, cell.assumed_calibration(), 0.015)?.map(|p| {
+                (
+                    p.start_world_m,
+                    p.end_world_m,
+                    p.tangent_world,
+                    [0.0, 0.0, 1.0],
+                    p.panel_length_m,
+                    format!(
+                        "overhead PCA start=({:.3}, {:.3}) len={:.1} mm",
+                        p.start_world_m[0],
+                        p.start_world_m[1],
+                        p.panel_length_m * 1000.0
+                    ),
+                )
+            })
+        };
+
+        if let Some((start_w, end_w, tan_w, norm_w, _panel_len_m, detail)) = localized {
+            let tgt_t = Vector3::from_row_slice(&tan_w).normalize();
+            let tgt_n = Vector3::from_row_slice(&norm_w).normalize();
+            let tgt_p = Vector3::from_row_slice(&start_w)
                 + tgt_n * surf_cfg.desired_standoff_m
                 + tgt_t * surf_cfg.tool_lookahead_m;
             let tgt_cam = Isometry3::from_parts(
@@ -247,16 +324,11 @@ pub fn run_laser_scenario_with_sink(
                 desired_surface_camera_rotation(tgt_t, tgt_n),
             );
             controller.set_approach_target(tgt_cam);
-            planned_path_world_m.push(prior.start_world_m);
-            planned_path_world_m.push(prior.end_world_m);
+            planned_path_world_m.push(start_w);
+            planned_path_world_m.push(end_w);
             initial_overhead_event = Some(RecoveryEvent {
                 kind: RecoveryEventKind::OverheadCoarseLocalized,
-                detail: format!(
-                    "overhead PCA start=({:.3}, {:.3}) len={:.1} mm",
-                    prior.start_world_m[0],
-                    prior.start_world_m[1],
-                    prior.panel_length_m * 1000.0
-                ),
+                detail,
             });
         }
     }

@@ -14,11 +14,12 @@ use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
     CameraId, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
     ObservationEnvelope, ObservationStatus, ObservationSummary, RecoveryEvent, RecoveryEventKind,
-    StepRecord, TaskError,
+    StepRecord, StereoRigMode, TaskError,
 };
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
-    GlobalVerifyOutcome, LocalTrackerConfig, ReacquireConfig, build_global_contour_model,
+    GlobalVerifyOutcome, LocalTrackerConfig, PartPoseConfig, ReacquireConfig, StereoEdgeConfig,
+    StereoEdgeTracker, StereoPartPoseConfig, acquire_stereo_contour, build_global_contour_model,
     extract_line_lsd, extract_unknown_contour, find_global_proposal,
     make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
     track_local_edge, verify_global_proposal,
@@ -277,19 +278,59 @@ pub fn run_image_scenario_with_sink(
     mut frame_sink: Option<&mut dyn EihFrameSink>,
 ) -> Result<ExperimentLog> {
     let run_start = Instant::now();
-    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )?;
+    let part_plane = cfg.table_se3_part_plane();
     let mut rng = DeterministicRng::new(cfg.seed);
-    let table_z_m = cell.table_centre_world_m()[2];
 
     let ext_true = &cell.true_calibration().inner().external;
     let eih_true = &cell.true_calibration().inner().eye_in_hand;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let eih_cache = RayCache::build(&eih_true.params, eih_true.resolution)?;
+    let ext_stereo_caches = if matches!(
+        cfg.stereo_rig,
+        StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+    ) {
+        let rig = cell
+            .true_calibration()
+            .inner()
+            .stereo_ext
+            .as_ref()
+            .context("true calibration missing stereo_ext rig")?;
+        Some((
+            RayCache::build(&rig.left.params, rig.left.resolution)?,
+            RayCache::build(&rig.right.params, rig.right.resolution)?,
+        ))
+    } else {
+        None
+    };
+    let eih_stereo_caches = if matches!(
+        cfg.stereo_rig,
+        StereoRigMode::WristStereo | StereoRigMode::DualStereo
+    ) {
+        let rig = cell
+            .true_calibration()
+            .inner()
+            .stereo_eih
+            .as_ref()
+            .context("true calibration missing stereo_eih rig")?;
+        Some((
+            RayCache::build(&rig.left.params, rig.left.resolution)?,
+            RayCache::build(&rig.right.params, rig.right.resolution)?,
+        ))
+    } else {
+        None
+    };
 
     let true_poses_init = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
     let initial_table_se3_obj = cfg.initial_object_pose.to_isometry();
-    let initial_world_se3_obj = true_poses_init.world_se3_table * initial_table_se3_obj;
+    let initial_world_se3_obj =
+        true_poses_init.world_se3_table * part_plane * initial_table_se3_obj;
     let scene_shape = scene_shape_for_preset(cfg.shape_preset);
+    let table_z_m = cell.table_centre_world_m()[2];
 
     let ext_render_cfg = external_render_config(cfg);
     let ext_img = render_planar_image(
@@ -308,8 +349,9 @@ pub fn run_image_scenario_with_sink(
         .external
         .parent_se3_camera;
     let assumed_table = cell.assumed_calibration().inner().world_se3_table;
+    let mut active_world_se3_plane = assumed_table;
 
-    // E1 uses LSD external line extraction; E2/E4/E6 use Otsu or hybrid prior acquisition.
+    // E1 uses LSD external line extraction; E2/E4/E6 use ceiling stereo when configured, else Otsu or hybrid prior acquisition.
     let (prior_curve_opt, waypoints_world_m, tangents_world, prior_provenance) = if cfg.id
         == crate::ScenarioId::E1ExternalLineOpenLoop
     {
@@ -327,6 +369,78 @@ pub fn run_image_scenario_with_sink(
             tans.push(line.tangent_world);
         }
         (None, wps, tans, None)
+    } else if let Some((ref cache_l, ref cache_r)) = ext_stereo_caches {
+        let rig = cell
+            .assumed_calibration()
+            .inner()
+            .stereo_ext
+            .as_ref()
+            .context("assumed calibration missing stereo_ext rig")?;
+        let (assumed_ext_left, _) = cell.assumed_world_se3_cam_ext_stereo();
+        let img_l = render_planar_image(
+            cache_l,
+            cell.render_context(),
+            &true_poses_init.world_se3_cam_ext_left,
+            &initial_world_se3_obj,
+            &scene_shape,
+            &ext_render_cfg,
+            &mut rng,
+        );
+        let img_r = render_planar_image(
+            cache_r,
+            cell.render_context(),
+            &true_poses_init.world_se3_cam_ext_right,
+            &initial_world_se3_obj,
+            &scene_shape,
+            &ext_render_cfg,
+            &mut rng,
+        );
+        let stereo_cfg = StereoPartPoseConfig {
+            part_pose: PartPoseConfig {
+                max_scale_deviation: 0.40,
+                ..PartPoseConfig::default()
+            },
+            z_max_m: 1.80,
+            ..StereoPartPoseConfig::default()
+        };
+        let acq = acquire_stereo_contour(
+            &img_l,
+            &img_r,
+            rig,
+            &assumed_ext_left,
+            cfg.contour_offset_mm,
+            &stereo_cfg,
+        )?;
+        active_world_se3_plane = acq.world_se3_plane;
+
+        let wp_source = if cfg.contour.desired_lateral_offset_mm.abs() > 1e-6 {
+            &acq.offset_plane_mm
+        } else {
+            &acq.prior_plane_mm
+        };
+        let resampled = wp_source.resample(2.5)?;
+        let frames = resampled.frames(6.0)?;
+        let n_dir = if (active_world_se3_plane.rotation * Vector3::z()).z >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let mut wps = Vec::with_capacity(resampled.points().len());
+        let mut tans = Vec::with_capacity(resampled.points().len());
+        for (p, t) in resampled.points().iter().zip(&frames.tangents) {
+            let p_w = active_world_se3_plane
+                * Point3::new(
+                    mm_to_m(f64::from(p.x)),
+                    mm_to_m(f64::from(p.y)),
+                    n_dir * cfg.contour.desired_standoff_m,
+                );
+            let t_w =
+                active_world_se3_plane.rotation * Vector3::new(f64::from(t.x), f64::from(t.y), 0.0);
+            let tn = t_w.x.hypot(t_w.y).max(1e-12);
+            wps.push([p_w.x, p_w.y, p_w.z]);
+            tans.push([t_w.x / tn, t_w.y / tn]);
+        }
+        (Some(acq.prior_plane_mm), wps, tans, None)
     } else {
         let acq = acquire_external_contour_for_mode(
             &cfg.external_prior_mode,
@@ -428,7 +542,20 @@ pub fn run_image_scenario_with_sink(
     let mut latest_eih_frame: Option<(f64, Image<u8>, Isometry3<f64>)> = None;
     let mut last_eih_usable = true;
     let mut stop_event_emitted = false;
+    let mut wd_fault_emitted = false;
     let reacq_cfg = ReacquireConfig::default();
+    let mut stereo_edge_tracker = eih_stereo_caches.is_some().then(|| {
+        StereoEdgeTracker::new(
+            StereoEdgeConfig {
+                local: LocalTrackerConfig {
+                    reject_glare_stations: cfg.reject_glare_stations,
+                    ..LocalTrackerConfig::default()
+                },
+                ..StereoEdgeConfig::default()
+            },
+            Some(active_world_se3_plane),
+        )
+    });
 
     let n_steps = (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize;
     let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
@@ -454,7 +581,7 @@ pub fn run_image_scenario_with_sink(
         let true_table_se3_obj = cfg
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, t_sim);
-        let true_world_se3_obj = poses.world_se3_table * true_table_se3_obj;
+        let true_world_se3_obj = poses.world_se3_table * part_plane * true_table_se3_obj;
         let assumed_cam_pose_now = cell.assumed_world_se3_cam_eih(&q);
 
         let mut step_overlay = None;
@@ -541,95 +668,208 @@ pub fn run_image_scenario_with_sink(
                 |p| p.exposure_s,
             );
 
-            let eih_img = render_planar_image_with_motion(
-                &eih_cache,
-                cell.render_context(),
-                &poses.world_se3_cam_eih,
-                &true_world_se3_obj,
-                &scene_shape,
-                &render_cfg,
-                cam_vel_world,
-                exposure_s,
-                &mut rng,
-            );
-            if let Some(sink) = frame_sink.as_deref_mut() {
-                sink.on_eih_frame(step_idx, t_sim, &eih_img);
-            }
-            // Record every live eye-in-hand capture (occluded or not) with its exposure timestamp (H16).
-            latest_eih_frame = Some((t_sim, eih_img.clone(), assumed_cam_pose_now));
-
-            let tracker_cfg = LocalTrackerConfig {
-                reject_glare_stations: cfg.reject_glare_stations,
-                ..LocalTrackerConfig::default()
-            };
-
-            let outcome = if cfg.global_reloc_fps > 0.0 || prev_eih_img.is_some() {
-                let hier = track_hierarchical_edge(
-                    &eih_img,
-                    prev_eih_img.as_ref(),
-                    cell.assumed_calibration(),
-                    &assumed_cam_pose_now,
-                    active_prior_curve.as_ref().expect("checked some"),
-                    hint_s_mm,
-                    &tracker_cfg,
-                )?;
-                if hier.tier2_recovered {
-                    if let Some(shifted) = hier.shifted_prior_table_mm {
-                        active_prior_curve = Some(shifted);
-                    }
-                    recovery_event = Some(RecoveryEvent {
-                        kind: RecoveryEventKind::Tier2LocalRecovered,
-                        detail: "Tier-2 local registration recovered tracking".to_owned(),
-                    });
-                }
-                hier.track
-            } else {
-                track_local_edge(
-                    &eih_img,
-                    cell.assumed_calibration(),
-                    &assumed_cam_pose_now,
-                    active_prior_curve.as_ref().expect("checked some"),
-                    hint_s_mm,
-                    &tracker_cfg,
-                )?
-            };
-
-            if !occluded_now {
-                prev_eih_img = Some(eih_img);
-            }
-            hint_s_mm = outcome.updated_s_mm;
-            last_eih_usable = outcome.status.is_usable();
-            step_overlay = Some(outcome.overlay);
-
-            // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
-            if cfg.contour.use_delay_filter
-                && outcome.status.is_usable()
-                && let (Some(obs), Some(cur_curve)) =
-                    (outcome.observation.as_ref(), active_prior_curve.as_ref())
-                && let Some(ref_pt) = cur_curve.at(hint_s_mm as f32)
+            if let (Some(st_tracker), Some((cache_l, cache_r))) =
+                (stereo_edge_tracker.as_mut(), eih_stereo_caches.as_ref())
             {
-                let obs_t = assumed_table.inverse() * Point3::from(obs.edge_point_world_m);
-                let obs_mm = [m_to_mm(obs_t.x) as f32, m_to_mm(obs_t.y) as f32];
-                let dn = (obs_mm[0] - ref_pt.point.x) * ref_pt.normal.x
-                    + (obs_mm[1] - ref_pt.point.y) * ref_pt.normal.y;
-                if dn.abs() > 0.25 && dn.abs() < 12.0 {
-                    let shift = [0.6 * dn * ref_pt.normal.x, 0.6 * dn * ref_pt.normal.y];
-                    if let Ok(shifted) = shift_curve_table_mm(cur_curve, shift) {
-                        active_prior_curve = Some(shifted);
+                let rig = cell
+                    .assumed_calibration()
+                    .inner()
+                    .stereo_eih
+                    .as_ref()
+                    .context("assumed calibration missing stereo_eih rig")?;
+                let (assumed_left_now, _) = cell.assumed_world_se3_cam_eih_stereo(&q);
+                let eih_l = render_planar_image_with_motion(
+                    cache_l,
+                    cell.render_context(),
+                    &poses.world_se3_cam_eih_left,
+                    &true_world_se3_obj,
+                    &scene_shape,
+                    &render_cfg,
+                    cam_vel_world,
+                    exposure_s,
+                    &mut rng,
+                );
+                let eih_r = render_planar_image_with_motion(
+                    cache_r,
+                    cell.render_context(),
+                    &poses.world_se3_cam_eih_right,
+                    &true_world_se3_obj,
+                    &scene_shape,
+                    &render_cfg,
+                    cam_vel_world,
+                    exposure_s,
+                    &mut rng,
+                );
+                if let Some(sink) = frame_sink.as_deref_mut() {
+                    sink.on_eih_frame(step_idx, t_sim, &eih_l);
+                }
+                latest_eih_frame = Some((t_sim, eih_l.clone(), assumed_cam_pose_now));
+
+                let st_outcome = st_tracker.track(
+                    &eih_l,
+                    &eih_r,
+                    rig,
+                    &assumed_left_now,
+                    &active_world_se3_plane,
+                    active_prior_curve.as_ref().expect("checked some"),
+                    hint_s_mm,
+                    &cell.assumed_calibration().inner().uncertainty,
+                )?;
+                if let Some(updated_plane) = st_tracker.last_plane_world() {
+                    active_world_se3_plane = *updated_plane;
+                }
+                if !occluded_now {
+                    prev_eih_img = Some(eih_l);
+                }
+                hint_s_mm = st_outcome.updated_s_mm;
+                step_overlay = Some(st_outcome.overlay_left);
+
+                if st_outcome.diagnostics.watchdog_fault {
+                    last_eih_usable = false;
+                    let fault_detail = format!(
+                        "Stereo epipolar watchdog tripped (median_err={:.2} px)",
+                        st_outcome.diagnostics.median_epipolar_err_px
+                    );
+                    contour_ctrl.latch_stop(fault_detail.clone());
+                    if !wd_fault_emitted {
+                        wd_fault_emitted = true;
+                        recovery_event = Some(RecoveryEvent {
+                            kind: RecoveryEventKind::CrossSensorCalibrationFault,
+                            detail: fault_detail,
+                        });
+                    }
+                    edge_queue.push_capture(
+                        CameraId::EyeInHand,
+                        t_sim,
+                        assumed_cam_pose_now,
+                        &cfg.timing,
+                        &mut rng,
+                        ObservationStatus::Lost,
+                        0.0,
+                        None,
+                    );
+                } else {
+                    last_eih_usable = st_outcome.status.is_usable();
+                    if cfg.contour.use_delay_filter
+                        && st_outcome.status.is_usable()
+                        && let (Some(obs), Some(cur_curve)) =
+                            (st_outcome.observation.as_ref(), active_prior_curve.as_ref())
+                        && let Some(ref_pt) = cur_curve.at(hint_s_mm as f32)
+                    {
+                        let obs_t =
+                            active_world_se3_plane.inverse() * Point3::from(obs.edge_point_world_m);
+                        let obs_mm = [m_to_mm(obs_t.x) as f32, m_to_mm(obs_t.y) as f32];
+                        let dn = (obs_mm[0] - ref_pt.point.x) * ref_pt.normal.x
+                            + (obs_mm[1] - ref_pt.point.y) * ref_pt.normal.y;
+                        if dn.abs() > 0.25 && dn.abs() < 12.0 {
+                            let shift = [0.6 * dn * ref_pt.normal.x, 0.6 * dn * ref_pt.normal.y];
+                            if let Ok(shifted) = shift_curve_table_mm(cur_curve, shift) {
+                                active_prior_curve = Some(shifted);
+                            }
+                        }
+                    }
+                    edge_queue.push_capture(
+                        CameraId::EyeInHand,
+                        t_sim,
+                        assumed_cam_pose_now,
+                        &cfg.timing,
+                        &mut rng,
+                        st_outcome.status,
+                        st_outcome.quality,
+                        st_outcome.observation,
+                    );
+                }
+            } else {
+                let eih_img = render_planar_image_with_motion(
+                    &eih_cache,
+                    cell.render_context(),
+                    &poses.world_se3_cam_eih,
+                    &true_world_se3_obj,
+                    &scene_shape,
+                    &render_cfg,
+                    cam_vel_world,
+                    exposure_s,
+                    &mut rng,
+                );
+                if let Some(sink) = frame_sink.as_deref_mut() {
+                    sink.on_eih_frame(step_idx, t_sim, &eih_img);
+                }
+                // Record every live eye-in-hand capture (occluded or not) with its exposure timestamp (H16).
+                latest_eih_frame = Some((t_sim, eih_img.clone(), assumed_cam_pose_now));
+
+                let tracker_cfg = LocalTrackerConfig {
+                    reject_glare_stations: cfg.reject_glare_stations,
+                    ..LocalTrackerConfig::default()
+                };
+
+                let outcome = if cfg.global_reloc_fps > 0.0 || prev_eih_img.is_some() {
+                    let hier = track_hierarchical_edge(
+                        &eih_img,
+                        prev_eih_img.as_ref(),
+                        cell.assumed_calibration(),
+                        &assumed_cam_pose_now,
+                        active_prior_curve.as_ref().expect("checked some"),
+                        hint_s_mm,
+                        &tracker_cfg,
+                    )?;
+                    if hier.tier2_recovered {
+                        if let Some(shifted) = hier.shifted_prior_table_mm {
+                            active_prior_curve = Some(shifted);
+                        }
+                        recovery_event = Some(RecoveryEvent {
+                            kind: RecoveryEventKind::Tier2LocalRecovered,
+                            detail: "Tier-2 local registration recovered tracking".to_owned(),
+                        });
+                    }
+                    hier.track
+                } else {
+                    track_local_edge(
+                        &eih_img,
+                        cell.assumed_calibration(),
+                        &assumed_cam_pose_now,
+                        active_prior_curve.as_ref().expect("checked some"),
+                        hint_s_mm,
+                        &tracker_cfg,
+                    )?
+                };
+
+                if !occluded_now {
+                    prev_eih_img = Some(eih_img);
+                }
+                hint_s_mm = outcome.updated_s_mm;
+                last_eih_usable = outcome.status.is_usable();
+                step_overlay = Some(outcome.overlay);
+
+                // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
+                if cfg.contour.use_delay_filter
+                    && outcome.status.is_usable()
+                    && let (Some(obs), Some(cur_curve)) =
+                        (outcome.observation.as_ref(), active_prior_curve.as_ref())
+                    && let Some(ref_pt) = cur_curve.at(hint_s_mm as f32)
+                {
+                    let obs_t = assumed_table.inverse() * Point3::from(obs.edge_point_world_m);
+                    let obs_mm = [m_to_mm(obs_t.x) as f32, m_to_mm(obs_t.y) as f32];
+                    let dn = (obs_mm[0] - ref_pt.point.x) * ref_pt.normal.x
+                        + (obs_mm[1] - ref_pt.point.y) * ref_pt.normal.y;
+                    if dn.abs() > 0.25 && dn.abs() < 12.0 {
+                        let shift = [0.6 * dn * ref_pt.normal.x, 0.6 * dn * ref_pt.normal.y];
+                        if let Ok(shifted) = shift_curve_table_mm(cur_curve, shift) {
+                            active_prior_curve = Some(shifted);
+                        }
                     }
                 }
-            }
 
-            edge_queue.push_capture(
-                CameraId::EyeInHand,
-                t_sim,
-                assumed_cam_pose_now,
-                &cfg.timing,
-                &mut rng,
-                outcome.status,
-                outcome.quality,
-                outcome.observation,
-            );
+                edge_queue.push_capture(
+                    CameraId::EyeInHand,
+                    t_sim,
+                    assumed_cam_pose_now,
+                    &cfg.timing,
+                    &mut rng,
+                    outcome.status,
+                    outcome.quality,
+                    outcome.observation,
+                );
+            }
         }
 
         // Poll slow global relocalization queue and run the Geometric Consistency Gate
@@ -735,13 +975,15 @@ pub fn run_image_scenario_with_sink(
         };
         if command.status == ControllerStatus::Stopped && !stop_event_emitted {
             stop_event_emitted = true;
-            recovery_event = Some(RecoveryEvent {
-                kind: RecoveryEventKind::SafeStopLatched,
-                detail: command
-                    .reason
-                    .clone()
-                    .unwrap_or_else(|| "stopped".to_owned()),
-            });
+            if recovery_event.is_none() {
+                recovery_event = Some(RecoveryEvent {
+                    kind: RecoveryEventKind::SafeStopLatched,
+                    detail: command
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "stopped".to_owned()),
+                });
+            }
         }
 
         let (mut obs_summary, nees) = if cfg.controller == ControllerMode::ContourClosedLoop {
@@ -756,6 +998,7 @@ pub fn run_image_scenario_with_sink(
                         && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
                     {
                         let obj_cap = poses.world_se3_table
+                            * part_plane
                             * cfg
                                 .object_motion
                                 .table_se3_object(&cfg.initial_object_pose, env.capture_time_s);
@@ -832,8 +1075,11 @@ pub fn run_image_scenario_with_sink(
         let (eval_pose_obj, standoff_mm) = if cfg.contour.active_view.enabled {
             let cam_p = poses.world_se3_cam_eih.translation.vector;
             let cam_z = poses.world_se3_cam_eih.rotation * Vector3::z();
-            let t_hit = if cam_z.z.abs() > 1e-6 {
-                ((table_z_m - cam_p.z) / cam_z.z).clamp(0.05, 0.80)
+            let plane_o = true_world_se3_obj.translation.vector;
+            let plane_n = true_world_se3_obj.rotation * Vector3::z();
+            let denom = cam_z.dot(&plane_n);
+            let t_hit = if denom.abs() > 1e-6 {
+                ((plane_o - cam_p).dot(&plane_n) / denom).clamp(0.05, 0.80)
             } else {
                 cfg.contour.desired_standoff_m
             };
@@ -847,12 +1093,11 @@ pub fn run_image_scenario_with_sink(
                 m_to_mm(t_hit - cfg.contour.desired_standoff_m),
             )
         } else {
+            let cam_in_obj = true_world_se3_obj.inverse()
+                * Point3::from(poses.world_se3_cam_eih.translation.vector);
             (
                 true_world_se3_obj.inverse() * poses.world_se3_tcp,
-                m_to_mm(
-                    (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                        - cfg.contour.desired_standoff_m,
-                ),
+                m_to_mm(cam_in_obj.z - cfg.contour.desired_standoff_m),
             )
         };
         let tcp_xy_mm = [
