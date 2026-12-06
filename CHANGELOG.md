@@ -58,6 +58,11 @@ The **Added** entries were written when each feature landed and are kept as hist
 - `PriorProposal::semantic_anchor_px` (Rust and Python): it was written but never read. Prior JSON files that still contain the field load unchanged.
 
 ### Fixed
+- **H4:** `Cargo.lock` is committed (it was git-ignored); CI runs `cargo clippy` and `cargo test` with `--locked`, and the Pages workflow also triggers on lockfile changes.
+- **H7:** CI job `web` runs the Studio unit tests (`bun run test`, 4 Vitest files).
+- **H11 (comment only):** the doc comment of `ContourFollowerConfig::mahalanobis_gate_sq` now says what the default 11.34 is (99 % point of chi-square with 3 degrees of freedom) and what the gate compares; the value is unchanged.
+- Stale documentation: `docs/EXPERIMENTS.md` no longer lists G1 Studio views as missing; `docs/ECOSYSTEM.md` no longer repeats the upstream audit (one copy, in `docs/dev/upstream-gaps.md`); `docs/dev/system-design.md` drops an out-of-date ADR-number note; book chapter 13 no longer cites a status.md figure that has since been corrected.
+- `.gitignore` covers Claude Code agent worktrees and personal settings (`.claude/worktrees/`, `.claude/settings.local.json`).
 - `e3_false_proposal_rejection`: the gate now fails when `false_recovery_count > 0` (any accepted injected false proposal fails any scenario). The scenario still passes with a count of 0.
 - `e2_hybrid_textured_ablation` advertised a closed-loop default controller but runs open-loop; the metadata now matches, and a test checks every scenario's advertised controller and fidelity against its preset.
 - `ml/`: `get_backend("sam2")` silently returned the NumPy threshold backend. Planned learned backends (`sam2`, `sam3`, `dino`) now raise `NotImplementedError` (HTTP 501). The "72nd intensity percentile" error text now describes the threshold actually used.

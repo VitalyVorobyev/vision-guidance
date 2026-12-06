@@ -57,7 +57,9 @@ pub struct ContourControlConfig {
     /// Maximum allowable total 1-sigma lateral uncertainty before holding (mm).
     #[serde(default = "default_max_sigma_lat")]
     pub max_sigma_lat_mm: f64,
-    /// Squared Mahalanobis innovation gate threshold (chi-square, 2 DOF).
+    /// Squared Mahalanobis gate threshold on the frame-to-frame measurement change.
+    /// The default 11.34 is the 99 % point of chi-square with 3 degrees of freedom
+    /// (the 2-DOF value would be 9.21). See backlog item H11.
     #[serde(default = "default_mahalanobis_gate_sq")]
     pub mahalanobis_gate_sq: f64,
     /// Prior expected lateral disturbance 1-sigma for Kalman gain scaling (mm).

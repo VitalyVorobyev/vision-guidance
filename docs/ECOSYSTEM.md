@@ -32,12 +32,6 @@ Upstream references: [module documentation](https://github.com/VitalyVorobyev/vi
 
 Verify nalgebra versions, metre/mm units, image-centre conventions, transform direction and calibration model support (including tilted sensors) across the actual versions. Etendue's documented geometry uses metres, while vision-metrology's metric module uses millimetres. Use explicit conversion tests. Check whether a shared projection model can be used rather than silently discarding distortion or tilt. Pin reproducible versions or commits for experiments, and verify upstream licenses including pretrained weights and robot assets. Do not require all repositories as direct runtime dependencies: integrate each only where it provides immediate value.
 
-## Upstream Audit (2026-12-03)
+## Upstream audit
 
-Audited local checkouts and published crate/npm registries before bootstrapping `vision-guidance`:
-
-- **`etendue`** (pinned rev `c412a90574de95efd1d8cfc2fd1e78f7bac01d85`): not published on crates.io; consumed via Git. Hard-pins `nalgebra = "0.34"` and `vision-calibration-core = "=1.0.0-rc.1"` (re-exported as `etendue_core::calibration`). `RobotModel` (`from_urdf_str`, `tcp_pose`, `tcp_jacobian`, `manipulability`, `ik`, `link_poses`) and `FrameGraph::resolve` already support per-step incremental queries; `scenario` baking is batch stop-and-shoot and `FrameGraph` does not animate non-robot parts, so `vg-sim` adds incremental actuation, dynamic workpieces, and delayed/lossy observation queues on top.
-- **`vision-metrology`** (pinned rev `74faeee364c224157bedd55f5e2b4fac999c64e2`): the guidance geometry track is **already merged on `main`** (PRs through `#169`), including `curve` (`Curve`, `Curve::to_plane`, `Curve::offset`, `OffsetCurve`, `OffsetDefectKind`), `measure::EdgeTracker` (open and closed priors), `segment::boundaries_of_mask`, `fit`, `lsd`, and `metric`. Crates.io `0.2.0` predates `curve`, so we pin the Git commit. `vision-metrology::metric::CameraModel` does not support Scheimpflug sensor tilt; `vg_core::bridge` explicitly rejects tilted sensors rather than silently dropping tilt.
-- **`lab-ui`** (`@vitavision/*`): `ui`, `workbench`, `stage2d`, `overlays`, `charts`, `three`, and `three-react` are published on npm and consumed directly by `web/`.
-- See [`docs/dev/upstream-gaps.md`](dev/upstream-gaps.md) for full details.
-
+The audited state of `etendue`, `vision-metrology`, `calibration-rs` and `lab-ui` (pinned revisions, what is present and missing upstream) is kept in one place: [`docs/dev/upstream-gaps.md`](dev/upstream-gaps.md). Upstream work items are tracked in [`docs/BACKLOG.md`](BACKLOG.md).
