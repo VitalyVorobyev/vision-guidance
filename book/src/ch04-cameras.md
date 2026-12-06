@@ -174,7 +174,7 @@ At tier B the simulator renders an 8-bit grey-level image, and the real percepti
 has to find the part in it. The renderer is `render_shape_image` in
 `crates/vg-sim/src/raster.rs`. It is a small analytic ray caster, not a general
 renderer, and it is fast enough to run inside the control loop (a 5 s run with 125
-images takes about a second).
+images takes about one and a half seconds in a release build).
 
 For each pixel:
 
@@ -202,6 +202,9 @@ let mut val = cfg.bg_dn + cfg.grad_x_dn_per_m * px_m + contrast * alpha;
    with $\sigma_e = 0.24$ mm by default. The grey value blends background (42 DN) and
    part (192 DN) by $\alpha$, plus a linear illumination gradient across the scene.
    ("DN" is digital number, the 0–255 grey level.)
+   This is the edge profile of the *flat* shading model. The default, *lit* model
+   (below) keeps it to split a pixel between the part's top face, its side wall and
+   the table, and replaces the two constant grey levels by shaded ones.
 5. **Optional effects**, each switched on by a scenario: procedural surface texture,
    glare spots (Gaussian blobs, optionally with a specular lobe), a rectangular
    occluder, and motion blur.
@@ -211,6 +214,41 @@ let mut val = cfg.bg_dn + cfg.grad_x_dn_per_m * px_m + contrast * alpha;
 **Motion blur** is produced by rendering the scene from several camera positions spread
 over the exposure time and averaging them. Only the camera's translation during the
 exposure is used; its rotation is ignored.
+
+### The lit cell
+
+Since [ADR 0012](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/adr/0012-lit-cell-sensor-model.md)
+the default shading (`Shading::Lit`, in `crates/vg-sim/src/lighting.rs`) models a
+small, explicit cell instead of two grey levels on an infinite plane. One rectangular
+Lambertian panel, 0.8 × 0.6 m, hangs 1.3 m above a finite matte table (0.60 × 0.50 m,
+with seeded grain and faint scratches), and a room ambient term adds a quarter of the
+irradiance at the table centre. The part is brushed metal, 3 mm thick; its top face is
+the work plane $z = 0$ that perception assumes, so the geometry of the previous
+sections is unchanged, and the tabletop lies 3 mm below it. Per pixel the ray is
+intersected with the top face, the tabletop and the floor, and:
+
+- **Direct light on horizontal surfaces** is Lambert's contour integral over the edges
+  of the panel, which gives the exact irradiance from a polygonal area light. The
+  side walls use 4 × 4 stratified samples of the panel instead.
+- **The part's soft shadow** on the table uses the same 16 panel samples, evaluated only
+  near an edge, together with a contact ambient-occlusion term at the foot of the wall.
+- **The top face reflects the panel**: an anisotropic GGX highlight (rougher across the
+  brushing direction than along it), evaluated at a representative point
+  of the panel with the roughness widened by the panel's angular size.
+- **Normalisation.** The shaded value is divided by the irradiance at the table centre,
+  so `bg_dn` and `fg_dn` keep their meaning: the grey levels of the table and of the
+  part at nominal irradiance. Ramp, sine texture, glare spots, occluder, noise and motion
+  blur are applied on top, as before.
+- **Band limit.** No surface texture is finer than a pixel's footprint on the table
+  (about 0.6–0.8 mm). Brush marks finer than that aliased into long stripes that the
+  line detector merged into one "line" along the middle of a bar, so the brush residue is
+  1.2 mm across with 0.8 % contrast, below the noise.
+
+The lit model costs about three to four times as much per frame as the flat one. It is
+still tier B: an analytic rasteriser with one explicit light, not a physically based
+renderer. Every tier B number in this book was re-measured under it; the L1 study of
+chapter 11 is the exception and stays on `Shading::Flat`, whose output is bit-identical to
+the earlier renderer.
 
 ![A 320 by 240 grey-level image of a bright L-shaped part on a dark background, displaced and rotated from the image centre.](figures/tierb-start.png)
 
@@ -223,7 +261,9 @@ from the goal.*
 *Figure 4.3 — The image at 2.0 s of the same run, after convergence: the camera is
 0.30 m above the part origin and aligned with the part axes. Both frames were saved
 from the running server (`/api/runs/{id}/frame/{step}`, source `tracker_input`) and are
-unmodified.*
+unmodified. They were rendered with the earlier flat shading model (before ADR 0012);
+the lit model shows the same part with a side wall, a soft shadow on a grained table and
+a brushed highlight.*
 
 ### What tier B does not model
 
@@ -237,12 +277,21 @@ This list matters more than the list of what it does.
   edge profile stands in for the integration a real pixel performs.
 - **Noise is additive Gaussian and signal-independent.** Real sensors have shot noise
   that grows with brightness, fixed-pattern noise and quantisation effects.
-- **No vignetting, no rolling shutter, no colour, no shadows, no inter-reflections.**
-- **Flat parts.** The part has no thickness, so there are no side walls, no
-  self-occlusion and no parallax between top and bottom edges. (The laser-seam
-  scenarios of chapter 7 use a separate surface model, `crates/vg-sim/src/surface.rs`.)
-- **The scene is one bright part on a dark background.** There is no clutter and no
-  second object. Finding the part is therefore far easier than in a real cell.
+- **No vignetting, no rolling shutter, no colour, no inter-reflections.** The only
+  shadow is the part's own on the table; there is one light and a constant ambient
+  term.
+- **No robot in the image.** The arm and the tool are not rendered: they never occlude
+  the part or shade it.
+- **Simple parts.** A part is a plate of constant thickness (3 mm) with vertical walls;
+  its top face is the work plane. There is no bevel, no chamfer and no part whose height
+  varies. (The laser-seam scenarios of chapter 7 use a separate surface model,
+  `crates/vg-sim/src/surface.rs`, which the lit model does not shade.)
+- **Band-limited textures.** Grain, scratches and brush marks are kept coarser than a
+  pixel. A real brushed part with visible streaks can break the line detector in a way
+  these images cannot show.
+- **The scene is one part on a plain table.** There is no clutter and no second object
+  (except in the scenarios that add one on purpose). Finding the part is therefore far
+  easier than in a real cell.
 
 A measurement made on these images shows that the geometry, the timing and the
 algorithms are consistent. It does not show that the perception would work on a real
@@ -292,18 +341,18 @@ vg-cli run g1_pose_reach_nominal --law pbvs
 ```
 
 ```text
-scenario=g1_pose_reach_nominal fidelity=SyntheticImage seed=702 steps=500 sim=4.99s wall=902.10ms success=true
+scenario=g1_pose_reach_nominal fidelity=SyntheticImage seed=702 steps=500 sim=4.99s wall=1570.12ms success=true
   ...
   pose reach: law=pbvs estimator=false start_offset=63.9mm/14.0deg part_pose=[-16.9, 10.6]mm 7.2deg
-  final: pos=0.025mm rot=0.023deg (tolerance 1mm / 0.5deg) success=true converge=1.77s path=68.5mm peak=141.6mm/s fov_exit=false lost_frames=0/125 saturated_steps=18 singularity_steps=0 stopped=false
-  first part-pose measurement: err=0.018mm / 0.007deg (over the run: rms 0.022mm / 0.021deg, n=125)
+  final: pos=0.025mm rot=0.021deg (tolerance 1mm / 0.5deg) success=true converge=1.77s path=68.5mm peak=141.6mm/s fov_exit=false lost_frames=0/125 saturated_steps=18 singularity_steps=0 stopped=false
+  first part-pose measurement: err=0.018mm / 0.006deg (over the run: rms 0.022mm / 0.020deg, n=125)
 ```
 
 The last line is the subject of this chapter. In each of the 125 images the perception
 code (`vg_perception::measure_part_pose`; chapter 6) found the outline
 of the bracket, lifted it to the assumed table plane by the ray–plane intersection
 above, and fitted the known part shape to it. The evaluator compared each measured part
-pose with the true one: 0.022 mm and 0.021° RMS. With one pixel covering 0.58 mm, that
+pose with the true one: 0.022 mm and 0.020° RMS. With one pixel covering 0.58 mm, that
 is about 1/26 of a pixel. (Tier B, scenario `g1_pose_reach_nominal`, seed 702, one run,
 125 measurements.)
 
@@ -319,7 +368,7 @@ vg-cli run g1_pose_reach_calib_mismatch --law pbvs
 ```
 
 ```text
-  first part-pose measurement: err=2.105mm / 1.002deg ...
+  first part-pose measurement: err=2.103mm / 1.005deg ...
 ```
 
 Here the true camera is displaced by (2, −1.5, 3) mm and rotated by 1° about the

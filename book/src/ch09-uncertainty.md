@@ -220,44 +220,51 @@ cargo test --release -p vg-eval --test uncertainty_control -- --nocapture
 ```
 
 ```text
-E4 nominal: nees=0.018 cov95=100.0% ct_rms=0.485mm
-E4 calibrated mismatch: nees=0.221 cov95=100.0%
+E4 nominal: nees=0.031 cov95=100.0% ct_rms=0.476mm
+E4 calibrated mismatch: nees=0.181 cov95=100.0%
 ```
 
 ![Scatter chart of the lateral measurement error of each of 90 camera frames against time. All points lie within plus or minus 0.07 mm of zero. A shaded band from minus 0.668 to plus 0.668 mm marks the reported 95 percent interval, about ten times wider than the scatter.](figures/sigma.svg)
 
 *Figure 9.1 — Actual lateral measurement error per frame (dots) and the reported
 ±1.96σ interval (band). Tier B, scenario `e4_eye_in_hand_contour_follow`, seed 401,
-one run, 90 frames.*
+one run, 90 frames, measured under the flat shading model (before ADR 0012). Under
+the lit model the dots move up by about 0.06 mm (text below); the band is unchanged.*
 
-**Clean image, exact calibration: conservative by a factor of eight.** The measured
-errors have an RMS of 0.041 mm and never exceed 0.071 mm. The reported standard
-deviation is 0.341 mm. The NEES is 0.018 where 1 would be consistent, and the coverage
+**Clean image, exact calibration: conservative by a factor of five.** The measured
+errors have an RMS of 0.067 mm and never exceed 0.092 mm; most of that is a constant
+offset of +0.062 mm, which the lit images introduce (under the flat model: RMS
+0.041 mm, maximum 0.071 mm, no offset). The reported standard
+deviation is 0.341 mm. The NEES is 0.031 where 1 would be consistent, and the coverage
 is 100 % where 95 % would be. The reason is the calibration term: the simulation's
 calibration is exact in this scenario, so the 0.340 mm allowed for it describes an
 error that is not present.
 
 **With the calibration error the term is meant for: still conservative.** The second
 line of output is a run in which the true hand-eye transform differs from the assumed
-one by 0.25 mm and 0.15°. The measurements now carry a constant bias of −0.22 mm,
-inside the stated 0.34 mm. NEES 0.221, coverage 100 %. The covariance "covers" the
+one by 0.25 mm and 0.15°. Under the flat model the measurements then carried a constant bias of −0.22 mm,
+inside the stated 0.34 mm; NEES 0.221. Under the lit model: NEES 0.181, coverage 100 %. The covariance "covers" the
 bias, in the sense that the error is within the band. But the error is the same in
-every frame, which a variance cannot express, and the tracking result is worse (0.585
-mm RMS against 0.485 mm) without any change in the reported uncertainty.
+every frame, which a variance cannot express, and the tracking result was worse (0.585
+mm RMS against 0.485 mm, flat model) without any change in the reported uncertainty.
 
 **Under strong glare: overconfident.** In `e4_active_glare_avoidance` (tier B, seed
-505) specular highlights lie on the edge. With the camera held perpendicular, the
-measurement error has an RMS of 0.69 mm with a mean of about −0.6 mm, while the
-reported standard deviation stays at 0.342 mm. NEES 2.04, coverage 59 %. With the
+505) specular highlights lie on the edge. Under the flat model, with the camera held perpendicular, the
+measurement error had an RMS of 0.69 mm with a mean of about −0.6 mm, while the
+reported standard deviation stayed at 0.342 mm: NEES 2.04, coverage 59 %. With the
 viewpoint adaptation of chapter 10 switched on: error RMS 0.89 mm, NEES 4.25,
-coverage 63.5 %. The glare shifts the detected edge systematically; neither the
-residual RMS nor the saturation factor captures a shift of the whole curve. (These
-figures come from logs of single runs made for this book with the scenario's
+coverage 63.5 %. Under the lit model the adaptive run gives error RMS 0.63 mm with a
+mean of −0.49 mm over its 76 frames, sigma 0.340–0.351 mm, NEES 1.79 and coverage
+66.9 % (`nees_mean` and `uncertainty_coverage_95_pct` in the log written by
+`vg-cli run e4_active_glare_avoidance --out log.json`); the fixed-view case was not
+re-measured. The glare shifts the detected edge systematically; neither the
+residual RMS nor the saturation factor captures a shift of the whole curve. (The
+fixed-view figures come from logs of single runs made for this book with the scenario's
 configuration; they are not printed by a repository command.)
 
 So the reported covariance is not calibrated in either direction. It is a fixed
 allowance that is generous when nothing is wrong and insufficient when the image is
-actually bad. The project's status file states the first half (NEES 0.018–0.221,
+actually bad. The project's status file states the first half (NEES 0.031–0.181,
 "conservative"); the overconfident case under glare is a finding of this chapter.
 
 ## Using uncertainty in control
@@ -369,9 +376,9 @@ vg-cli run e4_uncertainty_ablation
 ```
 
 ```text
-scenario=e4_uncertainty_ablation fidelity=SyntheticImage seed=406 steps=450 sim=4.49s wall=1096.91ms success=true
-  cross_track: rms=0.2522mm p95=0.4748mm max=0.5208mm | yaw: rms=2.3427deg max=4.0115deg | standoff_rms=0.0014mm
-  coverage=99.6% lost_steps=2 mean_lat=39.9ms min_manip=0.07280 sat=74.7% final_pos=0.1304mm
+scenario=e4_uncertainty_ablation fidelity=SyntheticImage seed=406 steps=450 sim=4.49s wall=2972.43ms success=true
+  cross_track: rms=0.1921mm p95=0.3370mm max=0.4439mm | yaw: rms=2.6179deg max=4.4390deg | standoff_rms=0.0014mm
+  coverage=99.6% lost_steps=2 mean_lat=39.9ms min_manip=0.07283 sat=57.8% final_pos=0.0440mm
 ```
 
 That is the covariance-aware policy, the scenario's default. `vg-cli` has no switch for
@@ -379,33 +386,37 @@ the policy; the three-way comparison is a test (the same command as above) and c
 made interactively in the Studio:
 
 ```text
-Glare ablation: Nominal ct=0.267/0.566mm jerk=701.5 | Heur ct=0.131/0.325mm jerk=405.5 | CovAware ct=0.252/0.521mm jerk=737.5
+Glare ablation: Nominal ct=0.188/0.434mm jerk=473.7 cov=99.6% | Heur ct=0.134/0.230mm jerk=459.7 cov=99.6% | CovAware ct=0.192/0.444mm jerk=470.0 cov=99.6%
 ```
 
-| Policy | Cross-track RMS (mm) | Maximum (mm) | Jerk (rad/s³) | Steps in `Hold` | Progress at end |
+| Policy | Cross-track RMS (mm) | Maximum (mm) | Jerk (rad/s³) | Steps in `Hold` (flat model) | Progress at end (flat model) |
 |---|---:|---:|---:|---:|---:|
-| Nominal | 0.267 | 0.566 | 701.5 | 0 | 0.284 |
-| Heuristic gate | 0.131 | 0.325 | 405.5 | 300 of 450 | 0.096 |
-| Covariance-aware | 0.252 | 0.521 | 737.5 | 0 | 0.273 |
+| Nominal | 0.188 | 0.434 | 473.7 | 0 | 0.284 |
+| Heuristic gate | 0.134 | 0.230 | 459.7 | 300 of 450 | 0.096 |
+| Covariance-aware | 0.192 | 0.444 | 470.0 | 0 | 0.273 |
 
-(Tier B, seed 406, one run each. "Progress" is `final_progress_frac`, the normalised progress
-along the task path at the last step; the hold counts and progress values are from logs made for this
-book.)
+(Tier B, lit cell model, seed 406, one run each. "Progress" is `final_progress_frac`, the
+normalised progress along the task path at the last step. The hold counts and progress
+values are from logs made for this book under the earlier flat shading model and were
+not re-measured; under the lit model the covariance-aware run, the scenario's default,
+ends at 0.278. Under the flat model the three cross-track figures were 0.267, 0.131 and
+0.252 mm.)
 
 Read plainly:
 
-- **The covariance-aware policy does not beat the heuristic gate.** 0.252 mm against
-  0.131 mm.
-- **Against no policy at all it gains 0.015 mm**, 6 %, with slightly higher jerk. On
-  four further seeds (407–410) the cross-track RMS for nominal and covariance-aware was
-  0.308/0.293, 0.251/0.274, 0.253/0.259 and 0.288/0.263 mm: better on three of five
-  seeds including 406, worse on two. The difference is within the variation between
-  seeds. **No benefit is demonstrated.**
-- **The heuristic gate's figure is not a like-for-like win either.** It holds on 300
-  of 450 steps and covers one third of the distance. A robot that stands still for two
-  thirds of the run accumulates little error. Its advantage in RMS is bought with
-  throughput, and the comparison does not normalise for it. On the other seeds its
-  progress was likewise 0.093–0.098 against 0.27–0.28.
+- **The covariance-aware policy does not beat the heuristic gate.** 0.192 mm against
+  0.134 mm.
+- **Against no policy at all it gains nothing.** On this seed it is 0.004 mm *worse*
+  than nominal (under the flat model it was 0.015 mm better). A ten-seed study
+  (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`, seeds
+  `406 + 7919·k`) finds covariance-aware better on 5 of 10 seeds under the flat model
+  (mean margin −0.010 mm) and 6 of 10 under the lit model (mean +0.003 mm): chance level.
+  **No benefit is demonstrated**, and the test no longer asserts one.
+- **The heuristic gate's figure is not a like-for-like win either.** Under the flat
+  model it held on 300 of 450 steps and covered one third of the distance (on four more
+  seeds, 407–410, its progress was likewise 0.093–0.098 against 0.27–0.28). A robot
+  that stands still for two thirds of the run accumulates little error. Its advantage
+  in RMS is bought with throughput, and the comparison does not normalise for it.
 - **The comparison has a confound.** The runner switches the tracker's glare-station
   rejection (chapter 6) off for the `Nominal` policy and on for the other two. The
   "nominal" row therefore differs from the others in perception as well as in control.
@@ -431,8 +442,9 @@ a damaged image.
 - **The covariance is a model with fixed allowances, not a propagation.** The table
   above lists the simplifications; the lateral–yaw covariance is zero by
   construction.
-- **Not calibrated.** NEES 0.018 on clean images (conservative), 2–4 under strong
-  glare (overconfident). All single runs, tier B.
+- **Not calibrated.** NEES 0.031 on clean images (conservative), 1.8 under strong
+  glare with coverage 67 % (overconfident; 2–4 under the earlier flat model). All single
+  runs, tier B.
 - **A calibration error larger than its prior makes it grossly overconfident.** In the
   tier A scenario `e0_calibration_mismatch` (3 mm and 1.5° hand-eye error against a
   prior of 0.34 mm) the logged summary gives a mean NEES of 102 and a coverage of 0 %

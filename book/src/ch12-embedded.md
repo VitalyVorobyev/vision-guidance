@@ -127,12 +127,12 @@ cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture
 ```
 
 ```text
-Replay ingestion (synthetic frames): steps=15 ct_rms=0.187mm usable=15
+Replay ingestion (synthetic frames): steps=15 ct_rms=0.179mm usable=15
 ```
 
 The test renders 15 frames of an E4 run with the simulator, writes them as PNG files
 with a manifest (`write_synthetic_replay_dataset`, which tags the dataset
-`SyntheticImage`), and replays them: 15 of 15 frames tracked, 0.187 mm RMS against the
+`SyntheticImage`), and replays them: 15 of 15 frames tracked, 0.179 mm RMS against the
 true shape. (Tier B, 15 frames, one run.) This shows that the format round-trips and
 that the tracker gives the same kind of result on a stored PNG as on an image in
 memory. Since the frames come from the same rasteriser, it says nothing about recorded

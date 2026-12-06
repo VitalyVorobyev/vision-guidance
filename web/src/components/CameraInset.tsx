@@ -133,7 +133,8 @@ export function CameraInset() {
         aria-label={`${label} camera at the playhead; click to make it the main view`}
       >
         {shown ? (
-          <FrameView frame={shown} pose={pose} />        ) : (
+          <FrameView frame={shown} pose={pose} />
+        ) : (
           <span className="absolute inset-0 grid place-items-center text-[11px] text-fg-muted">Loading…</span>
         )}
       </button>

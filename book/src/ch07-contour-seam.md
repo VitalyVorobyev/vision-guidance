@@ -284,15 +284,15 @@ vg-cli compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
 ```
 
 ```text
-Delta: cross_track_rms=-0.9810mm (3.02x improvement), yaw_rms=-0.4297deg
+Delta: cross_track_rms=-0.9729mm (3.05x improvement), yaw_rms=-0.3205deg
 ```
 
 Here the outline of a kidney-shaped part is first extracted from the overhead camera,
 then followed with the wrist camera at 20 frames per second; the part is shifted by
-4.5 mm and 2° at 2.0 s. Closed loop: 0.485 mm RMS, maximum 2.74 mm, 0.27 mm at the end.
-Open loop: 1.466 mm RMS, 3.33 mm at the end. (Tier B, seed 401, one run each.)
+4.5 mm and 2° at 2.0 s. Closed loop: 0.476 mm RMS, maximum 2.75 mm, 0.24 mm at the end.
+Open loop: 1.449 mm RMS, 3.29 mm at the end. (Tier B, seed 401, one run each.)
 
-The maximum of 2.74 mm in the closed-loop run is the disturbance itself, seen for the
+The maximum of 2.75 mm in the closed-loop run is the disturbance itself, seen for the
 few frames it takes to react. A closed loop cannot prevent an error it has not yet
 observed; it bounds how long the error lasts.
 

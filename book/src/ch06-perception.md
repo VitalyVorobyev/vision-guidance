@@ -427,19 +427,21 @@ vg-cli e2-suite
 
 ```text
 E2 Unknown Contour Suite (seed=202, success=true)
-  kidney                 stair_rms=0.3484mm refined_rms=0.0275mm max=0.1006mm holes=0 distractors_ignored=0 fold_detected=true
-  bracket_l              stair_rms=0.3719mm refined_rms=0.0423mm max=0.1879mm holes=0 distractors_ignored=0 fold_detected=true
-  plate_with_hole        stair_rms=0.3715mm refined_rms=0.0359mm max=0.1120mm holes=1 distractors_ignored=0 fold_detected=true
-  plate_with_distractor  stair_rms=0.3635mm refined_rms=0.0385mm max=0.1206mm holes=0 distractors_ignored=1 fold_detected=false
+  kidney                 stair_rms=0.3488mm refined_rms=0.0465mm max=0.1350mm holes=0 distractors_ignored=0 fold_detected=true
+  bracket_l              stair_rms=0.3708mm refined_rms=0.0533mm max=0.2048mm holes=0 distractors_ignored=0 fold_detected=true
+  plate_with_hole        stair_rms=0.3735mm refined_rms=0.0529mm max=0.1688mm holes=1 distractors_ignored=0 fold_detected=true
+  plate_with_distractor  stair_rms=0.3661mm refined_rms=0.0562mm max=0.1497mm holes=0 distractors_ignored=1 fold_detected=false
 ```
 
 Four shapes are rendered into the overhead camera (one pixel covers 0.76 mm on the
 table) and their outlines extracted. The evaluator measures the distance of every
 outline point from the true analytic boundary. The staircase is off by 0.35–0.37 mm
 RMS, about half a pixel, as expected from tracing along pixel cracks. The refined
-outline is off by 0.03–0.04 mm RMS, about 1/20 of a pixel, and at most 0.19 mm. The
+outline is off by 0.05–0.06 mm RMS, about 1/15 of a pixel, and at most 0.20 mm. The
 largest errors are at the concave corner of the L-bracket, where the smoother rounds
-what should be sharp. (Tier B, seed 202, one image per shape.)
+what should be sharp. (Tier B, lit cell model, seed 202, one image per shape. Under the
+earlier flat model, with no side wall, shadow or texture on the part, the refined
+outlines were 0.03–0.04 mm RMS.)
 
 `holes=1` shows that the hole of the third shape was found and not mistaken for a
 part; `distractors_ignored=1` that a second, smaller object was passed over by the
@@ -456,13 +458,13 @@ vg-cli run e1_external_line_open_loop
 ```
 
 ```text
-scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=280 sim=2.79s wall=31.19ms success=true
-  cross_track: rms=0.0443mm p95=0.1110mm max=0.1788mm | yaw: rms=0.0038deg max=0.0039deg | standoff_rms=0.0659mm
+scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=280 sim=2.79s wall=54.43ms success=true
+  cross_track: rms=0.0391mm p95=0.1027mm max=0.1714mm | yaw: rms=0.0064deg max=0.0064deg | standoff_rms=0.0657mm
 ```
 
 One overhead image, one detected segment, lifted to the table and followed open-loop
-by the robot (chapter 7 explains "open-loop"). The camera ends up 0.044 mm RMS from the
-true edge and 0.004° off its direction: this is the accuracy of the line measurement
+by the robot (chapter 7 explains "open-loop"). The camera ends up 0.039 mm RMS from the
+true edge and 0.006° off its direction: this is the accuracy of the line measurement
 and of the calibration together, with nothing moving in the scene. (Tier B, seed 201,
 one run.)
 
@@ -473,26 +475,26 @@ vg-cli e2-hybrid
 ```
 
 ```text
-E2 Coarse-Prior-to-Subpixel Ablation, simulated prior (seed=203, improvement=3.09x, success=true)
-  otsu_textured_clutter    acq_rms=Some(94.54220185109277) run_rms=None run_max=None
-  hybrid_textured_clutter  acq_rms=Some(0.47430744817215353) run_rms=None run_max=None
+E2 Coarse-Prior-to-Subpixel Ablation, simulated prior (seed=203, improvement=2.88x, success=true)
+  otsu_textured_clutter    acq_rms=Some(94.49688211083856) run_rms=None run_max=None
+  hybrid_textured_clutter  acq_rms=Some(0.43409229932357984) run_rms=None run_max=None
   coarse_mask_only         acq_rms=None run_rms=Some(1.4141552521253395) run_max=Some(2.9173660039861105)
-  hybrid_subpixel          acq_rms=None run_rms=Some(0.4573630151661203) run_max=Some(0.5764929258233735)
-  frozen_json_hybrid       acq_rms=None run_rms=Some(0.4573630151661203) run_max=Some(0.5764929258233735)
+  hybrid_subpixel          acq_rms=None run_rms=Some(0.4917793840544407) run_max=Some(0.574627121889618)
+  frozen_json_hybrid       acq_rms=None run_rms=Some(0.4917793840544407) run_max=Some(0.574627121889618)
 ```
 
 The first row is the failure. On a textured scene with a bright distractor the
 threshold-and-largest-region rule selects the wrong object, and the "outline" is
 94.5 mm from the part. The second row starts from the simulated prior on the same
-image and ends 0.47 mm RMS from the true boundary. The comparison is not between a
+image and ends 0.43 mm RMS from the true boundary. The comparison is not between a
 classical and a learned method: **the simulated prior is derived from ground truth**
 and cannot select the wrong object. The row shows that the refinement stage recovers a
 subpixel outline from a boundary several pixels wrong, on a textured image.
 
 The lower three rows trace the outline with the robot, open-loop. Following the
-unrefined prior gives 1.41 mm RMS; following the refined outline 0.46 mm, a factor of
-3.09. The last row replays the same prior from a file and is identical by construction.
-(Tier B, seed 203, one run each.) The 0.46 mm is larger than the 0.03 mm of the first
+unrefined prior gives 1.41 mm RMS; following the refined outline 0.49 mm, a factor of
+2.88 (3.09 under the earlier flat model; the scenario's gate asks for 2.5). The last row replays the same prior from a file and is identical by construction.
+(Tier B, seed 203, one run each.) The 0.49 mm is larger than the 0.05 mm of the first
 showcase because this scene has texture, a softer edge ($\sigma_e = 0.34$ mm) and more
 noise (6.5 grey levels), and because the figure includes the motion of the robot.
 
