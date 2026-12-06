@@ -18,7 +18,6 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use etendue_kinematics::IkOptions;
@@ -45,6 +44,7 @@ use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::ScenarioConfig;
+use crate::wall_clock::WallClock;
 
 /// Nominal geometry of the L-bracket part (origin at the centre of its bounding box).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -563,7 +563,7 @@ pub fn run_pose_reach_with_sink(
         .pose_reach
         .as_ref()
         .context("scenario has no pose-reach specification")?;
-    let run_start = Instant::now();
+    let run_start = WallClock::start();
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.
@@ -622,7 +622,7 @@ pub fn run_pose_reach_with_sink(
     let mut true_goal_at_start = None;
 
     for step_idx in 0..n_steps {
-        let step_wall_start = Instant::now();
+        let step_wall_start = WallClock::start();
         let t_sim = step_idx as f64 * cfg.dt_s;
 
         let poses = cell.resolve_true_poses(&true_q);
@@ -831,7 +831,7 @@ pub fn run_pose_reach_with_sink(
         steps.push(StepRecord {
             step: step_idx,
             sim_time_s: t_sim,
-            wall_step_ms: step_wall_start.elapsed().as_secs_f64() * 1000.0,
+            wall_step_ms: step_wall_start.elapsed_ms(),
             q: q.clone(),
             q_dot: q_dot.clone(),
             true_world_se3_tcp: poses.world_se3_tcp,
@@ -863,7 +863,7 @@ pub fn run_pose_reach_with_sink(
         total_frames,
         fov_exit_steps,
     );
-    let total_wall_time_ms = run_start.elapsed().as_secs_f64() * 1000.0;
+    let total_wall_time_ms = run_start.elapsed_ms();
     let mut summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
     for reason in &metrics.failure_reasons {
         if !summary.failure_reasons.contains(reason) {
@@ -1304,7 +1304,7 @@ pub fn run_pose_reach_monte_carlo(
     if variants.is_empty() || trials == 0 {
         bail!("Monte Carlo needs at least one law variant and one trial");
     }
-    let start = Instant::now();
+    let start = WallClock::start();
     let jobs: Vec<(usize, LawVariant)> = variants
         .iter()
         .flat_map(|&v| (0..trials).map(move |k| (k, v)))
@@ -1370,7 +1370,7 @@ pub fn run_pose_reach_monte_carlo(
         summary,
         records,
         sim_duration_s: base_cfg.duration_s,
-        wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+        wall_time_ms: start.elapsed_ms(),
     })
 }
 

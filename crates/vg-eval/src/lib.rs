@@ -13,6 +13,7 @@ pub mod pose_reach;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
+mod wall_clock;
 
 pub use benchmark::{
     BenchmarkEntry, BenchmarkReport, BenchmarkTier, format_benchmark_markdown, run_benchmark_suite,

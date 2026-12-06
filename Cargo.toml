@@ -7,6 +7,7 @@ members = [
     "crates/vg-eval",
     "crates/vg-cli",
     "crates/vg-server",
+    "crates/vg-wasm",
 ]
 resolver = "3"
 
@@ -67,3 +68,14 @@ opt-level = 2
 
 [profile.test]
 opt-level = 1
+
+# Size-optimised build of crates/vg-wasm for the book demos (book/build-demos.sh).
+# Not used by any native build or test.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"

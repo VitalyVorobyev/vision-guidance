@@ -19,7 +19,11 @@ renderers = ["html"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/VitalyVorobyev/vision-guidance"
-additional-css = ["theme/book-extra.css"]
+additional-css = ["theme/book-extra.css", "theme/demos.css"]
+# Lazy loader of the live demos (book/src/demos/, WebAssembly built by book/build-demos.sh).
+# It does nothing on pages without a demo, and a demo that has not been built shows a
+# "not built" note instead of failing.
+additional-js = ["theme/demos-loader.js"]
 
 # Internal link check (mdbook-linkcheck 0.7.7). `optional` lets a local `mdbook build`
 # succeed without the tool; CI installs it and fails on any broken internal link.

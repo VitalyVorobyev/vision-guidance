@@ -339,6 +339,35 @@ The smallest manipulability of the run is 0.077, five times the guard threshold,
 $\lambda$ stays at $\lambda_{\min}$ throughout. 3.7 % of the steps, 11 of 300, are
 flagged as saturated: the acceleration limit at the start. (Tier A, seed 101, one run.)
 
+### Live: the accuracy against joint-speed trade
+
+The demo below sweeps one joint of the UR5e through a singular configuration. At every
+posture of the sweep the same flange velocity is requested and resolved by
+`DlsVelocityResolver::resolve`. The charts show the manipulability $w$, the damping
+factor $\lambda(w)$ of the schedule above, the flange speed actually produced along the
+requested direction, and the fastest joint speed, next to what the same resolver returns
+with almost no damping and no joint speed limit.
+
+<div class="vg-demo" data-demo="dls-singularity">
+<p class="vg-demo-status">Live demo: damped least squares near a singularity. It loads when it scrolls into view and needs JavaScript and WebAssembly.</p>
+</div>
+
+Things to try:
+
+- **Almost no damping.** The produced speed stays on the request until, a few degrees
+  from the singularity, the fastest joint reaches its speed limit; from there all joints
+  are scaled together and the flange slows down. The dashed curve is the same resolver
+  without that limit: its joint speed grows without bound.
+- **Project defaults.** Inside the shaded band the produced speed falls towards zero
+  while the joint speeds stay bounded. This is the attenuation
+  $\sigma_i^{2}/(\sigma_i^{2}+\lambda^{2})$ of the previous section.
+- **Raise $w_0$.** Damping starts earlier: the flange deviates from the request at
+  postures where the plain inverse would still have been harmless.
+- **Change the requested direction.** With the elbow sweep, a translation along base $x$
+  is hardly affected: the direction that the stretched arm cannot produce is the radial
+  one (here base $z$), and isotropic damping costs little in directions with large
+  singular values.
+
 ### Driving the arm into a singularity
 
 The wide-start experiment of chapter 5 contains trials in which an image-based
