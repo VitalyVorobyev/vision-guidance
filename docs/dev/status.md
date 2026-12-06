@@ -6,7 +6,8 @@ Last updated: G1 pose reach with guidance-law comparison (`feat/pose-reach-guida
 
 Every number in this file comes from **simulation at tier A (analytical) or tier B (synthetic image)**. The tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md): **A** analytical, **B** synthetic image, **C** physically rendered (not implemented), **R** replayed real (no real data exists), **L** live hardware (not implemented).
 
-- **No learned model has run.** Rows marked *simulated prior* use a coarse boundary that `vg-eval` projects from ground truth and perturbs (3.6 px bias, 3.0 px jitter, 2.2 px wobble; `provider = "truth_perturbed_sim"`). Rows marked *frozen simulated prior* replay that same boundary from `assets/priors/*.json`. They measure the classical refinement stage, not a model.
+- **Learned models have run only offline, in one study, on tier B images.** SAM 3, SAM 2.1 Hiera tiny and DINOv3 ViT-S/16 ran in the Python sidecar on rendered PNG files and wrote frozen prior files that Rust replays (section "L0 / L1" below; [ADR 0010](adr/0010-offline-learned-prior-protocol.md)). Those rows name the model, its weights revision and licence. No learned model is in any closed-loop scenario, and tier B images are far from the images those models were trained on.
+- Everywhere else, rows marked *simulated prior* use a coarse boundary that `vg-eval` projects from ground truth and perturbs (3.6 px bias, 3.0 px jitter, 2.2 px wobble; `provider = "truth_perturbed_sim"`). Rows marked *frozen simulated prior* replay that same boundary from `assets/priors/*.json`. They measure the classical refinement stage, not a model.
 - **No real or physically rendered image has been processed.** Rows marked *synthetic replay* push tier B rasterised frames through the PNG replay manifest, which is an ingestion format and not a tier.
 - **No embedded device has run.** The row marked *contract self-test* compares a desktop log with a perturbed copy of itself.
 - Robot motion is kinematic (limits, optional first-order lag); no dynamics or contact.
@@ -21,10 +22,10 @@ Wall-clock figures are those recorded when each result was first added (debug te
 |---|---|---|
 | `vg-core` | Implemented (PR #1, PR #5–#9) | Frames/units, `CalibrationBridge` (`to_vm_laser_plane`), `TrueCalibration`/`AssumedCalibration`, `LaserPlaneCalibration`, `LocalSurfaceSeamObservation`, `TaskCovariance2D`, `RecoveryEvent`, `StepRecord::{profile_3d_world_m, estimated_normal_world}`, `DeterministicRng`, `ExperimentLog` schema. |
 | `vg-sim` | Implemented (PR #2, PR #3, PR #5, PR #6, PR #9, PR #10) | Incremental UR5e workcell (`etendue`, `new_with_laser`), stateful `ActuatorState`, staged `PipelineLatencyModel`, Markov `BurstDropModel`, tier A variance propagation, tier B `PlanarShape` & `Surface3D` laser rasterizer, `LaserCalibrationMismatch`, directional `GlareSpot::specular_lobe_rad`. |
-| `vg-perception` | Implemented (PR #3, PR #6–#10, G1) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection, optical-axis focus table projection & `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` coarse-prior providers + two-pass refinement (classical Otsu, a truth-perturbed simulation, frozen-file replay; no learned model), and `laser3d` (`LaserSeamTracker`). G1: `part_pose::measure_part_pose` (part pose and model-point image features by contour registration to a nominal outline). |
+| `vg-perception` | Implemented (PR #3, PR #6–#10, G1) | `extract_line_lsd`, `extract_unknown_contour`, `track_local_edge` with glare detection, optical-axis focus table projection & `TaskCovariance2D`, `reacquire` 3-tier recovery, `prior` coarse-prior providers + two-pass refinement (classical Otsu, a truth-perturbed simulation, frozen-file replay; no learned model runs in the crate), and `laser3d` (`LaserSeamTracker`). L1: `flatten_illumination`, `ShapeDescriptor` and `ShapeSelectOtsuProvider` (classical baselines; `ClassicalOtsuProvider` gains opt-in `strict_hint` and `flatten`, defaults unchanged). G1: `part_pose::measure_part_pose` (part pose and model-point image features by contour registration to a nominal outline). |
 | `vg-control` | Implemented (PR #2, PR #3, PR #6, PR #7, PR #9, PR #10, G1) | `DlsVelocityResolver`, `PbvsController`, `IbvsController`, `ContourFollowerController` (`UncertaintyPolicy`, `InnovationGate`, Darboux EKF, `ActiveViewpointOptimizer`), 6-DOF `Surface3dController`, `OpenLoopPathController`, `SafetyMonitor`. G1: `GuidanceLaw` trait with four laws (`LookThenMoveController`, `PbvsController`, `IbvsController`, `Hybrid25dController`) and `TargetPoseFilter`. |
-| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#10, G1) | Deterministic runner, E0–E6 scenario families (E6 = prior-guided acquisition; teach-and-repeat is not implemented), `vg-cli {list, run, compare, sweep, replay, e2-suite, e2-hybrid, bench, replay-dataset, diff-embedded}`, `ReplayDatasetManifest` PNG ingestion (tested on tier B frames only), `compare_desktop_vs_device` log comparison (self-tested only; no device log exists) (`ADR 0007`, `ADR 0008`). G1: `pose_reach` runner, five `g1_pose_reach_*` scenarios, Monte Carlo, `vg-cli pose-reach-mc` and `run --law/--estimator`. |
-| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#10, Studio redesign, G1 API) | Axum API serving the tracker's actual eye-in-hand frames (`tracker_input`; E0/E1/E2, the E4 open-loop baseline and the external camera are labelled `re_render`), cached frames, LRU run cache, and per-scenario goal/pipeline/gate metadata. `@vitavision/*` Guidance Studio: 3D scene + camera view over a shared-time-axis timeline dock (transport, event markers, cross-track / yaw / observation-age / manipulability charts), one inspector (`Task` goal + guidance loop + simulation notes, `Scenario`, `Perturb`, `Control`), single run control, `Compare` and `Sweep` workspaces, plus optional `uv`-managed Python prior sidecar (`ml/`) whose only backend is a NumPy threshold baseline (asking for `sam2`, `sam3` or `dino` returns "not implemented"). The 3D view draws the UR5e from its real link meshes (roadmap R1) when they are installed, and from primitives otherwise; see "Robot meshes in the Studio" below. G1: `guidance_law` on the run request, `pose_reach` on the response, `POST /api/pose-reach/compare` and `/api/pose-reach/monte-carlo`. |
+| `vg-eval` & `vg-cli` | Implemented (PR #2, PR #3, PR #5–#10, G1) | Deterministic runner, E0–E6 scenario families (E6 = prior-guided acquisition; teach-and-repeat is not implemented), `vg-cli {list, run, compare, sweep, replay, e2-suite, e2-hybrid, bench, replay-dataset, diff-embedded}`, `ReplayDatasetManifest` PNG ingestion (tested on tier B frames only), `compare_desktop_vs_device` log comparison (self-tested only; no device log exists) (`ADR 0007`, `ADR 0008`). G1: `pose_reach` runner, five `g1_pose_reach_*` scenarios, Monte Carlo, `vg-cli pose-reach-mc` and `run --law/--estimator`. L0/L1: `learned_study` (49 seeded scenes, truth-free scene index, replay of frozen learned priors, failure/accuracy scoring, gate), `vg-cli learned-scenes` and `learned-eval`. |
+| `vg-server`, `web/`, `ml/` | Implemented (PR #4, PR #6–#10, Studio redesign, G1 API) | Axum API serving the tracker's actual eye-in-hand frames (`tracker_input`; E0/E1/E2, the E4 open-loop baseline and the external camera are labelled `re_render`), cached frames, LRU run cache, and per-scenario goal/pipeline/gate metadata. `@vitavision/*` Guidance Studio: 3D scene + camera view over a shared-time-axis timeline dock (transport, event markers, cross-track / yaw / observation-age / manipulability charts), one inspector (`Task` goal + guidance loop + simulation notes, `Scenario`, `Perturb`, `Control`), single run control, `Compare` and `Sweep` workspaces, plus optional `uv`-managed Python prior sidecar (`ml/`) that runs real models offline behind the `learned` extra (`sam2`, `sam3` single-image backends; `vg-ml-export-study` for SAM 3, SAM 2.1 tiny and DINOv3 on the L1 scenes) and writes frozen prior files; the default install has only the NumPy threshold backend, and `dino` on the single-image protocol returns "not implemented". The 3D view draws the UR5e from its real link meshes (roadmap R1) when they are installed, and from primitives otherwise; see "Robot meshes in the Studio" below. G1: `guidance_law` on the run request, `pose_reach` on the response, `POST /api/pose-reach/compare` and `/api/pose-reach/monte-carlo`. |
 
 ## Documentation: the book
 
@@ -95,7 +96,7 @@ Three seeds are enough for regression tracking, not for a success-rate claim. "B
 
 ### PR #8 E2 Coarse-Prior Refinement Ablation & E6 Prior-Guided Acquisition (tier B, synthetic image)
 
-**No learned model is involved in any row.** "Simulated prior" is ground truth projected into the image and perturbed by `PerturbedMaskPriorProvider`; because it is truth plus bounded noise it always lands near the correct part and cannot fail the way a real segmenter can. The rows show what the classical two-pass `EdgeTracker` refinement recovers from a boundary that is several pixels wrong. Scenario IDs `e6_teach_repeat_rigid` / `e6_teach_repeat_variant` were renamed; there is no teach phase.
+**No learned model is involved in any row of this section** (real models are in "L0 / L1" below). "Simulated prior" is ground truth projected into the image and perturbed by `PerturbedMaskPriorProvider`; because it is truth plus bounded noise it always lands near the correct part and cannot fail the way a real segmenter can. The rows show what the classical two-pass `EdgeTracker` refinement recovers from a boundary that is several pixels wrong. Scenario IDs `e6_teach_repeat_rigid` / `e6_teach_repeat_variant` were renamed; there is no teach phase.
 
 | Scenario / Strategy | Tier | Prior source | Seed | CT / Acq RMS (mm) | Max (mm) | Yaw RMS (deg) | Notes |
 |---|---|---|---:|---:|---:|---:|---|
@@ -214,6 +215,81 @@ Result: every law succeeds. Unfiltered IBVS and hybrid act on features about 118
 
 What these results do not show: one part shape; a static, planar part; no clutter, occlusion or photometric stress; kinematic robot; tier B Monte Carlo at N = 50 from one base seed; IBVS uses the constant goal stand-off as depth and the hybrid law takes the plane normal from the task. The Studio shows G1 single runs, a law comparison and Monte Carlo trials; these views were checked in a browser, not covered by automated UI tests.
 
+### L0 / L1 Learned-prior pipeline and clutter/texture acquisition (tier B, synthetic image; models run offline)
+
+Real pretrained models ran **offline** in the sidecar on 49 rendered scenes and wrote frozen prior files; the numbers below are produced by Rust replaying those files (`vg-cli learned-eval --priors assets/priors/learned/l1_clutter`, test `crates/vg-eval/tests/l1_learned_priors.rs`). Acquisition of one static frame only: nothing here is closed-loop. Design, prompts, gate and critique: [`docs/research/learned-vision-track.md`](../research/learned-vision-track.md).
+
+| Prior source | Hugging Face repo @ weights revision | Licence (as on the card) | Export device | Mean model time per image |
+|---|---|---|---|---|
+| SAM 3 | `facebook/sam3` @ `3c879f39826c281e95690f02c7821c4de09afae7` | SAM License (custom, gated) | CPU (Apple M4 Pro), float32 | 2.8 s text, 2.5 s click |
+| SAM 2.1 Hiera tiny | `facebook/sam2.1-hiera-tiny` @ `de431c4043854a71d8101e17995dfe596bf101a5` | `apache-2.0` | same | 0.26 s |
+| DINOv3 ViT-S/16 | `facebook/dinov3-vits16-pretrain-lvd1689m` @ `114c1379950215c8b35dfcd4e90a5c251dde0d32` | DINOv3 License (custom, gated) | same | 0.37 s |
+
+Scenes: the E2 cluttered frame plus 16 each of `clutter`, `low_contrast`, `glare` (seeds `7000 + 100·family + index`); indices 00–03 and the E2 frame are the development split (13), indices 04–15 the held-out split (36). Operator inputs: a fixed text phrase per part, one simulated click per scene, or one teach image per part; no ground truth reaches the sidecar. The gate was written down before the held-out priors were exported ([`l1-gate-preregistration.md`](../research/l1-gate-preregistration.md)); the work was uncommitted, so git history does not prove that order.
+
+**Held-out split, N = 36** (seeds 7004–7015, 7104–7115, 7204–7215). Failure = no contour or symmetric boundary RMS > 2.0 mm. RMS and p95 are over the successes of that row.
+
+| Method : stage | Prior source | Failures | wrong / none / gross | RMS mean (mm) | RMS median (mm) | p95 mean (mm) | p95 max (mm) | Model time (ms, CPU) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `classical_otsu_largest:native` | classical | 28/36 | 16 / 2 / 10 | 0.334 | 0.111 | 0.652 | 3.065 | — |
+| `classical_flat_shape_select:alone` | classical | 12/36 | 2 / 2 / 8 | 0.315 | 0.312 | 0.579 | 0.736 | — |
+| `classical_flat_shape_select:refined` | classical | 11/36 | 2 / 2 / 7 | 0.191 | 0.116 | 0.400 | 4.308 | — |
+| `classical_flat_click:alone` | classical | 12/36 | 0 / 0 / 12 | 0.315 | 0.312 | 0.579 | 0.736 | — |
+| `classical_flat_click:refined` | classical | 11/36 | 0 / 0 / 11 | 0.191 | 0.116 | 0.400 | 4.308 | — |
+| `truth_perturbed_sim:alone` | simulated (truth-derived) | 36/36 | 0 / 0 / 36 | — | — | — | — | — |
+| `truth_perturbed_sim:refined` | simulated (truth-derived) | 0/36 | 0 / 0 / 0 | 0.714 | 0.623 | 1.509 | 4.069 | — |
+| `sam2_click:alone` | SAM 2.1 tiny | 3/36 | 0 / 0 / 3 | 0.404 | 0.387 | 0.809 | 1.467 | 258 |
+| `sam2_click:refined` | SAM 2.1 tiny | 3/36 | 0 / 0 / 3 | 0.135 | 0.124 | 0.258 | 0.546 | 258 |
+| `sam3_click:alone` | SAM 3 | 4/36 | 0 / 0 / 4 | 0.423 | 0.396 | 0.756 | 1.143 | 2454 |
+| `sam3_click:refined` | SAM 3 | 3/36 | 0 / 0 / 3 | 0.207 | 0.126 | 0.361 | 3.688 | 2454 |
+| `sam3_text:alone` | SAM 3 | 7/36 | 0 / 4 / 3 | 0.559 | 0.501 | 0.977 | 2.452 | 2845 |
+| `sam3_text:refined` | SAM 3 | 7/36 | 0 / 4 / 3 | 0.202 | 0.113 | 0.315 | 1.934 | 2845 |
+| `dinov3_ref:alone` | DINOv3 ViT-S/16 | 36/36 | 0 / 0 / 36 | — | — | — | — | 372 |
+| `dinov3_ref:refined` | DINOv3 ViT-S/16 | 18/36 | 3 / 6 / 9 | 0.702 | 0.545 | 1.676 | 4.715 | 372 |
+| `dinov3_ref+otsu_component:refined` | DINOv3 selection + classical segmentation | 15/36 | 5 / 0 / 10 | 0.203 | 0.115 | 0.428 | 4.308 | 372 |
+| `dinov3_ref_sam2:alone` | DINOv3 + SAM 2.1 tiny | 10/36 | 7 / 0 / 3 | 0.408 | 0.387 | 0.788 | 1.536 | 608 |
+| `dinov3_ref_sam2:refined` | DINOv3 + SAM 2.1 tiny | 10/36 | 7 / 0 / 3 | 0.137 | 0.132 | 0.257 | 0.443 | 608 |
+
+The Rust-side work (threshold or lift, refinement, scoring) takes 4–13 ms per scene in a release build. The `truth_perturbed_sim:alone` row fails by construction: its 3.6 px bias alone is 2.7 mm.
+
+Failures by family (held-out, `:refined` or `:native`):
+
+| Method | `clutter` | `low_contrast` | `glare` | kidney target | bracket target |
+|---|---:|---:|---:|---:|---:|
+| `classical_otsu_largest` | 6/12 | 10/12 | 12/12 | 13/18 | 15/18 |
+| `classical_flat_shape_select` | 0/12 | 0/12 | 11/12 | 5/18 | 6/18 |
+| `classical_flat_click` | 0/12 | 0/12 | 11/12 | 5/18 | 6/18 |
+| `sam2_click` | 0/12 | 1/12 | 2/12 | 0/18 | 3/18 |
+| `sam3_click` | 0/12 | 0/12 | 3/12 | 1/18 | 2/18 |
+| `sam3_text` | 0/12 | 2/12 | 5/12 | 0/18 | 7/18 |
+| `dinov3_ref` | 1/12 | 6/12 | 11/12 | 7/18 | 11/18 |
+| `dinov3_ref+otsu_component` | 1/12 | 3/12 | 11/12 | 5/18 | 10/18 |
+| `dinov3_ref_sam2` | 2/12 | 3/12 | 5/12 | 3/18 | 7/18 |
+
+Gate (held-out):
+
+| Learned row | Comparator | Failures | Comparator | Learned-only / comparator-only successes | RMS on common scenes (mm) | Comparator RMS (mm) | Gate |
+|---|---|---:|---:|---:|---:|---:|---|
+| `sam2_click:refined` | `classical_flat_click` | 3/36 | 11/36 | 9 / 1 | 0.118 (n = 24) | 0.192 | **pass** |
+| `sam3_click:refined` | `classical_flat_click` | 3/36 | 11/36 | 8 / 0 | 0.119 (n = 25) | 0.191 | **pass** |
+| `sam3_text:refined` | `classical_flat_shape_select` | 7/36 | 11/36 | 6 / 2 | 0.117 (n = 23) | 0.194 | **pass** (weak) |
+| `dinov3_ref_sam2:refined` | `classical_flat_shape_select` | 10/36 | 11/36 | 6 / 5 | 0.119 (n = 20) | 0.209 | **pass by one scene — not a meaningful difference** |
+| `dinov3_ref+otsu_component:refined` | `classical_flat_shape_select` | 15/36 | 11/36 | 0 / 4 | 0.203 (n = 21) | 0.203 | **fail** |
+| `dinov3_ref:refined` | `classical_flat_shape_select` | 18/36 | 11/36 | 0 / 7 | 0.702 (n = 18) | 0.210 | **fail** |
+
+Reading, in short:
+
+- Clutter and low contrast are solved classically once the baseline flattens illumination and selects by shape or click: 0/24 failures on those held-out scenes, against which no learned row is better.
+- The learned rows that pass do so on the `glare` family only (classical 11/12 failures; SAM by click 2/12 and 3/12). The glare is a procedural additive blob, the classical side was given no glare remedy, and N is 12. Only the two click results differ from the comparator beyond chance (sign test p = 0.021 and 0.008); SAM 3 by text (p = 0.29) and DINOv3 → SAM 2.1 (p = 1.0) do not.
+- Metric accuracy after the common classical refinement is not degraded: 0.117–0.119 mm mean RMS on common scenes for the learned rows, 0.19–0.21 mm for the classical comparator. Unrefined SAM masks are at about 0.40 mm.
+- DINOv3 one-shot selection is a negative result: right object in 29/36 held-out scenes (12/13 on the development split), worse than the classical shape descriptor.
+- SAM 3 is not better than SAM 2.1 tiny by click (3/36 each) at ten times the run time.
+- Development split (13 scenes; prompts and settings were chosen on it): classical flattened 4/13, `sam2_click` 1/13, `sam3_click` 0/13, `sam3_text` 2/13, `dinov3_ref_sam2` 1/13, `dinov3_ref` 5/13.
+
+Device dependence: the full export was repeated on Apple MPS (float32) and compared with the committed CPU files. All 245 (scene, method) results are the same: identical status, identical polygons vertex for vertex, identical DINOv3 selection points; scores differ by at most 1.2 × 10⁻⁵. A second CPU run of the 13 development scenes also reproduced the polygons exactly. MPS is about twice as fast (mean per image: DINOv3 0.21 s, DINOv3 + SAM 2.1 0.33 s, SAM 2.1 click 0.12 s, SAM 3 click 1.4 s, SAM 3 text 1.5 s). This was measured on one machine with one library set (torch 2.15.0, transformers 5.25.1); it is not a guarantee for other hardware, CUDA or other library versions — float differences that happen not to cross a mask threshold here could cross it elsewhere. Only `wall_ms` and `exported_utc` change between runs.
+
+Not done: any tier C/R image; closed-loop use of a learned prior; a classical glare remedy; touching or overlapping parts; more than two part shapes; any embedded-device timing.
+
 ## Robot meshes in the Studio (roadmap R1; visual only, no effect on any result)
 
 - **Assets.** `assets/robots/ur5e/meshes/<link>.glb` (7 files, about 10 MB, 121 789 triangles; link frame, +Z up, metres) are **not committed** (git-ignored). `scripts/fetch-robot-meshes.sh` copies them from an `etendue` checkout (default `../etendue`, or `ETENDUE_DIR` / first argument), running etendue's own `tools/robot-assets/build.py` there first when they are not built, and verifies every mesh named in `robot.json`. Licence: BSD-3-Clause, converted from Universal Robots' `Universal_Robots_ROS2_Description` at the revision recorded in `robot.json` (`source`, `license`); the licence text is `assets/robots/ur5e/LICENSE`.
@@ -229,7 +305,7 @@ What these results do not show: one part shape; a static, planar part; no clutte
 
 Evidence:
 
-- All results are tier A or B simulation. There is no learned-model, real-image, physically rendered, embedded-device or hardware evidence (see "Evidence Level" above).
+- All results are tier A or B simulation. Learned-model evidence is limited to the offline L1 acquisition study on tier B images (36 held-out scenes, two part shapes, one seed set; the learned advantage is confined to procedural glare and the classical side had no glare remedy). There is no real-image, physically rendered, embedded-device or hardware evidence (see "Evidence Level" above).
 - The simulated prior is truth-derived. `PerturbedMaskPriorProvider` lives in `vg-perception` and is fed a truth-projected polygon by `vg-eval`; refinement and control see only its degraded output, but the provider would sit more honestly outside `vg-perception`. Its `confidence = 0.91` is a constant, not an estimate.
 - Single-seed comparisons: the active-view margin (0.034 mm), the covariance-aware vs nominal margin (0.015 mm) and all E3/E5/E6 rows come from one seed each.
 - The propagated covariance is conservative, not calibrated (mean NEES 0.018–0.221, 95 % coverage 100 %). The covariance-aware policy does not beat the heuristic hold policy on `e4_uncertainty_ablation`.
@@ -243,7 +319,9 @@ Scenario and gate defects (open; tracked in [`docs/ROADMAP.md`](../ROADMAP.md), 
 - `e4_open_loop_baseline` carries the same 1.0 mm gate as the closed-loop run and therefore always reports a failed gate.
 - `RunSummary::prior_provenance` embeds a wall-clock time, so that string differs between otherwise bit-identical runs.
 - `Cargo.lock` is git-ignored; only the two upstream Git revisions are pinned.
-- CI does not run the Studio unit tests (`bun run test`) or the sidecar tests (`pytest`).
+- CI does not run the Studio unit tests (`bun run test`). (The sidecar's model-free `pytest` runs in CI job `ml`.)
+- `vg_sim::shapes::PlanarShape::sample_true_boundary_mm` casts rays from the shape origin, which lies outside the L-bracket's material; its samples for that shape are not an ordered boundary. The L1 study uses its own walker (`learned_study::ordered_true_boundary_mm`); other callers were not audited.
+- `extract_unknown_contour` with a seed hint falls back to the largest component when the hint misses every component, silently. `ClassicalOtsuProvider::strict_hint` (off by default) disables that for the L1 click baseline.
 
 Fixed in the roadmap and docs clean-up:
 

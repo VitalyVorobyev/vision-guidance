@@ -7,6 +7,7 @@ pub mod frame_sink;
 pub mod hybrid_eval;
 pub mod image_runner;
 pub mod laser_runner;
+pub mod learned_study;
 pub mod metrics;
 pub mod pose_reach;
 pub mod replay_dataset;
@@ -29,6 +30,11 @@ pub use image_runner::{
 pub use laser_runner::{
     E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with_diagnostics,
     run_laser_scenario_with_sink, surface_for_scenario,
+};
+pub use learned_study::{
+    AcquisitionStatus, L1GateOutcome, L1MethodSummary, L1ScenesIndex, L1StudyReport,
+    LearnedPriorManifest, StudySplit, format_l1_gate_markdown, format_l1_markdown, l1_gate,
+    run_l1_study, write_l1_scenes,
 };
 pub use metrics::{ComparisonReport, SweepPoint, compare_logs, summarize_run};
 pub use pose_reach::{

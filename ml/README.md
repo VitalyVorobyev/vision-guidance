@@ -1,37 +1,88 @@
 # `vg-ml-sidecar`
 
-Optional Python (`uv`-managed) sidecar that produces coarse region priors for `vision-guidance`.
+Optional Python (`uv`-managed) sidecar of `vision-guidance`. It is the only place where a learned model runs. It runs **offline**: real models read rendered images and write frozen prior files with true provenance; the pure-Rust runtime replays those files. Protocol: [ADR 0010](../docs/dev/adr/0010-offline-learned-prior-protocol.md). Research track, results and survey: [`docs/research/learned-vision-track.md`](../docs/research/learned-vision-track.md), [`docs/ROADMAP.md`](../docs/ROADMAP.md) track 3, [`docs/dev/status.md`](../docs/dev/status.md).
 
-## What it is today
+Learned models **propose** a coarse region; classical subpixel refinement in Rust **measures**. Nothing here is on the runtime path, and CI never loads a model.
 
-**No learned model is integrated.** The only implemented backend is `numpy`: a dependency-free intensity-threshold baseline (`GradientContourBackend`) that thresholds the image, casts rays from a centre point and returns a coarse polygon. It exists to exercise the protocol and the HTTP bridge.
+## What is implemented
 
-Requesting a planned learned backend (`sam2`, `sam3`, `dino`) raises `NotImplementedError` (HTTP 501 from the server). It never falls back to the NumPy baseline, so an exported prior cannot carry the name of a model that did not produce it. The `sam` and `dino` extras in `pyproject.toml` only declare dependencies; no code uses them yet.
+| Method key | Model (Hugging Face repo @ revision) | Licence as stated on the card | Operator input | Output |
+|---|---|---|---|---|
+| `sam3_text` | `facebook/sam3` @ `3c879f39826c281e95690f02c7821c4de09afae7` (`Sam3Model`) | SAM License (custom, gated) | text phrase | highest-scoring instance mask → polygon |
+| `sam3_click` | `facebook/sam3` @ same (`Sam3TrackerModel`) | SAM License (custom, gated) | one click | mask → polygon |
+| `sam2_click` | `facebook/sam2.1-hiera-tiny` @ `de431c4043854a71d8101e17995dfe596bf101a5` (`Sam2Model`) | `apache-2.0` | one click | mask → polygon |
+| `dinov3_ref` | `facebook/dinov3-vits16-pretrain-lvd1689m` @ `114c1379950215c8b35dfcd4e90a5c251dde0d32` | DINOv3 License (custom, gated) | one teach image of the part | selected point + coarse region polygon |
+| `dinov3_ref_sam2` | the DINOv3 and SAM 2.1 models above | DINOv3 License + `apache-2.0` | one teach image of the part | DINOv3 selects the point, SAM 2.1 segments at it |
+| `numpy` (protocol backend) | none — NumPy threshold baseline | MIT OR Apache-2.0 | optional click | ray-cast polygon |
 
-The frozen priors bundled under `assets/priors/` were **not** produced by this sidecar or by any model. They are a truth-perturbed simulation written by the Rust evaluation harness (`cargo run -p vg-cli -- e2-hybrid --write-assets assets/priors`, `provider = "truth_perturbed_sim"`).
+Revisions are pinned in `vg_ml/learned.py`; `from_pretrained` is always called with `revision=`. Licence names, licence URLs and use restrictions are recorded there and copied into every manifest. SAM 3 and DINOv3 are under Meta's custom licences (both prohibit, among other things, military and nuclear end uses and ITAR-controlled activities); read the licence before using them outside research.
 
-## How it fits
+Each method sees the grayscale image and its prompt, nothing else. See ADR 0010 for exactly what `scenes.json` contains and how the simulated operator click is produced.
 
-The Rust workspace never depends on Python at build or CI time. A provider emits a coarse pixel polygon ([`PriorProposal`](vg_ml/protocol.py)) with provenance fields (`provider`, `model_version`, `license`); `vg-perception::prior::extract_contour_from_prior` refines it with two-pass `vision-metrology::measure::EdgeTracker`. Two ways to deliver a proposal:
+## Install
 
-- **Frozen file** (intended path for learned models): export a JSON prior offline and replay it deterministically with `ExternalPriorMode::FrozenJsonPrior`.
-- **HTTP** (`vg-perception --features ml-bridge`, `HttpPriorClient`): `POST /propose` on a running sidecar. Not used by any scenario or test in the Rust workspace.
+```bash
+# Default: protocol, NumPy baseline, HTTP server, model-free tests (no torch)
+uv sync --project ml
 
-The planned learned-perception work is track 3 of [`docs/ROADMAP.md`](../docs/ROADMAP.md): real models run here, offline, and write frozen prior files whose provenance names the real model, weights and licence.
+# Real models (torch, torchvision, transformers; about 0.8 GB of packages)
+uv sync --project ml --extra learned
+```
 
-## Usage
+Model access: `facebook/sam3` and `facebook/dinov3-*` are gated repositories; request access on their Hugging Face pages and export `HF_TOKEN` in your shell. The token is read by the Hugging Face libraries from the environment and is never written anywhere by this package. `facebook/sam2.1-hiera-tiny` is public. Weights are downloaded to the Hugging Face cache on first use (`model.safetensors`: SAM 3 about 3.3 GB, SAM 2.1 tiny about 0.15 GB, DINOv3 ViT-S/16 about 0.08 GB). If a repository is not accessible the method raises `BackendUnavailable`; nothing falls back to another model.
+
+## Reproduce the L1 study
 
 Run from the repository root.
 
 ```bash
-# Protocol, backend-resolution and FastAPI tests
-uv run --project ml --with pytest --with httpx pytest ml/tests
+# 1. Render the scenes (tier B PNG files + truth-free scenes.json; not committed)
+cargo run --release -p vg-cli -- learned-scenes --out runs/learned/l1_clutter
 
-# Start the HTTP sidecar on 127.0.0.1:8765 (VG_ML_HOST / VG_ML_PORT / VG_ML_BACKEND=numpy)
-uv run --project ml vg-ml-server
+# 2. Run the real models offline and write the frozen priors + manifest (needs the `learned` extra and model access)
+uv run --project ml --extra learned vg-ml-export-study \
+    --scenes runs/learned/l1_clutter --out assets/priors/learned/l1_clutter \
+    --methods sam3_text,sam3_click,sam2_click,dinov3_ref,dinov3_ref_sam2 --split all --device cpu
 
-# Export a frozen JSON prior from an image with the NumPy baseline
-uv run --project ml vg-ml-export path/to/frame.png --out assets/priors/custom.json --label workpiece
+# 3. Evaluate without Python or models: classical baselines, simulated prior, frozen learned priors
+cargo run --release -p vg-cli -- learned-eval --priors assets/priors/learned/l1_clutter --split heldout
+cargo run --release -p vg-cli -- learned-eval --priors assets/priors/learned/l1_clutter --split all \
+    --json assets/priors/learned/l1_clutter/results.json
+cargo run --release -p vg-cli -- learned-eval --priors assets/priors/learned/l1_clutter --split heldout \
+    --gate-json assets/priors/learned/l1_clutter/gate_heldout.json
+
+# 4. The same replay as a test (what CI runs)
+cargo test -p vg-eval --test l1_learned_priors
 ```
 
-`vg-ml-export --backend <name>` and `VG_ML_BACKEND=<name>` accept `numpy` (aliases `default`, `fallback`). Any other name fails: planned backends with "not implemented", unknown names with "Unknown backend".
+Step 2 on CPU is the configuration the committed files were made with. `--device mps` is about twice as fast on Apple silicon; on the machine used, it reproduced all 245 results with identical polygons (scores differ by at most 1.2e-5; see `docs/dev/status.md`). That is a measurement on one machine and one library set, not a guarantee. Re-running step 2 rewrites `wall_ms` and `exported_utc`, so the files are not byte-identical between runs even when the polygons are.
+
+## Tests
+
+```bash
+# Model-free: protocol, backend resolution, mask-to-polygon, and validation of the frozen
+# prior files against the schema and their manifest. No torch needed. This is what CI runs.
+uv run --project ml --with pytest --with httpx pytest ml/tests
+```
+
+## Single-image use and HTTP server
+
+```bash
+# One frozen prior from one image
+uv run --project ml vg-ml-export path/to/frame.png --out prior.json --backend numpy
+uv run --project ml --extra learned vg-ml-export path/to/frame.png --out prior.json \
+    --backend sam2 --click 320 240
+uv run --project ml --extra learned vg-ml-export path/to/frame.png --out prior.json \
+    --backend sam3 --label "curved part"
+
+# HTTP sidecar on 127.0.0.1:8765 (VG_ML_HOST / VG_ML_PORT / VG_ML_BACKEND=numpy|sam2|sam3)
+uv run --project ml vg-ml-server
+```
+
+`POST /propose` is the transport behind `vg-perception --features ml-bridge` (`HttpPriorClient`). No Rust scenario or test uses it; the supported path for learned models is the frozen file. Backend `dino` is reserved and answers 501: the DINOv3 method needs a teach image, which the single-image protocol does not carry.
+
+## What is still not here
+
+- The frozen priors under `assets/priors/e2_textured_prior.json` and `e6_variant_prior.json` are **not** model output. They are the truth-perturbed simulation written by `vg-cli e2-hybrid --write-assets` (`provider = "truth_perturbed_sim"`).
+- No training, fine-tuning or distillation code. No video / tracking use of SAM. No ONNX export.
+- All images processed so far are tier B synthetic renders, which are far from the natural images these models were trained on.

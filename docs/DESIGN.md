@@ -70,7 +70,7 @@ Handle stale/lost/ambiguous observations, convergence, saturation and reachabili
 
 ## Hybrid and embedded perception
 
-**Current state: no learned component is integrated, and nothing has run on an embedded device.** This section states the design intent; the plan is `docs/ROADMAP.md`, tracks 3 (learned perception) and 5 (embedded).
+**Current state: no learned component is in the runtime or in any closed-loop scenario, and nothing has run on an embedded device.** Real models have run offline on tier B images and are replayed from frozen files (roadmap track 3, [ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)). This section states the design intent; the plan is `docs/ROADMAP.md`, tracks 3 (learned perception) and 5 (embedded).
 
 The learned component may select objects, masks, point correspondences or reinitialization candidates; geometric operators refine native image edges and estimate metric state. Consider a slower semantic layer and a faster local tracking layer, with confidence-gated refresh/reacquisition. Do not put an unconstrained neural output directly into motion commands.
 

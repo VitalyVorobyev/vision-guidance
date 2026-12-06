@@ -8,10 +8,12 @@ use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, LawVariant, ParityTolerance, PoseReachReport,
-    ScenarioConfig, ScenarioId, compare_desktop_vs_device, compare_logs, format_benchmark_markdown,
-    format_monte_carlo_markdown, generate_frozen_prior_assets, list_scenarios, run_benchmark_suite,
-    run_e2_contour_suite, run_e2_hybrid_ablation, run_pose_reach, run_pose_reach_monte_carlo,
-    run_replay_dataset, run_scenario, run_sweep,
+    ScenarioConfig, ScenarioId, StudySplit, compare_desktop_vs_device, compare_logs,
+    format_benchmark_markdown, format_l1_gate_markdown, format_l1_markdown,
+    format_monte_carlo_markdown, generate_frozen_prior_assets, l1_gate, list_scenarios,
+    run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study,
+    run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_sweep,
+    write_l1_scenes,
 };
 
 #[derive(Parser)]
@@ -111,6 +113,29 @@ enum Command {
         /// Optionally regenerate frozen JSON prior assets into directory.
         #[arg(long)]
         write_assets: Option<PathBuf>,
+    },
+    /// Write the L1 learned-prior study scenes (tier B PNG files, teach images and a
+    /// truth-free `scenes.json`) for the Python sidecar to run real models on.
+    LearnedScenes {
+        /// Output directory (not committed; regenerate from seeds).
+        #[arg(long, default_value = "runs/learned/l1_clutter")]
+        out: PathBuf,
+    },
+    /// Evaluate the L1 clutter/texture study: classical baselines, the simulated prior and,
+    /// when `--priors` is given, frozen learned-model priors. No model runs here.
+    LearnedEval {
+        /// Frozen learned-prior directory containing `manifest.json`.
+        #[arg(long)]
+        priors: Option<PathBuf>,
+        /// Scene subset: `dev`, `heldout` or `all`.
+        #[arg(long, default_value = "all")]
+        split: String,
+        /// Write the full report as JSON.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Write the gate outcomes of this subset as JSON.
+        #[arg(long)]
+        gate_json: Option<PathBuf>,
     },
     /// Run a multi-seed Monte Carlo benchmark across perturbation tiers.
     Bench {
@@ -439,6 +464,49 @@ fn main() -> Result<()> {
                     c.run_cross_track_rms_mm,
                     c.run_cross_track_max_mm
                 );
+            }
+        }
+        Command::LearnedScenes { out } => {
+            let index = write_l1_scenes(&out)?;
+            println!(
+                "wrote {} tier B scenes and {} teach images to {} (scenes.json carries no ground truth)",
+                index.scenes.len(),
+                index.references.len(),
+                out.display()
+            );
+        }
+        Command::LearnedEval {
+            priors,
+            split,
+            json,
+            gate_json,
+        } => {
+            let split = match split.as_str() {
+                "all" => None,
+                other => Some(
+                    StudySplit::from_slug(other)
+                        .with_context(|| format!("unknown split `{other}` (dev, heldout, all)"))?,
+                ),
+            };
+            let report = run_l1_study(priors.as_deref(), split)?;
+            println!("{}", format_l1_markdown(&report));
+            let gate = l1_gate(&report);
+            if !gate.is_empty() {
+                println!(
+                    "L1 gate on this subset\n\n{}",
+                    format_l1_gate_markdown(&gate)
+                );
+            }
+            if let Some(path) = json {
+                fs::write(
+                    &path,
+                    format!("{}\n", serde_json::to_string_pretty(&report)?),
+                )?;
+                println!("saved report to {}", path.display());
+            }
+            if let Some(path) = gate_json {
+                fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&gate)?))?;
+                println!("saved gate outcomes to {}", path.display());
             }
         }
         Command::Bench {

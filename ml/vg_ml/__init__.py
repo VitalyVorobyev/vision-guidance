@@ -1,4 +1,4 @@
-"""Optional Python research sidecar for region priors (no learned model integrated yet)."""
+"""Optional Python research sidecar: offline learned region priors and a NumPy baseline."""
 
 from .protocol import PriorProposal, ProposeRequest, TaskPrompt
 
