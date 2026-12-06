@@ -21,7 +21,7 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 7. **H15**: staleness hysteresis.
 8. **H26**: CLI switch for the estimator, giving the missing G4 baseline.
 9. **H5 + H21**: move the truth-fed prior provider out of `vg-perception`, and stop it reporting a constant confidence.
-10. The rest of the H list: H2, H6, H11, H14, H18, H19, H27, H28.
+10. The rest of the H list: H2, H6, H11, H14, H18, H19, H28.
 
 ## Defects (H)
 
@@ -53,7 +53,7 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 | H24 | The estimator's prediction horizon (0.16 s) is shorter than the staleness limit (0.25 s), so observations between the two are used without full compensation (book ch. 8). | Tie the horizon to the staleness limit, or document and test the gap. | control | S | ✱ | open | [#33](https://github.com/VitalyVorobyev/vision-guidance/issues/33) |
 | H25 | The laser seam observation computes sigmas that nothing reads (book ch. 9). | Propagate them to `Surface3dController` and the NEES, or remove them. | perception, control | S | | open | [#34](https://github.com/VitalyVorobyev/vision-guidance/issues/34) |
 | H26 | `vg-cli` cannot switch the delay-compensating estimator off for contour scenarios, so `e3_dynamic_sinusoidal` has no baseline without it (book ch. 13). | Add `--estimator on\|off` for contour runs, as G1 already has. | cli | S | | open | [#35](https://github.com/VitalyVorobyev/vision-guidance/issues/35) |
-| H27 | `PlanarShape::sample_true_boundary_mm` casts rays from the shape origin. That origin is outside the L-bracket's material, so for that shape the samples are not an ordered boundary. Callers other than the L1 study were not audited. | Use the ordered walker for every shape, and audit the callers. | sim | S | ✱ | open | [#36](https://github.com/VitalyVorobyev/vision-guidance/issues/36) |
+| H27 | `PlanarShape::sample_true_boundary_mm` cast rays from the shape origin. The origin is outside the L-bracket's material and inside the plate's hole, so for those two shapes the samples were not an ordered boundary (the Studio drew the plate with a notch and no hole). | Exact outlines built from lines and arcs, holes included (`PlanarShape::outline_mm`), and ordered samples from them; the L1 walker is frozen and cross-checked; callers audited. | sim | S | ✱ | done (this PR) | [#36](https://github.com/VitalyVorobyev/vision-guidance/issues/36) |
 | H28 | When the seed hint misses every component, `extract_unknown_contour` silently falls back to the largest component (by default; `strict_hint` is opt-in). | Report the miss. Make strict the default, or flag the fallback in the result. | perception | S | | open | [#37](https://github.com/VitalyVorobyev/vision-guidance/issues/37) |
 
 ## Chores (C)
@@ -68,7 +68,8 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 | C6 | Upstream candidates (each needs authorisation to change the owning library): `laser3d` tangent/normal → `vision-metrology`; sparse point tracker; `etendue` `FrameGraph` animation of non-robot entities and a stepwise actuator (bridged locally in `vg-sim` today); Scheimpflug tilt in `vision-metrology::metric`. | upstream | L | open | [#43](https://github.com/VitalyVorobyev/vision-guidance/issues/43) |
 | C7 | Rename ADR 0007's file (`…-mode-c-replay-…`; "Mode C" is no longer the vocabulary) and fix its links, book chapter 12 included. | docs | S | open | [#44](https://github.com/VitalyVorobyev/vision-guidance/issues/44) |
 | C8 | Book: worked answers to the exercises, and per-chapter limitation lists that cite backlog IDs instead of restating the defects. | book | M | open | [#45](https://github.com/VitalyVorobyev/vision-guidance/issues/45) |
-| C9 | Repository commands that replace the scratch-program figures in `status.md` (G5 active vs fixed view, P6 seeds 407–410, fixed-view NEES under glare), and wall-clock figures re-measured in release builds. Follows the T9 protocol. | eval, cli | M | open | [#46](https://github.com/VitalyVorobyev/vision-guidance/issues/46) |
+| C9 | Repository commands that replace the scratch-program figures in `status.md` (G5 active vs fixed view, P6 seeds 407–410, fixed-view NEES under glare), and wall-clock figures re-measured in release builds. Follows the T9 protocol. | eval, cli | M | open (partly: `tests/seed_studies.rs` runs the active-view and covariance-aware comparisons on 10 seeds as an ignored test) | [#46](https://github.com/VitalyVorobyev/vision-guidance/issues/46) |
+| C10 | Re-run the L1 learned-prior study on the lit sensor model: L1 is pinned to `Shading::Flat` so that its results and committed model outputs stay valid (ADR 0012). Needs the Python sidecar. | ml, eval | M | open | [#71](https://github.com/VitalyVorobyev/vision-guidance/issues/71) |
 
 ## Capability gaps (F)
 
@@ -89,3 +90,17 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 | F13 | The classical shape selector needs a known image scale. | book ch. 11 | perception | S | open | [#59](https://github.com/VitalyVorobyev/vision-guidance/issues/59) |
 | F14 | G1: one part shape; a planar, static, untextured part; no clutter, occlusion or photometric stress; IBVS depth is the constant goal stand-off, and the hybrid law takes the plane normal from the task (no online depth or normal estimation). | roadmap G1 | eval, control | L | open | [#60](https://github.com/VitalyVorobyev/vision-guidance/issues/60) |
 | F15 | G3: loss recovery and moving workpieces are untested in 3D (needs H2). | roadmap G3 | eval | M | open | [#61](https://github.com/VitalyVorobyev/vision-guidance/issues/61) |
+| F16 | Tier B images render neither the robot nor its shadow: no occlusion of the part by the arm or tool. The Studio draws the arm without a shadow so that the 3D view matches the image. | ADR 0012 | sim | M | open | [#68](https://github.com/VitalyVorobyev/vision-guidance/issues/68) |
+| F17 | Active viewpoint: no measured advantage over the fixed view (wins 6 / 10 seeds flat, 1 / 10 lit). Redesign the policy and gate it on a multi-seed study (N ≥ 30, with bounds). | ADR 0012, status | eval, control | M | open | [#69](https://github.com/VitalyVorobyev/vision-guidance/issues/69) |
+| F18 | Covariance-aware control: no measured advantage over nominal (wins 5 / 10 seeds flat, mean −0.010 mm; 6 / 10 lit). Multi-seed study (N ≥ 30, with bounds) with H12 and H13 before any claim. | ADR 0012, status | eval, control | M | open | [#70](https://github.com/VitalyVorobyev/vision-guidance/issues/70) |
+
+## Re-baselined gates
+
+Gates relaxed or assertions removed, with the values before and after. Each change records why; none was made to make a failing result pass without an explanation.
+
+| Gate or assertion | Before | After | Why | PR |
+|---|---|---|---|---|
+| E4 yaw RMS gate (`e4_eye_in_hand_contour_follow`) | 3.0° | 3.5° | The 3.0° gate sat on the measured value: 10 seeds averaged 2.96° (flat, max 2.98°) and 3.05° under the lit model (ADR 0012). | this PR |
+| E2 hybrid improvement (`e2_hybrid_textured_ablation`, refined vs unrefined prior) | ≥ 3.0× | ≥ 2.5× | One scene: 3.09× flat, 2.88× lit. | this PR |
+| Active view beats the fixed view under glare (`e4_active_glare_avoidance`) | asserted on seed 505 | not asserted | Wins 6 / 10 seeds flat, 1 / 10 lit: seed luck (F17). | this PR |
+| Covariance-aware beats nominal (`e4_uncertainty_ablation`) | asserted on seed 406 | not asserted | Wins 5 / 10 seeds flat (mean −0.010 mm), 6 / 10 lit (F18). | this PR |

@@ -52,3 +52,11 @@ Upstream issues #73, #89 and #90 (multi-observation fusion, adaptive measurement
 ## 4. `lab-ui` (`@vitavision/*`)
 
 - `@vitavision/ui`, `@vitavision/workbench`, `@vitavision/stage2d`, `@vitavision/overlays`, `@vitavision/charts`, `@vitavision/three`, and `@vitavision/three-react` are all published on npm and ready to consume directly in `web/`.
+- **Lit scenes (lab-ui PR #158, minor release).** The Studio's lit workcell needs opt-in options that lab-ui did not have:
+  - `SceneCanvas`: `lighting="none"`, `shadows` (`"soft"` = VSM), `environment="room"` (a PMREM-filtered `RoomEnvironment`, nothing fetched), `background`, `toneMapping` and `exposure`;
+  - `Robot`: `materials="source"` (the glTF colours), `castShadow` / `receiveShadow` and a `decorate` hook;
+  - `@vitavision/three`: `setShadowFlags` and `createRoomEnvironment`.
+  
+  Defaults reproduce the earlier look. Until the release, `web/` is built against local tarballs of that branch.
+  
+  Gotcha worth documenting upstream: with VSM shadows three.js also draws every shadow *receiver* into the shadow map, so a mesh with `receiveShadow` casts a shadow even with `castShadow = false`.
