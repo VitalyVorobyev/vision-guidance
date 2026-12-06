@@ -21,14 +21,14 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 7. **H15**: staleness hysteresis.
 8. **H26**: CLI switch for the estimator, giving the missing G4 baseline.
 9. **H5 + H21**: move the truth-fed prior provider out of `vg-perception`, and stop it reporting a constant confidence.
-10. The rest of the H list: H2, H6, H11, H14, H18, H19, H28.
+10. The rest of the H list: H6, H11, H14, H18, H19, H28.
 
 ## Defects (H)
 
 | ID | Defect | Fix | Area | Size | Results | Status | Issue |
 |---|---|---|---|---|---|---|---|
 | H1 | `e2_unknown_contour_suite` sets `contour_offset_mm = -3`, but the path follows the contour with no offset. The offset is used only when `contour.desired_lateral_offset_mm` is non-zero. | Apply the offset or remove the setting; verify against truth. | eval | S | ✱ | open | [#12](https://github.com/VitalyVorobyev/vision-guidance/issues/12) |
-| H2 | On the E5 laser scenarios the Studio's dropout and workpiece-disturbance controls do nothing, and say nothing about it: the laser runner reads neither the occlusion window nor `object_motion`. | Implement both in the laser runner, or reject the request. | eval, server | M | | open | [#13](https://github.com/VitalyVorobyev/vision-guidance/issues/13) |
+| H2 | On the E5 laser scenarios the Studio's dropout and workpiece-disturbance controls do nothing, and say nothing about it: the laser runner reads neither the occlusion window nor `object_motion`. | Laser runner now honors both `render_occlusion_window` and `object_motion`; `StepRecord::true_world_se3_object` tracks the surface origin frame. | eval, server | M | | done (Phase 1) | [#13](https://github.com/VitalyVorobyev/vision-guidance/issues/13) |
 | H3 | `e4_open_loop_baseline` carries the closed-loop gates, so it always reports "failed" (1.466 > 1.0 mm, 3.367° > 3.0°). | Give it its own gate, or mark it as a baseline with no gate. | eval | S | ✱ | open | [#14](https://github.com/VitalyVorobyev/vision-guidance/issues/14) |
 | H4 | `Cargo.lock` was git-ignored. | Committed; CI uses `--locked`. | ci | S | | done (planning pass) | — |
 | H5 | `PerturbedMaskPriorProvider`, a simulation fed with truth, lives in `vg-perception`. | Move it to `vg-eval` or `vg-sim`. | perception, eval | S | | open | [#15](https://github.com/VitalyVorobyev/vision-guidance/issues/15) |
@@ -46,7 +46,7 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 | H17 | `RunSummary::recovery_count` counts every change from unusable to usable, start-up included. | Count recoveries from a tracked state only, or rename the field. | eval | S | ✱ | open | [#26](https://github.com/VitalyVorobyev/vision-guidance/issues/26) |
 | H18 | Replay logs fill `true_world_se3_tcp` and `true_world_se3_cam` with the assumed camera pose. | Leave the truth fields empty when no truth exists, or add fields for the assumed pose. | eval | S | | open | [#27](https://github.com/VitalyVorobyev/vision-guidance/issues/27) |
 | H19 | `ActiveViewpointOptimizer` is a fixed-direction rule, and with `relax_rate_rad_s = 0` it never returns to the perpendicular view. `extract_line_lsd` and the E1 text say "LSD", but the upstream detector is only LSD-like. | Rename or document both. Give the tilt rule a relax rate and test it. | control, perception | S | ✱ | open | [#28](https://github.com/VitalyVorobyev/vision-guidance/issues/28) |
-| H20 | `e5_laser_calib_mismatch` has a stand-off error of 14.8 mm RMS that no gate tests, so the run prints `success=true`. | Gate stand-off, or declare the scenario a demonstration with no gate. | eval | S | ✱ | open | [#29](https://github.com/VitalyVorobyev/vision-guidance/issues/29) |
+| H20 | `e5_laser_calib_mismatch` has a stand-off error of 14.8 mm RMS that no gate tests, so the run prints `success=true`. | Added `AcceptanceGate::max_standoff_rms_mm`; E5 scenarios now gate stand-off RMS (1.0 mm on `e5_laser_calib_mismatch`, which fails honestly at 14.8 mm). | eval | S | ✱ | done (Phase 1) | [#29](https://github.com/VitalyVorobyev/vision-guidance/issues/29) |
 | H21 | `PerturbedMaskPriorProvider` reports `confidence = 0.91`, a constant rather than an estimate. | Report "not estimated", or derive it from the perturbation. | perception | S | | open | [#30](https://github.com/VitalyVorobyev/vision-guidance/issues/30) |
 | H22 | NEES and 95 % coverage are accumulated per control step, so each camera frame is counted for every step it is in use. Coverage is lateral only and has no confidence bounds (book ch. 9). | Count once per frame, add yaw, and report bounds. | eval | S | ✱ | open | [#31](https://github.com/VitalyVorobyev/vision-guidance/issues/31) |
 | H23 | The estimator zeroes its velocity states when an innovation is rejected (book ch. 8). | Keep the prediction and inflate the covariance instead. | control | S | ✱ | open | [#32](https://github.com/VitalyVorobyev/vision-guidance/issues/32) |

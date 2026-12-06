@@ -639,3 +639,31 @@ async fn cell_textures_are_served_as_png_with_mean_128() {
     let (status, _) = get_json(&app, "/api/cell/textures/nope.png").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn e5_laser_run_serves_surface_mesh_and_overhead_surface_frame() {
+    let app = build_router(AppState::new(), None);
+    let run = post_run(
+        &app,
+        serde_json::json!({ "scenario": "e5_tilted_plane_laser" }),
+    )
+    .await;
+    let run_id = run["run_id"].as_str().unwrap();
+
+    assert!(run["workpiece"].is_null());
+    let mesh = &run["surface_mesh"];
+    assert_eq!(mesh["kind"], "tilted_plane");
+    assert!(!mesh["positions"].as_array().unwrap().is_empty());
+    assert!(!mesh["normals"].as_array().unwrap().is_empty());
+    assert!(!mesh["indices"].as_array().unwrap().is_empty());
+    assert!(!mesh["seam_curve"].as_array().unwrap().is_empty());
+
+    let (status, body) = get_json(&app, &format!("/api/runs/{run_id}/frame/0?camera=ext")).await;
+    assert_eq!(status, StatusCode::OK);
+    let ext: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ext["camera"], "ext");
+    assert_eq!(ext["source"], "re_render");
+    assert_eq!(ext["width"], 640);
+    assert_eq!(ext["height"], 480);
+    assert!(!ext["png_base64"].as_str().unwrap().is_empty());
+}

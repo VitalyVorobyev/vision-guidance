@@ -242,6 +242,27 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
       calibMismatchDeg: 0,
     };
   }
+  if (slug.startsWith("e5_")) {
+    const seed =
+      slug === "e5_tilted_plane_laser"
+        ? 501
+        : slug === "e5_curved_surface_seam"
+          ? 502
+          : slug === "e5_laser_calib_mismatch"
+            ? 503
+            : 504;
+    return {
+      seed,
+      shapePreset: "kidney",
+      controllerOverride: "contour_closed_loop",
+      disturbanceMm: 0,
+      disturbanceYawDeg: 0,
+      delayMs: 15,
+      dropoutEnabled: false,
+      calibMismatchMm: 0,
+      calibMismatchDeg: 0,
+    };
+  }
   return {
     seed: 201,
     shapePreset: slug === "e1_external_line_open_loop" ? "straight_edge" : "kidney",
@@ -365,6 +386,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     set({ running: true, error: null, playing: false });
     const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
     const isPoseReach = (meta?.guidance_laws?.length ?? 0) > 0 || s.activeScenario.startsWith("g1_");
+    const isLaser = s.activeScenario.startsWith("e5_");
     // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
     // must not be sent (the server rejects the pose-reach ones on every other scenario).
     const req: RunRequest = isPoseReach
@@ -375,7 +397,18 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
           ...(s.seedTouched ? { seed: s.seed } : {}),
           ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
         }
-      : {
+      : isLaser
+        ? {
+            scenario: s.activeScenario,
+            seed: s.seed,
+            disturbance_mm: s.disturbanceMm,
+            disturbance_yaw_deg: s.disturbanceYawDeg,
+            delay_ms: s.delayMs,
+            dropout_enabled: s.dropoutEnabled,
+            calib_mismatch_mm: s.calibMismatchMm,
+            calib_mismatch_deg: s.calibMismatchDeg,
+          }
+        : {
       scenario: s.activeScenario,
       seed: s.seed,
       shape_preset: s.shapePreset,

@@ -16,6 +16,7 @@ import { Badge } from "@vitavision/ui";
 import { Loader2 } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useDelayedFlag } from "../lib/useDelayedFlag";
+import { isLaserRun } from "../lib/runModel";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { StalePill } from "./StalePill";
 import { CameraInset } from "./CameraInset";
@@ -53,6 +54,8 @@ export function CameraStage2D() {
   const [showStations, setShowStations] = useState(true);
 
   const pose = runData?.pose_reach;
+  const laser = isLaserRun(runData);
+  const seamLocked = frameData?.overlay.points.some((p) => p.valid) ?? false;
 
   const visible: OverlayVisibility = useMemo(
     () => ({
@@ -115,10 +118,16 @@ export function CameraStage2D() {
           )}
           {frameData && (
             <span className="shrink-0">
-              <Badge tone="normal">
-                {frameData.overlay.points.filter((p) => p.valid).length}/
-                {frameData.overlay.points.length} {pose ? "features" : "calipers"}
-              </Badge>
+              {laser && frameData.camera === "eih" ? (
+                <Badge tone={seamLocked ? "normal" : "defect"}>
+                  {seamLocked ? "Seam locked" : "Stripe lost"}
+                </Badge>
+              ) : (
+                <Badge tone="normal">
+                  {frameData.overlay.points.filter((p) => p.valid).length}/
+                  {frameData.overlay.points.length} {pose ? "features" : "calipers"}
+                </Badge>
+              )}
             </span>
           )}
           {/* Reserved slot: always 16 px wide, the spinner only fades in. */}
@@ -154,7 +163,11 @@ export function CameraStage2D() {
                     },
                     {
                       id: "refined",
-                      label: pose ? "Detected contour" : "Subpixel Refined",
+                      label: laser
+                        ? "Laser stripe"
+                        : pose
+                          ? "Detected contour"
+                          : "Subpixel Refined",
                       swatch: LAYER_COLOUR.refined,
                       visible: showRefined,
                     },
@@ -172,7 +185,11 @@ export function CameraStage2D() {
                     },
                     {
                       id: "stations",
-                      label: pose ? "Current features + error" : "Calipers",
+                      label: laser
+                        ? "Detected seam"
+                        : pose
+                          ? "Current features + error"
+                          : "Calipers",
                       swatch: LAYER_COLOUR.stations,
                       visible: showStations,
                     },

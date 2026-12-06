@@ -28,7 +28,7 @@ use vg_eval::{
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
     Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image,
-    render_planar_image,
+    render_planar_image, render_surface_overhead_image,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -321,9 +321,28 @@ pub struct RunResponse {
     /// them as solid parts. Absent for the 3D laser-seam runs, whose part is a surface.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workpiece: Option<WorkpieceWire>,
+    /// Triangulated 3D surface mesh and target seam curve in surface-origin-local metres.
+    /// Present only for E5 3D laser-seam runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_mesh: Option<SurfaceMeshWire>,
     /// The cell the camera images are rendered in: floor, table, light, part material and
     /// robot pedestal (ADR 0012). The 3D view draws the same cell.
     pub cell: CellWire,
+}
+
+/// Triangulated 3D workpiece surface mesh in surface-origin-local metres.
+#[derive(Clone, Debug, Serialize)]
+pub struct SurfaceMeshWire {
+    /// `"tilted_plane"` or `"cylindrical_fillet"`.
+    pub kind: String,
+    /// Vertex positions in surface-origin-local metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit vertex normals.
+    pub normals: Vec<[f32; 3]>,
+    /// Counter-clockwise triangle indices.
+    pub indices: Vec<u32>,
+    /// Target seam centerline in surface-origin-local metres.
+    pub seam_curve: Vec<[f32; 3]>,
 }
 
 /// One part outline: outer loop counter-clockwise, holes clockwise (object frame, mm).
@@ -1011,6 +1030,22 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         })
     };
 
+    let surface_mesh = cached.surface_3d.as_ref().map(|surf| {
+        let mesh = surf.sample_mesh(48, 65, 0.055);
+        let kind = match surf {
+            Surface3D::TiltedPlaneSeam { .. } => "tilted_plane",
+            Surface3D::CylindricalFilletSeam { .. } => "cylindrical_fillet",
+        }
+        .to_owned();
+        SurfaceMeshWire {
+            kind,
+            positions: mesh.positions_local_m,
+            normals: mesh.normals_local,
+            indices: mesh.indices,
+            seam_curve: mesh.seam_curve_local_m,
+        }
+    });
+
     let true_cal = cached.cell.true_calibration().inner();
     let eih_border_rays_z1 = border_rays_z1(
         &true_cal.eye_in_hand.params,
@@ -1033,6 +1068,7 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
         workpiece,
+        surface_mesh,
         cell: cell_wire(cached),
     })
 }
@@ -1367,15 +1403,44 @@ fn re_render_frame(
 
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
-    let img = if !is_ext && let Some(ref surf) = cached.surface_3d {
-        render_laser_stripe_image(
-            surf,
-            &cam_pose,
-            &true_cal.eye_in_hand,
-            &true_cal.laser_plane,
-            cached.cfg.render.noise_std_dn.min(3.5),
-            &mut frame_rng,
-        )
+    let img = if let Some(ref surf) = cached.surface_3d {
+        let origin = surf.origin_world_m();
+        let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+        let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();
+        let delta_inv = world_se3_delta.inverse();
+        let noise_dn = cached.cfg.render.noise_std_dn.min(3.5);
+        if is_ext {
+            render_surface_overhead_image(
+                surf,
+                &(delta_inv * cam_pose),
+                &true_cal.external,
+                Some(&(delta_inv * step.true_world_se3_cam)),
+                Some(&true_cal.laser_plane),
+                noise_dn,
+                &mut frame_rng,
+            )
+        } else if occluded {
+            let w = true_cal.eye_in_hand.resolution[0] as usize;
+            let h = true_cal.eye_in_hand.resolution[1] as usize;
+            let mut data = vec![20u8; w * h];
+            if noise_dn > 0.0 {
+                for px in &mut data {
+                    *px = (20.0 + frame_rng.normal(0.0, noise_dn))
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+            vision_metrology::Image::from_vec(w, h, data).expect("valid occluded image dims")
+        } else {
+            render_laser_stripe_image(
+                surf,
+                &(delta_inv * cam_pose),
+                &true_cal.eye_in_hand,
+                &true_cal.laser_plane,
+                noise_dn,
+                &mut frame_rng,
+            )
+        }
     } else {
         render_planar_image(
             cache,

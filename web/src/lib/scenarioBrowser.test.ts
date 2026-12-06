@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ScenarioDescriptor } from "../types/api";
-import { filterScenarios, flatOrder, groupScenarios, moveHighlight, shortTitle } from "./scenarioBrowser";
+import {
+  filterByBucket,
+  filterScenarios,
+  flatOrder,
+  groupScenarios,
+  moveHighlight,
+  scenarioBucket,
+  shortTitle,
+} from "./scenarioBrowser";
 
 function sc(slug: string, title: string, extra: Partial<ScenarioDescriptor> = {}): ScenarioDescriptor {
   return {
@@ -59,4 +67,21 @@ describe("moveHighlight", () => {
 
 it("drops the experiment prefix from titles", () => {
   expect(shortTitle(ALL[1]!)).toBe("Contour Follow");
+});
+
+describe("scenarioBucket & filterByBucket", () => {
+  it("separates regression/sanity presets from curated experiments", () => {
+    expect(scenarioBucket(sc("e0_pbvs_converge", "E0"))).toBe("suite");
+    expect(scenarioBucket(sc("e2_unknown_contour_suite", "E2"))).toBe("suite");
+    expect(scenarioBucket(sc("e4_open_loop_baseline", "E4"))).toBe("suite");
+    expect(scenarioBucket(sc("e5_grazing_ray_guard", "E5"))).toBe("suite");
+    expect(scenarioBucket(sc("e5_tilted_plane_laser", "E5"))).toBe("curated");
+    expect(scenarioBucket(sc("g1_pose_reach_nominal", "G1"))).toBe("curated");
+
+    const curated = filterByBucket(ALL, "curated");
+    expect(curated.map((s) => s.slug)).toEqual(["e10_x", "e4_follow", "e4_open"]);
+    const suite = filterByBucket(ALL, "suite");
+    expect(suite.map((s) => s.slug)).toEqual(["e1_line", "e2_old"]);
+    expect(filterByBucket(ALL, "all")).toHaveLength(ALL.length);
+  });
 });

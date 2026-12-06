@@ -407,8 +407,19 @@ export interface RunResponse {
   pose_reach?: PoseReachInfo;
   /** Exact part outlines (object frame, mm). Absent for laser-seam runs and older servers. */
   workpiece?: WorkpieceWire;
+  /** Triangulated 3D surface mesh and target seam curve in surface-origin-local metres (E5 laser runs). */
+  surface_mesh?: SurfaceMeshWire;
   /** The cell the images are rendered in (ADR 0012). Absent on older servers. */
   cell?: CellWire;
+}
+
+/** Triangulated 3D workpiece surface mesh in surface-origin-local metres. */
+export interface SurfaceMeshWire {
+  kind: string;
+  positions: [number, number, number][];
+  normals: [number, number, number][];
+  indices: number[];
+  seam_curve: [number, number, number][];
 }
 
 /** One part outline: outer loop counter-clockwise, holes clockwise (object frame, mm). */

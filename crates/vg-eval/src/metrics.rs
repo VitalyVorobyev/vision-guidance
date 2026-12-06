@@ -240,6 +240,13 @@ pub fn summarize_run(
     {
         failure_reasons.push(format!("yaw_rms_deg {yaw_rms_deg:.3} > gate {max_yaw:.3}"));
     }
+    if let Some(max_so) = gate.max_standoff_rms_mm
+        && standoff_rms_mm > max_so
+    {
+        failure_reasons.push(format!(
+            "standoff_rms_mm {standoff_rms_mm:.3} > gate {max_so:.3}"
+        ));
+    }
     let saw_stopped = steps
         .iter()
         .any(|s| s.command.status == ControllerStatus::Stopped);

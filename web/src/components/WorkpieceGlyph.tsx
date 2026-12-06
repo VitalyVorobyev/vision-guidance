@@ -1,0 +1,254 @@
+/**
+ * Compact geometric SVG thumbnails for workpieces, 3D laser surfaces, and scenario sensor topologies.
+ */
+
+import type { ScenarioDescriptor, ShapePreset } from "../types/api";
+
+export type WorkpieceShapeKind = ShapePreset | "tilted_plane" | "cylindrical_fillet";
+
+export function ShapeThumbnail({
+  shape,
+  className = "h-8 w-11",
+}: {
+  shape: WorkpieceShapeKind;
+  className?: string;
+}) {
+  switch (shape) {
+    case "kidney":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <path
+            d="M 15 8 C 29 5, 37 12, 37 18 C 37 24, 29 31, 15 28 C 11 27, 10 23, 14 21 C 21 19, 21 17, 14 15 C 10 13, 11 9, 15 8 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "bracket_l":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <path
+            d="M 11 6 H 21 V 20 H 37 V 30 H 11 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "plate_with_hole":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <path
+            fillRule="evenodd"
+            d="M 8 7 H 40 V 29 H 8 Z M 28 18 A 5 5 0 1 0 18 18 A 5 5 0 1 0 28 18 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "plate":
+    case "plate_variant":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <rect
+            x={8}
+            y={8}
+            width={32}
+            height={20}
+            rx={3}
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.6}
+          />
+        </svg>
+      );
+    case "straight_edge":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <rect
+            x={6}
+            y={13}
+            width={36}
+            height={10}
+            rx={2}
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.6}
+          />
+        </svg>
+      );
+    case "tilted_plane":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Tilted 3D plate with V-groove + red laser stripe */}
+          <polygon
+            points="6,23 20,9 42,13 28,28"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <line x1={13} y1={16} x2={35} y2={20} stroke="#38bdf8" strokeWidth={1.5} />
+          <polyline
+            points="17,11 24,20 26,22 33,24"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "cylindrical_fillet":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Curved cylindrical arch panel + seam + red laser stripe */}
+          <path
+            d="M 7 24 Q 21 8 36 12 L 42 22 Q 27 18 13 31 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <path d="M 10 27 Q 24 13 39 17" fill="none" stroke="#38bdf8" strokeWidth={1.5} />
+          <polyline
+            points="21,11 24,18 26,20 30,25"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+  }
+}
+
+function sensorAndShapeFor(sc: ScenarioDescriptor): {
+  sensor: "laser" | "ext" | "wrist" | "analytical";
+  shape: WorkpieceShapeKind;
+  hazard: "motion" | "glare" | "calib" | "stop" | "delay" | null;
+} {
+  const tags = sc.tags ?? [];
+  const slug = sc.slug;
+  const sensor = tags.includes("laser stripe") || slug.startsWith("e5_")
+    ? "laser"
+    : tags.includes("external camera") || /^e[12]_/.test(slug)
+      ? "ext"
+      : tags.includes("no image") || sc.fidelity === "analytical"
+        ? "analytical"
+        : "wrist";
+
+  const shape: WorkpieceShapeKind = slug.includes("curved")
+    ? "cylindrical_fillet"
+    : slug.startsWith("e5_")
+      ? "tilted_plane"
+      : slug.startsWith("g1_")
+        ? "bracket_l"
+        : slug.startsWith("e6_")
+          ? "plate"
+          : slug.startsWith("e0_") || slug.startsWith("e1_")
+            ? "straight_edge"
+            : "kidney";
+
+  const hazard =
+    tags.includes("safe stop") || slug.includes("stop") || slug.includes("guard")
+      ? "stop"
+      : slug.includes("glare") || slug.includes("harsh") || slug.includes("uncertainty")
+        ? "glare"
+        : slug.includes("calib") || slug.includes("mismatch")
+          ? "calib"
+          : slug.includes("latency") || slug.includes("lag")
+            ? "delay"
+            : tags.includes("moving part") || slug.startsWith("e3_")
+              ? "motion"
+              : null;
+
+  return { sensor, shape, hazard };
+}
+
+const SENSOR_BADGE: Record<
+  ReturnType<typeof sensorAndShapeFor>["sensor"],
+  { label: string; color: string }
+> = {
+  laser: { label: "Laser 3D", color: "text-rose-500 border-rose-500/35 bg-rose-500/10" },
+  ext: { label: "Overhead", color: "text-sky-500 border-sky-500/35 bg-sky-500/10" },
+  wrist: { label: "Wrist cam", color: "text-emerald-500 border-emerald-500/35 bg-emerald-500/10" },
+  analytical: { label: "Analytical", color: "text-amber-500 border-amber-500/35 bg-amber-500/10" },
+};
+
+const HAZARD_LABEL: Record<NonNullable<ReturnType<typeof sensorAndShapeFor>["hazard"]>, string> = {
+  motion: "Moving target",
+  glare: "Glare / blur",
+  calib: "Calib mismatch",
+  stop: "Loss / safety stop",
+  delay: "Latency / jitter",
+};
+
+/** Visual schematic badge of a scenario's sensor topology, target geometry, and stress factor. */
+export function ScenarioSchematic({
+  sc,
+  compact = false,
+  inverted = false,
+}: {
+  sc: ScenarioDescriptor;
+  compact?: boolean;
+  inverted?: boolean;
+}) {
+  const { sensor, shape, hazard } = sensorAndShapeFor(sc);
+
+  if (compact) {
+    const dotColor =
+      sensor === "laser"
+        ? "bg-rose-400"
+        : sensor === "ext"
+          ? "bg-sky-400"
+          : sensor === "wrist"
+            ? "bg-emerald-400"
+            : "bg-amber-400";
+    return (
+      <span
+        className={`relative flex h-6 w-8 shrink-0 items-center justify-center rounded border ${
+          inverted ? "border-white/25 bg-white/10 text-white" : "border-line bg-ground/70 text-fg"
+        }`}
+      >
+        <ShapeThumbnail shape={shape} className="h-5 w-7" />
+        <span className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ${dotColor}`} />
+      </span>
+    );
+  }
+
+  const sMeta = SENSOR_BADGE[sensor];
+  return (
+    <div className="flex items-center gap-3 rounded-control border border-line bg-ground/50 px-3 py-2">
+      <div className="flex h-11 w-14 shrink-0 items-center justify-center rounded border border-line bg-surface text-fg">
+        <ShapeThumbnail shape={shape} className="h-9 w-12" />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[11px]">
+        <span className={`rounded border px-1.5 py-0.5 font-medium ${sMeta.color}`}>
+          {sMeta.label}
+        </span>
+        <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-fg-muted">
+          {(sc.tags ?? []).includes("open loop") ? "Open loop" : "Closed loop"}
+        </span>
+        {hazard && (
+          <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
+            {HAZARD_LABEL[hazard]}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

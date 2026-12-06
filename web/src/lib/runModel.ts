@@ -4,6 +4,7 @@ import type { RecoveryEventKind, RunResponse, ScenarioDescriptor } from "../type
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
   crossTrackRmsMm?: number | undefined;
+  standoffRmsMm?: number | undefined;
   yawRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
   expectStopped?: boolean | undefined;
@@ -23,11 +24,16 @@ export function gatesOf(run: RunResponse | null): RunGates {
   const g = cfg?.gate;
   return {
     crossTrackRmsMm: num(g?.max_cross_track_rms_mm),
+    standoffRmsMm: num(g?.max_standoff_rms_mm),
     yawRmsDeg: num(g?.max_yaw_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),
     expectStopped: g?.expect_stopped === true,
     manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
   };
+}
+
+export function isLaserRun(run: RunResponse | null): boolean {
+  return run != null && (run.surface_mesh != null || run.log.scenario_id.startsWith("e5_"));
 }
 
 export interface TimelineEvent {

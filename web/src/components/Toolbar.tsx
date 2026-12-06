@@ -1,5 +1,6 @@
 import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, RefreshCw, RotateCw } from "lucide-react";
+import { scenarioMeta } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
@@ -46,12 +47,18 @@ function RunButton() {
 
 export function Toolbar() {
   const runData = useGuidanceStore((s) => s.runData);
+  const scenarios = useGuidanceStore((s) => s.scenarios);
+  const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const summary = runData?.log.summary;
   // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
   const inStudio = useGuidanceStore((s) => s.workspaceTab) === "studio";
 
   const fidelity = runData?.log.fidelity;
   const fidelityLabel = fidelity ? (FIDELITY_LABEL[fidelity] ?? fidelity) : "Ready";
+  const meta = scenarioMeta(scenarios, runData, activeScenario);
+  const fidelityTip = meta?.fidelity_note
+    ? `${meta.fidelity_note} Controller sees assumed calibration only; ground truth scores error.`
+    : "Runs are deterministic on the server; controller sees assumed calibration only.";
 
   return (
     <div className="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
@@ -61,7 +68,13 @@ export function Toolbar() {
         </span>
         <span className="hidden text-xs text-fg-muted 2xl:inline">UR5e Visual Guidance Studio</span>
         {inStudio && <ScenarioButton />}
-        {inStudio && <Badge tone="info">{fidelityLabel}</Badge>}
+        {inStudio && (
+          <Tooltip content={fidelityTip}>
+            <span className="inline-flex cursor-help">
+              <Badge tone="info">{fidelityLabel}</Badge>
+            </span>
+          </Tooltip>
+        )}
         {inStudio && summary && (
           <Badge tone={summary.success ? "normal" : "defect"}>
             {summary.success ? "Gate passed" : "Gate failed"}
