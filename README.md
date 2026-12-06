@@ -4,6 +4,19 @@ A simulation-first research platform for industrial visual robot guidance. A rob
 
 It is a platform for comparing classical computer vision, learned perception and hybrid methods under controlled, reproducible conditions. It is not a general-purpose robotics stack.
 
+![The Guidance Studio: a UR5e in a lit workcell above a plate with a hole; inset, the overhead camera's synthetic image with the detected edge](docs/media/hero.webp)
+
+*Simulated cell and synthetic (tier B) camera image, not a real camera. The overhead camera finds the plate's edge; the robot follows the path planned from it.*
+
+## See it run
+
+| Wrist camera follows an unknown contour | Reach a pose from the detected part | Plan a path from an overhead image |
+|---|---|---|
+| ![E4: the wrist camera image tracks the kidney-shaped part's edge while the arm moves](docs/media/e4.webp) | ![G1: the wrist camera sees the L-shaped part rotated; error lines shrink as the camera reaches the goal pose](docs/media/g1.webp) | ![E1: the overhead image of a plate with a hole and the edge found in it, while the view turns around the cell](docs/media/e1.webp) |
+| E4 · tier B · seed 401 | G1 · tier B · seed 702 | E1 · tier B · seed 201 |
+
+Each clip is a deterministic run replayed in the Studio's presentation mode. The inset is the image perception processed, at the playhead.
+
 ## What exists today
 
 - **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image). The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). No real image, no physically based rendering, no hardware and no embedded device yet.
@@ -24,7 +37,7 @@ cargo run --release -p vg-server -- --static-dir web/dist
 # open http://127.0.0.1:8787
 ```
 
-Pick a scenario in the inspector; selecting it loads its defaults and runs it. After you change settings, press **Run simulation**. The header shows the evidence tier of the run.
+Choose a scenario with the scenario button in the header: the browser groups them by what they study, lets you search, and previews each one's goal, pass criteria and pipeline before it runs. After you change settings, press **Run simulation**. The header shows the evidence tier of the run. Both cameras are visible: the one that drives perception is large, the other is a corner inset you can swap, fold or move.
 
 Optional: the 3D view draws the UR5e from its real link meshes (about 10 MB, BSD-3-Clause) when they are installed, and from simple shapes otherwise. To install them from an [`etendue`](https://github.com/VitalyVorobyev/etendue) checkout next to this repository, run `scripts/fetch-robot-meshes.sh`.
 

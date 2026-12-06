@@ -32,7 +32,20 @@ When `web/` is present:
 cd web && bun run typecheck && bun run build
 ```
 
+`cd web && bun run test` runs the web unit tests.
+
 Never commit `.DS_Store`, `target/`, `node_modules/`, or `runs/`.
+
+## README Media
+
+The hero image and clips in `docs/media/` are captured from the Studio's presentation mode (`/?present=1&scenario=…&shape=…&seed=…`). Regenerate them after a visible change to the cell, the renderer or the Studio:
+
+```bash
+cargo build --release -p vg-server
+cd web && bun run build && bun run media          # add `-- --only e4,g1` or `-- --mp4`
+```
+
+The script starts its own server on port 8799, steps the playhead frame by frame (the output does not depend on timing), and encodes animated WebP with `img2webp`. It needs Playwright's Chromium (`bunx playwright install chromium`), ffmpeg, libwebp's `img2webp` and `cwebp`, and the robot meshes (`scripts/fetch-robot-meshes.sh`). Each clip must stay under 3 MiB; MP4 copies for a release go to `target/media/` and are not committed. Captions in the README state scenario, tier and seed.
 
 ## Experiment Reporting Protocol
 

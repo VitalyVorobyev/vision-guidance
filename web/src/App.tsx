@@ -16,6 +16,8 @@ import { SweepPanel } from "./components/SweepPanel";
 import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
+import { PresentView } from "./components/PresentView";
+import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { useGuidanceStore, type WorkspaceTab } from "./store/useGuidanceStore";
 
@@ -66,6 +68,9 @@ function StudioMain() {
   );
 }
 
+/** Read once: presentation mode and its first run come from the URL. */
+const PRESENT = parsePresent(window.location.search);
+
 export function App() {
   const init = useGuidanceStore((s) => s.init);
   const workspaceTab = useGuidanceStore((s) => s.workspaceTab);
@@ -78,7 +83,11 @@ export function App() {
 
   useEffect(() => {
     initTheme();
-    void init();
+    void init(
+      PRESENT.present
+        ? { scenario: PRESENT.scenario, shape: PRESENT.shape, seed: PRESENT.seed, skipCompare: true }
+        : undefined,
+    );
   }, [init]);
 
   const summary = runData?.log.summary;
@@ -135,6 +144,8 @@ export function App() {
       value: current ? `${current.sim_time_s.toFixed(2)} s` : undefined,
     },
   ];
+
+  if (PRESENT.present) return <PresentView />;
 
   return (
     <TooltipProvider>

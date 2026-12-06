@@ -17,6 +17,7 @@ import {
   overlayPolylines,
   type InsetCorner,
 } from "../lib/frameOverlay";
+import type { FrameResponse, PoseReachInfo } from "../types/api";
 
 const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
 
@@ -34,6 +35,43 @@ function pathOf(points: number[]): string {
   return d;
 }
 
+/**
+ * A camera frame with its full overlay, filling its (positioned) parent: an `<img>` and an SVG
+ * in image pixel coordinates. No zoom or pan.
+ */
+export function FrameView({ frame, pose }: { frame: FrameResponse; pose?: PoseReachInfo | undefined }) {
+  const lines = useMemo(() => overlayPolylines(frame, ALL_LAYERS, pose), [frame, pose]);
+  const points = useMemo(() => overlayPoints(frame, ALL_LAYERS), [frame]);
+  const r = Math.max(1.5, frame.width / 110);
+  return (
+    <>
+      <img
+        src={`data:image/png;base64,${frame.png_base64}`}
+        alt=""
+        className="absolute inset-0 h-full w-full"
+        style={{ imageRendering: "pixelated" }}
+        draggable={false}
+      />
+      <svg viewBox={`0 0 ${frame.width} ${frame.height}`} className="absolute inset-0 h-full w-full" aria-hidden>
+        {lines.map((l) => (
+          <path
+            key={l.id}
+            d={pathOf(l.points)}
+            fill="none"
+            stroke={l.stroke}
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+            {...(l.dash ? { strokeDasharray: l.dash.join(" ") } : {})}
+          />
+        ))}
+        {points.map((p) => (
+          <circle key={p.id} cx={p.x} cy={p.y} r={r} fill={p.valid ? LAYER_COLOUR.stations : "#ef4444"} />
+        ))}
+      </svg>
+    </>
+  );
+}
+
 export function CameraInset() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const frame = useGuidanceStore((s) => s.insetFrame);
@@ -48,8 +86,6 @@ export function CameraInset() {
   const label = CAMERA_LABEL[camera];
   // Only ever this camera's frame: during a swap the store may briefly hold the old one.
   const shown = frame && frame.camera === camera ? frame : null;
-  const lines = useMemo(() => (shown ? overlayPolylines(shown, ALL_LAYERS, pose) : []), [shown, pose]);
-  const points = useMemo(() => (shown ? overlayPoints(shown, ALL_LAYERS) : []), [shown]);
 
   const place = `pointer-events-auto absolute z-10 ${CORNER_CLASS[corner]}`;
 
@@ -68,7 +104,6 @@ export function CameraInset() {
 
   const w = shown?.width ?? 4;
   const h = shown?.height ?? 3;
-  const r = Math.max(1.5, w / 110);
   const iconButton =
     "grid size-5 place-items-center rounded text-fg-muted hover:bg-line/60 hover:text-fg focus-visible:outline-2 focus-visible:outline-signal";
 
@@ -98,32 +133,7 @@ export function CameraInset() {
         aria-label={`${label} camera at the playhead; click to make it the main view`}
       >
         {shown ? (
-          <>
-            <img
-              src={`data:image/png;base64,${shown.png_base64}`}
-              alt=""
-              className="absolute inset-0 h-full w-full"
-              style={{ imageRendering: "pixelated" }}
-              draggable={false}
-            />
-            <svg viewBox={`0 0 ${w} ${h}`} className="absolute inset-0 h-full w-full" aria-hidden>
-              {lines.map((l) => (
-                <path
-                  key={l.id}
-                  d={pathOf(l.points)}
-                  fill="none"
-                  stroke={l.stroke}
-                  strokeWidth={1.5}
-                  vectorEffect="non-scaling-stroke"
-                  {...(l.dash ? { strokeDasharray: l.dash.join(" ") } : {})}
-                />
-              ))}
-              {points.map((p) => (
-                <circle key={p.id} cx={p.x} cy={p.y} r={r} fill={p.valid ? LAYER_COLOUR.stations : "#ef4444"} />
-              ))}
-            </svg>
-          </>
-        ) : (
+          <FrameView frame={shown} pose={pose} />        ) : (
           <span className="absolute inset-0 grid place-items-center text-[11px] text-fg-muted">Loading…</span>
         )}
       </button>

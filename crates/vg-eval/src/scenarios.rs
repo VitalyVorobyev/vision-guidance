@@ -1423,7 +1423,9 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     let mut tags = Vec::new();
     // Same rule as the pipeline's camera stage: the image runner uses the wrist camera only
     // for closed-loop contour following; otherwise one external image drives an open-loop path.
-    let wrist = cfg.controller == ControllerMode::ContourClosedLoop;
+    // Pose reach has its own runner, always servoing on the wrist camera.
+    let pose_reach = cfg.pose_reach.is_some();
+    let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
         match cfg.runner_kind() {
             RunnerKind::Laser => "laser stripe",
@@ -1436,7 +1438,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     let open = (cfg.runner_kind() == RunnerKind::Image && !wrist)
         || cfg.controller == ControllerMode::OpenLoopBaseline;
     tags.push(if open { "open loop" } else { "closed loop" }.to_owned());
-    if cfg.pose_reach.is_some() {
+    if pose_reach {
         tags.push("choose guidance law".to_owned());
     }
     if cfg.runner_kind() != RunnerKind::Laser && cfg.object_motion != ObjectMotion::Static {
@@ -2102,6 +2104,11 @@ mod tests {
             ["external camera", "open loop"]
         );
         assert_eq!(tags("e5_tilted_plane_laser")[0], "laser stripe");
+        assert_eq!(
+            tags("g1_pose_reach_nominal")[..2],
+            ["wrist camera", "closed loop"]
+        );
+        assert_eq!(tags("g1_pose_reach_reference")[0], "no image");
         assert!(tags("e0_lost_observation_stop").contains(&"safe stop".to_owned()));
     }
 

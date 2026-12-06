@@ -25,6 +25,13 @@ export interface ViewState {
   /** Scenario browser dialog is open. */
   browserOpen: boolean;
   setBrowserOpen: (v: boolean) => void;
+  /**
+   * Presentation mode only: the camera's azimuth about the up axis, in degrees, relative to the
+   * opening view. Media capture sets it frame by frame for a smooth, repeatable orbit.
+   */
+  presentAzimuthDeg: number;
+  /** Presentation mode is on (not remembered): no inset, no guides. */
+  presenting: boolean;
 }
 
 export const useViewStore = create<ViewState>()(
@@ -41,6 +48,8 @@ export const useViewStore = create<ViewState>()(
       setInsetCorner: (insetCorner) => set({ insetCorner }),
       browserOpen: false,
       setBrowserOpen: (browserOpen) => set({ browserOpen }),
+      presentAzimuthDeg: 0,
+      presenting: false,
     }),
     {
       name: "vg-studio-view",
