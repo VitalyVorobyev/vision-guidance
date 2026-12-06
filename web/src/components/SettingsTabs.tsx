@@ -1,9 +1,9 @@
-import { useMemo } from "react";
-import { Badge, Field, NumberInput, Section, Slider, Switch } from "@vitavision/ui";
+import { Badge, Button, Field, NumberInput, Section, Slider, Switch } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { experimentOf } from "../lib/runModel";
+import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
+import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import type { ControllerMode, ScenarioDescriptor, ShapePreset } from "../types/api";
+import type { ControllerMode, ShapePreset } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 
 const SHAPE_CHOICES: ChoiceOption<ShapePreset>[] = [
@@ -30,69 +30,35 @@ function ApplyNote() {
   );
 }
 
-/** Evidence tier letter per ADR 0008 (A analytical, B synthetic image, C/R/L not produced yet). */
-const FIDELITY_TAG: Record<string, string> = {
-  analytical: "A",
-  synthetic_image: "B",
-  physically_rendered: "C",
-  replayed_real: "R",
-  live_physical: "L",
-};
-
-function ScenarioPicker() {
+/** The scenario on screen, in words, and the way to choose another. */
+function ScenarioSummary() {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
-  const selectScenario = useGuidanceStore((s) => s.selectScenario);
-
-  const groups = useMemo(() => {
-    const map = new Map<string, ScenarioDescriptor[]>();
-    for (const sc of scenarios) {
-      const g = experimentOf(sc);
-      (map.get(g) ?? map.set(g, []).get(g)!).push(sc);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [scenarios]);
-
-  if (scenarios.length === 0) {
-    return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
-  }
-
+  const setBrowserOpen = useViewStore((s) => s.setBrowserOpen);
+  const sc = scenarios.find((d) => d.slug === activeScenario);
+  if (!sc) return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
   return (
-    <div
-      role="radiogroup"
-      aria-label="Scenario"
-      className="max-h-72 overflow-y-auto rounded-control border border-line bg-ground/50"
-    >
-      {groups.map(([group, items]) => (
-        <div key={group}>
-          <div className="sticky top-0 z-10 border-b border-line bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-fg-muted uppercase">
-            {group}
-          </div>
-          {items.map((sc) => {
-            const active = sc.slug === activeScenario;
-            return (
-              <button
-                key={sc.slug}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                title={sc.description}
-                onClick={() => selectScenario(sc.slug)}
-                className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[11px] leading-tight transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-signal ${
-                  active ? "bg-signal text-white" : "text-fg hover:bg-fg/5"
-                }`}
-              >
-                <span className="truncate">{sc.title.replace(/^E\d+:\s*/, "")}</span>
-                <span
-                  className={`shrink-0 font-mono text-[10px] ${active ? "text-white/80" : "text-fg-muted/75"}`}
-                >
-                  {FIDELITY_TAG[sc.fidelity] ?? sc.fidelity}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ))}
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline gap-2">
+        <span className="font-mono text-[11px] text-fg-muted">{experimentOf(sc)}</span>
+        <span className="min-w-0 flex-1 text-xs leading-snug font-semibold text-fg">{shortTitle(sc)}</span>
+        <span className="font-mono text-[10px] text-fg-muted" title={FIDELITY_NAME[sc.fidelity]}>
+          {FIDELITY_TAG[sc.fidelity] ?? sc.fidelity}
+        </span>
+      </div>
+      {sc.tags && sc.tags.length > 0 && (
+        <span className="flex flex-wrap gap-1">
+          {sc.tags.map((t) => (
+            <span key={t} className="rounded bg-fg/6 px-1 py-px text-[10px] text-fg-muted">
+              {t}
+            </span>
+          ))}
+        </span>
+      )}
+      <p className="line-clamp-3 text-[11px] leading-snug text-fg-muted">{sc.goal || sc.description}</p>
+      <Button variant="secondary" size="sm" onClick={() => setBrowserOpen(true)} className="self-start">
+        Change scenario…
+      </Button>
     </div>
   );
 }
@@ -119,9 +85,8 @@ export function ScenarioTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <Section title="Scenario" hint="Choosing a scenario loads its defaults and runs it.">
-        <ScenarioPicker />
-        {meta && <p className="mt-1.5 text-[11px] leading-snug text-fg-muted">{meta.description}</p>}
+      <Section title="Scenario">
+        <ScenarioSummary />
       </Section>
 
       <Section title={isPoseReach ? "Seed" : "Workpiece & seed"}>

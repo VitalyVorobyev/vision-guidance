@@ -49,6 +49,10 @@ export interface ScenarioDescriptor {
   default_controller: ControllerMode;
   /** Experiment group, e.g. "E4". Absent on older servers. */
   experiment?: string;
+  /** What the experiment group studies, in a few words. Absent on older servers. */
+  experiment_title?: string;
+  /** Short facets: sensor, open/closed loop, notable conditions. Absent on older servers. */
+  tags?: string[];
   /** One-paragraph statement of what the guidance is trying to achieve. */
   goal?: string;
   success_criteria?: string[];

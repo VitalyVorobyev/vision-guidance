@@ -61,6 +61,8 @@ describe("camera layout", () => {
     expect(primaryCamera("e1_external_line_open_loop")).toBe("ext");
     expect(primaryCamera("e4_eye_in_hand_contour_follow")).toBe("eih");
     expect(primaryCamera("g1_pose_reach_pbvs")).toBe("eih");
+    expect(primaryCamera("e2_unknown_contour_suite", ["external camera", "open loop"])).toBe("ext");
+    expect(primaryCamera("e2_whatever", ["wrist camera", "closed loop"])).toBe("eih");
     expect(otherCamera("eih")).toBe("ext");
   });
 
