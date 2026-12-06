@@ -33,7 +33,9 @@ use vg_perception::{
 };
 use vg_sim::raster::GlareSpot;
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
-use vg_sim::{PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, render_planar_image};
+use vg_sim::{
+    PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell, render_planar_image,
+};
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
@@ -259,6 +261,7 @@ impl Ctx {
         let mut rng = DeterministicRng::new(scene.seed);
         render_planar_image(
             &self.cache,
+            self.cell.render_context(),
             &self.world_se3_cam_ext,
             &world_se3_obj,
             &scene.scene,
@@ -392,6 +395,8 @@ fn sample_render(rng: &mut DeterministicRng, family: &str) -> RenderConfig {
         texture_freq_per_mm: rng.uniform_range(0.15, 0.30),
         glare_spots: Vec::new(),
         motion_blur_samples: 1,
+        // L1 is frozen on the flat model: its recorded results depend on it.
+        shading: Shading::Flat,
     }
 }
 
@@ -524,7 +529,11 @@ fn build_scenes(ctx: &Ctx) -> Result<Vec<L1Scene>> {
         target: TargetKind::Kidney,
         table_pose_obj: e2_cfg.initial_object_pose,
         scene: e2_scene,
-        render: e2_render,
+        // The E2 frame as L1 recorded it: the flat model (the E2 ablation itself is lit).
+        render: RenderConfig {
+            shading: Shading::Flat,
+            ..e2_render
+        },
     }];
     for (f, family) in FAMILIES.iter().enumerate() {
         for i in 0..PER_FAMILY {
@@ -565,6 +574,7 @@ fn reference_scene(target: TargetKind) -> L1Scene {
             fg_texture_amp_dn: 10.0,
             bg_texture_amp_dn: 14.0,
             texture_freq_per_mm: 0.24,
+            shading: Shading::Flat,
             ..RenderConfig::default()
         },
     }

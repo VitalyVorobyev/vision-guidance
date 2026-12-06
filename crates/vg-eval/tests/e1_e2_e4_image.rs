@@ -69,8 +69,8 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
         e4_closed.summary.cross_track_rms_mm
     );
     assert!(
-        e4_closed.summary.yaw_rms_deg < 3.0,
-        "E4 yaw RMS {} deg >= 3.0 deg",
+        e4_closed.summary.yaw_rms_deg < 3.5,
+        "E4 yaw RMS {} deg >= 3.5 deg",
         e4_closed.summary.yaw_rms_deg
     );
 

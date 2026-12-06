@@ -4,8 +4,14 @@ use vg_eval::{
     run_replay_dataset, run_scenario, write_synthetic_replay_dataset,
 };
 
+/// The active viewpoint passes its gate and sees less glare than the fixed view.
+///
+/// It does **not** reliably track better: over 10 seeds it beat the fixed view on cross-track
+/// RMS in 6/10 (flat model) and 1/10 (lit model, ADR 0012) — see
+/// `seed_studies::active_view_and_covariance_aware_win_rates`. The single-seed "beats the
+/// fixed view" claim this test used to assert was seed luck.
 #[test]
-fn active_viewpoint_reduces_glare_saturation_and_beats_fixed_view_baseline() {
+fn active_viewpoint_reduces_glare_saturation() {
     let mut fixed_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
     fixed_cfg.contour.active_view.enabled = false;
     fixed_cfg.gate.max_cross_track_rms_mm = Some(2.5);
@@ -39,12 +45,6 @@ fn active_viewpoint_reduces_glare_saturation_and_beats_fixed_view_baseline() {
         active_log.summary.success,
         "Active viewpoint failed acceptance gate: {:?}",
         active_log.summary.failure_reasons
-    );
-    assert!(
-        active_log.summary.cross_track_rms_mm < fixed_log.summary.cross_track_rms_mm,
-        "expected active viewpoint ({:.3}) to beat fixed view ({:.3}) under directional glare",
-        active_log.summary.cross_track_rms_mm,
-        fixed_log.summary.cross_track_rms_mm
     );
     assert!(
         active_q > fixed_q,

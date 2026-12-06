@@ -1,17 +1,23 @@
 //! Fast tier B planar image synthesis with precomputed camera rays (`RayCache`),
 //! Gaussian-blurred SDF edges, optional illumination gradients, occlusion, and
 //! deterministic `ChaCha8Rng` sensor noise.
+//!
+//! Two shading models ([`Shading`]): `Lit` (the default, ADR 0012) shades a textured
+//! tabletop, a brushed part of real thickness with side walls, its soft shadow and the
+//! specular reflection of the cell's overhead panel light; `Flat` is the original
+//! two-level model, kept bit-identical for the L1 learned-prior study.
 
 use std::f64::consts::SQRT_2;
 
 use etendue_core::calibration::CameraParams;
-use nalgebra::{Isometry3, Point2, Translation3};
+use nalgebra::{Isometry3, Point2, Point3, Translation3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::MM_PER_M;
 use vg_core::{CalibrationBridge, DeterministicRng};
 use vision_metrology::Image;
 
 use crate::error::Result;
+use crate::lighting::CellRenderContext;
 use crate::shapes::SceneShapeSpec;
 
 fn default_texture_freq() -> f64 {
@@ -35,6 +41,22 @@ pub struct GlareSpot {
     /// attenuates physically as viewing incidence tilts away from the vertical coaxial lobe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specular_lobe_rad: Option<f64>,
+}
+
+/// How [`render_planar_image`] turns the scene into grey levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shading {
+    /// Physically motivated shading of the cell (ADR 0012): the overhead panel light and
+    /// room ambient on a textured tabletop and a brushed part of real thickness, with side
+    /// walls, a soft contact shadow and the panel's specular reflection. `bg_dn`/`fg_dn` are
+    /// the table's and the part's grey levels at the irradiance of the table centre.
+    #[default]
+    Lit,
+    /// The original two-level model: the part and the background are flat grey levels on
+    /// one infinite plane. Kept for the L1 learned-prior study, whose recorded results
+    /// depend on it.
+    Flat,
 }
 
 /// Rendering appearance and noise parameters for tier B grayscale synthesis.
@@ -67,6 +89,9 @@ pub struct RenderConfig {
     /// Number of temporal sub-samples integrated across `exposure_s` for motion blur (`1` = none).
     #[serde(default = "default_motion_blur_samples")]
     pub motion_blur_samples: usize,
+    /// Shading model (default [`Shading::Lit`]).
+    #[serde(default)]
+    pub shading: Shading,
 }
 
 impl Default for RenderConfig {
@@ -83,6 +108,7 @@ impl Default for RenderConfig {
             texture_freq_per_mm: default_texture_freq(),
             glare_spots: Vec::new(),
             motion_blur_samples: default_motion_blur_samples(),
+            shading: Shading::Lit,
         }
     }
 }
@@ -162,8 +188,25 @@ fn sample_surface_intensity(
 
     let d_mm = scene_shape.combined_sdf_mm([px_mm, py_mm]);
     let alpha = 0.5 * (1.0 + libm::erf(-d_mm * inv_sigma_sqrt2));
-    let mut val = cfg.bg_dn + cfg.grad_x_dn_per_m * px_m + contrast * alpha;
+    let val = cfg.bg_dn + cfg.grad_x_dn_per_m * px_m + contrast * alpha;
+    add_texture_and_glare(val, cfg, alpha, [px_m, py_m], origin)
+}
 
+/// The legacy appearance knobs shared by both shading models, added to `val` in their
+/// original order: the procedural sine texture (weighted by the part coverage `alpha`) and
+/// the glare spots, at the object-frame plane point `p_m` seen from the object-frame camera
+/// position `origin`.
+#[inline]
+fn add_texture_and_glare(
+    mut val: f64,
+    cfg: &RenderConfig,
+    alpha: f64,
+    p_m: [f64; 2],
+    origin: Vector3<f64>,
+) -> f64 {
+    let [px_m, py_m] = p_m;
+    let px_mm = px_m * MM_PER_M;
+    let py_mm = py_m * MM_PER_M;
     if cfg.fg_texture_amp_dn != 0.0 || cfg.bg_texture_amp_dn != 0.0 {
         let f = 2.0 * std::f64::consts::PI * cfg.texture_freq_per_mm;
         let tex = (f * px_mm + 0.35 * (0.5 * f * py_mm).sin()).sin() * (f * py_mm).cos();
@@ -193,12 +236,142 @@ fn sample_surface_intensity(
     val
 }
 
+/// Per motion-blur sample geometry of the lit model.
+struct LitPose {
+    table_se3_cam: Isometry3<f64>,
+    obj_se3_table: Isometry3<f64>,
+    /// Camera position in the object frame (for the legacy glare lobes).
+    origin_obj: Vector3<f64>,
+    /// Object `+X` (the brush direction) in the table frame.
+    brush_x_table: Vector3<f64>,
+}
+
+impl LitPose {
+    fn new(
+        cell: &CellRenderContext,
+        world_se3_camera: &Isometry3<f64>,
+        world_se3_object: &Isometry3<f64>,
+    ) -> Self {
+        let table_se3_world = cell.world_se3_table().inverse();
+        let table_se3_obj = table_se3_world * world_se3_object;
+        Self {
+            table_se3_cam: table_se3_world * world_se3_camera,
+            obj_se3_table: table_se3_obj.inverse(),
+            origin_obj: (world_se3_object.inverse() * world_se3_camera)
+                .translation
+                .vector,
+            brush_x_table: table_se3_obj.rotation * Vector3::x(),
+        }
+    }
+}
+
+#[inline]
+fn coverage(sdf_mm: f64, inv_sigma_sqrt2: f64) -> f64 {
+    0.5 * (1.0 + libm::erf(-sdf_mm * inv_sigma_sqrt2))
+}
+
+/// One pixel of the lit model (ADR 0012). Geometry in the table frame: the part's top
+/// face is the work plane `z = 0`, the tabletop is `z = -thickness`, the floor lies below.
+#[inline]
+fn sample_lit_intensity(
+    ray: [f64; 3],
+    lp: &LitPose,
+    cell: &CellRenderContext,
+    scene_shape: &SceneShapeSpec,
+    cfg: &RenderConfig,
+    inv_sigma_sqrt2: f64,
+) -> f64 {
+    let o = Point3::from(lp.table_se3_cam.translation.vector);
+    let d = lp.table_se3_cam.rotation * Vector3::new(ray[0], ray[1], ray[2]);
+    if d.z >= -1e-9 || o.z <= 0.0 {
+        return cfg.bg_dn;
+    }
+    let sdf_at_table = |p: &Point3<f64>| -> (Point3<f64>, f64) {
+        let q = lp.obj_se3_table * p;
+        (
+            q,
+            scene_shape.combined_sdf_mm([q.x * MM_PER_M, q.y * MM_PER_M]),
+        )
+    };
+
+    // Top face of the parts (the work plane).
+    let p_top = o + d * (-o.z / d.z);
+    let (q_top, s_top) = sdf_at_table(&p_top);
+    let c_top = coverage(s_top, inv_sigma_sqrt2);
+    let mut val = 0.0;
+    if c_top > 1e-9 {
+        let albedo = cell.part_albedo([q_top.x * MM_PER_M, q_top.y * MM_PER_M]);
+        let diffuse = cfg.fg_dn * cell.shade_horizontal(&p_top, 1.0, 1.0) * albedo;
+        let spec = cell.appearance().part.specular_peak_dn
+            * cell.specular_ratio(&p_top, &o, &lp.brush_x_table);
+        val += c_top * (diffuse + spec);
+    }
+
+    // What the ray meets below the work plane: a side wall, the tabletop or the floor.
+    let c_below = 1.0 - c_top;
+    if c_below > 1e-9 {
+        let thickness = cell.thickness_m();
+        let p_tab = o + d * ((-thickness - o.z) / d.z);
+        if cell.on_table(&p_tab) {
+            let (q_tab, s_tab) = sdf_at_table(&p_tab);
+            let a_tab = coverage(s_tab, inv_sigma_sqrt2);
+            let c_wall = (a_tab - c_top).max(0.0);
+            let c_tab = 1.0 - c_top.max(a_tab);
+            if c_wall > 1e-9 {
+                let q_mm = [q_tab.x * MM_PER_M, q_tab.y * MM_PER_M];
+                let eps = 1e-3;
+                let gx = scene_shape.combined_sdf_mm([q_mm[0] + eps, q_mm[1]])
+                    - scene_shape.combined_sdf_mm([q_mm[0] - eps, q_mm[1]]);
+                let gy = scene_shape.combined_sdf_mm([q_mm[0], q_mm[1] + eps])
+                    - scene_shape.combined_sdf_mm([q_mm[0], q_mm[1] - eps]);
+                let n_obj = Vector3::new(gx, gy, 0.0);
+                let n_table = if n_obj.norm() > 1e-12 {
+                    lp.obj_se3_table.rotation.inverse() * n_obj.normalize()
+                } else {
+                    Vector3::x()
+                };
+                let p_wall = p_tab + Vector3::new(0.0, 0.0, 0.5 * thickness);
+                let dn_wall =
+                    cfg.fg_dn * cell.shade_wall(&p_wall, &n_table) * cell.part_albedo(q_mm);
+                val += c_wall * dn_wall;
+            }
+            if c_tab > 1e-9 {
+                let visibility = cell.panel_visibility(&p_tab, s_tab, |x, y| {
+                    sdf_at_table(&Point3::new(x, y, 0.0)).1
+                });
+                let occlusion = if s_tab > 0.0 {
+                    cell.contact_occlusion(s_tab)
+                } else {
+                    0.5
+                };
+                let albedo = cell
+                    .table_albedo()
+                    .sample([p_tab.x * MM_PER_M, p_tab.y * MM_PER_M]);
+                val += c_tab
+                    * cfg.bg_dn
+                    * cell.shade_horizontal(&p_tab, visibility, occlusion)
+                    * albedo;
+            }
+        } else {
+            let p_floor = o + d * ((cell.floor_z_table_m() - o.z) / d.z);
+            val += c_below * cell.floor_dn() * cell.shade_horizontal(&p_floor, 1.0, 1.0);
+        }
+    }
+
+    val += cfg.grad_x_dn_per_m * q_top.x;
+    add_texture_and_glare(val, cfg, c_top, [q_top.x, q_top.y], lp.origin_obj)
+}
+
 /// Render a deterministic `u8` grayscale frame with optional linear camera motion blur
 /// over `exposure_s` (`motion_blur_samples > 1`).
+///
+/// `cell` supplies the table, light and materials of the lit model; the flat model
+/// ignores it.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn render_planar_image_with_motion(
     cache: &RayCache,
+    cell: &CellRenderContext,
     world_se3_camera: &Isometry3<f64>,
     world_se3_object: &Isometry3<f64>,
     scene_shape: &SceneShapeSpec,
@@ -211,7 +384,7 @@ pub fn render_planar_image_with_motion(
     let contrast = cfg.fg_dn - cfg.bg_dn;
     let n_blur = cfg.motion_blur_samples.max(1);
 
-    let sample_poses: Vec<Isometry3<f64>> = if n_blur > 1 && exposure_s > 1e-6 {
+    let camera_poses: Vec<Isometry3<f64>> = if n_blur > 1 && exposure_s > 1e-6 {
         (0..n_blur)
             .map(|k| {
                 let frac = (k as f64 / (n_blur - 1) as f64) - 0.5;
@@ -220,15 +393,25 @@ pub fn render_planar_image_with_motion(
                     cam_vel_world_m_s[1] * exposure_s * frac,
                     cam_vel_world_m_s[2] * exposure_s * frac,
                 );
-                let cam_t = Isometry3::from_parts(
+                Isometry3::from_parts(
                     shift * world_se3_camera.translation,
                     world_se3_camera.rotation,
-                );
-                world_se3_object.inverse() * cam_t
+                )
             })
             .collect()
     } else {
-        vec![world_se3_object.inverse() * world_se3_camera]
+        vec![*world_se3_camera]
+    };
+    let sample_poses: Vec<Isometry3<f64>> = camera_poses
+        .iter()
+        .map(|cam_t| world_se3_object.inverse() * cam_t)
+        .collect();
+    let lit_poses: Vec<LitPose> = match cfg.shading {
+        Shading::Lit => camera_poses
+            .iter()
+            .map(|cam_t| LitPose::new(cell, cam_t, world_se3_object))
+            .collect(),
+        Shading::Flat => Vec::new(),
     };
     let inv_n_blur = 1.0 / sample_poses.len() as f64;
 
@@ -248,15 +431,31 @@ pub fn render_planar_image_with_motion(
             } else {
                 let ray = cache.rays_cam[row_off + x];
                 let mut accum = 0.0;
-                for pose in &sample_poses {
-                    accum += sample_surface_intensity(
-                        ray,
-                        pose,
-                        scene_shape,
-                        cfg,
-                        inv_sigma_sqrt2,
-                        contrast,
-                    );
+                match cfg.shading {
+                    Shading::Flat => {
+                        for pose in &sample_poses {
+                            accum += sample_surface_intensity(
+                                ray,
+                                pose,
+                                scene_shape,
+                                cfg,
+                                inv_sigma_sqrt2,
+                                contrast,
+                            );
+                        }
+                    }
+                    Shading::Lit => {
+                        for lp in &lit_poses {
+                            accum += sample_lit_intensity(
+                                ray,
+                                lp,
+                                cell,
+                                scene_shape,
+                                cfg,
+                                inv_sigma_sqrt2,
+                            );
+                        }
+                    }
                 }
                 accum * inv_n_blur
             };
@@ -270,10 +469,11 @@ pub fn render_planar_image_with_motion(
 }
 
 /// Render a deterministic `u8` grayscale frame of `scene_shape` at `world_se3_object`
-/// as viewed by a camera at `world_se3_camera`.
+/// as viewed by a camera at `world_se3_camera`, in the cell described by `cell`.
 #[must_use]
 pub fn render_planar_image(
     cache: &RayCache,
+    cell: &CellRenderContext,
     world_se3_camera: &Isometry3<f64>,
     world_se3_object: &Isometry3<f64>,
     scene_shape: &SceneShapeSpec,
@@ -282,6 +482,7 @@ pub fn render_planar_image(
 ) -> Image<u8> {
     render_planar_image_with_motion(
         cache,
+        cell,
         world_se3_camera,
         world_se3_object,
         scene_shape,
@@ -310,6 +511,7 @@ mod tests {
         let mut rng_b = DeterministicRng::new(77);
         let img_a = render_planar_image(
             &cache,
+            cell.render_context(),
             &poses.world_se3_cam_ext,
             &poses.world_se3_table,
             &shape,
@@ -318,6 +520,7 @@ mod tests {
         );
         let img_b = render_planar_image(
             &cache,
+            cell.render_context(),
             &poses.world_se3_cam_ext,
             &poses.world_se3_table,
             &shape,
@@ -358,6 +561,7 @@ mod tests {
         let mut rng_b = DeterministicRng::new(91);
         let img_a = render_planar_image_with_motion(
             &cache,
+            cell.render_context(),
             &poses.world_se3_cam_eih,
             &poses.world_se3_table,
             &shape,
@@ -368,6 +572,7 @@ mod tests {
         );
         let img_b = render_planar_image_with_motion(
             &cache,
+            cell.render_context(),
             &poses.world_se3_cam_eih,
             &poses.world_se3_table,
             &shape,

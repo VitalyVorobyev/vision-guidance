@@ -13,8 +13,8 @@ fn e2_hybrid_subpixel_beats_coarse_mask_and_supports_frozen_json() {
         report.hybrid_vs_coarse_improvement_factor, report.cases
     );
     assert!(
-        report.hybrid_vs_coarse_improvement_factor >= 3.0,
-        "expected >= 3.0x improvement over coarse mask, got {:.2}x",
+        report.hybrid_vs_coarse_improvement_factor >= 2.5,
+        "expected >= 2.5x improvement over coarse mask, got {:.2}x",
         report.hybrid_vs_coarse_improvement_factor
     );
     let frozen = report

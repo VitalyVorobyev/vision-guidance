@@ -1127,13 +1127,20 @@ fn re_render_frame(
             .cfg
             .render_occlusion_window
             .is_some_and(|(s, e)| step.sim_time_s >= s && step.sim_time_s <= e);
+    // The external view shows the image external acquisition saw; the eye-in-hand view the
+    // scenario's camera settings.
+    let base_cfg = if is_ext {
+        vg_eval::external_render_config(&cached.cfg)
+    } else {
+        cached.cfg.render.clone()
+    };
     let render_cfg = RenderConfig {
         occlusion_rect_px: if occluded {
             Some([0, 0, res[0], res[1]])
         } else {
-            cached.cfg.render.occlusion_rect_px
+            base_cfg.occlusion_rect_px
         },
-        ..cached.cfg.render.clone()
+        ..base_cfg
     };
 
     let mut frame_rng =
@@ -1150,6 +1157,7 @@ fn re_render_frame(
     } else {
         render_planar_image(
             cache,
+            cached.cell.render_context(),
             &cam_pose,
             &step.true_world_se3_object,
             &cached.scene_shape,

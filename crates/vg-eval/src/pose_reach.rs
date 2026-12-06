@@ -652,6 +652,7 @@ pub fn run_pose_reach_with_sink(
                 };
                 let image = render_planar_image(
                     cache,
+                    cell.render_context(),
                     &poses.world_se3_cam_eih,
                     &true_world_se3_part,
                     &scene,
