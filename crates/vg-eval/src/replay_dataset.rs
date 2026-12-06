@@ -305,6 +305,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
         config: serde_json::to_value(manifest.contour_control)?,
         steps,
         summary,
+        planned_path_world_m: Vec::new(),
     })
 }
 

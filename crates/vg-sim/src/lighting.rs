@@ -398,6 +398,23 @@ impl CellRenderContext {
         1.0 + self.appearance.part.brush_contrast * n
     }
 
+    /// The part's relative brush albedo as a top-view raster in object millimetres:
+    /// `size_px × size_px` texels of `texel_mm`, centred on the object origin, row 0 at
+    /// object `+Y` and column 0 at `-X` (the same convention as [`AlbedoRaster`]).
+    #[must_use]
+    pub fn part_albedo_raster(&self, size_px: usize, texel_mm: f64) -> Vec<f32> {
+        let half = 0.5 * size_px as f64 * texel_mm;
+        let mut out = Vec::with_capacity(size_px * size_px);
+        for row in 0..size_px {
+            for col in 0..size_px {
+                let x = -half + (col as f64 + 0.5) * texel_mm;
+                let y = half - (row as f64 + 0.5) * texel_mm;
+                out.push(self.part_albedo([x, y]) as f32);
+            }
+        }
+        out
+    }
+
     /// Grey level of the floor at nominal irradiance (DN).
     #[must_use]
     pub fn floor_dn(&self) -> f64 {

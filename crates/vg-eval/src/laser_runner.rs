@@ -361,6 +361,7 @@ pub fn run_laser_scenario_with_sink(
         config: serde_json::to_value(cfg)?,
         steps,
         summary,
+        planned_path_world_m: Vec::new(),
     };
 
     Ok(E5RunDiagnostics {
