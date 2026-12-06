@@ -44,7 +44,7 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Question:** Which physically based renderer, scene description and material model can produce tier C frames in the existing replay-manifest format, at an acceptable cost?
 - **Why:** L2–L5, G6 and every appearance question depend on images where a name and an appearance mean something. `etendue-synth` cannot render arbitrary contours (`upstream-gaps.md`).
 - **Would answer it:** A spike that renders one E4 trajectory in tier C and reports tier B against tier C error on the same trajectory (R2 gate).
-- **Blocked by:** a renderer choice and licence check. **Serves:** R2, M3. **issue**
+- **Blocked by:** a renderer choice and licence check. **Serves:** R2, M3. **issue [#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)**
 
 ### T7 — Real data with an independent reference
 - **Question:** How should a tier R dataset be captured so that perception error can be measured against a reference that does not come from the method being tested? That covers capture, poses, calibration and the reference itself.
@@ -60,7 +60,7 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Question:** What N, how many base seeds and what interval or test does each kind of claim need: success rate, RMS margin, paired comparison?
 - **Why:** Several statements rest on one seed (the G5 margin of 0.034 mm, the P6 margin of 0.015 mm) or on scratch programs that no repository command reproduces. The tier B G1 tables use N = 50 from one base seed.
 - **Would answer it:** A short protocol in `CONTRIBUTING.md` (one-sided 95 % bounds for success rates; paired sign or Wilcoxon tests for paired comparisons; at least 2 base seeds), applied by C9.
-- **Serves:** M1. **issue**
+- **Serves:** M1. **issue [#63](https://github.com/VitalyVorobyev/vision-guidance/issues/63)**
 
 ## Research questions (Q)
 
@@ -68,8 +68,8 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 
 ### Q1 — Hybrid neural-to-subpixel: does a learned model pick the feature better, while classical refinement measures it?
 - **Evidence (L1, tier B, 36 held-out scenes):** Clutter and texture are solved classically (0/24 failures). Learned rows win only on procedural glare (SAM by click 2–3/12 failures against 11/12). After refinement the accuracy is not degraded (0.117–0.119 mm against 0.19–0.21 mm).
-- **Q1a Classical glare remedy (next, M2):** Does a saturation-aware mask or outline template matching close the glare gap on the same scenes? A negative result is acceptable. **issue**
-- **Q1b Touching and overlapping parts:** This needs per-object grey level and occlusion order in the rasteriser. **issue**
+- **Q1a Classical glare remedy (next, M2):** Does a saturation-aware mask or outline template matching close the glare gap on the same scenes? A negative result is acceptable. **issue [#64](https://github.com/VitalyVorobyev/vision-guidance/issues/64)**
+- **Q1b Touching and overlapping parts:** This needs per-object grey level and occlusion order in the rasteriser. **issue [#65](https://github.com/VitalyVorobyev/vision-guidance/issues/65)**
 - **Q1c Appearance-identified parts:** Does DINOv3 selection win when appearance, not outline, identifies the part? Needs tier C (T6).
 - **Q1d Distribution shift:** Do flat synthetic images unfairly hurt SAM 3 text prompts and DINOv3? To be answered at tier C.
 - **Serves:** L1, L1a, L5, P8.
@@ -80,7 +80,7 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 
 ### Q3 — Multirate semantic/global and geometric/local feedback: does the loop stay stable with a 20–200 ms semantic delay, dropped frames and false proposals?
 - **Evidence:** The structure and the verification gate exist, with a classical slow channel. The gate has not been shown to check against a current frame (H16, T4).
-- **Q3a Sequence protocol:** Extend the offline prior protocol (ADR 0010) to image sequences, with one frozen proposal per exported frame. This is a prerequisite for L3. **issue**
+- **Q3a Sequence protocol:** Extend the offline prior protocol (ADR 0010) to image sequences, with one frozen proposal per exported frame. This is a prerequisite for L3. **issue [#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)**
 - **Serves:** P3, L3, G4.
 
 ### Q4 — Semantic-to-metric transfer between part variants: can a taught task transfer to an unseen variant and be judged by task geometry?

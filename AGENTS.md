@@ -48,5 +48,12 @@ cargo test --workspace
 When `web/` exists, also run:
 
 ```bash
-cd web && bun run typecheck && bun run build
+cd web && bun run typecheck && bun run build && bun run test
 ```
+
+When `ml/` changes: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests`. When `book/` or `crates/vg-wasm` changes: see [`book/README.md`](book/README.md) (build, demos, parity check).
+
+## Tools
+
+- [`crates/vg-cli/README.md`](crates/vg-cli/README.md) — headless CLI reference (run, compare, sweep, Monte Carlo, benchmarks, L1 study, replay, log comparison) and `vg-server` options. Use it to reproduce and re-measure numbers in `docs/dev/status.md`.
+- [`docs/dev/system-design.md`](docs/dev/system-design.md) — crate purposes and dependency graph.
