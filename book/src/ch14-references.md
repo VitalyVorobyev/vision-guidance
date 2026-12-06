@@ -152,16 +152,47 @@ described in `docs/dev/adr/0001-workspace-and-upstream-pins.md`: `etendue-kinema
 (robot model, forward kinematics, Jacobian), `vision-calibration` (camera models) and
 `vision-metrology` (image measurement).
 
-## Learned perception (background for chapter 11)
+## Learned perception (chapter 11)
 
-**None of these models has been run in this project.** They are the candidates named
-in `docs/research.md` for the coarse prior described in the stub of chapter 11.
+Only the first group was run in this project, offline and on tier B images, at the
+weights revisions recorded in `assets/priors/learned/l1_clutter/manifest.json`.
 
+Papers behind the models that were run:
+
+- M. Caron, H. Touvron, I. Misra, H. Jégou, J. Mairal, P. Bojanowski and A. Joulin.
+  "Emerging properties in self-supervised vision transformers." ICCV 2021.
+  — DINO: self-distillation without labels, and the observation that patch features
+  carry object and part structure.
+- A. Kirillov et al. "Segment anything." ICCV 2023.
+  — The promptable segmentation task, the encoder / prompt encoder / mask decoder
+  structure and the three-mask output.
 - M. Oquab et al. "DINOv2: Learning robust visual features without supervision."
   2023. [arXiv:2304.07193](https://arxiv.org/abs/2304.07193).
-  Code: <https://github.com/facebookresearch/dinov2>
+  — The predecessor of the feature model used in chapter 11.
 - N. Ravi et al. "SAM 2: Segment anything in images and videos." 2024.
-  Project page: <https://ai.meta.com/sam2/>
+  [arXiv:2408.00714](https://arxiv.org/abs/2408.00714).
+  — The model family of `sam2_click` (SAM 2.1 Hiera tiny).
+
+Models cited by their repositories. For SAM 3 and DINOv3 the book gives the model
+cards used for the study; the project's survey (`docs/research/learned-vision-track.md`)
+records arXiv identifiers 2511.16719 (SAM 3) and 2508.10104 (DINOv3), which were not
+verified independently for this book.
+
+- SAM 3: <https://huggingface.co/facebook/sam3> (gated; "SAM License").
+- SAM 2.1 Hiera tiny: <https://huggingface.co/facebook/sam2.1-hiera-tiny> (Apache-2.0).
+- DINOv3 ViT-S/16: <https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m>
+  (gated; "DINOv3 License",
+  <https://ai.meta.com/resources/models-and-libraries/dinov3-license>).
+
+Classical method used by the strengthened baseline:
+
+- M.-K. Hu. "Visual pattern recognition by moment invariants." *IRE Transactions on
+  Information Theory* 8(2), 1962, pp. 179–187.
+  — Moment invariants; the shape descriptor of chapter 11 uses the first.
+
+**The following were not run in this project.** They belong to model families that the
+survey assesses and defers.
+
 - C. Doersch et al. "TAPIR: Tracking any point with per-frame initialization and
   temporal refinement." ICCV 2023. Code: <https://github.com/google-deepmind/tapnet>
 - N. Karaev et al. "CoTracker: It is better to track together." ECCV 2024.
@@ -194,6 +225,11 @@ for this book and are not repeated here; consult that file for them.
 - `docs/dev/adr/0007-mode-c-replay-and-embedded-imx95-contract.md` — replay dataset and
   log comparison, with the amendment that withdraws the tier C renderer (chapter 12).
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
+- `docs/dev/adr/0010-offline-learned-prior-protocol.md` — the offline protocol and
+  provenance manifest of chapter 11.
+- `docs/research/learned-vision-track.md` and
+  `docs/research/l1-gate-preregistration.md` — the learned-prior study: results,
+  critique, survey of model families, and the gate written before the held-out run.
 - `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md` — the pose-reach task,
   the four laws and the metric definitions of chapter 5.
 - `docs/dev/status.md` — the measured results, with the commands that produce them.

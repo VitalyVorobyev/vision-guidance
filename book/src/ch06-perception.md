@@ -407,13 +407,15 @@ The first pass can pull a boundary that is wrong by many pixels onto the true ed
 second measures it. `mean_refinement_shift_px` reports how far the edges ended up from
 the vertices of the prior.
 
-**No provider in this project is a learned model.** The three providers are the
-classical threshold above, a *simulated* prior (`PerturbedMaskPriorProvider`, which
-perturbs a polygon derived from the simulation's ground truth: 3.6 px outward bias,
-3.0 px random jitter and 2.2 px slow wobble) and a replay of such a polygon from a
-file. The simulated prior always lies near the right object, by construction; what the
-experiments with it measure is the refinement stage. Chapter 11 discusses the interface
-and what a learned provider would have to show.
+**No provider that runs inside the Rust code is a learned model.** The providers used
+in this chapter are the classical threshold above, a *simulated* prior
+(`PerturbedMaskPriorProvider`, which perturbs a polygon derived from the simulation's
+ground truth: 3.6 px outward bias, 3.0 px random jitter and 2.2 px slow wobble) and a
+replay of a polygon from a file. The simulated prior always lies near the right object,
+by construction; what the experiments with it measure is the refinement stage.
+Chapter 11 uses the file provider to replay proposals that real pretrained models
+wrote offline, adds two stronger classical providers, and shows that the simulated
+prior was a poor stand-in for a model.
 
 ## Showcase
 

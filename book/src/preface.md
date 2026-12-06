@@ -22,10 +22,9 @@ again.
 
 | Chapter | State |
 |---|---|
-| Preface, 1–10 | written |
-| 11 Learned perception | **not yet written**: a one-paragraph statement of scope |
+| Preface, 1–11 | written |
 | 12 Embedded deployment | written; short, because no device and no recorded image exist |
-| 13 Experiments catalogue | written for all 30 scenarios |
+| 13 Experiments catalogue | written for all 30 scenarios and the offline learned-prior study |
 | 14 References | written |
 
 ## How to read it
@@ -39,8 +38,9 @@ Chapters 6–10 build on that: how edges and outlines are measured in an image (
 following a contour or a seam instead of reaching a pose (7), delay and moving parts
 (8), measurement uncertainty and its use in control (9), and loss of tracking and
 recovery (10). Several results in these chapters are weak or negative, and they are
-reported as measured. Chapter 12 states what exists towards embedded deployment, which
-is little.
+reported as measured. Chapter 11 describes the one study in which pretrained models
+(SAM 2.1, SAM 3, DINOv3) were run offline and compared with a strengthened classical
+baseline. Chapter 12 states what exists towards embedded deployment, which is little.
 
 Read chapter 2 before anything else if you intend to read code: the naming convention
 for transforms (`a_se3_b`) is used on every page and in every source file.
@@ -99,8 +99,9 @@ five *evidence tiers* (defined in `docs/dev/adr/0008-fidelity-vocabulary.md`):
 | **R** | replayed real | recorded images from a real camera | ingestion path exists; no real data exists |
 | **L** | live hardware | a physical camera and robot in the loop | not implemented |
 
-**Every number in this book is tier A or tier B.** No real image has been processed, no
-learned model has been run, and the robot is a kinematic model with velocity and
+**Every number in this book is tier A or tier B.** No real image has been processed.
+Learned models have run only offline, on tier B images, in the one study of chapter 11;
+none is in any control loop. The robot is a kinematic model with velocity and
 acceleration limits, without dynamics, collisions or contact. A result at tier A or B
 does not transfer to a real cell without being measured again there.
 

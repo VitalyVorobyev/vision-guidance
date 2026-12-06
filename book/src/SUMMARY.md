@@ -20,7 +20,7 @@
 - [Time](ch08-time.md)
 - [Uncertainty](ch09-uncertainty.md)
 - [Robustness](ch10-robustness.md)
-- [Learned perception (not yet written)](ch11-learned-perception.md)
+- [Learned perception](ch11-learned-perception.md)
 - [Embedded deployment and the parity contract](ch12-embedded.md)
 
 # Reference

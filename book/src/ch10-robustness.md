@@ -159,9 +159,13 @@ shift on the table and applied to the prior. The tracker then runs with a longer
 window (×1.35), a wider search (×1.8) and a slightly lower support requirement
 (×0.85).
 
-In none of the runs recorded for this book did tier 2 produce a recovery: the logs of
-the scenarios below contain no `Tier2LocalRecovered` event. The tier exists; its
-benefit is not demonstrated by any scenario.
+Tier 2 does not fire in the two E3 recovery scenarios below: their logs contain no
+`tier2_local_recovered` event. It fires in one scenario of the repository,
+`e4_active_glare_avoidance`, 18 times in two stretches (1.65–2.05 s and 2.70–3.10 s)
+where the glare makes the first-tier track fail (tier B, seed 505, one run; count the
+events in the log written by `vg-cli run e4_active_glare_avoidance --out log.json`).
+No test compares a run with and without tier 2, so its benefit is not isolated by any
+measurement.
 
 ### Tier 3: global proposal and gate
 
@@ -273,8 +277,8 @@ data, and the scenario cannot be cited as showing that it was.
 **"Recoveries" count more than recoveries.** The summary of this run reports
 `recovery_count = 4`. The count is of transitions from unusable to usable
 observations. It is 1 in the undisturbed E4 run as well (the first frame after
-start-up), and 9 in the burst-loss scenario, where every burst of dropped frames ends
-with one.
+start-up), 9 in the burst-loss scenario, where every burst of dropped frames ends
+with one, and 19 in `e4_active_glare_avoidance`, where each tier 2 event counts.
 
 ### A false proposal, rejected
 
@@ -457,7 +461,8 @@ Three reservations remain.
   holding position is safe depends on the process (a welding torch that stops moving
   keeps heating), which is outside this project.
 - **No hysteresis** between tracking and hold (chapter 8, figure 8.1).
-- **Tier 2 is not exercised** by any scenario.
+- **Tier 2 fires in one scenario only** (`e4_active_glare_avoidance`), and no
+  comparison isolates what it contributes.
 - **The tier 3 gate was verified against a stale image** in the one scenario that
   accepts proposals during an occlusion.
 - **False proposals are tested in one form**, far from the truth.
