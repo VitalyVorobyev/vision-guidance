@@ -1,0 +1,122 @@
+[
+  {
+    "row": "dinov3_ref:refined",
+    "comparator": "classical_outline_match:refined",
+    "n": 48,
+    "failures": 27,
+    "comparator_failures": 0,
+    "learned_only_successes": 0,
+    "comparator_only_successes": 27,
+    "common_successes": 21,
+    "rms_mean_common_mm": 0.5145347672098899,
+    "comparator_rms_mean_common_mm": 0.15382833967723228,
+    "lower_failure_rate": false,
+    "accuracy_not_degraded": false,
+    "pass": false,
+    "sign_test_p_value": 1.4901161193847656e-8,
+    "failure_rate_wilson_95": [
+      0.42275017419827776,
+      0.6929873095934576
+    ]
+  },
+  {
+    "row": "dinov3_ref+otsu_component:refined",
+    "comparator": "classical_outline_match:refined",
+    "n": 48,
+    "failures": 27,
+    "comparator_failures": 0,
+    "learned_only_successes": 0,
+    "comparator_only_successes": 27,
+    "common_successes": 21,
+    "rms_mean_common_mm": 0.21128669490978577,
+    "comparator_rms_mean_common_mm": 0.15608593656005992,
+    "lower_failure_rate": false,
+    "accuracy_not_degraded": false,
+    "pass": false,
+    "sign_test_p_value": 1.4901161193847656e-8,
+    "failure_rate_wilson_95": [
+      0.42275017419827776,
+      0.6929873095934576
+    ]
+  },
+  {
+    "row": "dinov3_ref_sam2:refined",
+    "comparator": "classical_outline_match:refined",
+    "n": 48,
+    "failures": 15,
+    "comparator_failures": 0,
+    "learned_only_successes": 0,
+    "comparator_only_successes": 15,
+    "common_successes": 33,
+    "rms_mean_common_mm": 0.18535727253015644,
+    "comparator_rms_mean_common_mm": 0.15210502775430185,
+    "lower_failure_rate": false,
+    "accuracy_not_degraded": false,
+    "pass": false,
+    "sign_test_p_value": 0.00006103515625,
+    "failure_rate_wilson_95": [
+      0.19945683446587814,
+      0.4533307141589159
+    ]
+  },
+  {
+    "row": "sam2_click:refined",
+    "comparator": "classical_flat_click:refined",
+    "n": 48,
+    "failures": 5,
+    "comparator_failures": 23,
+    "learned_only_successes": 19,
+    "comparator_only_successes": 1,
+    "common_successes": 24,
+    "rms_mean_common_mm": 0.1530901897275291,
+    "comparator_rms_mean_common_mm": 0.20356450366952974,
+    "lower_failure_rate": true,
+    "accuracy_not_degraded": true,
+    "pass": true,
+    "sign_test_p_value": 0.0000400543212890625,
+    "failure_rate_wilson_95": [
+      0.045321719041813105,
+      0.2216742169438633
+    ]
+  },
+  {
+    "row": "sam3_click:refined",
+    "comparator": "classical_flat_click:refined",
+    "n": 48,
+    "failures": 3,
+    "comparator_failures": 23,
+    "learned_only_successes": 20,
+    "comparator_only_successes": 0,
+    "common_successes": 25,
+    "rms_mean_common_mm": 0.1560645293230811,
+    "comparator_rms_mean_common_mm": 0.20509454715858955,
+    "lower_failure_rate": true,
+    "accuracy_not_degraded": true,
+    "pass": true,
+    "sign_test_p_value": 1.9073486328125e-6,
+    "failure_rate_wilson_95": [
+      0.021483232908389285,
+      0.1683543805494635
+    ]
+  },
+  {
+    "row": "sam3_text:refined",
+    "comparator": "classical_outline_match:refined",
+    "n": 48,
+    "failures": 9,
+    "comparator_failures": 0,
+    "learned_only_successes": 0,
+    "comparator_only_successes": 9,
+    "common_successes": 39,
+    "rms_mean_common_mm": 0.18635587028680342,
+    "comparator_rms_mean_common_mm": 0.1812593402849605,
+    "lower_failure_rate": false,
+    "accuracy_not_degraded": true,
+    "pass": false,
+    "sign_test_p_value": 0.00390625,
+    "failure_rate_wilson_95": [
+      0.10191390954847647,
+      0.31939867149284695
+    ]
+  }
+]

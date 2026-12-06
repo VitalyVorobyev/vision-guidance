@@ -392,6 +392,7 @@ pub(crate) fn e2_cluttered_scene_and_render(base: &RenderConfig) -> (SceneShapeS
                 [95.0, 28.0],
             ),
         ],
+        distractor_styles: Vec::new(),
     };
     let render = RenderConfig {
         bg_dn: 75.0,

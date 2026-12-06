@@ -543,6 +543,17 @@ fn sdf_rounded_box(p: [f64; 2], half_extents: [f64; 2], radius: f64) -> f64 {
     out + inside - r
 }
 
+/// Per-object appearance and painter's occlusion order for multi-part scenes (`Q1b`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PartRenderStyle {
+    /// Additive grey-level offset applied to `RenderConfig::fg_dn` for this part (DN).
+    #[serde(default)]
+    pub fg_dn_offset: f64,
+    /// Painter's occlusion order (`> 0` occludes the primary part at `0`; `< 0` sits behind).
+    #[serde(default)]
+    pub z_order: i32,
+}
+
 /// Complete physical scene part layout (one primary target + optional distractors).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneShapeSpec {
@@ -550,6 +561,10 @@ pub struct SceneShapeSpec {
     pub primary: PlanarShape,
     /// Optional distractor objects placed at fixed `(dx_mm, dy_mm)` offsets in object frame.
     pub distractors: Vec<(PlanarShape, [f64; 2])>,
+    /// Optional per-distractor style/z-order aligned with `distractors`. Empty uses legacy
+    /// union rendering (`combined_sdf_mm`) bit-identically.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distractor_styles: Vec<PartRenderStyle>,
 }
 
 impl SceneShapeSpec {
@@ -559,7 +574,17 @@ impl SceneShapeSpec {
         Self {
             primary,
             distractors: Vec::new(),
+            distractor_styles: Vec::new(),
         }
+    }
+
+    /// Look up the render style of distractor `index`, falling back to `PartRenderStyle::default()`.
+    #[must_use]
+    pub fn distractor_style(&self, index: usize) -> PartRenderStyle {
+        self.distractor_styles
+            .get(index)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Evaluate combined SDF (union of primary and any distractors) in object frame (mm).

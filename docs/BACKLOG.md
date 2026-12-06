@@ -10,14 +10,17 @@ This file lists the concrete work that is queued. It is the source of truth; eve
 
 IDs are stable. A closed item keeps its row, with status `done` and the PR. When you close an item, update this file, `status.md` and the issue in the same PR.
 
-## Next up (milestone M2, in order)
+## Next up (after Milestone M2)
 
-Milestone **M1 (Honest baselines)** is complete (`25/25` items resolved). Next up for **M2 (Close L1 at tier B)**:
+Milestones **M1 (Honest baselines)** (`25/25` items) and **M2 (Close L1 at tier B: `Q1a`, `Q1b`, `C10`)** are complete. Next up:
 
-1. **Q1a** ([#64](https://github.com/VitalyVorobyev/vision-guidance/issues/64)): Classical glare remedy (saturation-aware mask / outline matching) on the L1 scenes.
-2. **Q1b** ([#65](https://github.com/VitalyVorobyev/vision-guidance/issues/65)): Touching and overlapping parts in the rasterizer (`PlanarShape` occlusion order + per-object grey levels).
-3. **C10** ([#71](https://github.com/VitalyVorobyev/vision-guidance/issues/71)): Re-run the L1 learned-prior study on the default `Shading::Lit` sensor model.
-4. Tracked capability & robustness follow-ups: **F17** / **F18** / **T1** (calibrated glare uncertainty & active-view redesign), **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)) sequence protocol for L3, and **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering.
+1. **Calibrated Stereo Integration across Guidance (`F19–F22`)**:
+   - **F19** ([#78](https://github.com/VitalyVorobyev/vision-guidance/issues/78)): Stereo rig foundation (`vg-core`, `vg-sim` via `etendue_scene::RigLayout` + `FrameGraph`) for robot wrist, ceiling/overhead, and dual stereo rigs + `StereoCalibrationMismatch` + 3D elevated/tilted Tier B stereo rendering.
+   - **F20** ([#79](https://github.com/VitalyVorobyev/vision-guidance/issues/79)): `vg-perception::stereo` — calibrated two-view ray triangulation, 3×3 covariance propagation, epipolar residual watchdog, height-free 3D part pose/normal estimation, and glare-aware stereo edge tracking.
+   - **F21** ([#80](https://github.com/VitalyVorobyev/vision-guidance/issues/80)): Integrate stereo directly into existing guidance tasks (`G1` online `Z_i`/normal `F14`, `G2` 3D contour acquisition & glare fusion, `G3` 3D handoff & 6-DOF watchdog) with mono-vs-stereo statistical studies.
+   - **F22** ([#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81)): Studio stereo sensor selection, 3D stereo frusta/baseline visualization, and side-by-side `L | R` viewport.
+2. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
+3. **Milestone M3 / Learned Sequences:** **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering (prerequisite for L3/L4 per M2 no-go at Tier B) and **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
 
 ## Defects (H)
 
@@ -65,7 +68,7 @@ Milestone **M1 (Honest baselines)** is complete (`25/25` items resolved). Next u
 | C7 | Rename ADR 0007's file (`…-mode-c-replay-…`; "Mode C" is no longer the vocabulary) and fix its links, book chapter 12 included. | docs | S | open | [#44](https://github.com/VitalyVorobyev/vision-guidance/issues/44) |
 | C8 | Book: worked answers to the exercises, and per-chapter limitation lists that cite backlog IDs instead of restating the defects. | book | M | open | [#45](https://github.com/VitalyVorobyev/vision-guidance/issues/45) |
 | C9 | Repository commands (`vg-cli study active-view \| uncertainty-ablation \| dynamic-estimator`) replacing scratch-program figures in `status.md`, with Wilson 95% bounds, Student-t 95% CIs, exact binomial sign-test p-values, and release timings (`T9`). | eval, cli | M | done (M1) | [#46](https://github.com/VitalyVorobyev/vision-guidance/issues/46) |
-| C10 | Re-run the L1 learned-prior study on the lit sensor model: L1 is pinned to `Shading::Flat` so that its results and committed model outputs stay valid (ADR 0012). Needs the Python sidecar. | ml, eval | M | open | [#71](https://github.com/VitalyVorobyev/vision-guidance/issues/71) |
+| C10 | Re-run the L1 learned-prior study on the lit sensor model: generated 65 `Shading::Lit` + `overlap` scenes, exported all 5 offline models (`325` entries, Apple MPS `float32`), added deterministic Rust replay tests in `l1_learned_priors.rs`, and issued written L3/L4 Tier B no-go. | ml, eval | M | done (M2) | [#71](https://github.com/VitalyVorobyev/vision-guidance/issues/71) |
 
 ## Capability gaps (F)
 
@@ -81,14 +84,18 @@ Milestone **M1 (Honest baselines)** is complete (`25/25` items resolved). Next u
 | F8 | Seam following: V-groove profiles only; no tool look-ahead or non-V joints. Solved in Phase 3: `LapJointSeam` / `FilletCornerSeam` / `CurvedVariableGapSeam`, camera-facing normal polarity, trailing tool look-ahead & adaptive speed. | book ch. 7 | perception, control | L | done (Phase 3) | [#54](https://github.com/VitalyVorobyev/vision-guidance/issues/54) |
 | F9 | Uncertainty: G1 part pose has no covariance, and intrinsics and distortion uncertainty are not propagated. | book ch. 9 | perception | M | open | [#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55) |
 | F10 | No model of clock-synchronisation error between camera and robot. | book ch. 8 | sim | M | open | [#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56) |
-| F11 | Replay is open loop and covers one task. The manifest's `fidelity` field is copied into the log unverified. | book ch. 12, status | eval | M | open | [#57](https://github.com/VitalyVorobyev/vision-guidance/issues/57) |
+| F11 | Multi-task open-loop replay and manifest provenance verification: extend open-loop replay beyond one task and verify `ReplayDatasetManifest` fidelity/provenance rather than trusting declared fields unverified. | book ch. 12, status | eval | M | open | [#57](https://github.com/VitalyVorobyev/vision-guidance/issues/57) |
 | F12 | Re-acquisition: a false proposal near a real edge (about 10 mm) is not tested, and the shape model comes only from the first overhead image. | book ch. 10 | eval, perception | S | open | [#58](https://github.com/VitalyVorobyev/vision-guidance/issues/58) |
 | F13 | The classical shape selector needs a known image scale. | book ch. 11 | perception | S | open | [#59](https://github.com/VitalyVorobyev/vision-guidance/issues/59) |
 | F14 | G1: one part shape; a planar, static, untextured part; no clutter, occlusion or photometric stress; IBVS depth is the constant goal stand-off, and the hybrid law takes the plane normal from the task (no online depth or normal estimation). | roadmap G1 | eval, control | L | open | [#60](https://github.com/VitalyVorobyev/vision-guidance/issues/60) |
 | F15 | G3: loss recovery and moving workpieces untested in 3D. Solved in Phase 3: blind wrist search, overhead coarse localization, cross-sensor watchdog, and moving seam + burst spatter regression suite. | roadmap G3 | eval | M | done (Phase 3) | [#61](https://github.com/VitalyVorobyev/vision-guidance/issues/61) |
 | F16 | Tier B images render neither the robot nor its shadow: no occlusion of the part by the arm or tool. The Studio draws the arm without a shadow so that the 3D view matches the image. | ADR 0012 | sim | M | open | [#68](https://github.com/VitalyVorobyev/vision-guidance/issues/68) |
-| F17 | Active viewpoint: no measured advantage over the fixed view (wins 6 / 10 seeds flat, 1 / 10 lit). Redesign the policy and gate it on a multi-seed study (N ≥ 30, with bounds). | ADR 0012, status | eval, control | M | open | [#69](https://github.com/VitalyVorobyev/vision-guidance/issues/69) |
-| F18 | Covariance-aware control: no measured advantage over nominal (wins 5 / 10 seeds flat, mean −0.010 mm; 6 / 10 lit). Multi-seed study (N ≥ 30, with bounds) with H12 and H13 before any claim. | ADR 0012, status | eval, control | M | open | [#70](https://github.com/VitalyVorobyev/vision-guidance/issues/70) |
+| F17 | Active viewpoint: refuted at `N=30` on `Shading::Lit` (`GlareTiltController` loses `5/30`, `p=0.0003`, mean `−0.054 mm` vs fixed view). Closed as not planned; superseded by passive wrist-stereo view diversity (`F21`) and future calibrated uncertainty (`T1`) / NBV (`Q6`). | ADR 0012, status | eval, control | M | closed (not planned) | [#69](https://github.com/VitalyVorobyev/vision-guidance/issues/69) |
+| F18 | Covariance-aware control: un-confounded `N=30` study done in M1 (`13/30`, `p=0.5847`, mean `−0.001 mm` — confirmed negative). Remaining calibrated glare/stereo uncertainty work moved to `T1`. | ADR 0012, status | eval, control | M | done (negative, M1) | [#70](https://github.com/VitalyVorobyev/vision-guidance/issues/70) |
+| F19 | Calibrated stereo rig foundation (`vg-core` + `vg-sim` via `etendue_scene::RigLayout` + `FrameGraph`) for wrist, ceiling, and dual rigs, plus `StereoCalibrationMismatch` and elevated/tilted 3D Tier B stereo rendering. | guidance stereo | core, sim | M | open | [#78](https://github.com/VitalyVorobyev/vision-guidance/issues/78) |
+| F20 | `vg-perception::stereo`: calibrated two-view ray triangulation, 3×3 covariance propagation, epipolar residual watchdog, height-free 6-DOF part pose/normal estimation, and glare-aware stereo edge tracking. | guidance stereo | perception | L | open | [#79](https://github.com/VitalyVorobyev/vision-guidance/issues/79) |
+| F21 | Integrate stereo pose, depth `Z_i`, and normal `n` into `G1`, `G2`, and `G3` guidance with mono-vs-stereo statistical studies (`N >= 30`). | guidance stereo | control, eval | L | open | [#80](https://github.com/VitalyVorobyev/vision-guidance/issues/80) |
+| F22 | Guidance Studio stereo rig selector, 3D wrist/ceiling stereo frusta & baseline bar, and side-by-side `L \| R` camera viewport with epipolar overlays. | guidance stereo | server, web | M | open | [#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81) |
 
 ## Re-baselined gates
 

@@ -23,9 +23,10 @@ pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part
 #[cfg(feature = "ml-bridge")]
 pub use prior::HttpPriorClient;
 pub use prior::{
-    ClassicalOtsuProvider, FlattenConfig, HybridAcquisitionOutcome, HybridPriorConfig,
-    JsonFilePriorProvider, PriorProposal, RegionPriorProvider, ShapeDescriptor,
-    ShapeSelectOtsuProvider, TaskPrompt, extract_contour_from_prior, lift_coarse_prior_only,
+    ClassicalOtsuProvider, FlattenConfig, GlareSuppressConfig, HybridAcquisitionOutcome,
+    HybridPriorConfig, JsonFilePriorProvider, OutlineMatchPriorProvider, PriorProposal,
+    RegionPriorProvider, ShapeDescriptor, ShapeSelectOtsuProvider, TaskPrompt,
+    extract_contour_from_prior, lift_coarse_prior_only,
 };
 pub use reacquire::{
     GlobalContourModel, GlobalPoseProposal, GlobalVerifyOutcome, HierarchicalTrackOutcome,
