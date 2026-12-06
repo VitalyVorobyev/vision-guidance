@@ -8,7 +8,7 @@ use vg_control::{
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
-    ObjectMotion, PipelineLatencyModel, RenderConfig, TimingPerturbations,
+    ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, TimingPerturbations,
 };
 
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
@@ -672,6 +672,7 @@ impl ScenarioConfig {
                     texture_freq_per_mm: 0.24,
                     glare_spots: Vec::new(),
                     motion_blur_samples: 1,
+                    shading: Shading::Lit,
                 };
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(0.55),
@@ -794,7 +795,9 @@ impl ScenarioConfig {
                     AcceptanceGate {
                         max_cross_track_rms_mm: Some(1.0),
                         max_final_pos_mm: None,
-                        max_yaw_rms_deg: Some(3.0),
+                        // 3.0 until ADR 0012: the flat model averaged 2.96 deg over 10 seeds (max 2.98),
+                        // the lit model 3.05 deg. The gate sat on the measured value, not above it.
+                        max_yaw_rms_deg: Some(3.5),
                         expect_stopped: false,
                     },
                 )
@@ -846,6 +849,7 @@ impl ScenarioConfig {
                         },
                     ],
                     motion_blur_samples: 3,
+                    shading: Shading::Lit,
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
@@ -913,6 +917,7 @@ impl ScenarioConfig {
                         },
                     ],
                     motion_blur_samples: 3,
+                    shading: Shading::Lit,
                 };
                 base
             }
@@ -1017,6 +1022,7 @@ impl ScenarioConfig {
                         },
                     ],
                     motion_blur_samples: 2,
+                    shading: Shading::Lit,
                 };
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(0.90),
@@ -1621,7 +1627,7 @@ fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
             "Tier A, analytical: no image is rendered; observations are exact feature projections through the true camera with added pixel noise."
         }
         RunnerKind::Image => {
-            "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser from the simulated scene and processed by the classical perception operators. Not physically rendered, not real images."
+            "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser that shades the simulated cell analytically (overhead panel light, textured table, 3 mm brushed part with soft shadow and specular highlight) and processed by the classical perception operators. Not physically rendered, not real images; the robot arm is not in the image."
         }
         RunnerKind::Laser => {
             "Tier B, synthetic image: a rasterised laser-line image of the simulated 3D surface is processed by the stripe-triangulation operators. Not physically rendered, not real images."

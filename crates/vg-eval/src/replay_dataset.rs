@@ -356,6 +356,7 @@ pub fn write_synthetic_replay_dataset(
         let filename = format!("frames/frame_{frame_idx:04}.png");
         let img = render_planar_image(
             &eih_cache,
+            cell.render_context(),
             &step.true_world_se3_cam,
             &step.true_world_se3_object,
             &scene_shape,

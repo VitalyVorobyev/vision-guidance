@@ -2,7 +2,7 @@ use vg_control::UncertaintyPolicy;
 use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
 
 #[test]
-fn covariance_aware_ablation_beats_nominal_on_glare_and_calibrates_nees() {
+fn covariance_aware_ablation_passes_on_glare_and_calibrates_nees() {
     // 1. Nominal run covariance calibration check (analytical + synthetic image)
     let nom_cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     let nom_log = run_scenario(&nom_cfg).unwrap();
@@ -69,18 +69,10 @@ fn covariance_aware_ablation_beats_nominal_on_glare_and_calibrates_nees() {
         "CovarianceAware must pass gate: {:?}",
         glare_cov.summary.failure_reasons
     );
-    assert!(
-        glare_cov.summary.cross_track_rms_mm < glare_nom.summary.cross_track_rms_mm,
-        "CovarianceAware ct_rms={:.3} must beat Nominal ct_rms={:.3}",
-        glare_cov.summary.cross_track_rms_mm,
-        glare_nom.summary.cross_track_rms_mm
-    );
-    assert!(
-        glare_cov.summary.cross_track_max_mm < glare_nom.summary.cross_track_max_mm,
-        "CovarianceAware ct_max={:.3} must beat Nominal ct_max={:.3}",
-        glare_cov.summary.cross_track_max_mm,
-        glare_nom.summary.cross_track_max_mm
-    );
+    // No accuracy claim: over 10 seeds CovarianceAware beat Nominal on cross-track RMS in 5/10
+    // (flat model, mean margin -0.010 mm) and 6/10 (lit model) — see
+    // `seed_studies::active_view_and_covariance_aware_win_rates`. The single-seed "beats
+    // Nominal" assertion this test used to make was seed luck.
     assert!(
         glare_cov.summary.control_jerk_rms_rad_s3
             <= glare_nom.summary.control_jerk_rms_rad_s3 * 1.15,

@@ -1,6 +1,7 @@
 //! UR5e workcell backed by `etendue-scene` and `etendue-kinematics`.
 
 use std::f64::consts::FRAC_PI_2;
+use std::sync::{Arc, OnceLock};
 
 use etendue_core::calibration::{
     BrownConrady5, CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
@@ -16,8 +17,10 @@ use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, TrueCalibration,
 };
 
+use crate::appearance::CellAppearance;
 use crate::disturbance::{CalibrationMismatch, LaserCalibrationMismatch};
 use crate::error::Result;
+use crate::lighting::CellRenderContext;
 
 const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
 /// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
@@ -26,6 +29,15 @@ const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
 pub const UR5E_MANIFEST_JSON: &str = include_str!("../../../assets/robots/ur5e/robot.json");
 /// Scene id of the robot: its link frames are named `"<id>/<link>"`.
 pub const UR5E_ROBOT_ID: &str = "ur5e";
+
+/// Size of the worktable top (metres, along table X and Y), centred on the table frame.
+/// Large enough that the external camera sees only tabletop (checked by a test).
+pub const TABLE_TOP_SIZE_M: [f64; 2] = [0.60, 0.50];
+/// World height of the floor (metres). The robot base (world `z = 0`) stands on a pedestal
+/// and the table is a workbench; both rise from this floor.
+pub const FLOOR_Z_WORLD_M: f64 = -0.75;
+/// Footprint of the robot pedestal (metres), centred under the robot base.
+pub const PEDESTAL_SIZE_M: [f64; 2] = [0.25, 0.25];
 
 /// Default UR5e joint posture: shoulder lifted, elbow bent, wrist pointing straight down.
 pub const DEFAULT_INITIAL_Q: [f64; 6] = [0.0, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.0];
@@ -54,6 +66,8 @@ pub struct Workcell {
     tcp_frame_idx: usize,
     table_frame_idx: usize,
     base_frame_idx: usize,
+    appearance: CellAppearance,
+    render_ctx: OnceLock<Arc<CellRenderContext>>,
 }
 
 /// Build standard pinhole + mild Brown-Conrady camera intrinsics for a given resolution.
@@ -213,6 +227,28 @@ impl Workcell {
             tcp_frame_idx,
             table_frame_idx,
             base_frame_idx,
+            appearance: CellAppearance::default(),
+            render_ctx: OnceLock::new(),
+        })
+    }
+
+    /// The cell's appearance: overhead light, tabletop and part material (ADR 0012).
+    #[must_use]
+    pub const fn appearance(&self) -> &CellAppearance {
+        &self.appearance
+    }
+
+    /// Light geometry and surface textures for the lit renderer, built on first use from
+    /// the **true** table pose (simulator and evaluation only; never perception).
+    #[must_use]
+    pub fn render_context(&self) -> &CellRenderContext {
+        self.render_ctx.get_or_init(|| {
+            Arc::new(CellRenderContext::new(
+                self.true_cal.inner().world_se3_table,
+                TABLE_TOP_SIZE_M,
+                FLOOR_Z_WORLD_M,
+                self.appearance.clone(),
+            ))
         })
     }
 
@@ -324,5 +360,62 @@ mod tests {
         assert_relative_eq!(p_in_ext.x, 0.0, epsilon = 1e-6);
         assert_relative_eq!(p_in_ext.y, 0.0, epsilon = 1e-6);
         assert!(p_in_ext.z > 0.5);
+    }
+
+    /// The external camera sees only tabletop: every border pixel's ray meets the top at
+    /// least 20 mm inside its edges, so no table edge can compete with a part edge.
+    #[test]
+    fn external_camera_sees_only_tabletop() {
+        use nalgebra::Point2;
+        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let ext = &cell.true_calibration().inner().external;
+        let model = vg_core::CalibrationBridge::to_calib_camera(&ext.params).unwrap();
+        let ctx = cell.render_context();
+        let table_se3_cam = ctx.world_se3_table().inverse() * ext.parent_se3_camera;
+        let [w, h] = [f64::from(ext.resolution[0]), f64::from(ext.resolution[1])];
+        let mut border = Vec::new();
+        for i in 0..=20 {
+            let f = f64::from(i) / 20.0;
+            border.extend([[f * (w - 1.0), 0.0], [f * (w - 1.0), h - 1.0]]);
+            border.extend([[0.0, f * (h - 1.0)], [w - 1.0, f * (h - 1.0)]]);
+        }
+        for [u, v] in border {
+            let ray = model.backproject_pixel(&Point2::new(u, v));
+            let d = table_se3_cam.rotation * ray.direction;
+            let o = table_se3_cam.translation.vector;
+            let z = -ctx.thickness_m();
+            let p = o + d * ((z - o.z) / d.z);
+            let margin_x = 0.5 * TABLE_TOP_SIZE_M[0] - p.x.abs();
+            let margin_y = 0.5 * TABLE_TOP_SIZE_M[1] - p.y.abs();
+            assert!(
+                margin_x > 0.02 && margin_y > 0.02,
+                "pixel ({u}, {v}) meets the table at {p:?}"
+            );
+        }
+    }
+
+    /// The table and the robot pedestal do not overlap, and the table stands clear of the
+    /// robot base.
+    #[test]
+    fn table_clears_the_pedestal() {
+        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let c = cell.table_centre_world_m();
+        let table_x = [
+            c[0] - 0.5 * TABLE_TOP_SIZE_M[0],
+            c[0] + 0.5 * TABLE_TOP_SIZE_M[0],
+        ];
+        let table_y = [
+            c[1] - 0.5 * TABLE_TOP_SIZE_M[1],
+            c[1] + 0.5 * TABLE_TOP_SIZE_M[1],
+        ];
+        let ped_x = 0.5 * PEDESTAL_SIZE_M[0];
+        let ped_y = 0.5 * PEDESTAL_SIZE_M[1];
+        let overlap_x = table_x[0] < ped_x && table_x[1] > -ped_x;
+        let overlap_y = table_y[0] < ped_y && table_y[1] > -ped_y;
+        assert!(!(overlap_x && overlap_y), "table {table_x:?} x {table_y:?}");
+        assert!(
+            c[2] > 0.0 && c[2] - FLOOR_Z_WORLD_M > 0.5,
+            "table centre {c:?}"
+        );
     }
 }

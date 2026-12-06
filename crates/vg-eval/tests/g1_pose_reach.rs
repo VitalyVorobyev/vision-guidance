@@ -248,6 +248,7 @@ fn g1_tier_b_part_pose_measurement_is_within_tolerance_across_the_pose_box() {
         let mut rng = DeterministicRng::new(seed);
         let image = render_planar_image(
             &cache,
+            cell.render_context(),
             &poses.world_se3_cam_eih,
             &world_se3_part,
             &scene,

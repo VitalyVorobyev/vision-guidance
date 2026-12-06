@@ -25,7 +25,7 @@ pub use hybrid_eval::{
     generate_frozen_prior_assets, resolve_prior_path, run_e2_hybrid_ablation,
 };
 pub use image_runner::{
-    E2ShapeResult, E2SuiteReport, run_e2_contour_suite, run_image_scenario,
+    E2ShapeResult, E2SuiteReport, external_render_config, run_e2_contour_suite, run_image_scenario,
     run_image_scenario_with_sink, scene_shape_for_preset,
 };
 pub use laser_runner::{

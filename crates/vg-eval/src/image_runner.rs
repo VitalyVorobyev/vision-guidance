@@ -65,6 +65,22 @@ pub struct E2SuiteReport {
     pub success: bool,
 }
 
+/// The render settings of the external camera's acquisition image for `cfg`: the
+/// scenario's own settings when its prior comes from a perturbed or frozen prior, and the
+/// defaults for the classical Otsu acquisition. The Studio re-renders the external view with
+/// the same settings, so it shows the image perception saw.
+#[must_use]
+pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
+    if matches!(
+        cfg.external_prior_mode,
+        crate::scenarios::ExternalPriorMode::Otsu
+    ) {
+        RenderConfig::default()
+    } else {
+        cfg.render.clone()
+    }
+}
+
 /// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
 #[must_use]
 pub fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
@@ -169,6 +185,7 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
 
         let img = render_planar_image(
             &ext_cache,
+            cell.render_context(),
             &poses.world_se3_cam_ext,
             &world_se3_obj,
             &scene_shape,
@@ -272,16 +289,10 @@ pub fn run_image_scenario_with_sink(
     let initial_world_se3_obj = true_poses_init.world_se3_table * initial_table_se3_obj;
     let scene_shape = scene_shape_for_preset(cfg.shape_preset);
 
-    let ext_render_cfg = if matches!(
-        cfg.external_prior_mode,
-        crate::scenarios::ExternalPriorMode::Otsu
-    ) {
-        RenderConfig::default()
-    } else {
-        cfg.render.clone()
-    };
+    let ext_render_cfg = external_render_config(cfg);
     let ext_img = render_planar_image(
         &ext_cache,
+        cell.render_context(),
         &true_poses_init.world_se3_cam_ext,
         &initial_world_se3_obj,
         &scene_shape,
@@ -448,6 +459,7 @@ pub fn run_image_scenario_with_sink(
             next_global_capture_s += global_period_s;
             let ext_cur = render_planar_image(
                 &ext_cache,
+                cell.render_context(),
                 &true_poses_init.world_se3_cam_ext,
                 &true_world_se3_obj,
                 &scene_shape,
@@ -523,6 +535,7 @@ pub fn run_image_scenario_with_sink(
 
             let eih_img = render_planar_image_with_motion(
                 &eih_cache,
+                cell.render_context(),
                 &poses.world_se3_cam_eih,
                 &true_world_se3_obj,
                 &scene_shape,
