@@ -310,7 +310,15 @@ impl Hybrid25dController {
             y - self.ref_goal_xy[1],
             state.depth_ratio.ln(),
         );
-        let inv_z = 1.0 / (state.depth_ratio * self.ref_goal_depth_m).max(1e-3);
+        let online_depth_m = obs
+            .feature_depths_m
+            .as_ref()
+            .filter(|d| d.len() == n && d.iter().all(|z| z.is_finite() && *z > 0.05))
+            .map(|d| d.iter().sum::<f64>() / n as f64);
+        let inv_z = match online_depth_m {
+            Some(z_m) => 1.0 / z_m.max(1e-3),
+            None => 1.0 / (state.depth_ratio * self.ref_goal_depth_m).max(1e-3),
+        };
         let l_v = Matrix3::new(-1.0, 0.0, x, 0.0, -1.0, y, 0.0, 0.0, -1.0) * inv_z;
         let l_w = Matrix3::new(
             x * y,
@@ -398,5 +406,93 @@ mod tests {
         assert_relative_eq!(st.depth_ratio, ref_cur.z / 0.30, epsilon = 1e-8);
         assert_relative_eq!(st.ref_xy[0], ref_cur.x / ref_cur.z, epsilon = 1e-8);
         assert_relative_eq!(st.ref_xy[1], ref_cur.y / ref_cur.z, epsilon = 1e-8);
+    }
+
+    #[test]
+    fn hybrid25d_accepts_online_stereo_depths_and_normal() {
+        use etendue_core::calibration::{
+            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+        };
+        use vg_core::{
+            CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
+            LaserPlaneCalibration, ObservationStatus,
+        };
+
+        let manifest: etendue_scene::RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        let robot = RobotModel::from_urdf_str(
+            include_str!("../../../assets/robots/ur5e/robot.urdf"),
+            &manifest,
+        )
+        .unwrap();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 520.0,
+                    fy: 520.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let task = PoseReachTask {
+            part_se3_cam_goal: Isometry3::from_parts(
+                Translation3::new(0.0, 0.0, 0.35),
+                UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+            ),
+            feature_points_m: vec![
+                [-0.04, -0.03, 0.0],
+                [0.04, -0.03, 0.0],
+                [0.04, 0.03, 0.0],
+                [-0.04, 0.03, 0.0],
+            ],
+        };
+        let goal_px = task.goal_pixels(&assumed).unwrap();
+        let obs_px = vec![
+            [goal_px[0][0] + 12.0, goal_px[0][1]],
+            [goal_px[1][0] + 12.0, goal_px[1][1]],
+            [goal_px[2][0] + 12.0, goal_px[2][1]],
+            [goal_px[3][0] + 12.0, goal_px[3][1]],
+        ];
+        let env_stereo = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHandLeft,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(PointSetObservation {
+                object_points_m: task.feature_points_m.clone(),
+                observed_pixels: obs_px,
+                goal_pixels: goal_px,
+                feature_depths_m: Some(vec![0.70; 4]),
+                surface_normal_cam: Some([0.0, 0.0, -1.0]),
+            }),
+        };
+        let mut ctrl = Hybrid25dController::new(Hybrid25dConfig::default(), &task);
+        let cmd = ctrl
+            .step(0.01, &robot, &q, &assumed, Some(&env_stereo))
+            .unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        assert!(cmd.tcp_twist_base.iter().any(|v| v.abs() > 1e-4));
     }
 }

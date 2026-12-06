@@ -2,10 +2,12 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use vg_control::UncertaintyPolicy;
+use vg_control::{GuidanceLawKind, UncertaintyPolicy};
+use vg_core::StereoRigMode;
 use vg_sim::Shading;
 
 use crate::metrics::{wilson_interval_95, wilson_lower_95_one_sided};
+use crate::pose_reach::run_pose_reach;
 use crate::runner::run_scenario;
 use crate::scenarios::{ScenarioConfig, ScenarioId};
 
@@ -19,6 +21,10 @@ pub enum StudyKind {
     UncertaintyAblation,
     /// Dynamic contour filter off vs on on `e3_dynamic_constant_velocity` and `e3_dynamic_sinusoidal` (`H26`, `G4`).
     DynamicEstimator,
+    /// Monocular vs WristStereo vs CeilingStereo on elevated+tilted G1 pose reach (`F21`).
+    StereoPoseReach,
+    /// Monocular fixed/active-tilt vs WristStereo passive binocular fallback on `e4_active_glare_avoidance` (`F21`).
+    StereoGlare,
 }
 
 impl StudyKind {
@@ -29,6 +35,8 @@ impl StudyKind {
             "active-view" | "active_view" => Some(Self::ActiveView),
             "uncertainty-ablation" | "uncertainty_ablation" => Some(Self::UncertaintyAblation),
             "dynamic-estimator" | "dynamic_estimator" => Some(Self::DynamicEstimator),
+            "stereo-pose-reach" | "stereo_pose_reach" => Some(Self::StereoPoseReach),
+            "stereo-glare" | "stereo_glare" => Some(Self::StereoGlare),
             _ => None,
         }
     }
@@ -40,6 +48,8 @@ impl StudyKind {
             Self::ActiveView => "active-view",
             Self::UncertaintyAblation => "uncertainty-ablation",
             Self::DynamicEstimator => "dynamic-estimator",
+            Self::StereoPoseReach => "stereo-pose-reach",
+            Self::StereoGlare => "stereo-glare",
         }
     }
 }
@@ -64,9 +74,10 @@ impl StudyConfig {
     #[must_use]
     pub const fn default_base_seed(kind: StudyKind) -> u64 {
         match kind {
-            StudyKind::ActiveView => 505,
+            StudyKind::ActiveView | StudyKind::StereoGlare => 505,
             StudyKind::UncertaintyAblation => 406,
             StudyKind::DynamicEstimator => 301,
+            StudyKind::StereoPoseReach => 702,
         }
     }
 }
@@ -207,6 +218,36 @@ struct TrialAgg {
 }
 
 fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
+    if cfg.pose_reach.is_some() {
+        let out = run_pose_reach(cfg)?;
+        let s = &out.log.summary;
+        let m = &out.report.metrics;
+        let mut quals = Vec::new();
+        for st in &out.log.steps {
+            if st.observation.seq.is_some() {
+                quals.push(st.observation.quality);
+            }
+        }
+        let quality = if quals.is_empty() {
+            0.0
+        } else {
+            quals.iter().sum::<f64>() / quals.len() as f64
+        };
+        return Ok(TrialAgg {
+            passed: m.success,
+            ct_rms: m.final_pos_err_mm,
+            yaw_rms: m.final_rot_err_deg,
+            progress: s.final_progress_frac,
+            hold_frac: s.hold_fraction,
+            jerk: s.control_jerk_rms_rad_s3,
+            quality,
+            nees: None,
+            lat_cov_pct: None,
+            covered_frames: 0,
+            total_frames: 0,
+            wall_ms: s.total_wall_time_ms,
+        });
+    }
     let log = run_scenario(cfg)?;
     let s = &log.summary;
     let mut quals = Vec::new();
@@ -428,6 +469,80 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 config: *cfg,
                 arms,
                 comparisons,
+            })
+        }
+        StudyKind::StereoPoseReach => {
+            let mut mono_trials = Vec::with_capacity(n);
+            let mut wrist_trials = Vec::with_capacity(n);
+            let mut ceil_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |rig: StereoRigMode| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::G1PoseReachNominal)
+                    };
+                    c.render.shading = cfg.shading;
+                    c.stereo_rig = rig;
+                    c.part_elevation_mm = 60.0;
+                    c.part_tilt_deg = [6.0, -4.0];
+                    if let Some(pr) = c.pose_reach.as_mut() {
+                        pr.law = GuidanceLawKind::Pbvs;
+                    }
+                    c
+                };
+                mono_trials.push(eval_trial(&make(StereoRigMode::Mono))?);
+                wrist_trials.push(eval_trial(&make(StereoRigMode::WristStereo))?);
+                ceil_trials.push(eval_trial(&make(StereoRigMode::CeilingStereo))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("mono", &mono_trials),
+                    summarize_arm("wrist_stereo", &wrist_trials),
+                    summarize_arm("ceiling_stereo", &ceil_trials),
+                ],
+                comparisons: vec![
+                    pair_arms("wrist_stereo vs mono", &mono_trials, &wrist_trials),
+                    pair_arms("ceiling_stereo vs mono", &mono_trials, &ceil_trials),
+                ],
+            })
+        }
+        StudyKind::StereoGlare => {
+            let mut fixed_trials = Vec::with_capacity(n);
+            let mut tilt_trials = Vec::with_capacity(n);
+            let mut wrist_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |active_tilt: bool, rig: StereoRigMode| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance)
+                    };
+                    c.render.shading = cfg.shading;
+                    c.contour.active_view.enabled = active_tilt;
+                    c.stereo_rig = rig;
+                    c
+                };
+                fixed_trials.push(eval_trial(&make(false, StereoRigMode::Mono))?);
+                tilt_trials.push(eval_trial(&make(true, StereoRigMode::Mono))?);
+                wrist_trials.push(eval_trial(&make(false, StereoRigMode::WristStereo))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("mono_fixed", &fixed_trials),
+                    summarize_arm("mono_active_tilt", &tilt_trials),
+                    summarize_arm("wrist_stereo", &wrist_trials),
+                ],
+                comparisons: vec![
+                    pair_arms("wrist_stereo vs mono_fixed", &fixed_trials, &wrist_trials),
+                    pair_arms(
+                        "wrist_stereo vs mono_active_tilt",
+                        &tilt_trials,
+                        &wrist_trials,
+                    ),
+                ],
             })
         }
     }

@@ -69,4 +69,5 @@ pub use studies::{
     exact_sign_test_p_value, format_study_markdown, mean_ci_95, run_study,
 };
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};
-pub use vg_sim::Shading;
+pub use vg_core::StereoRigMode;
+pub use vg_sim::{Shading, StereoCalibrationMismatch};

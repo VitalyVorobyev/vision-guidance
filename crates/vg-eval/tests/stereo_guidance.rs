@@ -1,0 +1,138 @@
+//! Tier B end-to-end stereo guidance integration tests across G1, G2, and G3 (`F21`).
+
+use vg_control::GuidanceLawKind;
+use vg_core::{ControllerStatus, FidelityTier, RecoveryEventKind, StereoRigMode};
+use vg_eval::{
+    ScenarioConfig, ScenarioId, StereoCalibrationMismatch, run_pose_reach, run_scenario,
+};
+use vg_sim::{Surface3D, Workcell};
+
+#[test]
+fn g1_stereo_converges_on_elevated_tilted_part_where_mono_fails() {
+    let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+    base.seed = 702;
+    base.fidelity = FidelityTier::SyntheticImage;
+    base.part_elevation_mm = 60.0;
+    base.part_tilt_deg = [6.0, -4.0];
+    if let Some(pr) = base.pose_reach.as_mut() {
+        pr.law = GuidanceLawKind::Pbvs;
+    }
+
+    let mut mono = base.clone();
+    mono.stereo_rig = StereoRigMode::Mono;
+    let mono_out = run_pose_reach(&mono).expect("mono pose reach");
+    assert!(
+        !mono_out.report.metrics.success && mono_out.report.metrics.final_pos_err_mm > 15.0,
+        "mono should suffer large standoff/parallax error on +60 mm elevated tilted part, got success={} err={:.2} mm",
+        mono_out.report.metrics.success,
+        mono_out.report.metrics.final_pos_err_mm
+    );
+
+    let mut wrist = base.clone();
+    wrist.stereo_rig = StereoRigMode::WristStereo;
+    let wrist_out = run_pose_reach(&wrist).expect("wrist stereo pose reach");
+    assert!(
+        wrist_out.report.metrics.success
+            && wrist_out.report.metrics.final_pos_err_mm < 5.0
+            && wrist_out.report.metrics.final_rot_err_deg < 2.0,
+        "wrist stereo should converge on elevated tilted part: success={} pos={:.2}mm rot={:.2}deg",
+        wrist_out.report.metrics.success,
+        wrist_out.report.metrics.final_pos_err_mm,
+        wrist_out.report.metrics.final_rot_err_deg
+    );
+
+    let mut ceil = base;
+    ceil.stereo_rig = StereoRigMode::CeilingStereo;
+    let ceil_out = run_pose_reach(&ceil).expect("ceiling stereo pose reach");
+    assert!(
+        ceil_out.report.metrics.final_pos_err_mm < 4.0
+            && ceil_out.report.metrics.final_rot_err_deg < 1.0
+            && ceil_out.report.metrics.final_pos_err_mm
+                < mono_out.report.metrics.final_pos_err_mm * 0.25,
+        "ceiling stereo should accurately reach elevated tilted part relative to mono: pos={:.2}mm rot={:.2}deg (mono={:.2}mm)",
+        ceil_out.report.metrics.final_pos_err_mm,
+        ceil_out.report.metrics.final_rot_err_deg,
+        mono_out.report.metrics.final_pos_err_mm
+    );
+}
+
+#[test]
+fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.seed = 404;
+    cfg.stereo_rig = StereoRigMode::DualStereo;
+    cfg.part_elevation_mm = 50.0;
+
+    let log = run_scenario(&cfg).expect("dual stereo elevated contour follow");
+    assert!(
+        log.summary.success
+            && log.summary.cross_track_rms_mm < 2.0
+            && log.summary.standoff_rms_mm < 4.0,
+        "dual stereo should track +50 mm elevated contour without table assumption: success={} ct={:.2}mm standoff={:.2}mm failures={:?}",
+        log.summary.success,
+        log.summary.cross_track_rms_mm,
+        log.summary.standoff_rms_mm,
+        log.summary.failure_reasons
+    );
+}
+
+#[test]
+fn g2_stereo_epipolar_watchdog_stops_robot_on_unmodeled_pitch_drift() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.seed = 405;
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    cfg.stereo_mismatch = StereoCalibrationMismatch {
+        eih_pitch_deg: 2.5,
+        ..StereoCalibrationMismatch::default()
+    };
+
+    let log = run_scenario(&cfg).expect("stereo epipolar watchdog run");
+    let has_fault = log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::CrossSensorCalibrationFault)
+    });
+    let stopped = log
+        .steps
+        .last()
+        .is_some_and(|s| s.command.status == ControllerStatus::Stopped);
+    assert!(
+        has_fault && stopped,
+        "expected CrossSensorCalibrationFault and Stopped controller (fault={has_fault}, stopped={stopped})"
+    );
+}
+
+#[test]
+fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
+    let table = Workcell::new(&Default::default())
+        .expect("nominal workcell")
+        .table_centre_world_m();
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);
+    cfg.stereo_rig = StereoRigMode::CeilingStereo;
+    cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+        origin_world_m: [table[0], table[1], table[2] + 0.080],
+        tilt_x_deg: 9.0,
+        tilt_y_deg: -10.0,
+        seam_half_length_m: 0.14,
+        groove_depth_m: 0.0035,
+        groove_half_width_m: 0.0055,
+    });
+
+    let log = run_scenario(&cfg).expect("ceiling stereo overhead guided E5");
+    let has_overhead = log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::OverheadCoarseLocalized)
+    });
+    let has_lock = log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::SeamLocked)
+    });
+    assert!(
+        has_overhead && has_lock && log.summary.success && log.summary.cross_track_rms_mm < 1.0,
+        "ceiling stereo should localize +80 mm elevated panel and lock laser seam: overhead={has_overhead} lock={has_lock} success={} ct={:.3}mm",
+        log.summary.success,
+        log.summary.cross_track_rms_mm
+    );
+}

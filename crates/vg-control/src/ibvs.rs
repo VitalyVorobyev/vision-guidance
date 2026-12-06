@@ -110,6 +110,10 @@ impl IbvsController {
         }
 
         let cam_model = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)?;
+        let depths_m = obs
+            .feature_depths_m
+            .as_ref()
+            .filter(|d| d.len() == n && d.iter().all(|z| z.is_finite() && *z > 0.05));
         let mut l_mat = DMatrix::<f64>::zeros(2 * n, 6);
         let mut err_vec = DVector::<f64>::zeros(2 * n);
         let mut px_sq_sum = 0.0_f64;
@@ -126,7 +130,8 @@ impl IbvsController {
             let (x, y) = (dir_cur.x / dir_cur.z, dir_cur.y / dir_cur.z);
             let (xg, yg) = (dir_goal.x / dir_goal.z, dir_goal.y / dir_goal.z);
 
-            let l_pt = point_interaction_matrix(x, y, self.cfg.assumed_depth_m);
+            let depth_m = depths_m.map_or(self.cfg.assumed_depth_m, |d| d[i]);
+            let l_pt = point_interaction_matrix(x, y, depth_m);
             for r in 0..2 {
                 for c in 0..6 {
                     l_mat[(2 * i + r, c)] = l_pt[(r, c)];
@@ -197,5 +202,115 @@ mod tests {
         let predicted = l * twist_vec;
         assert_relative_eq!(predicted[0], x_dot_fd, epsilon = 1e-4);
         assert_relative_eq!(predicted[1], y_dot_fd, epsilon = 1e-4);
+    }
+
+    #[test]
+    fn ibvs_uses_online_feature_depths_when_provided() {
+        use etendue_core::calibration::{
+            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+        };
+        use etendue_kinematics::RobotModel;
+        use vg_core::{
+            CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
+            LaserPlaneCalibration, ObservationStatus,
+        };
+
+        let manifest: etendue_scene::RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        let robot = RobotModel::from_urdf_str(
+            include_str!("../../../assets/robots/ur5e/robot.urdf"),
+            &manifest,
+        )
+        .unwrap();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 520.0,
+                    fy: 520.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let obs_pts = vec![
+            [170.0, 120.0],
+            [170.0, 140.0],
+            [150.0, 140.0],
+            [150.0, 120.0],
+        ];
+        let goal_pts = vec![
+            [180.0, 110.0],
+            [180.0, 130.0],
+            [160.0, 130.0],
+            [160.0, 110.0],
+        ];
+        let obj_pts = vec![[0.0; 3]; 4];
+        let make_env = |depths: Option<Vec<f64>>| ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHandLeft,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(PointSetObservation {
+                object_points_m: obj_pts.clone(),
+                observed_pixels: obs_pts.clone(),
+                goal_pixels: goal_pts.clone(),
+                feature_depths_m: depths,
+                surface_normal_cam: None,
+            }),
+        };
+
+        let mut c_nom = IbvsController::new(IbvsConfig {
+            assumed_depth_m: 0.35,
+            ..IbvsConfig::default()
+        });
+        let mut c_far = c_nom.clone();
+        let cmd_nom = c_nom
+            .step(0.01, &robot, &q, &assumed, Some(&make_env(None)))
+            .unwrap();
+        let cmd_far = c_far
+            .step(
+                0.01,
+                &robot,
+                &q,
+                &assumed,
+                Some(&make_env(Some(vec![0.70; 4]))),
+            )
+            .unwrap();
+        let norm_nom = cmd_nom.tcp_twist_base[..3]
+            .iter()
+            .map(|v| v * v)
+            .sum::<f64>()
+            .sqrt();
+        let norm_far = cmd_far.tcp_twist_base[..3]
+            .iter()
+            .map(|v| v * v)
+            .sum::<f64>()
+            .sqrt();
+        // Doubling target depth from 0.35 m -> 0.70 m scales linear Cartesian velocity proportionally (~2x).
+        assert!(
+            norm_far > norm_nom * 1.4,
+            "expected larger Cartesian step at 2x depth ({norm_far:.4} vs {norm_nom:.4})"
+        );
     }
 }

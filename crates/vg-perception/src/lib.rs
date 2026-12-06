@@ -36,7 +36,8 @@ pub use reacquire::{
     verify_global_proposal,
 };
 pub use stereo::{
-    CalibratedStereoPair, StereoCalibrationWatchdog, StereoEdgeConfig, StereoEdgeTrackOutcome,
-    StereoEdgeTracker, StereoPartPoseConfig, StereoPartPoseMeasurement, StereoWatchdogConfig,
-    measure_stereo_part_pose, triangulate_pixel_pair,
+    CalibratedStereoPair, StereoCalibrationWatchdog, StereoContourAcquisition, StereoEdgeConfig,
+    StereoEdgeTrackOutcome, StereoEdgeTracker, StereoOverheadSeamPrior, StereoPartPoseConfig,
+    StereoPartPoseMeasurement, StereoWatchdogConfig, acquire_stereo_contour,
+    localize_surface_from_stereo_overhead, measure_stereo_part_pose, triangulate_pixel_pair,
 };

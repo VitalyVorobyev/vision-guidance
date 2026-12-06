@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use vg_core::ExperimentLog;
+use vg_core::{ExperimentLog, StereoRigMode};
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, L1StudyOptions, LawVariant, ParityTolerance,
     PoseReachReport, ScenarioCategory, ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind,
@@ -55,6 +55,15 @@ enum Command {
         /// Put the target pose filter (G1) or delay-compensating edge filter (contour) in the loop (`on` or `off`).
         #[arg(long, num_args = 0..=1, default_missing_value = "on")]
         estimator: Option<String>,
+        /// Stereo camera configuration: `mono`, `wrist`, `ceiling`, or `dual`.
+        #[arg(long)]
+        stereo: Option<String>,
+        /// Workpiece plane elevation above nominal table in millimetres.
+        #[arg(long)]
+        elevation_mm: Option<f64>,
+        /// Workpiece plane roll,pitch tilt in degrees (`roll,pitch`, e.g. `6,-4`).
+        #[arg(long)]
+        tilt_deg: Option<String>,
         /// Output JSON path for ExperimentLog.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -93,6 +102,15 @@ enum Command {
         /// Estimator variants to run for the closed-loop laws: off, on or both.
         #[arg(long, default_value = "both")]
         estimator: String,
+        /// Stereo camera configuration: `mono`, `wrist`, `ceiling`, or `dual`.
+        #[arg(long)]
+        stereo: Option<String>,
+        /// Workpiece plane elevation above nominal table in millimetres.
+        #[arg(long)]
+        elevation_mm: Option<f64>,
+        /// Workpiece plane roll,pitch tilt in degrees (`roll,pitch`, e.g. `6,-4`).
+        #[arg(long)]
+        tilt_deg: Option<String>,
         /// Optional JSON output path for the Monte Carlo report.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -200,7 +218,7 @@ enum Command {
     },
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study {
-        /// Study kind: `active-view`, `uncertainty-ablation`, or `dynamic-estimator`.
+        /// Study kind: `active-view`, `uncertainty-ablation`, `dynamic-estimator`, `stereo-pose-reach`, or `stereo-glare`.
         kind: String,
         /// Number of deterministic seeds (`N`).
         #[arg(long, default_value_t = 30)]
@@ -347,6 +365,53 @@ fn print_summary(log: &ExperimentLog) {
     }
 }
 
+fn parse_stereo_rig(s: &str) -> Result<StereoRigMode> {
+    match s {
+        "mono" => Ok(StereoRigMode::Mono),
+        "wrist" | "wrist_stereo" => Ok(StereoRigMode::WristStereo),
+        "ceiling" | "ceiling_stereo" => Ok(StereoRigMode::CeilingStereo),
+        "dual" | "dual_stereo" => Ok(StereoRigMode::DualStereo),
+        other => bail!("unknown stereo rig mode `{other}` (expected mono, wrist, ceiling, dual)"),
+    }
+}
+
+fn parse_tilt_deg(s: &str) -> Result<[f64; 2]> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 2 {
+        bail!("--tilt-deg must be `roll,pitch` (e.g. `6,-4`)");
+    }
+    let roll = parts[0]
+        .trim()
+        .parse::<f64>()
+        .context("invalid roll angle in --tilt-deg")?;
+    let pitch = parts[1]
+        .trim()
+        .parse::<f64>()
+        .context("invalid pitch angle in --tilt-deg")?;
+    Ok([roll, pitch])
+}
+
+fn apply_stereo_overrides(
+    cfg: &mut ScenarioConfig,
+    stereo: Option<&str>,
+    elevation_mm: Option<f64>,
+    tilt_deg: Option<&str>,
+) -> Result<()> {
+    if let Some(s) = stereo {
+        cfg.stereo_rig = parse_stereo_rig(s)?;
+    }
+    if let Some(elev) = elevation_mm {
+        cfg.part_elevation_mm = elev;
+    }
+    if let Some(tilt) = tilt_deg {
+        cfg.part_tilt_deg = parse_tilt_deg(tilt)?;
+    }
+    if let Err(errs) = cfg.validate() {
+        bail!("invalid ScenarioConfig: {}", errs.join("; "));
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
@@ -374,6 +439,9 @@ fn main() -> Result<()> {
             controller,
             law,
             estimator,
+            stereo,
+            elevation_mm,
+            tilt_deg,
             out,
         } => {
             let mut cfg = if let Some(path) = config {
@@ -399,6 +467,12 @@ fn main() -> Result<()> {
             if let Some(c) = controller {
                 cfg.controller = parse_controller(&c)?;
             }
+            apply_stereo_overrides(
+                &mut cfg,
+                stereo.as_deref(),
+                elevation_mm,
+                tilt_deg.as_deref(),
+            )?;
             let estimator_flag = match estimator.as_deref() {
                 None => None,
                 Some("on" | "true") => Some(true),
@@ -508,12 +582,21 @@ fn main() -> Result<()> {
             base_seed,
             laws,
             estimator,
+            stereo,
+            elevation_mm,
+            tilt_deg,
             out,
         } => {
-            let cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
+            let mut cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
             if cfg.pose_reach.is_none() {
                 bail!("`{scenario}` is not a G1 pose-reach scenario");
             }
+            apply_stereo_overrides(
+                &mut cfg,
+                stereo.as_deref(),
+                elevation_mm,
+                tilt_deg.as_deref(),
+            )?;
             let laws: Vec<GuidanceLawKind> = match laws {
                 Some(list) => list
                     .split(',')
@@ -739,7 +822,7 @@ fn main() -> Result<()> {
         } => {
             let parsed_kind = StudyKind::parse(&kind).with_context(|| {
                 format!(
-                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator)"
+                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator, stereo-pose-reach, stereo-glare)"
                 )
             })?;
             let parsed_shading = parse_shading(&shading)?;
@@ -828,5 +911,44 @@ mod tests {
             }
             _ => panic!("expected Study"),
         }
+    }
+
+    #[test]
+    fn cli_parses_stereo_flags_and_study_kinds() {
+        let cmd = Cli::try_parse_from([
+            "vg-cli",
+            "run",
+            "g1_pose_reach_nominal",
+            "--stereo",
+            "wrist",
+            "--elevation-mm",
+            "60.0",
+            "--tilt-deg",
+            "6,-4",
+        ])
+        .expect("run with stereo flags");
+        match cmd.cmd {
+            Command::Run {
+                stereo,
+                elevation_mm,
+                tilt_deg,
+                ..
+            } => {
+                assert_eq!(stereo.as_deref(), Some("wrist"));
+                assert_eq!(elevation_mm, Some(60.0));
+                assert_eq!(tilt_deg.as_deref(), Some("6,-4"));
+            }
+            _ => panic!("expected Run"),
+        }
+        assert_eq!(parse_stereo_rig("dual").unwrap(), StereoRigMode::DualStereo);
+        assert_eq!(parse_tilt_deg("6,-4").unwrap(), [6.0, -4.0]);
+        assert_eq!(
+            StudyKind::parse("stereo-pose-reach"),
+            Some(StudyKind::StereoPoseReach)
+        );
+        assert_eq!(
+            StudyKind::parse("stereo-glare"),
+            Some(StudyKind::StereoGlare)
+        );
     }
 }
