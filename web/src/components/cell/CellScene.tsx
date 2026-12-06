@@ -76,7 +76,7 @@ function useAlbedoTexture(url: string | undefined, repeat?: number): THREE.Textu
 
 /** Seeded concrete-like noise for the floor (client-side; no camera ever sees the floor). */
 function useConcreteTexture(): THREE.Texture | null {
-  return useMemo(() => {
+  const texture = useMemo(() => {
     if (typeof document === "undefined") return null;
     const n = 256;
     const canvas = document.createElement("canvas");
@@ -118,6 +118,8 @@ function useConcreteTexture(): THREE.Texture | null {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   }, []);
+  useEffect(() => () => texture?.dispose(), [texture]);
+  return texture;
 }
 
 function PoseGroup({ pose, children }: { pose: Isometry3Json; children: React.ReactNode }) {
