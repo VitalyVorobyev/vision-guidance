@@ -4,7 +4,13 @@
  */
 
 import type { BakedScenarioLike, Iso3Wire } from "@vitavision/three";
-import type { Isometry3Json, LinkFramesWire, RobotInfo, RunResponse } from "../types/api";
+import type {
+  Isometry3Json,
+  LinkFramesWire,
+  PreviewSceneResponse,
+  RobotInfo,
+  RunResponse,
+} from "../types/api";
 
 /** Numbers per pose in `LinkFramesWire.samples`: `[tx, ty, tz, qx, qy, qz, qw]`. */
 export const LINK_POSE_STRIDE = 7;
@@ -69,6 +75,29 @@ export function bakeRunFrames(run: RunResponse): BakedRun {
   const spacing = steps.length > 1 ? steps[1]!.sim_time_s - steps[0]!.sim_time_s : 0;
   const dt = links?.dt ?? (spacing > 0 ? spacing : 0.01);
   return { dt, frames, samples, robotId: links?.robot_id ?? null };
+}
+
+/** Single-step frame bundle for `POST /api/preview-scene` (Editor live 3D view). */
+export function bakePreviewFrames(preview: PreviewSceneResponse): BakedRun {
+  const links = linkFramesProblem(preview.link_frames, 1) === null ? preview.link_frames : null;
+  const linkNames = links ? links.frames.slice(1) : [];
+  const frames = [WORLD, ...linkNames, TCP_FRAME, CAMERA_FRAME, OBJECT_FRAME];
+  const poses: Iso3Wire[] = [IDENTITY];
+  if (links) {
+    const sample = links.samples[0]!;
+    for (let f = 1; f <= linkNames.length; f++) poses.push(unpack(sample, f));
+  }
+  poses.push(
+    wire(preview.true_world_se3_tcp),
+    wire(preview.true_world_se3_cam),
+    wire(preview.true_world_se3_object),
+  );
+  return {
+    dt: links?.dt ?? 0.01,
+    frames,
+    samples: [{ t: 0, world_se3_frame: poses }],
+    robotId: links?.robot_id ?? null,
+  };
 }
 
 /** How the robot is drawn, and when it is not from meshes, why. */

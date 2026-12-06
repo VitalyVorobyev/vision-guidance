@@ -21,9 +21,13 @@ use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::{ScenarioConfig, ScenarioId};
 
-/// Construct the canonical [`Surface3D`] for an E5 scenario anchored cleanly on the worktable.
+/// Construct the [`Surface3D`] for an E5 scenario: honors an explicit `cfg.surface_3d`
+/// override when provided, otherwise constructs the preset surface anchored on the worktable.
 #[must_use]
 pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]) -> Surface3D {
+    if let Some(surf) = &cfg.surface_3d {
+        return surf.clone();
+    }
     let origin = [
         table_centre_world_m[0],
         table_centre_world_m[1],

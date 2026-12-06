@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The **Added** entries were written when each feature landed and are kept as history. Where their wording claimed more than the code shows (for example "Mode C", "teach-and-repeat", "frozen" model fixtures, "i.MX95 parity"), the **Changed** and **Fixed** entries below and `docs/dev/status.md` are authoritative.
 
 ### Added
+- **Phase 2 — 1st-level Scenario Editor, suite separation (`S6`), & Layer 1 Self-Improvement Memory.**
+  - `vg-eval`: added `ScenarioCategory` (`Experiment` | `RegressionSuite`) on `ScenarioDescriptor`, `ScenarioConfig::{surface_3d, custom_title}`, `ScenarioConfig::validate()`, `editable_preset()`, and `resolve_initial_scene()`. Updated `surface_for_scenario` to honor explicit `cfg.surface_3d`.
+  - `vg-server`: added `GET /api/scenarios/{slug}/config`, `POST /api/run-config`, and `POST /api/preview-scene` (`PreviewSceneResponse` with single-step `link_frames`, `workpiece`/`surface_mesh`, and `t = 0` synthetic EIH/EXT frames), with integration tests in `crates/vg-server/tests/api.rs`.
+  - `vg-cli`: added `--config <path.json>` to `run`, plus `export-config` and `suite` subcommands.
+  - `web/`: added 1st-level `Editor` nav workspace (`ScenarioEditor.tsx`, `EditorPreview3D.tsx`, `useEditorStore.ts`) with live debounced `t = 0` 3D & synthetic camera preview, `localStorage` custom presets, JSON import/export, CLI command copy, `Custom` Toolbar badge, and `"Edit in Scenario Editor"` button in `SetupTab`; consumed `ScenarioCategory` in `scenarioBrowser.ts`.
+  - `docs/dev/sim-memory.{jsonl,md}`: bootstrapped Layer 1 Self-Improvement Memory (`arXiv:2611.18856`) seeded with `SIM-0001`..`SIM-0005` and integrated into `AGENTS.md`.
 - **Phase 1 — Studio UX overhaul & E5 3D laser triangulation fixes (`H2`, `H20`).**
   - `vg-sim`: added `Surface3D::origin_world_m`, `SurfaceMesh3D` (`Surface3D::sample_mesh` with explicit V-groove creases and seam centerline), and `render_surface_overhead_image` for overhead camera rendering of 3D surfaces with live laser stripe intersection.
   - `vg-eval`: added `AcceptanceGate::max_standoff_rms_mm` (`H20` — `e5_laser_calib_mismatch` now fails its 1.0 mm standoff gate at 14.8 mm RMS) and wired `render_occlusion_window` + `object_motion` into `laser_runner` (`H2`).

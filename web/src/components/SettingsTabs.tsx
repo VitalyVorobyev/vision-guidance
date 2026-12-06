@@ -1,10 +1,11 @@
 import { Badge, Button, Field, NumberInput, Section, Slider, Switch, Tooltip } from "@vitavision/ui";
-import { Info, Shuffle } from "lucide-react";
+import { Info, Shuffle, SlidersHorizontal } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import type { ControllerMode, ShapePreset } from "../types/api";
+import type { ControllerMode, ScenarioConfig, ShapePreset } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
 
@@ -37,10 +38,26 @@ function useScenarioContext() {
 
 function ScenarioHeaderRow() {
   const { meta } = useScenarioContext();
+  const activeScenario = useGuidanceStore((s) => s.activeScenario);
+  const runData = useGuidanceStore((s) => s.runData);
+  const setWorkspaceTab = useGuidanceStore((s) => s.setWorkspaceTab);
+  const loadConfig = useEditorStore((s) => s.loadConfig);
+  const loadPreset = useEditorStore((s) => s.loadPreset);
   const setBrowserOpen = useViewStore((s) => s.setBrowserOpen);
   if (!meta) return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
+
+  const handleOpenInEditor = () => {
+    const raw = runData?.log.config;
+    if (raw && typeof (raw as { id?: unknown }).id === "string") {
+      loadConfig(raw as unknown as ScenarioConfig);
+    } else {
+      void loadPreset(activeScenario);
+    }
+    setWorkspaceTab("editor");
+  };
+
   return (
-    <div className="flex items-center justify-between gap-2 rounded-control border border-line bg-ground/50 px-2 py-1.5">
+    <div className="flex items-center justify-between gap-1.5 rounded-control border border-line bg-ground/50 px-2 py-1.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="font-mono text-[10px] text-fg-muted">{experimentOf(meta)}</span>
@@ -53,6 +70,11 @@ function ScenarioHeaderRow() {
           </span>
         </div>
       </div>
+      <Tooltip content="Open full parameters, 3D surface geometry, and JSON in Scenario Editor">
+        <Button variant="ghost" size="sm" onClick={handleOpenInEditor} aria-label="Edit in Scenario Editor">
+          <SlidersHorizontal className="size-3.5" />
+        </Button>
+      </Tooltip>
       <Button variant="secondary" size="sm" onClick={() => setBrowserOpen(true)}>
         Change…
       </Button>

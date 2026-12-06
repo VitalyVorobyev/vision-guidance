@@ -8,10 +8,11 @@ Before planning or editing code, read these documents in order:
 
 1. [`docs/dev/system-design.md`](docs/dev/system-design.md) — crate dependency DAG, numbered architectural invariants, and the ADR index ([`docs/dev/adr/`](docs/dev/adr/)).
 2. [`docs/dev/status.md`](docs/dev/status.md) — what is actually implemented, measured metrics (with fidelity tags and seeds), and current limitations.
-3. [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md) — audited state of `etendue`, `vision-metrology`, `calibration-rs`, and `lab-ui`.
-4. [`CONTRIBUTING.md`](CONTRIBUTING.md) — mandatory quality gates, PR workflow, and documentation sync rules.
-5. [`docs/ROADMAP.md`](docs/ROADMAP.md) — direction, milestones, tracks with acceptance gates; [`docs/BACKLOG.md`](docs/BACKLOG.md) — queued work (H/C/F IDs, one GitHub issue each, "Next up" order); [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md) — open technical (T) and research (Q) questions. [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) give the design intent and experiment designs. Evidence tiers (A/B/C/R/L) are defined in [`docs/dev/adr/0008-fidelity-vocabulary.md`](docs/dev/adr/0008-fidelity-vocabulary.md).
-6. [`docs/research.md`](docs/research.md) — December 2026 field research landscape, architectural thesis ("precision intelligent visual guidance"), and ranked research priorities.
+3. [`docs/dev/sim-memory.md`](docs/dev/sim-memory.md) (backed by [`docs/dev/sim-memory.jsonl`](docs/dev/sim-memory.jsonl)) — untruncated Self-Improvement Memory (`arXiv:2611.18856`) recording accepted interventions, negative results, seed-luck refutations, and confounded setups so subsequent iterations do not repeat them.
+4. [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md) — audited state of `etendue`, `vision-metrology`, `calibration-rs`, and `lab-ui`.
+5. [`CONTRIBUTING.md`](CONTRIBUTING.md) — mandatory quality gates, PR workflow, and documentation sync rules.
+6. [`docs/ROADMAP.md`](docs/ROADMAP.md) — direction, milestones, tracks with acceptance gates; [`docs/BACKLOG.md`](docs/BACKLOG.md) — queued work (H/C/F IDs, one GitHub issue each, "Next up" order); [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md) — open technical (T) and research (Q) questions. [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) give the design intent and experiment designs. Evidence tiers (A/B/C/R/L) are defined in [`docs/dev/adr/0008-fidelity-vocabulary.md`](docs/dev/adr/0008-fidelity-vocabulary.md).
+7. [`docs/research.md`](docs/research.md) — December 2026 field research landscape, architectural thesis ("precision intelligent visual guidance"), and ranked research priorities.
 
 Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing state from git history, and keep them updated in every PR. Pick work from the top of "Next up" in `docs/BACKLOG.md` unless told otherwise.
 
@@ -33,7 +34,7 @@ Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing s
 3. **Single `nalgebra` and `vision-calibration-core` graph**: `nalgebra = "0.34"` and `etendue_core::calibration` are shared across all workspace crates.
 4. **Exposure-time pose association**: Every observation carries `capture_time_s`, `arrival_time_s`, `frame_id`, `assumed_world_se3_camera_at_capture`, `quality`, and `ObservationStatus`.
 5. **Determinism**: Seeded `ChaCha8Rng` only (`rand` `default-features = false`, no OS entropy). JSON parsed/serialized with `serde_json`'s `float_roundtrip`.
-6. **Docs move with the code**: Every PR must update `docs/dev/status.md` and `CHANGELOG.md` (`[Unreleased]`), plus `docs/dev/system-design.md` / ADRs when contracts or architecture change, and `docs/BACKLOG.md` (and the matching issue) when it fixes or finds a defect.
+6. **Docs move with the code**: Every PR must update `docs/dev/status.md` and `CHANGELOG.md` (`[Unreleased]`), plus `docs/dev/system-design.md` / ADRs when contracts or architecture change, `docs/BACKLOG.md` (and the matching issue) when it fixes or finds a defect, and `docs/dev/sim-memory.jsonl` + `docs/dev/sim-memory.md` whenever an experiment or tuning pass produces a reusable win, negative result, revert, or confounded finding.
 
 ## Verification Gates
 

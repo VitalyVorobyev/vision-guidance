@@ -14,7 +14,9 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | Subcommand | What it does |
 |---|---|
 | `list` | List scenarios with their evidence tier. |
-| `run <scenario> [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator] [--out log.json]` | Run one scenario and optionally save its `ExperimentLog`. `--law` and `--estimator` select the guidance law and the target pose filter on the `g1_pose_reach_*` scenarios. |
+| `run [<scenario> \| --config cfg.json] [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator] [--out log.json]` | Run a built-in scenario or a custom `ScenarioConfig` JSON exported from the Studio Editor, and optionally save its `ExperimentLog`. |
+| `export-config <scenario> [--out cfg.json]` | Export an editable `ScenarioConfig` JSON template for any built-in scenario. |
+| `suite [--seed N] [--strict]` | Run all `RegressionSuite` baseline/sanity scenarios and print a pass/fail table (`--strict` exits non-zero on failure). |
 | `pose-reach-mc <g1 scenario> [--trials 50] [--base-seed 1000] [--laws a,b] [--estimator off\|on\|both] [--out report.json]` | Seeded Monte Carlo comparison of guidance laws on a pose-reach scenario: prints a Markdown table (success rate with counts, error p50/p95, time to converge, loss and saturation figures) and optionally writes every trial as JSON. |
 | `compare <baseline> <candidate> [--baseline-controller ...]` | Run two scenarios and print the difference. |
 | `sweep <scenario> [--delays-ms 0,20,40,80,120]` | Observation-delay sweep. |
