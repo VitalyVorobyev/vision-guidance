@@ -474,8 +474,8 @@ vg-cli run e3_dynamic_constant_velocity
 ```
 
 ```text
-scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450 sim=4.49s wall=364.82ms success=true
-  cross_track: rms=0.1420mm p95=0.4095mm max=0.7149mm | yaw: rms=0.7012deg max=1.1116deg | standoff_rms=0.0016mm
+scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450 sim=4.49s wall=1134.72ms success=true
+  cross_track: rms=0.1399mm p95=0.3937mm max=0.6999mm | yaw: rms=0.7192deg max=1.0887deg | standoff_rms=0.0016mm
 ```
 
 `vg-cli` has no switch for the estimator. The comparison run is part of the test suite,
@@ -486,14 +486,16 @@ cargo test --release -p vg-eval --test e3_dynamic -- --nocapture
 ```
 
 ```text
-E3 const vel: EKF ct_rms=0.142mm yaw=0.70deg | No-EKF ct_rms=0.900mm yaw=0.81deg
+E3 const vel: EKF ct_rms=0.140mm yaw=0.72deg | No-EKF ct_rms=0.876mm yaw=0.73deg
 ```
 
 ![Line chart of cross-track error against time. Without the estimator the error rises to 1.5 mm within 0.6 s, decreases slowly through zero at 3.3 s and reaches minus 1.4 mm at 4.5 s. With the estimator it peaks at 0.7 mm at 0.15 s and stays within a few hundredths of a millimetre from 0.7 s on.](figures/ekf.svg)
 
 *Figure 8.2 — Following a moving part. Tier B, scenario
 `e3_dynamic_constant_velocity`, seed 301, one run each; the second run has
-`use_ekf_delay_comp = false`.*
+`use_ekf_delay_comp = false`. Measured under the flat shading model (before
+ADR 0012); the summary figures below are from the lit model and differ by at most
+0.024 mm RMS.*
 
 Without the estimator the error is the lag of equation (7.7). The part moves at
 9.4 mm/s; with a lateral gain of 5 s⁻¹ the lag is at most $9.4/5 = 1.9$ mm, when the
@@ -503,12 +505,12 @@ between the edge normal and the direction of motion changes.
 
 With the estimator the error peaks at 0.7 mm during the first 0.3 s, while the
 velocity estimate builds up from zero, and then stays within a few hundredths of a
-millimetre. Over the run: 0.142 mm against 0.900 mm RMS, a factor of 6.3. (Tier B,
+millimetre. Over the run: 0.140 mm against 0.876 mm RMS, a factor of 6.3. (Tier B,
 seed 301, one run each.)
 
 A second scenario, `e3_dynamic_sinusoidal`, moves the part sinusoidally (6.5 mm
 amplitude at 0.35 Hz, so up to 14 mm/s) with a jittering delay of 35 ± 8 ms. With the
-estimator the run gives 0.360 mm RMS (tier B, seed 302, one run). No baseline without
+estimator the run gives 0.353 mm RMS (tier B, seed 302, one run). No baseline without
 the estimator is recorded for it.
 
 ### How error grows with delay
@@ -520,14 +522,14 @@ vg-cli sweep e0_line_follow_disturbance   --delays-ms 0,40,80,120,160,200,240,28
 
 | Delay (ms) | Curved outline, tier B: cross-track RMS (mm) | yaw RMS (°) | Straight edge, tier A: cross-track RMS (mm) | yaw RMS (°) |
 |---:|---:|---:|---:|---:|
-| 0 | 0.430 | 2.32 | 1.252 | 0.70 |
-| 40 | 0.541 | 3.35 | 1.428 | 0.77 |
-| 80 | 0.633 | 4.00 | 1.583 | 0.84 |
-| 120 | 0.721 | 4.61 | 1.720 | 0.91 |
-| 160 | 0.799 | 5.19 | 1.845 | 0.97 |
-| 200 | 0.899 | 5.96 | 1.960 | 1.03 |
-| 240 | 1.253 | 15.67 | 1.791 | 1.36 |
-| 280 | 2.904 | 0.38 | 2.754 | 1.31 |
+| 0 | 0.428 | 2.35 | 1.252 | 0.70 |
+| 40 | 0.539 | 3.44 | 1.428 | 0.77 |
+| 80 | 0.630 | 4.05 | 1.583 | 0.84 |
+| 120 | 0.717 | 4.64 | 1.720 | 0.91 |
+| 160 | 0.792 | 5.19 | 1.845 | 0.97 |
+| 200 | 0.881 | 5.84 | 1.960 | 1.03 |
+| 240 | 1.258 | 15.68 | 1.791 | 1.36 |
+| 280 | 2.914 | 0.37 | 2.754 | 1.31 |
 
 (Tier B, seed 401, and tier A, seed 103; one run per row; no estimator in either. Both
 scenarios contain a step disturbance of the part.)
@@ -555,8 +557,10 @@ last row of the curved case belongs to a robot that stopped early and is not an
 improvement.
 
 The sweep overrides the delay of a scenario whose gate was tuned at its own delay
-(15 ms for E4). The E4 rows from 40 ms on print `success=false` because the yaw RMS
-exceeds that gate of 3.0°; the nominal run passes it at 2.94°.
+(15 ms for E4). The E4 rows from 80 ms on print `success=false` because the yaw RMS
+exceeds that gate of 3.5°; the nominal run passes it at 3.04°, and the 40 ms run by
+0.06°. (The gate was 3.0° until the lit cell model of chapter 4 was introduced; ten seeds
+showed that it sat on the typical E4 value of about 3.0°, and it was raised to 3.5°.)
 
 ### In the Studio
 

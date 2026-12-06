@@ -503,14 +503,19 @@ it lives with the noise of one image, taken from the start pose.
 ### Result 2: clean synthetic images (tier B, N = 50)
 
 Scenario `g1_pose_reach_nominal`: the part pose is measured from rendered images
-(chapter 4). **Every law succeeds in 50/50 trials.** Final errors are 0.021–0.025 mm for
-the pose-based laws and 0.141 mm for unfiltered IBVS and hybrid.
+(chapter 4). **Every law succeeds in 50/50 trials.** Final errors (median) are
+0.019–0.027 mm for the pose-based laws and 0.333 mm for unfiltered IBVS and hybrid.
+(Images from the lit cell model of chapter 4; under the earlier flat model the figures
+were 0.021–0.025 mm and 0.141 mm.)
 
 The image-based laws are not noise-limited here, in contrast to result 1. The reason is
 the features, not the laws. At tier B the "feature points" are not six independently
 detected corners; they are the model corners mapped through one transform fitted to
 the whole outline. Their errors are perfectly correlated, the pattern is always a
-consistent shape, and no tilt-like noise exists. This is an important caveat when
+consistent shape, and no tilt-like noise exists. What remains is a bias that is the
+same in every trial: 0.33 mm for the similarity features that the unfiltered
+image-based laws servo, which grew from 0.14 mm when the renderer gained side walls and
+a shadow (its exact source has not been isolated). This is an important caveat when
 comparing the two tiers: tier A is pessimistic about feature noise (independent,
 unfiltered), tier B is optimistic (a single clean outline).
 
@@ -522,16 +527,16 @@ hand-eye transform.
 
 | Law | Success | Position error p50 / p95 (mm) |
 |---|---:|---:|
-| Look-then-move | 0/50 | 3.097 / 3.281 |
-| PBVS | 0/50 | 3.000 / 3.000 |
-| IBVS | 50/50 | 0.145 / 0.149 |
-| IBVS + filter | 0/50 | 3.000 / 3.000 |
-| Hybrid 2.5D | 50/50 | 0.145 / 0.149 |
-| Hybrid 2.5D + filter | 0/50 | 3.000 / 3.000 |
+| Look-then-move | 0/50 | 3.095 / 3.277 |
+| PBVS | 0/50 | 3.000 / 3.001 |
+| IBVS | 50/50 | 0.338 / 0.344 |
+| IBVS + filter | 0/50 | 3.000 / 3.001 |
+| Hybrid 2.5D | 50/50 | 0.338 / 0.344 |
+| Hybrid 2.5D + filter | 0/50 | 3.000 / 3.001 |
 
 This is the central result of the chapter.
 
-**PBVS ends exactly 3.000 mm from the goal, in every trial.** Chapter 2 predicted it.
+**PBVS ends 3.000 mm from the goal in every trial** (p95 3.001 mm). Chapter 2 predicted it.
 The lateral components of the mounting error (2.0 and −1.5 mm) and the 1° rotation
 cancel in closed loop: the reconstruction of the part and the believed camera pose are
 shifted together. The component along the optical axis does not cancel. The true
@@ -540,11 +545,11 @@ expected; the rigid fit cannot use that information and places the part on the a
 plane. The controller brings the *believed* camera to 0.300 m above the table, and the
 true camera is at 0.297 m.
 
-**IBVS and the hybrid law succeed in every trial**, with the same 0.145 mm they reach
-without the calibration error. They servo the appearance of the part, including its
+**IBVS and the hybrid law succeed in every trial**, with about the same 0.34 mm they
+reach without the calibration error. They servo the appearance of the part, including its
 apparent size, and the appearance is right only at the true goal.
 
-**With the filter, both fail at exactly 3.000 mm.** The filter re-projects a pose
+**With the filter, both fail at 3.000 mm.** The filter re-projects a pose
 reconstructed with the assumed calibration, and the law then faithfully servos to the
 wrong features. The same component that rescued these laws in result 1 removes their
 advantage here.
@@ -557,7 +562,7 @@ Single runs that show the two outcomes:
 
 ```bash
 vg-cli run g1_pose_reach_calib_mismatch --law pbvs   # final: pos=3.000mm ... success=false
-vg-cli run g1_pose_reach_calib_mismatch --law ibvs   # final: pos=0.147mm ... success=true
+vg-cli run g1_pose_reach_calib_mismatch --law ibvs   # final: pos=0.336mm ... success=true
 ```
 
 (Tier B, seed 703.)
@@ -649,8 +654,8 @@ as in result 2.
 The transients differ. PBVS and the filtered laws are unaffected in shape (median time
 to converge 1.70 s, 0.13 s later than without delay). The unfiltered image-based laws
 act on features that are 118 ms old while the camera has already moved on, so they keep
-pushing against an error that is partly gone: they converge sooner (IBVS 1.12 s, hybrid
-0.94 s) at a higher peak speed (hybrid 124 mm/s against 110 mm/s with the filter). At
+pushing against an error that is partly gone: they converge sooner (IBVS 1.09 s, hybrid
+0.93 s) at a higher peak speed (hybrid 125 mm/s against 110 mm/s with the filter). At
 this delay the overshoot is harmless.
 
 **How far can the delay go?** A probe on one seed (tier B, `g1_pose_reach_nominal`,
@@ -658,7 +663,7 @@ seed 702, a fixed delay set with `--delay-ms`):
 
 | Delay | IBVS result |
 |---|---|
-| 160 ms | success, 0.146 mm, converged at 1.11 s |
+| 160 ms | success, 0.329 mm, converged at 1.33 s |
 | 240 ms | fails, ends 47.7 mm from the goal |
 | 320 ms | latched stop after 0.5 s; the camera never moves |
 

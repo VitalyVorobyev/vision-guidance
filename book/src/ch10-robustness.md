@@ -161,7 +161,7 @@ window (×1.35), a wider search (×1.8) and a slightly lower support requirement
 
 Tier 2 does not fire in the two E3 recovery scenarios below: their logs contain no
 `tier2_local_recovered` event. It fires in one scenario of the repository,
-`e4_active_glare_avoidance`, 18 times in two stretches (1.65–2.05 s and 2.70–3.10 s)
+`e4_active_glare_avoidance`, 25 times in two stretches (1.65–2.00 s and 2.60–3.40 s)
 where the glare makes the first-tier track fail (tier B, seed 505, one run; count the
 events in the log written by `vg-cli run e4_active_glare_avoidance --out log.json`).
 No test compares a run with and without tier 2, so its benefit is not isolated by any
@@ -238,9 +238,9 @@ vg-cli run e3_multirate_occlusion_recovery
 ```
 
 ```text
-scenario=e3_multirate_occlusion_recovery fidelity=SyntheticImage seed=303 steps=400 sim=3.99s wall=513.01ms success=true
-  cross_track: rms=2.4122mm p95=6.9479mm max=7.3760mm | yaw: rms=3.0646deg max=7.1762deg | standoff_rms=0.0039mm
-  coverage=87.2% lost_steps=51 mean_lat=39.4ms min_manip=0.07186 sat=51.0% final_pos=0.0286mm
+scenario=e3_multirate_occlusion_recovery fidelity=SyntheticImage seed=303 steps=400 sim=3.99s wall=1268.25ms success=true
+  cross_track: rms=2.4145mm p95=6.9574mm max=7.3871mm | yaw: rms=3.0459deg max=7.2988deg | standoff_rms=0.0040mm
+  coverage=87.2% lost_steps=51 mean_lat=39.4ms min_manip=0.07186 sat=53.0% final_pos=0.0213mm
 ```
 
 The wrist camera is occluded from 0.85 s to 1.35 s. During the occlusion, at 1.05 s,
@@ -254,10 +254,10 @@ for this scenario. The sequence in the log:
 | 0.97 | `Hold` | prediction horizon exceeded |
 | 1.09 | tracking | tier 3 proposal accepted (shift 0.1 mm) |
 | 1.26 | `Hold` | that observation has become stale |
-| 1.34 | tracking | tier 3 proposal accepted (shift 6.6 mm) |
+| 1.34 | tracking | tier 3 proposal accepted (shift 6.8 mm) |
 | 1.42 | tracking | wrist camera sees the edge again; normal tracking |
 
-The run ends 0.03 mm from the edge. Its RMS of 2.41 mm (gate 2.5 mm) and maximum of
+The run ends 0.02 mm from the edge. Its RMS of 2.41 mm (gate 2.5 mm) and maximum of
 7.4 mm are the jump itself, during the time the robot was blind to it. Recovery limits
 the duration of an error; it cannot prevent the error.
 
@@ -267,7 +267,7 @@ Two points in this log deserve attention.
 occlusion window. The verification needs a wrist camera image, and the runner supplies
 the *last unoccluded* one, which was taken before 0.85 s, that is, **before the
 jump**. The first proposal (0.1 mm) was thus confirmed against the old scene and
-changes almost nothing. The second (6.6 mm) proposes the new position and was verified
+changes almost nothing. The second (6.8 mm) proposes the new position and was verified
 against a wrist image showing the old position; it passed, presumably because the
 proposed outline still fell within the search range of that check around the old
 edge. The accepted observation is stamped with the current time. In this run
@@ -278,7 +278,7 @@ data, and the scenario cannot be cited as showing that it was.
 `recovery_count = 4`. The count is of transitions from unusable to usable
 observations. It is 1 in the undisturbed E4 run as well (the first frame after
 start-up), 9 in the burst-loss scenario, where every burst of dropped frames ends
-with one, and 19 in `e4_active_glare_avoidance`, where each tier 2 event counts.
+with one, and 26 in `e4_active_glare_avoidance`, where each tier 2 event counts.
 
 ### A false proposal, rejected
 
@@ -287,9 +287,9 @@ vg-cli run e3_false_proposal_rejection
 ```
 
 ```text
-scenario=e3_false_proposal_rejection fidelity=SyntheticImage seed=304 steps=450 sim=4.49s wall=494.50ms success=true
-  cross_track: rms=0.4761mm p95=0.9400mm max=2.9523mm | yaw: rms=2.4051deg max=4.7217deg | standoff_rms=0.0014mm
-  coverage=99.6% lost_steps=2 mean_lat=39.7ms min_manip=0.07265 sat=53.6% final_pos=0.0518mm
+scenario=e3_false_proposal_rejection fidelity=SyntheticImage seed=304 steps=450 sim=4.49s wall=1345.16ms success=true
+  cross_track: rms=0.4775mm p95=0.9481mm max=2.9639mm | yaw: rms=2.3219deg max=4.6471deg | standoff_rms=0.0014mm
+  coverage=99.6% lost_steps=2 mean_lat=39.7ms min_manip=0.07266 sat=54.0% final_pos=0.0375mm
 ```
 
 This is the E4 run with a deliberately wrong proposal injected into the global search
@@ -304,7 +304,7 @@ of 0.91. A high score, and wrong. The log:
 | 2.78 | rejected | native EdgeTracker consistency check failed |
 
 No false proposal was accepted (`false_recovery_count = 0`), and the tracking result
-(0.476 mm RMS) equals that of the undisturbed E4 run within 0.01 mm. Acceptance of any
+(0.477 mm RMS) equals that of the undisturbed E4 run within 0.01 mm. Acceptance of any
 injected proposal fails the run. (Tier B, seed 304, one run.)
 
 The limits of this evidence: one kind of false proposal, far from the truth (36 mm,
@@ -320,9 +320,9 @@ vg-cli bench
 
 | Tier of stress | Scenario | Cross-track RMS (mm), mean of 3 | Worst maximum (mm) | Usable observations | Pass |
 |---|---|---:|---:|---:|---:|
-| Nominal | `e4_eye_in_hand_contour_follow` | 0.484 | 2.749 | 99.6 % | 3/3 |
-| Photometric | `e4_harsh_photometric` | 0.490 | 2.863 | 99.6 % | 3/3 |
-| Timing | `e4_servo_lag_burst_loss` | 0.617 | 3.134 | 88.9 % | 3/3 |
+| Nominal | `e4_eye_in_hand_contour_follow` | 0.476 | 2.751 | 99.6 % | 3/3 |
+| Photometric | `e4_harsh_photometric` | 0.472 | 2.838 | 99.6 % | 3/3 |
+| Timing | `e4_servo_lag_burst_loss` | 0.616 | 3.148 | 88.9 % | 3/3 |
 
 (Tier B, base seed 500, three seeds per scenario. "Tier of stress" is the benchmark's
 own grouping and unrelated to the evidence tiers A and B.)
@@ -331,7 +331,7 @@ The photometric scenario lowers the contrast from 150 to 58 grey levels, adds te
 softens the edge, blurs with the camera's motion and puts two glare spots on the part.
 The result barely changes. The timing scenario adds a 35 ms actuator lag, a two-step
 command delay, staged latency and burst loss of 14 % of frames (chapter 8); the error
-rises by 27 % and no run stops.
+rises by 29 % and no run stops.
 
 Three seeds establish that these runs do not fail. They do not establish a failure
 rate. The perturbations are also fixed by the scenario: there is no sweep that finds
@@ -395,9 +395,9 @@ vg-cli run e4_active_glare_avoidance
 ```
 
 ```text
-scenario=e4_active_glare_avoidance fidelity=SyntheticImage seed=505 steps=380 sim=3.79s wall=1299.38ms success=true
-  cross_track: rms=0.7785mm p95=1.2986mm max=1.7088mm | yaw: rms=3.5578deg max=9.0439deg | standoff_rms=0.1660mm
-  coverage=99.5% lost_steps=2 mean_lat=39.9ms min_manip=0.06574 sat=80.3% final_pos=1.0909mm
+scenario=e4_active_glare_avoidance fidelity=SyntheticImage seed=505 steps=380 sim=3.79s wall=2458.35ms success=true
+  cross_track: rms=0.7728mm p95=1.1525mm max=1.2155mm | yaw: rms=3.0145deg max=7.5076deg | standoff_rms=0.2060mm
+  coverage=99.5% lost_steps=2 mean_lat=39.9ms min_manip=0.06514 sat=72.4% final_pos=0.9768mm
 ```
 
 The comparison with a fixed, perpendicular camera is made by a test:
@@ -407,37 +407,38 @@ cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture
 ```
 
 ```text
-Active glare avoidance: fixed_ct_rms=0.812mm (quality=0.468) vs active_ct_rms=0.778mm (quality=0.503)
+Active glare avoidance: fixed_ct_rms=0.723mm (quality=0.422) vs active_ct_rms=0.773mm (quality=0.438)
 ```
 
-On the scenario's seed the gain is **0.034 mm, 4 %**: 0.778 mm against 0.812 mm.
-(Tier B, seed 505, one run each.) That margin on a single seed would not support a
-claim. The same pair was therefore run on four more seeds for this book:
+On the scenario's seed the active camera is **worse by 0.050 mm**: 0.773 mm against
+0.723 mm (tier B, lit cell model, seed 505, one run each). An earlier edition of this
+chapter reported a gain of 0.034 mm on this seed under the flat shading model, and the
+same pair on four more seeds (506–509, run with a scratch program) gave gains of 0.005
+to 0.43 mm, all in favour of the active camera. A ten-seed study, which the repository
+runs (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`,
+seeds `505 + 7919·k`), does not confirm it:
 
-| Seed | Fixed (mm) | Active (mm) | Difference (mm) |
-|---:|---:|---:|---:|
-| 505 | 0.812 | 0.778 | 0.034 |
-| 506 | 0.840 | 0.635 | 0.205 |
-| 507 | 0.778 | 0.773 | 0.005 |
-| 508 | 0.833 | 0.407 | 0.427 |
-| 509 | 0.825 | 0.400 | 0.425 |
+| Shading model | Active better than fixed | Mean margin (mm) |
+|---|---:|---:|
+| Flat (before ADR 0012) | 6 of 10 seeds | +0.085 |
+| Lit (default) | 1 of 10 seeds | −0.068 |
 
-(Tier B; seeds 506–509 were run with a scratch program that calls the evaluator with
-the scenario's configuration and a changed seed; no repository command reproduces
-them.) The active camera is better on all five seeds, by between 0.005 and 0.43 mm.
-The direction of the effect is consistent; its size varies by a factor of eighty. Five
-seeds of one scene with one arrangement of lamps are not a distribution.
+(Tier B, one run per seed and view.) Under the flat model the effect is a coin toss
+with a few large wins; under the lit model, which adds the panel's own highlight on the
+part to the scenario's glare lobes, the fixed camera is better on nine seeds of ten. Why
+the lit scene reverses the sign has not been analysed. **No advantage of the active viewpoint is demonstrated**, and the
+test no longer asserts one. The earlier five seeds happened to be favourable ones.
 
 Three reservations remain.
 
-- **Even the better result is poor.** 0.78 mm RMS with a mean measurement bias of
-  about −0.6 mm (chapter 9): the glare displaces the detected edge, and tilting
-  reduces this only partly. The scenario's gate is set at 0.90 mm and 10° of yaw.
+- **Either result is poor.** 0.72–0.77 mm RMS, with a mean measurement bias of
+  about −0.5 mm in the active run (chapter 9): the glare displaces the detected edge,
+  and tilting does not remove it. The scenario's gate is set at 0.90 mm and 10° of yaw.
 - **The scene is built for the method.** The highlights are specular lobes whose
   position depends strongly on view direction. A diffuse over-exposure would not move.
 - **The cost is not measured.** Tilting changes the image scale across the field,
-  the yaw error is large (3.6° RMS, 9° maximum), and the stand-off error is 0.17 mm RMS
-  where the other E4 runs have 0.001–0.004 mm.
+  the yaw error is large (3.0° RMS, 7.5° maximum), and the stand-off error is 0.21 mm RMS
+  where the other E4 runs have 0.001–0.005 mm.
 
 ### In the Studio
 

@@ -632,7 +632,9 @@ they say little about what a model would deliver.
   them. Tier B cannot settle this.
 - **Kinder to classical vision than reality.** Uniform albedo, a strictly linear
   gradient (exactly what the flattening removes), no shadows, no depth, no touching
-  parts. The classical 0/24 is a statement about this rasteriser.
+  parts. The classical 0/24 is a statement about this rasteriser. The study is pinned to
+  the flat shading model (`Shading::Flat`); it was not re-run on the lit cell model
+  that chapter 4 describes and the other tier B results now use.
 - **N = 36**, twelve scenes per family, **two part shapes**, one camera, one set of
   seeds.
 - **Nothing is closed-loop.** The study acquires one outline from one static image.

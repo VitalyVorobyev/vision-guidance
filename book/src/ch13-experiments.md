@@ -14,6 +14,9 @@ Conventions:
 - Single-run results were produced while writing the book with the commands shown.
   Monte Carlo results are from `docs/dev/status.md` and were re-run with identical
   output.
+- Tier B results use the lit cell model of chapter 4 (ADR 0012), re-measured when it
+  was introduced; values under the earlier flat model are given where they matter and
+  labelled as such.
 - A gate is the criterion the scenario's `success` flag reports. Passing a gate is a
   statement about one seeded simulation.
 
@@ -112,8 +115,8 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 |---|---|
 | **Goal** | The same task with the part pose measured from rendered images |
 | **Monte Carlo** | `vg-cli pose-reach-mc g1_pose_reach_nominal --trials 50` |
-| **Result (N = 50, base seed 1000)** | every law 50/50; final error p50 0.021–0.025 mm (pose-based and filtered), 0.141 mm (unfiltered IBVS and hybrid) |
-| **Single run (seed 702, PBVS)** | final error 0.025 mm, converged at 1.77 s; part-pose measurement error over the run 0.022 mm / 0.021° RMS (125 images) |
+| **Result (N = 50, base seed 1000)** | every law 50/50; final error p50 0.019–0.027 mm (pose-based and filtered), 0.333 mm (unfiltered IBVS and hybrid) |
+| **Single run (seed 702, PBVS)** | final error 0.025 mm, converged at 1.77 s; part-pose measurement error over the run 0.022 mm / 0.020° RMS (125 images) |
 | **Used in** | chapters 4 and 5 |
 
 ### `g1_pose_reach_calib_mismatch` — tier B
@@ -123,8 +126,8 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 | **Goal** | Separate the laws by their dependence on the hand-eye transform |
 | **Setup** | True camera displaced by (2.0, −1.5, 3.0) mm and 1.0° about the optical axis |
 | **Monte Carlo** | `vg-cli pose-reach-mc g1_pose_reach_calib_mismatch --trials 50` |
-| **Result (N = 50, base seed 1000)** | IBVS 50/50 and hybrid 50/50 (p50 0.145 mm); look-then-move 0/50 (p50 3.097 mm); PBVS 0/50 (3.000 mm); IBVS + filter 0/50 and hybrid + filter 0/50 (3.000 mm) |
-| **Single run (seed 703)** | PBVS 3.000 mm (fails); IBVS 0.147 mm; first part-pose measurement off by 2.105 mm / 1.002° |
+| **Result (N = 50, base seed 1000)** | IBVS 50/50 and hybrid 50/50 (p50 0.338 mm); look-then-move 0/50 (p50 3.095 mm); PBVS 0/50 (3.000 mm); IBVS + filter 0/50 and hybrid + filter 0/50 (3.000 mm) |
+| **Single run (seed 703)** | PBVS 3.000 mm (fails); IBVS 0.336 mm; first part-pose measurement off by 2.103 mm / 1.005° |
 | **Finding** | image-based laws reject the error; pose-based laws and the pose filter inherit the stand-off component in full |
 
 ### `g1_pose_reach_wide_start` — tier A
@@ -145,8 +148,8 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 | **Goal** | Effect of measurement delay on each law |
 | **Setup** | Staged latency: 4 ms exposure, 8 ms readout, 100 ± 20 ms processing, 8 ms transport; about 118 ms from exposure to arrival |
 | **Monte Carlo** | `vg-cli pose-reach-mc g1_pose_reach_latency --trials 50` |
-| **Result (N = 50, base seed 1000)** | every law 50/50; time to converge p50: PBVS 1.70 s, IBVS 1.12 s, hybrid 0.94 s, IBVS + filter 1.76 s |
-| **Delay probe** | `vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms D` (tier B, seed 702, one run each): 160 ms succeeds (0.146 mm); 240 ms ends 47.7 mm away; 320 ms stops without moving. The cause is the 0.25 s staleness threshold, see chapter 5 |
+| **Result (N = 50, base seed 1000)** | every law 50/50; time to converge p50: PBVS 1.70 s, IBVS 1.09 s, hybrid 0.93 s, IBVS + filter 1.76 s |
+| **Delay probe** | `vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms D` (tier B, seed 702, one run each): 160 ms succeeds (0.329 mm); 240 ms ends 47.7 mm away; 320 ms stops without moving. The cause is the 0.25 s staleness threshold, see chapter 5 |
 
 The complete tables, with every column, are in `docs/dev/status.md` under "G1 Pose
 Reach with Guidance-Law Comparison".
@@ -161,7 +164,7 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Edge at (10, −14) mm, 16°; LSD-like line detector, longest segment ≥ 30 px, lifted to the assumed table; 51 waypoints over the middle 76 % of the segment; open-loop execution; static scene |
 | **Command** | `vg-cli run e1_external_line_open_loop` |
 | **Gate** | cross-track RMS ≤ 0.5 mm and yaw RMS ≤ 1.5° |
-| **Result** | cross-track RMS 0.044 mm, maximum 0.179 mm; yaw RMS 0.004°. **Tier B, seed 201, one run** of 2.8 s |
+| **Result** | cross-track RMS 0.039 mm, maximum 0.171 mm; yaw RMS 0.006°. **Tier B, seed 201, one run** of 2.8 s |
 | **Note** | The scene contains exactly one edge. The detector is not the full published LSD algorithm (chapter 6) |
 | **Used in** | chapter 6 |
 
@@ -175,8 +178,8 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Four shapes (kidney, L-bracket, plate with hole, plate with a smaller distractor), one overhead image each; Otsu threshold, boundary tracing, RDP, two-pass `EdgeTracker`, lift to the table |
 | **Command** | `vg-cli e2-suite` |
 | **Gate** | every shape: refined RMS ≤ 0.25 mm and smaller than the staircase RMS |
-| **Result** | staircase RMS 0.348 / 0.372 / 0.372 / 0.364 mm; refined RMS 0.028 / 0.042 / 0.036 / 0.039 mm; refined maximum 0.101 / 0.188 / 0.112 / 0.121 mm. One hole found, one distractor ignored. **Tier B, seed 202, one image per shape** |
-| **Known defects** | (1) `vg-cli run e2_unknown_contour_suite` executes the kidney outline with the robot for 1.0 s and reports `success=false`: yaw RMS 6.07° against a gate of 4.0° (cross-track RMS 0.543 mm passes its 1.0 mm gate). The table of `docs/dev/status.md` lists only the extraction figures. (2) The scenario requests a −3 mm offset path and then follows the un-offset contour (listed under "Known limitations" in the status file). (3) The suite's large-offset test reports no defect for the plate with distractor (`fold_detected=false`) and still reports success |
+| **Result** | staircase RMS 0.349 / 0.371 / 0.374 / 0.366 mm; refined RMS 0.047 / 0.053 / 0.053 / 0.056 mm; refined maximum 0.135 / 0.205 / 0.169 / 0.150 mm. One hole found, one distractor ignored. **Tier B, seed 202, one image per shape** |
+| **Known defects** | (1) `vg-cli run e2_unknown_contour_suite` executes the kidney outline with the robot for 1.0 s and reports `success=false`: yaw RMS 6.07° against a gate of 4.0° (cross-track RMS 0.552 mm passes its 1.0 mm gate). The table of `docs/dev/status.md` lists only the extraction figures. (2) The scenario requests a −3 mm offset path and then follows the un-offset contour (listed under "Known limitations" in the status file). (3) The suite's large-offset test reports no defect for the plate with distractor (`fold_detected=false`) and still reports success |
 | **Used in** | chapter 6 |
 
 ### `e2_hybrid_textured_ablation` (command `e2-hybrid`)
@@ -186,9 +189,9 @@ Reach with Guidance-Law Comparison".
 | **Goal** | Show that a coarse region prior followed by subpixel refinement yields a usable outline on a textured scene where thresholding fails |
 | **Setup** | Kidney on a textured background (edge blur 0.34 mm, noise 6.5 grey levels, texture 14/22 grey levels) with a distractor; **simulated** prior: a polygon derived from ground truth, perturbed by 3.6 px bias, 3.0 px jitter and 2.2 px wobble; two-pass refinement; open-loop execution of the result |
 | **Command** | `vg-cli e2-hybrid`; single run: `vg-cli run e2_hybrid_textured_ablation` |
-| **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 3.0° |
-| **Result** | acquisition error: threshold 94.5 mm (wrong object), prior + refinement 0.474 mm. Execution: unrefined prior 1.414 mm RMS (max 2.917), refined 0.457 mm RMS (max 0.576), ratio 3.09; yaw RMS 2.94°. The frozen-file variant is identical. **Tier B, seed 203, one run each** of 3.2 s |
-| **Note** | No learned model is involved in this scenario (real models are compared in the L1 entry below). The prior cannot select the wrong object, by construction; the threshold row and the prior row are therefore not a comparison of two methods on equal terms. The yaw result is 0.06° inside its gate |
+| **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 3.0°; the `e2-hybrid` command also requires the refined run to beat the unrefined one by at least 2.5× (3.0× before the lit cell model) |
+| **Result** | acquisition error: threshold 94.5 mm (wrong object), prior + refinement 0.434 mm. Execution: unrefined prior 1.414 mm RMS (max 2.917), refined 0.492 mm RMS (max 0.575), ratio 2.88; yaw RMS 2.95°. The frozen-file variant is identical. **Tier B, seed 203, one run each** of 3.2 s |
+| **Note** | No learned model is involved in this scenario (real models are compared in the L1 entry below). The prior cannot select the wrong object, by construction; the threshold row and the prior row are therefore not a comparison of two methods on equal terms. The yaw result is 0.05° inside its gate; the ratio was 3.09 under the flat model and the gate was lowered to 2.5× when it fell to 2.88 |
 | **Used in** | chapters 6 and 11 |
 
 ## E3: moving parts and recovery (tier B)
@@ -201,7 +204,7 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; comparison without the estimator: `cargo test --release -p vg-eval --test e3_dynamic -- --nocapture` |
 | **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
-| **Result** | with estimator: 0.142 mm RMS, maximum 0.715 mm, yaw 0.70°. Without: 0.900 mm RMS, maximum 1.505 mm, yaw 0.81°. **Tier B, seed 301, one run each** of 4.5 s |
+| **Result** | with estimator: 0.140 mm RMS, maximum 0.700 mm, yaw 0.72°. Without: 0.876 mm RMS, yaw 0.73° (its maximum is not printed by the test; 1.505 mm under the flat model). **Tier B, seed 301, one run each** of 4.5 s |
 | **Note** | `vg-cli` cannot switch the estimator off; the baseline comes from the test or from the Studio (*Compare*, preset "E3: Delayed vs Darboux EKF") |
 | **Used in** | chapter 8 |
 
@@ -213,7 +216,7 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Sinusoidal motion, 6.5 mm amplitude at 0.35 Hz; delay 35 ± 8 ms; estimator on |
 | **Command** | `vg-cli run e3_dynamic_sinusoidal` |
 | **Gate** | cross-track RMS ≤ 1.5 mm and yaw RMS ≤ 3.2° |
-| **Result** | 0.360 mm RMS, maximum 0.918 mm, yaw 2.80°. **Tier B, seed 302, one run** of 4.5 s |
+| **Result** | 0.353 mm RMS, maximum 0.934 mm, yaw 2.80°. **Tier B, seed 302, one run** of 4.5 s |
 | **Note** | No baseline without the estimator is recorded, so the benefit on accelerating motion is not quantified |
 | **Used in** | chapter 8 |
 
@@ -225,7 +228,7 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Occlusion 0.85–1.35 s; part step (3.5, 7.5) mm and 2.5° at 1.05 s; overhead shape matching at 4 Hz with 80 ms delay, gated by the local tracker; estimator on; `max_dropout_s` raised to 1.2 s |
 | **Command** | `vg-cli run e3_multirate_occlusion_recovery` |
 | **Gate** | cross-track RMS ≤ 2.5 mm and yaw RMS ≤ 4.0° |
-| **Result** | 2.412 mm RMS, maximum 7.376 mm, yaw 3.06°, final error 0.029 mm; usable observations on 87.2 % of steps; two tier-3 proposals accepted (1.09 s and 1.34 s). **Tier B, seed 303, one run** of 4.0 s |
+| **Result** | 2.414 mm RMS, maximum 7.387 mm, yaw 3.05°, final error 0.021 mm; usable observations on 87.2 % of steps; two tier-3 proposals accepted (1.09 s and 1.34 s). **Tier B, seed 303, one run** of 4.0 s |
 | **Known defects** | Both accepted proposals were verified against the last unoccluded wrist image, taken before the jump (chapter 10). The RMS is 0.09 mm inside its gate. `recovery_count` (4) counts every transition from unusable to usable observations |
 | **Used in** | chapter 10 |
 
@@ -237,7 +240,7 @@ Reach with Guidance-Law Comparison".
 | **Setup** | The E4 run with re-localisation at 3 Hz and an injected false proposal: (28, −22) mm, 25°, claimed score 0.91; estimator on |
 | **Command** | `vg-cli run e3_false_proposal_rejection` |
 | **Gate** | cross-track and yaw gates of E4; any accepted injected proposal fails the run |
-| **Result** | three false proposals rejected (one by the distance test, two by the local tracker test), none accepted; one genuine proposal accepted after the part's step. 0.476 mm RMS, maximum 2.952 mm, yaw 2.41°. **Tier B, seed 304, one run** of 4.5 s |
+| **Result** | three false proposals rejected (one by the distance test, two by the local tracker test), none accepted; one genuine proposal accepted after the part's step. 0.477 mm RMS, maximum 2.964 mm, yaw 2.32°. **Tier B, seed 304, one run** of 4.5 s |
 | **Note** | One kind of false proposal, far from the truth. A false proposal close to a real edge is not tested |
 | **Used in** | chapter 10 |
 
@@ -253,9 +256,9 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | Closed-loop contour following through a step disturbance of the part |
 | **Setup** | Step of 4.5 mm and 2° at 2.0 s; 15 ms delay |
 | **Command** | `vg-cli run e4_eye_in_hand_contour_follow` |
-| **Gate** | cross-track RMS ≤ 1.0 mm and yaw RMS ≤ 3.0° |
-| **Result** | 0.485 mm RMS, maximum 2.745 mm, final 0.272 mm, yaw RMS 2.94°; usable observations 99.6 %. Three seeds from base seed 500 (`vg-cli bench`): mean 0.484 mm, all pass. Reported covariance: NEES 0.018, coverage 100 % (conservative). **Tier B, seed 401, one run** of 4.5 s |
-| **Note** | The yaw result is 0.06° inside its gate. With any added scalar delay of 40 ms or more (`vg-cli sweep`) the yaw gate fails (chapter 8) |
+| **Gate** | cross-track RMS ≤ 1.0 mm and yaw RMS ≤ 3.5° (3.0° before the lit cell model) |
+| **Result** | 0.476 mm RMS, maximum 2.747 mm, final 0.236 mm, yaw RMS 3.04°; usable observations 99.6 %. Three seeds from base seed 500 (`vg-cli bench`): mean 0.476 mm, all pass. Reported covariance: NEES 0.031, coverage 100 % (conservative). **Tier B, seed 401, one run** of 4.5 s |
+| **Note** | Under the flat model the yaw result was 2.94°, 0.06° inside the old 3.0° gate; ten seeds put the typical value at 2.96° (flat) and 3.05° (lit), so that gate sat on the measured value and was raised to 3.5°. With an added scalar delay of 80 ms or more (`vg-cli sweep`) the yaw gate fails; at 40 ms it passes by 0.06° (chapter 8) |
 | **Used in** | chapters 7, 8, 9 |
 
 ### `e4_open_loop_baseline`
@@ -265,9 +268,9 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | The same task without the wrist camera in the loop |
 | **Setup** | As above; the path from the initial overhead image is executed open-loop |
 | **Command** | `vg-cli compare e4_open_loop_baseline e4_eye_in_hand_contour_follow` |
-| **Gate** | the gate of the closed-loop scenario (1.0 mm, 3.0°) |
-| **Result** | 1.466 mm RMS, maximum and final 3.334 mm, yaw RMS 3.37°; closed loop better by a factor of 3.02. **Tier B, seed 401, one run** |
-| **Known defects** | The baseline carries a gate it cannot pass and prints `success=false` (both the cross-track and the yaw gate fail). This is a property of the scenario definition, not a result |
+| **Gate** | the gate of the closed-loop scenario (1.0 mm, 3.5°) |
+| **Result** | 1.449 mm RMS, maximum and final 3.292 mm, yaw RMS 3.36°; closed loop better by a factor of 3.05. **Tier B, seed 401, one run** |
+| **Known defects** | The baseline carries a gate it cannot pass and prints `success=false` (the cross-track gate fails; the yaw gate failed too while it was 3.0°). This is a property of the scenario definition, not a result |
 | **Used in** | chapter 7 |
 
 ### `e4_occlusion_hold_stop`
@@ -289,7 +292,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Background 78, part 136 grey levels; edge blur 0.34 mm; noise 4.5; texture 9/7 grey levels; two glare spots; motion blur; step disturbance as in E4 |
 | **Command** | `vg-cli run e4_harsh_photometric`; three seeds: `vg-cli bench --tier photometric` |
 | **Gate** | as E4 |
-| **Result** | 0.492 mm RMS, maximum 2.821 mm (**seed 404, one run**). Three seeds from base seed 500: mean 0.490 mm, worst maximum 2.863 mm, all pass. **Tier B** |
+| **Result** | 0.474 mm RMS, maximum 2.823 mm (**seed 404, one run**). Three seeds from base seed 500: mean 0.472 mm, worst maximum 2.838 mm, all pass. **Tier B** |
 | **Note** | The conditions are fixed; no sweep finds where tracking fails |
 | **Used in** | chapter 10 |
 
@@ -301,7 +304,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Servo time constant 35 ms, command delay of 2 steps, joint repeatability noise; latency: exposure 8, readout 4, processing 18 ± 4, transport 3 ms; burst loss with entry probability 0.08 and recovery probability 0.5 |
 | **Command** | `vg-cli run e4_servo_lag_burst_loss`; three seeds: `vg-cli bench --tier timing` |
 | **Gate** | as E4 |
-| **Result** | 0.606 mm RMS, maximum 3.008 mm, usable observations 86.0 %, mean observation age 53.7 ms (**seed 405, one run**). Three seeds from base seed 500: mean 0.617 mm, usable 88.9 %, all pass. **Tier B** |
+| **Result** | 0.603 mm RMS, maximum 3.020 mm, usable observations 86.0 %, mean observation age 53.7 ms (**seed 405, one run**). Three seeds from base seed 500: mean 0.616 mm, usable 88.9 %, all pass. **Tier B** |
 | **Used in** | chapters 8 and 10 |
 
 ### `e4_uncertainty_ablation`
@@ -312,8 +315,8 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; two glare spots on the path; noise 8.5 grey levels; motion blur; default policy covariance-aware with prior 0.9 mm |
 | **Command** | `vg-cli run e4_uncertainty_ablation` (covariance-aware only); all three: `cargo test --release -p vg-eval --test uncertainty_control -- --nocapture` |
 | **Gate** | as E4 |
-| **Result** | cross-track RMS / maximum: nominal 0.267 / 0.566 mm, heuristic gate 0.131 / 0.325 mm, covariance-aware 0.252 / 0.521 mm. **Tier B, seed 406, one run each** of 4.5 s |
-| **Known defects** | The covariance-aware policy does not beat the heuristic gate, and its 0.015 mm margin over nominal is within seed-to-seed variation (chapter 9). The heuristic gate holds on 300 of 450 steps and covers a third of the distance; the comparison is not normalised for progress. The nominal run also has glare-station rejection switched off in the tracker |
+| **Result** | cross-track RMS / maximum: nominal 0.188 / 0.434 mm, heuristic gate 0.134 / 0.230 mm, covariance-aware 0.192 / 0.444 mm. **Tier B, seed 406, one run each** of 4.5 s. Ten seeds (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`): covariance-aware beats nominal on 6/10 (lit) and 5/10 (flat model) |
+| **Known defects** | The covariance-aware policy beats neither the heuristic gate nor, over ten seeds, the nominal policy; no benefit is claimed (chapter 9). The heuristic gate held on 300 of 450 steps and covered a third of the distance (flat model); the comparison is not normalised for progress. The nominal run also has glare-station rejection switched off in the tracker |
 | **Used in** | chapter 9 |
 
 ### `e4_active_glare_avoidance`
@@ -324,8 +327,8 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; three view-dependent specular spots; covariance-aware policy; tilt rule with 6.5° target inside a 14° cone |
 | **Command** | `vg-cli run e4_active_glare_avoidance`; against a fixed camera: `cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | active 0.778 mm RMS (maximum 1.709 mm, yaw 3.56°), fixed 0.812 mm: a margin of 0.034 mm. **Tier B, seed 505, one run each** of 3.8 s |
-| **Known defects** | A single-seed margin of 4 %. The rule is a fixed-direction heuristic, not an optimiser. The reported covariance is overconfident in this scene (coverage about 60 %, chapter 9). The gates are wide |
+| **Result** | active 0.773 mm RMS (maximum 1.216 mm, yaw 3.01°), fixed 0.723 mm: the active camera is 0.050 mm worse. **Tier B, seed 505, one run each** of 3.8 s. Ten seeds (`seed_studies`): active better on 1/10 (lit, mean margin −0.068 mm) and 6/10 (flat model, +0.085 mm) |
+| **Known defects** | No advantage over the fixed camera is demonstrated; the test no longer asserts one (chapter 10). The rule is a fixed-direction heuristic, not an optimiser. The reported covariance is overconfident in this scene (coverage 67 %, chapter 9). The gates are wide |
 | **Used in** | chapter 10 |
 
 ## E5: seam following with a laser line (tier B)
@@ -386,7 +389,7 @@ motion of the part nor the occlusion window. Setting them has no effect.
 | **Setup** | Plate moved by (18, −12) mm and 14°; simulated prior (perturbed ground truth) with two-pass refinement; path offset −2.5 mm from the outline; open-loop execution |
 | **Command** | `vg-cli run e6_prior_guided_acquisition_moved` |
 | **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 4.0° |
-| **Result** | 0.152 mm RMS, maximum 0.372 mm, yaw 3.10°. **Tier B, seed 601, one run** of 3.5 s |
+| **Result** | 0.180 mm RMS, maximum 0.387 mm, yaw 3.68°. **Tier B, seed 601, one run** of 3.5 s |
 | **Used in** | chapters 6 and 11 |
 
 ### `e6_prior_guided_acquisition_scaled`
@@ -397,12 +400,12 @@ motion of the part nor the occlusion window. Setting them has no effect.
 | **Setup** | Plate variant; prior replayed from a file written by the simulated provider |
 | **Command** | `vg-cli run e6_prior_guided_acquisition_scaled` |
 | **Gate** | cross-track RMS ≤ 0.60 mm and yaw RMS ≤ 4.0° |
-| **Result** | 0.212 mm RMS, maximum 0.371 mm, yaw 3.52°. **Tier B, seed 602, one run** of 3.5 s |
+| **Result** | 0.196 mm RMS, maximum 0.341 mm, yaw 3.58°. **Tier B, seed 602, one run** of 3.5 s |
 | **Used in** | chapters 6 and 11 |
 
 **What E6 does and does not show.** The prior in both scenarios is derived from the
 simulation's ground truth and always lies on the right object. The scenarios show that
-the refinement stage of chapter 6 turns such a prior into a path of 0.15–0.21 mm
+the refinement stage of chapter 6 turns such a prior into a path of 0.18–0.20 mm
 accuracy for a moved or differently shaped part. They do not show that any model,
 learned or otherwise, can produce the prior; there is no taught reference and no
 learned model in these runs.
@@ -413,7 +416,7 @@ learned model in these runs.
 |---|---|
 | **Goal** | Exercise the replay dataset format and the log comparison |
 | **Command** | `cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture`; `vg-cli diff-embedded --desktop a.json --device b.json` |
-| **Result** | 15 simulator frames written as PNG and replayed: 15 of 15 tracked, 0.187 mm RMS (**tier B, one run**). A log compared with itself passes |
+| **Result** | 15 simulator frames written as PNG and replayed: 15 of 15 tracked, 0.179 mm RMS (**tier B, one run**). A log compared with itself passes |
 | **Note** | No recorded image and no device log exist. The comparison covers linear twist only (chapter 12) |
 | **Used in** | chapter 12 |
 
@@ -436,8 +439,8 @@ images, evaluated by its own command.
 
 - Nothing here is tier C, R or L: no physically rendered image, no real image and no
   hardware.
-- Flat parts of a few fixed shapes on a uniform or mildly textured background; two
-  surfaces for the laser.
+- Plates of a few fixed shapes, 3 mm thick, on a plain lit table (or a mildly textured
+  background); one light; no robot in the image; two surfaces for the laser.
 - A kinematic robot without dynamics.
 - Tier B Monte Carlo results rest on 50 trials from one base seed (G1) or on three
   seeds (the benchmark).
