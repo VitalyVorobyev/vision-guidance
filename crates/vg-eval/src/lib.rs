@@ -13,6 +13,7 @@ pub mod pose_reach;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
+pub mod studies;
 mod wall_clock;
 
 pub use benchmark::{
@@ -21,8 +22,10 @@ pub use benchmark::{
 pub use embedded_contract::{EmbeddedParityReport, ParityTolerance, compare_desktop_vs_device};
 pub use frame_sink::{CapturedEihFrame, EihFrameSink};
 pub use hybrid_eval::{
-    E2HybridAblationCase, E2HybridAblationReport, extract_external_overlay_for_run,
-    generate_frozen_prior_assets, resolve_prior_path, run_e2_hybrid_ablation,
+    E2HybridAblationCase, E2HybridAblationReport, PerturbedMaskPriorProvider,
+    TRUTH_PERTURBED_SIM_LICENSE, TRUTH_PERTURBED_SIM_PROVIDER, TRUTH_PERTURBED_SIM_VERSION,
+    extract_external_overlay_for_run, generate_frozen_prior_assets, resolve_prior_path,
+    run_e2_hybrid_ablation,
 };
 pub use image_runner::{
     E2ShapeResult, E2SuiteReport, external_render_config, run_e2_contour_suite, run_image_scenario,
@@ -37,7 +40,10 @@ pub use learned_study::{
     LearnedPriorManifest, StudySplit, format_l1_gate_markdown, format_l1_markdown, l1_gate,
     run_l1_study, write_l1_scenes,
 };
-pub use metrics::{ComparisonReport, SweepPoint, compare_logs, summarize_run};
+pub use metrics::{
+    ComparisonReport, SweepPoint, compare_logs, summarize_run, wilson_interval_95,
+    wilson_lower_95_one_sided,
+};
 pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseReachReport, PoseReachSpec,
@@ -57,4 +63,9 @@ pub use scenarios::{
     ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, guidance_law_catalog,
     list_scenarios,
 };
+pub use studies::{
+    PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,
+    exact_sign_test_p_value, format_study_markdown, mean_ci_95, run_study,
+};
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};
+pub use vg_sim::Shading;

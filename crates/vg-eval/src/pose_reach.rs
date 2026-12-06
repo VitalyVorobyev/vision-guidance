@@ -772,6 +772,7 @@ pub fn run_pose_reach_with_sink(
                 sigma_lat_mm: None,
                 sigma_yaw_deg: None,
                 perception_lat_err_mm: None,
+                perception_yaw_err_deg: None,
                 is_predicted: predicted.is_some(),
             },
             None => ObservationSummary {
@@ -783,6 +784,7 @@ pub fn run_pose_reach_with_sink(
                 sigma_lat_mm: None,
                 sigma_yaw_deg: None,
                 perception_lat_err_mm: None,
+                perception_yaw_err_deg: None,
                 is_predicted: false,
             },
         };
@@ -829,6 +831,7 @@ pub fn run_pose_reach_with_sink(
             &mut rng,
         );
 
+        let assumed_tcp_now = cell.robot().tcp_pose(&q);
         steps.push(StepRecord {
             step: step_idx,
             sim_time_s: t_sim,
@@ -838,6 +841,9 @@ pub fn run_pose_reach_with_sink(
             true_world_se3_tcp: poses.world_se3_tcp,
             true_world_se3_cam: poses.world_se3_cam_eih,
             true_world_se3_object: true_world_se3_part,
+            assumed_world_se3_tcp: Some(assumed_tcp_now),
+            assumed_world_se3_cam: Some(assumed_cam_now),
+            has_ground_truth_poses: true,
             observation: obs_summary,
             assumed_calibration_version: assumed.inner().version.clone(),
             command,

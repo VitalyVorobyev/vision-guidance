@@ -179,7 +179,7 @@ Reach with Guidance-Law Comparison".
 | **Command** | `vg-cli e2-suite` |
 | **Gate** | every shape: refined RMS ≤ 0.25 mm and smaller than the staircase RMS |
 | **Result** | staircase RMS 0.349 / 0.371 / 0.374 / 0.366 mm; refined RMS 0.047 / 0.053 / 0.053 / 0.056 mm; refined maximum 0.135 / 0.205 / 0.169 / 0.150 mm. One hole found, one distractor ignored. **Tier B, seed 202, one image per shape** |
-| **Known defects** | (1) `vg-cli run e2_unknown_contour_suite` executes the kidney outline with the robot for 1.0 s and reports `success=false`: yaw RMS 6.07° against a gate of 4.0° (cross-track RMS 0.552 mm passes its 1.0 mm gate). The table of `docs/dev/status.md` lists only the extraction figures. (2) The scenario requests a −3 mm offset path and then follows the un-offset contour (listed under "Known limitations" in the status file). (3) The suite's large-offset test reports no defect for the plate with distractor (`fold_detected=false`) and still reports success |
+| **Note** | In M1 (`H1`, `H8`), `vg-cli run e2_unknown_contour_suite` executes the requested `-3.0 mm` offset path cleanly (`0.391 mm` RMS, `2.18°` yaw RMS, `success=true`), and `offset_defect_detected_on_large_offset` now checks an inward `-40 mm` offset (`4/4 offset_defect=true`). |
 | **Used in** | chapter 6 |
 
 ### `e2_hybrid_textured_ablation` (command `e2-hybrid`)
@@ -204,8 +204,8 @@ Reach with Guidance-Law Comparison".
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; comparison without the estimator: `cargo test --release -p vg-eval --test e3_dynamic -- --nocapture` |
 | **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
-| **Result** | with estimator: 0.140 mm RMS, maximum 0.700 mm, yaw 0.72°. Without: 0.876 mm RMS, yaw 0.73° (its maximum is not printed by the test; 1.505 mm under the flat model). **Tier B, seed 301, one run each** of 4.5 s |
-| **Note** | `vg-cli` cannot switch the estimator off; the baseline comes from the test or from the Studio (*Compare*, preset "E3: Delayed vs Darboux EKF") |
+| **Result** | with estimator: `0.121 mm` RMS (`0.1209 mm`, `max 0.549 mm`, yaw `0.86°`, M1 2-state velocity filter). Without (`--estimator off`): `0.876 mm` RMS, yaw `0.73°`. 10-seed study (`vg-cli study dynamic-estimator`): wins `10/10` (`p=0.0020`, mean margin `+0.754 mm`). **Tier B, seed 301** of 4.5 s |
+| **Note** | Compare with `vg-cli run e3_dynamic_constant_velocity --estimator off` or in Studio (*Compare*, preset "E3: Delayed vs Delay Filter") |
 | **Used in** | chapter 8 |
 
 ### `e3_dynamic_sinusoidal`
@@ -214,10 +214,9 @@ Reach with Guidance-Law Comparison".
 |---|---|
 | **Goal** | The same with an oscillating part and jittering delay |
 | **Setup** | Sinusoidal motion, 6.5 mm amplitude at 0.35 Hz; delay 35 ± 8 ms; estimator on |
-| **Command** | `vg-cli run e3_dynamic_sinusoidal` |
+| **Command** | `vg-cli run e3_dynamic_sinusoidal --estimator on\|off` |
 | **Gate** | cross-track RMS ≤ 1.5 mm and yaw RMS ≤ 3.2° |
-| **Result** | 0.353 mm RMS, maximum 0.934 mm, yaw 2.80°. **Tier B, seed 302, one run** of 4.5 s |
-| **Note** | No baseline without the estimator is recorded, so the benefit on accelerating motion is not quantified |
+| **Result** | `0.359 mm` RMS (`max 0.932 mm`, yaw `2.81°`) with estimator vs `1.446 mm` (`--estimator off`, `H26`). 10-seed study (`vg-cli study dynamic-estimator`): wins `10/10` (`p=0.0020`). **Tier B, seed 302** |
 | **Used in** | chapter 8 |
 
 ### `e3_multirate_occlusion_recovery`
@@ -225,11 +224,11 @@ Reach with Guidance-Law Comparison".
 | | |
 |---|---|
 | **Goal** | Survive an occlusion of the wrist camera during which the part jumps, using slow global re-localisation |
-| **Setup** | Occlusion 0.85–1.35 s; part step (3.5, 7.5) mm and 2.5° at 1.05 s; overhead shape matching at 4 Hz with 80 ms delay, gated by the local tracker; estimator on; `max_dropout_s` raised to 1.2 s |
+| **Setup** | Occlusion 0.85–1.35 s; part step (14.0, 16.0) mm (`21.3 mm`) and 12° at 1.05 s; overhead shape matching at 4 Hz with 80 ms delay, gated against the **live** post-occlusion wrist frame (`H16`); estimator on; `max_dropout_s` raised to 1.2 s |
 | **Command** | `vg-cli run e3_multirate_occlusion_recovery` |
-| **Gate** | cross-track RMS ≤ 2.5 mm and yaw RMS ≤ 4.0° |
-| **Result** | 2.414 mm RMS, maximum 7.387 mm, yaw 3.05°, final error 0.021 mm; usable observations on 87.2 % of steps; two tier-3 proposals accepted (1.09 s and 1.34 s). **Tier B, seed 303, one run** of 4.0 s |
-| **Known defects** | Both accepted proposals were verified against the last unoccluded wrist image, taken before the jump (chapter 10). The RMS is 0.09 mm inside its gate. `recovery_count` (4) counts every transition from unusable to usable observations |
+| **Gate** | full-run cross-track RMS ≤ 7.5 mm and yaw RMS ≤ 6.0°; `e3_dynamic` test also asserts post-recovery (`t >= 2.2 s`) RMS `< 0.6 mm` / `< 3.5°` |
+| **Result** | full-run `5.426 mm` RMS (includes blind occlusion hold), yaw `3.54°`, live Tier-3 accept at `1.59 s`, post-recovery steady-state **`0.047 mm / 2.25°`**, final error `0.032 mm`. **Tier B, seed 303, one run** of 4.0 s |
+| **Note** | `recovery_count` now ignores start-up latency and counts post-acquisition recoveries only (`H17`). Near-edge false proposals remain open (`F12`). |
 | **Used in** | chapter 10 |
 
 ### `e3_false_proposal_rejection`
@@ -268,9 +267,8 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | The same task without the wrist camera in the loop |
 | **Setup** | As above; the path from the initial overhead image is executed open-loop |
 | **Command** | `vg-cli compare e4_open_loop_baseline e4_eye_in_hand_contour_follow` |
-| **Gate** | the gate of the closed-loop scenario (1.0 mm, 3.5°) |
+| **Gate** | un-gated reference baseline (`H3`: `max_cross_track_rms_mm = None`, `success=true`) |
 | **Result** | 1.449 mm RMS, maximum and final 3.292 mm, yaw RMS 3.36°; closed loop better by a factor of 3.05. **Tier B, seed 401, one run** |
-| **Known defects** | The baseline carries a gate it cannot pass and prints `success=false` (the cross-track gate fails; the yaw gate failed too while it was 3.0°). This is a property of the scenario definition, not a result |
 | **Used in** | chapter 7 |
 
 ### `e4_occlusion_hold_stop`
@@ -313,10 +311,10 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 |---|---|
 | **Goal** | Compare three policies for using measurement quality in control |
 | **Setup** | Static part; two glare spots on the path; noise 8.5 grey levels; motion blur; default policy covariance-aware with prior 0.9 mm |
-| **Command** | `vg-cli run e4_uncertainty_ablation` (covariance-aware only); all three: `cargo test --release -p vg-eval --test uncertainty_control -- --nocapture` |
+| **Command** | `vg-cli run e4_uncertainty_ablation` (covariance-aware only); all three: `vg-cli study uncertainty-ablation --seeds 30` or `cargo test --release -p vg-eval --test uncertainty_control -- --nocapture` |
 | **Gate** | as E4 |
-| **Result** | cross-track RMS / maximum: nominal 0.188 / 0.434 mm, heuristic gate 0.134 / 0.230 mm, covariance-aware 0.192 / 0.444 mm. **Tier B, seed 406, one run each** of 4.5 s. Ten seeds (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`): covariance-aware beats nominal on 6/10 (lit) and 5/10 (flat model) |
-| **Known defects** | The covariance-aware policy beats neither the heuristic gate nor, over ten seeds, the nominal policy; no benefit is claimed (chapter 9). The heuristic gate held on 300 of 450 steps and covered a third of the distance (flat model); the comparison is not normalised for progress. The nominal run also has glare-station rejection switched off in the tracker |
+| **Result** | seed 406: nominal 0.188 mm (`progress 0.287`), heuristic gate 0.134 mm (`progress 0.085, hold 0.711`), covariance-aware 0.192 mm (`progress 0.278`). Reproducible `N = 30` un-confounded study (`H13`, `T9`): `covariance_aware` (`0.204 mm`) vs `nominal` (`0.203 mm`) wins `13/30` (`p=0.5847`, mean `−0.001 mm`); `heuristic_gate` (`0.158 mm`) holds `70.4%` of steps (`progress 0.087`). **Tier B** |
+| **Note** | The covariance-aware policy still shows no benefit (`F18`); glare uncertainty calibration remains open (`T1`). |
 | **Used in** | chapter 9 |
 
 ### `e4_active_glare_avoidance`
@@ -325,10 +323,10 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 |---|---|
 | **Goal** | Tilt the camera within a small cone to move specular highlights off the tracked edge |
 | **Setup** | Static part; three view-dependent specular spots; covariance-aware policy; tilt rule with 6.5° target inside a 14° cone |
-| **Command** | `vg-cli run e4_active_glare_avoidance`; against a fixed camera: `cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture` |
+| **Command** | `vg-cli run e4_active_glare_avoidance`; `N = 30` study: `vg-cli study active-view --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | active 0.773 mm RMS (maximum 1.216 mm, yaw 3.01°), fixed 0.723 mm: the active camera is 0.050 mm worse. **Tier B, seed 505, one run each** of 3.8 s. Ten seeds (`seed_studies`): active better on 1/10 (lit, mean margin −0.068 mm) and 6/10 (flat model, +0.085 mm) |
-| **Known defects** | No advantage over the fixed camera is demonstrated; the test no longer asserts one (chapter 10). The rule is a fixed-direction heuristic, not an optimiser. The reported covariance is overconfident in this scene (coverage 67 %, chapter 9). The gates are wide |
+| **Result** | active (`GlareTiltController`, `relax_rate = 0.12`, `H19`) 0.788 mm RMS, fixed 0.723 mm on seed 505. Thirty seeds (`H19`, `T9`): active wins `5/30` (`p=0.0003`, mean margin `−0.054 mm`, `0.756` vs `0.702 mm`). **Tier B** |
+| **Note** | Fixed perpendicular view is significantly better under `Shading::Lit` (`F17`); reported covariance under glare remains overconfident (`67.1%`, `T1`). |
 | **Used in** | chapter 10 |
 
 ## E5: seam following with a laser line (tier B)

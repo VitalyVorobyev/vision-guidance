@@ -19,7 +19,7 @@ pub enum UncertaintyPolicy {
     CovarianceAware,
 }
 
-/// Action returned by [`InnovationGate::evaluate`] for one control cycle.
+/// Action returned by [`MeasurementConsistencyGate::evaluate`] for one control cycle.
 #[derive(Clone, Debug)]
 pub enum UncertaintyDecision {
     /// Proceed with tracking using smoothed curvature & uncertainty-scaled gains/speed.
@@ -40,9 +40,10 @@ pub enum UncertaintyDecision {
     },
 }
 
-/// Stateful sequence-deduplicated Mahalanobis gate & covariance modulator.
+/// Stateful sequence-deduplicated Mahalanobis gate on consecutive frame-to-frame
+/// measurement changes (not a Kalman filter innovation) and covariance modulator.
 #[derive(Clone, Debug)]
-pub struct InnovationGate {
+pub struct MeasurementConsistencyGate {
     last_seq: Option<u64>,
     last_time_s: Option<f64>,
     last_lat_mm: Option<f64>,
@@ -53,14 +54,14 @@ pub struct InnovationGate {
     last_decision: Option<UncertaintyDecision>,
 }
 
-impl Default for InnovationGate {
+impl Default for MeasurementConsistencyGate {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl InnovationGate {
-    /// Create a fresh innovation gate.
+impl MeasurementConsistencyGate {
+    /// Create a fresh measurement consistency gate.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -144,8 +145,16 @@ impl InnovationGate {
 
                     let motion_allowance_mm = 30.0 * dt + 0.5;
                     let motion_allowance_deg = 25.0 * dt + 1.0;
-                    let s_lat = cov.var_lat_mm2 + motion_allowance_mm * motion_allowance_mm;
-                    let s_yaw = cov.var_yaw_deg2 + motion_allowance_deg * motion_allowance_deg;
+                    // Static calibration bias cancels between consecutive frames, so gate against random
+                    // measurement variance plus expected motion step.
+                    let meas_var_lat = cov.measurement_sigma_lat_mm.powi(2).max(1e-4);
+                    let meas_var_yaw = if cov.measurement_sigma_yaw_deg > 0.0 {
+                        cov.measurement_sigma_yaw_deg.powi(2)
+                    } else {
+                        cov.var_yaw_deg2
+                    };
+                    let s_lat = meas_var_lat + motion_allowance_mm * motion_allowance_mm;
+                    let s_yaw = meas_var_yaw + motion_allowance_deg * motion_allowance_deg;
 
                     let dm_sq = (d_lat_mm * d_lat_mm) / s_lat.max(1e-6)
                         + (d_yaw_deg * d_yaw_deg) / s_yaw.max(1e-6);
@@ -221,6 +230,8 @@ mod tests {
                 cov_lat_yaw: 0.0,
                 measurement_sigma_lat_mm: sigma_lat_mm * 0.8,
                 calibration_sigma_lat_mm: sigma_lat_mm * 0.6,
+                measurement_sigma_yaw_deg: 0.45,
+                calibration_sigma_yaw_deg: 0.22,
                 saturated_station_frac: 0.0,
             }),
             overlay: None,
@@ -229,7 +240,7 @@ mod tests {
 
     #[test]
     fn max_sigma_lat_triggers_observability_hold() {
-        let mut gate = InnovationGate::new();
+        let mut gate = MeasurementConsistencyGate::new();
         let obs = sample_obs(4.2, 0.2);
         let dec = gate.evaluate(
             0.1,
@@ -252,7 +263,7 @@ mod tests {
 
     #[test]
     fn mahalanobis_outlier_soft_attenuates_gain() {
-        let mut gate = InnovationGate::new();
+        let mut gate = MeasurementConsistencyGate::new();
         let clean = sample_obs(0.3, 0.1);
         let _ = gate.evaluate(
             0.0,

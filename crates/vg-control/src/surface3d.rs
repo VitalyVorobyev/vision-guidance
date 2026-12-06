@@ -52,6 +52,10 @@ const fn default_watchdog_fault_frames() -> usize {
     3
 }
 
+const fn default_max_pos_sigma_mm() -> f64 {
+    5.0
+}
+
 /// High-level phase of [`Surface3dController`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,6 +123,9 @@ pub struct Surface3dControlConfig {
     /// Consecutive over-threshold watchdog readings required before latching `Stopped`.
     #[serde(default = "default_watchdog_fault_frames")]
     pub watchdog_fault_frames: usize,
+    /// Maximum allowable propagated 3D seam position 1-sigma before holding (mm).
+    #[serde(default = "default_max_pos_sigma_mm")]
+    pub max_pos_sigma_mm: f64,
 }
 
 impl Default for Surface3dControlConfig {
@@ -144,6 +151,7 @@ impl Default for Surface3dControlConfig {
             lock_frames_required: default_lock_frames_required(),
             watchdog_max_residual_px: default_watchdog_max_residual_px(),
             watchdog_fault_frames: default_watchdog_fault_frames(),
+            max_pos_sigma_mm: default_max_pos_sigma_mm(),
         }
     }
 }
@@ -227,6 +235,11 @@ impl Surface3dController {
         self.search_origin_cam = None;
         self.search_started_s = None;
         self.history.clear();
+    }
+
+    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state).
+    pub fn reset_safety(&mut self) {
+        self.safety.reset();
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
@@ -496,6 +509,21 @@ impl Surface3dController {
             .as_ref()
             .expect("safety verified payload exists");
 
+        let sigma_3d_mm = obs.pos_sigma_mm[0]
+            .hypot(obs.pos_sigma_mm[1])
+            .hypot(obs.pos_sigma_mm[2]);
+        if sigma_3d_mm > self.cfg.max_pos_sigma_mm {
+            self.last_commanded_speed_m_s = 0.0;
+            return Ok(DlsVelocityResolver::zero_command(
+                dof,
+                ControllerStatus::Hold,
+                format!(
+                    "laser 3D position uncertainty exceeds safety bound ({sigma_3d_mm:.2} mm > {:.2} mm)",
+                    self.cfg.max_pos_sigma_mm
+                ),
+            ));
+        }
+
         if self.last_seq != Some(env.seq) {
             self.last_seq = Some(env.seq);
             let sample = SeamSample3D {
@@ -637,5 +665,85 @@ impl Surface3dController {
         let nrm = (s0.normal * (1.0 - best_t) + s1.normal * best_t).normalize();
         let area = s0.groove_area_mm2 * (1.0 - best_t) + s1.groove_area_mm2 * best_t;
         (pt, seg_tangent, nrm, area)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+    use nalgebra::Isometry3;
+    use vg_core::{
+        AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
+        LaserJointKind, LaserPlaneCalibration, ObservationStatus,
+    };
+
+    use super::*;
+    use crate::jacobian::tests::ur5e_model;
+
+    #[test]
+    fn high_laser_pos_sigma_triggers_observability_hold() {
+        let robot = ur5e_model();
+        let cam_cal = CameraCalibration {
+            params: etendue_core::calibration::CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 1000.0,
+                    fy: 1000.0,
+                    cx: 320.0,
+                    cy: 240.0,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.01,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 0.9,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(LocalSurfaceSeamObservation {
+                seam_point_world_m: [0.4, 0.0, 0.0],
+                tangent_world: [1.0, 0.0, 0.0],
+                normal_world: [0.0, 0.0, 1.0],
+                binormal_world: [0.0, -1.0, 0.0],
+                mean_mm_per_px: 0.1,
+                valid_points: 50,
+                grazing_rejected: 0,
+                pos_sigma_mm: [4.5, 4.5, 4.5],
+                profile_points_world_m: Vec::new(),
+                joint_kind: LaserJointKind::VGroove,
+                groove_area_mm2: 19.25,
+                groove_width_mm: 5.0,
+                spatter_rejected: 0,
+            }),
+        };
+        let cmd = ctrl
+            .step(
+                0.01,
+                &robot,
+                &assumed,
+                &q,
+                &Isometry3::identity(),
+                Some(&env),
+            )
+            .unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Hold);
     }
 }

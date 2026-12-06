@@ -1,5 +1,5 @@
-//! External-camera localization: LSD straight-line extraction (E1) and
-//! unknown planar contour extraction + metric offsetting (E2 / E4 initialization).
+//! External-camera localization: LSD-like gradient-region straight-line extraction (E1)
+//! and unknown planar contour extraction + metric offsetting (E2 / E4 initialization).
 
 use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,8 @@ use vision_metrology::{Image, Point2f};
 
 use crate::error::{PerceptionError, Result};
 
-/// Metric straight-line segment extracted from an external camera image (E1).
+/// Metric straight-line segment extracted from an external camera image (E1) via
+/// `vision_metrology::lsd::LsdDetector` (an LSD-like gradient-region detector).
 #[derive(Clone, Debug)]
 pub struct ExtractedLine {
     /// Start point in world metres on the assumed table plane.
@@ -35,7 +36,8 @@ pub struct ExtractedLine {
 }
 
 /// Extract the dominant straight line segment from an external image using `LsdDetector`
-/// and lift its endpoints onto the assumed workplane via `CalibrationBridge`.
+/// (an LSD-like gradient-region line segment detector) and lift its endpoints onto the
+/// assumed workplane via `CalibrationBridge`.
 pub fn extract_line_lsd(
     image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -119,6 +121,10 @@ pub fn extract_line_lsd(
     })
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Configuration for [`extract_unknown_contour`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContourExtractConfig {
@@ -130,6 +136,10 @@ pub struct ContourExtractConfig {
     pub min_support: f32,
     /// Optional binary threshold override (`None` uses Otsu thresholding).
     pub threshold_override: Option<u8>,
+    /// When `true` (default) and `prompt_px` is supplied, return an error if no component
+    /// contains the prompt rather than silently falling back to the largest loop.
+    #[serde(default = "default_true")]
+    pub strict_hint: bool,
 }
 
 impl Default for ContourExtractConfig {
@@ -139,6 +149,7 @@ impl Default for ContourExtractConfig {
             rdp_eps_px: 0.75,
             min_support: 0.70,
             threshold_override: None,
+            strict_hint: true,
         }
     }
 }
@@ -156,6 +167,9 @@ pub struct ContourDiagnostics {
     pub clipped_loops: usize,
     /// Number of smaller/unselected outer loops ignored as distractors.
     pub distractors_ignored: usize,
+    /// True if `prompt_px` missed every component and fell back to largest (`strict_hint = false`).
+    #[serde(default)]
+    pub hint_missed_fallback: bool,
     /// Raw staircase vertex count.
     pub staircase_vertices: usize,
     /// Refined `EdgeTracker` station count.
@@ -233,18 +247,27 @@ pub fn extract_unknown_contour(
         )));
     }
 
+    let mut hint_missed_fallback = false;
     let selected = if let Some(prompt) = prompt_px {
-        candidates
+        if let Some(found) = candidates
             .iter()
             .copied()
             .find(|l| point_in_poly(prompt, &l.points))
-            .unwrap_or_else(|| {
-                candidates
-                    .iter()
-                    .copied()
-                    .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
-                    .expect("non-empty")
-            })
+        {
+            found
+        } else if cfg.strict_hint {
+            return Err(PerceptionError::NoValidFeature(format!(
+                "extract_unknown_contour: no component contains prompt [{:.1}, {:.1}]",
+                prompt[0], prompt[1]
+            )));
+        } else {
+            hint_missed_fallback = true;
+            candidates
+                .iter()
+                .copied()
+                .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+                .expect("non-empty")
+        }
     } else {
         candidates
             .iter()
@@ -353,6 +376,7 @@ pub fn extract_unknown_contour(
             holes_detected,
             clipped_loops,
             distractors_ignored,
+            hint_missed_fallback,
             staircase_vertices: staircase_px.points().len(),
             refined_stations: pass2.stations.len(),
             support: pass2.summary.support,
@@ -363,4 +387,84 @@ pub fn extract_unknown_contour(
         offset_table_mm,
         overlay,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+    use nalgebra::Translation3;
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
+    };
+
+    use super::*;
+
+    fn flat_plate_image() -> (Image<u8>, AssumedCalibration, Isometry3<f64>) {
+        let cam_cal = CameraCalibration {
+            params: etendue_core::calibration::CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 800.0,
+                    fy: 800.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::from_parts(
+                Translation3::new(0.0, 0.0, 0.8),
+                nalgebra::UnitQuaternion::from_axis_angle(
+                    &nalgebra::Vector3::x_axis(),
+                    std::f64::consts::PI,
+                ),
+            ),
+        };
+        let ext_pose = cam_cal.parent_se3_camera;
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let (w, h) = (320usize, 240usize);
+        let mut data = vec![30u8; w * h];
+        for y in 70..170 {
+            for x in 90..230 {
+                data[y * w + x] = 200;
+            }
+        }
+        (Image::from_vec(w, h, data).unwrap(), assumed, ext_pose)
+    }
+
+    #[test]
+    fn strict_hint_rejects_miss_while_nonstrict_flags_fallback() {
+        let (img, assumed, ext_pose) = flat_plate_image();
+        let miss_prompt = Some([15.0_f32, 15.0_f32]);
+
+        let strict_res = extract_unknown_contour(
+            &img,
+            &assumed,
+            &ext_pose,
+            miss_prompt,
+            -2.0,
+            &ContourExtractConfig::default(),
+        );
+        assert!(
+            strict_res.is_err(),
+            "strict hint should fail on missed component"
+        );
+
+        let fallback_cfg = ContourExtractConfig {
+            strict_hint: false,
+            ..ContourExtractConfig::default()
+        };
+        let fallback_res =
+            extract_unknown_contour(&img, &assumed, &ext_pose, miss_prompt, -2.0, &fallback_cfg)
+                .unwrap();
+        assert!(fallback_res.diagnostics.hint_missed_fallback);
+    }
 }

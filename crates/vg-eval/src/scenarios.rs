@@ -501,6 +501,10 @@ impl Default for AcceptanceGate {
     }
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Complete serializable configuration for one deterministic simulation run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScenarioConfig {
@@ -570,6 +574,9 @@ pub struct ScenarioConfig {
     /// E5 laser sensor mode, look-ahead/search control, hazards, and panel shift config.
     #[serde(default)]
     pub laser: LaserRunConfig,
+    /// When `true` (default), exclude glare-saturated edge tracker stations before refitting (H13).
+    #[serde(default = "default_true")]
+    pub reject_glare_stations: bool,
     /// Optional user-defined title authored in the Scenario Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
@@ -609,6 +616,7 @@ impl ScenarioConfig {
             pose_reach: None,
             surface_3d: None,
             laser: LaserRunConfig::default(),
+            reject_glare_stations: true,
             custom_title: None,
             gate,
         };
@@ -757,13 +765,8 @@ impl ScenarioConfig {
                     },
                 )
             },
-            ScenarioId::E2UnknownContourSuite => Self {
-                fidelity: FidelityTier::SyntheticImage,
-                initial_offset_mm_deg: [0.0; 4],
-                initial_object_pose: Pose2D::from_mm_deg(8.0, -6.0, 14.0),
-                shape_preset: ShapePreset::Kidney,
-                contour_offset_mm: -3.0,
-                ..base_e0(
+            ScenarioId::E2UnknownContourSuite => {
+                let mut base = base_e0(
                     id,
                     202,
                     1.0,
@@ -775,8 +778,22 @@ impl ScenarioConfig {
                         max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
-                )
-            },
+                );
+                base.fidelity = FidelityTier::SyntheticImage;
+                base.initial_offset_mm_deg = [0.0; 4];
+                base.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
+                base.shape_preset = ShapePreset::Kidney;
+                base.contour_offset_mm = -3.0;
+                base.contour = ContourControlConfig {
+                    nominal_speed_m_s: 0.04,
+                    desired_lateral_offset_mm: -3.0,
+                    gain_lateral: 5.0,
+                    gain_yaw: 6.5,
+                    curvature_slowdown_mm: 35.0,
+                    ..ContourControlConfig::default()
+                };
+                base
+            }
             ScenarioId::E2HybridTexturedAblation => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
@@ -785,7 +802,7 @@ impl ScenarioConfig {
                 base.controller = ControllerMode::OpenLoopBaseline;
                 base.object_motion = ObjectMotion::Static;
                 base.initial_object_pose = Pose2D::from_mm_deg(8.0, -6.0, 14.0);
-                base.contour_offset_mm = -3.0;
+                base.contour_offset_mm = 0.0;
                 base.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
                 base.render = RenderConfig {
                     bg_dn: 62.0,
@@ -824,7 +841,7 @@ impl ScenarioConfig {
                     delay_s: 0.04,
                     ..TimingPerturbations::default()
                 };
-                base.contour.use_ekf_delay_comp = true;
+                base.contour.use_delay_filter = true;
                 base.contour.nominal_speed_m_s = 0.038;
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(1.2),
@@ -850,7 +867,7 @@ impl ScenarioConfig {
                     jitter_s: 0.008,
                     ..TimingPerturbations::default()
                 };
-                base.contour.use_ekf_delay_comp = true;
+                base.contour.use_delay_filter = true;
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(1.5),
                     max_final_pos_mm: None,
@@ -867,19 +884,19 @@ impl ScenarioConfig {
                 base.duration_s = 4.0;
                 base.object_motion = ObjectMotion::StepShift {
                     at_s: 1.05,
-                    delta_x_mm: 3.5,
-                    delta_y_mm: 7.5,
-                    delta_yaw_deg: 2.5,
+                    delta_x_mm: 14.0,
+                    delta_y_mm: 16.0,
+                    delta_yaw_deg: 12.0,
                 };
                 base.render_occlusion_window = Some((0.85, 1.35));
                 base.global_reloc_fps = 4.0;
                 base.global_reloc_delay_s = 0.08;
-                base.contour.use_ekf_delay_comp = true;
+                base.contour.use_delay_filter = true;
                 base.contour.safety.max_dropout_s = 1.2;
                 base.gate = AcceptanceGate {
-                    max_cross_track_rms_mm: Some(2.5),
+                    max_cross_track_rms_mm: Some(7.5),
                     max_final_pos_mm: None,
-                    max_yaw_rms_deg: Some(4.0),
+                    max_yaw_rms_deg: Some(6.0),
                     max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
@@ -892,7 +909,7 @@ impl ScenarioConfig {
                 base.global_reloc_fps = 3.0;
                 base.global_reloc_delay_s = 0.08;
                 base.inject_false_proposals = true;
-                base.contour.use_ekf_delay_comp = true;
+                base.contour.use_delay_filter = true;
                 base
             }
             ScenarioId::E4EyeInHandContourFollow => Self {
@@ -937,6 +954,13 @@ impl ScenarioConfig {
             ScenarioId::E4OpenLoopBaseline => Self {
                 id,
                 controller: ControllerMode::OpenLoopBaseline,
+                gate: AcceptanceGate {
+                    max_cross_track_rms_mm: None,
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
+                    expect_stopped: false,
+                },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
             ScenarioId::E4OcclusionHoldStop => Self {
@@ -1442,8 +1466,8 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
         ScenarioHeader {
             id: ScenarioId::E1ExternalLineOpenLoop,
             slug: ScenarioId::E1ExternalLineOpenLoop.slug().to_owned(),
-            title: "E1: External LSD Line Guidance".to_owned(),
-            description: "Synthetic (tier B) external camera image -> LsdDetector -> calibrated pixel_to_plane path -> open-loop UR5e execution.".to_owned(),
+            title: "E1: External Line Guidance".to_owned(),
+            description: "Synthetic (tier B) external camera image -> LsdDetector (LSD-like gradient line detector) -> calibrated pixel_to_plane path -> open-loop UR5e execution.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
@@ -1466,16 +1490,16 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
         ScenarioHeader {
             id: ScenarioId::E3DynamicConstantVelocity,
             slug: ScenarioId::E3DynamicConstantVelocity.slug().to_owned(),
-            title: "E3: Dynamic Object Constant-Velocity EKF".to_owned(),
-            description: "Moving/rotating Kidney (8, -5 mm/s, 1.5 deg/s) with 40 ms camera delay tracked via timestamp-aware Darboux EKF.".to_owned(),
+            title: "E3: Dynamic Object Constant-Velocity Filter".to_owned(),
+            description: "Moving/rotating Kidney (8, -5 mm/s, 1.5 deg/s) with 40 ms camera delay tracked via timestamp-aware linear edge Kalman filter.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
             id: ScenarioId::E3DynamicSinusoidal,
             slug: ScenarioId::E3DynamicSinusoidal.slug().to_owned(),
-            title: "E3: Dynamic Object Sinusoidal Jitter EKF".to_owned(),
-            description: "Sinusoidally oscillating Kidney contour under 35 ms + 8 ms jitter compensated by EKF velocity feedforward.".to_owned(),
+            title: "E3: Dynamic Object Sinusoidal Jitter Filter".to_owned(),
+            description: "Sinusoidally oscillating Kidney contour under 35 ms + 8 ms jitter compensated by linear edge filter velocity feedforward.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
@@ -1483,7 +1507,7 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             id: ScenarioId::E3MultirateOcclusionRecovery,
             slug: ScenarioId::E3MultirateOcclusionRecovery.slug().to_owned(),
             title: "E3: Multirate Occlusion & ShapeMatcher Recovery".to_owned(),
-            description: "0.5 s eye-in-hand occlusion + 8 mm part shift recovered via 4 Hz ShapeMatcher relocalization gated on native EdgeTracker pixels.".to_owned(),
+            description: "0.5 s eye-in-hand occlusion + 21 mm / 12 deg part jump recovered via 4 Hz ShapeMatcher relocalization gated on live EdgeTracker pixels.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
@@ -1507,7 +1531,7 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             id: ScenarioId::E4OpenLoopBaseline,
             slug: ScenarioId::E4OpenLoopBaseline.slug().to_owned(),
             title: "E4: Open-Loop Contour Baseline".to_owned(),
-            description: "Identical external acquisition and mid-run disturbance as E4 without live eye-in-hand visual feedback.".to_owned(),
+            description: "Uncompensated open-loop reference baseline under identical initial acquisition and mid-run disturbance as E4 (no tracking gate).".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::OpenLoopBaseline,
         },
@@ -2372,8 +2396,8 @@ fn robot_stage(cfg: &ScenarioConfig) -> PipelineStage {
 fn ekf_stage() -> PipelineStage {
     PipelineStage {
         stage: PipelineStageKind::Estimator,
-        label: "Timestamp-aware EKF".to_owned(),
-        detail: "An extended Kalman filter on the edge state compensates the capture-to-arrival delay and supplies velocity feedforward.".to_owned(),
+        label: "Timestamp-aware edge Kalman filter".to_owned(),
+        detail: "A linear 2-state constant-velocity Kalman filter on workpiece normal velocity and yaw rate compensates capture-to-arrival delay and supplies velocity feedforward.".to_owned(),
     }
 }
 
@@ -2492,7 +2516,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                         "Line fit on back-projected points",
                         "The noisy edge pixels are back-projected onto the assumed table plane and a line is fitted; no image operator runs.".to_owned(),
                     ));
-                    if cfg.contour.use_ekf_delay_comp {
+                    if cfg.contour.use_delay_filter {
                         out.push(ekf_stage());
                     }
                     out.push(contour_controller_stage(cfg));
@@ -2528,7 +2552,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             if cfg.id == ScenarioId::E1ExternalLineOpenLoop {
                 out.push(stage(
                     PipelineStageKind::Perception,
-                    "LSD line detector",
+                    "LSD-like line detector",
                     "Finds the dominant straight segment in the external image and lifts its endpoints onto the table plane with the assumed calibration.".to_owned(),
                 ));
             } else {
@@ -2550,7 +2574,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                     let mut detail = format!(
                         "Acquisition: {acquisition}. Live: a local EdgeTracker measures the edge near the expected contour position in every eye-in-hand frame, falling back to local re-registration against the previous frame if the edge is lost"
                     );
-                    if cfg.contour.uncertainty_policy != UncertaintyPolicy::Nominal {
+                    if cfg.reject_glare_stations {
                         detail.push_str(" and rejection of glare-saturated stations");
                     }
                     if cfg.global_reloc_fps > 0.0 {
@@ -2574,7 +2598,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             }
 
             if closed_loop {
-                if cfg.contour.use_ekf_delay_comp {
+                if cfg.contour.use_delay_filter {
                     out.push(ekf_stage());
                 }
                 out.push(contour_controller_stage(cfg));
@@ -2665,7 +2689,7 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
             "Find the outline of a previously unseen workpiece from an overhead image, then trace it with the camera on the robot's wrist correcting the path live. Midway the workpiece is shifted and rotated, so the initial plan becomes wrong and only live feedback can keep the tool on the contour."
         }
         ScenarioId::E4OpenLoopBaseline => {
-            "Trace the same contour under the same mid-run workpiece shift, but without live camera feedback. This is the comparison baseline: it shows the error that remains when the robot simply executes its initial plan."
+            "Trace the same contour under the same mid-run workpiece shift without live camera feedback. This is an uncompensated reference baseline with no tracking gate, showing the error that remains when executing only the initial plan."
         }
         ScenarioId::E4OcclusionHoldStop => {
             "Trace a contour until the wrist camera's view becomes completely blocked, then stop safely. The tracker has to report that it lost the edge, and the controller must hold and latch a stop rather than continue blind."

@@ -180,7 +180,7 @@ impl DlsVelocityResolver {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f64::consts::FRAC_PI_2;
 
     use approx::assert_relative_eq;
@@ -190,7 +190,7 @@ mod tests {
 
     use super::*;
 
-    fn ur5e_model() -> RobotModel {
+    pub(crate) fn ur5e_model() -> RobotModel {
         let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
         let manifest: RobotManifest =
             serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();

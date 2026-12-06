@@ -1,8 +1,8 @@
 use vg_eval::{
-    ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, generate_frozen_prior_assets,
-    resolve_prior_path, run_e2_hybrid_ablation, run_scenario,
+    ControllerMode, ExternalPriorMode, ScenarioConfig, ScenarioId, TRUTH_PERTURBED_SIM_PROVIDER,
+    generate_frozen_prior_assets, resolve_prior_path, run_e2_hybrid_ablation, run_scenario,
 };
-use vg_perception::{PriorProposal, TRUTH_PERTURBED_SIM_PROVIDER};
+use vg_perception::PriorProposal;
 
 #[test]
 fn e2_hybrid_subpixel_beats_coarse_mask_and_supports_frozen_json() {
@@ -88,6 +88,20 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
         frozen_a.summary.cross_track_rms_mm.to_bits(),
         frozen_b.summary.cross_track_rms_mm.to_bits()
     );
+    assert_eq!(
+        frozen_a.summary.prior_provenance,
+        frozen_b.summary.prior_provenance
+    );
+    assert!(
+        !frozen_a
+            .summary
+            .prior_provenance
+            .as_deref()
+            .unwrap_or("")
+            .contains("ms"),
+        "prior_provenance must not embed wall-clock time (H6): {:?}",
+        frozen_a.summary.prior_provenance
+    );
 }
 
 /// The bundled frozen priors must match what the generator writes, so files and code
@@ -116,6 +130,12 @@ fn bundled_frozen_priors_match_the_generator_output() {
             "{name}: fixture must not store wall time"
         );
         assert_eq!(bundled.closed, generated.closed, "{name}");
+        assert!(
+            (bundled.confidence - generated.confidence).abs() < 1e-4,
+            "{name}: confidence {} != {}",
+            bundled.confidence,
+            generated.confidence
+        );
         assert_eq!(
             bundled.boundary_px.len(),
             generated.boundary_px.len(),

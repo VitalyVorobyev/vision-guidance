@@ -297,6 +297,7 @@ export interface ObservationSummary {
   sigma_lat_mm?: number | null;
   sigma_yaw_deg?: number | null;
   perception_lat_err_mm?: number | null;
+  perception_yaw_err_deg?: number | null;
   is_predicted?: boolean;
 }
 
@@ -316,6 +317,9 @@ export interface StepRecord {
   true_world_se3_tcp: Isometry3Json;
   true_world_se3_cam: Isometry3Json;
   true_world_se3_object: Isometry3Json;
+  assumed_world_se3_tcp?: Isometry3Json | null;
+  assumed_world_se3_cam?: Isometry3Json | null;
+  has_ground_truth_poses?: boolean;
   observation: ObservationSummary;
   assumed_calibration_version: string;
   command: RobotCommand;
@@ -360,7 +364,13 @@ export interface RunSummary {
   mean_time_to_recovery_s?: number | null;
   false_recovery_count?: number;
   nees_mean?: number | null;
+  uncertainty_frame_count?: number;
   uncertainty_coverage_95_pct?: number | null;
+  uncertainty_coverage_95_ci_pct?: [number, number] | null;
+  yaw_coverage_95_pct?: number | null;
+  yaw_coverage_95_ci_pct?: [number, number] | null;
+  joint_coverage_95_pct?: number | null;
+  hold_fraction?: number;
   prior_provenance?: string | null;
   lock_time_s?: number | null;
   cross_sensor_residual_px?: number | null;
@@ -746,8 +756,8 @@ export interface ScenarioConfig {
     max_sigma_lat_mm: number;
     mahalanobis_gate_sq: number;
     prior_sigma_lat_mm: number;
-    use_ekf_delay_comp: boolean;
-    ekf: Record<string, unknown>;
+    use_delay_filter: boolean;
+    delay_filter: Record<string, unknown>;
     active_view: Record<string, unknown>;
     safety: Record<string, number>;
     dls: Record<string, number>;
@@ -773,6 +783,7 @@ export interface ScenarioConfig {
   global_reloc_delay_s: number;
   inject_false_proposals: boolean;
   external_prior_mode: ExternalPriorMode;
+  reject_glare_stations?: boolean;
   laser_mismatch: {
     normal_tilt_deg: number;
     offset_mm: number;

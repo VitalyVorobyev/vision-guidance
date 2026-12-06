@@ -343,18 +343,20 @@ pub fn observe_local_edge_mode_a(
         (Some(a), Some(b)) => f64::from((b - a).norm()).max(0.1),
         _ => 0.65,
     };
+    let p_edge_cam = assumed_world_se3_cam.inverse() * closest_world_m;
+    let tan_ray = p_edge_cam.x.hypot(p_edge_cam.y) / p_edge_cam.z.abs().max(0.05);
     let unc = &assumed_cal.inner().uncertainty;
     let sigma_px = f64::from(line_fit.rms).max(unc.pixel_noise_floor_px);
     let n_eff = (table_pts_mm.len() as f64).max(1.0);
     let meas_var_lat = (sigma_px * mm_per_px).powi(2) / n_eff;
     let span_mm = (half_span_m * 2.0 * 1000.0).max(10.0);
-    let meas_var_yaw_deg2 = ((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt()))
-        .to_degrees()
-        .powi(2)
-        / n_eff.sqrt();
+    let meas_var_yaw_rad2 = ((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt())).powi(2) / n_eff;
+    let rad2_to_deg2 = (180.0 / std::f64::consts::PI).powi(2);
+    let meas_var_yaw_deg2 = meas_var_yaw_rad2 * rad2_to_deg2;
     let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
-    let cal_var_lat =
-        unc.eih_pos_sigma_mm.powi(2) + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2);
+    let cal_var_lat = unc.eih_pos_sigma_mm.powi(2)
+        + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2)
+        + (unc.table_z_sigma_mm * tan_ray).powi(2);
     let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
     let covariance = TaskCovariance2D {
         var_lat_mm2: meas_var_lat + cal_var_lat,
@@ -362,6 +364,8 @@ pub fn observe_local_edge_mode_a(
         cov_lat_yaw: 0.0,
         measurement_sigma_lat_mm: meas_var_lat.sqrt(),
         calibration_sigma_lat_mm: cal_var_lat.sqrt(),
+        measurement_sigma_yaw_deg: meas_var_yaw_deg2.sqrt(),
+        calibration_sigma_yaw_deg: cal_var_yaw_deg2.sqrt(),
         saturated_station_frac: 0.0,
     };
 

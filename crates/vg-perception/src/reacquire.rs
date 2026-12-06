@@ -78,7 +78,7 @@ impl Default for ReacquireConfig {
             min_shape_score: 0.55,
             gate_min_support: 0.62,
             gate_max_residual_rms_px: 2.0,
-            gate_max_jump_mm: 24.0,
+            gate_max_jump_mm: 35.0,
         }
     }
 }
@@ -421,7 +421,7 @@ pub fn verify_global_proposal(
         window_half_len_mm: 40.0,
         min_support: cfg.gate_min_support,
         max_residual_rms_px: cfg.gate_max_residual_rms_px,
-        max_offset_px: 18.0,
+        max_offset_px: 8.0,
         ..LocalTrackerConfig::default()
     };
     let track = track_local_edge(

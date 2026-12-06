@@ -8,16 +8,16 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 
 ### T1 — An uncertainty model that is calibrated, not just propagated
 - **Question:** How should uncertainty from calibration, local fitting, learned priors and robot pose be represented together, so that NEES is near 1 on clean scenes and on stressed ones?
-- **Why:** P6 (covariance-aware control) cannot show a benefit while the covariance is a fixed allowance. The lateral sigma is 0.34 mm on every frame, which is almost entirely the constant calibration term.
-- **Evidence (tier B, one seed each):** NEES 0.018 / 0.221 on clean scenes (conservative); 4.25 under glare and 102 with a 3 mm hand-eye error (overconfident).
-- **Would answer it:** Fix H12, H22 and H25 first. Then decide on a model where a calibration error is a shared bias, not per-frame variance, and where glare inflates variance. Success means consistent NEES and coverage across the E4 family and the G1 calibration-mismatch case.
+- **Why:** P6 (covariance-aware control) cannot show a benefit while the covariance is uncalibrated on stressed scenes and conservative on clean ones.
+- **Evidence (tier B, M1 re-measured):** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`), while glare bias raises NEES to `1.797` (`67.1%` coverage on `e4_active_glare_avoidance`) and unmodeled 3 mm / 1.5° mismatch reaches NEES `197.1` (`0.0%` coverage).
+- **Would answer it:** `H12`, `H22`, and `H25` are fixed (`1/N` scaling, `table_z_sigma_mm` ray-plane propagation, 2×2 `cov_lat_yaw`, separated measurement vs calibration yaw bounds, per-frame 2×2 NEES/coverage, and E5 `max_pos_sigma_mm` guard). Remaining design work: model unmodeled glare bias variance so glare scenes achieve calibrated ~95% coverage and test under calibrated `CovarianceAware` control (`F18`).
 - **Serves:** P5, P6, G5. Research direction 2 (Q2).
 
 ### T2 — Latency and staleness policy
 - **Question:** Which rule should decide between tracking, predicting and holding as the observation age grows? It needs to cover the staleness limit, the prediction horizon, hysteresis and clock-sync error.
-- **Why:** Today the horizon (0.16 s) is shorter than the staleness limit (0.25 s) (H24). With no hysteresis the loop alternates between track and hold near the limit (H15). There is also no clock-sync error model (F10).
-- **Evidence:** In G1 at 240 ms delay every closed-loop law ends about 48–51 mm from the goal (tier B, seed 702, one run). E4 fails its yaw gate from 40 ms of added delay.
-- **Would answer it:** A delay sweep over G1 and E4 with a declared policy, reported as success rate against delay with bounds.
+- **Why:** `H15` (staleness hysteresis) and `H24` (prediction horizon tied to `max_stale_s = 0.25 s`) are now implemented, eliminating boundary Track/Hold chatter (`e4 sweep` at 240 ms stops cleanly with `0.29°` yaw vs `15.68°`). Clock-synchronisation error (`F10`) remains unmodeled.
+- **Evidence:** In `g1_pose_reach_nominal` at `240 ms` delay (`seed 702`), hysteresis eliminates Track/Hold oscillation and latches `Stopped` after 0.5 s (`63.820 mm`). E4 passes its 3.5° yaw gate up to `40 ms` (`3.439°`) and fails from `80 ms` (`4.045°`).
+- **Would answer it:** Add clock-sync error (`F10`) and complete multi-seed latency sweeps across G1 and E4.
 - **Serves:** G1, G2, G4.
 
 ### T3 — Observability conditions
@@ -28,9 +28,9 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Serves:** G1, G3. Research questions in `research.md` ("observability conditions").
 
 ### T4 — Verifying a re-acquisition proposal
-- **Question:** What must a global proposal pass before it is accepted? It should be checked against a current frame, held up against proposals close to a real edge, and given a declared false-accept rate.
-- **Why:** The accepted proposals in E3 were checked against a frame from before the jump (H16). The only false proposal tested lies 36 mm and 25° from the truth (F12).
-- **Would answer it:** Fix H16. Then run a sweep of false proposals at 2–30 mm from real edges, and measure the false-accept rate of the gate.
+- **Question:** What must a global proposal pass before it is accepted, especially against false proposals close to a real edge?
+- **Why:** `H16` fixed Tier-3 to verify strictly against the live current frame (proven by `21.3 mm / 12°` mid-occlusion jump accepted at `1.59 s` after `[0.85, 1.35] s` occlusion, reaching `0.047 mm` post-recovery RMS). The remaining open gap (`F12`) is testing near-edge false proposals (`2–30 mm`) and varying overhead lighting.
+- **Would answer it:** Run a sweep of near-edge false proposals (`2–30 mm`) and measure the false-accept rate of `verify_global_proposal`.
 - **Serves:** P3, L3 (Q3).
 
 ### T5 — Drift versus real geometry change
@@ -56,11 +56,10 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Why:** This decides whether Q8 is feasible at all, and which model families to distil to.
 - **Blocked by:** a device, or vendor toolchain documentation. **Serves:** E3, E4.
 
-### T9 — A statistical protocol for claims
-- **Question:** What N, how many base seeds and what interval or test does each kind of claim need: success rate, RMS margin, paired comparison?
-- **Why:** Several statements rest on one seed (the G5 margin of 0.034 mm, the P6 margin of 0.015 mm) or on scratch programs that no repository command reproduces. The tier B G1 tables use N = 50 from one base seed.
-- **Would answer it:** A short protocol in `CONTRIBUTING.md` (one-sided 95 % bounds for success rates; paired sign or Wilcoxon tests for paired comparisons; at least 2 base seeds), applied by C9.
-- **Serves:** M1. **issue [#63](https://github.com/VitalyVorobyev/vision-guidance/issues/63)**
+### T9 — A statistical protocol for claims (**resolved in M1**)
+- **Resolution:** Protocol codified in `CONTRIBUTING.md` ("Statistical Protocol (T9)") and implemented in `vg_eval::studies` / `vg-cli study` (`C9`), reporting Wilson 95% + one-sided 95% lower bounds for proportions/rates, two-sided exact binomial paired sign-test p-values, Student-t 95% CIs on paired differences, and mandatory `final_progress_frac` + `hold_fraction` alongside RMS.
+- **Remaining:** Increase G1 Tier B Monte Carlo runs from N = 50 (single base seed) to multiple base seeds when extending G1 (`F14`).
+- **Served:** M1. **issue [#63](https://github.com/VitalyVorobyev/vision-guidance/issues/63) (closed)**
 
 ## Research questions (Q)
 
@@ -75,11 +74,11 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Serves:** L1, L1a, L5, P8.
 
 ### Q2 — Uncertainty-aware guidance: is the propagated covariance calibrated, and does using it improve control?
-- **Evidence:** Not calibrated (T1). No benefit of the covariance-aware policy has been shown (P6, confounded: H13).
-- **Next:** T1, then re-run P6 under the T9 protocol.
+- **Evidence:** Un-confounded `N = 30` study (`vg-cli study uncertainty-ablation`, `H13`): `CovarianceAware` (`0.204 mm`) shows no benefit over `Nominal` (`0.203 mm`, `13/30` wins, `p = 0.5847`). Covariance propagation (`H12`, `H22`) is fixed mechanically, but variance under glare (`NEES 1.797`) remains uncalibrated (`T1`).
+- **Next:** Calibrate glare uncertainty (`T1`), then re-run P6 under `vg-cli study uncertainty-ablation`.
 
 ### Q3 — Multirate semantic/global and geometric/local feedback: does the loop stay stable with a 20–200 ms semantic delay, dropped frames and false proposals?
-- **Evidence:** The structure and the verification gate exist, with a classical slow channel. The gate has not been shown to check against a current frame (H16, T4).
+- **Evidence:** Live-frame verification is now enforced (`H16`) and `1.59 s` Tier-3 `ShapeMatcher` recovery after a `21.3 mm / 12°` jump passes (`0.047 mm` post-recovery). Near-edge false-proposal sweeps (`F12`, `T4`) remain open.
 - **Q3a Sequence protocol:** Extend the offline prior protocol (ADR 0010) to image sequences, with one frozen proposal per exported frame. This is a prerequisite for L3. **issue [#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)**
 - **Serves:** P3, L3, G4.
 

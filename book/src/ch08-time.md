@@ -272,12 +272,10 @@ own right; the present monitor has no hysteresis.
 When the part moves, a measurement converted to world coordinates is no longer true at
 the time of use. The contour follower can then be given an estimator
 (`EdgeStateEstimator` in `crates/vg-control/src/estimator.rs`, enabled by
-`use_ekf_delay_comp`). It estimates how fast the edge is moving, predicts the latest
+`use_delay_filter`, formerly `use_ekf_delay_comp`). It estimates how fast the edge is moving, predicts the latest
 measurement forward to the present, and supplies the velocity as a feedforward term.
 
-The code and the project documents call it an extended Kalman filter ("Darboux EKF").
-Its filter equations are those of a *linear* Kalman filter (Kalman 1960); the
-non-linear part is the geometric preparation of the measurement.
+Historically it was nicknamed "Darboux EKF", though its filter equations are those of a *linear* Kalman filter (Kalman 1960); in Milestone M1 (`H9, H10, H23, H24`) it was simplified into a clean 2-state workpiece-velocity filter `[v_n, omega]` with `(pi/180)^2` yaw variance conversion, zero overwritten states, outlier covariance inflation instead of zeroing velocities, and a prediction horizon tied to `max_stale_s = 0.25 s`.
 
 ### What can be estimated
 
@@ -474,28 +472,25 @@ vg-cli run e3_dynamic_constant_velocity
 ```
 
 ```text
-scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450 sim=4.49s wall=1134.72ms success=true
-  cross_track: rms=0.1399mm p95=0.3937mm max=0.6999mm | yaw: rms=0.7192deg max=1.0887deg | standoff_rms=0.0016mm
+scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450 sim=4.49s wall=1209.24ms success=true
+  cross_track: rms=0.1209mm p95=0.3600mm max=0.5494mm | yaw: rms=0.8576deg max=1.2834deg | standoff_rms=0.0016mm
 ```
 
-`vg-cli` has no switch for the estimator. The comparison run is part of the test suite,
-which prints both results:
+`vg-cli run <scenario> --estimator on|off` switches the delay filter directly (`H26`), and `vg-cli study dynamic-estimator` runs 10 paired seeds (`H9–H10` updated):
 
 ```bash
-cargo test --release -p vg-eval --test e3_dynamic -- --nocapture
+vg-cli run e3_dynamic_constant_velocity --estimator off
 ```
 
 ```text
-E3 const vel: EKF ct_rms=0.140mm yaw=0.72deg | No-EKF ct_rms=0.876mm yaw=0.73deg
+E3 const vel: EKF ct_rms=0.121mm yaw=0.86deg | No-EKF ct_rms=0.876mm yaw=0.73deg
 ```
 
 ![Line chart of cross-track error against time. Without the estimator the error rises to 1.5 mm within 0.6 s, decreases slowly through zero at 3.3 s and reaches minus 1.4 mm at 4.5 s. With the estimator it peaks at 0.7 mm at 0.15 s and stays within a few hundredths of a millimetre from 0.7 s on.](figures/ekf.svg)
 
 *Figure 8.2 — Following a moving part. Tier B, scenario
 `e3_dynamic_constant_velocity`, seed 301, one run each; the second run has
-`use_ekf_delay_comp = false`. Measured under the flat shading model (before
-ADR 0012); the summary figures below are from the lit model and differ by at most
-0.024 mm RMS.*
+`use_delay_filter = false` (`--estimator off`). Earlier figure plots the pre-M1 curve; M1 re-measured 0.121 mm against 0.876 mm RMS (`7.24×`, and 10/10 wins on `vg-cli study dynamic-estimator`).*
 
 Without the estimator the error is the lag of equation (7.7). The part moves at
 9.4 mm/s; with a lateral gain of 5 s⁻¹ the lag is at most $9.4/5 = 1.9$ mm, when the
@@ -569,7 +564,7 @@ showed that it sat on the typical E4 value of about 3.0°, and it was raised to 
   "Transport delay (ms)" and an occlusion/dropout window.
 - **Sweep** workspace: runs the delay sweep above on the server and plots error against
   delay.
-- **Compare** workspace, preset *E3: Delayed vs Darboux EKF*: overlays the two runs of
+- **Compare** workspace, preset *E3: Delayed vs Delay Filter*: overlays the two runs of
   figure 8.2.
 
 ## Limitations and failure modes

@@ -1339,14 +1339,14 @@ function ControlSection({
               {!isLaser && (
                 <>
                   <Switch
-                    checked={draft.contour.use_ekf_delay_comp}
+                    checked={draft.contour.use_delay_filter}
                     onCheckedChange={(v) =>
                       update((c) => ({
                         ...c,
-                        contour: { ...c.contour, use_ekf_delay_comp: v },
+                        contour: { ...c.contour, use_delay_filter: v },
                       }))
                     }
-                    label="Delay-compensating estimator"
+                    label="Delay-compensating edge filter"
                   />
                   <Field label="External prior mode">
                     <ChoiceGroup<ExternalPriorMode["mode"]>
