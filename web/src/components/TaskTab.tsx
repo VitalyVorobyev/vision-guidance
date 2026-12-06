@@ -1,7 +1,7 @@
-import { Badge, Section } from "@vitavision/ui";
-import { ArrowDown, Check, X } from "lucide-react";
+import { Badge, Section, Tooltip } from "@vitavision/ui";
+import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { gatesOf, scenarioMeta } from "../lib/runModel";
+import { gatesOf, isLaserRun, scenarioMeta } from "../lib/runModel";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -35,7 +35,6 @@ const GENERIC_LABEL: Record<PipelineStageId, string> = {
   robot: "Robot",
 };
 
-/** Stage list when the server sent no `pipeline` metadata: only stages the step data can speak for. */
 function fallbackPipeline(step: StepRecord | undefined): PipelineStageMeta[] {
   const stages: PipelineStageId[] = ["camera", "perception"];
   if (step?.observation.sigma_lat_mm != null) stages.push("estimator");
@@ -47,10 +46,12 @@ function LiveValue({
   stage,
   step,
   pose,
+  laser,
 }: {
   stage: PipelineStageId;
   step: StepRecord;
   pose: boolean;
+  laser: boolean;
 }) {
   const o = step.observation;
   const mono = "font-mono text-[11px] text-fg";
@@ -58,7 +59,7 @@ function LiveValue({
     case "camera":
       return (
         <span className={mono}>
-          {o.seq != null ? `image #${o.seq}` : "no image yet"}
+          {o.seq != null ? `frame #${o.seq}` : "no image yet"}
         </span>
       );
     case "perception":
@@ -68,7 +69,7 @@ function LiveValue({
           <span className={mono}>
             {o.status === "lost"
               ? "no measurement"
-              : `age ${o.age_ms.toFixed(0)} ms · quality ${o.quality.toFixed(2)}`}
+              : `age ${o.age_ms.toFixed(0)} ms · q ${o.quality.toFixed(2)}`}
           </span>
         </span>
       );
@@ -89,8 +90,10 @@ function LiveValue({
             <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
             <span className={mono}>
               {pose
-                ? `to goal ${step.error.pose_pos_mm.toFixed(2)} mm · ${step.error.pose_rot_deg.toFixed(2)}°`
-                : `cross-track ${step.error.cross_track_mm.toFixed(2)} mm`}
+                ? `${step.error.pose_pos_mm.toFixed(2)} mm · ${step.error.pose_rot_deg.toFixed(2)}°`
+                : laser
+                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${step.error.standoff_mm.toFixed(2)} mm`
+                  : `ct ${step.error.cross_track_mm.toFixed(2)} mm`}
             </span>
           </span>
           {step.command.reason && (
@@ -101,9 +104,9 @@ function LiveValue({
     case "robot":
       return (
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className={mono}>manipulability {step.manipulability.toFixed(3)}</span>
+          <span className={mono}>w {step.manipulability.toFixed(3)}</span>
           <span className="font-mono text-[11px] text-fg-muted">
-            joint margin {step.min_joint_margin_rad.toFixed(2)} rad
+            margin {step.min_joint_margin_rad.toFixed(2)} rad
           </span>
           {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
         </span>
@@ -115,28 +118,40 @@ function PipelineStrip({
   step,
   pipeline,
   pose,
+  laser,
 }: {
   step: StepRecord;
   pipeline?: PipelineStageMeta[] | undefined;
   pose: boolean;
-})  {
+  laser: boolean;
+}) {
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
       {stages.map((st, i) => (
         <li key={st.stage} className="flex flex-col">
           <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs font-semibold text-fg">{st.label}</span>
-              <span className="font-mono text-[10px] tracking-wider text-fg-muted uppercase">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1 text-xs font-semibold text-fg">
+                <span className="truncate">{st.label}</span>
+                {st.detail && (
+                  <Tooltip content={st.detail}>
+                    <button
+                      type="button"
+                      className="shrink-0 text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-signal"
+                      aria-label={`About ${st.label}`}
+                    >
+                      <Info className="size-3" />
+                    </button>
+                  </Tooltip>
+                )}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] tracking-wider text-fg-muted uppercase">
                 {st.stage}
               </span>
             </div>
-            {st.detail && (
-              <p className="mt-0.5 text-[11px] leading-snug text-fg-muted">{st.detail}</p>
-            )}
-            <div className="mt-1 min-h-5 border-t border-line/60 pt-1">
-              <LiveValue stage={st.stage} step={step} pose={pose} />
+            <div className="mt-1">
+              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} />
             </div>
           </div>
           {i < stages.length - 1 && (
@@ -163,9 +178,24 @@ function GateRow({
   pass: boolean | null;
   higherIsBetter?: boolean | undefined;
 }) {
+  const frac = limit != null && limit > 0 ? Math.min(1, Math.abs(measured) / limit) : null;
+  const barColor =
+    pass === false
+      ? "bg-rose-500"
+      : frac != null && frac > 0.75
+        ? "bg-amber-500"
+        : "bg-emerald-500";
+
   return (
     <tr className="border-t border-line/60">
-      <td className="py-1 pr-2 text-fg-muted">{label}</td>
+      <td className="py-1 pr-2 text-fg-muted">
+        <div>{label}</div>
+        {frac != null && (
+          <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-fg/10">
+            <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.round(frac * 100)}%` }} />
+          </div>
+        )}
+      </td>
       <td className="py-1 pr-2 text-right font-mono text-fg">
         {measured.toFixed(unit === "%" ? 1 : 2)} {unit}
       </td>
@@ -183,9 +213,9 @@ function GateRow({
   );
 }
 
-const fmtN = (v: number | null | undefined, d = 2) => (v != null && Number.isFinite(v) ? v.toFixed(d) : "—");
+const fmtN = (v: number | null | undefined, d = 2) =>
+  v != null && Number.isFinite(v) ? v.toFixed(d) : "—";
 
-/** Result of a pose-reach run in plain words, then the detection accuracy (scoring-only truth). */
 function PoseReachResult({ run }: { run: RunResponse }) {
   const pr = run.pose_reach!;
   const m = pr.metrics;
@@ -193,24 +223,37 @@ function PoseReachResult({ run }: { run: RunResponse }) {
   const det = pr.detection;
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[11px] leading-snug text-fg-muted">
-        Law: <span className="font-medium text-fg">{pr.law_label}</span>
-        {pr.use_estimator &&
-          (pr.estimator_applied ? " with target pose filter" : " (filter requested but not used by this law)")}
-        . Started {fmtN(pr.draw.start_offset_pos_mm, 1)} mm and {fmtN(pr.draw.start_offset_rot_deg, 1)}° away from the goal.
-      </p>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+        <span className="font-medium text-fg">{pr.law_label}</span>
+        {pr.estimator_applied && <Badge tone="info">+ filter</Badge>}
+        <span>
+          · start Δ {fmtN(pr.draw.start_offset_pos_mm, 1)} mm / {fmtN(pr.draw.start_offset_rot_deg, 1)}°
+        </span>
+      </div>
       <table className="w-full text-[11px]">
         <tbody>
-          <GateRow label="Final position error" measured={m.final_pos_err_mm} limit={tol.pos_mm} unit="mm" pass={m.final_pos_err_mm <= tol.pos_mm} />
-          <GateRow label="Final orientation error" measured={m.final_rot_err_deg} limit={tol.rot_deg} unit="°" pass={m.final_rot_err_deg <= tol.rot_deg} />
+          <GateRow
+            label="Final position"
+            measured={m.final_pos_err_mm}
+            limit={tol.pos_mm}
+            unit="mm"
+            pass={m.final_pos_err_mm <= tol.pos_mm}
+          />
+          <GateRow
+            label="Final orientation"
+            measured={m.final_rot_err_deg}
+            limit={tol.rot_deg}
+            unit="°"
+            pass={m.final_rot_err_deg <= tol.rot_deg}
+          />
           <tr className="border-t border-line/60">
-            <td className="py-1 pr-2 text-fg-muted">Time to converge</td>
+            <td className="py-1 pr-2 text-fg-muted">Converged</td>
             <td colSpan={3} className="py-1 text-right font-mono text-fg">
-              {m.time_to_converge_s != null ? `${m.time_to_converge_s.toFixed(2)} s` : "never settled within tolerance"}
+              {m.time_to_converge_s != null ? `${m.time_to_converge_s.toFixed(2)} s` : "not settled"}
             </td>
           </tr>
           <tr className="border-t border-line/60">
-            <td className="py-1 pr-2 text-fg-muted">Path / peak speed</td>
+            <td className="py-1 pr-2 text-fg-muted">Path / peak</td>
             <td colSpan={3} className="py-1 text-right font-mono text-fg">
               {fmtN(m.path_length_mm, 0)} mm · {fmtN(m.peak_speed_mm_s, 0)} mm/s
             </td>
@@ -224,45 +267,18 @@ function PoseReachResult({ run }: { run: RunResponse }) {
           ))}
         </ul>
       )}
-      <div className="rounded-control border border-line bg-ground/50 p-2">
-        <div className="text-[11px] font-semibold text-fg">Part detection accuracy</div>
-        <p className="mb-1 text-[10px] leading-snug text-fg-muted">
-          How well the part pose was measured from the images. The true pose is shown for scoring
-          only; the controller never sees it.
-        </p>
-        {det.last ? (
-          <table className="w-full font-mono text-[11px]">
-            <thead>
-              <tr className="text-left text-[10px] text-fg-muted">
-                <th className="font-normal" />
-                <th className="font-normal">x (mm)</th>
-                <th className="font-normal">y (mm)</th>
-                <th className="font-normal">yaw (°)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className="pr-2 font-sans text-fg-muted">measured</td>
-                {det.last.detected_mm_deg.map((v, i) => (
-                  <td key={i}>{v.toFixed(2)}</td>
-                ))}
-              </tr>
-              <tr>
-                <td className="pr-2 font-sans text-fg-muted">truth</td>
-                {det.last.true_mm_deg.map((v, i) => (
-                  <td key={i}>{v.toFixed(2)}</td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        ) : (
-          <p className="text-[11px] text-fg-muted">No detection was recorded.</p>
-        )}
-        <p className="mt-1 text-[11px] text-fg-muted">
-          Over {det.count} detections: position error RMS {fmtN(det.pos_err_rms_mm)} mm (max{" "}
-          {fmtN(det.pos_err_max_mm)}), yaw error RMS {fmtN(det.yaw_err_rms_deg)}° (max{" "}
-          {fmtN(det.yaw_err_max_deg)}).
-        </p>
+      <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-semibold text-fg">Detection RMS ({det.count} frames)</span>
+          <Tooltip content="Measured part pose vs. ground truth (scoring only; controller never sees truth).">
+            <button type="button" className="text-fg-muted hover:text-fg" aria-label="About detection accuracy">
+              <Info className="size-3" />
+            </button>
+          </Tooltip>
+        </div>
+        <div className="mt-1 font-mono text-[11px] text-fg-muted">
+          pos {fmtN(det.pos_err_rms_mm)} mm (max {fmtN(det.pos_err_max_mm)}) · yaw {fmtN(det.yaw_err_rms_deg)}°
+        </div>
       </div>
     </div>
   );
@@ -275,126 +291,113 @@ function GoalCard({ run }: { run: RunResponse }) {
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
+  const laser = isLaserRun(run);
   const ok = pose ? pose.metrics.success : sum.success;
   const gates = gatesOf(run);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
+  const goalTip = [
+    meta?.goal ?? meta?.description,
+    meta?.success_criteria?.length ? `Pass: ${meta.success_criteria.join(" · ")}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   return (
-    <Section title="Goal">
+    <Section title="Outcome">
       <div className="flex flex-col gap-2">
-        <div>
-          <div className="flex items-start justify-between gap-2">
-            <h2 className="text-sm leading-snug font-semibold text-fg">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="truncate text-xs font-semibold text-fg">
               {meta?.title ?? run.log.scenario_id}
             </h2>
-            <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
+            {goalTip && (
+              <Tooltip content={goalTip}>
+                <button
+                  type="button"
+                  className="shrink-0 text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-signal"
+                  aria-label="Scenario goal and criteria"
+                >
+                  <Info className="size-3.5" />
+                </button>
+              </Tooltip>
+            )}
           </div>
-          <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-            {meta?.goal ?? meta?.description ?? "No scenario description available."}
-          </p>
-          {dirty && (
-            <p className="mt-1 text-[11px] text-amber-500">
-              Settings changed since this run. The numbers below belong to the previous run.
-            </p>
-          )}
+          <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
         </div>
 
-        {meta?.success_criteria && meta.success_criteria.length > 0 && (
-          <div>
-            <div className="mb-0.5 text-[11px] font-semibold text-fg">Success means</div>
-            <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-snug text-fg-muted">
-              {meta.success_criteria.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
-          </div>
+        {dirty && (
+          <p className="text-[11px] text-amber-500">
+            Settings changed — showing previous run.
+          </p>
         )}
 
         {pose ? (
-          <div>
-            <div className="mb-0.5 text-[11px] font-semibold text-fg">Result</div>
-            <PoseReachResult run={run} />
-          </div>
+          <PoseReachResult run={run} />
         ) : (
-        <div>
-          <div className="mb-0.5 text-[11px] font-semibold text-fg">Measured vs. limit</div>
-          <table className="w-full text-[11px]">
-            <tbody>
-              <GateRow
-                label="Cross-track RMS"
-                measured={sum.cross_track_rms_mm}
-                limit={gates.crossTrackRmsMm}
-                unit="mm"
-                pass={gates.crossTrackRmsMm != null ? sum.cross_track_rms_mm <= gates.crossTrackRmsMm : null}
-              />
-              <GateRow
-                label="Yaw RMS"
-                measured={sum.yaw_rms_deg}
-                limit={gates.yawRmsDeg}
-                unit="°"
-                pass={gates.yawRmsDeg != null ? sum.yaw_rms_deg <= gates.yawRmsDeg : null}
-              />
-              {gates.finalPosMm != null && lastStep && (
+          <div>
+            <table className="w-full text-[11px]">
+              <tbody>
                 <GateRow
-                  label="Final position error"
-                  measured={lastStep.error.pose_pos_mm}
-                  limit={gates.finalPosMm}
+                  label="Cross-track RMS"
+                  measured={sum.cross_track_rms_mm}
+                  limit={gates.crossTrackRmsMm}
                   unit="mm"
-                  pass={lastStep.error.pose_pos_mm <= gates.finalPosMm}
+                  pass={
+                    gates.crossTrackRmsMm != null
+                      ? sum.cross_track_rms_mm <= gates.crossTrackRmsMm
+                      : null
+                  }
                 />
-              )}
-              <GateRow
-                label="Tracking coverage"
-                measured={sum.tracking_coverage_pct}
-                unit="%"
-                pass={null}
-              />
-            </tbody>
-          </table>
-          {gates.expectStopped && (
-            <p className="mt-1 text-[11px] text-fg-muted">
-              This scenario expects the controller to stop safely.
-            </p>
-          )}
-          {sum.failure_reasons.length > 0 && (
-            <ul className="mt-1 list-disc pl-4 text-[11px] text-rose-500">
-              {sum.failure_reasons.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          )}
-        </div>
+                {laser && (
+                  <GateRow
+                    label="Standoff RMS"
+                    measured={sum.standoff_rms_mm}
+                    limit={gates.standoffRmsMm}
+                    unit="mm"
+                    pass={
+                      gates.standoffRmsMm != null ? sum.standoff_rms_mm <= gates.standoffRmsMm : null
+                    }
+                  />
+                )}
+                <GateRow
+                  label={laser ? "Normal error RMS" : "Yaw RMS"}
+                  measured={sum.yaw_rms_deg}
+                  limit={gates.yawRmsDeg}
+                  unit="°"
+                  pass={gates.yawRmsDeg != null ? sum.yaw_rms_deg <= gates.yawRmsDeg : null}
+                />
+                {gates.finalPosMm != null && lastStep && (
+                  <GateRow
+                    label="Final position"
+                    measured={lastStep.error.pose_pos_mm}
+                    limit={gates.finalPosMm}
+                    unit="mm"
+                    pass={lastStep.error.pose_pos_mm <= gates.finalPosMm}
+                  />
+                )}
+                <GateRow
+                  label="Coverage"
+                  measured={sum.tracking_coverage_pct}
+                  unit="%"
+                  pass={null}
+                />
+              </tbody>
+            </table>
+            {gates.expectStopped && (
+              <p className="mt-1 text-[11px] text-fg-muted">
+                Safety gate: expects latched <span className="font-mono text-fg">Stopped</span>.
+              </p>
+            )}
+            {sum.failure_reasons.length > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-[11px] text-rose-500">
+                {sum.failure_reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
-      </div>
-    </Section>
-  );
-}
-
-function HowSimulated({ note }: { note?: string | undefined }) {
-  return (
-    <Section title="How this is simulated">
-      <div className="flex flex-col gap-2 text-[11px] leading-relaxed text-fg-muted">
-        {note && <p className="text-fg">{note}</p>}
-        <ul className="list-disc space-y-1 pl-4">
-          <li>
-            <span className="font-medium text-fg">Analytical:</span> the camera measurement is the
-            exact projection of the known geometry into the image, with modelled noise. No image is
-            drawn.
-          </li>
-          <li>
-            <span className="font-medium text-fg">Synthetic image:</span> a grayscale image is
-            rendered from the scene and processed by the real perception code. The images are
-            synthetic, not from a physical camera.
-          </li>
-          <li>
-            The whole run is computed on the server in one go; this page replays the recording.
-            Playback never changes the result.
-          </li>
-          <li>
-            The controller only sees the <span className="font-medium text-fg">assumed</span>{" "}
-            calibration and what the camera measured. Ground truth is used only to score the error.
-          </li>
-        </ul>
       </div>
     </Section>
   );
@@ -407,24 +410,28 @@ export function TaskTab() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
 
   if (!runData) {
-    return <p className="text-xs text-fg-muted">Run a simulation to see the goal and results.</p>;
+    return <p className="text-xs text-fg-muted">Run a simulation to inspect telemetry.</p>;
   }
   const step = runData.log.steps[stepIndex];
   const meta = scenarioMeta(scenarios, runData, activeScenario);
+  const laser = isLaserRun(runData);
 
   return (
     <div className="flex flex-col gap-3">
       <GoalCard run={runData} />
       {step && (
-        <Section title="Guidance loop">
-          <p className="mb-1.5 text-[11px] leading-snug text-fg-muted">
-            Each control step passes data down this chain. Values are live at t ={" "}
-            {step.sim_time_s.toFixed(2)} s.
-          </p>
-          <PipelineStrip step={step} pipeline={meta?.pipeline} pose={!!runData.pose_reach} />
+        <Section
+          title="Pipeline"
+          hint={`t = ${step.sim_time_s.toFixed(2)} s`}
+        >
+          <PipelineStrip
+            step={step}
+            pipeline={meta?.pipeline}
+            pose={!!runData.pose_reach}
+            laser={laser}
+          />
         </Section>
       )}
-      <HowSimulated note={meta?.fidelity_note} />
     </div>
   );
 }

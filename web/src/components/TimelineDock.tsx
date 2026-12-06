@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Info,
   Pause,
   Play,
   RotateCcw,
@@ -14,11 +15,12 @@ import { useGuidanceStore, type PlaybackSpeed } from "../store/useGuidanceStore"
 import {
   chartOverlays,
   gatesOf,
+  isLaserRun,
   stepAtTime,
   timelineEvents,
   type TimelineEvent,
 } from "../lib/runModel";
-import type { RunResponse } from "../types/api";
+import type { RunResponse, StepRecord } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 
 /** Height of the transport row; the dock never shrinks below it so play controls stay reachable. */
@@ -258,9 +260,20 @@ function ChartCard({
   }, [series, refs, logY]);
 
   return (
-    <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1">
-      <figcaption className="truncate text-xs font-semibold text-fg">
-        {title} <span className="font-normal text-fg-muted">({unit})</span>
+    <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1.5">
+      <figcaption className="flex items-center gap-1 truncate text-xs font-semibold text-fg">
+        <span className="truncate">
+          {title} <span className="font-normal text-fg-muted">({unit})</span>
+        </span>
+        <Tooltip content={caption}>
+          <button
+            type="button"
+            className="shrink-0 text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-signal"
+            aria-label={`About ${title}`}
+          >
+            <Info className="size-3" />
+          </button>
+        </Tooltip>
       </figcaption>
       {/* Fixed-height row: legend on the left, value at hover/playhead on the right. */}
       <div className="flex h-4 items-center justify-between gap-2 overflow-hidden whitespace-nowrap">
@@ -283,7 +296,7 @@ function ChartCard({
         label={`${title} in ${unit} over simulated time`}
         xLabel="time (s)"
         variant="fluid"
-        height={116}
+        height={134}
         xDomain={[0, xEnd]}
         yDomain={yDomain}
         logY={logY}
@@ -326,9 +339,154 @@ function ChartCard({
         )}
         className="mt-0.5"
       />
-      <p className="mt-0.5 text-[11px] leading-snug text-fg-muted">
-        {caption}
-      </p>
+    </figure>
+  );
+}
+
+/** Live 2D cross-section (v_mm, z_mm) of the triangulated laser stripe at the playhead. */
+function LaserProfilePanel({
+  step,
+  mode,
+  onModeChange,
+}: {
+  step: StepRecord | undefined;
+  mode: "profile" | "age" | "manip";
+  onModeChange: (m: "profile" | "age" | "manip") => void;
+}) {
+  const proj = useMemo(() => {
+    const pts = step?.profile_3d_world_m ?? [];
+    if (pts.length < 4) return null;
+    const m = pts.length;
+    const flankK = Math.max(2, Math.floor(m / 5));
+    const avg = (slice: [number, number, number][]): [number, number, number] => {
+      const s = slice.reduce<[number, number, number]>(
+        (acc, p) => [acc[0] + p[0], acc[1] + p[1], acc[2] + p[2]],
+        [0, 0, 0],
+      );
+      return [s[0] / slice.length, s[1] / slice.length, s[2] / slice.length];
+    };
+    const pL = avg(pts.slice(0, flankK));
+    const pR = avg(pts.slice(m - flankK));
+    const dx = pR[0] - pL[0];
+    const dy = pR[1] - pL[1];
+    const dz = pR[2] - pL[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-6) return null;
+    const uVec: [number, number, number] = [dx / len, dy / len, dz / len];
+    const nRaw = step?.estimated_normal_world ?? [0, 0, 1];
+    const nDotU = nRaw[0] * uVec[0] + nRaw[1] * uVec[1] + nRaw[2] * uVec[2];
+    const nOrth: [number, number, number] = [
+      nRaw[0] - nDotU * uVec[0],
+      nRaw[1] - nDotU * uVec[1],
+      nRaw[2] - nDotU * uVec[2],
+    ];
+    const nLen = Math.hypot(nOrth[0], nOrth[1], nOrth[2]);
+    const nVec: [number, number, number] =
+      nLen > 1e-6 ? [nOrth[0] / nLen, nOrth[1] / nLen, nOrth[2] / nLen] : [0, 0, 1];
+    const mid: [number, number, number] = [
+      0.5 * (pL[0] + pR[0]),
+      0.5 * (pL[1] + pR[1]),
+      0.5 * (pL[2] + pR[2]),
+    ];
+
+    const coords = pts.map((p) => {
+      const rx = p[0] - mid[0];
+      const ry = p[1] - mid[1];
+      const rz = p[2] - mid[2];
+      return {
+        vMm: (rx * uVec[0] + ry * uVec[1] + rz * uVec[2]) * 1000,
+        zMm: (rx * nVec[0] + ry * nVec[1] + rz * nVec[2]) * 1000,
+      };
+    });
+    let minIdx = 0;
+    let minZ = Infinity;
+    coords.forEach((c, idx) => {
+      if (c.zMm < minZ) {
+        minZ = c.zMm;
+        minIdx = idx;
+      }
+    });
+    return { coords, minIdx, depthMm: -minZ };
+  }, [step]);
+
+  const W = 280;
+  const H = 134;
+  const padX = 24;
+  const padY = 14;
+  const vMax = 45;
+  const zMin = -6;
+  const zMax = 3;
+  const toX = (v: number) => padX + ((v + vMax) / (2 * vMax)) * (W - 2 * padX);
+  const toY = (z: number) => H - padY - ((z - zMin) / (zMax - zMin)) * (H - 2 * padY);
+
+  return (
+    <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1.5">
+      <figcaption className="flex items-center justify-between gap-1 text-xs font-semibold text-fg">
+        <span className="flex items-center gap-1 truncate">
+          <span>Laser profile</span>
+          <Tooltip content="Live 2D cross-section of the triangulated laser stripe (v across seam, z relative to surface flanks).">
+            <button type="button" className="shrink-0 text-fg-muted hover:text-fg" aria-label="About laser profile">
+              <Info className="size-3" />
+            </button>
+          </Tooltip>
+        </span>
+        <span className="flex shrink-0 rounded border border-line bg-surface p-px text-[10px] font-normal">
+          {(["profile", "age", "manip"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onModeChange(k)}
+              className={`rounded px-1.5 py-px capitalize ${
+                mode === k ? "bg-signal text-white" : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              {k}
+            </button>
+          ))}
+        </span>
+      </figcaption>
+      <div className="flex h-4 items-center justify-between gap-2 font-mono text-[11px] text-fg">
+        {proj ? (
+          <span>
+            {proj.coords.length} pts · depth {proj.depthMm.toFixed(2)} mm
+          </span>
+        ) : (
+          <span className="text-fg-muted">no stripe</span>
+        )}
+      </div>
+      {proj ? (
+        <svg viewBox={`0 0 ${W} ${H}`} className="mt-0.5 h-[134px] w-full">
+          {/* Flank baseline z = 0 */}
+          <line
+            x1={padX}
+            x2={W - padX}
+            y1={toY(0)}
+            y2={toY(0)}
+            strokeDasharray="4 3"
+            strokeWidth={1}
+            className="stroke-amber-500/70"
+          />
+          <text x={W - padX} y={toY(0) - 3} textAnchor="end" fontSize={9} className="fill-amber-500">
+            flank 0 mm
+          </text>
+          <polyline
+            fill="none"
+            stroke="#22d3ee"
+            strokeWidth={1.8}
+            points={proj.coords.map((c) => `${toX(c.vMm).toFixed(1)},${toY(c.zMm).toFixed(1)}`).join(" ")}
+          />
+          <circle
+            cx={toX(proj.coords[proj.minIdx]!.vMm)}
+            cy={toY(proj.coords[proj.minIdx]!.zMm)}
+            r={3.5}
+            fill="#84cc16"
+          />
+        </svg>
+      ) : (
+        <div className="mt-0.5 grid h-[134px] place-items-center text-[11px] text-fg-muted">
+          No laser profile (stripe lost)
+        </div>
+      )}
     </figure>
   );
 }
@@ -367,17 +525,20 @@ function Plots({ run }: { run: RunResponse }) {
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
   const setPlaying = useGuidanceStore((s) => s.setPlaying);
   const [hoverT, setHoverT] = useState<number | null>(null);
+  const [laserSlotMode, setLaserSlotMode] = useState<"profile" | "age" | "manip">("profile");
 
   const steps = run.log.steps;
   const endT = steps[steps.length - 1]?.sim_time_s ?? 1;
   const gates = useMemo(() => gatesOf(run), [run]);
   const events = useMemo(() => timelineEvents(run), [run]);
   const overlays = useMemo(() => chartOverlays(events), [events]);
+  const laser = isLaserRun(run);
 
   const model = useMemo(() => {
     const t = steps.map((s) => s.sim_time_s);
     const hasSigma = steps.some((s) => s.observation.sigma_lat_mm != null);
     const crossTrue = steps.map((s) => s.error.cross_track_mm);
+    const standoff = steps.map((s) => s.error.standoff_mm);
     const est = steps.map((s) => s.observation.observed_lateral_mm ?? NaN);
     const two = steps.map((s) =>
       s.observation.observed_lateral_mm != null && s.observation.sigma_lat_mm != null
@@ -387,7 +548,7 @@ function Plots({ run }: { run: RunResponse }) {
     const crossSeries: Series[] = [
       { name: "True error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: crossTrue[i]! })) },
     ];
-    if (hasSigma) {
+    if (hasSigma && !laser) {
       crossSeries.push({
         name: "Camera estimate",
         colour: seriesColour(1),
@@ -405,17 +566,19 @@ function Plots({ run }: { run: RunResponse }) {
     return {
       hasSigma,
       crossTrue,
+      standoff,
       est,
       two,
       yaw,
       age,
       manip,
       crossSeries,
+      standoffSeries: [{ name: "Standoff error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: standoff[i]! })) }] as Series[],
       yawSeries: [{ name: "Yaw error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: yaw[i]! })) }] as Series[],
       ageSeries: ageEnvelope(steps),
       manipSeries: [{ name: "Manipulability", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: manip[i]! })) }] as Series[],
     };
-  }, [steps]);
+  }, [steps, laser]);
 
   const idx = hoverT != null ? stepAtTime(run, hoverT) : stepIndex;
   const hovering = hoverT != null;
@@ -444,12 +607,21 @@ function Plots({ run }: { run: RunResponse }) {
           { value: -gates.crossTrackRmsMm, label: `−${gates.crossTrackRmsMm} mm` },
         ]
       : [];
+  const standoffRefs: RefLine[] =
+    gates.standoffRmsMm != null
+      ? [
+          { value: gates.standoffRmsMm, label: `RMS limit ${gates.standoffRmsMm} mm` },
+          { value: -gates.standoffRmsMm, label: `−${gates.standoffRmsMm} mm` },
+        ]
+      : [];
   const yawRefs: RefLine[] =
     gates.yawRmsDeg != null
-      ? [
-          { value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` },
-          { value: -gates.yawRmsDeg, label: `−${gates.yawRmsDeg}°` },
-        ]
+      ? laser
+        ? [{ value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` }]
+        : [
+            { value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` },
+            { value: -gates.yawRmsDeg, label: `−${gates.yawRmsDeg}°` },
+          ]
       : [];
   const manipRefs: RefLine[] =
     gates.manipulabilityGuard != null
@@ -457,7 +629,7 @@ function Plots({ run }: { run: RunResponse }) {
       : [];
 
   const estText =
-    model.hasSigma && Number.isFinite(model.est[idx] ?? NaN)
+    model.hasSigma && !laser && Number.isFinite(model.est[idx] ?? NaN)
       ? `${fmt(model.est[idx], 2)}±${fmt(model.two[idx], 2)}`
       : "";
 
@@ -487,54 +659,159 @@ function Plots({ run }: { run: RunResponse }) {
               logY
               {...common}
             />
+            <ChartCard
+              title="Observation age"
+              unit="ms"
+              caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
+              series={model.ageSeries}
+              refs={[]}
+              readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
+              {...common}
+            />
+            <ChartCard
+              title="Manipulability"
+              unit="unitless"
+              caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
+              series={model.manipSeries}
+              refs={manipRefs}
+              readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
+              {...common}
+            />
+          </>
+        ) : laser ? (
+          <>
+            <ChartCard
+              title="Cross-track error"
+              unit="mm"
+              caption="Lateral distance from the 3D seam centerline. Good: near 0, inside the dashed limit."
+              series={model.crossSeries}
+              refs={crossRefs}
+              readout={[{ label: "true", text: fmt(model.crossTrue[idx], 2), colour: seriesColour(0) }]}
+              {...common}
+            />
+            <ChartCard
+              title="Standoff error"
+              unit="mm"
+              caption="Normal height error relative to the desired 350 mm stand-off along the surface normal."
+              series={model.standoffSeries}
+              refs={standoffRefs}
+              readout={[{ label: "v", text: fmt(model.standoff[idx], 2) }]}
+              {...common}
+            />
+            <ChartCard
+              title="Normal error"
+              unit="°"
+              caption="Angle between camera optical axis and inward surface normal. Good: near 0°, inside the dashed limit."
+              series={model.yawSeries}
+              refs={yawRefs}
+              readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
+              {...common}
+            />
+            {laserSlotMode === "profile" ? (
+              <LaserProfilePanel
+                step={steps[idx]}
+                mode={laserSlotMode}
+                onModeChange={setLaserSlotMode}
+              />
+            ) : laserSlotMode === "age" ? (
+              <div className="flex flex-col">
+                <div className="mb-1 flex justify-end gap-1 text-[10px]">
+                  {(["profile", "age", "manip"] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setLaserSlotMode(k)}
+                      className={`rounded px-1.5 py-px capitalize ${
+                        laserSlotMode === k ? "bg-signal text-white" : "border border-line text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <ChartCard
+                  title="Observation age"
+                  unit="ms"
+                  caption="Age of the laser stripe observation per frame."
+                  series={model.ageSeries}
+                  refs={[]}
+                  readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
+                  {...common}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                <div className="mb-1 flex justify-end gap-1 text-[10px]">
+                  {(["profile", "age", "manip"] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setLaserSlotMode(k)}
+                      className={`rounded px-1.5 py-px capitalize ${
+                        laserSlotMode === k ? "bg-signal text-white" : "border border-line text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <ChartCard
+                  title="Manipulability"
+                  unit="unitless"
+                  caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
+                  series={model.manipSeries}
+                  refs={manipRefs}
+                  readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
+                  {...common}
+                />
+              </div>
+            )}
           </>
         ) : (
           <>
-        <ChartCard
-          title="Cross-track error"
-          unit="mm"
-          caption={`Sideways distance from the target path. Good: near 0, inside the dashed limit.${model.hasSigma ? " Two lines: true error, and the camera's estimate with its ±2σ band." : ""}`}
-          series={model.crossSeries}
-          refs={crossRefs}
-          readout={[
-            { label: "true", text: fmt(model.crossTrue[idx], 2), colour: seriesColour(0) },
-            ...(estText
-              ? [{ label: "est", text: estText, colour: seriesColour(1) }]
-              : []),
-          ]}
-          {...common}
-        />
-        <ChartCard
-          title="Yaw error"
-          unit="°"
-          caption="How far the tool is rotated from the contour direction. Good: near 0, inside the dashed limit."
-          series={model.yawSeries}
-          refs={yawRefs}
-          readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
-          {...common}
-        />
+            <ChartCard
+              title="Cross-track error"
+              unit="mm"
+              caption={`Sideways distance from the target path. Good: near 0, inside the dashed limit.${model.hasSigma ? " Two lines: true error, and the camera's estimate with its ±2σ band." : ""}`}
+              series={model.crossSeries}
+              refs={crossRefs}
+              readout={[
+                { label: "true", text: fmt(model.crossTrue[idx], 2), colour: seriesColour(0) },
+                ...(estText
+                  ? [{ label: "est", text: estText, colour: seriesColour(1) }]
+                  : []),
+              ]}
+              {...common}
+            />
+            <ChartCard
+              title="Yaw error"
+              unit="°"
+              caption="How far the tool is rotated from the contour direction. Good: near 0, inside the dashed limit."
+              series={model.yawSeries}
+              refs={yawRefs}
+              readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
+              {...common}
+            />
+            <ChartCard
+              title="Observation age"
+              unit="ms"
+              caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
+              series={model.ageSeries}
+              refs={[]}
+              readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
+              {...common}
+            />
+            <ChartCard
+              title="Manipulability"
+              unit="unitless"
+              caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
+              series={model.manipSeries}
+              refs={manipRefs}
+              readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
+              {...common}
+            />
           </>
         )}
-        <ChartCard
-          title="Observation age"
-          unit="ms"
-          caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
-          series={model.ageSeries}
-          refs={[]}
-          readout={[
-            { label: "now", text: fmt(model.age[idx], 0) },
-          ]}
-          {...common}
-        />
-        <ChartCard
-          title="Manipulability"
-          unit="unitless"
-          caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
-          series={model.manipSeries}
-          refs={manipRefs}
-          readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
-          {...common}
-        />
       </div>
     </div>
   );

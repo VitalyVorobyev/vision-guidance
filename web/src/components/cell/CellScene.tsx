@@ -7,9 +7,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useThree } from "@react-three/fiber";
+import { Line } from "@react-three/drei";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
-import type { CellWire, Isometry3Json, WorkpieceWire } from "../../types/api";
+import type { CellWire, Isometry3Json, SurfaceMeshWire, WorkpieceWire } from "../../types/api";
 import { albedoColour, outlineToShape, tableLegHeight } from "../../lib/cellScene";
 
 /** Props every cell view passes to `SceneCanvas`. */
@@ -354,5 +355,57 @@ export function Workpiece({ workpiece, cell }: { workpiece: WorkpieceWire; cell:
         <mesh key={i} geometry={g} material={material} castShadow receiveShadow />
       ))}
     </>
+  );
+}
+
+/**
+ * 3D machined panel with engraved V-groove seam and nominal seam curve for E5 laser runs.
+ * Placed inside the workpiece's `OBJECT_FRAME` (surface-origin-local metres).
+ */
+export function SurfaceWorkpiece({ mesh, cell }: { mesh: SurfaceMeshWire; cell: CellWire }) {
+  const geometry = useMemo(() => {
+    const geom = new THREE.BufferGeometry();
+    const pos = new Float32Array(mesh.positions.length * 3);
+    const norm = new Float32Array(mesh.normals.length * 3);
+    for (let i = 0; i < mesh.positions.length; i++) {
+      const p = mesh.positions[i]!;
+      pos[i * 3] = p[0];
+      pos[i * 3 + 1] = p[1];
+      pos[i * 3 + 2] = p[2];
+    }
+    for (let i = 0; i < mesh.normals.length; i++) {
+      const n = mesh.normals[i]!;
+      norm[i * 3] = n[0];
+      norm[i * 3 + 1] = n[1];
+      norm[i * 3 + 2] = n[2];
+    }
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
+    geom.setIndex(mesh.indices);
+    return geom;
+  }, [mesh]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  const [ax, ay] = cell.part.roughness;
+  const material = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: albedoColour(cell.part.albedo, false),
+        metalness: 0.2,
+        roughness: Math.sqrt((ax + ay) / 2),
+        side: THREE.DoubleSide,
+        envMapIntensity: 0.85,
+      }),
+    [cell.part.albedo, ax, ay],
+  );
+  useEffect(() => () => material.dispose(), [material]);
+
+  return (
+    <group>
+      <mesh geometry={geometry} material={material} castShadow receiveShadow />
+      {mesh.seam_curve.length >= 2 && (
+        <Line points={mesh.seam_curve} color="#38bdf8" lineWidth={2.2} />
+      )}
+    </group>
   );
 }

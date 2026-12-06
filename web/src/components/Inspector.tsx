@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Callout, Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { ControlTab, PerturbTab, ScenarioTab } from "./SettingsTabs";
+import { SetupTab } from "./SettingsTabs";
 import { TaskTab } from "./TaskTab";
 
-type InspectorTab = "task" | "scenario" | "perturb" | "control";
+type InspectorTab = "live" | "setup";
 
 export function Inspector() {
-  const [tab, setTab] = useState<InspectorTab>("task");
+  const [tab, setTab] = useState<InspectorTab>("live");
   const error = useGuidanceStore((s) => s.error);
 
   return (
@@ -19,10 +19,8 @@ export function Inspector() {
           active={tab}
           onSelect={setTab}
           items={[
-            { id: "task", label: "Task" },
-            { id: "scenario", label: "Scenario" },
-            { id: "perturb", label: "Perturb" },
-            { id: "control", label: "Control" },
+            { id: "live", label: "Live" },
+            { id: "setup", label: "Setup" },
           ]}
         />
       </div>
@@ -37,10 +35,7 @@ export function Inspector() {
             {error}
           </Callout>
         )}
-        {tab === "task" && <TaskTab />}
-        {tab === "scenario" && <ScenarioTab />}
-        {tab === "perturb" && <PerturbTab />}
-        {tab === "control" && <ControlTab />}
+        {tab === "live" ? <TaskTab /> : <SetupTab />}
       </div>
     </div>
   );

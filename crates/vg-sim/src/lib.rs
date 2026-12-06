@@ -29,7 +29,9 @@ pub use raster::{
     render_planar_image_with_motion,
 };
 pub use shapes::{PlanarShape, SceneShapeSpec, ShapeOutline};
-pub use surface::{SeamFrame3D, Surface3D, render_laser_stripe_image};
+pub use surface::{
+    SeamFrame3D, Surface3D, SurfaceMesh3D, render_laser_stripe_image, render_surface_overhead_image,
+};
 pub use workcell::{
     FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON,
     UR5E_ROBOT_ID, Workcell, default_assumed_calibration, default_camera_params,

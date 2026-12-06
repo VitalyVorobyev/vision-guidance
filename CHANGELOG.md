@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The **Added** entries were written when each feature landed and are kept as history. Where their wording claimed more than the code shows (for example "Mode C", "teach-and-repeat", "frozen" model fixtures, "i.MX95 parity"), the **Changed** and **Fixed** entries below and `docs/dev/status.md` are authoritative.
 
 ### Added
+- **Phase 1 — Studio UX overhaul & E5 3D laser triangulation fixes (`H2`, `H20`).**
+  - `vg-sim`: added `Surface3D::origin_world_m`, `SurfaceMesh3D` (`Surface3D::sample_mesh` with explicit V-groove creases and seam centerline), and `render_surface_overhead_image` for overhead camera rendering of 3D surfaces with live laser stripe intersection.
+  - `vg-eval`: added `AcceptanceGate::max_standoff_rms_mm` (`H20` — `e5_laser_calib_mismatch` now fails its 1.0 mm standoff gate at 14.8 mm RMS) and wired `render_occlusion_window` + `object_motion` into `laser_runner` (`H2`).
+  - `vg-server`: added `RunResponse.surface_mesh` (`SurfaceMeshWire`) and fixed `re_render_frame` so `camera=ext` on E5 renders the 3D surface + laser stripe instead of a planar Kidney.
+  - `web/`: collapsed the 4-tab inspector into `Live` (metric margin bars + compact pipeline with `(i)` tooltips) and `Setup` (SVG workpiece thumbnails, task-aware control/perturbations); moved chart captions and simulation notes into `(i)` / badge tooltips; added `SurfaceWorkpiece` 3D V-groove mesh + seam curve in `Viewport3D`; added Standoff/Normal charts and live 2D `(v, z)` laser profile cross-section in `TimelineDock`; added visual schematics and `Experiments | Suite | All` filtering to `ScenarioBrowser`.
 - **Lit cell sensor model, the new tier B default ([ADR 0012](docs/dev/adr/0012-lit-cell-sensor-model.md)).**
   - **The model:** an overhead rectangular panel light with room ambient; a finite textured worktable (0.60 × 0.50 m) on a floor; a 3 mm part whose top face is the work plane.
   - **Per pixel:** Lambert's exact contour integral for direct light, a soft shadow and contact occlusion on the table, a GGX highlight on the part, and the edge blur split between top face, side wall and table.

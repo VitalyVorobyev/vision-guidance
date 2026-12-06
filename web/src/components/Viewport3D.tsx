@@ -25,7 +25,14 @@ import {
 } from "../lib/robotScene";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
-import { CELL_CANVAS_PROPS, CellEnvironment, WristCameraBody, Workpiece } from "./cell/CellScene";
+import { isLaserRun } from "../lib/runModel";
+import {
+  CELL_CANVAS_PROPS,
+  CellEnvironment,
+  SurfaceWorkpiece,
+  WristCameraBody,
+  Workpiece,
+} from "./cell/CellScene";
 import type { ControllerStatus, Isometry3Json, RobotInfo, RunResponse } from "../types/api";
 import { StalePill } from "./StalePill";
 
@@ -302,6 +309,14 @@ function StepStatus({ run }: { run: RunResponse }) {
           to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
           {step.command.status}
         </span>
+      ) : isLaserRun(run) ? (
+        <span>
+          ct {step.error.cross_track_mm >= 0 ? "+" : "−"}
+          {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · standoff{" "}
+          {step.error.standoff_mm >= 0 ? "+" : "−"}
+          {Math.abs(step.error.standoff_mm).toFixed(2)} mm · normal{" "}
+          {Math.abs(step.error.yaw_deg).toFixed(2)}° · {step.command.status}
+        </span>
       ) : (
         <span>
           error {step.error.cross_track_mm >= 0 ? "+" : "−"}
@@ -494,10 +509,13 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               <RobotMeshes info={robotInfo} guardFrameRate={!meshHealth.forced} lit={cell != null} />
             )}
 
-            {/* True workpiece: the solid part (or its outline) and its frame */}
+            {/* True workpiece: the solid part (or 3D laser surface / outline) and its frame */}
             <AtFrame name={OBJECT_FRAME}>
               {guides && <FrameAxes size={0.045} />}
               {workpiece && cell && <Workpiece workpiece={workpiece} cell={cell} />}
+              {runData.surface_mesh && cell && (
+                <SurfaceWorkpiece mesh={runData.surface_mesh} cell={cell} />
+              )}
               {contourLocal.length >= 2 && <Line points={contourLocal} color={TARGET_COLOR} lineWidth={2.8} />}
             </AtFrame>
 
@@ -622,6 +640,8 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               <LegendRow color={TARGET_POINT_COLOR} label="Goal camera pose (ghost frustum + axes)" />
               <LegendRow color={START_COLOR} dot label="Start pose" />
             </>
+          ) : isLaserRun(runData) ? (
+            <LegendRow color={TARGET_COLOR} label="Target V-groove seam" />
           ) : (
             <LegendRow color={TARGET_POINT_COLOR} dot label="Target point (nearest now)" />
           )}

@@ -9,11 +9,12 @@ use vg_control::{Surface3dControlConfig, Surface3dController, desired_surface_ca
 use vg_core::frames::m_to_mm;
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationEnvelope,
-    ObservationStatus, ObservationSummary, StepRecord, TaskError,
+    ObservationStatus, ObservationSummary, Pose2D, StepRecord, TaskError,
 };
 use vg_perception::{LaserSeamTracker, LaserSeamTrackerConfig};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{ActuatorState, ObservationQueue, Surface3D, Workcell, render_laser_stripe_image};
+use vision_metrology::Image;
 
 use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
@@ -136,6 +137,9 @@ pub fn run_laser_scenario_with_sink(
     let mut total_grazing_rejected = 0usize;
     let mut sum_sq_3d_mm = 0.0_f64;
     let total_travel_span_m = 0.11_f64;
+    let surf_origin = surface.origin_world_m();
+    let world_se3_surf_origin =
+        Isometry3::translation(surf_origin[0], surf_origin[1], surf_origin[2]);
 
     for step_idx in 0..n_steps {
         let step_wall_start = Instant::now();
@@ -143,6 +147,12 @@ pub fn run_laser_scenario_with_sink(
 
         let poses = cell.resolve_true_poses(&true_q);
         let assumed_cam_now = cell.assumed_world_se3_cam_eih(&q);
+        let delta_local = cfg
+            .object_motion
+            .table_se3_object(&Pose2D::identity(), t_sim);
+        let world_se3_object = world_se3_surf_origin * delta_local;
+        let world_se3_surface_delta = world_se3_object * world_se3_surf_origin.inverse();
+        let surface_delta_inv = world_se3_surface_delta.inverse();
 
         let mut step_overlay = None;
         let mut step_profile_3d: Vec<[f64; 3]> = Vec::new();
@@ -152,14 +162,31 @@ pub fn run_laser_scenario_with_sink(
             next_capture_s += cam_period_s;
             let true_eih = &cell.true_calibration().inner().eye_in_hand;
             let true_laser = &cell.true_calibration().inner().laser_plane;
-            let img = render_laser_stripe_image(
-                &surface,
-                &poses.world_se3_cam_eih,
-                true_eih,
-                true_laser,
-                cfg.render.noise_std_dn.min(3.5),
-                &mut rng,
-            );
+            let occluded = cfg
+                .render_occlusion_window
+                .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
+            let noise_dn = cfg.render.noise_std_dn.min(3.5);
+            let img = if occluded {
+                let w = true_eih.resolution[0] as usize;
+                let h = true_eih.resolution[1] as usize;
+                let mut data = vec![20u8; w * h];
+                if noise_dn > 0.0 {
+                    for px in &mut data {
+                        *px = (20.0 + rng.normal(0.0, noise_dn)).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                Image::from_vec(w, h, data).expect("valid occluded image dims")
+            } else {
+                let cam_in_unmoved = surface_delta_inv * poses.world_se3_cam_eih;
+                render_laser_stripe_image(
+                    &surface,
+                    &cam_in_unmoved,
+                    true_eih,
+                    true_laser,
+                    noise_dn,
+                    &mut rng,
+                )
+            };
             if let Some(sink) = frame_sink.as_deref_mut() {
                 sink.on_eih_frame(step_idx, t_sim, &img);
             }
@@ -175,10 +202,22 @@ pub fn run_laser_scenario_with_sink(
             if let Some(ref obs) = outcome.observation {
                 step_profile_3d = obs.profile_points_world_m.clone();
                 step_est_normal = Some(obs.normal_world);
-                let tf = surface.nearest_seam_frame(obs.seam_point_world_m);
-                let dot_n = obs.normal_world[0] * tf.normal_world[0]
-                    + obs.normal_world[1] * tf.normal_world[1]
-                    + obs.normal_world[2] * tf.normal_world[2];
+                let obs_pt_unmoved = surface_delta_inv
+                    * nalgebra::Point3::new(
+                        obs.seam_point_world_m[0],
+                        obs.seam_point_world_m[1],
+                        obs.seam_point_world_m[2],
+                    );
+                let tf = surface.nearest_seam_frame([
+                    obs_pt_unmoved.x,
+                    obs_pt_unmoved.y,
+                    obs_pt_unmoved.z,
+                ]);
+                let tf_normal = world_se3_surface_delta.rotation
+                    * Vector3::new(tf.normal_world[0], tf.normal_world[1], tf.normal_world[2]);
+                let dot_n = obs.normal_world[0] * tf_normal.x
+                    + obs.normal_world[1] * tf_normal.y
+                    + obs.normal_world[2] * tf_normal.z;
                 if dot_n < 0.0 {
                     normal_flip_count += 1;
                 }
@@ -248,33 +287,42 @@ pub fn run_laser_scenario_with_sink(
 
         // Ground-truth 3D surface evaluation against `surface.nearest_seam_frame(cam_pos)`.
         let cam_p = poses.world_se3_cam_eih.translation.vector;
-        let true_frame = surface.nearest_seam_frame([cam_p.x, cam_p.y, cam_p.z]);
-        let true_pt = Vector3::new(
-            true_frame.point_world_m[0],
-            true_frame.point_world_m[1],
-            true_frame.point_world_m[2],
-        );
-        let true_t = Vector3::new(
-            true_frame.tangent_world[0],
-            true_frame.tangent_world[1],
-            true_frame.tangent_world[2],
-        );
-        let true_n = Vector3::new(
-            true_frame.normal_world[0],
-            true_frame.normal_world[1],
-            true_frame.normal_world[2],
-        );
-        let true_b = Vector3::new(
-            true_frame.binormal_world[0],
-            true_frame.binormal_world[1],
-            true_frame.binormal_world[2],
-        );
+        let cam_p_unmoved = surface_delta_inv * nalgebra::Point3::from(cam_p);
+        let true_frame =
+            surface.nearest_seam_frame([cam_p_unmoved.x, cam_p_unmoved.y, cam_p_unmoved.z]);
+        let true_pt = world_se3_surface_delta
+            * nalgebra::Point3::new(
+                true_frame.point_world_m[0],
+                true_frame.point_world_m[1],
+                true_frame.point_world_m[2],
+            );
+        let true_pt = true_pt.coords;
+        let true_t = world_se3_surface_delta.rotation
+            * Vector3::new(
+                true_frame.tangent_world[0],
+                true_frame.tangent_world[1],
+                true_frame.tangent_world[2],
+            );
+        let true_n = world_se3_surface_delta.rotation
+            * Vector3::new(
+                true_frame.normal_world[0],
+                true_frame.normal_world[1],
+                true_frame.normal_world[2],
+            );
+        let true_b = world_se3_surface_delta.rotation
+            * Vector3::new(
+                true_frame.binormal_world[0],
+                true_frame.binormal_world[1],
+                true_frame.binormal_world[2],
+            );
 
         let p_goal = true_pt + true_n * surf_cfg.desired_standoff_m;
         let diff = cam_p - p_goal;
         let cross_track_mm = m_to_mm(diff.dot(&true_b));
         let standoff_mm = m_to_mm(diff.dot(&true_n));
-        let along_track_mm = m_to_mm((true_pt - p0).dot(&t0));
+        let p0_moved = (world_se3_surface_delta * nalgebra::Point3::from(p0)).coords;
+        let t0_moved = world_se3_surface_delta.rotation * t0;
+        let along_track_mm = m_to_mm((true_pt - p0_moved).dot(&t0_moved));
         let pos_3d_mm = cross_track_mm.hypot(standoff_mm);
         sum_sq_3d_mm += pos_3d_mm * pos_3d_mm;
 
@@ -287,7 +335,7 @@ pub fn run_laser_scenario_with_sink(
         let cam_x = poses.world_se3_cam_eih.rotation * Vector3::x();
         let tan_err_deg = cam_x.dot(&true_t).clamp(-1.0, 1.0).acos().to_degrees();
         let pose_rot_deg = normal_err_deg.hypot(tan_err_deg);
-        let progress_frac = ((true_pt - p0).norm() / total_travel_span_m).clamp(0.0, 1.0);
+        let progress_frac = ((true_pt - p0_moved).norm() / total_travel_span_m).clamp(0.0, 1.0);
 
         let error = TaskError {
             cross_track_mm,
@@ -319,10 +367,7 @@ pub fn run_laser_scenario_with_sink(
             q_dot: q_dot.clone(),
             true_world_se3_tcp: poses.world_se3_tcp,
             true_world_se3_cam: poses.world_se3_cam_eih,
-            true_world_se3_object: Isometry3::from_parts(
-                Translation3::new(p0.x, p0.y, p0.z),
-                nalgebra::UnitQuaternion::identity(),
-            ),
+            true_world_se3_object: world_se3_object,
             observation: obs_summary,
             assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
             command,

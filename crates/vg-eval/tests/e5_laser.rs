@@ -93,6 +93,20 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
         nominal.surface_pos_3d_rms_mm,
         mismatched.surface_pos_3d_rms_mm
     );
+    assert!(
+        !mismatched.log.summary.success,
+        "expected standoff gate to reject 14.8 mm mismatch error"
+    );
+    assert!(
+        mismatched
+            .log
+            .summary
+            .failure_reasons
+            .iter()
+            .any(|r| r.contains("standoff_rms_mm")),
+        "expected standoff_rms_mm failure reason, got {:?}",
+        mismatched.log.summary.failure_reasons
+    );
 
     let grazing =
         run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard))
@@ -115,5 +129,42 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
     assert_eq!(
         grazing.log.steps.last().map(|s| s.command.status),
         Some(ControllerStatus::Stopped)
+    );
+}
+
+#[test]
+fn e5_honors_occlusion_window_and_workpiece_step_shift() {
+    use vg_sim::ObjectMotion;
+
+    let mut occ_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    occ_cfg.render_occlusion_window = Some((0.8, 1.45));
+    let occ = run_laser_scenario_with_diagnostics(&occ_cfg).expect("e5 occlusion");
+    assert_eq!(
+        occ.log.steps.last().map(|s| s.command.status),
+        Some(ControllerStatus::Stopped),
+        "expected prolonged occlusion to latch Stopped"
+    );
+
+    let mut shift_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    shift_cfg.object_motion = ObjectMotion::StepShift {
+        at_s: 1.2,
+        delta_x_mm: 0.0,
+        delta_y_mm: 4.0,
+        delta_yaw_deg: 0.0,
+    };
+    let shifted = run_laser_scenario_with_diagnostics(&shift_cfg).expect("e5 shift");
+    let max_ct = shifted.log.summary.cross_track_max_mm;
+    let final_ct = shifted
+        .log
+        .steps
+        .last()
+        .map_or(f64::INFINITY, |s| s.error.cross_track_mm.abs());
+    assert!(
+        max_ct > 1.0,
+        "expected visible transient cross-track jump after 4 mm step shift, got {max_ct:.3}"
+    );
+    assert!(
+        final_ct < 1.0,
+        "expected 6-DOF controller to recover cross-track error below 1.0 mm after 4 mm shift, got {final_ct:.3}"
     );
 }

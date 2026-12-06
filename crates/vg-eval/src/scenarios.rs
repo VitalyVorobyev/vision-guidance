@@ -384,8 +384,11 @@ pub struct AcceptanceGate {
     pub max_cross_track_rms_mm: Option<f64>,
     /// Maximum acceptable final position error (mm) for setpoint tasks.
     pub max_final_pos_mm: Option<f64>,
-    /// Maximum acceptable yaw RMS (deg).
+    /// Maximum acceptable yaw / normal orientation RMS (deg).
     pub max_yaw_rms_deg: Option<f64>,
+    /// Maximum acceptable stand-off RMS (mm) for 3D laser surface following.
+    #[serde(default)]
+    pub max_standoff_rms_mm: Option<f64>,
     /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
     pub expect_stopped: bool,
 }
@@ -396,6 +399,7 @@ impl Default for AcceptanceGate {
             max_cross_track_rms_mm: Some(2.5),
             max_final_pos_mm: None,
             max_yaw_rms_deg: Some(3.0),
+            max_standoff_rms_mm: None,
             expect_stopped: false,
         }
     }
@@ -510,6 +514,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: Some(spec.tolerance.pos_mm),
                     max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 },
                 pose_reach: Some(spec),
@@ -540,6 +545,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: Some(0.5),
                     max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 },
             ),
@@ -552,6 +558,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: Some(0.8),
                     max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 },
             ),
@@ -576,6 +583,7 @@ impl ScenarioConfig {
                         max_cross_track_rms_mm: Some(1.6),
                         max_final_pos_mm: None,
                         max_yaw_rms_deg: Some(1.5),
+                        max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
                 )
@@ -597,6 +605,7 @@ impl ScenarioConfig {
                         max_cross_track_rms_mm: Some(5.0),
                         max_final_pos_mm: None,
                         max_yaw_rms_deg: Some(3.0),
+                        max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
                 )
@@ -616,6 +625,7 @@ impl ScenarioConfig {
                         max_cross_track_rms_mm: None,
                         max_final_pos_mm: None,
                         max_yaw_rms_deg: None,
+                        max_standoff_rms_mm: None,
                         expect_stopped: true,
                     },
                 )
@@ -634,6 +644,7 @@ impl ScenarioConfig {
                         max_cross_track_rms_mm: Some(0.5),
                         max_final_pos_mm: None,
                         max_yaw_rms_deg: Some(1.5),
+                        max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
                 )
@@ -653,6 +664,7 @@ impl ScenarioConfig {
                         max_cross_track_rms_mm: Some(1.0),
                         max_final_pos_mm: None,
                         max_yaw_rms_deg: Some(4.0),
+                        max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
                 )
@@ -685,6 +697,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(0.55),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(3.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -709,6 +722,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(1.2),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(3.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -733,6 +747,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(1.5),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(3.2),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -757,6 +772,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(2.5),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(4.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -805,6 +821,7 @@ impl ScenarioConfig {
                         // 3.0 until ADR 0012: the flat model averaged 2.96 deg over 10 seeds (max 2.98),
                         // the lit model 3.05 deg. The gate sat on the measured value, not above it.
                         max_yaw_rms_deg: Some(3.5),
+                        max_standoff_rms_mm: None,
                         expect_stopped: false,
                     },
                 )
@@ -824,6 +841,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
                     expect_stopped: true,
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
@@ -938,6 +956,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(0.60),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(2.5),
+                    max_standoff_rms_mm: Some(0.60),
                     expect_stopped: false,
                 };
                 base
@@ -951,6 +970,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(1.0),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(3.5),
+                    max_standoff_rms_mm: Some(1.0),
                     expect_stopped: false,
                 };
                 base
@@ -968,6 +988,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(6.0),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(6.0),
+                    max_standoff_rms_mm: Some(1.0),
                     expect_stopped: false,
                 };
                 base
@@ -985,6 +1006,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: None,
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
                     expect_stopped: true,
                 };
                 base
@@ -1035,6 +1057,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(0.90),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(10.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -1054,6 +1077,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(0.55),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(4.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -1075,6 +1099,7 @@ impl ScenarioConfig {
                     max_cross_track_rms_mm: Some(0.60),
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(4.0),
+                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -1441,7 +1466,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     if pose_reach {
         tags.push("choose guidance law".to_owned());
     }
-    if cfg.runner_kind() != RunnerKind::Laser && cfg.object_motion != ObjectMotion::Static {
+    if cfg.object_motion != ObjectMotion::Static {
         tags.push("moving part".to_owned());
     }
     if cfg.gate.expect_stopped {
@@ -1510,6 +1535,9 @@ impl AcceptanceGate {
         if let Some(v) = self.max_cross_track_rms_mm {
             out.push(format!("Cross-track RMS ≤ {} mm", fmt_num(v)));
         }
+        if let Some(v) = self.max_standoff_rms_mm {
+            out.push(format!("Standoff RMS ≤ {} mm", fmt_num(v)));
+        }
         if let Some(v) = self.max_final_pos_mm {
             out.push(format!("Final position error ≤ {} mm", fmt_num(v)));
         }
@@ -1550,67 +1578,64 @@ impl ScenarioConfig {
         let end_s = self.duration_s;
         let mut events = Vec::new();
 
-        // The laser runner follows a static 3D surface and ignores `object_motion`.
-        if kind != RunnerKind::Laser {
-            match self.object_motion {
-                ObjectMotion::Static => {}
-                ObjectMotion::StepShift {
-                    at_s,
-                    delta_x_mm,
-                    delta_y_mm,
-                    delta_yaw_deg,
-                } => {
-                    let mut parts = Vec::new();
-                    if delta_x_mm.abs() > 1e-9 {
-                        parts.push(format!("{} mm in X", fmt_num(delta_x_mm)));
-                    }
-                    if delta_y_mm.abs() > 1e-9 {
-                        parts.push(format!("{} mm in Y", fmt_num(delta_y_mm)));
-                    }
-                    if delta_yaw_deg.abs() > 1e-9 {
-                        parts.push(format!("{}° yaw", fmt_num(delta_yaw_deg)));
-                    }
-                    if at_s <= end_s {
-                        events.push(ScenarioEvent {
-                            kind: "disturbance".to_owned(),
-                            label: format!("Workpiece jumps by {}", parts.join(", ")),
-                            t_start_s: at_s,
-                            t_end_s: None,
-                        });
-                    }
+        match self.object_motion {
+            ObjectMotion::Static => {}
+            ObjectMotion::StepShift {
+                at_s,
+                delta_x_mm,
+                delta_y_mm,
+                delta_yaw_deg,
+            } => {
+                let mut parts = Vec::new();
+                if delta_x_mm.abs() > 1e-9 {
+                    parts.push(format!("{} mm in X", fmt_num(delta_x_mm)));
                 }
-                ObjectMotion::ConstantVelocity {
-                    vx_mm_s,
-                    vy_mm_s,
-                    omega_deg_s,
-                } => events.push(ScenarioEvent {
-                    kind: "motion".to_owned(),
-                    label: format!(
-                        "Workpiece drifts at ({}, {}) mm/s and rotates at {}°/s",
-                        fmt_num(vx_mm_s),
-                        fmt_num(vy_mm_s),
-                        fmt_num(omega_deg_s)
-                    ),
-                    t_start_s: 0.0,
-                    t_end_s: Some(end_s),
-                }),
-                ObjectMotion::Sinusoidal {
-                    amp_y_mm,
-                    freq_hz,
-                    start_s,
-                } => {
-                    if start_s <= end_s {
-                        events.push(ScenarioEvent {
-                            kind: "motion".to_owned(),
-                            label: format!(
-                                "Workpiece oscillates ±{} mm in Y at {} Hz",
-                                fmt_num(amp_y_mm),
-                                fmt_num(freq_hz)
-                            ),
-                            t_start_s: start_s,
-                            t_end_s: Some(end_s),
-                        });
-                    }
+                if delta_y_mm.abs() > 1e-9 {
+                    parts.push(format!("{} mm in Y", fmt_num(delta_y_mm)));
+                }
+                if delta_yaw_deg.abs() > 1e-9 {
+                    parts.push(format!("{}° yaw", fmt_num(delta_yaw_deg)));
+                }
+                if at_s <= end_s {
+                    events.push(ScenarioEvent {
+                        kind: "disturbance".to_owned(),
+                        label: format!("Workpiece jumps by {}", parts.join(", ")),
+                        t_start_s: at_s,
+                        t_end_s: None,
+                    });
+                }
+            }
+            ObjectMotion::ConstantVelocity {
+                vx_mm_s,
+                vy_mm_s,
+                omega_deg_s,
+            } => events.push(ScenarioEvent {
+                kind: "motion".to_owned(),
+                label: format!(
+                    "Workpiece drifts at ({}, {}) mm/s and rotates at {}°/s",
+                    fmt_num(vx_mm_s),
+                    fmt_num(vy_mm_s),
+                    fmt_num(omega_deg_s)
+                ),
+                t_start_s: 0.0,
+                t_end_s: Some(end_s),
+            }),
+            ObjectMotion::Sinusoidal {
+                amp_y_mm,
+                freq_hz,
+                start_s,
+            } => {
+                if start_s <= end_s {
+                    events.push(ScenarioEvent {
+                        kind: "motion".to_owned(),
+                        label: format!(
+                            "Workpiece oscillates ±{} mm in Y at {} Hz",
+                            fmt_num(amp_y_mm),
+                            fmt_num(freq_hz)
+                        ),
+                        t_start_s: start_s,
+                        t_end_s: Some(end_s),
+                    });
                 }
             }
         }
@@ -1633,8 +1658,7 @@ impl ScenarioConfig {
                     });
                 }
             }
-            // Rendered-image occlusion exists only in the planar image runner.
-            if kind == RunnerKind::Image
+            if matches!(kind, RunnerKind::Image | RunnerKind::Laser)
                 && let Some((start_s, stop_s)) = self.render_occlusion_window
                 && start_s <= end_s
             {
@@ -1656,6 +1680,9 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     let mut out = cfg.gate.describe();
     // Extra pass conditions enforced by the runners on top of the generic gate.
     if cfg.runner_kind() == RunnerKind::Laser && !cfg.gate.expect_stopped {
+        if let Some(item) = out.iter_mut().find(|s| s.starts_with("Orientation RMS")) {
+            *item = item.replace("Orientation RMS", "Normal error RMS");
+        }
         out.push("Estimated surface normal never flips sign".to_owned());
     }
     if cfg.inject_false_proposals {

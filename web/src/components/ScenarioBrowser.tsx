@@ -1,11 +1,10 @@
 /**
- * The scenario browser: every scenario grouped by what its experiment studies, searchable, with
- * a preview of the highlighted one (goal, pass criteria, pipeline, how it is simulated) before
- * it runs. Arrow keys move, Enter runs, Escape closes.
+ * Visual scenario browser: Curated Experiments vs. Regression Suite, searchable, with visual
+ * sensor/workpiece schematics and concise pass-gate / pipeline badges.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Dialog, Input } from "@vitavision/ui";
+import { Badge, Button, Dialog, Input, Tooltip } from "@vitavision/ui";
 import { ArrowRight, Search } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
@@ -13,13 +12,17 @@ import {
   FIDELITY_NAME,
   FIDELITY_TAG,
   experimentOf,
+  filterByBucket,
   filterScenarios,
   flatOrder,
   groupScenarios,
   moveHighlight,
+  scenarioBucket,
   shortTitle,
+  type ScenarioBucket,
 } from "../lib/scenarioBrowser";
 import type { ScenarioDescriptor } from "../types/api";
+import { ScenarioSchematic } from "./WorkpieceGlyph";
 
 function Tags({ sc, inverted = false }: { sc: ScenarioDescriptor; inverted?: boolean }) {
   return (
@@ -45,51 +48,66 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] text-fg-muted">{experimentOf(sc)}</span>
           <Badge tone="info">{FIDELITY_NAME[sc.fidelity] ?? sc.fidelity}</Badge>
+          <Badge tone="normal">
+            {scenarioBucket(sc) === "curated" ? "Experiment" : "Suite check"}
+          </Badge>
         </div>
         <h3 className="mt-1 text-sm font-semibold text-fg">{shortTitle(sc)}</h3>
-        <div className="mt-1.5">
-          <Tags sc={sc} />
-        </div>
       </div>
+
+      <ScenarioSchematic sc={sc} />
+
       <section>
         <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Goal</h4>
-        <p className="mt-0.5 text-fg">{sc.goal || sc.description}</p>
+        <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
+
       {sc.success_criteria && sc.success_criteria.length > 0 && (
         <section>
-          <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Passes when</h4>
-          <ul className="mt-0.5 list-disc pl-4 text-fg">
+          <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Pass gates</h4>
+          <div className="mt-1 flex flex-wrap gap-1.5">
             {sc.success_criteria.map((c) => (
-              <li key={c}>{c}</li>
+              <span
+                key={c}
+                className="rounded-control border border-line bg-ground/60 px-2 py-0.5 font-mono text-[11px] text-fg"
+              >
+                {c}
+              </span>
             ))}
-          </ul>
+          </div>
         </section>
       )}
+
       {sc.pipeline && sc.pipeline.length > 0 && (
         <section>
-          <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">Pipeline</h4>
-          <ol className="mt-1 flex flex-col gap-1">
+          <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">
+            Pipeline <span className="font-normal lowercase">(hover stage for details)</span>
+          </h4>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
             {sc.pipeline.map((st, i) => (
-              <li key={st.stage} className="flex gap-2">
-                <span className="w-4 shrink-0 text-right font-mono text-[11px] text-fg-muted">{i + 1}</span>
-                <span>
-                  <span className="font-medium text-fg">{st.label}</span>
-                  {st.detail && <span className="text-fg-muted"> — {st.detail}</span>}
-                </span>
-              </li>
+              <span key={st.stage} className="flex items-center gap-1">
+                <Tooltip content={st.detail || st.label}>
+                  <span className="cursor-help rounded-control border border-line bg-surface px-2 py-1 text-[11px] font-medium text-fg hover:border-fg-muted/60">
+                    {st.label}
+                  </span>
+                </Tooltip>
+                {i < sc.pipeline!.length - 1 && (
+                  <ArrowRight className="size-3 shrink-0 text-fg-muted" aria-hidden />
+                )}
+              </span>
             ))}
-          </ol>
-        </section>
-      )}
-      {sc.fidelity_note && (
-        <section>
-          <h4 className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">How it is simulated</h4>
-          <p className="mt-0.5 text-fg-muted">{sc.fidelity_note}</p>
+          </div>
         </section>
       )}
     </div>
   );
 }
+
+const BUCKET_OPTIONS: { id: ScenarioBucket; label: string }[] = [
+  { id: "curated", label: "Experiments" },
+  { id: "suite", label: "Suite" },
+  { id: "all", label: "All" },
+];
 
 export function ScenarioBrowser() {
   const open = useViewStore((s) => s.browserOpen);
@@ -98,21 +116,29 @@ export function ScenarioBrowser() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const selectScenario = useGuidanceStore((s) => s.selectScenario);
 
+  const [bucket, setBucket] = useState<ScenarioBucket>("curated");
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(activeScenario);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Each opening starts from the scenario on screen, with an empty search.
   useEffect(() => {
     if (open) {
       setQuery("");
       setHighlight(activeScenario);
+      const activeMeta = scenarios.find((s) => s.slug === activeScenario);
+      if (activeMeta && scenarioBucket(activeMeta) === "suite") {
+        setBucket("all");
+      } else {
+        setBucket("curated");
+      }
     }
-  }, [open, activeScenario]);
+  }, [open, activeScenario, scenarios]);
 
-  const groups = useMemo(() => groupScenarios(filterScenarios(scenarios, query)), [scenarios, query]);
+  const groups = useMemo(
+    () => groupScenarios(filterScenarios(filterByBucket(scenarios, bucket), query)),
+    [scenarios, bucket, query],
+  );
   const order = useMemo(() => flatOrder(groups), [groups]);
-  // Keep the highlight on a visible row.
   const current = highlight && order.includes(highlight) ? highlight : (order[0] ?? null);
   const preview = scenarios.find((s) => s.slug === current);
 
@@ -142,7 +168,7 @@ export function ScenarioBrowser() {
       open={open}
       onOpenChange={setOpen}
       title="Scenarios"
-      description="Each scenario is a preset experiment: choose one to load its defaults and run it."
+      description="Choose a research experiment or regression suite check."
       className="w-[min(960px,94vw)] max-w-none"
       footer={
         <>
@@ -161,17 +187,35 @@ export function ScenarioBrowser() {
     >
       <div className="grid h-[min(560px,62vh)] grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-4" onKeyDown={onKeyDown}>
         <div className="flex min-h-0 flex-col gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-muted" />
-            <Input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search: laser, open loop, glare, moving…"
-              aria-label="Search scenarios"
-              aria-controls="scenario-browser-list"
-              className="pl-7"
-            />
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-muted" />
+              <Input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search: laser, glare, moving…"
+                aria-label="Search scenarios"
+                aria-controls="scenario-browser-list"
+                className="pl-7"
+              />
+            </div>
+            <div className="flex shrink-0 rounded-control border border-line bg-ground/60 p-0.5 text-[11px]">
+              {BUCKET_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setBucket(opt.id)}
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    bucket === opt.id
+                      ? "bg-signal text-white"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div
             id="scenario-browser-list"
@@ -181,7 +225,9 @@ export function ScenarioBrowser() {
             aria-activedescendant={current ? `sb-${current}` : undefined}
             className="min-h-0 flex-1 overflow-y-auto rounded-control border border-line"
           >
-            {groups.length === 0 && <p className="p-3 text-[12px] text-fg-muted">No scenario matches “{query}”.</p>}
+            {groups.length === 0 && (
+              <p className="p-3 text-[12px] text-fg-muted">No scenario matches “{query}”.</p>
+            )}
             {groups.map((g) => (
               <div key={g.experiment} role="group" aria-label={g.heading}>
                 <div className="sticky top-0 z-10 border-b border-line bg-surface px-2.5 py-1 text-[11px] font-semibold text-fg">
@@ -199,23 +245,30 @@ export function ScenarioBrowser() {
                       aria-selected={hi}
                       onMouseEnter={() => setHighlight(sc.slug)}
                       onClick={() => run(sc.slug)}
-                      className={`flex cursor-pointer flex-col gap-1 border-b border-line/50 px-2.5 py-1.5 ${
+                      className={`flex cursor-pointer items-center gap-2 border-b border-line/50 px-2.5 py-1.5 ${
                         hi ? "bg-signal text-white" : "text-fg hover:bg-fg/5"
                       }`}
                     >
-                      <span className="flex items-baseline gap-2">
-                        <span className="min-w-0 flex-1 text-[12px] leading-snug font-medium">{shortTitle(sc)}</span>
-                        {onScreen && (
-                          <span className={`text-[10px] ${hi ? "text-white/80" : "text-fg-muted"}`}>on screen</span>
-                        )}
-                        <span
-                          className={`shrink-0 font-mono text-[10px] ${hi ? "text-white/80" : "text-fg-muted"}`}
-                          title={FIDELITY_NAME[sc.fidelity]}
-                        >
-                          {FIDELITY_TAG[sc.fidelity] ?? sc.fidelity}
+                      <ScenarioSchematic sc={sc} compact inverted={hi} />
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex items-baseline gap-2">
+                          <span className="min-w-0 flex-1 truncate text-[12px] leading-snug font-medium">
+                            {shortTitle(sc)}
+                          </span>
+                          {onScreen && (
+                            <span className={`text-[10px] ${hi ? "text-white/80" : "text-fg-muted"}`}>
+                              active
+                            </span>
+                          )}
+                          <span
+                            className={`shrink-0 font-mono text-[10px] ${hi ? "text-white/80" : "text-fg-muted"}`}
+                            title={FIDELITY_NAME[sc.fidelity]}
+                          >
+                            {FIDELITY_TAG[sc.fidelity] ?? sc.fidelity}
+                          </span>
                         </span>
-                      </span>
-                      <Tags sc={sc} inverted={hi} />
+                        <Tags sc={sc} inverted={hi} />
+                      </div>
                     </div>
                   );
                 })}

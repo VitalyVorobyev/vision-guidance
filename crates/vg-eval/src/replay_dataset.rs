@@ -390,6 +390,7 @@ pub fn write_synthetic_replay_dataset(
             max_cross_track_rms_mm: Some(1.0),
             max_final_pos_mm: None,
             max_yaw_rms_deg: None,
+            max_standoff_rms_mm: None,
             expect_stopped: false,
         },
         frames: entries,
