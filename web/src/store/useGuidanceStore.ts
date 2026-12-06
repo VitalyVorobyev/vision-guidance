@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { api } from "../api/client";
 import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
+import { otherCamera, primaryCamera } from "../lib/frameOverlay";
+import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
   ControllerMode,
@@ -17,7 +19,8 @@ import type {
 export type WorkspaceTab = "studio" | "compare" | "mc" | "sweep";
 
 export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2;
-export type CameraId = "eih" | "ext";
+export type { CameraId } from "../lib/frameOverlay";
+import type { CameraId } from "../lib/frameOverlay";
 
 /** Sim step length in seconds, from the run's own config (falls back to the step spacing). */
 export function stepDtS(run: RunResponse | null): number {
@@ -86,6 +89,10 @@ interface GuidanceState {
   frameData: FrameResponse | null;
   /** A frame request is outstanding. UI should debounce before showing it. */
   loadingFrame: boolean;
+  /** The other camera's frame for the picture-in-picture inset (null while folded or loading). */
+  insetFrame: FrameResponse | null;
+  /** Make the inset camera the main one (and vice versa), keeping both images. */
+  swapCameras: () => void;
 
   comparePreset: ComparePresetId;
   compareData: CompareResponse | null;
@@ -247,7 +254,16 @@ const frameScheduler = new FrameScheduler<FrameResponse>({
   onPending: (loadingFrame) => useGuidanceStore.setState({ loadingFrame }),
 });
 
-/** Ask the scheduler for the frame matching the current step and camera. */
+/**
+ * The inset's own scheduler: one request at a time and no prefetch, so it never competes much
+ * with the main camera. During playback it simply shows the newest step it managed to fetch.
+ */
+const insetScheduler = new FrameScheduler<FrameResponse>({
+  fetchFrame: (k) => api.frame(k.runId, k.step, k.camera),
+  onFrame: (frame) => useGuidanceStore.setState({ insetFrame: frame }),
+});
+
+/** Ask the schedulers for the frames matching the current step: main camera, then the inset. */
 function requestFrame(): void {
   const { runData, stepIndex, activeCamera, playing } = useGuidanceStore.getState();
   if (!runData) return;
@@ -260,7 +276,15 @@ function requestFrame(): void {
     { runId: runData.run_id, camera: activeCamera, step },
     playing && (stride ?? 1) > 1 && next <= last ? { runId: runData.run_id, camera: activeCamera, step: next } : null,
   );
+  if (!useViewStore.getState().insetFolded) {
+    insetScheduler.want({ runId: runData.run_id, camera: otherCamera(activeCamera), step });
+  }
 }
+
+// Unfolding the inset fetches its frame for the playhead.
+useViewStore.subscribe((s, prev) => {
+  if (s.insetFolded !== prev.insetFolded && !s.insetFolded) requestFrame();
+});
 
 export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   workspaceTab: "studio",
@@ -309,6 +333,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       calibMismatchZMm: 0,
       seedTouched: false,
     }));
+    // Lead with the camera that drives perception; the other one goes to the inset.
+    get().setActiveCamera(primaryCamera(slug));
     void get().runSimulation();
   },
 
@@ -347,11 +373,13 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     try {
       const data = await api.run(req);
       frameScheduler.reset();
+      insetScheduler.reset();
       set({
         runData: data,
         stepIndex: 0,
         running: false,
         frameData: null,
+        insetFrame: null,
         loadingFrame: false,
         paramsDirty: paramsRev !== rev,
       });
@@ -393,13 +421,24 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   activeCamera: "eih",
   setActiveCamera: (activeCamera) => {
     if (activeCamera === get().activeCamera) return;
-    // Never keep showing the other camera's image under the new tab.
-    set({ activeCamera, frameData: null });
+    // The two images trade places: the inset's frame is the new main camera's frame, so it
+    // shows at once. Never keep showing the other camera's image under the new tab.
+    const { frameData, insetFrame, runData } = get();
+    const reuse = (f: FrameResponse | null, cam: CameraId) =>
+      f && runData && f.run_id === runData.run_id && f.camera === cam ? f : null;
+    set({
+      activeCamera,
+      frameData: reuse(insetFrame, activeCamera),
+      insetFrame: reuse(frameData, otherCamera(activeCamera)),
+    });
     frameScheduler.invalidateDisplay();
+    insetScheduler.invalidateDisplay();
     requestFrame();
   },
+  swapCameras: () => get().setActiveCamera(otherCamera(get().activeCamera)),
   frameData: null,
   loadingFrame: false,
+  insetFrame: null,
 
   comparePreset: "e4_feedback_vs_open",
   compareData: null,

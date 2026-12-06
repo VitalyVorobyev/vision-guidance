@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import type { FrameResponse } from "../types/api";
+import {
+  ALL_LAYERS,
+  layerOf,
+  nextCorner,
+  otherCamera,
+  overlayPoints,
+  overlayPolylines,
+  primaryCamera,
+} from "./frameOverlay";
+
+function frame(camera: "eih" | "ext"): FrameResponse {
+  return {
+    camera,
+    overlay: {
+      polylines: [
+        { label: "semantic_prior", points: [[0, 0], [10, 0], [10, 10]], closed: true },
+        { label: "refined_contour", points: [[1, 1], [2, 2]], closed: false },
+        { label: "uncertainty_2sigma", points: [[3, 3], [4, 4]], closed: false },
+      ],
+      points: [
+        { u: 5, v: 5, valid: true },
+        { u: 6, v: 6, valid: false },
+      ],
+    },
+  } as unknown as FrameResponse;
+}
+
+describe("overlay", () => {
+  it("classifies server labels into layers", () => {
+    expect(layerOf("registered_model")).toBe("prior");
+    expect(layerOf("goal_features")).toBe("offset");
+    expect(layerOf("uncertainty_2sigma")).toBe("uncertainty");
+    expect(layerOf("lsd_line")).toBe("refined");
+  });
+
+  it("closes loops, dashes priors and honours visibility", () => {
+    const all = overlayPolylines(frame("eih"), ALL_LAYERS);
+    expect(all.map((p) => p.id)).toEqual(["semantic_prior", "refined_contour", "uncertainty_2sigma"]);
+    expect(all[0]!.points).toHaveLength(8);
+    expect(all[0]!.dash).toBeDefined();
+    const noPrior = overlayPolylines(frame("eih"), { ...ALL_LAYERS, prior: false });
+    expect(noPrior.map((p) => p.id)).not.toContain("semantic_prior");
+  });
+
+  it("draws pose-reach error lines on the wrist camera only", () => {
+    const pose = { goal_pixels: [[7, 7], [8, 8]] } as never;
+    expect(overlayPolylines(frame("eih"), ALL_LAYERS, pose).filter((p) => p.id.startsWith("err_"))).toHaveLength(2);
+    expect(overlayPolylines(frame("ext"), ALL_LAYERS, pose).filter((p) => p.id.startsWith("err_"))).toHaveLength(0);
+  });
+
+  it("keeps invalid stations as points", () => {
+    expect(overlayPoints(frame("eih"), ALL_LAYERS).map((p) => p.valid)).toEqual([true, false]);
+    expect(overlayPoints(frame("eih"), { ...ALL_LAYERS, stations: false })).toEqual([]);
+  });
+});
+
+describe("camera layout", () => {
+  it("leads with the camera that drives perception", () => {
+    expect(primaryCamera("e1_external_line_open_loop")).toBe("ext");
+    expect(primaryCamera("e4_eye_in_hand_contour_follow")).toBe("eih");
+    expect(primaryCamera("g1_pose_reach_pbvs")).toBe("eih");
+    expect(otherCamera("eih")).toBe("ext");
+  });
+
+  it("cycles the inset clockwise through all four corners", () => {
+    let c = nextCorner("top-right");
+    const seen = new Set([c]);
+    for (let i = 0; i < 3; i++) seen.add((c = nextCorner(c)));
+    expect(seen.size).toBe(4);
+    expect(c).toBe("top-right");
+  });
+});

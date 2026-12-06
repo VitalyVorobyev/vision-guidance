@@ -1,0 +1,132 @@
+/**
+ * Picture-in-picture of the second camera over the main camera stage: the image at the
+ * playhead with its own overlay. Click it (or the swap button) to make it the main view; fold
+ * it to a tab; move it to another corner. No zoom here: swap to zoom.
+ */
+
+import { useMemo } from "react";
+import { ArrowLeftRight, ChevronDown, Move } from "lucide-react";
+import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useViewStore } from "../store/useViewStore";
+import {
+  ALL_LAYERS,
+  LAYER_COLOUR,
+  nextCorner,
+  otherCamera,
+  overlayPoints,
+  overlayPolylines,
+  type InsetCorner,
+} from "../lib/frameOverlay";
+
+const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
+
+/** Bottom corners sit above the stage toolbar and readout. */
+const CORNER_CLASS: Record<InsetCorner, string> = {
+  "top-left": "top-2 left-2",
+  "top-right": "top-2 right-2",
+  "bottom-left": "bottom-14 left-2",
+  "bottom-right": "bottom-14 right-2",
+};
+
+function pathOf(points: number[]): string {
+  let d = "";
+  for (let i = 0; i + 1 < points.length; i += 2) d += `${i === 0 ? "M" : "L"}${points[i]},${points[i + 1]}`;
+  return d;
+}
+
+export function CameraInset() {
+  const activeCamera = useGuidanceStore((s) => s.activeCamera);
+  const frame = useGuidanceStore((s) => s.insetFrame);
+  const pose = useGuidanceStore((s) => s.runData?.pose_reach);
+  const swapCameras = useGuidanceStore((s) => s.swapCameras);
+  const folded = useViewStore((s) => s.insetFolded);
+  const setFolded = useViewStore((s) => s.setInsetFolded);
+  const corner = useViewStore((s) => s.insetCorner);
+  const setCorner = useViewStore((s) => s.setInsetCorner);
+
+  const camera = otherCamera(activeCamera);
+  const label = CAMERA_LABEL[camera];
+  // Only ever this camera's frame: during a swap the store may briefly hold the old one.
+  const shown = frame && frame.camera === camera ? frame : null;
+  const lines = useMemo(() => (shown ? overlayPolylines(shown, ALL_LAYERS, pose) : []), [shown, pose]);
+  const points = useMemo(() => (shown ? overlayPoints(shown, ALL_LAYERS) : []), [shown]);
+
+  const place = `pointer-events-auto absolute z-10 ${CORNER_CLASS[corner]}`;
+
+  if (folded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setFolded(false)}
+        className={`${place} rounded-control border border-line bg-surface/90 px-2 py-1 text-[11px] font-medium text-fg shadow-sm backdrop-blur-xs hover:bg-surface`}
+        title={`Show the ${label.toLowerCase()} camera in a corner`}
+      >
+        {label} ▸
+      </button>
+    );
+  }
+
+  const w = shown?.width ?? 4;
+  const h = shown?.height ?? 3;
+  const r = Math.max(1.5, w / 110);
+  const iconButton =
+    "grid size-5 place-items-center rounded text-fg-muted hover:bg-line/60 hover:text-fg focus-visible:outline-2 focus-visible:outline-signal";
+
+  return (
+    <figure
+      className={`${place} w-[30%] max-w-[300px] min-w-[150px] overflow-hidden rounded-control border border-line bg-surface shadow-md`}
+      aria-label={`${label} camera inset`}
+    >
+      <figcaption className="flex h-6 items-center gap-1 border-b border-line px-1.5 text-[11px]">
+        <span className="min-w-0 flex-1 truncate font-medium text-fg">{label}</span>
+        <button type="button" className={iconButton} onClick={swapCameras} aria-label={`Make ${label} the main view`} title="Swap with the main view">
+          <ArrowLeftRight className="size-3.5" />
+        </button>
+        <button type="button" className={iconButton} onClick={() => setCorner(nextCorner(corner))} aria-label="Move to the next corner" title="Move to the next corner">
+          <Move className="size-3.5" />
+        </button>
+        <button type="button" className={iconButton} onClick={() => setFolded(true)} aria-label="Fold the inset" title="Fold">
+          <ChevronDown className="size-3.5" />
+        </button>
+      </figcaption>
+      <button
+        type="button"
+        onClick={swapCameras}
+        className="relative block w-full bg-ground"
+        style={{ aspectRatio: `${w} / ${h}` }}
+        title="Swap with the main view"
+        aria-label={`${label} camera at the playhead; click to make it the main view`}
+      >
+        {shown ? (
+          <>
+            <img
+              src={`data:image/png;base64,${shown.png_base64}`}
+              alt=""
+              className="absolute inset-0 h-full w-full"
+              style={{ imageRendering: "pixelated" }}
+              draggable={false}
+            />
+            <svg viewBox={`0 0 ${w} ${h}`} className="absolute inset-0 h-full w-full" aria-hidden>
+              {lines.map((l) => (
+                <path
+                  key={l.id}
+                  d={pathOf(l.points)}
+                  fill="none"
+                  stroke={l.stroke}
+                  strokeWidth={1.5}
+                  vectorEffect="non-scaling-stroke"
+                  {...(l.dash ? { strokeDasharray: l.dash.join(" ") } : {})}
+                />
+              ))}
+              {points.map((p) => (
+                <circle key={p.id} cx={p.x} cy={p.y} r={r} fill={p.valid ? LAYER_COLOUR.stations : "#ef4444"} />
+              ))}
+            </svg>
+          </>
+        ) : (
+          <span className="absolute inset-0 grid place-items-center text-[11px] text-fg-muted">Loading…</span>
+        )}
+      </button>
+    </figure>
+  );
+}

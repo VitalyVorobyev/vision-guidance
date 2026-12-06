@@ -5,8 +5,9 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { InsetCorner } from "../lib/frameOverlay";
 
-export type InsetCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type { InsetCorner };
 /** Where the 3D view looks from: free orbit, or through the external camera. */
 export type Viewpoint = "orbit" | "external";
 
@@ -35,7 +36,8 @@ export const useViewStore = create<ViewState>()(
       setViewpoint: (viewpoint) => set({ viewpoint }),
       insetFolded: false,
       setInsetFolded: (insetFolded) => set({ insetFolded }),
-      insetCorner: "top-right",
+      // Top-right holds the "showing previous run" pill.
+      insetCorner: "top-left",
       setInsetCorner: (insetCorner) => set({ insetCorner }),
       browserOpen: false,
       setBrowserOpen: (browserOpen) => set({ browserOpen }),
