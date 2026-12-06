@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: live WebAssembly demos in the book (`feat/book-wasm-demos`, 2026-12-06).
+Last updated: book chapter 11 and corrections of rows that the code contradicts (`docs/book-complete`, 2026-12-06).
 
 ## Evidence Level (read this first)
 
@@ -29,7 +29,7 @@ Wall-clock figures are those recorded when each result was first added (debug te
 
 ## Documentation: the book
 
-`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–10 and 12, experiments catalogue (all 30 scenarios), references. Stub marked "not yet written": chapter 11. Chapters 6–10 and 13 list the disagreements between this file and the code that were found while writing them. Chapters 6–10 add single-run observations and a few extra-seed runs (policy ablation seeds 407–410, active viewpoint seeds 506–509, covariance consistency under glare); each is described with its provenance in the chapter that uses it, and those made with a scratch program are marked as not reproducible by a repository command. The first part added three single-run observations, all reproducible with the commands printed in the book:
+`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–12, experiments catalogue (all 30 scenarios and the L1 study), references. Chapter 11 (learned perception) describes the L1 study below and quotes the output of `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout`; its two figures are computed from the committed `results.json` by `book/scripts/make_figures_ch11.py`. Chapters 6–10 and 13 list the disagreements between this file and the code that were found while writing them. Chapters 6–10 add single-run observations and a few extra-seed runs (policy ablation seeds 407–410, active viewpoint seeds 506–509, covariance consistency under glare); each is described with its provenance in the chapter that uses it, and those made with a scratch program are marked as not reproducible by a repository command. The first part added three single-run observations, all reproducible with the commands printed in the book:
 
 - **Camera retreat (tier A, `g1_pose_reach_wide_start`, seed 1004, with the filter):** IBVS backs away to a stand-off error of 134.8 mm at 0.72 s and still succeeds (path 258.6 mm); hybrid 2.5D and PBVS do not retreat (paths 43.6 mm and 30.9 mm). Seed 1109 with IBVS and the filter: part leaves the image, singularity guard (minimum manipulability 0.00004), latched stop 552.7 mm from the goal.
 - **Success by start rotation (tier A, `g1_pose_reach_wide_start`, N = 200, base seed 1000):** every failure of IBVS with the filter (30/200) has a start rotation of at least 130°; grouped counts are in book chapter 5.
@@ -75,10 +75,21 @@ Two demos run the workspace's Rust code in the reader's browser ([ADR 0011](adr/
 | `e2_unknown_contour_suite` (`kidney`) | B | 202 | — | 0.028 (vs 0.348 stair) | — | `max 0.101 mm`, large-offset `Fold` detected |
 | `e2_unknown_contour_suite` (`bracket_l`) | B | 202 | — | 0.042 (vs 0.372 stair) | — | `max 0.188 mm`, concave L-corner tracked |
 | `e2_unknown_contour_suite` (`plate_with_hole`) | B | 202 | — | 0.036 (vs 0.372 stair) | — | `holes_detected = 1` |
-| `e2_unknown_contour_suite` (`plate_with_distractor`) | B | 202 | — | 0.039 (vs 0.364 stair) | — | `distractors_ignored = 1` |
+| `e2_unknown_contour_suite` (`plate_with_distractor`) | B | 202 | — | 0.039 (vs 0.364 stair) | — | `distractors_ignored = 1`; the large-offset test reports no defect for this shape (`fold_detected=false`) and the suite still passes, because that flag is not part of its criterion |
+| `e2_unknown_contour_suite` (`vg-cli run`, robot follows the kidney outline open-loop) | B | 202 | 0.99 s | 0.543 / max 0.691 | 6.065 | **`success=false`: yaw RMS 6.065° > gate 4.0°** (cross-track passes its 1.0 mm gate). The four rows above come from `vg-cli e2-suite`, which scores extraction only |
 | `e4_eye_in_hand_contour_follow` (Closed-Loop) | B | 401 | 4.49 s / ~4.2 s | 0.485 / max 2.745 | 2.938 | Unseen `Kidney`, `20 Hz` `EdgeTracker`, `4.5 mm / 2 deg` step shift; `final 0.272 mm`, **3.02×** lower RMS than open-loop |
-| `e4_open_loop_baseline` | B | 401 | 4.49 s / ~260 ms | 1.466 / max 3.334 | 3.368 | Same disturbance without live feedback (`final 3.334 mm`, gate failed) |
+| `e4_open_loop_baseline` | B | 401 | 4.49 s / ~260 ms | 1.466 / max 3.334 | 3.368 | Same disturbance without live feedback (`final 3.334 mm`). Fails both inherited gates: cross-track 1.466 > 1.0 mm and yaw 3.367° > 3.0° |
 | `e4_occlusion_hold_stop` | B | 403 | 2.49 s / ~2.2 s | 0.223 / max 0.248 | 2.190 | Full-frame occlusion triggers `Hold` -> latched `Stopped` |
+
+**E4 under added delay** (`vg-cli sweep e4_eye_in_hand_contour_follow --delays-ms 0,40,80,120,160,200,240,280`; tier B, seed 401, one run per delay, no estimator). The scenario's own delay is 15 ms, at which it passes with a yaw RMS of 2.938° against a 3.0° gate.
+
+| Delay (ms) | 0 | 40 | 80 | 120 | 160 | 200 | 240 | 280 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Cross-track RMS (mm) | 0.430 | 0.541 | 0.633 | 0.721 | 0.799 | 0.899 | 1.253 | 2.904 |
+| Yaw RMS (deg) | 2.317 | 3.346 | 4.000 | 4.614 | 5.186 | 5.964 | 15.667 | 0.385 |
+| `success` | true | false | false | false | false | false | false | false |
+
+From 40 ms on the run fails its **yaw** gate (3.0°) while cross-track stays inside 1.0 mm up to 200 ms. At 240 ms the observation age straddles `max_stale_s` and the controller alternates between tracking and hold; at 280 ms every observation is stale and the controller stops (the small yaw value belongs to a stopped robot).
 
 ### PR #5 Perturbation Baselines (`vg-cli bench --release`, `base_seed = 500`, 3 seeds per row)
 
@@ -99,7 +110,21 @@ Three seeds are enough for regression tracking, not for a success-rate claim. "B
 | `e4_eye_in_hand_contour_follow` | `0.25 mm / 0.15 deg` | 401 | — | — | 0.221 | 100.0% | Still conservative (NEES ≈ 0.2, coverage 100 % instead of 95 %) |
 | `e4_uncertainty_ablation` (`Nominal`) | None | 406 | 0.267 / 0.566 | 701.5 | — | — | Glare + low contrast without covariance modulation |
 | `e4_uncertainty_ablation` (`Heuristic`) | None | 406 | 0.131 / 0.325 | 405.5 | — | — | Holds on raw `support < 0.72` or `rms > 1.8 px` |
-| `e4_uncertainty_ablation` (`CovarianceAware`) | None | 406 | 0.252 / 0.521 | 737.5 | — | — | Beats `Nominal` CT RMS & max by a small margin; worse than `Heuristic` on RMS, max and jerk |
+| `e4_uncertainty_ablation` (`CovarianceAware`) | None | 406 | 0.252 / 0.521 | 737.5 | 0.078 | 100.0% | Beats `Nominal` CT RMS & max by a small margin; worse than `Heuristic` on RMS, max and jerk |
+| `e4_harsh_photometric` | None | 404 | 0.492 / 2.821 | — | 0.020 | 100.0% | Conservative |
+| `e4_active_glare_avoidance` (active view) | None | 505 | 0.778 / 1.709 | — | **4.252** | **63.5%** | **Overconfident.** Lateral perception error RMS 0.886 mm with mean −0.598 mm while the reported sigma stays at 0.340–0.362 mm |
+| `e3_multirate_occlusion_recovery` | None | 303 | 2.412 / 7.376 | — | **4.122** | 98.3% | Mean NEES above 1: large errors around the part jump |
+| `e0_calibration_mismatch` (tier A) | `3 mm / 1.5 deg` | 104 | 3.281 / 3.325 | — | **102.1** | **0.0%** | A hand-eye error far larger than its prior (0.34 mm) is not covered at all |
+
+How to reproduce the NEES and coverage columns: the first two rows and the three ablation cross-track figures are printed by `cargo test --release -p vg-eval --test uncertainty_control -- --nocapture`; every other row is `nees_mean` and `uncertainty_coverage_95_pct` in the summary of the log written by `vg-cli run <scenario> --out log.json` (one run each, seeds as listed). NEES is accumulated per control step (each camera frame counted for every step it is in use) and the coverage is lateral only.
+
+Corrections to the reading of this table:
+
+- **The covariance is not calibrated in either direction.** It is conservative on clean scenes (NEES 0.018–0.22) and overconfident where the edge is displaced by glare or the calibration error exceeds its prior (NEES 4–102, coverage 63.5 % and 0 %). The reported lateral sigma is 0.3407–0.3408 mm on every frame of `e4_eye_in_hand_contour_follow`: it is almost entirely the constant calibration term.
+- **The ablation is confounded.** The runner switches the tracker's glare-station rejection off for the `Nominal` policy only (`reject_glare_stations = policy != Nominal` in `image_runner.rs`), so that row differs from the other two in perception as well as in control.
+- **The heuristic row is not comparable on throughput.** From a scratch program that called `run_scenario` with the policy changed (not reproducible with a repository command; the test prints only the RMS figures): the heuristic policy commands `Hold` on 300 of 450 steps and ends at `final_progress_frac` 0.096, against 0.284 (nominal) and 0.273 (covariance-aware, also given by the CLI log). Its lower RMS is bought with a third of the travel.
+- **Seed-to-seed variation exceeds the nominal / covariance-aware margin.** Same scratch program, seeds 407–410, cross-track RMS nominal / covariance-aware: 0.308 / 0.293, 0.251 / 0.274, 0.253 / 0.259, 0.288 / 0.263 mm. Covariance-aware is better on three of five seeds including 406. Not reproducible with a repository command.
+- **Fixed-view figures under glare** (NEES 2.04, coverage 59.0 %, error RMS 0.686 mm for `e4_active_glare_avoidance` with the active view switched off) also come from that scratch program.
 
 ### PR #7 E3 Dynamic Tracking & Multirate Recovery (tier B, synthetic image)
 
@@ -108,8 +133,15 @@ Three seeds are enough for regression tracking, not for a success-rate claim. "B
 | `e3_dynamic_constant_velocity` | Delayed Baseline (no EKF, 40 ms delay) | 301 | 0.900 | 0.81 | Type-1 velocity lag on moving/rotating Kidney |
 | `e3_dynamic_constant_velocity` | **Darboux EKF Delay Comp** (`use_ekf_delay_comp`) | 301 | **0.142** | **0.70** | **6.34× lower CT RMS** than uncompensated delayed feedback |
 | `e3_dynamic_sinusoidal` | Sinusoidal (`6.5 mm @ 0.35 Hz`, `35±8 ms` delay) | 302 | 0.360 | 2.80 | Tracks oscillating workpiece within gate |
-| `e3_multirate_occlusion_recovery` | `0.5 s` occlusion + `7.5/3.5 mm` jump + `4 Hz` `ShapeMatcher` | 303 | 2.412 | — | `recoveries = 4`, `accepted_tier3 = 2`, mean recovery `0.128 s` |
+| `e3_multirate_occlusion_recovery` | `0.5 s` occlusion + `7.5/3.5 mm` jump + `4 Hz` `ShapeMatcher` | 303 | 2.412 | 3.06 | Gate 2.5 mm / 4.0°. `recovery_count = 4`, `accepted_tier3 = 2` (at 1.09 s, shift 0.1 mm, and 1.34 s, shift 6.6 mm), mean recovery `0.128 s`. See the notes below the table |
 | `e3_false_proposal_rejection` | 3 adversarial `+28/-22 mm, +25 deg` global proposals | 304 | 0.476 | — | `rejected = 3/3`, **`false_recovery_count = 0`** (the gate now fails if this is ever non-zero) |
+
+Notes on the recovery rows (from the logs written by `vg-cli run <scenario> --out log.json`; tier B, one run each):
+
+- **Both accepted tier-3 proposals in `e3_multirate_occlusion_recovery` were verified against a frame from before the part jump.** The occlusion lasts 0.85–1.35 s and the jump is at 1.05 s; both acceptances (1.09 s, 1.34 s) fall inside the occlusion. The gate needs an eye-in-hand image and the runner gives it the last *unoccluded* one (`latest_unoccluded_eih`), taken before 0.85 s; the accepted observation is stamped with the current time. The run ends 0.029 mm from the edge, but the scenario does not show that the gate checked a proposal against the live image.
+- **`recovery_count` counts every transition from an unusable to a usable observation**, including the first frame after start-up. It is 1 in every undisturbed image scenario, 9 in `e4_servo_lag_burst_loss` (one per burst of dropped frames; 20 over the three bench seeds) and 19 in `e4_active_glare_avoidance`. It is not a count of recoveries from loss of the target.
+- **Recovery tier 2 (local re-registration) does not fire in either E3 recovery scenario.** It fires in one scenario of the repository, `e4_active_glare_avoidance`: 18 `tier2_local_recovered` events (seed 505). No run compares tracking with and without it. (An earlier note in the book said tier 2 fired in no scenario; that was wrong and is corrected.)
+- `e3_false_proposal_rejection`: rejections at 0.99 s (distance test, 28.6 mm > 24 mm) and at 1.89 s and 2.78 s (local tracker check); one genuine proposal accepted at 2.34 s (shift 3.8 mm). The injected proposal is 36 mm and 25° from the truth; a false proposal close to a real edge is not tested.
 
 ### PR #8 E2 Coarse-Prior Refinement Ablation & E6 Prior-Guided Acquisition (tier B, synthetic image)
 
@@ -131,8 +163,8 @@ Three seeds are enough for regression tracking, not for a success-rate claim. "B
 |---|---:|---:|---:|---:|---:|---|
 | `e5_tilted_plane_laser` | 501 | **0.038** | 0.010 | 0.037 | **0.01** | `9/-10 deg` tilted V-groove plane, **0 normal flips** |
 | `e5_curved_surface_seam` | 502 | **0.255** | 0.020 | 0.254 | **1.61** | `R = 280 mm` cylindrical panel + `8 deg` roll, **0 normal flips** |
-| `e5_laser_calib_mismatch` | 503 | 14.799 | 0.010 | 14.799 | — | Observable 3D standoff bias under `1.5 deg / 2.2 mm` laser-sheet mismatch |
-| `e5_grazing_ray_guard` | 504 | — | — | — | — | `grazing_rejected = 6250`, cleanly latches `Hold -> Stopped` |
+| `e5_laser_calib_mismatch` | 503 | 14.799 | 0.054 | 14.799 | 0.23 | Stand-off bias under `1.5 deg / 2.2 mm` laser-sheet mismatch (final 15.96 mm). The loop cannot observe it, and the gate (6 mm cross-track, 6°) does not test stand-off, so the run prints `success=true`. Cross-track corrected from 0.010 (`vg-cli run e5_laser_calib_mismatch`: `rms=0.0542mm`) |
+| `e5_grazing_ray_guard` | 504 | — | — | — | — | `grazing_rejected = 6250`. **The run never tracks:** no valid observation at any of the 250 steps, `Hold` from step 0, latched `Stopped` at 0.50 s, the robot does not move. It shows refusal from the start, not a transition from tracking into a grazing condition |
 
 ### PR #10 Active Viewpoint, Replay Ingestion Path & Log Comparison Contract
 
@@ -325,7 +357,8 @@ Evidence:
 - All results are tier A or B simulation. Learned-model evidence is limited to the offline L1 acquisition study on tier B images (36 held-out scenes, two part shapes, one seed set; the learned advantage is confined to procedural glare and the classical side had no glare remedy). There is no real-image, physically rendered, embedded-device or hardware evidence (see "Evidence Level" above).
 - The simulated prior is truth-derived. `PerturbedMaskPriorProvider` lives in `vg-perception` and is fed a truth-projected polygon by `vg-eval`; refinement and control see only its degraded output, but the provider would sit more honestly outside `vg-perception`. Its `confidence = 0.91` is a constant, not an estimate.
 - Single-seed comparisons: the active-view margin (0.034 mm), the covariance-aware vs nominal margin (0.015 mm) and all E3/E5/E6 rows come from one seed each.
-- The propagated covariance is conservative, not calibrated (mean NEES 0.018–0.221, 95 % coverage 100 %). The covariance-aware policy does not beat the heuristic hold policy on `e4_uncertainty_ablation`.
+- The propagated covariance is not calibrated: conservative on clean scenes (mean NEES 0.018–0.221, 95 % coverage 100 %), overconfident under strong glare (`e4_active_glare_avoidance`: NEES 4.25, coverage 63.5 %) and under a calibration error larger than its prior (`e0_calibration_mismatch`: NEES 102, coverage 0 %). The covariance-aware policy does not beat the heuristic hold policy on `e4_uncertainty_ablation`; that ablation is confounded (the nominal row also disables glare-station rejection) and the heuristic row holds on two thirds of the steps (section "PR #6").
+- `e4_eye_in_hand_contour_follow` passes its yaw gate by 0.06° (2.938° against 3.0°) and fails it under any added delay of 40 ms or more (delay sweep above).
 - `compare_desktop_vs_device` does not compare angular twist, joint commands, yaw observations or timing.
 - The replay manifest's `fidelity` field is declared by the dataset author and copied into the log unverified.
 
@@ -333,7 +366,16 @@ Scenario and gate defects (open; tracked in [`docs/ROADMAP.md`](../ROADMAP.md), 
 
 - `e2_unknown_contour_suite` sets `contour_offset_mm = -3` but follows the un-offset contour.
 - On the E5 laser scenarios the Studio's `dropout_enabled` and `disturbance_mm` controls are silent no-ops (the laser runner reads neither the occlusion window nor `object_motion`).
-- `e4_open_loop_baseline` carries the same 1.0 mm gate as the closed-loop run and therefore always reports a failed gate.
+- `e4_open_loop_baseline` carries the gates of the closed-loop run (1.0 mm, 3.0°) and therefore always reports a failed gate (it fails both).
+- `vg-cli run e2_unknown_contour_suite` fails its yaw gate (6.065° > 4.0°); only the extraction suite (`vg-cli e2-suite`) passes. The suite's `fold_defect_detected_on_large_offset` flag is "any offset defect", is false for `plate_with_distractor`, and is not part of the pass criterion.
+- Estimator (`vg-control/src/estimator.rs`): the yaw measurement noise is `var_yaw_deg2.max(0.25).to_radians().powi(2)`, which converts a variance in deg² as if it were an angle and then squares it; the filter is linear although named EKF; the yaw state is overwritten by the measurement after each update; `pose_history` is recorded and never read.
+- `mahalanobis_gate_sq = 11.34` is documented as chi-square with 2 degrees of freedom; it is the 99 % point for 3. The gate compares consecutive measurements, not a filter innovation. With the estimator on, observations are passed on with `support = 1.0`, so the heuristic policy can never hold.
+- Covariance model (`track_local_edge`): `table_z_sigma_mm` is never read, `cov_lat_yaw` is always 0, and the direction variance is divided by √N where a line fit gives 1/N.
+- `SafetyMonitor` has no reset method, although ADR 0003 says `Stopped` "requires explicit reset"; a new controller must be constructed. The staleness test `age > max_stale_s` has no hysteresis: at an age equal to the limit a step tracks or holds depending on floating-point rounding (book chapter 8, 240 ms case).
+- The tier-3 re-acquisition gate verifies against the last unoccluded frame, which can predate the event, and stamps the accepted observation with the current time. `recovery_count` includes start-up (section "PR #7").
+- Replay logs (`run_replay_dataset`) fill `true_world_se3_tcp` and `true_world_se3_cam` with the *assumed* camera pose.
+- `ActiveViewpointOptimizer` is a fixed-direction rule, not an optimiser, and with the default `relax_rate_rad_s = 0` it never returns to the perpendicular view.
+- The upstream `LsdDetector` used by `extract_line_lsd` is LSD-like (no rectangle refinement, different NFA constants), not the published algorithm; scenario text calls it LSD.
 - `RunSummary::prior_provenance` embeds a wall-clock time, so that string differs between otherwise bit-identical runs.
 - `Cargo.lock` is git-ignored; only the two upstream Git revisions are pinned.
 - CI does not run the Studio unit tests (`bun run test`). (The sidecar's model-free `pytest` runs in CI job `ml`.)

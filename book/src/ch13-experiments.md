@@ -3,7 +3,8 @@
 This catalogue lists the 30 scenarios of the repository (`vg-cli list`): what each is
 for, how it is set up, the command that runs it, its pass criterion (the *gate*), the
 measured result with its evidence tier, seed and number of trials, and its known
-defects.
+defects. One further entry, L1, is the offline study of learned priors, which is not a
+scenario.
 
 Conventions:
 
@@ -187,7 +188,7 @@ Reach with Guidance-Law Comparison".
 | **Command** | `vg-cli e2-hybrid`; single run: `vg-cli run e2_hybrid_textured_ablation` |
 | **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 3.0° |
 | **Result** | acquisition error: threshold 94.5 mm (wrong object), prior + refinement 0.474 mm. Execution: unrefined prior 1.414 mm RMS (max 2.917), refined 0.457 mm RMS (max 0.576), ratio 3.09; yaw RMS 2.94°. The frozen-file variant is identical. **Tier B, seed 203, one run each** of 3.2 s |
-| **Note** | No learned model is involved. The prior cannot select the wrong object, by construction; the threshold row and the prior row are therefore not a comparison of two methods on equal terms. The yaw result is 0.06° inside its gate |
+| **Note** | No learned model is involved in this scenario (real models are compared in the L1 entry below). The prior cannot select the wrong object, by construction; the threshold row and the prior row are therefore not a comparison of two methods on equal terms. The yaw result is 0.06° inside its gate |
 | **Used in** | chapters 6 and 11 |
 
 ## E3: moving parts and recovery (tier B)
@@ -416,6 +417,21 @@ learned model in these runs.
 | **Note** | No recorded image and no device log exist. The comparison covers linear twist only (chapter 12) |
 | **Used in** | chapter 12 |
 
+## L1: offline learned-prior study (tier B)
+
+This is not one of the 30 scenarios. It is an acquisition study on single static
+images, evaluated by its own command.
+
+| | |
+|---|---|
+| **Goal** | Does a pretrained segmentation or feature model find the right part where classical acquisition fails, at equal accuracy after the common classical refinement? |
+| **Setup** | 49 overhead images: the E2 cluttered frame and 16 each of `clutter`, `low_contrast` and `glare`; target kidney or L-bracket among 2–3 distractors. Development split 13 scenes, held-out split 36 (seeds 7004–7015, 7104–7115, 7204–7215). Models run offline on CPU and write frozen prior files: SAM 3 (`facebook/sam3` @ `3c879f39…`, SAM License), SAM 2.1 Hiera tiny (`facebook/sam2.1-hiera-tiny` @ `de431c40…`, Apache-2.0), DINOv3 ViT-S/16 (`facebook/dinov3-vits16-pretrain-lvd1689m` @ `114c1379…`, DINOv3 License). Operator input: one simulated click per scene, one phrase per part, or one teach image per part |
+| **Command** | `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout` (no model runs); as a test: `cargo test -p vg-eval --test l1_learned_priors` |
+| **Gate** | written before the held-out run: failure = no contour or symmetric boundary RMS > 2.0 mm; a learned refined row passes with strictly fewer failures than the classical method given the same operator input, and mean RMS on common scenes at most 0.02 mm above it |
+| **Result** | failures on 36 held-out scenes: old Otsu baseline 28; flattened classical 11 with shape selection and 11 with a click (0/24 on clutter and low contrast, 11/12 on glare); SAM 2.1 tiny by click 3; SAM 3 by click 3; SAM 3 by text 7; DINOv3 then SAM 2.1 10; DINOv3 then classical component 15; DINOv3 alone 18. DINOv3 selected the right object in 29/36. Refined RMS on common scenes 0.117–0.119 mm for the learned rows, 0.19–0.21 mm for the comparators. **Tier B, N = 36, one image per scene** |
+| **Known defects** | Four rows pass the gate; only the two click rows differ from their comparator beyond chance (sign test p = 0.021 and 0.008; text 0.29; DINOv3 then SAM 2.1 1.0), and the gate did not require significance. The learned advantage is confined to procedural glare, against a classical side with no glare remedy. Two part shapes. The click is simulated from ground truth and declared as operator input. Acquisition only: nothing is closed-loop. The order "gate first, held-out run second" rests on time stamps, not on version history |
+| **Used in** | chapter 11 |
+
 ## What these experiments do not establish
 
 - Nothing here is tier C, R or L: no physically rendered image, no real image and no
@@ -427,4 +443,5 @@ learned model in these runs.
   seeds (the benchmark).
 - Single-run results are one seed each; they illustrate mechanisms and are not
   statistics. Several pass their gate by a small margin, as noted in the entries.
-- No learned model has run in any scenario of this catalogue.
+- No learned model runs in any of the 30 scenarios. The L1 study is offline, on single
+  tier B images, with 36 held-out scenes.

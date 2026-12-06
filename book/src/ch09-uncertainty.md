@@ -433,6 +433,10 @@ a damaged image.
   construction.
 - **Not calibrated.** NEES 0.018 on clean images (conservative), 2–4 under strong
   glare (overconfident). All single runs, tier B.
+- **A calibration error larger than its prior makes it grossly overconfident.** In the
+  tier A scenario `e0_calibration_mismatch` (3 mm and 1.5° hand-eye error against a
+  prior of 0.34 mm) the logged summary gives a mean NEES of 102 and a coverage of 0 %
+  (seed 104, one run; `nees_mean` in the log written with `--out`).
 - **Bias is treated as variance.** Hand-eye uncertainty is added to the variance of
   every frame. It is constant over a run and cannot be averaged out or gated.
 - **NEES and coverage are counted per control step**, which repeats each frame; the
