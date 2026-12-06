@@ -7,7 +7,7 @@
 //! What is compared, per aligned step: observed lateral error, propagated lateral sigma,
 //! the three **linear** components of the commanded TCP twist, `ObservationStatus` and
 //! `ControllerStatus`. Angular twist components, joint commands and timing are **not**
-//! compared (known gap, tracked in `docs/ROADMAP.md`, embedded track).
+//! compared (known gap, roadmap item E2 in `docs/ROADMAP.md`).
 
 use serde::{Deserialize, Serialize};
 use vg_core::ExperimentLog;

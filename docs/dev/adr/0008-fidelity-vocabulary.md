@@ -42,4 +42,4 @@ Rules:
 - Every results table in `docs/dev/status.md` carries a tier column, and rows that depend on a simulated prior, on synthetic replay, or on the comparison self-test say so.
 - `FidelityTier::code()` returns the tier letter for CLI and reports; the Studio shows "Tier A · analytical" / "Tier B · synthetic image".
 - The `FidelityTier` enum and its serialised names are unchanged, so saved logs remain readable.
-- Tiers C, R and L are roadmap items (`docs/ROADMAP.md`, tracks 4 and 5), not capabilities.
+- Tiers C, R and L are roadmap items (`docs/ROADMAP.md`, tracks 4 and 5, milestone M3 and later), not capabilities.
