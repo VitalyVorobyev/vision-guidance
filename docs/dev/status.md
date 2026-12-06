@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: G1 pose reach with guidance-law comparison (`feat/pose-reach-guidance-laws`, 2026-12-05).
+Last updated: live WebAssembly demos in the book (`feat/book-wasm-demos`, 2026-12-06).
 
 ## Evidence Level (read this first)
 
@@ -36,6 +36,23 @@ Wall-clock figures are those recorded when each result was first added (debug te
 - **Cause of the 240 ms delay limit (tier B, `g1_pose_reach_nominal`, seed 702, `--delay-ms 240`):** the loop is not unstable. Observation age cycles between 240 ms and about 270 ms around `max_stale_s` = 250 ms, so the law alternates between tracking (233 of 500 steps) and hold (267), and ends 47.7 mm (IBVS) or 49.1 mm (PBVS) from the goal. At 320 ms every observation is stale and the law stops after 0.5 s. One seed only.
 
 Build: `mdbook build book` (`mdbook` 0.4.52, `mdbook-katex` 0.9.4; `mdbook-linkcheck` 0.7.7 for the link check). The rendered pages were checked in a browser for math, figures and tables. The CI job and the Pages workflow have not run yet; nothing is published.
+
+### Live demos (WebAssembly)
+
+Two demos run the workspace's Rust code in the reader's browser ([ADR 0011](adr/0011-wasm-demo-boundary.md)); both are tier A.
+
+| Demo | Chapter | What runs |
+|---|---|---|
+| Guidance laws on one situation | 5, "Try it: the laws side by side" | `vg_eval::run_pose_reach` on `g1_pose_reach_reference` with adjustable pixel noise, hand-eye stand-off error, delay, start box, seed, laws and pose filter; error curves, stand-off curve, image-plane feature tracks, outcome table, and a convergence-basin scatter over N seeds (`1000 + k`) |
+| Damped least squares near a singularity | 3, "Live: the accuracy against joint-speed trade" | `DlsVelocityResolver::resolve` and `DlsConfig::damping` along a joint sweep of the UR5e through the elbow or the wrist singularity, with sliders for `lambda_min`, `lambda_max`, `w0` and the joint speed limit |
+
+- **Feasibility:** all library crates compile to `wasm32-unknown-unknown` with the pinned upstream revisions; no upstream change was needed. Two changes to existing crates, neither affecting native results: `vg-eval::pose_reach` reads wall time through a `WallClock` that reports `0.0` on wasm (`Instant::now()` panics there), and the damping schedule is now the public `DlsConfig::damping`, called by `resolve`. Four `vg-cli run … --out` logs (`g1_pose_reach_reference --law ibvs`, `g1_pose_reach_wide_start --seed 1109 --law ibvs --estimator`, `g1_pose_reach_calib_mismatch --law pbvs`, `e0_pbvs_converge`) are identical before and after the change apart from the wall-clock fields.
+- **Size:** `vg_wasm_bg.wasm` 965 557 bytes, 395 567 bytes with `gzip -9` (wasm-pack 0.15.1, wasm-bindgen 0.2.130, `-Os`).
+- **Parity (native aarch64-apple-darwin against wasm32 under Node 24):** 14 cases, 87 809 numbers, 54 450 bit-identical; largest difference 9.1e-7 relative to max(1, |value|) (tolerance 1e-4), 1.5e-5 px for the `f32` feature pixels (tolerance 1e-4 px), 1.9e-6 relative for the ill-conditioned undamped joint rates (tolerance 1e-3). All booleans, counts and statuses identical. Not bit-identical because the two `libm` implementations round differently.
+- **Agreement with the CLI (checked once by hand):** the demo's batch of 50 on the wide start box without the filter gave 50, 45, 20 and 12 successes for look-then-move, PBVS, IBVS and hybrid 2.5D, the same as `vg-cli pose-reach-mc g1_pose_reach_wide_start --trials 50 --estimator off`; IBVS at seed 701 with 240 ms delay ends at 0.795 mm in both.
+- **Speed (Chromium via Playwright on the development machine, book served from localhost):** demo ready 70–80 ms after scrolling into view (chapter 5; 31–37 ms chapter 3), one 5 s run 6–7 ms, four laws 21 ms (44–52 ms for the very first four, which include warm-up), a batch of 200 runs of 8 s simulated time 1.5 s; a 240-posture DLS sweep 7 ms.
+- **Looked at, not tested automatically:** both demos in the light and navy themes at 1280 px and 400 px width; presets, sliders, law and filter switches, seed field by keyboard, batch run. A 3 mm stand-off error at seed 701 with 0.05 px noise (the preset) ends at 3.01 mm (look-then-move) and 3.00 mm (PBVS) while IBVS and hybrid 2.5D end within tolerance (0.41 mm and 0.38 mm); with the pose filter all three closed-loop laws end at 3.00 mm. With the reference noise of 0.15 px the same case gives 3.01, 3.00, 0.92 and 1.00 mm: the unfiltered image-based laws are noise-limited near the tolerance, as in the tier A table of book chapter 5. The arrow keys inside a demo move its sliders and no longer turn the page (mdBook binds them at document level).
+- **Not done:** no demo for tier B (rendering and perception are not exposed); no third demo; the CI job and the Pages workflow with the wasm steps have not run; demos were not tried in Firefox or Safari.
 
 ## Measured Experiment Results
 

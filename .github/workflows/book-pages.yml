@@ -9,6 +9,10 @@ on:
     branches: [main]
     paths:
       - "book/**"
+      # The live demos compile the workspace's Rust code to WebAssembly.
+      - "crates/**"
+      - "assets/robots/**"
+      - "Cargo.toml"
       - ".github/workflows/book-pages.yml"
   workflow_dispatch:
 
@@ -23,6 +27,9 @@ env:
   MDBOOK_VERSION: "0.4.52"
   MDBOOK_KATEX_VERSION: "0.9.4"
   MDBOOK_LINKCHECK_VERSION: "0.7.7"
+  # wasm-pack downloads the wasm-bindgen CLI matching the exact wasm-bindgen version
+  # pinned in crates/vg-wasm/Cargo.toml and the binaryen release it ships with.
+  WASM_PACK_VERSION: "0.15.1"
 
 jobs:
   build:
@@ -35,18 +42,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - name: Cache book tools
         id: book-tools
         uses: actions/cache@v4
         with:
           path: ~/.book-tools
-          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}
-      - name: Install mdbook, mdbook-katex and mdbook-linkcheck (pinned)
+          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}-wasmpack-${{ env.WASM_PACK_VERSION }}
+      - name: Install mdbook, mdbook-katex, mdbook-linkcheck and wasm-pack (pinned)
         if: steps.book-tools.outputs.cache-hit != 'true'
         run: |
           cargo install mdbook --version "$MDBOOK_VERSION" --locked --root "$HOME/.book-tools"
           cargo install mdbook-katex --version "$MDBOOK_KATEX_VERSION" --locked --root "$HOME/.book-tools"
           cargo install mdbook-linkcheck --version "$MDBOOK_LINKCHECK_VERSION" --locked --root "$HOME/.book-tools"
+          cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked --root "$HOME/.book-tools"
       - name: Put book tools on PATH
         run: echo "$HOME/.book-tools/bin" >> "$GITHUB_PATH"
       - name: Verify tool versions
@@ -54,6 +64,9 @@ jobs:
           mdbook --version | grep -F "$MDBOOK_VERSION"
           mdbook-katex --version | grep -F "$MDBOOK_KATEX_VERSION"
           mdbook-linkcheck --version | grep -F "$MDBOOK_LINKCHECK_VERSION"
+          wasm-pack --version | grep -F "$WASM_PACK_VERSION"
+      - name: Build the live demos (WebAssembly)
+        run: book/build-demos.sh
       - name: Build book (fails on broken internal links)
         run: mdbook build book
       - uses: actions/configure-pages@v5

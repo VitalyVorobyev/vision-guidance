@@ -35,6 +35,17 @@ impl Default for DlsConfig {
     }
 }
 
+impl DlsConfig {
+    /// Damping factor `lambda(w) = lambda_min + lambda_max * exp(-(w / w0)^2)` used by
+    /// [`DlsVelocityResolver::resolve`] at manipulability `w` (`w0` is
+    /// `manipulability_threshold`).
+    #[must_use]
+    pub fn damping(&self, manipulability: f64) -> f64 {
+        let ratio = manipulability / self.manipulability_threshold.max(1e-9);
+        self.lambda_min + self.lambda_max * (-ratio * ratio).exp()
+    }
+}
+
 /// Convert a camera-frame spatial twist `[v_cam; omega_cam]` (m/s, rad/s)
 /// into a TCP spatial twist `[v_tcp_base; omega_tcp_base]` expressed in the
 /// **robot base frame**, matching `RobotModel::tcp_jacobian`.
@@ -109,8 +120,7 @@ impl DlsVelocityResolver {
 
         let (_, jac) = model.tcp_jacobian(q);
         let manip = model.manipulability(q);
-        let ratio = manip / self.cfg.manipulability_threshold.max(1e-9);
-        let lambda = self.cfg.lambda_min + self.cfg.lambda_max * (-ratio * ratio).exp();
+        let lambda = self.cfg.damping(manip);
         if manip < self.cfg.manipulability_threshold && nominal_status == ControllerStatus::Tracking
         {
             status = ControllerStatus::SingularityGuard;

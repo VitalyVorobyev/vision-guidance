@@ -1,0 +1,38 @@
+[package]
+name = "vg-wasm"
+description = "WebAssembly bindings for the book's live demos: a thin typed JS API over vg-eval, vg-control and vg-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# `cdylib` is what wasm-bindgen packages; `rlib` lets native tests and the parity example
+# call the same functions.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nalgebra = { workspace = true }
+serde = { workspace = true }
+vg-control = { workspace = true }
+vg-core = { workspace = true }
+vg-eval = { workspace = true }
+vg-sim = { workspace = true }
+# Exact pins: wasm-pack downloads the wasm-bindgen CLI of the same version, and
+# Cargo.lock is not committed in this workspace (ADR 0001).
+wasm-bindgen = "=0.2.130"
+serde-wasm-bindgen = "=0.6.5"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+# wasm-pack runs the binaryen `wasm-opt` it ships for its own (pinned) version.
+# The flags name the WebAssembly features rustc's wasm32 target emits by default.
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = ["-Os", "--strip-debug", "--strip-producers", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals"]
+
+[lints]
+workspace = true

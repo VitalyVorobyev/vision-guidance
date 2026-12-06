@@ -132,7 +132,7 @@ See [ml/README.md](ml/README.md).
 
 ## Start Here
 
-- [book/](book/src/SUMMARY.md) — **the book**: concepts, mathematics, code and measured results from first principles (preface, chapters 1–5, experiments catalogue and references are written; chapters 6–12 are stubs). Build it with `mdbook build book` (needs `mdbook` 0.4.52 and `mdbook-katex` 0.9.4; HTML in `book/book/html/`). Nothing is published online: the Pages workflow deploys only after the owner pushes to `main` and enables GitHub Pages.
+- [book/](book/src/SUMMARY.md) — **the book**: concepts, mathematics, code and measured results from first principles (preface, chapters 1–5, experiments catalogue and references are written; chapters 6–12 are stubs). Build it with `mdbook build book` (needs `mdbook` 0.4.52 and `mdbook-katex` 0.9.4; HTML in `book/book/html/`). Chapters 3 and 5 contain live demos that run the Rust code in the browser: build them first with `book/build-demos.sh` (needs `rustup target add wasm32-unknown-unknown` and `wasm-pack` 0.15.1), then `mdbook serve book`, since the demos need HTTP; without that step the book builds and the demo areas say "live demo not built". `book/check-demo-parity.sh` (needs Node) checks the WebAssembly results against the native runner. Nothing is published online: the Pages workflow deploys only after the owner pushes to `main` and enables GitHub Pages.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — **the plan**: where we are, tracks, acceptance gates, Now / Next / Later.
 - [docs/dev/status.md](docs/dev/status.md) — what is implemented, measured numbers with evidence tier and seed, known limitations.
 - [docs/dev/system-design.md](docs/dev/system-design.md) — crate dependency graph, numbered invariants, and ADR index.

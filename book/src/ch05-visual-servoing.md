@@ -679,6 +679,43 @@ So the limit found here is the staleness threshold of the safety monitor interac
 with the frame period, a configuration matter, and not a property of the control laws.
 This probe covers one seed and one scenario.
 
+## Try it: the laws side by side
+
+The demo below runs the same pose-reach simulation as the experiments above, in the
+browser, at tier A (exact projections of the six corners plus pixel noise). All selected
+laws face the same part pose, start pose and noise; the seed fixes them.
+
+<div class="vg-demo" data-demo="guidance-laws">
+<p class="vg-demo-status">Live demo: guidance laws on one situation. It loads when it scrolls into view and needs JavaScript and WebAssembly.</p>
+</div>
+
+Things to try, each one a result of this chapter:
+
+- **Stand-off error 3 mm** (result 3). The preset moves the true camera 3 mm along the
+  optical axis and lowers the pixel noise to 0.05 px, so that the effect of result 1 does
+  not blur the picture. Look-then-move and PBVS stop 3 mm from the goal; IBVS and the
+  hybrid law reach it. Then switch the pose filter on: the image-based laws now stop at
+  3 mm as well, because they are fed re-projected poses.
+- **Pixel noise** (result 1). At the default 0.15 px the unfiltered image-based laws
+  hover near 1 mm, on either side of the tolerance, while PBVS settles a hundred times
+  closer. Raise $\sigma$ to 1 px and they miss by several millimetres. Switch the pose
+  filter on and all three closed-loop laws end at the same error.
+- **Wide start** (result 4). The preset selects seed 1004, the trial of figure 5.3.
+  IBVS moves the features along short, nearly straight image paths, and its camera path
+  is about ten times longer than that of PBVS, whose features travel on arcs. Switch the
+  pose filter on to obtain the case of the figure: the stand-off chart shows IBVS backing
+  away by about 135 mm before it comes in. *Run N random starts* draws the convergence
+  basin of each law: start offset against outcome.
+- **Delay** (result 5). At 120 ms look-then-move and PBVS arrive as before, and the
+  unfiltered image-based laws keep hovering near the 1 mm tolerance as in result 1 (at
+  seed 701 just outside it). At 240 ms the closed-loop laws creep and run out of time:
+  the newest measurement is older than the 0.25 s staleness threshold on about half of
+  the steps, and the law holds on those. The pose filter does not change this;
+  look-then-move, which uses one image, is unaffected.
+
+The demo is tier A only. The tier B results (rendered images, measured part pose) are
+reproduced with `vg-cli` and in the Studio.
+
 ## Summary of the comparison
 
 | | Look-then-move | PBVS | IBVS | Hybrid 2.5D |

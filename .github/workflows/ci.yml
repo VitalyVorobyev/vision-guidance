@@ -68,21 +68,30 @@ jobs:
       MDBOOK_VERSION: "0.4.52"
       MDBOOK_KATEX_VERSION: "0.9.4"
       MDBOOK_LINKCHECK_VERSION: "0.7.7"
+      # wasm-pack downloads the wasm-bindgen CLI matching the exact wasm-bindgen version
+      # pinned in crates/vg-wasm/Cargo.toml and the binaryen release it ships with.
+      WASM_PACK_VERSION: "0.15.1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Cache book tools
         id: book-tools
         uses: actions/cache@v4
         with:
           path: ~/.book-tools
-          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}
-      - name: Install mdbook, mdbook-katex and mdbook-linkcheck (pinned)
+          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}-wasmpack-${{ env.WASM_PACK_VERSION }}
+      - name: Install mdbook, mdbook-katex, mdbook-linkcheck and wasm-pack (pinned)
         if: steps.book-tools.outputs.cache-hit != 'true'
         run: |
           cargo install mdbook --version "$MDBOOK_VERSION" --locked --root "$HOME/.book-tools"
           cargo install mdbook-katex --version "$MDBOOK_KATEX_VERSION" --locked --root "$HOME/.book-tools"
           cargo install mdbook-linkcheck --version "$MDBOOK_LINKCHECK_VERSION" --locked --root "$HOME/.book-tools"
+          cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked --root "$HOME/.book-tools"
       - name: Put book tools on PATH
         run: echo "$HOME/.book-tools/bin" >> "$GITHUB_PATH"
       # book.toml marks the linkcheck renderer optional so that a local build works
@@ -93,7 +102,16 @@ jobs:
           mdbook --version | grep -F "$MDBOOK_VERSION"
           mdbook-katex --version | grep -F "$MDBOOK_KATEX_VERSION"
           mdbook-linkcheck --version | grep -F "$MDBOOK_LINKCHECK_VERSION"
+          wasm-pack --version | grep -F "$WASM_PACK_VERSION"
+      - name: Build the live demos (WebAssembly)
+        run: book/build-demos.sh
+      - name: Demo parity (WebAssembly against the native runner)
+        run: book/check-demo-parity.sh
       - name: Build book (fails on broken internal links)
         run: mdbook build book
       - name: Check that the HTML was produced
-        run: test -f book/book/html/index.html
+        run: |
+          test -f book/book/html/index.html
+          test -f book/book/html/demos/pkg/vg_wasm_bg.wasm
+          test -f book/book/html/demos/runtime.js
+          test -f book/book/html/theme/demos-loader.js
