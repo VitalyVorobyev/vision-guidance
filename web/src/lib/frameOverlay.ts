@@ -96,10 +96,13 @@ export function overlayPoints(frame: FrameResponse, visible: OverlayVisibility):
 
 /**
  * The camera whose image drives perception in a scenario, shown large by default: the
- * overhead camera for E1 (external line, open loop), the wrist camera everywhere else.
+ * overhead camera when the server tags the scenario "external camera" (one external image
+ * drives an open-loop path: E1, E2), the wrist camera otherwise. Older servers send no tags:
+ * then E1 and E2 by slug.
  */
-export function primaryCamera(scenarioSlug: string): CameraId {
-  return scenarioSlug.startsWith("e1_") ? "ext" : "eih";
+export function primaryCamera(scenarioSlug: string, tags?: readonly string[]): CameraId {
+  if (tags) return tags.includes("external camera") ? "ext" : "eih";
+  return /^e[12]_/.test(scenarioSlug) ? "ext" : "eih";
 }
 
 export function otherCamera(c: CameraId): CameraId {

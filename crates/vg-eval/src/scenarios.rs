@@ -280,6 +280,13 @@ pub struct ScenarioDescriptor {
     /// Experiment family (`"E0"` … `"E6"`, `"G1"`).
     #[serde(default)]
     pub experiment: String,
+    /// What the experiment family studies, in a few words (for grouping in a picker).
+    #[serde(default)]
+    pub experiment_title: String,
+    /// Short facets for filtering and at-a-glance reading: the sensor, open or closed loop,
+    /// and notable conditions (moving part, safe stop, guidance law choice).
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Plain-language statement of what the robot is trying to achieve and why it is hard.
     #[serde(default)]
     pub goal: String,
@@ -1378,6 +1385,8 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
             let cfg = ScenarioConfig::preset(h.id);
             ScenarioDescriptor {
                 experiment: h.id.experiment().to_owned(),
+                experiment_title: h.id.experiment_title().to_owned(),
+                tags: tags_for(&cfg),
                 goal: scenario_goal(h.id).to_owned(),
                 success_criteria: success_criteria_for(&cfg),
                 pipeline: pipeline_for(&cfg),
@@ -1409,7 +1418,52 @@ fn fmt_num(v: f64) -> String {
     }
 }
 
+/// Short facets of a configuration, derived from what its runner actually does.
+fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
+    let mut tags = Vec::new();
+    // Same rule as the pipeline's camera stage: the image runner uses the wrist camera only
+    // for closed-loop contour following; otherwise one external image drives an open-loop path.
+    let wrist = cfg.controller == ControllerMode::ContourClosedLoop;
+    tags.push(
+        match cfg.runner_kind() {
+            RunnerKind::Laser => "laser stripe",
+            RunnerKind::Image if wrist => "wrist camera",
+            RunnerKind::Image => "external camera",
+            RunnerKind::Analytical => "no image",
+        }
+        .to_owned(),
+    );
+    let open = (cfg.runner_kind() == RunnerKind::Image && !wrist)
+        || cfg.controller == ControllerMode::OpenLoopBaseline;
+    tags.push(if open { "open loop" } else { "closed loop" }.to_owned());
+    if cfg.pose_reach.is_some() {
+        tags.push("choose guidance law".to_owned());
+    }
+    if cfg.runner_kind() != RunnerKind::Laser && cfg.object_motion != ObjectMotion::Static {
+        tags.push("moving part".to_owned());
+    }
+    if cfg.gate.expect_stopped {
+        tags.push("safe stop".to_owned());
+    }
+    tags
+}
+
 impl ScenarioId {
+    /// What the experiment family studies, in a few words.
+    #[must_use]
+    pub const fn experiment_title(self) -> &'static str {
+        match self.experiment().as_bytes() {
+            b"E0" => "Guidance laws on an analytical model",
+            b"E1" => "External camera, then an open-loop path",
+            b"E2" => "Finding an unknown contour",
+            b"E3" => "Moving parts, latency and recovery",
+            b"E4" => "Wrist camera following a contour",
+            b"E5" => "Laser stripe following a seam",
+            b"E6" => "Acquisition guided by a part prior",
+            _ => "Reaching a pose from a detected part",
+        }
+    }
+
     /// Experiment family label (`"E0"` … `"E6"`, `"G1"`).
     #[must_use]
     pub const fn experiment(self) -> &'static str {
@@ -2021,6 +2075,35 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_scenario_has_a_family_title_and_sensor_and_loop_tags() {
+        let all = list_scenarios();
+        for d in &all {
+            assert!(!d.experiment_title.is_empty(), "{}", d.slug);
+            assert!(d.tags.len() >= 2, "{}: {:?}", d.slug, d.tags);
+            assert!(
+                d.tags[1] == "open loop" || d.tags[1] == "closed loop",
+                "{}",
+                d.slug
+            );
+        }
+        let tags = |slug: &str| all.iter().find(|d| d.slug == slug).unwrap().tags.clone();
+        assert_eq!(
+            tags("e1_external_line_open_loop")[..2],
+            ["external camera", "open loop"]
+        );
+        assert_eq!(
+            tags("e4_eye_in_hand_contour_follow")[..2],
+            ["wrist camera", "closed loop"]
+        );
+        assert_eq!(
+            tags("e2_unknown_contour_suite")[..2],
+            ["external camera", "open loop"]
+        );
+        assert_eq!(tags("e5_tilted_plane_laser")[0], "laser stripe");
+        assert!(tags("e0_lost_observation_stop").contains(&"safe stop".to_owned()));
+    }
 
     #[test]
     fn canonical_slugs_round_trip_and_match_serde_names() {

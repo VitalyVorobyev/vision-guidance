@@ -1,6 +1,7 @@
 import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, RefreshCw, RotateCw } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
 /** Evidence tier labels (ADR 0008). Only tiers A and B are produced today. */
 const FIDELITY_LABEL: Record<string, string> = {
@@ -58,7 +59,8 @@ export function Toolbar() {
         <span className="font-mono text-sm font-semibold tracking-tight text-fg">
           vision-guidance
         </span>
-        <span className="hidden text-xs text-fg-muted lg:inline">UR5e Visual Guidance Studio</span>
+        <span className="hidden text-xs text-fg-muted 2xl:inline">UR5e Visual Guidance Studio</span>
+        {inStudio && <ScenarioButton />}
         {inStudio && <Badge tone="info">{fidelityLabel}</Badge>}
         {inStudio && summary && (
           <Badge tone={summary.success ? "normal" : "defect"}>
@@ -80,6 +82,7 @@ export function Toolbar() {
         {inStudio && <RunButton />}
         <ThemeToggle />
       </div>
+      <ScenarioBrowser />
     </div>
   );
 }

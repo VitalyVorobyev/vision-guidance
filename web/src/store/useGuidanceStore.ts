@@ -334,7 +334,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       seedTouched: false,
     }));
     // Lead with the camera that drives perception; the other one goes to the inset.
-    get().setActiveCamera(primaryCamera(slug));
+    get().setActiveCamera(primaryCamera(slug, meta?.tags));
     void get().runSimulation();
   },
 
