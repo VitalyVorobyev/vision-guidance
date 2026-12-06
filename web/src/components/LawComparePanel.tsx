@@ -5,6 +5,7 @@ import { Badge, Button, Callout, NumberInput, Switch } from "@vitavision/ui";
 import { CameraFrustum, FrameAxes, SceneCanvas, SceneColorsProvider } from "@vitavision/three-react";
 import { Check, Pause, Play, RefreshCw, X } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { CELL_CANVAS_PROPS, CellEnvironment, Workpiece } from "./cell/CellScene";
 import { usePoseReachStore } from "../store/usePoseReachStore";
 import { METRIC_ROWS, bestIndices, lawColour } from "../lib/poseReach";
 import type { PoseCompareResponse } from "../types/api";
@@ -121,15 +122,23 @@ function LawScene({ data, idx }: { data: PoseCompareResponse; idx: number }) {
           up={[0, 0, 1]}
           eye={[tc[0] + 0.2, tc[1] - 0.26, tc[2] + 0.5]}
           target={[tc[0], tc[1], tc[2] + 0.2]}
-          grid={1.0}
           label="Camera trajectories of each guidance law"
+          {...(run0.cell ? CELL_CANVAS_PROPS : { grid: 1.0 })}
         >
-          <mesh position={[tc[0], tc[1], tc[2] - 0.012]}>
-            <boxGeometry args={[0.42, 0.34, 0.024]} />
-            <meshStandardMaterial color="#1e293b" metalness={0.15} roughness={0.8} />
-          </mesh>
+          {run0.cell ? (
+            <CellEnvironment cell={run0.cell} externalCamera={run0.external_camera_pose} />
+          ) : (
+            <mesh position={[tc[0], tc[1], tc[2] - 0.012]}>
+              <boxGeometry args={[0.42, 0.34, 0.024]} />
+              <meshStandardMaterial color="#1e293b" metalness={0.15} roughness={0.8} />
+            </mesh>
+          )}
           <group position={obj.translation} quaternion={obj.rotation}>
-            <Line points={outline} color="#22d3ee" lineWidth={2.8} />
+            {run0.workpiece && run0.cell ? (
+              <Workpiece workpiece={run0.workpiece} cell={run0.cell} />
+            ) : (
+              <Line points={outline} color="#22d3ee" lineWidth={2.8} />
+            )}
           </group>
           <group position={pose.true_world_se3_cam_goal.translation} quaternion={pose.true_world_se3_cam_goal.rotation}>
             <FrameAxes size={0.05} />
@@ -169,8 +178,12 @@ function LawScene({ data, idx }: { data: PoseCompareResponse; idx: number }) {
           <span className="flex items-center gap-1.5 border-t border-line/60 pt-1">
             <span className="inline-block size-2 rounded-full bg-rose-500" />
             Start pose
-            <span className="ml-1 inline-block h-0.5 w-3 rounded bg-cyan-400" />
-            Part
+            {!run0.workpiece && (
+              <>
+                <span className="ml-1 inline-block h-0.5 w-3 rounded bg-cyan-400" />
+                Part
+              </>
+            )}
             <span className="ml-1 inline-block h-0.5 w-3 rounded bg-lime-400" />
             Goal pose
           </span>

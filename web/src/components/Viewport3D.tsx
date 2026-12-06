@@ -24,12 +24,16 @@ import {
   robotDrawing,
 } from "../lib/robotScene";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useViewStore } from "../store/useViewStore";
+import { CELL_CANVAS_PROPS, CellEnvironment, WristCameraBody, Workpiece } from "./cell/CellScene";
 import type { ControllerStatus, Isometry3Json, RobotInfo, RunResponse } from "../types/api";
 import { StalePill } from "./StalePill";
 
-const TARGET_COLOR = "#22d3ee"; // target path (true contour)
+const TARGET_COLOR = "#38bdf8"; // target / planned path
 const TRAVELLED_COLOR = "#f59e0b"; // path the tool has actually travelled
 const TARGET_POINT_COLOR = "#a3e635"; // where on the target the tool should be
+/** Paths float this far above the work plane (the part's top face). */
+const PATH_LIFT_M = 0.0005;
 const START_COLOR = "#f43f5e"; // G1 start pose
 
 function transformObjMmToWorld(
@@ -86,7 +90,7 @@ function TravelledTrail({ points, upTo }: { points: [number, number, number][]; 
     invalidate();
   }, [upTo, points, invalidate]);
   if (points.length < 2) return null;
-  return <Line ref={ref as never} points={points} color={TRAVELLED_COLOR} lineWidth={2.5} />;
+  return <Line ref={ref as never} points={points} color={TRAVELLED_COLOR} lineWidth={1.8} />;
 }
 
 function LaserSheetFan({
@@ -153,7 +157,7 @@ const PLAYHEAD: PlayheadSource = { get: () => useGuidanceStore.getState().stepIn
  * The UR5e's link meshes on the link frames of the enclosing `FrameTree`. Reports a mesh that
  * does not load, and (unless `guardFrameRate` is off) a view that stays too slow with them.
  */
-function RobotMeshes({ info, guardFrameRate }: { info: RobotInfo; guardFrameRate: boolean }) {
+function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
   const setHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
   const visuals = useMemo(() => info.visuals.map(({ link, mesh }) => ({ link, mesh })), [info]);
   const resolve = useCallback((meshPath: string) => meshUrl(info, meshPath), [info]);
@@ -174,7 +178,22 @@ function RobotMeshes({ info, guardFrameRate }: { info: RobotInfo; guardFrameRate
     const slowMs = detector.current.push(deltaS * 1000);
     if (slowMs !== null) setHealth({ slowFrameMs: slowMs });
   });
-  return <Robot id={info.id} visuals={visuals} resolve={resolve} loader={cachedMeshLoader} onLoaded={onLoaded} />;
+  // Lit: the UR5e in its own colours, casting no shadow: the tier B camera images contain no
+  // robot (ADR 0012), so an arm shadow on the table would be in the 3D view and not in the
+  // image. It receives none either: with soft (VSM) shadows three also draws every receiver
+  // into the shadow map, so a receiving arm would cast after all.
+  return (
+    <Robot
+      id={info.id}
+      visuals={visuals}
+      resolve={resolve}
+      loader={cachedMeshLoader}
+      onLoaded={onLoaded}
+      materials={lit ? "source" : "theme"}
+      castShadow={false}
+      receiveShadow={false}
+    />
+  );
 }
 
 /** Fallback arm from spheres and cylinders through the joint positions (re-rendered per step). */
@@ -247,7 +266,7 @@ function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [number, num
       {/* Where the tool should be right now: the closest point on the target path */}
       {targetPoint && (
         <mesh position={targetPoint}>
-          <sphereGeometry args={[0.008, 16, 16]} />
+          <sphereGeometry args={[0.004, 16, 16]} />
           <meshBasicMaterial color={TARGET_POINT_COLOR} />
         </mesh>
       )}
@@ -301,21 +320,36 @@ export function Viewport3D() {
   const setMeshHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const setActiveCamera = useGuidanceStore((s) => s.setActiveCamera);
+  const showGuides = useViewStore((s) => s.showGuides);
+  const setShowGuides = useViewStore((s) => s.setShowGuides);
+  const viewpoint = useViewStore((s) => s.viewpoint);
+  const setViewpoint = useViewStore((s) => s.setViewpoint);
 
   // Every pose over the run, from the Rust runner; a new run builds a new frame tree.
   const baked = useMemo(() => (runData ? bakeRunFrames(runData) : null), [runData]);
   const drawing = robotDrawing(robotInfo, baked, meshHealth);
   const hint = fallbackHint(drawing, robotInfo, meshHealth);
 
-  // The target path in the workpiece's own frame: built once per run, posed by its frame.
+  const cell = runData?.cell;
+  const workpiece = runData?.workpiece;
+  // Without a solid part (older server), the part's true outline in its own frame.
   const contourLocal = useMemo<[number, number, number][]>(() => {
-    if (!runData || runData.true_contour_obj_mm.length === 0) return [];
+    if (!runData || workpiece || runData.true_contour_obj_mm.length === 0) return [];
     const pts = runData.true_contour_obj_mm.map(
       (p) => [p[0] / 1000, p[1] / 1000, 0.002] as [number, number, number],
     );
     pts.push(pts[0]!);
     return pts;
-  }, [runData]);
+  }, [runData, workpiece]);
+  // The path perception planned (world, on the work plane), just above the part.
+  const plannedPath = useMemo<[number, number, number][]>(
+    () =>
+      (runData?.log.planned_path_world_m ?? []).map(
+        (p) => [p[0], p[1], p[2] + PATH_LIFT_M] as [number, number, number],
+      ),
+    [runData],
+  );
+  const plannedClosed = runData?.log.scenario_id.startsWith("e1_") === false;
 
   const pose = runData?.pose_reach;
   // Pose reach is about the camera's pose, so its travelled path is the camera's; contour
@@ -347,56 +381,101 @@ export function Viewport3D() {
 
   const tc = runData.table_centre_world_m;
   const tableHeight = Math.max(0.024, tc[2]);
+  const ext = runData.external_camera_pose;
+  // "View from the external camera": the orbit eye at the camera, looking at the table point
+  // under it (a hair off-axis so the +Z-up orbit is not degenerate); its vertical FOV.
+  const extView = viewpoint === "external" && cell != null;
+  const extFovDeg = 2 * Math.atan(240 / 950) * (180 / Math.PI);
+  const eye: [number, number, number] = extView
+    ? [ext.translation[0], ext.translation[1] - 1e-4, ext.translation[2]]
+    : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
+  const target: [number, number, number] = extView
+    ? [ext.translation[0], ext.translation[1], tc[2]]
+    : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
+  const guides = showGuides && !extView;
 
   return (
     <SceneColorsProvider colors={{}}>
       <div className="flex h-full w-full flex-col bg-surface">
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-line px-2.5 text-xs">
           <span className="font-semibold whitespace-nowrap text-fg">3D scene</span>
-          <span className="truncate text-[11px] text-fg-muted">
-            Drag to orbit. Click a camera frustum to view through it.
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[11px] text-fg-muted">
+              {extView ? "As the external camera sees the cell (robot hidden: tier B images do not render it)." : "Drag to orbit. Click a camera frustum to view through it."}
+            </span>
+            {cell && (
+              <button
+                type="button"
+                aria-pressed={extView}
+                onClick={() => setViewpoint(extView ? "orbit" : "external")}
+                className={`shrink-0 rounded-control border px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors ${
+                  extView ? "border-signal bg-signal text-white" : "border-line text-fg-muted hover:text-fg"
+                }`}
+                title="Look at the cell from the external camera's pose and field of view"
+              >
+                External view
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={showGuides}
+              onClick={() => setShowGuides(!showGuides)}
+              className={`shrink-0 rounded-control border px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors ${
+                showGuides ? "border-line text-fg" : "border-line text-fg-muted hover:text-fg"
+              }`}
+              title="Frame axes and camera frustums"
+            >
+              Guides {showGuides ? "on" : "off"}
+            </button>
           </span>
         </div>
         <div className="relative min-h-0 flex-1 bg-ground">
         <SceneCanvas
+          // A new viewpoint is a new opening view (the orbit eye is read once).
+          key={extView ? "external" : "orbit"}
           className="h-full w-full"
           up={[0, 0, 1]}
           // Frame the whole cell: robot base (origin), the arm, the table and the workpiece.
-          eye={[tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85]}
-          target={[tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2]}
-          grid={1.4}
+          eye={eye}
+          target={target}
+          {...(extView ? { fov: extFovDeg } : {})}
           label="UR5e visual guidance cell"
+          {...(cell ? CELL_CANVAS_PROPS : { grid: 1.4 })}
         >
-          <FrameAxes size={0.08} />
+          {guides && <FrameAxes size={0.08} />}
 
-          {/* Worktable: a block standing on the floor the robot base stands on (z = 0), with
-              its top at the true table surface. A thin slab when the surface is at the floor. */}
-          <mesh position={[tc[0], tc[1], tc[2] - tableHeight / 2]}>
-            <boxGeometry args={[0.42, 0.34, tableHeight]} />
-            <meshStandardMaterial color="#1e293b" metalness={0.15} roughness={0.8} />
-          </mesh>
+          {cell ? (
+            <CellEnvironment cell={cell} externalCamera={extView ? undefined : ext} />
+          ) : (
+            // Older server: a plain block for the table.
+            <mesh position={[tc[0], tc[1], tc[2] - tableHeight / 2]}>
+              <boxGeometry args={[0.42, 0.34, tableHeight]} />
+              <meshStandardMaterial color="#1e293b" metalness={0.15} roughness={0.8} />
+            </mesh>
+          )}
 
           {/* Everything that moves with a frame is posed by the frame tree at the playhead */}
           <FrameTree baked={baked} playhead={PLAYHEAD}>
-            {drawing.kind === "meshes" && robotInfo && (
-              <RobotMeshes info={robotInfo} guardFrameRate={!meshHealth.forced} />
+            {/* The external view matches the tier B image, which has no robot (ADR 0012). */}
+            {!extView && drawing.kind === "meshes" && robotInfo && (
+              <RobotMeshes info={robotInfo} guardFrameRate={!meshHealth.forced} lit={cell != null} />
             )}
 
-            {/* True workpiece: its frame and the contour to follow */}
+            {/* True workpiece: the solid part (or its outline) and its frame */}
             <AtFrame name={OBJECT_FRAME}>
-              <FrameAxes size={0.045} />
+              {guides && <FrameAxes size={0.045} />}
+              {workpiece && cell && <Workpiece workpiece={workpiece} cell={cell} />}
               {contourLocal.length >= 2 && <Line points={contourLocal} color={TARGET_COLOR} lineWidth={2.8} />}
             </AtFrame>
 
             {/* True TCP frame */}
-            <AtFrame name={TCP_FRAME}>
-              <FrameAxes size={0.05} />
-            </AtFrame>
+            <AtFrame name={TCP_FRAME}>{guides && <FrameAxes size={0.05} />}</AtFrame>
 
             {/* True eye-in-hand camera and its field of view */}
             <AtFrame name={CAMERA_FRAME}>
-              <FrameAxes size={0.03} />
-              {runData.eih_border_rays_z1.length >= 12 && (
+              {cell && !extView && <WristCameraBody />}
+              {guides && <FrameAxes size={0.03} />}
+              {guides && runData.eih_border_rays_z1.length >= 12 && (
                 <CameraFrustum
                   borderRays={runData.eih_border_rays_z1}
                   depth={0.34}
@@ -407,7 +486,18 @@ export function Viewport3D() {
             </AtFrame>
           </FrameTree>
 
-          {drawing.kind === "primitives" && <PrimitiveArm run={runData} />}
+          {!extView && drawing.kind === "primitives" && <PrimitiveArm run={runData} />}
+
+          {plannedPath.length >= 2 && (
+            <Line
+              points={plannedClosed ? [...plannedPath, plannedPath[0]!] : plannedPath}
+              color={TARGET_COLOR}
+              lineWidth={1.6}
+              dashed={!plannedClosed}
+              dashSize={0.006}
+              gapSize={0.004}
+            />
+          )}
 
           <StepMarkers run={runData} tcpPath={tcpPath} />
 
@@ -443,8 +533,8 @@ export function Viewport3D() {
             position={runData.external_camera_pose.translation}
             quaternion={runData.external_camera_pose.rotation}
           >
-            <FrameAxes size={0.035} />
-            {runData.ext_border_rays_z1.length >= 12 && (
+            {guides && <FrameAxes size={0.035} />}
+            {guides && runData.ext_border_rays_z1.length >= 12 && (
               <CameraFrustum
                 borderRays={runData.ext_border_rays_z1}
                 depth={0.68}
@@ -478,7 +568,16 @@ export function Viewport3D() {
           </div>
         )}
         <div className="pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs">
-          <LegendRow color={TARGET_COLOR} label={pose ? "Part outline" : "Target path (to follow)"} />
+          {plannedPath.length >= 2 ? (
+            <LegendRow
+              color={TARGET_COLOR}
+              label={plannedClosed ? "Initial path from external camera" : "Planned path (from external camera)"}
+            />
+          ) : (
+            contourLocal.length >= 2 && (
+              <LegendRow color={TARGET_COLOR} label={pose ? "Part outline" : "Target path (to follow)"} />
+            )
+          )}
           <LegendRow
             color={TRAVELLED_COLOR}
             label={pose ? "Camera path (so far)" : "Travelled path (so far)"}

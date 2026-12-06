@@ -360,6 +360,11 @@ export interface ExperimentLog {
   config: Record<string, unknown>;
   steps: StepRecord[];
   summary: RunSummary;
+  /**
+   * The path perception handed the controller, on the work plane (world metres, assumed
+   * calibration; not truth). Absent for runs without an acquired path and on older servers.
+   */
+  planned_path_world_m?: [number, number, number][];
 }
 
 export interface RunRequest {
@@ -396,6 +401,53 @@ export interface RunResponse {
   events?: RunEvent[];
   /** Present only for G1 pose-reach scenarios. */
   pose_reach?: PoseReachInfo;
+  /** Exact part outlines (object frame, mm). Absent for laser-seam runs and older servers. */
+  workpiece?: WorkpieceWire;
+  /** The cell the images are rendered in (ADR 0012). Absent on older servers. */
+  cell?: CellWire;
+}
+
+/** One part outline: outer loop counter-clockwise, holes clockwise (object frame, mm). */
+export interface OutlineWire {
+  outer_mm: [number, number][];
+  holes_mm: [number, number][][];
+}
+
+export interface WorkpieceWire {
+  primary: OutlineWire;
+  /** Distractor parts, offsets applied. */
+  distractors: OutlineWire[];
+}
+
+/**
+ * The rendered cell. Textures are grayscale PNGs where 128 is the mean albedo; their row 0
+ * is the `+Y` edge and column 0 the `-X` edge of the surface they cover.
+ */
+export interface CellWire {
+  floor_z_m: number;
+  table: {
+    /** Centre of the tabletop surface. */
+    world_se3_top: Isometry3Json;
+    size_m: [number, number];
+    albedo: number;
+    texture_url: string;
+  };
+  light: {
+    /** Panel centre; it emits along its -Z axis. */
+    world_se3_light: Isometry3Json;
+    size_m: [number, number];
+    ambient_frac: number;
+  };
+  part: {
+    /** The top face is object z = 0; the part extends down to -thickness. */
+    thickness_m: number;
+    albedo: number;
+    /** GGX roughness along the brush (object X) and across it. */
+    roughness: [number, number];
+    texture_url: string;
+    texture_size_m: number;
+  };
+  pedestal: { size_m: [number, number] };
 }
 
 /**
