@@ -201,7 +201,7 @@ has been taken:
 ## References
 
 No literature is cited for this chapter. Project documents (listed in
-[chapter 14](ch14-references.md)): `docs/dev/adr/0007-mode-c-replay-and-embedded-imx95-contract.md` (with its
+[chapter 14](ch14-references.md)): `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` (with its
 amendment) and `docs/dev/adr/0008-fidelity-vocabulary.md`.
 
 ## Exercises

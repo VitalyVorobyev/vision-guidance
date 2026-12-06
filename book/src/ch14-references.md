@@ -222,7 +222,7 @@ for this book and are not repeated here; consult that file for them.
   and the classical perception pipeline of chapter 6.
 - `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` — perturbations,
   benchmark groups and metric definitions used in chapters 8–10.
-- `docs/dev/adr/0007-mode-c-replay-and-embedded-imx95-contract.md` — replay dataset and
+- `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` — replay dataset and
   log comparison, with the amendment that withdraws the tier C renderer (chapter 12).
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
 - `docs/dev/adr/0010-offline-learned-prior-protocol.md` — the offline protocol and

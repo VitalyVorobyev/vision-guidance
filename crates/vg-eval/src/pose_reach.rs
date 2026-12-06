@@ -683,6 +683,8 @@ pub fn run_pose_reach_with_sink(
                                 object_points_m: task.feature_points_m.clone(),
                                 observed_pixels: m.feature_pixels,
                                 goal_pixels: goal_pixels.clone(),
+                                feature_depths_m: None,
+                                surface_normal_cam: None,
                             }),
                         )
                     }

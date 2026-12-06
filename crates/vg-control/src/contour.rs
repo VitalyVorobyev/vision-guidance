@@ -449,6 +449,8 @@ mod tests {
         AssumedCalibration::new(CalibrationSet {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
             laser_plane: LaserPlaneCalibration::default(),
@@ -485,6 +487,7 @@ mod tests {
                 residual_rms_px: 0.2,
                 covariance: None,
                 overlay: None,
+                stereo: None,
             }),
         };
         let _ = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
@@ -529,6 +532,7 @@ mod tests {
                 residual_rms_px: 0.4,
                 covariance: None,
                 overlay: None,
+                stereo: None,
             }),
         };
         let cmd = ctrl

@@ -3,7 +3,7 @@
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
-use vg_core::{CalibrationSet, Pose2D};
+use vg_core::{CalibrationSet, Pose2D, StereoRigCalibration};
 
 /// Independent motion / disturbance of the workpiece in the table plane (`z = 0`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -189,7 +189,89 @@ impl CalibrationMismatch {
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), self.eih_dyaw_deg.to_radians()),
         );
         out.eye_in_hand.parent_se3_camera *= delta;
+        if let Some(ref mut rig) = out.stereo_eih {
+            let rig_se3_left =
+                assumed.eye_in_hand.parent_se3_camera.inverse() * rig.left.parent_se3_camera;
+            rig.left.parent_se3_camera = out.eye_in_hand.parent_se3_camera * rig_se3_left;
+            rig.right.parent_se3_camera = rig.left.parent_se3_camera * rig.left_se3_right;
+        }
         out.version = format!("{}+true-mismatch", assumed.version);
+        out
+    }
+}
+
+fn perturb_stereo_rig(
+    rig: &mut StereoRigCalibration,
+    baseline_mm: f64,
+    pitch_deg: f64,
+    vergence_deg: f64,
+    roll_deg: f64,
+) {
+    let t = rig.left_se3_right.translation.vector;
+    let axis = if t.norm() > 1e-12 {
+        t.normalize()
+    } else {
+        Vector3::x()
+    };
+    let t_new = t + axis * mm_to_m(baseline_mm);
+    let rot_delta = UnitQuaternion::from_euler_angles(
+        pitch_deg.to_radians(),
+        vergence_deg.to_radians(),
+        roll_deg.to_radians(),
+    );
+    rig.left_se3_right = Isometry3::from_parts(
+        Translation3::from(t_new),
+        rig.left_se3_right.rotation * rot_delta,
+    );
+    rig.right.parent_se3_camera = rig.left.parent_se3_camera * rig.left_se3_right;
+}
+
+/// Deliberate mismatch injected into the ground-truth stereo rig extrinsics (`left_se3_right`)
+/// relative to `AssumedCalibration`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StereoCalibrationMismatch {
+    /// Wrist stereo baseline error along baseline axis (mm).
+    pub eih_baseline_mm: f64,
+    /// Wrist stereo vergence/yaw error around right camera Y axis (deg).
+    pub eih_vergence_deg: f64,
+    /// Wrist stereo pitch error around right camera X axis (deg, breaks epipolar rows).
+    pub eih_pitch_deg: f64,
+    /// Wrist stereo roll error around right camera Z axis (deg).
+    pub eih_roll_deg: f64,
+    /// Ceiling stereo baseline error along baseline axis (mm).
+    pub ext_baseline_mm: f64,
+    /// Ceiling stereo vergence/yaw error around right camera Y axis (deg).
+    pub ext_vergence_deg: f64,
+    /// Ceiling stereo pitch error around right camera X axis (deg, breaks epipolar rows).
+    pub ext_pitch_deg: f64,
+    /// Ceiling stereo roll error around right camera Z axis (deg).
+    pub ext_roll_deg: f64,
+}
+
+impl StereoCalibrationMismatch {
+    /// Apply this physical stereo extrinsic mismatch to `base` for `TrueCalibration`,
+    /// leaving `AssumedCalibration` untouched.
+    #[must_use]
+    pub fn apply_to_true(&self, base: &CalibrationSet) -> CalibrationSet {
+        let mut out = base.clone();
+        if let Some(ref mut rig) = out.stereo_eih {
+            perturb_stereo_rig(
+                rig,
+                self.eih_baseline_mm,
+                self.eih_pitch_deg,
+                self.eih_vergence_deg,
+                self.eih_roll_deg,
+            );
+        }
+        if let Some(ref mut rig) = out.stereo_ext {
+            perturb_stereo_rig(
+                rig,
+                self.ext_baseline_mm,
+                self.ext_pitch_deg,
+                self.ext_vergence_deg,
+                self.ext_roll_deg,
+            );
+        }
         out
     }
 }

@@ -214,6 +214,8 @@ pub fn observe_point_set_mode_a(
         object_points_m: object_points_m.to_vec(),
         observed_pixels: pixels,
         goal_pixels: goal_pixels.to_vec(),
+        feature_depths_m: None,
+        surface_normal_cam: None,
     };
     Ok((ObservationStatus::Valid, 1.0, Some(obs)))
 }
@@ -400,6 +402,7 @@ pub fn observe_local_edge_mode_a(
             residual_rms_px: f64::from(line_fit.rms),
             covariance: Some(covariance),
             overlay: Some(overlay),
+            stereo: None,
         }),
     ))
 }

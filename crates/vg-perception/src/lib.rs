@@ -8,6 +8,7 @@ pub mod laser3d;
 pub mod part_pose;
 pub mod prior;
 pub mod reacquire;
+pub mod stereo;
 
 pub use error::{PerceptionError, Result};
 pub use external::{
@@ -33,4 +34,9 @@ pub use reacquire::{
     ReacquireConfig, build_global_contour_model, find_global_proposal,
     make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
     verify_global_proposal,
+};
+pub use stereo::{
+    CalibratedStereoPair, StereoCalibrationWatchdog, StereoEdgeConfig, StereoEdgeTrackOutcome,
+    StereoEdgeTracker, StereoPartPoseConfig, StereoPartPoseMeasurement, StereoWatchdogConfig,
+    measure_stereo_part_pose, triangulate_pixel_pair,
 };

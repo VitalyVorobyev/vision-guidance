@@ -17,5 +17,6 @@ pub use types::{
     LocalEdgeObservation, LocalSurfaceSeamObservation, ObservationEnvelope, ObservationStatus,
     ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
     Point2Mm, PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary,
-    StepRecord, TaskCovariance2D, TaskError, TrueCalibration,
+    StepRecord, StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate, StereoPoint3D,
+    StereoRigCalibration, StereoRigMode, TaskCovariance2D, TaskError, TrueCalibration,
 };

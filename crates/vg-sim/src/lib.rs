@@ -16,7 +16,7 @@ pub use actuator::{ActuatorLimits, ActuatorState, ActuatorStep, KinematicActuato
 pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
 pub use disturbance::{
     BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, ObjectMotion,
-    PipelineLatencyModel, TimingPerturbations,
+    PipelineLatencyModel, StereoCalibrationMismatch, TimingPerturbations,
 };
 pub use error::{Result, SimError};
 pub use lighting::{AlbedoRaster, CellRenderContext, TABLE_TEXEL_MM};
@@ -32,8 +32,10 @@ pub use shapes::{PartRenderStyle, PlanarShape, SceneShapeSpec, ShapeOutline};
 pub use surface::{
     LaserRenderHazards, SeamFrame3D, Surface3D, SurfaceMesh3D, render_laser_stripe_image,
     render_laser_stripe_image_with_hazards, render_surface_overhead_image,
+    render_surface_stereo_view,
 };
 pub use workcell::{
-    FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON,
-    UR5E_ROBOT_ID, Workcell, default_assumed_calibration, default_camera_params,
+    CEILING_STEREO_BASELINE_M, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M,
+    UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, WRIST_STEREO_BASELINE_M, Workcell,
+    default_assumed_calibration, default_camera_params, default_stereo_rig_layout,
 };
