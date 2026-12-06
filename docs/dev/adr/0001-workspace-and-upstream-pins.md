@@ -30,4 +30,4 @@ The consequence "Reproducible builds on any machine" is overstated as written. T
 - `Cargo.lock` is listed in `.gitignore` and is **not committed**. Every other dependency (crates.io, including `nalgebra 0.34.x` patch releases and all transitive crates) is resolved at build time, so two machines, or the same machine on two days, can build against different versions. Builds are therefore not reproducible in the strict sense, and "zero duplicated crates in the lockfile" cannot be verified from the repository.
 - Bit-exact *simulation* reproducibility (same seed, same binary) is a separate property and is tested.
 
-Committing `Cargo.lock` is an open roadmap item (`docs/ROADMAP.md`, engineering hygiene). It is not changed here because it alters CI resolution behaviour and deserves its own PR.
+Committing `Cargo.lock` was backlog item H4. It was done in the planning pass of 2026-12-06: the lockfile is committed and CI builds with `--locked`.

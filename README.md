@@ -16,7 +16,7 @@ Read this before quoting any number from the repository.
 - **Implemented and tested in simulation**: a deterministic closed-loop UR5e workcell, PBVS and IBVS setpoint control, pose reach relative to a part detected in the image with four interchangeable guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) and a Monte Carlo comparison, planar contour following with a wrist camera, a delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and the Guidance Studio.
 - **Not implemented**: no learned model runs in any closed-loop scenario (the "coarse prior" in the E2/E6 scenarios is ground truth plus noise, labelled `truth_perturbed_sim`; real models — SAM 3, SAM 2.1, DINOv3 — have run only offline on tier B images in the L1 acquisition study, see `docs/research/learned-vision-track.md`); no real image has been processed; no physically based rendering; no embedded-device run; no hardware. Robot motion is kinematic, without dynamics or contact.
 
-[docs/ROADMAP.md](docs/ROADMAP.md) is the plan; [docs/dev/status.md](docs/dev/status.md) holds the measured numbers and known limitations.
+[docs/ROADMAP.md](docs/ROADMAP.md) is the plan, [docs/BACKLOG.md](docs/BACKLOG.md) the queued work and [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) the open technical and research questions; [docs/dev/status.md](docs/dev/status.md) holds the measured numbers and known limitations.
 
 ## Architecture
 
@@ -132,14 +132,16 @@ See [ml/README.md](ml/README.md).
 
 ## Start Here
 
-- [book/](book/src/SUMMARY.md) — **the book**: concepts, mathematics, code and measured results from first principles (preface, chapters 1–12, the experiments catalogue and references are all written; chapter 11 covers the offline learned-prior study). Build it with `mdbook build book` (needs `mdbook` 0.4.52 and `mdbook-katex` 0.9.4; HTML in `book/book/html/`). Chapters 3 and 5 contain live demos that run the Rust code in the browser: build them first with `book/build-demos.sh` (needs `rustup target add wasm32-unknown-unknown` and `wasm-pack` 0.15.1), then `mdbook serve book`, since the demos need HTTP; without that step the book builds and the demo areas say "live demo not built". `book/check-demo-parity.sh` (needs Node) checks the WebAssembly results against the native runner. Nothing is published online: the Pages workflow deploys only after the owner pushes to `main` and enables GitHub Pages.
-- [docs/ROADMAP.md](docs/ROADMAP.md) — **the plan**: where we are, tracks, acceptance gates, Now / Next / Later.
+- [book/](book/src/SUMMARY.md) — **the book**: concepts, mathematics, code and measured results from first principles (preface, chapters 1–12, the experiments catalogue and references are all written; chapter 11 covers the offline learned-prior study). Build it with `mdbook build book` (needs `mdbook` 0.4.52 and `mdbook-katex` 0.9.4; HTML in `book/book/html/`). Chapters 3 and 5 contain live demos that run the Rust code in the browser: build them first with `book/build-demos.sh` (needs `rustup target add wasm32-unknown-unknown` and `wasm-pack` 0.15.1), then `mdbook serve book`, since the demos need HTTP; without that step the book builds and the demo areas say "live demo not built". `book/check-demo-parity.sh` (needs Node) checks the WebAssembly results against the native runner. The book is published at <https://vitalyvorobyev.github.io/vision-guidance/> by the Pages workflow on every push to `main` that touches it.
+- [docs/ROADMAP.md](docs/ROADMAP.md) — **the plan**: where we are, direction, milestones, tracks with acceptance gates.
+- [docs/BACKLOG.md](docs/BACKLOG.md) — queued work: defects (H), chores (C), capability gaps (F), each with a GitHub issue.
+- [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) — open technical problems (T) and research questions (Q), with evidence so far.
 - [docs/dev/status.md](docs/dev/status.md) — what is implemented, measured numbers with evidence tier and seed, known limitations.
 - [docs/dev/system-design.md](docs/dev/system-design.md) — crate dependency graph, numbered invariants, and ADR index.
 - [docs/dev/adr/0008-fidelity-vocabulary.md](docs/dev/adr/0008-fidelity-vocabulary.md) — the five evidence tiers.
 - [docs/DESIGN.md](docs/DESIGN.md) — design intent: system boundaries, simulation, and data contracts.
 - [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) — experiment designs E0–E7 with per-experiment implementation status.
-- [docs/research.md](docs/research.md) — field research landscape and ranked opportunities (mapped to roadmap items in the roadmap).
+- [docs/research.md](docs/research.md) — field research landscape and ranked opportunities (mapped to research questions in `docs/OPEN-PROBLEMS.md`).
 - [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) — upstream repositories and their roles.
 - [docs/dev/upstream-gaps.md](docs/dev/upstream-gaps.md) — audited upstream state and the single gap list.
 - [AGENTS.md](AGENTS.md) — implementation-agent brief, working principles, and engineering rules.

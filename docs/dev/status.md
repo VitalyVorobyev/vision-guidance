@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: book chapter 11 and corrections of rows that the code contradicts (`docs/book-complete`, 2026-12-06).
+Last updated: planning pass (2026-12-06) — Cargo.lock committed, Studio tests in CI, book published; open defects moved to [`docs/BACKLOG.md`](../BACKLOG.md). No measured number changed.
 
 ## Evidence Level (read this first)
 
@@ -35,7 +35,7 @@ Wall-clock figures are those recorded when each result was first added (debug te
 - **Success by start rotation (tier A, `g1_pose_reach_wide_start`, N = 200, base seed 1000):** every failure of IBVS with the filter (30/200) has a start rotation of at least 130°; grouped counts are in book chapter 5.
 - **Cause of the 240 ms delay limit (tier B, `g1_pose_reach_nominal`, seed 702, `--delay-ms 240`):** the loop is not unstable. Observation age cycles between 240 ms and about 270 ms around `max_stale_s` = 250 ms, so the law alternates between tracking (233 of 500 steps) and hold (267), and ends 47.7 mm (IBVS) or 49.1 mm (PBVS) from the goal. At 320 ms every observation is stale and the law stops after 0.5 s. One seed only.
 
-Build: `mdbook build book` (`mdbook` 0.4.52, `mdbook-katex` 0.9.4; `mdbook-linkcheck` 0.7.7 for the link check). The rendered pages were checked in a browser for math, figures and tables. The CI job and the Pages workflow have not run yet; nothing is published.
+Build: `mdbook build book` (`mdbook` 0.4.52, `mdbook-katex` 0.9.4; `mdbook-linkcheck` 0.7.7 for the link check). The rendered pages were checked in a browser for math, figures and tables. CI job `book` builds the book and the demos and runs the parity check; the Pages workflow publishes it at <https://vitalyvorobyev.github.io/vision-guidance/>.
 
 ### Live demos (WebAssembly)
 
@@ -52,7 +52,7 @@ Two demos run the workspace's Rust code in the reader's browser ([ADR 0011](adr/
 - **Agreement with the CLI (checked once by hand):** the demo's batch of 50 on the wide start box without the filter gave 50, 45, 20 and 12 successes for look-then-move, PBVS, IBVS and hybrid 2.5D, the same as `vg-cli pose-reach-mc g1_pose_reach_wide_start --trials 50 --estimator off`; IBVS at seed 701 with 240 ms delay ends at 0.795 mm in both.
 - **Speed (Chromium via Playwright on the development machine, book served from localhost):** demo ready 70–80 ms after scrolling into view (chapter 5; 31–37 ms chapter 3), one 5 s run 6–7 ms, four laws 21 ms (44–52 ms for the very first four, which include warm-up), a batch of 200 runs of 8 s simulated time 1.5 s; a 240-posture DLS sweep 7 ms.
 - **Looked at, not tested automatically:** both demos in the light and navy themes at 1280 px and 400 px width; presets, sliders, law and filter switches, seed field by keyboard, batch run. A 3 mm stand-off error at seed 701 with 0.05 px noise (the preset) ends at 3.01 mm (look-then-move) and 3.00 mm (PBVS) while IBVS and hybrid 2.5D end within tolerance (0.41 mm and 0.38 mm); with the pose filter all three closed-loop laws end at 3.00 mm. With the reference noise of 0.15 px the same case gives 3.01, 3.00, 0.92 and 1.00 mm: the unfiltered image-based laws are noise-limited near the tolerance, as in the tier A table of book chapter 5. The arrow keys inside a demo move its sliders and no longer turn the page (mdBook binds them at document level).
-- **Not done:** no demo for tier B (rendering and perception are not exposed); no third demo; the CI job and the Pages workflow with the wasm steps have not run; demos were not tried in Firefox or Safari.
+- **Not done:** no demo for tier B (rendering and perception are not exposed); no third demo; demos were not tried in Firefox or Safari (backlog C3).
 
 ## Measured Experiment Results
 
@@ -362,25 +362,7 @@ Evidence:
 - `compare_desktop_vs_device` does not compare angular twist, joint commands, yaw observations or timing.
 - The replay manifest's `fidelity` field is declared by the dataset author and copied into the log unverified.
 
-Scenario and gate defects (open; tracked in [`docs/ROADMAP.md`](../ROADMAP.md), "Engineering hygiene"):
-
-- `e2_unknown_contour_suite` sets `contour_offset_mm = -3` but follows the un-offset contour.
-- On the E5 laser scenarios the Studio's `dropout_enabled` and `disturbance_mm` controls are silent no-ops (the laser runner reads neither the occlusion window nor `object_motion`).
-- `e4_open_loop_baseline` carries the gates of the closed-loop run (1.0 mm, 3.0°) and therefore always reports a failed gate (it fails both).
-- `vg-cli run e2_unknown_contour_suite` fails its yaw gate (6.065° > 4.0°); only the extraction suite (`vg-cli e2-suite`) passes. The suite's `fold_defect_detected_on_large_offset` flag is "any offset defect", is false for `plate_with_distractor`, and is not part of the pass criterion.
-- Estimator (`vg-control/src/estimator.rs`): the yaw measurement noise is `var_yaw_deg2.max(0.25).to_radians().powi(2)`, which converts a variance in deg² as if it were an angle and then squares it; the filter is linear although named EKF; the yaw state is overwritten by the measurement after each update; `pose_history` is recorded and never read.
-- `mahalanobis_gate_sq = 11.34` is documented as chi-square with 2 degrees of freedom; it is the 99 % point for 3. The gate compares consecutive measurements, not a filter innovation. With the estimator on, observations are passed on with `support = 1.0`, so the heuristic policy can never hold.
-- Covariance model (`track_local_edge`): `table_z_sigma_mm` is never read, `cov_lat_yaw` is always 0, and the direction variance is divided by √N where a line fit gives 1/N.
-- `SafetyMonitor` has no reset method, although ADR 0003 says `Stopped` "requires explicit reset"; a new controller must be constructed. The staleness test `age > max_stale_s` has no hysteresis: at an age equal to the limit a step tracks or holds depending on floating-point rounding (book chapter 8, 240 ms case).
-- The tier-3 re-acquisition gate verifies against the last unoccluded frame, which can predate the event, and stamps the accepted observation with the current time. `recovery_count` includes start-up (section "PR #7").
-- Replay logs (`run_replay_dataset`) fill `true_world_se3_tcp` and `true_world_se3_cam` with the *assumed* camera pose.
-- `ActiveViewpointOptimizer` is a fixed-direction rule, not an optimiser, and with the default `relax_rate_rad_s = 0` it never returns to the perpendicular view.
-- The upstream `LsdDetector` used by `extract_line_lsd` is LSD-like (no rectangle refinement, different NFA constants), not the published algorithm; scenario text calls it LSD.
-- `RunSummary::prior_provenance` embeds a wall-clock time, so that string differs between otherwise bit-identical runs.
-- `Cargo.lock` is git-ignored; only the two upstream Git revisions are pinned.
-- CI does not run the Studio unit tests (`bun run test`). (The sidecar's model-free `pytest` runs in CI job `ml`.)
-- `vg_sim::shapes::PlanarShape::sample_true_boundary_mm` casts rays from the shape origin, which lies outside the L-bracket's material; its samples for that shape are not an ordered boundary. The L1 study uses its own walker (`learned_study::ordered_true_boundary_mm`); other callers were not audited.
-- `extract_unknown_contour` with a seed hint falls back to the largest component when the hint misses every component, silently. `ClassicalOtsuProvider::strict_hint` (off by default) disables that for the L1 click baseline.
+Scenario, gate and model defects are listed once, with IDs, size and GitHub issue, in [`docs/BACKLOG.md`](../BACKLOG.md) (H1–H28; H4 and H7 are done). Open technical and research questions are in [`docs/OPEN-PROBLEMS.md`](../OPEN-PROBLEMS.md). This file keeps only the measured numbers and the limits of the evidence.
 
 Fixed in the roadmap and docs clean-up:
 

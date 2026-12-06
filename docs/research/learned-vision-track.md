@@ -1,6 +1,6 @@
 # Learned vision track — where pretrained models earn a place
 
-Status: research track 3 of [`docs/ROADMAP.md`](../ROADMAP.md). Protocol: [ADR 0010](../dev/adr/0010-offline-learned-prior-protocol.md). Measured numbers: [`docs/dev/status.md`](../dev/status.md). Written 2026-12-06.
+Status: research track 3 of [`docs/ROADMAP.md`](../ROADMAP.md); open questions in [`docs/OPEN-PROBLEMS.md`](../OPEN-PROBLEMS.md) (Q1, Q3, Q4, Q8). Protocol: [ADR 0010](../dev/adr/0010-offline-learned-prior-protocol.md). Measured numbers: [`docs/dev/status.md`](../dev/status.md). Written 2026-12-06.
 
 ## The rule
 
