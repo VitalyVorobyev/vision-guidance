@@ -284,8 +284,10 @@ fn table_to_obj_mm(pose: &Pose2D, p_table_mm: [f64; 2]) -> [f64; 2] {
 }
 
 /// Ordered samples of the true outer boundary of `shape` (object frame, mm), about
-/// `step_mm` apart, obtained by walking the zero level set of the SDF. Unlike
-/// `PlanarShape::sample_true_boundary_mm` this does not require a star-shaped part.
+/// `step_mm` apart, obtained by walking the zero level set of the SDF.
+///
+/// Frozen for the L1 study: its recorded results depend on these exact points. New code
+/// should use the exact `PlanarShape::outline_mm` (the test below checks the two agree).
 #[must_use]
 pub fn ordered_true_boundary_mm(shape: &PlanarShape, step_mm: f64) -> Vec<[f64; 2]> {
     let project = |p: [f64; 2]| -> [f64; 2] {
@@ -1521,6 +1523,22 @@ pub fn format_l1_gate_markdown(gate: &[L1GateOutcome]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_walker_agrees_with_the_exact_outline() {
+        for shape in [
+            PlanarShape::default_kidney(),
+            PlanarShape::default_bracket(),
+            PlanarShape::default_plate_with_hole(),
+        ] {
+            let walked = polygon_area_mm2(&ordered_true_boundary_mm(&shape, 1.0));
+            let exact = polygon_area_mm2(&shape.outline_mm(0.25).outer);
+            assert!(
+                (walked - exact).abs() < 0.01 * exact,
+                "{shape:?}: walked area {walked} vs exact outer area {exact}"
+            );
+        }
+    }
 
     #[test]
     fn ordered_boundary_closes_and_lies_on_the_zero_level_set() {

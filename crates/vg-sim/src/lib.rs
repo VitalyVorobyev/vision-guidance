@@ -23,7 +23,7 @@ pub use observer::{
 pub use raster::{
     GlareSpot, RayCache, RenderConfig, render_planar_image, render_planar_image_with_motion,
 };
-pub use shapes::{PlanarShape, SceneShapeSpec};
+pub use shapes::{PlanarShape, SceneShapeSpec, ShapeOutline};
 pub use surface::{SeamFrame3D, Surface3D, render_laser_stripe_image};
 pub use workcell::{
     LinkPose, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, default_assumed_calibration,
