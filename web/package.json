@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "media": "node scripts/capture-media.mjs"
   },
   "dependencies": {
     "@fontsource-variable/ibm-plex-sans": "5.3.0",
@@ -18,8 +19,8 @@
     "@vitavision/charts": "^0.8.5",
     "@vitavision/overlays": "0.4.0",
     "@vitavision/stage2d": "0.17.0",
-    "@vitavision/three": "^0.2.2",
-    "@vitavision/three-react": "^0.2.2",
+    "@vitavision/three": "^0.3.0",
+    "@vitavision/three-react": "^0.3.0",
     "@vitavision/ui": "^0.14.3",
     "@vitavision/workbench": "0.3.4",
     "lucide-react": "^1.75.0",
@@ -35,6 +36,7 @@
     "@types/three": "0.187.0",
     "@vitavision/config-ts": "^0.2.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "playwright": "1.65.2",
     "tailwindcss": "^4.3.5",
     "typescript": "7.0.2",
     "vite": "^8.3.8",
