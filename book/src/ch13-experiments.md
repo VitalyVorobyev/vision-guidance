@@ -358,7 +358,7 @@ angle between the viewing direction and the true surface normal.
 | **Goal** | Show the effect of a wrong laser plane |
 | **Setup** | True plane tilted by 1.5° and shifted by 2.2 mm from the assumed one |
 | **Result** | the seam is followed (0.054 mm) at a stand-off wrong by 14.8 mm RMS, 15.96 mm at the end |
-| **Known defects** | The gate does not test the stand-off, so the run prints `success=true`. `docs/dev/status.md` gives 0.010 mm as the cross-track RMS of this row; the run gives 0.054 mm |
+| **Known defects** | The gate does not test the stand-off, so the run prints `success=true` |
 | **Used in** | chapter 7 |
 
 ### `e5_grazing_ray_guard`
