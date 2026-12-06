@@ -12,9 +12,16 @@ fn covariance_aware_ablation_passes_on_glare_and_calibrates_nees() {
         .uncertainty_coverage_95_pct
         .expect("95% coverage populated");
     eprintln!(
-        "E4 nominal: nees={nees:.3} cov95={cov95:.1}% ct_rms={:.3}mm",
+        "E4 nominal: frames={} nees={nees:.3} lat_cov95={cov95:.1}% yaw_cov95={:.1}% joint_cov95={:.1}% ct_rms={:.3}mm",
+        nom_log.summary.uncertainty_frame_count,
+        nom_log.summary.yaw_coverage_95_pct.unwrap_or(0.0),
+        nom_log.summary.joint_coverage_95_pct.unwrap_or(0.0),
         nom_log.summary.cross_track_rms_mm
     );
+    assert!(nom_log.summary.uncertainty_frame_count > 0);
+    assert!(nom_log.summary.uncertainty_coverage_95_ci_pct.is_some());
+    assert!(nom_log.summary.yaw_coverage_95_pct.is_some());
+    assert!(nom_log.summary.joint_coverage_95_pct.is_some());
     assert!(
         (0.01..=3.5).contains(&nees),
         "unexpected NEES={nees:.3} outside [0.01, 3.5]"
@@ -37,6 +44,7 @@ fn covariance_aware_ablation_passes_on_glare_and_calibrates_nees() {
     );
 
     // 2. Heavy boundary glare + low contrast ablation: Nominal vs Heuristic vs CovarianceAware
+    //    (un-confounded: identical `reject_glare_stations` setting across all policies, H13)
     let mut cfg_nom = ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation);
     cfg_nom.contour.uncertainty_policy = UncertaintyPolicy::Nominal;
     let glare_nom = run_scenario(&cfg_nom).unwrap();
@@ -46,22 +54,26 @@ fn covariance_aware_ablation_passes_on_glare_and_calibrates_nees() {
     let glare_heur = run_scenario(&cfg_heur).unwrap();
 
     let cfg_cov = ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation);
+    assert_eq!(cfg_nom.reject_glare_stations, cfg_cov.reject_glare_stations);
     let glare_cov = run_scenario(&cfg_cov).unwrap();
 
     eprintln!(
-        "Glare ablation: Nominal ct={:.3}/{:.3}mm jerk={:.1} cov={:.1}% | Heur ct={:.3}/{:.3}mm jerk={:.1} cov={:.1}% | CovAware ct={:.3}/{:.3}mm jerk={:.1} cov={:.1}%",
+        "Glare ablation: Nominal ct={:.3}/{:.3}mm jerk={:.1} prog={:.3} hold={:.3} | Heur ct={:.3}/{:.3}mm jerk={:.1} prog={:.3} hold={:.3} | CovAware ct={:.3}/{:.3}mm jerk={:.1} prog={:.3} hold={:.3}",
         glare_nom.summary.cross_track_rms_mm,
         glare_nom.summary.cross_track_max_mm,
         glare_nom.summary.control_jerk_rms_rad_s3,
-        glare_nom.summary.tracking_coverage_pct,
+        glare_nom.summary.final_progress_frac,
+        glare_nom.summary.hold_fraction,
         glare_heur.summary.cross_track_rms_mm,
         glare_heur.summary.cross_track_max_mm,
         glare_heur.summary.control_jerk_rms_rad_s3,
-        glare_heur.summary.tracking_coverage_pct,
+        glare_heur.summary.final_progress_frac,
+        glare_heur.summary.hold_fraction,
         glare_cov.summary.cross_track_rms_mm,
         glare_cov.summary.cross_track_max_mm,
         glare_cov.summary.control_jerk_rms_rad_s3,
-        glare_cov.summary.tracking_coverage_pct,
+        glare_cov.summary.final_progress_frac,
+        glare_cov.summary.hold_fraction,
     );
 
     assert!(

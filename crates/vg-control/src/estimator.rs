@@ -1,30 +1,36 @@
-//! Timestamp-aware Darboux-frame EKF for delay compensation, dynamic workpiece
-//! motion feedforward, and bounded short-horizon prediction across brief dropouts.
+//! Timestamp-aware linear workpiece-velocity Kalman filter for delay compensation,
+//! dynamic workpiece motion feedforward, and bounded short-horizon prediction across brief dropouts.
 
-use std::collections::VecDeque;
-
-use nalgebra::{Isometry3, SMatrix, SVector, Vector2};
+use nalgebra::{SMatrix, SVector, Vector2};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::wrap_angle_rad;
 use vg_core::{LocalEdgeObservation, ObservationEnvelope, TaskCovariance2D};
 
+const DEG2_TO_RAD2: f64 = (std::f64::consts::PI / 180.0) * (std::f64::consts::PI / 180.0);
+
+fn default_max_predict_s() -> f64 {
+    0.25
+}
+
 /// Tuning parameters for [`EdgeStateEstimator`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EkfConfig {
+pub struct EdgeFilterConfig {
     /// Maximum horizon (s) for predicting state across brief frame dropouts before holding.
+    /// Automatically coupled to at least `SafetyConfig::max_stale_s` by [`ContourFollowerController`].
+    #[serde(default = "default_max_predict_s")]
     pub max_predict_s: f64,
     /// Process acceleration std dev on workpiece normal velocity (mm/s^2).
     pub sigma_accel_mm_s2: f64,
     /// Process angular acceleration std dev on workpiece yaw rate (deg/s^2).
     pub sigma_alpha_deg_s2: f64,
-    /// Normalized Mahalanobis gate threshold (`chi2`) against predicted normal jump.
+    /// Normalized Mahalanobis gate threshold (`chi2`) against predicted inter-frame displacement.
     pub chi2_gate: f64,
 }
 
-impl Default for EkfConfig {
+impl Default for EdgeFilterConfig {
     fn default() -> Self {
         Self {
-            max_predict_s: 0.16,
+            max_predict_s: default_max_predict_s(),
             sigma_accel_mm_s2: 180.0,
             sigma_alpha_deg_s2: 90.0,
             chi2_gate: 36.0,
@@ -32,7 +38,7 @@ impl Default for EkfConfig {
     }
 }
 
-/// Output produced by [`EdgeStateEstimator::predict_state`] at current `t_sim`.
+/// Output produced by [`EdgeStateEstimator::step`] at current `t_sim`.
 #[derive(Clone, Debug)]
 pub struct EstimatedEdgeState {
     /// Delay-compensated edge observation propagated to `t_sim`.
@@ -45,48 +51,49 @@ pub struct EstimatedEdgeState {
     pub is_predicted: bool,
 }
 
-/// 4-state `[n_disp_m, v_n_m_s, yaw_rad, omega_rad_s]` constant-velocity EKF
-/// anchored at the latest valid observation capture timestamp `t_cap`.
+/// Linear 2-state `[v_n_m_s, omega_rad_s]` constant-velocity workpiece Kalman filter
+/// anchored at the latest accepted observation `(anchor_edge_world_m, anchor_yaw_rad, last_cap_s)`.
+///
+/// The filter estimates rigid workpiece normal velocity and yaw rate from incremental
+/// inter-frame anchor displacements without overwriting filter states with raw measurements.
 #[derive(Clone, Debug)]
 pub struct EdgeStateEstimator {
-    cfg: EkfConfig,
-    pose_history: VecDeque<(f64, Isometry3<f64>)>,
+    cfg: EdgeFilterConfig,
     last_seq: Option<u64>,
     last_cap_s: Option<f64>,
     anchor_edge_world_m: [f64; 3],
+    anchor_yaw_rad: f64,
     last_tangent_world: [f64; 2],
     last_normal_world: [f64; 2],
     last_curvature_inv_mm: f64,
+    last_support: f64,
+    last_residual_rms_px: f64,
     last_cov: Option<TaskCovariance2D>,
-    // State: [normal_displacement_m, normal_vel_m_s, yaw_rad, yaw_rate_rad_s]
-    x: SVector<f64, 4>,
-    p: SMatrix<f64, 4, 4>,
+    last_rejected: bool,
+    // State: [normal_vel_m_s, omega_rad_s]
+    x: SVector<f64, 2>,
+    p: SMatrix<f64, 2, 2>,
 }
 
 impl EdgeStateEstimator {
     /// Construct an empty [`EdgeStateEstimator`].
     #[must_use]
-    pub fn new(cfg: EkfConfig) -> Self {
+    pub fn new(cfg: EdgeFilterConfig) -> Self {
         Self {
             cfg,
-            pose_history: VecDeque::with_capacity(128),
             last_seq: None,
             last_cap_s: None,
             anchor_edge_world_m: [0.0; 3],
+            anchor_yaw_rad: 0.0,
             last_tangent_world: [1.0, 0.0],
             last_normal_world: [0.0, 1.0],
             last_curvature_inv_mm: 0.0,
+            last_support: 1.0,
+            last_residual_rms_px: 0.0,
             last_cov: None,
+            last_rejected: false,
             x: SVector::zeros(),
-            p: SMatrix::from_diagonal(&SVector::from([1e-6, 1e-4, 1e-4, 1e-3])),
-        }
-    }
-
-    /// Record assumed eye-in-hand camera pose at `t_sim` for exposure-time association.
-    pub fn record_camera_pose(&mut self, t_sim: f64, assumed_world_se3_cam: Isometry3<f64>) {
-        self.pose_history.push_back((t_sim, assumed_world_se3_cam));
-        while self.pose_history.len() > 150 {
-            self.pose_history.pop_front();
+            p: SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3])),
         }
     }
 
@@ -94,8 +101,23 @@ impl EdgeStateEstimator {
     pub fn reinitialize(&mut self) {
         self.last_seq = None;
         self.last_cap_s = None;
+        self.last_support = 1.0;
+        self.last_residual_rms_px = 0.0;
+        self.last_rejected = false;
         self.x = SVector::zeros();
-        self.p = SMatrix::from_diagonal(&SVector::from([1e-6, 1e-4, 1e-4, 1e-3]));
+        self.p = SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3]));
+    }
+
+    /// Whether the most recent candidate measurement update was rejected by the innovation gate.
+    #[must_use]
+    pub const fn last_update_was_rejected(&self) -> bool {
+        self.last_rejected
+    }
+
+    /// Current diagonal entries of the 2x2 velocity covariance `[var(v_n), var(omega)]`.
+    #[must_use]
+    pub fn covariance_diag(&self) -> [f64; 2] {
+        [self.p[(0, 0)], self.p[(1, 1)]]
     }
 
     /// Incorporate a fresh `ObservationEnvelope<LocalEdgeObservation>` (if `seq` is unseen
@@ -107,7 +129,7 @@ impl EdgeStateEstimator {
         &mut self,
         t_sim: f64,
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
-        assumed_world_se3_cam_now: &Isometry3<f64>,
+        assumed_world_se3_cam_now: &nalgebra::Isometry3<f64>,
     ) -> Option<EstimatedEdgeState> {
         if let Some(env) = latest_obs
             && env.status.is_usable()
@@ -123,9 +145,9 @@ impl EdgeStateEstimator {
             return None;
         }
 
-        // Propagate object motion over `dt_pred = t_sim - t_cap`.
-        let n_shift_m = self.x[0] + self.x[1] * dt_pred;
-        let yaw_pred = wrap_angle_rad(self.x[2] + self.x[3] * dt_pred);
+        // Propagate latest accepted anchor over `dt_pred = t_sim - t_cap`.
+        let n_shift_m = self.x[0] * dt_pred;
+        let yaw_pred = wrap_angle_rad(self.anchor_yaw_rad + self.x[1] * dt_pred);
         let (sy, cy) = yaw_pred.sin_cos();
         let t_pred = [cy, sy];
         let n_pred = [-sy, cy];
@@ -141,9 +163,9 @@ impl EdgeStateEstimator {
             + (cam_pos.y - p_pred_m[1]) * n_pred[1])
             * 1000.0;
 
-        // Grow covariance modestly over the prediction horizon.
+        // Grow covariance over the prediction horizon from acceleration + velocity uncertainty.
         let proc_n_mm = 0.5 * self.cfg.sigma_accel_mm_s2 * dt_pred * dt_pred
-            + 1e3 * self.p[(1, 1)].sqrt() * dt_pred;
+            + 1e3 * self.p[(0, 0)].sqrt() * dt_pred;
         let cov = self.last_cov.map(|mut c| {
             c.var_lat_mm2 += proc_n_mm * proc_n_mm;
             c
@@ -157,8 +179,8 @@ impl EdgeStateEstimator {
             normal_world: n_pred,
             lateral_error_mm: lat_err_mm,
             curvature_inv_mm: self.last_curvature_inv_mm,
-            support: 1.0,
-            residual_rms_px: 0.0,
+            support: self.last_support,
+            residual_rms_px: self.last_residual_rms_px,
             covariance: cov,
             overlay: None,
         };
@@ -166,10 +188,10 @@ impl EdgeStateEstimator {
         Some(EstimatedEdgeState {
             observation: obs_out,
             object_normal_vel_world_m_s: [
-                self.x[1] * self.last_normal_world[0],
-                self.x[1] * self.last_normal_world[1],
+                self.x[0] * self.last_normal_world[0],
+                self.x[0] * self.last_normal_world[1],
             ],
-            object_omega_rad_s: self.x[3],
+            object_omega_rad_s: self.x[1],
             is_predicted,
         })
     }
@@ -186,13 +208,15 @@ impl EdgeStateEstimator {
             cov_lat_yaw: 0.0,
             measurement_sigma_lat_mm: 0.25,
             calibration_sigma_lat_mm: 0.15,
+            measurement_sigma_yaw_deg: 0.7,
+            calibration_sigma_yaw_deg: 0.05,
             saturated_station_frac: 0.0,
         });
 
         if let Some(t_prev) = self.last_cap_s {
             let dt = (env.capture_time_s - t_prev).max(1e-3);
 
-            // Second-order midpoint tangent cancels curve sagitta cleanly for displacement normal to curve.
+            // Second-order midpoint tangent cancels curve sagitta for normal displacement.
             let t0 = Vector2::new(self.last_tangent_world[0], self.last_tangent_world[1]);
             let t1 = Vector2::new(obs.tangent_world[0], obs.tangent_world[1]);
             let t_mid = t0 + t1;
@@ -207,88 +231,83 @@ impl EdgeStateEstimator {
             let ds = dp.dot(&t_mid_u);
             let dn_meas = dp.dot(&n_mid_u);
 
-            // Subtract curve traversal turn `kappa * ds` so `yaw` measures rigid object rotation rate.
+            // Subtract curve traversal turn `kappa * ds` so `d_yaw_rigid` isolates rigid object rotation.
             let curv_avg_per_m = 0.5 * (self.last_curvature_inv_mm + obs.curvature_inv_mm) * 1000.0;
             let curve_turn_rad = (curv_avg_per_m * ds).clamp(-0.35, 0.35);
-            let raw_dyaw = wrap_angle_rad(obs_yaw - self.x[2]);
+            let raw_dyaw = wrap_angle_rad(obs_yaw - self.anchor_yaw_rad);
             let d_yaw_rigid = wrap_angle_rad(raw_dyaw - curve_turn_rad);
 
-            // Prediction step over `dt`.
-            #[rustfmt::skip]
-            let f_mat = SMatrix::<f64, 4, 4>::new(
-                1.0, dt,  0.0, 0.0,
-                0.0, 1.0, 0.0, 0.0,
-                0.0, 0.0, 1.0, dt,
-                0.0, 0.0, 0.0, 1.0,
-            );
+            // Random-walk velocity prediction over `dt`.
             let qa = (self.cfg.sigma_accel_mm_s2 * 1e-3).powi(2);
             let qw = self.cfg.sigma_alpha_deg_s2.to_radians().powi(2);
             let dt2 = dt * dt;
-            let dt3 = dt2 * dt;
-            let dt4 = dt2 * dt2;
-            #[rustfmt::skip]
-            let q_mat = SMatrix::<f64, 4, 4>::new(
-                0.25 * dt4 * qa, 0.5 * dt3 * qa, 0.0,             0.0,
-                0.5 * dt3 * qa,  dt2 * qa,       0.0,             0.0,
-                0.0,             0.0,            0.25 * dt4 * qw, 0.5 * dt3 * qw,
-                0.0,             0.0,            0.5 * dt3 * qw,  dt2 * qw,
+            let q_mat = SMatrix::<f64, 2, 2>::new(dt2 * qa, 0.0, 0.0, dt2 * qw);
+            let x_pred = self.x;
+            let p_pred = self.p + q_mat;
+
+            // Measurement model z = [dn_meas, d_yaw_rigid] = H * x + noise, H = diag(dt, dt).
+            let h_mat = SMatrix::<f64, 2, 2>::new(dt, 0.0, 0.0, dt);
+            let y_innov = Vector2::new(
+                dn_meas - dt * x_pred[0],
+                wrap_angle_rad(d_yaw_rigid - dt * x_pred[1]),
             );
 
-            // Reset relative normal anchor before measuring `dn_meas` since anchor moves with `obs`.
-            self.x[0] = 0.0;
-            let x_pred = f_mat * self.x;
-            let p_pred = f_mat * self.p * f_mat.transpose() + q_mat;
-
-            // Measurement z = [dn_meas, x_pred[2] + (d_yaw_rigid - x_pred[3]*dt)] -> measure velocity/pose consistently.
-            let z = Vector2::new(dn_meas, wrap_angle_rad(self.x[2] + d_yaw_rigid));
-            let y_innov = Vector2::new(z[0] - x_pred[0], wrap_angle_rad(z[1] - x_pred[2]));
-
-            let r_n = (cov.measurement_sigma_lat_mm.max(0.15) * 1e-3).powi(2);
-            let r_yaw = cov.var_yaw_deg2.max(0.25).to_radians().powi(2);
+            let r_n = 2.0 * (cov.measurement_sigma_lat_mm.max(0.15) * 1e-3).powi(2);
+            let meas_var_yaw_deg2 = if cov.measurement_sigma_yaw_deg > 0.0 {
+                cov.measurement_sigma_yaw_deg.powi(2)
+            } else {
+                cov.var_yaw_deg2
+            };
+            // Convert variance deg^2 -> rad^2 linearly via (pi/180)^2; add curve-turn uncertainty.
+            let r_yaw =
+                2.0 * meas_var_yaw_deg2.max(0.25) * DEG2_TO_RAD2 + (0.25 * curve_turn_rad).powi(2);
             let r_mat = SMatrix::<f64, 2, 2>::new(r_n, 0.0, 0.0, r_yaw);
 
-            #[rustfmt::skip]
-            let h_mat = SMatrix::<f64, 2, 4>::new(
-                1.0, 0.0, 0.0, 0.0,
-                0.0, 0.0, 1.0, 0.0,
-            );
             let s_mat = h_mat * p_pred * h_mat.transpose() + r_mat;
             if let Some(s_inv) = s_mat.try_inverse() {
                 let dm_sq = (y_innov.transpose() * s_inv * y_innov)[(0, 0)];
                 if dm_sq <= self.cfg.chi2_gate {
                     let k_mat = p_pred * h_mat.transpose() * s_inv;
                     let mut x_upd = x_pred + k_mat * y_innov;
-                    // Re-anchor normal coordinate to `obs.edge_point_world_m` and clamp object velocity to safe bounds.
-                    x_upd[0] = 0.0;
-                    x_upd[1] = x_upd[1].clamp(-0.08, 0.08);
-                    x_upd[2] = obs_yaw;
-                    x_upd[3] = x_upd[3].clamp(-0.35, 0.35);
+                    x_upd[0] = x_upd[0].clamp(-0.08, 0.08);
+                    x_upd[1] = x_upd[1].clamp(-0.35, 0.35);
 
-                    let eye = SMatrix::<f64, 4, 4>::identity();
+                    let eye = SMatrix::<f64, 2, 2>::identity();
                     let ikh = eye - k_mat * h_mat;
                     self.x = x_upd;
                     self.p = ikh * p_pred * ikh.transpose() + k_mat * r_mat * k_mat.transpose();
+                    self.last_rejected = false;
                 } else {
-                    self.x = SVector::from([0.0, 0.0, obs_yaw, 0.0]);
-                    self.p = SMatrix::from_diagonal(&SVector::from([1e-6, 1e-4, 1e-4, 1e-3]));
+                    // Reject outlier innovation: preserve velocity states & anchor, inflate covariance.
+                    self.last_rejected = true;
+                    self.last_seq = Some(env.seq);
+                    self.p = (self.p + q_mat) * 1.5;
+                    self.p[(0, 0)] = self.p[(0, 0)].min(0.1);
+                    self.p[(1, 1)] = self.p[(1, 1)].min(1.0);
+                    return;
                 }
             }
         } else {
-            self.x = SVector::from([0.0, 0.0, obs_yaw, 0.0]);
+            self.x = SVector::zeros();
+            self.last_rejected = false;
         }
 
         self.last_seq = Some(env.seq);
         self.last_cap_s = Some(env.capture_time_s);
         self.anchor_edge_world_m = obs.edge_point_world_m;
+        self.anchor_yaw_rad = obs_yaw;
         self.last_tangent_world = obs.tangent_world;
         self.last_normal_world = obs.normal_world;
         self.last_curvature_inv_mm = obs.curvature_inv_mm;
+        self.last_support = obs.support;
+        self.last_residual_rms_px = obs.residual_rms_px;
         self.last_cov = Some(cov);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use nalgebra::Isometry3;
     use vg_core::{CameraId, ObservationStatus};
 
     use super::*;
@@ -299,6 +318,18 @@ mod tests {
         pos_m: [f64; 3],
         yaw_rad: f64,
     ) -> ObservationEnvelope<LocalEdgeObservation> {
+        make_env_with_quality(seq, cap_s, pos_m, yaw_rad, 1.0, 0.2, None)
+    }
+
+    fn make_env_with_quality(
+        seq: u64,
+        cap_s: f64,
+        pos_m: [f64; 3],
+        yaw_rad: f64,
+        support: f64,
+        residual_rms_px: f64,
+        cov: Option<TaskCovariance2D>,
+    ) -> ObservationEnvelope<LocalEdgeObservation> {
         let (sy, cy) = yaw_rad.sin_cos();
         ObservationEnvelope {
             seq,
@@ -307,7 +338,7 @@ mod tests {
             arrival_time_s: cap_s + 0.04,
             frame_id: "world".to_owned(),
             assumed_world_se3_camera_at_capture: Isometry3::identity(),
-            quality: 1.0,
+            quality: support,
             status: ObservationStatus::Delayed,
             timings: Default::default(),
             payload: Some(LocalEdgeObservation {
@@ -316,17 +347,17 @@ mod tests {
                 normal_world: [-sy, cy],
                 lateral_error_mm: 0.0,
                 curvature_inv_mm: 0.0,
-                support: 1.0,
-                residual_rms_px: 0.2,
-                covariance: None,
+                support,
+                residual_rms_px,
+                covariance: cov,
                 overlay: None,
             }),
         }
     }
 
     #[test]
-    fn ekf_estimates_moving_edge_velocity_and_compensates_delay() {
-        let mut ekf = EdgeStateEstimator::new(EkfConfig::default());
+    fn filter_estimates_moving_edge_velocity_and_compensates_delay() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
         let vy_true = -0.008; // -8 mm/s along +Y normal
         let cam_pose = Isometry3::identity();
 
@@ -338,12 +369,12 @@ mod tests {
                 [0.04 * t_cap, vy_true * t_cap, 0.0],
                 0.0,
             );
-            let _ = ekf.step(t_cap + 0.04, Some(&env), &cam_pose);
+            let _ = filter.step(t_cap + 0.04, Some(&env), &cam_pose);
         }
 
         // At t_cap = 0.55, t_sim = 0.59 (40 ms delay), predicted Y should lead anchor toward vy_true * 0.59.
         let latest = make_env(12, 0.55, [0.022, vy_true * 0.55, 0.0], 0.0);
-        let est = ekf.step(0.59, Some(&latest), &cam_pose).unwrap();
+        let est = filter.step(0.59, Some(&latest), &cam_pose).unwrap();
         assert!(
             (est.object_normal_vel_world_m_s[1] - vy_true).abs() < 0.0025,
             "estimated vy={:.5} vs true {:.5}",
@@ -360,21 +391,159 @@ mod tests {
     }
 
     #[test]
-    fn ekf_expires_after_max_predict_horizon() {
-        let mut ekf = EdgeStateEstimator::new(EkfConfig {
+    fn filter_expires_after_max_predict_horizon() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig {
             max_predict_s: 0.12,
-            ..EkfConfig::default()
+            ..EdgeFilterConfig::default()
         });
         let cam_pose = Isometry3::identity();
         let env = make_env(1, 0.0, [0.0, 0.0, 0.0], 0.0);
-        assert!(ekf.step(0.02, Some(&env), &cam_pose).is_some());
+        assert!(filter.step(0.02, Some(&env), &cam_pose).is_some());
         let lost = ObservationEnvelope {
             seq: 2,
             status: ObservationStatus::Lost,
             payload: None,
             ..env
         };
-        assert!(ekf.step(0.08, Some(&lost), &cam_pose).unwrap().is_predicted);
-        assert!(ekf.step(0.15, Some(&lost), &cam_pose).is_none());
+        assert!(
+            filter
+                .step(0.08, Some(&lost), &cam_pose)
+                .unwrap()
+                .is_predicted
+        );
+        assert!(filter.step(0.15, Some(&lost), &cam_pose).is_none());
+    }
+
+    #[test]
+    fn yaw_noise_conversion_scales_linearly_in_variance() {
+        let mut f_low = EdgeStateEstimator::new(EdgeFilterConfig {
+            chi2_gate: 100.0,
+            ..EdgeFilterConfig::default()
+        });
+        let mut f_high = EdgeStateEstimator::new(EdgeFilterConfig {
+            chi2_gate: 100.0,
+            ..EdgeFilterConfig::default()
+        });
+        let cam_pose = Isometry3::identity();
+        let init = make_env(1, 0.0, [0.0, 0.0, 0.0], 0.0);
+        let _ = f_low.step(0.0, Some(&init), &cam_pose);
+        let _ = f_high.step(0.0, Some(&init), &cam_pose);
+
+        let dt = 0.05;
+        let omega_step = 4.0_f64.to_radians() * dt;
+        let cov_low = TaskCovariance2D {
+            var_lat_mm2: 0.04,
+            var_yaw_deg2: 0.25,
+            cov_lat_yaw: 0.0,
+            measurement_sigma_lat_mm: 0.2,
+            calibration_sigma_lat_mm: 0.0,
+            measurement_sigma_yaw_deg: 0.5,
+            calibration_sigma_yaw_deg: 0.0,
+            saturated_station_frac: 0.0,
+        };
+        let cov_high = TaskCovariance2D {
+            var_yaw_deg2: 4.0,
+            measurement_sigma_yaw_deg: 2.0,
+            ..cov_low
+        };
+        let e_low = make_env_with_quality(
+            2,
+            dt,
+            [0.002, 0.0, 0.0],
+            omega_step,
+            1.0,
+            0.2,
+            Some(cov_low),
+        );
+        let e_high = make_env_with_quality(
+            2,
+            dt,
+            [0.002, 0.0, 0.0],
+            omega_step,
+            1.0,
+            0.2,
+            Some(cov_high),
+        );
+
+        let out_low = f_low.step(dt, Some(&e_low), &cam_pose).unwrap();
+        let out_high = f_high.step(dt, Some(&e_high), &cam_pose).unwrap();
+        assert!(
+            out_low.object_omega_rad_s > out_high.object_omega_rad_s
+                && out_high.object_omega_rad_s > 0.0,
+            "higher yaw variance must reduce omega Kalman gain: low={:.5} high={:.5}",
+            out_low.object_omega_rad_s,
+            out_high.object_omega_rad_s
+        );
+    }
+
+    #[test]
+    fn omega_state_is_filtered_for_rotating_workpiece() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam_pose = Isometry3::identity();
+        let true_omega = 3.0_f64.to_radians();
+        for i in 0..15 {
+            let t = f64::from(i) * 0.05;
+            let env = make_env(i as u64 + 1, t, [0.03 * t, 0.0, 0.0], true_omega * t);
+            let _ = filter.step(t, Some(&env), &cam_pose);
+        }
+        let latest = make_env(15, 0.70, [0.021, 0.0, 0.0], true_omega * 0.70);
+        let est = filter.step(0.74, Some(&latest), &cam_pose).unwrap();
+        assert!(
+            (est.object_omega_rad_s - true_omega).abs() < 0.02,
+            "estimated omega={:.5} vs true {:.5}",
+            est.object_omega_rad_s,
+            true_omega
+        );
+        let pred_yaw = est.observation.tangent_world[1].atan2(est.observation.tangent_world[0]);
+        assert!(
+            (pred_yaw - true_omega * 0.74).abs() < 0.002,
+            "delay-compensated yaw={pred_yaw:.5} vs true {:.5}",
+            true_omega * 0.74
+        );
+    }
+
+    #[test]
+    fn innovation_rejection_preserves_velocity_and_inflates_covariance() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam_pose = Isometry3::identity();
+        let vy_true = -0.008;
+        for i in 0..10 {
+            let t_cap = f64::from(i) * 0.05;
+            let env = make_env(
+                i as u64 + 1,
+                t_cap,
+                [0.04 * t_cap, vy_true * t_cap, 0.0],
+                0.0,
+            );
+            let _ = filter.step(t_cap, Some(&env), &cam_pose);
+        }
+        let cov_before = filter.covariance_diag();
+
+        // Inject huge 25 mm / 20 deg outlier jump that exceeds chi2_gate = 36.
+        let outlier = make_env(20, 0.50, [0.020, 0.025, 0.0], 20.0_f64.to_radians());
+        let est = filter.step(0.50, Some(&outlier), &cam_pose).unwrap();
+        let cov_after = filter.covariance_diag();
+
+        assert!(filter.last_update_was_rejected());
+        assert!(
+            (est.object_normal_vel_world_m_s[1] - vy_true).abs() < 0.0025,
+            "velocity must be preserved across outlier rejection: {:.5} vs {:.5}",
+            est.object_normal_vel_world_m_s[1],
+            vy_true
+        );
+        assert!(
+            cov_after[0] > cov_before[0] && cov_after[1] > cov_before[1],
+            "covariance must inflate on rejection: before={cov_before:?} after={cov_after:?}"
+        );
+    }
+
+    #[test]
+    fn support_and_residual_pass_through_estimator() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam_pose = Isometry3::identity();
+        let env = make_env_with_quality(1, 0.0, [0.0, 0.0, 0.0], 0.0, 0.58, 2.35, None);
+        let est = filter.step(0.02, Some(&env), &cam_pose).unwrap();
+        assert!((est.observation.support - 0.58).abs() < 1e-9);
+        assert!((est.observation.residual_rms_px - 2.35).abs() < 1e-9);
     }
 }

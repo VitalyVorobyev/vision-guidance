@@ -8,11 +8,12 @@ use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, LawVariant, ParityTolerance, PoseReachReport,
-    ScenarioCategory, ScenarioConfig, ScenarioId, StudySplit, compare_desktop_vs_device,
-    compare_logs, editable_preset, format_benchmark_markdown, format_l1_gate_markdown,
-    format_l1_markdown, format_monte_carlo_markdown, generate_frozen_prior_assets, l1_gate,
-    list_scenarios, run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation,
-    run_l1_study, run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario,
+    ScenarioCategory, ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind, StudySplit,
+    compare_desktop_vs_device, compare_logs, editable_preset, format_benchmark_markdown,
+    format_l1_gate_markdown, format_l1_markdown, format_monte_carlo_markdown,
+    format_study_markdown, generate_frozen_prior_assets, l1_gate, list_scenarios,
+    run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study,
+    run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_study,
     run_sweep, write_l1_scenes,
 };
 
@@ -51,9 +52,9 @@ enum Command {
         /// (look_then_move, pbvs, ibvs, hybrid_2_5d).
         #[arg(long)]
         law: Option<String>,
-        /// Put the target pose filter / delay compensation in the loop (G1 scenarios).
-        #[arg(long)]
-        estimator: bool,
+        /// Put the target pose filter (G1) or delay-compensating edge filter (contour) in the loop (`on` or `off`).
+        #[arg(long, num_args = 0..=1, default_missing_value = "on")]
+        estimator: Option<String>,
         /// Output JSON path for ExperimentLog.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -181,6 +182,23 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Run a reproducible multi-seed statistical study (T9 / C9).
+    Study {
+        /// Study kind: `active-view`, `uncertainty-ablation`, or `dynamic-estimator`.
+        kind: String,
+        /// Number of deterministic seeds (`N`).
+        #[arg(long, default_value_t = 30)]
+        seeds: usize,
+        /// Base RNG seed (defaults to the study preset's seed when omitted).
+        #[arg(long)]
+        base_seed: Option<u64>,
+        /// Tier B shading model: `lit` (default) or `flat`.
+        #[arg(long, default_value = "lit")]
+        shading: String,
+        /// Optional JSON output path for the study report.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Compare two ExperimentLog files against the desktop-vs-embedded parity tolerances
     /// (linear twist, lateral observation, sigma, statuses). No device log exists yet.
     DiffEmbedded {
@@ -278,14 +296,28 @@ fn print_summary(log: &ExperimentLog) {
         s.standoff_rms_mm
     );
     println!(
-        "  coverage={:.1}% lost_steps={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
+        "  coverage={:.1}% lost_steps={} hold={:.3} progress={:.3} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
         s.tracking_coverage_pct,
         s.lost_steps,
+        s.hold_fraction,
+        s.final_progress_frac,
         s.mean_latency_ms,
         s.min_manipulability,
         s.saturation_fraction * 100.0,
         log.steps.last().map_or(0.0, |st| st.error.pose_pos_mm)
     );
+    if s.uncertainty_frame_count > 0
+        && let Some(nees) = s.nees_mean
+    {
+        println!(
+            "  uncertainty: frames={} nees_mean={:.3} lat_cov95={:.1}% yaw_cov95={}",
+            s.uncertainty_frame_count,
+            nees,
+            s.uncertainty_coverage_95_pct.unwrap_or(0.0),
+            s.yaw_coverage_95_pct
+                .map_or_else(|| "n/a".to_owned(), |v| format!("{v:.1}%")),
+        );
+    }
     if !s.failure_reasons.is_empty() {
         println!("  failures: {:?}", s.failure_reasons);
     }
@@ -343,20 +375,34 @@ fn main() -> Result<()> {
             if let Some(c) = controller {
                 cfg.controller = parse_controller(&c)?;
             }
+            let estimator_flag = match estimator.as_deref() {
+                None => None,
+                Some("on" | "true") => Some(true),
+                Some("off" | "false") => Some(false),
+                Some(other) => bail!("unknown --estimator value `{other}` (expected on or off)"),
+            };
             let log = if let Some(pr) = cfg.pose_reach.as_mut() {
                 if let Some(l) = law {
                     pr.law = parse_law(&l)?;
                 }
-                if estimator {
-                    pr.use_estimator = true;
+                if let Some(on) = estimator_flag {
+                    pr.use_estimator = on;
                 }
                 let outcome = run_pose_reach(&cfg)?;
                 print_summary(&outcome.log);
                 print_pose_reach(&outcome.report);
                 outcome.log
             } else {
-                if law.is_some() || estimator {
-                    bail!("--law and --estimator apply to G1 pose-reach scenarios only");
+                if law.is_some() {
+                    bail!("--law applies to G1 pose-reach scenarios only");
+                }
+                if let Some(on) = estimator_flag {
+                    if cfg.controller != ControllerMode::ContourClosedLoop {
+                        bail!(
+                            "--estimator applies to G1 pose-reach or contour closed-loop scenarios only"
+                        );
+                    }
+                    cfg.contour.use_delay_filter = on;
                 }
                 let log = run_scenario(&cfg)?;
                 print_summary(&log);
@@ -538,14 +584,14 @@ fn main() -> Result<()> {
             );
             for c in &report.cases {
                 println!(
-                    "  {:<22} stair_rms={:.4}mm refined_rms={:.4}mm max={:.4}mm holes={} distractors_ignored={} fold_detected={}",
+                    "  {:<22} stair_rms={:.4}mm refined_rms={:.4}mm max={:.4}mm holes={} distractors_ignored={} offset_defect={}",
                     c.case_name,
                     c.staircase_rms_mm,
                     c.refined_rms_mm,
                     c.refined_max_mm,
                     c.diagnostics.holes_detected,
                     c.diagnostics.distractors_ignored,
-                    c.fold_defect_detected_on_large_offset
+                    c.offset_defect_detected_on_large_offset
                 );
             }
         }
@@ -637,6 +683,36 @@ fn main() -> Result<()> {
                 println!("wrote {}", path.display());
             }
         }
+        Command::Study {
+            kind,
+            seeds,
+            base_seed,
+            shading,
+            out,
+        } => {
+            let parsed_kind = StudyKind::parse(&kind).with_context(|| {
+                format!(
+                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator)"
+                )
+            })?;
+            let parsed_shading = match shading.as_str() {
+                "lit" => Shading::Lit,
+                "flat" => Shading::Flat,
+                other => bail!("unknown shading `{other}` (expected lit or flat)"),
+            };
+            let report = run_study(&StudyConfig {
+                kind: parsed_kind,
+                seeds,
+                base_seed: base_seed.unwrap_or_else(|| StudyConfig::default_base_seed(parsed_kind)),
+                seed_stride: 7919,
+                shading: parsed_shading,
+            })?;
+            println!("{}", format_study_markdown(&report));
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&report)?)?;
+                println!("wrote {}", path.display());
+            }
+        }
         Command::DiffEmbedded { desktop, device } => {
             let desktop_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&desktop)?)?;
             let device_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&device)?)?;
@@ -658,4 +734,56 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_estimator_switch_and_study_command() {
+        let bare = Cli::try_parse_from(["vg-cli", "run", "e3_dynamic_sinusoidal", "--estimator"])
+            .expect("bare --estimator");
+        match bare.cmd {
+            Command::Run { estimator, .. } => assert_eq!(estimator.as_deref(), Some("on")),
+            _ => panic!("expected Run"),
+        }
+
+        let off = Cli::try_parse_from([
+            "vg-cli",
+            "run",
+            "e3_dynamic_sinusoidal",
+            "--estimator",
+            "off",
+        ])
+        .expect("--estimator off");
+        match off.cmd {
+            Command::Run { estimator, .. } => assert_eq!(estimator.as_deref(), Some("off")),
+            _ => panic!("expected Run"),
+        }
+
+        let st = Cli::try_parse_from([
+            "vg-cli",
+            "study",
+            "active-view",
+            "--seeds",
+            "10",
+            "--shading",
+            "lit",
+        ])
+        .expect("study command");
+        match st.cmd {
+            Command::Study {
+                kind,
+                seeds,
+                shading,
+                ..
+            } => {
+                assert_eq!(kind, "active-view");
+                assert_eq!(seeds, 10);
+                assert_eq!(shading, "lit");
+            }
+            _ => panic!("expected Study"),
+        }
+    }
 }

@@ -351,8 +351,7 @@ used for image quality.
 
 ### What is implemented
 
-`ActiveViewpointOptimizer` in `crates/vg-control/src/active_view.rs`. Despite its
-name it performs no optimisation. It is a fixed rule:
+`GlareTiltController` in `crates/vg-control/src/active_view.rs` (renamed from `ActiveViewpointOptimizer` in M1 / `H19`, and given `relax_rate_rad_s = 0.12` rad/s). It is a fixed-azimuth tilt rule:
 
 ```rust
 if sat_frac >= self.cfg.glare_trigger_frac || var_lat > 0.65 {
@@ -378,8 +377,8 @@ if sat_frac >= self.cfg.glare_trigger_frac || var_lat > 0.65 {
   last check while the tilt is already above 0.06 rad, the sign is flipped, at most
   once per 0.35 s.
 - **Limit:** the tilt is kept within a cone of 14° (never more than 15°).
-- **No return:** the relaxation rate is zero by default. Once tilted, the camera stays
-  tilted for the rest of the run.
+- **Return (M1 `H19`):** relaxes back toward perpendicular at `0.12 rad/s` when glare clears.
+- **Multi-seed refutation (`vg-cli study active-view --seeds 30`):** wins `5/30` seeds (`p=0.0003`, mean margin `-0.054 mm`), confirming no benefit under `Shading::Lit` (`F17`).
 
 When the camera tilts, the point it looks at would move. The controller therefore
 controls the *focus point*, the point on the optical axis at the stand-off distance,

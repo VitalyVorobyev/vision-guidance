@@ -22,7 +22,7 @@ use vg_sim::{
 
 use crate::frame_sink::EihFrameSink;
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
-use crate::metrics::{SweepPoint, summarize_run};
+use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
 use vg_core::Pose2D;
@@ -396,6 +396,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    perception_yaw_err_deg: None,
                     is_predicted: false,
                 },
                 None => ObservationSummary {
@@ -407,6 +408,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    perception_yaw_err_deg: None,
                     is_predicted: false,
                 },
             };
@@ -417,6 +419,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                     let eff = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
                     let cov = env.payload.as_ref().and_then(|p| p.covariance);
                     let mut perc_lat = None;
+                    let mut perc_yaw = None;
                     let mut nees_val = None;
                     if eff.is_usable()
                         && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
@@ -434,10 +437,8 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                         )
                         .to_degrees();
                         perc_lat = Some(est_lat);
-                        nees_val = Some(
-                            0.5 * ((est_lat * est_lat) / cov.var_lat_mm2.max(1e-6)
-                                + (est_yaw_deg * est_yaw_deg) / cov.var_yaw_deg2.max(1e-6)),
-                        );
+                        perc_yaw = Some(est_yaw_deg);
+                        nees_val = Some(compute_2d_nees(est_lat, est_yaw_deg, &cov));
                     }
                     (
                         ObservationSummary {
@@ -449,6 +450,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                             sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
                             sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
                             perception_lat_err_mm: perc_lat,
+                            perception_yaw_err_deg: perc_yaw,
                             is_predicted: false,
                         },
                         nees_val,
@@ -464,6 +466,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                         sigma_lat_mm: None,
                         sigma_yaw_deg: None,
                         perception_lat_err_mm: None,
+                        perception_yaw_err_deg: None,
                         is_predicted: false,
                     },
                     None,
@@ -548,6 +551,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         );
 
         let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
+        let assumed_tcp_now = cell.robot().tcp_pose(&q);
         steps.push(StepRecord {
             step: step_idx,
             sim_time_s: t_sim,
@@ -557,6 +561,9 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             true_world_se3_tcp: poses.world_se3_tcp,
             true_world_se3_cam: poses.world_se3_cam_eih,
             true_world_se3_object: true_world_se3_obj,
+            assumed_world_se3_tcp: Some(assumed_tcp_now),
+            assumed_world_se3_cam: Some(assumed_cam_pose_now),
+            has_ground_truth_poses: true,
             observation: obs_summary,
             assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
             command,
@@ -602,7 +609,7 @@ pub(crate) fn effective_obs_status<T>(
 ) -> ObservationStatus {
     if !env.status.is_usable() {
         env.status
-    } else if (t_sim - env.capture_time_s) > max_stale_s {
+    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9 {
         ObservationStatus::Stale
     } else {
         env.status

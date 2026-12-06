@@ -33,7 +33,7 @@ use vision_metrology::curve::Curve;
 
 use crate::frame_sink::EihFrameSink;
 use crate::hybrid_eval::acquire_external_contour_for_mode;
-use crate::metrics::summarize_run;
+use crate::metrics::{compute_2d_nees, summarize_run};
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 
@@ -50,8 +50,9 @@ pub struct E2ShapeResult {
     pub refined_max_mm: f64,
     /// Detailed extraction diagnostics (holes, distractors, support, offset defects).
     pub diagnostics: ContourDiagnostics,
-    /// Whether a deliberate large offset triggered an explicit `fold` defect.
-    pub fold_defect_detected_on_large_offset: bool,
+    /// Whether a deliberate large offset triggered an explicit offset defect (`fold`/`collapse`/`self_intersection`).
+    #[serde(alias = "fold_defect_detected_on_large_offset")]
+    pub offset_defect_detected_on_large_offset: bool,
 }
 
 /// Complete report for E2 unknown planar contour evaluation.
@@ -172,7 +173,7 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
                 )],
             },
             vg_core::Pose2D::from_mm_deg(-18.0, -8.0, 6.0),
-            -5.0_f32,
+            -40.0_f32,
         ),
     ];
 
@@ -217,13 +218,13 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
             &scene_shape.primary,
         );
 
-        // Also test a large inward offset on the concave shape to verify explicit Fold detection.
+        // Test a large offset on each shape to verify explicit offset defect detection.
         let large_off = extracted
             .refined_table_mm
             .offset(large_offset_mm, &Default::default())?;
-        let fold_detected = !large_off.is_valid();
+        let defect_detected = !large_off.is_valid();
 
-        if ref_rms > 0.25 || ref_rms >= stair_rms {
+        if ref_rms > 0.25 || ref_rms >= stair_rms || !defect_detected {
             all_ok = false;
         }
 
@@ -233,7 +234,7 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
             refined_rms_mm: ref_rms,
             refined_max_mm: ref_max,
             diagnostics: extracted.diagnostics,
-            fold_defect_detected_on_large_offset: fold_detected,
+            offset_defect_detected_on_large_offset: defect_detected,
         });
     }
 
@@ -423,7 +424,7 @@ pub fn run_image_scenario_with_sink(
     let false_inject_times = [0.9_f64, 1.8, 2.7];
 
     let mut prev_eih_img: Option<Image<u8>> = None;
-    let mut latest_unoccluded_eih: Option<(Image<u8>, Isometry3<f64>)> = None;
+    let mut latest_eih_frame: Option<(f64, Image<u8>, Isometry3<f64>)> = None;
     let mut last_eih_usable = true;
     let mut stop_event_emitted = false;
     let reacq_cfg = ReacquireConfig::default();
@@ -553,13 +554,11 @@ pub fn run_image_scenario_with_sink(
             if let Some(sink) = frame_sink.as_deref_mut() {
                 sink.on_eih_frame(step_idx, t_sim, &eih_img);
             }
-            if !occluded_now {
-                latest_unoccluded_eih = Some((eih_img.clone(), assumed_cam_pose_now));
-            }
+            // Record every live eye-in-hand capture (occluded or not) with its exposure timestamp (H16).
+            latest_eih_frame = Some((t_sim, eih_img.clone(), assumed_cam_pose_now));
 
             let tracker_cfg = LocalTrackerConfig {
-                reject_glare_stations: cfg.contour.uncertainty_policy
-                    != vg_control::UncertaintyPolicy::Nominal,
+                reject_glare_stations: cfg.reject_glare_stations,
                 ..LocalTrackerConfig::default()
             };
 
@@ -602,7 +601,7 @@ pub fn run_image_scenario_with_sink(
             step_overlay = Some(outcome.overlay);
 
             // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
-            if cfg.contour.use_ekf_delay_comp
+            if cfg.contour.use_delay_filter
                 && outcome.status.is_usable()
                 && let (Some(obs), Some(cur_curve)) =
                     (outcome.observation.as_ref(), active_prior_curve.as_ref())
@@ -632,11 +631,14 @@ pub fn run_image_scenario_with_sink(
             );
         }
 
-        // Poll slow global relocalization queue and run the Geometric Consistency Gate.
+        // Poll slow global relocalization queue and run the Geometric Consistency Gate
+        // strictly against a current, un-stale live eye-in-hand frame (H16).
         if cfg.controller == ControllerMode::ContourClosedLoop
             && let Some(g_env) = global_queue.poll_ready(t_sim)
             && let Some(prop) = g_env.payload
-            && let Some((ref cur_eih_img, ref cur_cam_pose)) = latest_unoccluded_eih
+            && let Some((eih_cap_s, ref cur_eih_img, ref cur_cam_pose)) = latest_eih_frame
+            && eih_cap_s >= g_env.capture_time_s - cam_period_s
+            && (t_sim - eih_cap_s) <= cfg.contour.safety.max_stale_s + 1e-9
         {
             match verify_global_proposal(
                 cur_eih_img,
@@ -672,13 +674,13 @@ pub fn run_image_scenario_with_sink(
                         last_eih_usable = true;
                         contour_ctrl.reset_after_recovery();
                         let instant_timing = TimingPerturbations {
-                            delay_s: 0.0,
+                            delay_s: (t_sim - eih_cap_s).max(0.0),
                             jitter_s: 0.0,
                             ..TimingPerturbations::default()
                         };
                         edge_queue.push_capture(
                             CameraId::EyeInHand,
-                            t_sim,
+                            eih_cap_s,
                             *cur_cam_pose,
                             &instant_timing,
                             &mut rng,
@@ -747,6 +749,7 @@ pub fn run_image_scenario_with_sink(
                     let eff = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
                     let cov = env.payload.as_ref().and_then(|p| p.covariance);
                     let mut perc_lat = None;
+                    let mut perc_yaw = None;
                     let mut nees_val = None;
                     if eff.is_usable()
                         && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
@@ -768,10 +771,8 @@ pub fn run_image_scenario_with_sink(
                         )
                         .to_degrees();
                         perc_lat = Some(est_lat);
-                        nees_val = Some(
-                            0.5 * ((est_lat * est_lat) / cov.var_lat_mm2.max(1e-6)
-                                + (est_yaw_deg * est_yaw_deg) / cov.var_yaw_deg2.max(1e-6)),
-                        );
+                        perc_yaw = Some(est_yaw_deg);
+                        nees_val = Some(compute_2d_nees(est_lat, est_yaw_deg, &cov));
                     }
                     (
                         ObservationSummary {
@@ -783,6 +784,7 @@ pub fn run_image_scenario_with_sink(
                             sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
                             sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
                             perception_lat_err_mm: perc_lat,
+                            perception_yaw_err_deg: perc_yaw,
                             is_predicted: false,
                         },
                         nees_val,
@@ -798,6 +800,7 @@ pub fn run_image_scenario_with_sink(
                         sigma_lat_mm: None,
                         sigma_yaw_deg: None,
                         perception_lat_err_mm: None,
+                        perception_yaw_err_deg: None,
                         is_predicted: false,
                     },
                     None,
@@ -814,6 +817,7 @@ pub fn run_image_scenario_with_sink(
                     sigma_lat_mm: None,
                     sigma_yaw_deg: None,
                     perception_lat_err_mm: None,
+                    perception_yaw_err_deg: None,
                     is_predicted: false,
                 },
                 None,
@@ -901,6 +905,7 @@ pub fn run_image_scenario_with_sink(
         );
 
         let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
+        let assumed_tcp_now = cell.robot().tcp_pose(&q);
         steps.push(StepRecord {
             step: step_idx,
             sim_time_s: t_sim,
@@ -910,6 +915,9 @@ pub fn run_image_scenario_with_sink(
             true_world_se3_tcp: poses.world_se3_tcp,
             true_world_se3_cam: poses.world_se3_cam_eih,
             true_world_se3_object: true_world_se3_obj,
+            assumed_world_se3_tcp: Some(assumed_tcp_now),
+            assumed_world_se3_cam: Some(assumed_cam_pose_now),
+            has_ground_truth_poses: true,
             observation: obs_summary,
             assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
             command,

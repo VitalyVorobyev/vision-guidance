@@ -30,7 +30,7 @@ fn e2_unknown_contour_suite_refines_subpixel_detects_holes_distractors_and_folds
         kidney.refined_rms_mm
     );
     assert!(kidney.refined_rms_mm < kidney.staircase_rms_mm);
-    assert!(kidney.fold_defect_detected_on_large_offset);
+    assert!(kidney.offset_defect_detected_on_large_offset);
 
     let hole = report
         .cases
@@ -46,7 +46,15 @@ fn e2_unknown_contour_suite_refines_subpixel_detects_holes_distractors_and_folds
         .find(|c| c.case_name == "plate_with_distractor")
         .unwrap();
     assert_eq!(dist.diagnostics.distractors_ignored, 1);
+    assert!(dist.offset_defect_detected_on_large_offset);
     assert!(dist.refined_rms_mm < 0.15);
+
+    let e2_run = run_scenario(&ScenarioConfig::preset(ScenarioId::E2UnknownContourSuite)).unwrap();
+    assert!(
+        e2_run.summary.success,
+        "e2_unknown_contour_suite run failed gate: {:?}",
+        e2_run.summary.failure_reasons
+    );
 }
 
 #[test]
@@ -58,6 +66,10 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
     let e4_open = run_scenario(&ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline)).unwrap();
 
     assert_eq!(e4_closed.fidelity, FidelityTier::SyntheticImage);
+    assert!(
+        e4_open.summary.success,
+        "open-loop baseline carries no gate"
+    );
     assert!(
         e4_closed.summary.success,
         "E4 closed-loop failed: {:?}",

@@ -53,9 +53,18 @@ Whenever reporting numerical results in `docs/dev/status.md`, PR descriptions, o
 
 - State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. Only A and B exist today. Do not use "Mode A/B/C/D".
 - State the **prior source** when a region prior is involved: classical, simulated (`truth_perturbed_sim`), or a named learned model with its weights version and licence. A simulated prior is never reported as a learned-model result.
-- Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration**.
+- Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration** (from `--release` builds for performance/timing numbers).
 - Report failures, saturation, dropped/stale frames, and limitations alongside nominal successes.
 - Never extrapolate metrics from one fidelity tier to another without re-running.
+
+## Statistical Protocol (T9)
+
+Every multi-seed comparison or success-rate claim in `docs/dev/status.md` or papers/PRs must be backed by a reproducible repository command (`vg-cli study …` or `vg-cli pose-reach-mc …`) and follow these reporting rules:
+
+- **Success rates & proportions (e.g., 95% coverage):** state counts `k/n`, exact rate `%`, two-sided **Wilson 95% score interval**, and **one-sided 95% Wilson lower bound** (`vg_eval::wilson_interval_95`, `vg_eval::wilson_lower_95_one_sided`). Count observation-level coverage once per distinct camera frame (`seq`), never repeated across intermediate control ticks (`H22`).
+- **Paired comparisons across seeds (e.g., active vs fixed view, policy ablation, estimator on/off):** run matched seed pairs (`N >= 30` for viewpoint/policy claims; `N >= 10` for large dynamic-tracking effects) with independent confounds separated (`H13`). Report **wins/N**, two-sided **exact binomial paired sign-test p-value** (`p < 0.05` required before claiming a winner), **mean paired margin**, and **Student-t 95% CI**.
+- **Throughput normalization alongside RMS (`H13`):** always report `final_progress_frac` and `hold_fraction` next to cross-track/yaw RMS so a controller that achieves low RMS by standing in `Hold` is never presented as outperforming a moving baseline.
+- **No scratch-program citations:** every benchmark number in `status.md` must come from a checked-in `vg-cli` command or integration test.
 
 ## Upstream Coordination Rules
 

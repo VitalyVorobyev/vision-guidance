@@ -4,11 +4,11 @@ use vg_eval::{ScenarioConfig, ScenarioId, run_scenario, summarize_run};
 #[test]
 fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
     let ekf_cfg = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
-    let mut no_ekf_cfg = ekf_cfg.clone();
-    no_ekf_cfg.contour.use_ekf_delay_comp = false;
+    let mut no_filter_cfg = ekf_cfg.clone();
+    no_filter_cfg.contour.use_delay_filter = false;
 
     let with_ekf = run_scenario(&ekf_cfg).unwrap();
-    let without_ekf = run_scenario(&no_ekf_cfg).unwrap();
+    let without_ekf = run_scenario(&no_filter_cfg).unwrap();
 
     eprintln!(
         "E3 const vel: EKF ct_rms={:.3}mm yaw={:.2}deg | No-EKF ct_rms={:.3}mm yaw={:.2}deg",
@@ -48,7 +48,7 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
         ScenarioId::E3MultirateOcclusionRecovery,
     ))
     .unwrap();
-    let accepted = rec
+    let accepted_times: Vec<f64> = rec
         .steps
         .iter()
         .filter(|s| {
@@ -56,17 +56,51 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
                 .as_ref()
                 .is_some_and(|e| e.kind == RecoveryEventKind::Tier3GlobalProposalAccepted)
         })
-        .count();
+        .map(|s| s.sim_time_s)
+        .collect();
+    let accepted = accepted_times.len();
     eprintln!(
-        "E3 recovery: ct_rms={:.3}mm recoveries={} accepted_tier3={} mean_ttr={:?} success={}",
+        "E3 recovery: ct_rms={:.3}mm recoveries={} accepted_tier3={} ({:?}) mean_ttr={:?} success={}",
         rec.summary.cross_track_rms_mm,
         rec.summary.recovery_count,
         accepted,
+        accepted_times,
         rec.summary.mean_time_to_recovery_s,
         rec.summary.success
     );
     assert!(rec.summary.recovery_count >= 1);
     assert!(accepted >= 1, "expected Tier-3 ShapeMatcher recovery");
+    // H16: verified against a live post-occlusion frame (occlusion is [0.85, 1.35] s).
+    assert!(
+        accepted_times.iter().all(|&t| t > 1.35),
+        "Tier-3 proposal cannot be verified against a pre-occlusion frame: {accepted_times:?}"
+    );
+    // Steady-state tracking after Tier-3 recovery (`t >= 2.2 s`) must return to precision bounds.
+    let post_steps: Vec<_> = rec.steps.iter().filter(|s| s.sim_time_s >= 2.2).collect();
+    assert!(!post_steps.is_empty());
+    let post_ct_rms = (post_steps
+        .iter()
+        .map(|s| s.error.cross_track_mm * s.error.cross_track_mm)
+        .sum::<f64>()
+        / post_steps.len() as f64)
+        .sqrt();
+    let post_yaw_rms = (post_steps
+        .iter()
+        .map(|s| s.error.yaw_deg * s.error.yaw_deg)
+        .sum::<f64>()
+        / post_steps.len() as f64)
+        .sqrt();
+    eprintln!(
+        "E3 post-recovery (t >= 2.2s): ct_rms={post_ct_rms:.3}mm yaw_rms={post_yaw_rms:.2}deg"
+    );
+    assert!(
+        post_ct_rms < 0.6,
+        "post-recovery cross-track RMS too high: {post_ct_rms:.3} mm"
+    );
+    assert!(
+        post_yaw_rms < 3.5,
+        "post-recovery yaw RMS too high: {post_yaw_rms:.2} deg"
+    );
     assert!(
         rec.summary.success,
         "E3 recovery failed gate: {:?}",

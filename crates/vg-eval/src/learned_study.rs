@@ -27,9 +27,8 @@ use vg_core::frames::{Pose2D, m_to_mm, mm_to_m};
 use vg_core::{CalibrationBridge, DeterministicRng};
 use vg_perception::{
     ClassicalOtsuProvider, ContourExtractConfig, FlattenConfig, HybridPriorConfig,
-    JsonFilePriorProvider, PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider,
-    ShapeSelectOtsuProvider, TaskPrompt, extract_contour_from_prior, extract_unknown_contour,
-    lift_coarse_prior_only,
+    JsonFilePriorProvider, PriorProposal, RegionPriorProvider, ShapeSelectOtsuProvider, TaskPrompt,
+    extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
 };
 use vg_sim::raster::GlareSpot;
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
@@ -39,7 +38,7 @@ use vg_sim::{
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
-use crate::hybrid_eval::e2_cluttered_scene_and_render;
+use crate::hybrid_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
 use crate::replay_dataset::save_gray_png;
 use crate::scenarios::{ScenarioConfig, ScenarioId};
 

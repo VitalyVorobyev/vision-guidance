@@ -50,6 +50,12 @@ pub struct ReplayFrameEntry {
     /// Optional ground-truth object pose in world (only used for offline accuracy evaluation).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optional_true_world_se3_object: Option<Isometry3<f64>>,
+    /// Optional ground-truth eye-in-hand camera pose in world (`None` for unlabelled datasets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional_true_world_se3_camera: Option<Isometry3<f64>>,
+    /// Optional ground-truth TCP pose in world (`None` for unlabelled datasets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional_true_world_se3_tcp: Option<Isometry3<f64>>,
 }
 
 /// Canonical manifest schema for PNG replay datasets (an ingestion format for tier B, C or R data).
@@ -255,17 +261,28 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
             .and_then(|o| o.covariance)
             .map(|c| c.var_yaw_deg2.sqrt());
 
+        let assumed_tcp = frame.assumed_world_se3_camera
+            * assumed.inner().eye_in_hand.parent_se3_camera.inverse();
+        let has_gt_poses = frame.optional_true_world_se3_camera.is_some()
+            && frame.optional_true_world_se3_tcp.is_some();
         steps.push(StepRecord {
             step: idx,
             sim_time_s: frame.arrival_time_s,
             wall_step_ms: step_start.elapsed().as_secs_f64() * 1000.0,
             q: q.clone(),
             q_dot: vec![0.0; robot.dof()],
-            true_world_se3_tcp: frame.assumed_world_se3_camera,
-            true_world_se3_cam: frame.assumed_world_se3_camera,
+            true_world_se3_tcp: frame
+                .optional_true_world_se3_tcp
+                .unwrap_or_else(Isometry3::identity),
+            true_world_se3_cam: frame
+                .optional_true_world_se3_camera
+                .unwrap_or_else(Isometry3::identity),
             true_world_se3_object: frame
                 .optional_true_world_se3_object
                 .unwrap_or_else(Isometry3::identity),
+            assumed_world_se3_tcp: Some(assumed_tcp),
+            assumed_world_se3_cam: Some(frame.assumed_world_se3_camera),
+            has_ground_truth_poses: has_gt_poses,
             observation: ObservationSummary {
                 seq: Some(frame.frame_id),
                 status: outcome.status,
@@ -275,6 +292,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 sigma_lat_mm,
                 sigma_yaw_deg,
                 perception_lat_err_mm: perc_err_mm,
+                perception_yaw_err_deg: None,
                 is_predicted: ctrl.last_step_was_predicted(),
             },
             assumed_calibration_version: assumed.inner().version.clone(),
@@ -377,6 +395,8 @@ pub fn write_synthetic_replay_dataset(
             assumed_world_se3_camera: assumed_cam,
             q_at_capture: step.q.clone(),
             optional_true_world_se3_object: Some(step.true_world_se3_object),
+            optional_true_world_se3_camera: Some(step.true_world_se3_cam),
+            optional_true_world_se3_tcp: Some(step.true_world_se3_tcp),
         });
     }
 
@@ -401,4 +421,69 @@ pub fn write_synthetic_replay_dataset(
     let manifest_path = out_dir.join("manifest.json");
     std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
     Ok(manifest_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlabelled_replay_log_does_not_alias_assumed_poses_as_truth() {
+        let tmp = std::env::temp_dir().join("vg_unlabelled_replay_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("frames")).unwrap();
+
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let eih = &cell.true_calibration().inner().eye_in_hand;
+        let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let obj_pose = cell.true_calibration().inner().world_se3_table;
+        let shape = scene_shape_for_preset(ShapePreset::StraightEdge);
+        let mut rng = DeterministicRng::new(9);
+        let img = render_planar_image(
+            &cache,
+            cell.render_context(),
+            &poses.world_se3_cam_eih,
+            &obj_pose,
+            &shape,
+            &Default::default(),
+            &mut rng,
+        );
+        save_gray_png(&tmp.join("frames/f0.png"), &img).unwrap();
+
+        let assumed_cam = cell.assumed_world_se3_cam_eih(&DEFAULT_INITIAL_Q);
+        let manifest = ReplayDatasetManifest {
+            schema_version: 1,
+            dataset_id: "unlabelled_test".to_owned(),
+            fidelity: FidelityTier::ReplayedReal,
+            assumed_calibration: cell.assumed_calibration().inner().clone(),
+            shape_preset: None,
+            initial_prior_table_mm: vec![[0.0, 0.0], [50.0, 0.0]],
+            closed: false,
+            contour_control: ContourControlConfig::default(),
+            gate: AcceptanceGate::default(),
+            frames: vec![ReplayFrameEntry {
+                frame_id: 1,
+                capture_time_s: 0.0,
+                arrival_time_s: 0.01,
+                image_path: "frames/f0.png".to_owned(),
+                assumed_world_se3_camera: assumed_cam,
+                q_at_capture: DEFAULT_INITIAL_Q.to_vec(),
+                optional_true_world_se3_object: None,
+                optional_true_world_se3_camera: None,
+                optional_true_world_se3_tcp: None,
+            }],
+        };
+        let mpath = tmp.join("manifest.json");
+        std::fs::write(&mpath, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+
+        let log = run_replay_dataset(&mpath).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
+        let st = &log.steps[0];
+        assert!(!st.has_ground_truth_poses);
+        assert_eq!(st.true_world_se3_tcp, Isometry3::identity());
+        assert_eq!(st.true_world_se3_cam, Isometry3::identity());
+        assert_eq!(st.assumed_world_se3_cam, Some(assumed_cam));
+        assert!(st.assumed_world_se3_tcp.is_some());
+    }
 }

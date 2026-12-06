@@ -1,5 +1,5 @@
-//! Redundant 2-DOF active optical viewpoint control within the allowed incidence cone
-//! to steer away from specular glare lobes and improve edge observability.
+//! Heuristic 2-DOF active optical glare-tilt rule within the allowed incidence cone
+//! to steer away from specular glare lobes and relax back to perpendicular when clear.
 
 use serde::{Deserialize, Serialize};
 use vg_core::LocalEdgeObservation;
@@ -21,10 +21,10 @@ fn default_glare_trigger() -> f64 {
 }
 
 fn default_relax_decay() -> f64 {
-    0.0
+    0.12
 }
 
-/// Configuration for [`ActiveViewpointOptimizer`].
+/// Configuration for [`GlareTiltController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActiveViewpointConfig {
     /// Enable active 2-DOF optical-axis pitch/roll modulation.
@@ -60,9 +60,10 @@ impl Default for ActiveViewpointConfig {
     }
 }
 
-/// Smooth cone-clamped 2-DOF active viewpoint optimizer `[roll_rad, pitch_rad]` in camera frame.
+/// Heuristic cone-clamped 2-DOF glare-dodging tilt rule `[roll_rad, pitch_rad]` in camera frame.
+/// This is a fixed-azimuth polarity-flipping rule, not an information-theoretic optimizer.
 #[derive(Clone, Debug)]
-pub struct ActiveViewpointOptimizer {
+pub struct GlareTiltController {
     cfg: ActiveViewpointConfig,
     roll_rad: f64,
     pitch_rad: f64,
@@ -73,8 +74,8 @@ pub struct ActiveViewpointOptimizer {
     active_sign: f64,
 }
 
-impl ActiveViewpointOptimizer {
-    /// Construct a new active viewpoint optimizer initialized at zero tilt (`[0, 0]`).
+impl GlareTiltController {
+    /// Construct a new glare tilt controller initialized at zero tilt (`[0, 0]`).
     #[must_use]
     pub const fn new(cfg: ActiveViewpointConfig) -> Self {
         Self {
@@ -127,17 +128,11 @@ impl ActiveViewpointOptimizer {
             self.target_roll_rad = self.active_sign * desired_mag * 0.92;
             self.target_pitch_rad = self.active_sign * desired_mag * 0.38;
         } else if sat_frac < self.cfg.glare_trigger_frac * 0.25 {
-            // Very gently relax when glare stays clear (or hold slight safe incidence if recently tilted).
-            self.target_roll_rad = approach(
-                self.target_roll_rad,
-                0.0,
-                self.cfg.relax_rate_rad_s * dt * 0.25,
-            );
-            self.target_pitch_rad = approach(
-                self.target_pitch_rad,
-                0.0,
-                self.cfg.relax_rate_rad_s * dt * 0.25,
-            );
+            // Relax toward nominal perpendicular view at `relax_rate_rad_s` when glare stays clear.
+            self.target_roll_rad =
+                approach(self.target_roll_rad, 0.0, self.cfg.relax_rate_rad_s * dt);
+            self.target_pitch_rad =
+                approach(self.target_pitch_rad, 0.0, self.cfg.relax_rate_rad_s * dt);
         }
         self.last_sat_frac = sat_frac;
 
@@ -163,5 +158,60 @@ fn approach(curr: f64, target: f64, max_delta: f64) -> f64 {
         target
     } else {
         curr + diff.signum() * max_delta
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vg_core::TaskCovariance2D;
+
+    use super::*;
+
+    fn obs_with_sat(sat_frac: f64) -> LocalEdgeObservation {
+        LocalEdgeObservation {
+            edge_point_world_m: [0.0, 0.0, 0.0],
+            tangent_world: [1.0, 0.0],
+            normal_world: [0.0, 1.0],
+            lateral_error_mm: 0.0,
+            curvature_inv_mm: 0.0,
+            support: 0.9,
+            residual_rms_px: 0.2,
+            covariance: Some(TaskCovariance2D {
+                var_lat_mm2: 0.09,
+                var_yaw_deg2: 0.25,
+                cov_lat_yaw: 0.0,
+                measurement_sigma_lat_mm: 0.2,
+                calibration_sigma_lat_mm: 0.2,
+                measurement_sigma_yaw_deg: 0.4,
+                calibration_sigma_yaw_deg: 0.1,
+                saturated_station_frac: sat_frac,
+            }),
+            overlay: None,
+        }
+    }
+
+    #[test]
+    fn glare_triggers_tilt_within_cone_and_relaxes_when_clear() {
+        let mut ctrl = GlareTiltController::new(ActiveViewpointConfig {
+            enabled: true,
+            ..ActiveViewpointConfig::default()
+        });
+        let obs_glare = obs_with_sat(0.15);
+        for _ in 0..40 {
+            let [r, p] = ctrl.update(0.02, &obs_glare);
+            assert!(r.hypot(p) <= ctrl.cfg.max_tilt_rad + 1e-9);
+        }
+        let mag_glare = ctrl.current_tilt_rad()[0].hypot(ctrl.current_tilt_rad()[1]);
+        assert!(mag_glare > 0.05, "expected nonzero tilt under glare");
+
+        let obs_clear = obs_with_sat(0.0);
+        for _ in 0..80 {
+            let _ = ctrl.update(0.02, &obs_clear);
+        }
+        let mag_clear = ctrl.current_tilt_rad()[0].hypot(ctrl.current_tilt_rad()[1]);
+        assert!(
+            mag_clear < 1e-4,
+            "expected tilt to relax back to perpendicular view, got {mag_clear:.5}"
+        );
     }
 }

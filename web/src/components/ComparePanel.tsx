@@ -18,8 +18,8 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   },
   {
     value: "e3_ekf_vs_no_ekf",
-    label: "E3: Delayed vs Darboux EKF",
-    tooltip: "Compare uncompensated 40 ms delayed feedback against Darboux EKF velocity feedforward on a moving part",
+    label: "E3: Delayed vs Delay Filter",
+    tooltip: "Compare uncompensated 40 ms delayed feedback against linear edge filter velocity feedforward on a moving part",
   },
   {
     value: "e2_coarse_vs_hybrid",

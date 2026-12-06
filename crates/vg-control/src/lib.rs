@@ -15,13 +15,13 @@ pub mod surface3d;
 pub mod target_estimator;
 pub mod uncertainty;
 
-pub use active_view::{ActiveViewpointConfig, ActiveViewpointOptimizer};
+pub use active_view::{ActiveViewpointConfig, GlareTiltController};
 pub use contour::{
     ContourControlConfig, ContourFollowerController, OpenLoopPathController,
     desired_downward_camera_rotation,
 };
 pub use error::{ControlError, Result};
-pub use estimator::{EdgeStateEstimator, EkfConfig, EstimatedEdgeState};
+pub use estimator::{EdgeFilterConfig, EdgeStateEstimator, EstimatedEdgeState};
 pub use guidance::{
     GuidanceConfig, GuidanceLaw, GuidanceLawKind, LookThenMoveConfig, LookThenMoveController,
     PoseReachTask, build_guidance_law,
@@ -36,4 +36,4 @@ pub use surface3d::{
     desired_surface_camera_rotation,
 };
 pub use target_estimator::{TargetFilterConfig, TargetPoseFilter};
-pub use uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};
+pub use uncertainty::{MeasurementConsistencyGate, UncertaintyDecision, UncertaintyPolicy};

@@ -409,8 +409,8 @@ the vertices of the prior.
 
 **No provider that runs inside the Rust code is a learned model.** The providers used
 in this chapter are the classical threshold above, a *simulated* prior
-(`PerturbedMaskPriorProvider`, which perturbs a polygon derived from the simulation's
-ground truth: 3.6 px outward bias, 3.0 px random jitter and 2.2 px slow wobble) and a
+(`vg_eval::PerturbedMaskPriorProvider`, moved from `vg-perception` to `vg-eval` in M1 / `H5`, which perturbs a polygon derived from the simulation's
+ground truth: 3.6 px outward bias, 3.0 px random jitter and 2.2 px slow wobble, and derives its `confidence` from realized RMS perturbation) and a
 replay of a polygon from a file. The simulated prior always lies near the right object,
 by construction; what the experiments with it measure is the refinement stage.
 Chapter 11 uses the file provider to replay proposals that real pretrained models
@@ -427,10 +427,10 @@ vg-cli e2-suite
 
 ```text
 E2 Unknown Contour Suite (seed=202, success=true)
-  kidney                 stair_rms=0.3488mm refined_rms=0.0465mm max=0.1350mm holes=0 distractors_ignored=0 fold_detected=true
-  bracket_l              stair_rms=0.3708mm refined_rms=0.0533mm max=0.2048mm holes=0 distractors_ignored=0 fold_detected=true
-  plate_with_hole        stair_rms=0.3735mm refined_rms=0.0529mm max=0.1688mm holes=1 distractors_ignored=0 fold_detected=true
-  plate_with_distractor  stair_rms=0.3661mm refined_rms=0.0562mm max=0.1497mm holes=0 distractors_ignored=1 fold_detected=false
+  kidney                 stair_rms=0.3488mm refined_rms=0.0465mm max=0.1350mm holes=0 distractors_ignored=0 offset_defect=true
+  bracket_l              stair_rms=0.3708mm refined_rms=0.0533mm max=0.2048mm holes=0 distractors_ignored=0 offset_defect=true
+  plate_with_hole        stair_rms=0.3735mm refined_rms=0.0529mm max=0.1688mm holes=1 distractors_ignored=0 offset_defect=true
+  plate_with_distractor  stair_rms=0.3661mm refined_rms=0.0562mm max=0.1497mm holes=0 distractors_ignored=1 offset_defect=true
 ```
 
 Four shapes are rendered into the overhead camera (one pixel covers 0.76 mm on the
@@ -445,9 +445,7 @@ outlines were 0.03–0.04 mm RMS.)
 
 `holes=1` shows that the hole of the third shape was found and not mistaken for a
 part; `distractors_ignored=1` that a second, smaller object was passed over by the
-largest-area rule. `fold_detected` reports a separate test: the suite also requests a
-deliberately large offset for each shape and records whether the result is reported
-invalid (any defect, despite the name of the flag). It is for the first three shapes.
+largest-area rule. `offset_defect` reports a separate test (`offset_defect_detected_on_large_offset`, M1 `H8`): the suite requests a `-40 mm` inward offset for each shape and requires every shape to report the resulting collapse/self-intersection.
 For the plate with a distractor the requested offset produces no defect; the suite
 still reports success, because this flag is not part of its pass criterion.
 

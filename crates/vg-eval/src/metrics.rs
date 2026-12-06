@@ -1,9 +1,68 @@
 //! Independent metric aggregation and side-by-side run comparison.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use vg_core::{ControllerStatus, ExperimentLog, RunSummary, StepRecord};
 
 use crate::scenarios::AcceptanceGate;
+
+/// Normalized 2-DOF estimation error squared (`0.5 * e^T P^-1 e`) using full 2×2
+/// task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`.
+#[must_use]
+pub(crate) fn compute_2d_nees(
+    err_lat_mm: f64,
+    err_yaw_deg: f64,
+    cov: &vg_core::TaskCovariance2D,
+) -> f64 {
+    let a = cov.var_lat_mm2.max(1e-6);
+    let b = cov.var_yaw_deg2.max(1e-6);
+    let c = cov.cov_lat_yaw;
+    let det = a * b - c * c;
+    let quad = if det > 1e-12 {
+        (b * err_lat_mm * err_lat_mm - 2.0 * c * err_lat_mm * err_yaw_deg
+            + a * err_yaw_deg * err_yaw_deg)
+            / det
+    } else {
+        (err_lat_mm * err_lat_mm) / a + (err_yaw_deg * err_yaw_deg) / b
+    };
+    0.5 * quad
+}
+
+/// 95% two-sided Wilson binomial score interval `[low, high]` in `[0.0, 1.0]`.
+#[must_use]
+pub fn wilson_interval_95(k: usize, n: usize) -> [f64; 2] {
+    if n == 0 {
+        return [0.0, 1.0];
+    }
+    let z = 1.959_963_984_540_054_f64;
+    let nf = n as f64;
+    let p = (k as f64 / nf).clamp(0.0, 1.0);
+    let z2 = z * z;
+    let denom = 1.0 + z2 / nf;
+    let center = (p + z2 / (2.0 * nf)) / denom;
+    let half = (z / denom) * ((p * (1.0 - p) / nf) + z2 / (4.0 * nf * nf)).sqrt();
+    [
+        (center - half).clamp(0.0, 1.0),
+        (center + half).clamp(0.0, 1.0),
+    ]
+}
+
+/// 95% one-sided Wilson binomial lower confidence bound in `[0.0, 1.0]`.
+#[must_use]
+pub fn wilson_lower_95_one_sided(k: usize, n: usize) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
+    let z = 1.644_853_626_951_472_2_f64;
+    let nf = n as f64;
+    let p = (k as f64 / nf).clamp(0.0, 1.0);
+    let z2 = z * z;
+    let denom = 1.0 + z2 / nf;
+    let center = (p + z2 / (2.0 * nf)) / denom;
+    let half = (z / denom) * ((p * (1.0 - p) / nf) + z2 / (4.0 * nf * nf)).sqrt();
+    (center - half).clamp(0.0, 1.0)
+}
 
 fn rms(values: &[f64]) -> f64 {
     if values.is_empty() {
@@ -141,6 +200,15 @@ pub fn summarize_run(
     let p95_latency_ms = percentile_abs(&usable_latencies, 0.95);
 
     let final_progress_frac = steps.last().map_or(0.0, |s| s.error.progress_frac);
+    let hold_steps = steps
+        .iter()
+        .filter(|s| s.command.status == ControllerStatus::Hold)
+        .count();
+    let hold_fraction = if total_steps > 0 {
+        hold_steps as f64 / total_steps as f64
+    } else {
+        0.0
+    };
 
     let dt_s = if steps.len() >= 2 {
         (steps[1].sim_time_s - steps[0].sim_time_s).max(1e-6)
@@ -175,11 +243,12 @@ pub fn summarize_run(
     }
     let along_track_speed_err_rms_mm_s = rms(&speed_err_samples);
 
-    // Observation-loss recovery transitions (Hold -> Tracking with usable observation)
-    // and verified/rejected multirate events.
+    // Observation-loss recovery transitions (from an already-tracked state to Hold/lost and
+    // back to Tracking with a fresh usable observation) and verified multirate events.
     let mut recovery_count = 0usize;
     let mut recovery_durations = Vec::new();
     let mut loss_started_s: Option<f64> = None;
+    let mut has_tracked = false;
     let mut false_recovery_count = 0usize;
     for s in steps {
         if let Some(ev) = &s.recovery_event {
@@ -190,6 +259,7 @@ pub fn summarize_run(
                     if let Some(t0) = loss_started_s.take() {
                         recovery_durations.push((s.sim_time_s - t0).max(0.0));
                     }
+                    has_tracked = true;
                     if ev.detail.contains("FALSE_PROPOSAL_ACCEPTED") {
                         false_recovery_count += 1;
                     }
@@ -210,14 +280,20 @@ pub fn summarize_run(
         let unhealthy =
             s.command.status == ControllerStatus::Hold || !s.observation.status.is_usable();
         if unhealthy && s.command.status != ControllerStatus::Stopped {
-            loss_started_s.get_or_insert(s.sim_time_s);
-        } else if s.command.status == ControllerStatus::Tracking
-            && s.observation.status.is_usable()
+            if has_tracked {
+                loss_started_s.get_or_insert(s.sim_time_s);
+            }
+        } else if matches!(
+            s.command.status,
+            ControllerStatus::Tracking | ControllerStatus::Converged
+        ) && s.observation.status.is_usable()
             && !s.observation.is_predicted
-            && let Some(t0) = loss_started_s.take()
         {
-            recovery_count += 1;
-            recovery_durations.push((s.sim_time_s - t0).max(0.0));
+            if let Some(t0) = loss_started_s.take() {
+                recovery_count += 1;
+                recovery_durations.push((s.sim_time_s - t0).max(0.0));
+            }
+            has_tracked = true;
         }
     }
     let mean_time_to_recovery_s = if recovery_durations.is_empty() {
@@ -226,30 +302,92 @@ pub fn summarize_run(
         Some(recovery_durations.iter().sum::<f64>() / recovery_durations.len() as f64)
     };
 
-    let nees_vals: Vec<f64> = steps.iter().filter_map(|s| s.nees).collect();
+    // Deduplicate NEES and 95% empirical coverage per distinct camera frame (`seq`), H22.
+    let mut seen_seqs: HashSet<u64> = HashSet::new();
+    let mut nees_vals = Vec::new();
+    let mut lat_cov_samples = Vec::new();
+    let mut yaw_cov_samples = Vec::new();
+    let mut joint_covered = 0usize;
+    let mut joint_total = 0usize;
+    let mut uncertainty_frame_count = 0usize;
+
+    for s in steps {
+        if !s.observation.status.is_usable() {
+            continue;
+        }
+        let Some(seq) = s.observation.seq else {
+            continue;
+        };
+        if s.nees.is_none()
+            && s.observation.perception_lat_err_mm.is_none()
+            && s.observation.perception_yaw_err_deg.is_none()
+        {
+            continue;
+        }
+        if !seen_seqs.insert(seq) {
+            continue;
+        }
+        uncertainty_frame_count += 1;
+        if let Some(n) = s.nees {
+            nees_vals.push(n);
+            joint_total += 1;
+            // For 2 DOF normalized NEES = 0.5 * chi2, 95% chi2(2) threshold is 5.991.
+            if 2.0 * n <= 5.991 {
+                joint_covered += 1;
+            }
+        }
+        if let (Some(err), Some(sig)) = (
+            s.observation.perception_lat_err_mm,
+            s.observation.sigma_lat_mm,
+        ) {
+            lat_cov_samples.push((err, sig));
+        }
+        if let (Some(err), Some(sig)) = (
+            s.observation.perception_yaw_err_deg,
+            s.observation.sigma_yaw_deg,
+        ) {
+            yaw_cov_samples.push((err, sig));
+        }
+    }
+
     let nees_mean = if nees_vals.is_empty() {
         None
     } else {
         Some(nees_vals.iter().sum::<f64>() / nees_vals.len() as f64)
     };
-    let cov_samples: Vec<(f64, f64)> = steps
-        .iter()
-        .filter(|s| s.observation.status.is_usable())
-        .filter_map(|s| {
-            Some((
-                s.observation.perception_lat_err_mm?,
-                s.observation.sigma_lat_mm?,
-            ))
-        })
-        .collect();
-    let uncertainty_coverage_95_pct = if cov_samples.is_empty() {
-        None
+    let (uncertainty_coverage_95_pct, uncertainty_coverage_95_ci_pct) =
+        if lat_cov_samples.is_empty() {
+            (None, None)
+        } else {
+            let k = lat_cov_samples
+                .iter()
+                .filter(|&&(err, sig)| err.abs() <= 1.96 * sig)
+                .count();
+            let n = lat_cov_samples.len();
+            let ci = wilson_interval_95(k, n);
+            (
+                Some(100.0 * k as f64 / n as f64),
+                Some([ci[0] * 100.0, ci[1] * 100.0]),
+            )
+        };
+    let (yaw_coverage_95_pct, yaw_coverage_95_ci_pct) = if yaw_cov_samples.is_empty() {
+        (None, None)
     } else {
-        let covered = cov_samples
+        let k = yaw_cov_samples
             .iter()
             .filter(|&&(err, sig)| err.abs() <= 1.96 * sig)
             .count();
-        Some(100.0 * covered as f64 / cov_samples.len() as f64)
+        let n = yaw_cov_samples.len();
+        let ci = wilson_interval_95(k, n);
+        (
+            Some(100.0 * k as f64 / n as f64),
+            Some([ci[0] * 100.0, ci[1] * 100.0]),
+        )
+    };
+    let joint_coverage_95_pct = if joint_total == 0 {
+        None
+    } else {
+        Some(100.0 * joint_covered as f64 / joint_total as f64)
     };
 
     let residuals: Vec<f64> = steps
@@ -343,7 +481,13 @@ pub fn summarize_run(
         mean_time_to_recovery_s,
         false_recovery_count,
         nees_mean,
+        uncertainty_frame_count,
         uncertainty_coverage_95_pct,
+        uncertainty_coverage_95_ci_pct,
+        yaw_coverage_95_pct,
+        yaw_coverage_95_ci_pct,
+        joint_coverage_95_pct,
+        hold_fraction,
         prior_provenance: None,
         lock_time_s,
         cross_sensor_residual_px,
@@ -406,4 +550,151 @@ pub struct SweepPoint {
     pub success: bool,
     /// Host wall execution time (ms).
     pub wall_time_ms: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::Isometry3;
+    use vg_core::{ObservationStatus, ObservationSummary, RobotCommand, TaskError};
+
+    use super::*;
+
+    fn dummy_step(
+        step: usize,
+        seq: Option<u64>,
+        cmd_status: ControllerStatus,
+        obs_status: ObservationStatus,
+        lat_mm: [f64; 2],
+        yaw_deg: [f64; 2],
+    ) -> StepRecord {
+        let [err_mm, sig_mm] = lat_mm;
+        let [err_deg, sig_deg] = yaw_deg;
+        let nees = 0.5 * ((err_mm / sig_mm).powi(2) + (err_deg / sig_deg).powi(2));
+        StepRecord {
+            step,
+            sim_time_s: step as f64 * 0.01,
+            wall_step_ms: 0.01,
+            q: vec![0.0; 6],
+            q_dot: vec![0.0; 6],
+            true_world_se3_tcp: Isometry3::identity(),
+            true_world_se3_cam: Isometry3::identity(),
+            true_world_se3_object: Isometry3::identity(),
+            assumed_world_se3_tcp: Some(Isometry3::identity()),
+            assumed_world_se3_cam: Some(Isometry3::identity()),
+            has_ground_truth_poses: true,
+            observation: ObservationSummary {
+                seq,
+                status: obs_status,
+                age_ms: 10.0,
+                quality: 0.9,
+                observed_lateral_mm: Some(0.0),
+                sigma_lat_mm: Some(sig_mm),
+                sigma_yaw_deg: Some(sig_deg),
+                perception_lat_err_mm: Some(err_mm),
+                perception_yaw_err_deg: Some(err_deg),
+                is_predicted: false,
+            },
+            assumed_calibration_version: "test".to_owned(),
+            command: RobotCommand {
+                joint_vel_rad_s: vec![0.0; 6],
+                tcp_twist_base: [0.0; 6],
+                status: cmd_status,
+                reason: None,
+            },
+            actuator_saturated: false,
+            manipulability: 0.05,
+            min_joint_margin_rad: 1.0,
+            error: TaskError::default(),
+            nees: Some(nees),
+            recovery_event: None,
+            overlay: None,
+            profile_3d_world_m: Vec::new(),
+            estimated_normal_world: None,
+            groove_area_mm2: None,
+            commanded_feed_mm_s: None,
+            cross_sensor_residual_px: None,
+        }
+    }
+
+    #[test]
+    fn recovery_count_excludes_startup_and_counts_midrun_recoveries() {
+        let steps = vec![
+            // Startup steps waiting for first frame should NOT count as a recovery.
+            dummy_step(
+                0,
+                None,
+                ControllerStatus::Hold,
+                ObservationStatus::Lost,
+                [0.0, 0.3],
+                [0.0, 0.5],
+            ),
+            dummy_step(
+                1,
+                None,
+                ControllerStatus::Hold,
+                ObservationStatus::Lost,
+                [0.0, 0.3],
+                [0.0, 0.5],
+            ),
+            dummy_step(
+                2,
+                Some(1),
+                ControllerStatus::Tracking,
+                ObservationStatus::Valid,
+                [0.1, 0.3],
+                [0.1, 0.5],
+            ),
+            // Mid-run outage followed by recovery counts as 1.
+            dummy_step(
+                3,
+                Some(1),
+                ControllerStatus::Hold,
+                ObservationStatus::Stale,
+                [0.1, 0.3],
+                [0.1, 0.5],
+            ),
+            dummy_step(
+                4,
+                Some(2),
+                ControllerStatus::Tracking,
+                ObservationStatus::Valid,
+                [0.1, 0.3],
+                [0.1, 0.5],
+            ),
+        ];
+        let summary = summarize_run(&steps, 1.0, &AcceptanceGate::default());
+        assert_eq!(summary.recovery_count, 1);
+        assert!((summary.hold_fraction - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nees_and_coverage_are_counted_once_per_frame_with_bounds() {
+        // 5 steps sharing seq=10 (covered) and 1 step at seq=11 (uncovered) -> 1/2 = 50% coverage, not 5/6.
+        let mut steps = Vec::new();
+        for s in 0..5 {
+            steps.push(dummy_step(
+                s,
+                Some(10),
+                ControllerStatus::Tracking,
+                ObservationStatus::Valid,
+                [0.2, 0.5],
+                [0.2, 1.0],
+            ));
+        }
+        steps.push(dummy_step(
+            5,
+            Some(11),
+            ControllerStatus::Tracking,
+            ObservationStatus::Valid,
+            [2.0, 0.5],
+            [3.0, 1.0],
+        ));
+        let summary = summarize_run(&steps, 1.0, &AcceptanceGate::default());
+        assert_eq!(summary.uncertainty_frame_count, 2);
+        assert!((summary.uncertainty_coverage_95_pct.unwrap() - 50.0).abs() < 1e-9);
+        assert!((summary.yaw_coverage_95_pct.unwrap() - 50.0).abs() < 1e-9);
+        let ci = summary.uncertainty_coverage_95_ci_pct.unwrap();
+        assert!(ci[0] < 50.0 && ci[1] > 50.0);
+        assert!(summary.joint_coverage_95_pct.is_some());
+    }
 }

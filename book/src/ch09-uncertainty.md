@@ -319,7 +319,7 @@ for the contour follower.
 | `HeuristicConfidenceGate` | `Hold` if the tracker's support is below 0.72 or its residual above 1.8 px; otherwise as `Nominal` |
 | `CovarianceAware` | gate, attenuate, and scale gain and speed from the covariance, as below |
 
-The covariance-aware policy (`InnovationGate::evaluate`) does four things.
+The covariance-aware policy (`MeasurementConsistencyGate::evaluate`, renamed from `InnovationGate` in M1 / `H11`) does four things.
 
 1. **Uncertainty limit.** If $\sqrt{\texttt{var\_lat}}$ exceeds `max_sigma_lat_mm`
    (3.5 mm), hold.
@@ -362,9 +362,7 @@ Some remarks on what this is and is not.
   millimetre on clean images. With a prior of 0.9–1.5 mm, equation (9.7) then gives a
   gain factor very close to 1, and the speed reduction is a few per cent. On most
   frames the policy changes little.
-- When the estimator of chapter 8 is active, it passes on observations with
-  `support = 1.0` and `residual_rms_px = 0.0`. The heuristic policy can then never
-  hold.
+- Note: in M1 (`H11`, `H13`, `T9`), `EdgeStateEstimator` passes real `support` and `residual_rms_px` through, `reject_glare_stations` is enabled identically for `Nominal`, and `vg-cli study uncertainty-ablation --seeds 30` confirms `CovarianceAware` (`0.204 mm`) does not beat `Nominal` (`0.203 mm`, wins `13/30`, `p=0.5847`) while `HeuristicConfidenceGate` (`0.158 mm`) holds `70.4%` of steps (`progress 0.087` vs `0.287`).
 
 ## Showcase: do the policies help?
 

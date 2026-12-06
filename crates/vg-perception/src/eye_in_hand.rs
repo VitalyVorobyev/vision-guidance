@@ -403,34 +403,59 @@ pub fn track_local_edge(
         _ => 0.65,
     };
 
+    let p_edge_cam = assumed_world_se3_cam_at_capture.inverse() * edge_world_m;
+    let tan_ray =
+        p_edge_cam.coords.x.hypot(p_edge_cam.coords.y) / p_edge_cam.coords.z.abs().max(0.05);
+
+    let local_pts = metric_local.points();
+    let s_bar_mm = if local_pts.is_empty() {
+        0.0
+    } else {
+        local_pts
+            .iter()
+            .map(|p| {
+                f64::from(
+                    (p.x - nearest.point.x) * cp.tangent.x + (p.y - nearest.point.y) * cp.tangent.y,
+                )
+            })
+            .sum::<f64>()
+            / local_pts.len() as f64
+    };
+
     let unc = &assumed.inner().uncertainty;
     let sigma_px = f64::from(tracked.summary.residual_rms).max(unc.pixel_noise_floor_px);
     let n_eff = (used_pts.len() as f64).max(1.0);
     let glare_inflate = 1.0 + 4.0 * saturated_station_frac;
-    let meas_var_lat_mm2 = (sigma_px * mm_per_px).powi(2) / n_eff * glare_inflate;
     let span_mm = f64::from(metric_local.length()).max(8.0);
     // Include local polyline smoothing / discretization uncertainty on curved contours.
     let curv_tangent_sigma_deg = (curvature_inv_mm.abs() * 12.0).to_degrees().max(0.75);
-    let meas_var_yaw_deg2 = (((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt()))
-        .to_degrees()
-        .powi(2)
-        / n_eff.sqrt()
-        + curv_tangent_sigma_deg.powi(2))
-        * glare_inflate;
+    let rad2_to_deg2 = (180.0 / std::f64::consts::PI).powi(2);
+    let meas_var_yaw_rad2 =
+        ((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt())).powi(2) / n_eff * glare_inflate;
+    let meas_var_yaw_deg2 =
+        meas_var_yaw_rad2 * rad2_to_deg2 + curv_tangent_sigma_deg.powi(2) * glare_inflate;
+    let meas_var_lat_mm2 = ((sigma_px * mm_per_px).powi(2) / n_eff) * glare_inflate
+        + s_bar_mm * s_bar_mm * meas_var_yaw_rad2;
 
     let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
-    let cal_var_lat_mm2 =
-        unc.eih_pos_sigma_mm.powi(2) + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2);
+    let cal_var_lat_mm2 = unc.eih_pos_sigma_mm.powi(2)
+        + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2)
+        + (unc.table_z_sigma_mm * tan_ray).powi(2);
     let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
     let var_lat_mm2 = meas_var_lat_mm2 + cal_var_lat_mm2;
     let var_yaw_deg2 = meas_var_yaw_deg2 + cal_var_yaw_deg2;
+    let cov_bound = 0.95 * (var_lat_mm2 * var_yaw_deg2).sqrt();
+    let cov_lat_yaw = (-s_bar_mm * meas_var_yaw_rad2 * (180.0 / std::f64::consts::PI))
+        .clamp(-cov_bound, cov_bound);
 
     let covariance = TaskCovariance2D {
         var_lat_mm2,
         var_yaw_deg2,
-        cov_lat_yaw: 0.0,
+        cov_lat_yaw,
         measurement_sigma_lat_mm: meas_var_lat_mm2.sqrt(),
         calibration_sigma_lat_mm: cal_var_lat_mm2.sqrt(),
+        measurement_sigma_yaw_deg: meas_var_yaw_deg2.sqrt(),
+        calibration_sigma_yaw_deg: cal_var_yaw_deg2.sqrt(),
         saturated_station_frac,
     };
 
@@ -477,4 +502,114 @@ pub fn track_local_edge(
         updated_s_mm,
         overlay,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+    use nalgebra::{Isometry3, Translation3, UnitQuaternion};
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
+    };
+
+    use super::*;
+
+    fn test_assumed(table_z_sigma_mm: f64) -> AssumedCalibration {
+        let cam_cal = CameraCalibration {
+            params: etendue_core::calibration::CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 1000.0,
+                    fy: 1000.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty {
+                table_z_sigma_mm,
+                ..CalibrationUncertainty::default()
+            },
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        })
+    }
+
+    fn render_step_edge_image(
+        cam_pose: &Isometry3<f64>,
+        assumed: &AssumedCalibration,
+    ) -> Image<u8> {
+        let vm_cam = CalibrationBridge::to_vm_camera(&assumed.inner().eye_in_hand.params).unwrap();
+        let vm_pose =
+            CalibrationBridge::world_poses_to_vm_pose3(cam_pose, &assumed.inner().world_se3_table);
+        let (w, h) = (320usize, 240usize);
+        let mut data = vec![40u8; w * h];
+        for v in 0..h {
+            for u in 0..w {
+                if let Some(p_tbl) = pixel_to_plane(
+                    &vm_cam,
+                    &vm_pose,
+                    &Plane3::xy(),
+                    Point2f::new(u as f32, v as f32),
+                ) {
+                    let val = if p_tbl.y >= 0.0 { 190.0 } else { 40.0 };
+                    data[v * w + u] = val as u8;
+                }
+            }
+        }
+        Image::from_vec(w, h, data).unwrap()
+    }
+
+    #[test]
+    fn track_covariance_propagates_table_z_cross_term_and_positive_definiteness() {
+        let prior = Curve::open(vec![
+            Point2f::new(-60.0, 0.0),
+            Point2f::new(0.0, 0.0),
+            Point2f::new(60.0, 0.0),
+        ])
+        .unwrap();
+        // Camera offset off-axis so `tan_ray > 0` and asymmetric arc around hint_s_mm = 78 mm -> s_bar != 0.
+        let cam_pose = Isometry3::from_parts(
+            Translation3::new(0.025, 0.015, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let assumed_zero_z = test_assumed(0.0);
+        let assumed_with_z = test_assumed(1.5);
+        let img = render_step_edge_image(&cam_pose, &assumed_zero_z);
+        let cfg = LocalTrackerConfig {
+            window_half_len_mm: 24.0,
+            ..LocalTrackerConfig::default()
+        };
+
+        let out0 = track_local_edge(&img, &assumed_zero_z, &cam_pose, &prior, 78.0, &cfg).unwrap();
+        let outz = track_local_edge(&img, &assumed_with_z, &cam_pose, &prior, 78.0, &cfg).unwrap();
+        let c0 = out0.observation.unwrap().covariance.unwrap();
+        let cz = outz.observation.unwrap().covariance.unwrap();
+
+        assert!(
+            cz.var_lat_mm2 > c0.var_lat_mm2,
+            "table_z_sigma_mm should increase var_lat_mm2 on off-axis ray: {} vs {}",
+            cz.var_lat_mm2,
+            c0.var_lat_mm2
+        );
+        assert!(
+            cz.cov_lat_yaw.abs() > 1e-9,
+            "asymmetric arc centroid should produce nonzero cov_lat_yaw, got {}",
+            cz.cov_lat_yaw
+        );
+        let det = cz.var_lat_mm2 * cz.var_yaw_deg2 - cz.cov_lat_yaw * cz.cov_lat_yaw;
+        assert!(
+            det > 0.0,
+            "2x2 task covariance must be positive definite: det={det}"
+        );
+        assert!(cz.measurement_sigma_yaw_deg > 0.0);
+    }
 }

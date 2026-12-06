@@ -14,7 +14,7 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | Subcommand | What it does |
 |---|---|
 | `list` | List scenarios with their evidence tier. |
-| `run [<scenario> \| --config cfg.json] [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator] [--out log.json]` | Run a built-in scenario or a custom `ScenarioConfig` JSON exported from the Studio Editor, and optionally save its `ExperimentLog`. |
+| `run [<scenario> \| --config cfg.json] [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator [on\|off]] [--out log.json]` | Run a built-in scenario or a custom `ScenarioConfig` JSON exported from the Studio Editor, and optionally save its `ExperimentLog`. |
 | `export-config <scenario> [--out cfg.json]` | Export an editable `ScenarioConfig` JSON template for any built-in scenario. |
 | `suite [--seed N] [--strict]` | Run all `RegressionSuite` baseline/sanity scenarios and print a pass/fail table (`--strict` exits non-zero on failure). |
 | `pose-reach-mc <g1 scenario> [--trials 50] [--base-seed 1000] [--laws a,b] [--estimator off\|on\|both] [--out report.json]` | Seeded Monte Carlo comparison of guidance laws on a pose-reach scenario: prints a Markdown table (success rate with counts, error p50/p95, time to converge, loss and saturation figures) and optionally writes every trial as JSON. |
@@ -24,6 +24,7 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | `e2-suite [--seed N]` | Unknown-contour extraction benchmark over four shapes. |
 | `e2-hybrid [--seed N] [--write-assets DIR]` | Coarse-prior vs subpixel-refined ablation with a **simulated** prior; `--write-assets` regenerates `assets/priors/*.json`. |
 | `bench [--tier all\|nominal\|photometric\|timing] [--seeds N] [--base-seed N] [--out report.json]` | Multi-seed benchmark across perturbation sets. |
+| `study <active-view\|uncertainty-ablation\|dynamic-estimator> [--seeds 30] [--base-seed N] [--shading lit\|flat] [--out report.json]` | Reproducible multi-seed statistical study with Wilson / Student-t 95% confidence intervals and exact sign-test p-values (T9 / C9). |
 | `learned-scenes` / `learned-eval` | Render the L1 study scenes; score frozen learned priors (`--priors DIR --split heldout`). See `docs/research/learned-vision-track.md`. |
 | `replay-dataset --manifest manifest.json [--out log.json]` | Replay a PNG dataset (ingestion format for tier B, C or R images; only tier B data exists). |
 | `diff-embedded --desktop a.json --device b.json` | Compare two logs against the desktop-vs-device tolerances. No device log exists yet. |

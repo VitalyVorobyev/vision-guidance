@@ -261,18 +261,30 @@ pub struct LocalSurfaceSeamObservation {
 }
 
 /// Propagated 2D task-space variance for [`LocalEdgeObservation`].
+///
+/// `var_lat_mm2` and `var_yaw_deg2` represent the combined uncertainty envelope
+/// (per-frame random measurement variance plus squared systematic calibration prior bound).
+/// `measurement_sigma_*` holds the per-frame random measurement 1-sigma (used by filters
+/// and frame-to-frame step-change gates where static calibration bias cancels), while
+/// `calibration_sigma_*` holds the systematic calibration prior bound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskCovariance2D {
-    /// Total lateral localization variance (mm^2, measurement + calibration).
+    /// Combined lateral localization uncertainty envelope variance (mm^2, measurement + calibration).
     pub var_lat_mm2: f64,
-    /// Total planar yaw localization variance (deg^2, measurement + calibration).
+    /// Combined planar yaw localization uncertainty envelope variance (deg^2, measurement + calibration).
     pub var_yaw_deg2: f64,
     /// Cross-covariance between lateral error (mm) and yaw error (deg).
     pub cov_lat_yaw: f64,
-    /// Measurement-only 1-sigma lateral uncertainty (mm).
+    /// Measurement-only random 1-sigma lateral uncertainty (mm).
     pub measurement_sigma_lat_mm: f64,
-    /// Calibration-induced 1-sigma lateral uncertainty (mm).
+    /// Systematic calibration prior 1-sigma lateral uncertainty (mm).
     pub calibration_sigma_lat_mm: f64,
+    /// Measurement-only random 1-sigma planar yaw uncertainty (deg).
+    #[serde(default)]
+    pub measurement_sigma_yaw_deg: f64,
+    /// Systematic calibration prior 1-sigma planar yaw uncertainty (deg).
+    #[serde(default)]
+    pub calibration_sigma_yaw_deg: f64,
     /// Fraction of tracked edge stations rejected due to specular glare saturation in `[0, 1]`.
     pub saturated_station_frac: f64,
 }
@@ -474,6 +486,9 @@ pub struct ObservationSummary {
     /// Independent ground-truth perception lateral error at capture time (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perception_lat_err_mm: Option<f64>,
+    /// Independent ground-truth perception yaw error at capture time (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception_yaw_err_deg: Option<f64>,
     /// Whether the controller is currently forward-predicting state across a short frame gap.
     #[serde(default)]
     pub is_predicted: bool,
@@ -532,6 +547,10 @@ pub struct OverlaySnapshot2D {
     pub points: Vec<OverlayPoint2D>,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Complete record of a single simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepRecord {
@@ -546,12 +565,21 @@ pub struct StepRecord {
     pub q: Vec<f64>,
     /// True joint velocities `q_dot` (rad/s).
     pub q_dot: Vec<f64>,
-    /// True TCP pose in world (`world_se3_tcp`, metres).
+    /// True TCP pose in world (`world_se3_tcp`, metres). Check `has_ground_truth_poses` before trusting.
     pub true_world_se3_tcp: Isometry3<f64>,
-    /// True eye-in-hand camera pose in world (`world_se3_cam_eih`, metres).
+    /// True eye-in-hand camera pose in world (`world_se3_cam_eih`, metres). Check `has_ground_truth_poses` before trusting.
     pub true_world_se3_cam: Isometry3<f64>,
     /// True workpiece pose in world (`world_se3_object`, metres).
     pub true_world_se3_object: Isometry3<f64>,
+    /// Assumed TCP pose in world computed from encoder `q` and assumed calibration (metres).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumed_world_se3_tcp: Option<Isometry3<f64>>,
+    /// Assumed eye-in-hand camera pose in world (metres).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumed_world_se3_cam: Option<Isometry3<f64>>,
+    /// Whether `true_world_se3_*` holds real ground-truth poses (`false` for unlabelled replay datasets).
+    #[serde(default = "default_true")]
+    pub has_ground_truth_poses: bool,
     /// Latest observation metadata seen by the controller.
     pub observation: ObservationSummary,
     /// Assumed calibration version tag used by perception/control.
@@ -650,12 +678,30 @@ pub struct RunSummary {
     /// Count of false/erroneous relocalization locks accepted.
     #[serde(default)]
     pub false_recovery_count: usize,
-    /// Mean normalized estimation error squared (NEES) when covariance is available.
+    /// Normalized estimation error squared (NEES) summed over distinct frames' mean.
     #[serde(default)]
     pub nees_mean: Option<f64>,
-    /// Empirical 95% uncertainty credible-interval coverage percentage.
+    /// Number of distinct camera frames (`seq`) evaluated for NEES / coverage.
+    #[serde(default)]
+    pub uncertainty_frame_count: usize,
+    /// Empirical 95% lateral uncertainty credible-interval coverage percentage (per distinct frame).
     #[serde(default)]
     pub uncertainty_coverage_95_pct: Option<f64>,
+    /// 95% Wilson confidence interval `[low, high]` (%) for lateral coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertainty_coverage_95_ci_pct: Option<[f64; 2]>,
+    /// Empirical 95% planar yaw uncertainty credible-interval coverage percentage (per distinct frame).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_coverage_95_pct: Option<f64>,
+    /// 95% Wilson confidence interval `[low, high]` (%) for planar yaw coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_coverage_95_ci_pct: Option<[f64; 2]>,
+    /// Empirical 95% joint (2D lateral+yaw) uncertainty coverage percentage (chi2 <= 5.991, per frame).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint_coverage_95_pct: Option<f64>,
+    /// Fraction of steps in which the controller commanded `ControllerStatus::Hold`.
+    #[serde(default)]
+    pub hold_fraction: f64,
     /// Optional region-prior provenance string (`"provider · model_version · license"`).
     /// `truth_perturbed_sim` marks a simulated prior derived from ground truth, not a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -748,6 +794,9 @@ mod tests {
                 true_world_se3_tcp: Isometry3::identity(),
                 true_world_se3_cam: Isometry3::identity(),
                 true_world_se3_object: Isometry3::identity(),
+                assumed_world_se3_tcp: Some(Isometry3::identity()),
+                assumed_world_se3_cam: Some(Isometry3::identity()),
+                has_ground_truth_poses: true,
                 observation: ObservationSummary {
                     seq: Some(1),
                     status: ObservationStatus::Valid,
@@ -757,6 +806,7 @@ mod tests {
                     sigma_lat_mm: Some(0.30),
                     sigma_yaw_deg: Some(0.25),
                     perception_lat_err_mm: Some(0.05),
+                    perception_yaw_err_deg: Some(0.1),
                     is_predicted: false,
                 },
                 assumed_calibration_version: assumed.inner().version.clone(),
@@ -806,7 +856,13 @@ mod tests {
                 mean_time_to_recovery_s: None,
                 false_recovery_count: 0,
                 nees_mean: None,
+                uncertainty_frame_count: 0,
                 uncertainty_coverage_95_pct: None,
+                uncertainty_coverage_95_ci_pct: None,
+                yaw_coverage_95_pct: None,
+                yaw_coverage_95_ci_pct: None,
+                joint_coverage_95_pct: None,
+                hold_fraction: 0.0,
                 prior_provenance: None,
                 lock_time_s: None,
                 cross_sensor_residual_px: None,

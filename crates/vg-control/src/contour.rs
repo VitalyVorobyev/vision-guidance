@@ -8,12 +8,12 @@ use vg_core::{
     AssumedCalibration, ControllerStatus, LocalEdgeObservation, ObservationEnvelope, RobotCommand,
 };
 
-use crate::active_view::{ActiveViewpointConfig, ActiveViewpointOptimizer};
+use crate::active_view::{ActiveViewpointConfig, GlareTiltController};
 use crate::error::Result;
-use crate::estimator::{EdgeStateEstimator, EkfConfig};
+use crate::estimator::{EdgeFilterConfig, EdgeStateEstimator};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
-use crate::uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};
+use crate::uncertainty::{MeasurementConsistencyGate, UncertaintyDecision, UncertaintyPolicy};
 
 fn default_uncertainty_slowdown() -> f64 {
     1.2
@@ -65,12 +65,12 @@ pub struct ContourControlConfig {
     /// Prior expected lateral disturbance 1-sigma for Kalman gain scaling (mm).
     #[serde(default = "default_prior_sigma_lat")]
     pub prior_sigma_lat_mm: f64,
-    /// Enable timestamp-aware Darboux EKF delay compensation and velocity feedforward.
-    #[serde(default)]
-    pub use_ekf_delay_comp: bool,
-    /// Timestamp-aware EKF parameters (used when `use_ekf_delay_comp` is `true`).
-    #[serde(default)]
-    pub ekf: EkfConfig,
+    /// Enable timestamp-aware linear edge Kalman filter delay compensation and velocity feedforward.
+    #[serde(default, alias = "use_ekf_delay_comp")]
+    pub use_delay_filter: bool,
+    /// Timestamp-aware linear edge filter parameters (used when `use_delay_filter` is `true`).
+    #[serde(default, alias = "ekf")]
+    pub delay_filter: EdgeFilterConfig,
     /// Redundant 2-DOF active optical viewpoint configuration (specular glare avoidance).
     #[serde(default)]
     pub active_view: ActiveViewpointConfig,
@@ -95,8 +95,8 @@ impl Default for ContourControlConfig {
             max_sigma_lat_mm: default_max_sigma_lat(),
             mahalanobis_gate_sq: default_mahalanobis_gate_sq(),
             prior_sigma_lat_mm: default_prior_sigma_lat(),
-            use_ekf_delay_comp: false,
-            ekf: EkfConfig::default(),
+            use_delay_filter: false,
+            delay_filter: EdgeFilterConfig::default(),
             active_view: ActiveViewpointConfig::default(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
@@ -123,9 +123,9 @@ pub struct ContourFollowerController {
     cfg: ContourControlConfig,
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
-    gate: InnovationGate,
-    ekf: EdgeStateEstimator,
-    active_view: ActiveViewpointOptimizer,
+    gate: MeasurementConsistencyGate,
+    filter: EdgeStateEstimator,
+    active_view: GlareTiltController,
     last_t_sim: Option<f64>,
     last_is_predicted: bool,
 }
@@ -134,27 +134,34 @@ impl ContourFollowerController {
     /// Create a new closed-loop contour follower.
     #[must_use]
     pub fn new(cfg: ContourControlConfig) -> Self {
+        let mut filter_cfg = cfg.delay_filter;
+        filter_cfg.max_predict_s = filter_cfg.max_predict_s.max(cfg.safety.max_stale_s);
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             safety: SafetyMonitor::new(cfg.safety),
-            gate: InnovationGate::new(),
-            ekf: EdgeStateEstimator::new(cfg.ekf),
-            active_view: ActiveViewpointOptimizer::new(cfg.active_view),
+            gate: MeasurementConsistencyGate::new(),
+            filter: EdgeStateEstimator::new(filter_cfg),
+            active_view: GlareTiltController::new(cfg.active_view),
             last_t_sim: None,
             last_is_predicted: false,
             cfg,
         }
     }
 
-    /// Whether the most recent control step used EKF forward prediction without a fresh frame.
+    /// Whether the most recent control step used filter forward prediction without a fresh frame.
     #[must_use]
     pub const fn last_step_was_predicted(&self) -> bool {
         self.last_is_predicted
     }
 
-    /// Reset estimator/safety loss state after an externally verified Tier-3 global recovery.
+    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state).
+    pub fn reset_safety(&mut self) {
+        self.safety.reset();
+    }
+
+    /// Reset estimator state after an externally verified Tier-3 global recovery.
     pub fn reset_after_recovery(&mut self) {
-        self.ekf.reinitialize();
+        self.filter.reinitialize();
     }
 
     /// Compute joint velocity command from the latest [`LocalEdgeObservation`].
@@ -174,16 +181,17 @@ impl ContourFollowerController {
         let base_se3_tool0 = model.tcp_pose(q);
         let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
         let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
-        self.ekf
-            .record_camera_pose(t_sim, assumed_world_se3_cam_now);
         self.last_is_predicted = false;
 
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
         let obs_seq: u64;
 
-        let active_obs: LocalEdgeObservation = if self.cfg.use_ekf_delay_comp {
-            if let Some(est) = self.ekf.step(t_sim, latest_obs, &assumed_world_se3_cam_now) {
+        let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
+            if let Some(est) = self
+                .filter
+                .step(t_sim, latest_obs, &assumed_world_se3_cam_now)
+            {
                 // Keep SafetyMonitor synchronized when observation is healthy or short-predicted.
                 if latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some()) {
                     if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
@@ -407,5 +415,125 @@ impl OpenLoopPathController {
 
         self.resolver
             .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+    use nalgebra::Isometry3;
+    use vg_core::{
+        AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
+        LaserPlaneCalibration, ObservationStatus,
+    };
+
+    use super::*;
+    use crate::jacobian::tests::ur5e_model;
+
+    fn test_assumed() -> AssumedCalibration {
+        let cam_cal = CameraCalibration {
+            params: etendue_core::calibration::CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 1000.0,
+                    fy: 1000.0,
+                    cx: 320.0,
+                    cy: 240.0,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        })
+    }
+
+    #[test]
+    fn delay_filter_prediction_horizon_covers_max_stale_s() {
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            use_delay_filter: true,
+            ..ContourControlConfig::default()
+        });
+        let robot = ur5e_model();
+        let assumed = test_assumed();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.01,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 0.9,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(LocalEdgeObservation {
+                edge_point_world_m: [0.4, 0.0, 0.0],
+                tangent_world: [1.0, 0.0],
+                normal_world: [0.0, 1.0],
+                lateral_error_mm: 0.0,
+                curvature_inv_mm: 0.0,
+                support: 0.95,
+                residual_rms_px: 0.2,
+                covariance: None,
+                overlay: None,
+            }),
+        };
+        let _ = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
+        let lost = ObservationEnvelope {
+            seq: 2,
+            status: ObservationStatus::Lost,
+            payload: None,
+            ..env
+        };
+        let cmd = ctrl.step(0.20, &robot, &q, &assumed, Some(&lost)).unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        assert!(ctrl.last_step_was_predicted());
+    }
+
+    #[test]
+    fn heuristic_confidence_gate_fires_through_delay_filter() {
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            use_delay_filter: true,
+            uncertainty_policy: UncertaintyPolicy::HeuristicConfidenceGate,
+            ..ContourControlConfig::default()
+        });
+        let robot = ur5e_model();
+        let assumed = test_assumed();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let low_support = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.01,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 0.55,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(LocalEdgeObservation {
+                edge_point_world_m: [0.4, 0.0, 0.0],
+                tangent_world: [1.0, 0.0],
+                normal_world: [0.0, 1.0],
+                lateral_error_mm: 0.0,
+                curvature_inv_mm: 0.0,
+                support: 0.55,
+                residual_rms_px: 0.4,
+                covariance: None,
+                overlay: None,
+            }),
+        };
+        let cmd = ctrl
+            .step(0.01, &robot, &q, &assumed, Some(&low_support))
+            .unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Hold);
     }
 }

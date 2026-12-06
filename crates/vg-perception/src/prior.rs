@@ -14,13 +14,10 @@
 //!
 //! - [`ClassicalOtsuProvider`] — classical thresholding, computed from the image;
 //!   [`ShapeSelectOtsuProvider`] adds component selection by a taught shape descriptor.
-//! - [`PerturbedMaskPriorProvider`] — a **simulation** of a coarse segmenter: it perturbs a
-//!   polygon handed to it by the evaluation harness, which derives that polygon from ground
-//!   truth. It never looks at the image.
 //! - [`JsonFilePriorProvider`] — replays a stored [`PriorProposal`]. The files directly
-//!   under `assets/priors/` were written from the simulated provider above; the files under
-//!   `assets/priors/learned/` were written offline by real models named in their
-//!   `provider` / `model_version` fields and in the accompanying manifest.
+//!   under `assets/priors/` were written from `vg_eval`'s truth-perturbed simulation;
+//!   the files under `assets/priors/learned/` were written offline by real models named in
+//!   their `provider` / `model_version` fields and in the accompanying manifest.
 //! - `HttpPriorClient` (feature `ml-bridge`) — transport to the Python sidecar. No scenario
 //!   or test uses it.
 //!
@@ -35,8 +32,7 @@ use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, DeterministicRng, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D,
+    AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
 use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
 use vision_metrology::curve::{Curve, OffsetConfig, OffsetCurve, OffsetDefectKind};
@@ -100,12 +96,12 @@ pub struct PriorProposal {
 }
 
 impl PriorProposal {
-    /// Human-readable provenance badge string.
+    /// Human-readable deterministic provenance badge string (excludes wall-clock timing).
     #[must_use]
     pub fn provenance_label(&self) -> String {
         format!(
-            "{} · {} · {} ({:.1} ms)",
-            self.provider, self.model_version, self.license, self.wall_ms
+            "{} · {} · {}",
+            self.provider, self.model_version, self.license
         )
     }
 }
@@ -272,8 +268,8 @@ pub struct ClassicalOtsuProvider {
     pub rdp_eps_px: f32,
     /// Optional fixed threshold instead of Otsu.
     pub threshold_override: Option<u8>,
-    /// When `true` and the prompt carries a pixel hint, fail unless a component contains
-    /// the hint. When `false` (default) the largest component is used as a fallback.
+    /// When `true` (default) and the prompt carries a pixel hint, fail unless a component
+    /// contains the hint. When `false`, fall back to the largest component.
     pub strict_hint: bool,
     /// Optional illumination flattening applied to a copy of the image before the
     /// threshold (`None`, the default, thresholds the image as is).
@@ -286,7 +282,7 @@ impl Default for ClassicalOtsuProvider {
             min_area_px: 150.0,
             rdp_eps_px: 0.9,
             threshold_override: None,
-            strict_hint: false,
+            strict_hint: true,
             flatten: None,
         }
     }
@@ -564,107 +560,6 @@ impl RegionPriorProvider for ShapeSelectOtsuProvider {
     }
 }
 
-/// Provider label emitted by [`PerturbedMaskPriorProvider`].
-pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
-/// Algorithm version tag emitted by [`PerturbedMaskPriorProvider`]; it names no real model.
-pub const TRUTH_PERTURBED_SIM_VERSION: &str = "normal-jitter-bias-wobble-v1";
-/// License field emitted by [`PerturbedMaskPriorProvider`]: there is no model to license.
-pub const TRUTH_PERTURBED_SIM_LICENSE: &str = "n/a";
-
-/// Deterministic **simulation** of a coarse segmenter: perturbs a supplied polygon along
-/// its local normals with a constant bias, Gaussian jitter and a low-frequency wobble.
-///
-/// This is not a learned model and does not look at the image. The evaluation harness
-/// (`vg-eval`) builds `base_boundary_px` by projecting the true workpiece boundary through
-/// the true calibration, so the output is derived from ground truth and then degraded.
-/// The subpixel refinement that follows receives only the degraded polygon and the image.
-/// Results that use this provider characterise the refinement stage under a coarse prior of
-/// this error level; they must not be reported as learned-perception evidence.
-#[derive(Clone, Debug)]
-pub struct PerturbedMaskPriorProvider {
-    /// Unperturbed pixel polygon supplied by the caller (truth-derived in `vg-eval`).
-    pub base_boundary_px: Vec<[f32; 2]>,
-    /// Whether the contour is closed.
-    pub closed: bool,
-    /// Deterministic RNG seed.
-    pub seed: u64,
-    /// Zero-mean normal jitter standard deviation (px).
-    pub jitter_std_px: f32,
-    /// Constant outward dilation/erosion bias (px).
-    pub radial_bias_px: f32,
-    /// Optional smooth low-frequency harmonic wobble amplitude (px).
-    pub wobble_amp_px: f32,
-    /// Provenance provider label.
-    pub provider_label: String,
-}
-
-impl PerturbedMaskPriorProvider {
-    /// Construct the simulator with its default error level: 3.6 px constant normal bias,
-    /// 3.0 px Gaussian normal jitter (1 sigma) and a 2.2 px three-lobe wobble.
-    #[must_use]
-    pub fn new(base_boundary_px: Vec<[f32; 2]>, closed: bool, seed: u64) -> Self {
-        Self {
-            base_boundary_px,
-            closed,
-            seed,
-            jitter_std_px: 3.0,
-            radial_bias_px: 3.6,
-            wobble_amp_px: 2.2,
-            provider_label: TRUTH_PERTURBED_SIM_PROVIDER.to_owned(),
-        }
-    }
-}
-
-impl RegionPriorProvider for PerturbedMaskPriorProvider {
-    fn name(&self) -> &str {
-        &self.provider_label
-    }
-
-    fn propose(&self, _image: &Image<u8>, _prompt: &TaskPrompt) -> Result<PriorProposal> {
-        let t0 = Instant::now();
-        let n = self.base_boundary_px.len();
-        if n < 3 {
-            return Err(PerceptionError::NoValidFeature(
-                "PerturbedMaskPriorProvider requires at least 3 points".to_owned(),
-            ));
-        }
-
-        let mut rng = DeterministicRng::new(self.seed);
-        let phase = rng.uniform_range(0.0, std::f64::consts::TAU);
-        let mut boundary_px = Vec::with_capacity(n);
-
-        for i in 0..n {
-            let p_prev = self.base_boundary_px[(i + n - 1) % n];
-            let p_curr = self.base_boundary_px[i];
-            let p_next = self.base_boundary_px[(i + 1) % n];
-            let tx = p_next[0] - p_prev[0];
-            let ty = p_next[1] - p_prev[1];
-            let tlen = tx.hypot(ty).max(1e-6);
-            // Right/left unit normal in image pixels
-            let nx = -ty / tlen;
-            let ny = tx / tlen;
-            let angle = 2.0 * std::f64::consts::PI * (i as f64 / n as f64);
-            let wobble = f64::from(self.wobble_amp_px) * (3.0 * angle + phase).sin();
-            let noise = rng.normal(
-                f64::from(self.radial_bias_px),
-                f64::from(self.jitter_std_px),
-            );
-            let offset = (noise + wobble) as f32;
-            boundary_px.push([p_curr[0] + offset * nx, p_curr[1] + offset * ny]);
-        }
-
-        Ok(PriorProposal {
-            provider: self.provider_label.clone(),
-            model_version: TRUTH_PERTURBED_SIM_VERSION.to_owned(),
-            license: TRUTH_PERTURBED_SIM_LICENSE.to_owned(),
-            wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
-            confidence: 0.91,
-            boundary_px,
-            closed: self.closed,
-        })
-    }
-}
-
 /// Offline frozen JSON prior provider for deterministic CI & regression playback without Python.
 ///
 /// The provenance fields are whatever the file declares. Unknown JSON fields are ignored, so
@@ -936,6 +831,7 @@ pub fn lift_coarse_prior_only(
             holes_detected: 0,
             clipped_loops: 0,
             distractors_ignored: 0,
+            hint_missed_fallback: false,
             staircase_vertices: prior.boundary_px.len(),
             refined_stations: prior.boundary_px.len(),
             support: prior.confidence,
@@ -1108,6 +1004,7 @@ pub fn extract_contour_from_prior(
             holes_detected: 0,
             clipped_loops: 0,
             distractors_ignored: 0,
+            hint_missed_fallback: false,
             staircase_vertices: prior.boundary_px.len(),
             refined_stations: pass2.stations.len(),
             support: pass2.summary.support,
@@ -1124,21 +1021,6 @@ pub fn extract_contour_from_prior(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn simulated_provider_declares_itself_as_simulation_and_names_no_model() {
-        let base = vec![[10.0, 10.0], [40.0, 10.0], [40.0, 30.0], [10.0, 30.0]];
-        let provider = PerturbedMaskPriorProvider::new(base, true, 7);
-        let img = Image::from_vec(4, 4, vec![0u8; 16]).unwrap();
-        let p = provider.propose(&img, &TaskPrompt::default()).unwrap();
-        assert_eq!(p.provider, TRUTH_PERTURBED_SIM_PROVIDER);
-        assert_eq!(p.model_version, TRUTH_PERTURBED_SIM_VERSION);
-        assert_eq!(p.license, TRUTH_PERTURBED_SIM_LICENSE);
-        let label = p.provenance_label().to_lowercase();
-        for model in ["sam", "dino", "neural", "apache"] {
-            assert!(!label.contains(model), "label `{label}` mentions `{model}`");
-        }
-    }
 
     #[test]
     fn flattening_removes_a_linear_illumination_tilt() {

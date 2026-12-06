@@ -30,6 +30,10 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
     );
     assert_eq!(tilted.normal_flip_count, 0, "unexpected normal flip");
     assert!(
+        st.nees_mean.is_some() && st.uncertainty_coverage_95_pct.is_some(),
+        "expected per-frame NEES and coverage on E5 tilted plane (H25)"
+    );
+    assert!(
         tilted
             .log
             .steps
@@ -108,6 +112,11 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
             .any(|r| r.contains("standoff_rms_mm")),
         "expected standoff_rms_mm failure reason, got {:?}",
         mismatched.log.summary.failure_reasons
+    );
+    assert!(
+        mismatched.log.summary.nees_mean.unwrap_or(0.0) > 10.0,
+        "expected mismatched laser calib to spike NEES, got {:?}",
+        mismatched.log.summary.nees_mean
     );
 
     let grazing =

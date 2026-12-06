@@ -458,13 +458,44 @@ pub fn run_laser_scenario_with_sink(
         }
         let commanded_feed_mm_s = Some(m_to_mm(controller.last_commanded_speed_m_s()));
 
-        let obs_summary = if let Some(ref env) = latest_obs {
+        let (obs_summary, nees) = if let Some(ref env) = latest_obs {
             let eff_status = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
             let age_ms = ((t_sim - env.capture_time_s) * 1000.0).max(0.0);
-            let sigma_lat = env
-                .payload
-                .as_ref()
-                .map(|o| o.pos_sigma_mm[0].hypot(o.pos_sigma_mm[2]));
+            let mut perc_lat_err_mm = None;
+            let mut nees_val = None;
+            let sigma_lat = env.payload.as_ref().map(|o| o.pos_sigma_mm[1]);
+            if eff_status.is_usable()
+                && let Some(ref o) = env.payload
+            {
+                let delta_cap = cfg
+                    .object_motion
+                    .table_se3_object(&Pose2D::identity(), env.capture_time_s);
+                let obj_cap = world_se3_surf_origin * panel_offset_local * delta_cap;
+                let s_delta_cap = obj_cap * world_se3_surf_origin.inverse();
+                let obs_unmoved = s_delta_cap.inverse()
+                    * Point3::new(
+                        o.seam_point_world_m[0],
+                        o.seam_point_world_m[1],
+                        o.seam_point_world_m[2],
+                    );
+                let tf_cap =
+                    surface.nearest_seam_frame([obs_unmoved.x, obs_unmoved.y, obs_unmoved.z]);
+                let true_pt_cap = (s_delta_cap
+                    * Point3::from(Vector3::from_row_slice(&tf_cap.point_world_m)))
+                .coords;
+                let true_n_cap =
+                    s_delta_cap.rotation * Vector3::from_row_slice(&tf_cap.normal_world);
+                let true_b_cap =
+                    s_delta_cap.rotation * Vector3::from_row_slice(&tf_cap.binormal_world);
+                let err_vec_cap = Vector3::from_row_slice(&o.seam_point_world_m) - true_pt_cap;
+                let err_b_mm = m_to_mm(err_vec_cap.dot(&true_b_cap));
+                let err_n_mm = m_to_mm(err_vec_cap.dot(&true_n_cap));
+                let sigma_b = o.pos_sigma_mm[1].max(1e-3);
+                let sigma_n = o.pos_sigma_mm[2].max(1e-3);
+                perc_lat_err_mm = Some(err_b_mm);
+                nees_val =
+                    Some(0.5 * ((err_b_mm / sigma_b).powi(2) + (err_n_mm / sigma_n).powi(2)));
+            }
             if step_profile_3d.is_empty()
                 && let Some(ref o) = env.payload
             {
@@ -472,29 +503,37 @@ pub fn run_laser_scenario_with_sink(
                 step_est_normal = Some(o.normal_world);
                 step_groove_area = Some(o.groove_area_mm2);
             }
-            ObservationSummary {
-                seq: Some(env.seq),
-                status: eff_status,
-                age_ms,
-                quality: env.quality,
-                observed_lateral_mm: None,
-                sigma_lat_mm: sigma_lat,
-                sigma_yaw_deg: None,
-                perception_lat_err_mm: None,
-                is_predicted: false,
-            }
+            (
+                ObservationSummary {
+                    seq: Some(env.seq),
+                    status: eff_status,
+                    age_ms,
+                    quality: env.quality,
+                    observed_lateral_mm: None,
+                    sigma_lat_mm: sigma_lat,
+                    sigma_yaw_deg: None,
+                    perception_lat_err_mm: perc_lat_err_mm,
+                    perception_yaw_err_deg: None,
+                    is_predicted: false,
+                },
+                nees_val,
+            )
         } else {
-            ObservationSummary {
-                seq: None,
-                status: ObservationStatus::Lost,
-                age_ms: 0.0,
-                quality: 0.0,
-                observed_lateral_mm: None,
-                sigma_lat_mm: None,
-                sigma_yaw_deg: None,
-                perception_lat_err_mm: None,
-                is_predicted: false,
-            }
+            (
+                ObservationSummary {
+                    seq: None,
+                    status: ObservationStatus::Lost,
+                    age_ms: 0.0,
+                    quality: 0.0,
+                    observed_lateral_mm: None,
+                    sigma_lat_mm: None,
+                    sigma_yaw_deg: None,
+                    perception_lat_err_mm: None,
+                    perception_yaw_err_deg: None,
+                    is_predicted: false,
+                },
+                None,
+            )
         };
 
         // Ground-truth 3D surface evaluation at the controlled trailing torch position.
@@ -558,6 +597,7 @@ pub fn run_laser_scenario_with_sink(
         );
 
         let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
+        let assumed_tcp_now = cell.robot().tcp_pose(&q);
         steps.push(StepRecord {
             step: step_idx,
             sim_time_s: t_sim,
@@ -567,6 +607,9 @@ pub fn run_laser_scenario_with_sink(
             true_world_se3_tcp: poses.world_se3_tcp,
             true_world_se3_cam: poses.world_se3_cam_eih,
             true_world_se3_object: world_se3_object,
+            assumed_world_se3_tcp: Some(assumed_tcp_now),
+            assumed_world_se3_cam: Some(assumed_cam_now),
+            has_ground_truth_poses: true,
             observation: obs_summary,
             assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
             command,
@@ -574,7 +617,7 @@ pub fn run_laser_scenario_with_sink(
             manipulability: manip,
             min_joint_margin_rad: act.min_joint_margin_rad,
             error,
-            nees: None,
+            nees,
             recovery_event: step_recovery_event,
             overlay: step_overlay,
             profile_3d_world_m: step_profile_3d,

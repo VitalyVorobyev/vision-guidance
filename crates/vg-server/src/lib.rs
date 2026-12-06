@@ -1422,7 +1422,7 @@ async fn compare_handler(
         }
         Some("e3_ekf_vs_no_ekf") => {
             let mut base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
-            base.contour.use_ekf_delay_comp = false;
+            base.contour.use_delay_filter = false;
             (
                 base,
                 ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),

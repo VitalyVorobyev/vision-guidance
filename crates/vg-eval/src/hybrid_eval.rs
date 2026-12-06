@@ -8,16 +8,17 @@
 //! how any real segmentation model would behave.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::Result;
 use nalgebra::Point3;
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
-use vg_core::{AssumedCalibration, CalibrationBridge};
+use vg_core::{AssumedCalibration, CalibrationBridge, DeterministicRng};
 use vg_perception::{
     ClassicalOtsuProvider, ContourDiagnostics, ContourExtractConfig, HybridPriorConfig,
-    JsonFilePriorProvider, PerturbedMaskPriorProvider, PriorProposal, RegionPriorProvider,
-    TaskPrompt, extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
+    JsonFilePriorProvider, PerceptionError, PriorProposal, RegionPriorProvider, TaskPrompt,
+    extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, render_planar_image};
@@ -26,6 +27,117 @@ use vision_metrology::curve::Curve;
 
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::{compare_logs, run_scenario};
+
+/// Provider label emitted by [`PerturbedMaskPriorProvider`].
+pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
+/// Algorithm version tag emitted by [`PerturbedMaskPriorProvider`]; it names no real model.
+pub const TRUTH_PERTURBED_SIM_VERSION: &str = "normal-jitter-bias-wobble-v1";
+/// License field emitted by [`PerturbedMaskPriorProvider`]: there is no model to license.
+pub const TRUTH_PERTURBED_SIM_LICENSE: &str = "n/a";
+
+/// Deterministic **simulation** of a coarse segmenter: perturbs a supplied polygon along
+/// its local normals with a constant bias, Gaussian jitter and a low-frequency wobble.
+///
+/// This is not a learned model and does not look at the image. It lives in `vg-eval`
+/// because `base_boundary_px` is derived from ground truth. Downstream, `vg-perception`
+/// refinement receives only the degraded polygon and the image. Results that use this
+/// provider characterise the refinement stage under a coarse prior of this error level;
+/// they must not be reported as learned-perception evidence.
+#[derive(Clone, Debug)]
+pub struct PerturbedMaskPriorProvider {
+    /// Unperturbed pixel polygon supplied by the harness (derived from ground truth).
+    pub base_boundary_px: Vec<[f32; 2]>,
+    /// Whether the contour is closed.
+    pub closed: bool,
+    /// Deterministic RNG seed.
+    pub seed: u64,
+    /// Zero-mean normal jitter standard deviation (px).
+    pub jitter_std_px: f32,
+    /// Constant outward dilation/erosion bias (px).
+    pub radial_bias_px: f32,
+    /// Optional smooth low-frequency harmonic wobble amplitude (px).
+    pub wobble_amp_px: f32,
+    /// Provenance provider label.
+    pub provider_label: String,
+}
+
+impl PerturbedMaskPriorProvider {
+    /// Construct the simulator with its default error level: 3.6 px constant normal bias,
+    /// 3.0 px Gaussian normal jitter (1 sigma) and a 2.2 px three-lobe wobble.
+    #[must_use]
+    pub fn new(base_boundary_px: Vec<[f32; 2]>, closed: bool, seed: u64) -> Self {
+        Self {
+            base_boundary_px,
+            closed,
+            seed,
+            jitter_std_px: 3.0,
+            radial_bias_px: 3.6,
+            wobble_amp_px: 2.2,
+            provider_label: TRUTH_PERTURBED_SIM_PROVIDER.to_owned(),
+        }
+    }
+}
+
+impl RegionPriorProvider for PerturbedMaskPriorProvider {
+    fn name(&self) -> &str {
+        &self.provider_label
+    }
+
+    fn propose(
+        &self,
+        _image: &Image<u8>,
+        _prompt: &TaskPrompt,
+    ) -> vg_perception::Result<PriorProposal> {
+        let t0 = Instant::now();
+        let n = self.base_boundary_px.len();
+        if n < 3 {
+            return Err(PerceptionError::NoValidFeature(
+                "PerturbedMaskPriorProvider requires at least 3 points".to_owned(),
+            ));
+        }
+
+        let mut rng = DeterministicRng::new(self.seed);
+        let phase = rng.uniform_range(0.0, std::f64::consts::TAU);
+        let mut boundary_px = Vec::with_capacity(n);
+        let mut sum_sq_offset = 0.0_f64;
+
+        for i in 0..n {
+            let p_prev = self.base_boundary_px[(i + n - 1) % n];
+            let p_curr = self.base_boundary_px[i];
+            let p_next = self.base_boundary_px[(i + 1) % n];
+            let tx = p_next[0] - p_prev[0];
+            let ty = p_next[1] - p_prev[1];
+            let tlen = tx.hypot(ty).max(1e-6);
+            // Right/left unit normal in image pixels
+            let nx = -ty / tlen;
+            let ny = tx / tlen;
+            let angle = 2.0 * std::f64::consts::PI * (i as f64 / n as f64);
+            let wobble = f64::from(self.wobble_amp_px) * (3.0 * angle + phase).sin();
+            let noise = rng.normal(
+                f64::from(self.radial_bias_px),
+                f64::from(self.jitter_std_px),
+            );
+            let offset_f64 = noise + wobble;
+            sum_sq_offset += offset_f64 * offset_f64;
+            let offset = offset_f64 as f32;
+            boundary_px.push([p_curr[0] + offset * nx, p_curr[1] + offset * ny]);
+        }
+
+        // Confidence derived monotonically from realized RMS normal perturbation (H21).
+        let rms_px = (sum_sq_offset / n as f64).sqrt();
+        let confidence = (1.0 / (1.0 + rms_px / 10.0)).clamp(0.0, 1.0) as f32;
+
+        Ok(PriorProposal {
+            provider: self.provider_label.clone(),
+            model_version: TRUTH_PERTURBED_SIM_VERSION.to_owned(),
+            license: TRUTH_PERTURBED_SIM_LICENSE.to_owned(),
+            wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            confidence,
+            boundary_px,
+            closed: self.closed,
+        })
+    }
+}
 
 /// Resolve a frozen prior path relative to CWD or workspace root (`CARGO_MANIFEST_DIR/../..`).
 #[must_use]
@@ -547,5 +659,35 @@ pub fn extract_external_overlay_for_run(
             cfg.seed,
         )?;
         Ok(acq.overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_provider_declares_simulation_and_derives_confidence_from_perturbation() {
+        let base = vec![[10.0, 10.0], [40.0, 10.0], [40.0, 30.0], [10.0, 30.0]];
+        let img = Image::from_vec(4, 4, vec![0u8; 16]).unwrap();
+
+        let p_default = PerturbedMaskPriorProvider::new(base.clone(), true, 7)
+            .propose(&img, &TaskPrompt::default())
+            .unwrap();
+        assert_eq!(p_default.provider, TRUTH_PERTURBED_SIM_PROVIDER);
+        assert_eq!(p_default.model_version, TRUTH_PERTURBED_SIM_VERSION);
+        assert_eq!(p_default.license, TRUTH_PERTURBED_SIM_LICENSE);
+        let label = p_default.provenance_label().to_lowercase();
+        for model in ["sam", "dino", "neural", "apache"] {
+            assert!(!label.contains(model), "label `{label}` mentions `{model}`");
+        }
+        assert!(p_default.confidence > 0.0 && p_default.confidence < 0.9);
+
+        let mut p_zero_cfg = PerturbedMaskPriorProvider::new(base, true, 7);
+        p_zero_cfg.jitter_std_px = 0.0;
+        p_zero_cfg.radial_bias_px = 0.0;
+        p_zero_cfg.wobble_amp_px = 0.0;
+        let p_zero = p_zero_cfg.propose(&img, &TaskPrompt::default()).unwrap();
+        assert!((p_zero.confidence - 1.0).abs() < 1e-6);
     }
 }
