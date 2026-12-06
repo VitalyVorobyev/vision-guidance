@@ -5,7 +5,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import type { ControllerMode, ScenarioConfig, ShapePreset } from "../types/api";
+import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
 
@@ -22,6 +22,13 @@ const CONTROLLER_CHOICES: ChoiceOption<ControllerMode>[] = [
   { value: "open_loop_baseline", label: "Open loop" },
   { value: "pbvs", label: "PBVS" },
   { value: "ibvs", label: "IBVS" },
+];
+
+const STEREO_CHOICES: ChoiceOption<StereoRigMode>[] = [
+  { value: "mono", label: "Mono" },
+  { value: "wrist_stereo", label: "Wrist L|R" },
+  { value: "ceiling_stereo", label: "Ceiling L|R" },
+  { value: "dual_stereo", label: "Dual" },
 ];
 
 function useScenarioContext() {
@@ -201,6 +208,10 @@ export function SetupTab() {
   const calibMismatchMm = useGuidanceStore((s) => s.calibMismatchMm);
   const calibMismatchDeg = useGuidanceStore((s) => s.calibMismatchDeg);
   const calibMismatchZMm = useGuidanceStore((s) => s.calibMismatchZMm);
+  const stereoRig = useGuidanceStore((s) => s.stereoRig);
+  const partElevationMm = useGuidanceStore((s) => s.partElevationMm);
+  const partTiltRollDeg = useGuidanceStore((s) => s.partTiltRollDeg);
+  const partTiltPitchDeg = useGuidanceStore((s) => s.partTiltPitchDeg);
   const setParams = useGuidanceStore((s) => s.setParams);
 
   const laserSurfaceShape: WorkpieceShapeKind = activeScenario.includes("curved")
@@ -279,6 +290,17 @@ export function SetupTab() {
             columns={2}
           />
         )}
+        <div className="mt-2.5 flex flex-col gap-1.5">
+          <Field label="Stereo camera rig">
+            <ChoiceGroup
+              ariaLabel="Stereo camera rig"
+              value={stereoRig}
+              options={STEREO_CHOICES}
+              onValueChange={(v) => setParams({ stereoRig: v })}
+              columns={2}
+            />
+          </Field>
+        </div>
       </Section>
 
       <Section title="Perturbations">
@@ -292,6 +314,36 @@ export function SetupTab() {
                 step={0.5}
                 readout={`${calibMismatchZMm.toFixed(1)} mm`}
                 onValueChange={(v) => setParams({ calibMismatchZMm: v })}
+              />
+            </Field>
+            <Field label="Part elevation (mm)">
+              <Slider
+                value={partElevationMm}
+                min={-20}
+                max={120}
+                step={5}
+                readout={`${partElevationMm.toFixed(0)} mm`}
+                onValueChange={(v) => setParams({ partElevationMm: v })}
+              />
+            </Field>
+            <Field label="Part roll (°)">
+              <Slider
+                value={partTiltRollDeg}
+                min={-15}
+                max={15}
+                step={1}
+                readout={`${partTiltRollDeg.toFixed(0)}°`}
+                onValueChange={(v) => setParams({ partTiltRollDeg: v })}
+              />
+            </Field>
+            <Field label="Part pitch (°)">
+              <Slider
+                value={partTiltPitchDeg}
+                min={-15}
+                max={15}
+                step={1}
+                readout={`${partTiltPitchDeg.toFixed(0)}°`}
+                onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
               />
             </Field>
           </div>
@@ -352,6 +404,40 @@ export function SetupTab() {
                 onValueChange={(v) => setParams({ calibMismatchDeg: v })}
               />
             </Field>
+            {isImageRun && !isLaser && (
+              <>
+                <Field label="Part elevation (mm)">
+                  <Slider
+                    value={partElevationMm}
+                    min={-20}
+                    max={120}
+                    step={5}
+                    readout={`${partElevationMm.toFixed(0)} mm`}
+                    onValueChange={(v) => setParams({ partElevationMm: v })}
+                  />
+                </Field>
+                <Field label="Part roll (°)">
+                  <Slider
+                    value={partTiltRollDeg}
+                    min={-15}
+                    max={15}
+                    step={1}
+                    readout={`${partTiltRollDeg.toFixed(0)}°`}
+                    onValueChange={(v) => setParams({ partTiltRollDeg: v })}
+                  />
+                </Field>
+                <Field label="Part pitch (°)">
+                  <Slider
+                    value={partTiltPitchDeg}
+                    min={-15}
+                    max={15}
+                    step={1}
+                    readout={`${partTiltPitchDeg.toFixed(0)}°`}
+                    onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
+                  />
+                </Field>
+              </>
+            )}
           </div>
         )}
       </Section>

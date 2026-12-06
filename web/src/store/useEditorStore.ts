@@ -162,6 +162,17 @@ export function validateDraftLocal(cfg: ScenarioConfig): string[] {
       errors.push(`${k} must be > 0`);
     }
   }
+  if (cfg.part_elevation_mm != null) {
+    if (!Number.isFinite(cfg.part_elevation_mm) || cfg.part_elevation_mm < -20 || cfg.part_elevation_mm > 150) {
+      errors.push("part_elevation_mm must be in [-20, 150] mm");
+    }
+  }
+  if (cfg.part_tilt_deg != null) {
+    const [r, p] = cfg.part_tilt_deg;
+    if (!Number.isFinite(r) || !Number.isFinite(p) || Math.abs(r) > 25 || Math.abs(p) > 25) {
+      errors.push("part_tilt_deg roll and pitch must be within [-25, 25] deg");
+    }
+  }
   return errors;
 }
 
@@ -173,9 +184,34 @@ export function slugifyTitle(title: string): string {
   return cleaned || "custom_scenario";
 }
 
+function cliStereoSlug(mode: ScenarioConfig["stereo_rig"]): string | null {
+  switch (mode) {
+    case "wrist_stereo":
+      return "wrist";
+    case "ceiling_stereo":
+      return "ceiling";
+    case "dual_stereo":
+      return "dual";
+    default:
+      return null;
+  }
+}
+
 export function buildCliCommand(cfg: ScenarioConfig): string {
   const filename = `${slugifyTitle(cfg.custom_title?.trim() || cfg.id)}.json`;
-  return `cargo run --release -p vg-cli -- run --config ${filename}`;
+  const parts = [`cargo run --release -p vg-cli -- run --config ${filename}`];
+  const stereo = cliStereoSlug(cfg.stereo_rig);
+  if (stereo) parts.push(`--stereo ${stereo}`);
+  if (cfg.part_elevation_mm != null && Math.abs(cfg.part_elevation_mm) > 1e-6) {
+    parts.push(`--elevation-mm ${cfg.part_elevation_mm}`);
+  }
+  if (
+    cfg.part_tilt_deg != null &&
+    (Math.abs(cfg.part_tilt_deg[0]) > 1e-6 || Math.abs(cfg.part_tilt_deg[1]) > 1e-6)
+  ) {
+    parts.push(`--tilt-deg ${cfg.part_tilt_deg[0]},${cfg.part_tilt_deg[1]}`);
+  }
+  return parts.join(" ");
 }
 
 interface EditorState {

@@ -37,6 +37,16 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare redundant 2-DOF active camera tilt against fixed perpendicular view under directional specular glare",
   },
   {
+    value: "stereo_vs_mono_pose_reach",
+    label: "G1: Wrist Stereo vs Mono (Elevated 6-DOF)",
+    tooltip: "Compare 6-DOF calibrated wrist stereo against monocular planar PBVS on a +60 mm elevated, [6°, −4°] tilted bracket",
+  },
+  {
+    value: "stereo_vs_mono_glare",
+    label: "G2: Passive Wrist Stereo vs Mono (Glare)",
+    tooltip: "Compare passive wrist stereo binocular/clean-eye fallback against monocular fixed view under specular glare",
+  },
+  {
     value: "e0_pbvs_vs_ibvs",
     label: "E0: PBVS vs IBVS",
     tooltip: "Compare 6-DOF position-based vs image-based visual servoing",

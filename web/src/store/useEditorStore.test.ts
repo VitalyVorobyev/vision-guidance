@@ -157,5 +157,21 @@ describe("useEditorStore helpers", () => {
     expect(buildCliCommand(sampleConfig())).toBe(
       "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json",
     );
+    const stereo = sampleConfig();
+    stereo.stereo_rig = "wrist_stereo";
+    stereo.part_elevation_mm = 60;
+    stereo.part_tilt_deg = [6, -4];
+    expect(buildCliCommand(stereo)).toBe(
+      "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json --stereo wrist --elevation-mm 60 --tilt-deg 6,-4",
+    );
+  });
+
+  it("validates stereo part elevation and tilt bounds", () => {
+    const bad = sampleConfig();
+    bad.part_elevation_mm = 200;
+    bad.part_tilt_deg = [30, 0];
+    const errs = validateDraftLocal(bad);
+    expect(errs.some((e) => e.includes("part_elevation_mm"))).toBe(true);
+    expect(errs.some((e) => e.includes("part_tilt_deg"))).toBe(true);
   });
 });

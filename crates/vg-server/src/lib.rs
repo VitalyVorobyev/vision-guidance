@@ -17,7 +17,10 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use vg_core::{CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D};
+use vg_core::frames::m_to_mm;
+use vg_core::{
+    CalibrationBridge, DeterministicRng, ExperimentLog, OverlaySnapshot2D, StereoRigMode,
+};
 use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
     LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, ScenarioConfig,
@@ -29,7 +32,7 @@ use vg_eval::{
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
     Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image_with_hazards,
-    render_planar_image, render_surface_overhead_image,
+    render_planar_image, render_surface_overhead_image, render_surface_stereo_view,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -88,8 +91,50 @@ struct EncodedFrame {
     png_base64: String,
 }
 
-/// `(image step, is_external_camera, source)`.
-type FrameKey = (usize, bool, FrameSource);
+/// Which camera channel a frame request selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FrameCamera {
+    Eih,
+    Ext,
+    EihLeft,
+    EihRight,
+    ExtLeft,
+    ExtRight,
+}
+
+impl FrameCamera {
+    fn parse(raw: Option<&str>) -> Result<Self, ApiError> {
+        match raw.unwrap_or("eih") {
+            "eih" => Ok(Self::Eih),
+            "ext" => Ok(Self::Ext),
+            "eih_left" => Ok(Self::EihLeft),
+            "eih_right" => Ok(Self::EihRight),
+            "ext_left" => Ok(Self::ExtLeft),
+            "ext_right" => Ok(Self::ExtRight),
+            other => Err(ApiError::bad_request(format!(
+                "unknown camera `{other}` (expected eih, ext, eih_left, eih_right, ext_left, ext_right)"
+            ))),
+        }
+    }
+
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Eih => "eih",
+            Self::Ext => "ext",
+            Self::EihLeft => "eih_left",
+            Self::EihRight => "eih_right",
+            Self::ExtLeft => "ext_left",
+            Self::ExtRight => "ext_right",
+        }
+    }
+
+    const fn is_ext_family(self) -> bool {
+        matches!(self, Self::Ext | Self::ExtLeft | Self::ExtRight)
+    }
+}
+
+/// `(image step, camera, source)`.
+type FrameKey = (usize, FrameCamera, FrameSource);
 
 /// Bounded FIFO cache of encoded frames for one run.
 #[derive(Default)]
@@ -128,6 +173,8 @@ struct CachedRun {
     cell: Workcell,
     eih_cache: RayCache,
     ext_cache: RayCache,
+    eih_stereo_caches: Option<(RayCache, RayCache)>,
+    ext_stereo_caches: Option<(RayCache, RayCache)>,
     scene_shape: SceneShapeSpec,
     ext_overlay: Option<OverlaySnapshot2D>,
     surface_3d: Option<Surface3D>,
@@ -286,6 +333,35 @@ pub struct RunRequest {
     pub use_estimator: Option<bool>,
     /// Optional hand-eye calibration mismatch along the optical axis (mm).
     pub calib_mismatch_z_mm: Option<f64>,
+    /// Optional stereo sensor architecture override.
+    pub stereo_rig: Option<StereoRigMode>,
+    /// Optional workpiece plane elevation above nominal table (mm).
+    pub part_elevation_mm: Option<f64>,
+    /// Optional workpiece plane roll,pitch tilt `[roll_deg, pitch_deg]`.
+    pub part_tilt_deg: Option<[f64; 2]>,
+}
+
+/// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
+#[derive(Clone, Debug, Serialize)]
+pub struct StereoRigWire {
+    /// Active stereo rig configuration.
+    pub mode: StereoRigMode,
+    /// Left wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_left_in_cam: Option<Isometry3<f64>>,
+    /// Right wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_right_in_cam: Option<Isometry3<f64>>,
+    /// Wrist stereo baseline (mm).
+    pub eih_baseline_mm: f64,
+    /// Left ceiling eye pose in world coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_left_world: Option<Isometry3<f64>>,
+    /// Right ceiling eye pose in world coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_right_world: Option<Isometry3<f64>>,
+    /// Ceiling stereo baseline (mm).
+    pub ext_baseline_mm: f64,
 }
 
 /// Complete run response consumed by the Guidance Studio.
@@ -329,6 +405,8 @@ pub struct RunResponse {
     /// The cell the camera images are rendered in: floor, table, light, part material and
     /// robot pedestal (ADR 0012). The 3D view draws the same cell.
     pub cell: CellWire,
+    /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
+    pub stereo_rig: StereoRigWire,
 }
 
 /// Triangulated 3D workpiece surface mesh in surface-origin-local metres.
@@ -684,8 +762,36 @@ pub struct SweepRequest {
 /// Query params for `GET /api/runs/:run_id/frame/:step_index`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct FrameQuery {
-    /// `"eih"` (default) or `"ext"`.
+    /// `"eih"` (default), `"ext"`, `"eih_left"`, `"eih_right"`, `"ext_left"`, or `"ext_right"`.
     pub camera: Option<String>,
+}
+
+/// Query params for `GET /api/runs/:run_id/stereo-frame/:step_index`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct StereoFrameQuery {
+    /// `"eih"` (default) or `"ext"`.
+    pub rig: Option<String>,
+}
+
+/// Synchronized left/right stereo pair response for the `L | R` viewport.
+#[derive(Clone, Debug, Serialize)]
+pub struct StereoFrameResponse {
+    /// Run identifier.
+    pub run_id: String,
+    /// Synchronized capture/render step index shared by `left` and `right`.
+    pub step_index: usize,
+    /// Originally requested playhead step index.
+    pub requested_step_index: usize,
+    /// Simulation time of `step_index` (s).
+    pub sim_time_s: f64,
+    /// Which stereo rig produced this pair (`"eih"` or `"ext"`).
+    pub rig: String,
+    /// Physical baseline between left and right cameras (mm).
+    pub baseline_mm: f64,
+    /// Left camera image + overlays.
+    pub left: FrameResponse,
+    /// Right camera image + overlays.
+    pub right: FrameResponse,
 }
 
 /// Rendered camera frame PNG + pixel overlays for a scrubbed simulation step.
@@ -763,6 +869,8 @@ pub struct PreviewSceneResponse {
     /// Non-fatal IK fallback notice if the start pose was unreachable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ik_warning: Option<String>,
+    /// Active stereo rig extrinsics and baseline geometry (`F22`).
+    pub stereo_rig: StereoRigWire,
 }
 
 /// Typed HTTP API error wrapper.
@@ -880,6 +988,16 @@ fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiErro
     if let Some(mm) = req.calib_mismatch_z_mm {
         cfg.calibration_mismatch.eih_dz_mm = mm;
     }
+    if let Some(stereo) = req.stereo_rig {
+        cfg.stereo_rig = stereo;
+    }
+    if let Some(elev) = req.part_elevation_mm {
+        cfg.part_elevation_mm = elev;
+    }
+    if let Some(tilt) = req.part_tilt_deg {
+        cfg.part_tilt_deg = tilt;
+    }
+    cfg.validate().map_err(ApiError::validation)?;
     match cfg.pose_reach.as_mut() {
         Some(pr) => {
             if let Some(law) = req.guidance_law {
@@ -903,6 +1021,46 @@ fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiErro
         }
     }
     Ok(cfg)
+}
+
+fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRigWire {
+    let cal = cell.true_calibration().inner();
+    let eih_rig = cal.stereo_eih.as_ref();
+    let ext_rig = cal.stereo_ext.as_ref();
+    let eih_baseline_mm =
+        eih_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
+    let ext_baseline_mm =
+        ext_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
+    let (eih_left_in_cam, eih_right_in_cam) =
+        if matches!(mode, StereoRigMode::WristStereo | StereoRigMode::DualStereo) {
+            let inv = cal.eye_in_hand.parent_se3_camera.inverse();
+            (
+                eih_rig.map(|r| inv * r.left.parent_se3_camera),
+                eih_rig.map(|r| inv * r.right.parent_se3_camera),
+            )
+        } else {
+            (None, None)
+        };
+    let (ext_left_world, ext_right_world) = if matches!(
+        mode,
+        StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+    ) {
+        (
+            ext_rig.map(|r| r.left.parent_se3_camera),
+            ext_rig.map(|r| r.right.parent_se3_camera),
+        )
+    } else {
+        (None, None)
+    };
+    StereoRigWire {
+        mode,
+        eih_left_in_cam,
+        eih_right_in_cam,
+        eih_baseline_mm,
+        ext_left_world,
+        ext_right_world,
+        ext_baseline_mm,
+    }
 }
 
 fn border_rays_z1(
@@ -1082,11 +1240,46 @@ fn build_cached_run_with_report(
     eih_frames: Vec<CapturedEihFrame>,
     pose_reach: Option<PoseReachReport>,
 ) -> anyhow::Result<CachedRun> {
-    let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
-    let eih = &cell.true_calibration().inner().eye_in_hand;
-    let ext = &cell.true_calibration().inner().external;
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )?;
+    let true_cal = cell.true_calibration().inner();
+    let eih = &true_cal.eye_in_hand;
+    let ext = &true_cal.external;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
     let ext_cache = RayCache::build(&ext.params, ext.resolution)?;
+    let eih_stereo_caches = if matches!(
+        cfg.stereo_rig,
+        StereoRigMode::WristStereo | StereoRigMode::DualStereo
+    ) {
+        let rig = true_cal
+            .stereo_eih
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing true stereo_eih rig"))?;
+        Some((
+            RayCache::build(&rig.left.params, rig.left.resolution)?,
+            RayCache::build(&rig.right.params, rig.right.resolution)?,
+        ))
+    } else {
+        None
+    };
+    let ext_stereo_caches = if matches!(
+        cfg.stereo_rig,
+        StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+    ) {
+        let rig = true_cal
+            .stereo_ext
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing true stereo_ext rig"))?;
+        Some((
+            RayCache::build(&rig.left.params, rig.left.resolution)?,
+            RayCache::build(&rig.right.params, rig.right.resolution)?,
+        ))
+    } else {
+        None
+    };
     let surface_3d = if cfg.id.is_e5_laser() {
         Some(surface_for_scenario(&cfg, cell.table_centre_world_m()))
     } else {
@@ -1109,6 +1302,8 @@ fn build_cached_run_with_report(
         cell,
         eih_cache,
         ext_cache,
+        eih_stereo_caches,
+        ext_stereo_caches,
         scene_shape,
         ext_overlay,
         surface_3d,
@@ -1179,6 +1374,8 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
     let ext_border_rays_z1 =
         border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
 
+    let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
+
     Ok(RunResponse {
         run_id,
         log: cached.log.clone(),
@@ -1195,6 +1392,7 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         workpiece,
         surface_mesh,
         cell: cell_wire(cached),
+        stereo_rig,
     })
 }
 
@@ -1281,8 +1479,13 @@ async fn run_config_handler(
 }
 
 fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, ApiError> {
-    let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)
-        .map_err(ApiError::internal)?;
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )
+    .map_err(ApiError::internal)?;
+    let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
     let scene_shape = scene_shape_for_cfg(cfg);
     let initial = resolve_initial_scene(&cell, cfg);
@@ -1379,6 +1582,7 @@ fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, Api
         image_width: true_cal.eye_in_hand.resolution[0],
         image_height: true_cal.eye_in_hand.resolution[1],
         ik_warning: initial.ik_warning,
+        stereo_rig,
     })
 }
 
@@ -1449,6 +1653,24 @@ async fn compare_handler(
                 base,
                 ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance),
             )
+        }
+        Some("stereo_vs_mono_pose_reach") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+            base.part_elevation_mm = 60.0;
+            base.part_tilt_deg = [6.0, -4.0];
+            if let Some(pr) = base.pose_reach.as_mut() {
+                pr.law = GuidanceLawKind::Pbvs;
+            }
+            let mut cand = base.clone();
+            cand.stereo_rig = StereoRigMode::WristStereo;
+            (base, cand)
+        }
+        Some("stereo_vs_mono_glare") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
+            base.contour.active_view.enabled = false;
+            let mut cand = base.clone();
+            cand.stereo_rig = StereoRigMode::WristStereo;
+            (base, cand)
         }
         _ => {
             let b = req
@@ -1617,7 +1839,7 @@ async fn sweep_handler(Json(req): Json<SweepRequest>) -> Result<Json<Vec<SweepPo
 fn re_render_frame(
     cached: &CachedRun,
     step_index: usize,
-    is_ext: bool,
+    camera: FrameCamera,
 ) -> Result<EncodedFrame, ApiError> {
     let step = cached
         .log
@@ -1625,19 +1847,55 @@ fn re_render_frame(
         .get(step_index)
         .ok_or_else(|| ApiError::not_found(format!("step {step_index} out of range")))?;
     let true_cal = cached.cell.true_calibration().inner();
-    let (cache, cam_pose, res) = if is_ext {
-        (
-            &cached.ext_cache,
-            true_cal.external.parent_se3_camera,
-            true_cal.external.resolution,
-        )
-    } else {
-        (
+    let eih_inv = true_cal.eye_in_hand.parent_se3_camera.inverse();
+    let (cache, cam_pose, eye_cal) = match camera {
+        FrameCamera::Eih => (
             &cached.eih_cache,
             step.true_world_se3_cam,
-            true_cal.eye_in_hand.resolution,
-        )
+            &true_cal.eye_in_hand,
+        ),
+        FrameCamera::Ext => (
+            &cached.ext_cache,
+            true_cal.external.parent_se3_camera,
+            &true_cal.external,
+        ),
+        FrameCamera::EihLeft | FrameCamera::EihRight => {
+            let rig = true_cal
+                .stereo_eih
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("wrist stereo rig unavailable"))?;
+            let caches = cached.eih_stereo_caches.as_ref().ok_or_else(|| {
+                ApiError::bad_request("wrist stereo rig is not active for this run")
+            })?;
+            let (cache, eye) = if camera == FrameCamera::EihLeft {
+                (&caches.0, &rig.left)
+            } else {
+                (&caches.1, &rig.right)
+            };
+            (
+                cache,
+                step.true_world_se3_cam * eih_inv * eye.parent_se3_camera,
+                eye,
+            )
+        }
+        FrameCamera::ExtLeft | FrameCamera::ExtRight => {
+            let rig = true_cal
+                .stereo_ext
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("ceiling stereo rig unavailable"))?;
+            let caches = cached.ext_stereo_caches.as_ref().ok_or_else(|| {
+                ApiError::bad_request("ceiling stereo rig is not active for this run")
+            })?;
+            let (cache, eye) = if camera == FrameCamera::ExtLeft {
+                (&caches.0, &rig.left)
+            } else {
+                (&caches.1, &rig.right)
+            };
+            (cache, eye.parent_se3_camera, eye)
+        }
     };
+    let res = eye_cal.resolution;
+    let is_ext = camera.is_ext_family();
 
     let occluded = !is_ext
         && cached
@@ -1668,19 +1926,34 @@ fn re_render_frame(
         let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();
         let delta_inv = world_se3_delta.inverse();
         let noise_dn = cached.cfg.render.noise_std_dn.min(3.5);
-        if is_ext {
+        if camera == FrameCamera::Ext {
             render_surface_overhead_image(
                 surf,
                 &(delta_inv * cam_pose),
-                &true_cal.external,
+                eye_cal,
                 Some(&(delta_inv * step.true_world_se3_cam)),
                 Some(&true_cal.laser_plane),
                 noise_dn,
                 &mut frame_rng,
             )
+        } else if matches!(
+            camera,
+            FrameCamera::ExtLeft
+                | FrameCamera::ExtRight
+                | FrameCamera::EihLeft
+                | FrameCamera::EihRight
+        ) && !occluded
+        {
+            render_surface_stereo_view(
+                surf,
+                &(delta_inv * cam_pose),
+                eye_cal,
+                noise_dn,
+                &mut frame_rng,
+            )
         } else if occluded {
-            let w = true_cal.eye_in_hand.resolution[0] as usize;
-            let h = true_cal.eye_in_hand.resolution[1] as usize;
+            let w = res[0] as usize;
+            let h = res[1] as usize;
             let mut data = vec![20u8; w * h];
             if noise_dn > 0.0 {
                 for px in &mut data {
@@ -1694,7 +1967,7 @@ fn re_render_frame(
             render_laser_stripe_image_with_hazards(
                 surf,
                 &(delta_inv * cam_pose),
-                &true_cal.eye_in_hand,
+                eye_cal,
                 &true_cal.laser_plane,
                 noise_dn,
                 &cached.cfg.laser.hazards,
@@ -1724,24 +1997,39 @@ fn re_render_frame(
 
 /// Resolve the encoded image for a frame request, using the per-run cache.
 ///
-/// Eye-in-hand requests are served from the tracker's captured input (latest capture
-/// at or before `step_index`) when the run recorded one; everything else is re-rendered.
+/// Eye-in-hand requests (and left wrist eye under active wrist stereo) use the tracker's
+/// captured input when the run recorded one; everything else is re-rendered.
 fn encoded_frame_for(
     cached: &CachedRun,
     step_index: usize,
-    is_ext: bool,
+    camera: FrameCamera,
+    allow_snap: bool,
 ) -> Result<Arc<EncodedFrame>, ApiError> {
-    let captured = if is_ext {
-        None
+    let uses_captured_eih = camera == FrameCamera::Eih
+        || (camera == FrameCamera::EihLeft
+            && matches!(
+                cached.cfg.stereo_rig,
+                StereoRigMode::WristStereo | StereoRigMode::DualStereo
+            ));
+    let captured = if uses_captured_eih && !cached.eih_frames.is_empty() {
+        if allow_snap {
+            let n_before = cached
+                .eih_frames
+                .partition_point(|f| f.step_index <= step_index);
+            n_before.checked_sub(1).map(|i| &cached.eih_frames[i])
+        } else {
+            cached
+                .eih_frames
+                .binary_search_by_key(&step_index, |f| f.step_index)
+                .ok()
+                .map(|i| &cached.eih_frames[i])
+        }
     } else {
-        let n_before = cached
-            .eih_frames
-            .partition_point(|f| f.step_index <= step_index);
-        n_before.checked_sub(1).map(|i| &cached.eih_frames[i])
+        None
     };
     let key: FrameKey = match captured {
-        Some(frame) => (frame.step_index, false, FrameSource::TrackerInput),
-        None => (step_index, is_ext, FrameSource::ReRender),
+        Some(frame) => (frame.step_index, camera, FrameSource::TrackerInput),
+        None => (step_index, camera, FrameSource::ReRender),
     };
     if let Some(hit) = cached
         .frame_cache
@@ -1760,7 +2048,7 @@ fn encoded_frame_for(
             height: frame.image.height() as u32,
             png_base64: encode_gray_png_base64(&frame.image)?,
         },
-        None => re_render_frame(cached, step_index, is_ext)?,
+        None => re_render_frame(cached, step_index, camera)?,
     });
     cached
         .frame_cache
@@ -1770,26 +2058,20 @@ fn encoded_frame_for(
     Ok(encoded)
 }
 
-fn build_frame_response(
+fn overlay_for_step(
     cached: &CachedRun,
-    run_id: String,
     step_index: usize,
+    width: u32,
+    height: u32,
     is_ext: bool,
-) -> Result<FrameResponse, ApiError> {
-    if step_index >= cached.log.steps.len() {
-        return Err(ApiError::not_found(format!(
-            "step {step_index} out of range"
-        )));
-    }
-    let frame = encoded_frame_for(cached, step_index, is_ext)?;
+) -> OverlaySnapshot2D {
     let empty_overlay = || OverlaySnapshot2D {
-        width: frame.width,
-        height: frame.height,
+        width,
+        height,
         polylines: Vec::new(),
         points: Vec::new(),
     };
-    let overlay = if !is_ext {
-        // Carry forward latest available eye-in-hand overlay up to `step_index`.
+    if !is_ext {
         cached.log.steps[..=step_index]
             .iter()
             .rev()
@@ -1801,19 +2083,117 @@ fn build_frame_response(
             .clone()
             .or_else(|| cached.log.steps.first().and_then(|s| s.overlay.clone()))
             .unwrap_or_else(empty_overlay)
-    };
+    }
+}
+
+fn build_frame_response(
+    cached: &CachedRun,
+    run_id: String,
+    step_index: usize,
+    requested_step_index: usize,
+    camera: FrameCamera,
+    allow_snap: bool,
+) -> Result<FrameResponse, ApiError> {
+    if step_index >= cached.log.steps.len() {
+        return Err(ApiError::not_found(format!(
+            "step {step_index} out of range"
+        )));
+    }
+    let frame = encoded_frame_for(cached, step_index, camera, allow_snap)?;
+    let overlay = overlay_for_step(
+        cached,
+        step_index,
+        frame.width,
+        frame.height,
+        camera.is_ext_family(),
+    );
 
     Ok(FrameResponse {
         run_id,
         step_index: frame.step_index,
-        requested_step_index: step_index,
+        requested_step_index,
         sim_time_s: frame.sim_time_s,
         source: frame.source,
-        camera: if is_ext { "ext" } else { "eih" }.to_owned(),
+        camera: camera.slug().to_owned(),
         width: frame.width,
         height: frame.height,
         png_base64: frame.png_base64.clone(),
         overlay,
+    })
+}
+
+fn build_stereo_frame_response(
+    cached: &CachedRun,
+    run_id: String,
+    requested_step_index: usize,
+    rig: &str,
+) -> Result<StereoFrameResponse, ApiError> {
+    if requested_step_index >= cached.log.steps.len() {
+        return Err(ApiError::not_found(format!(
+            "step {requested_step_index} out of range"
+        )));
+    }
+    let (left_cam, right_cam, baseline_mm, sync_step) = match rig {
+        "eih" => {
+            let sync_step = if !cached.eih_frames.is_empty() {
+                let n_before = cached
+                    .eih_frames
+                    .partition_point(|f| f.step_index <= requested_step_index);
+                n_before
+                    .checked_sub(1)
+                    .map_or(requested_step_index, |i| cached.eih_frames[i].step_index)
+            } else {
+                requested_step_index
+            };
+            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig).eih_baseline_mm;
+            (
+                FrameCamera::EihLeft,
+                FrameCamera::EihRight,
+                baseline,
+                sync_step,
+            )
+        }
+        "ext" => {
+            let baseline = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig).ext_baseline_mm;
+            (
+                FrameCamera::ExtLeft,
+                FrameCamera::ExtRight,
+                baseline,
+                requested_step_index,
+            )
+        }
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "unknown stereo rig `{other}` (expected eih or ext)"
+            )));
+        }
+    };
+
+    let left = build_frame_response(
+        cached,
+        run_id.clone(),
+        sync_step,
+        requested_step_index,
+        left_cam,
+        false,
+    )?;
+    let right = build_frame_response(
+        cached,
+        run_id.clone(),
+        sync_step,
+        requested_step_index,
+        right_cam,
+        false,
+    )?;
+    Ok(StereoFrameResponse {
+        run_id,
+        step_index: left.step_index,
+        requested_step_index,
+        sim_time_s: left.sim_time_s,
+        rig: rig.to_owned(),
+        baseline_mm,
+        left,
+        right,
     })
 }
 
@@ -1828,11 +2208,32 @@ async fn frame_handler(
         .expect("runs lock")
         .get(&run_id)
         .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
-    let is_ext = query.camera.as_deref() == Some("ext");
+    let camera = FrameCamera::parse(query.camera.as_deref())?;
 
     // Rendering and PNG encoding are CPU-bound: keep them off the async workers.
     let resp = tokio::task::spawn_blocking(move || {
-        build_frame_response(&cached, run_id, step_index, is_ext)
+        build_frame_response(&cached, run_id, step_index, step_index, camera, true)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+async fn stereo_frame_handler(
+    State(state): State<AppState>,
+    Path((run_id, step_index)): Path<(String, usize)>,
+    Query(query): Query<StereoFrameQuery>,
+) -> Result<Json<StereoFrameResponse>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let rig = query.rig.unwrap_or_else(|| "eih".to_owned());
+
+    let resp = tokio::task::spawn_blocking(move || {
+        build_stereo_frame_response(&cached, run_id, step_index, &rig)
     })
     .await
     .map_err(ApiError::internal)??;
@@ -2019,6 +2420,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(pose_reach_monte_carlo_handler),
         )
         .route("/api/runs/{run_id}/frame/{step_index}", get(frame_handler))
+        .route(
+            "/api/runs/{run_id}/stereo-frame/{step_index}",
+            get(stereo_frame_handler),
+        )
         .route("/api/robot", get(robot_info_handler))
         .route("/api/robot/assets/{*path}", get(robot_asset_handler))
         .route("/api/cell/textures/{name}", get(cell_texture_handler))

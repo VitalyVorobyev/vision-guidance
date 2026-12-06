@@ -10,6 +10,7 @@ import { useThree } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
+import { CameraFrustum, SceneColorsProvider } from "@vitavision/three-react";
 import type { CellWire, Isometry3Json, SurfaceMeshWire, WorkpieceWire } from "../../types/api";
 import { albedoColour, outlineToShape, tableLegHeight } from "../../lib/cellScene";
 
@@ -311,6 +312,77 @@ export function WristCameraBody() {
         <cylinderGeometry args={[0.01, 0.011, 0.014, 18]} />
         <meshStandardMaterial color="#0d0f11" metalness={0.5} roughness={0.3} />
       </mesh>
+    </group>
+  );
+}
+
+/** Calibrated stereo rig: two housings connected by a baseline crossbar and optional L/R frusta. */
+export function StereoRigVisual({
+  leftPose,
+  rightPose,
+  borderRays,
+  depth,
+  showFrusta = true,
+  active = false,
+  onSelect,
+  scale = 1,
+}: {
+  leftPose: Isometry3Json;
+  rightPose: Isometry3Json;
+  borderRays?: number[] | undefined;
+  depth: number;
+  showFrusta?: boolean;
+  active?: boolean;
+  onSelect?: (() => void) | undefined;
+  scale?: number;
+}) {
+  const barTransform = useMemo(() => {
+    const a = new THREE.Vector3(...leftPose.translation);
+    const b = new THREE.Vector3(...rightPose.translation);
+    const diff = b.clone().sub(a);
+    const length = diff.length();
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    const quat = new THREE.Quaternion();
+    if (length > 1e-5) {
+      quat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.clone().divideScalar(length));
+    }
+    return { mid: [mid.x, mid.y, mid.z] as [number, number, number], quat, length };
+  }, [leftPose, rightPose]);
+
+  return (
+    <group>
+      {/* Baseline crossbar */}
+      {barTransform.length > 1e-4 && (
+        <mesh position={barTransform.mid} quaternion={barTransform.quat}>
+          <cylinderGeometry args={[0.004 * scale, 0.004 * scale, barTransform.length, 10]} />
+          <meshStandardMaterial color="#94a3b8" metalness={0.65} roughness={0.35} />
+        </mesh>
+      )}
+      {[
+        { key: "left", pose: leftPose, ringColor: "#38bdf8" },
+        { key: "right", pose: rightPose, ringColor: "#a855f7" },
+      ].map(({ key, pose, ringColor }) => (
+        <PoseGroup key={key} pose={pose}>
+          <mesh position={[0, 0, -0.018 * scale]}>
+            <boxGeometry args={[0.024 * scale, 0.024 * scale, 0.028 * scale]} />
+            <meshStandardMaterial color="#1f2328" metalness={0.45} roughness={0.48} />
+          </mesh>
+          <mesh position={[0, 0, 0.002 * scale]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.008 * scale, 0.009 * scale, 0.012 * scale, 16]} />
+            <meshStandardMaterial color={ringColor} metalness={0.35} roughness={0.4} />
+          </mesh>
+          {showFrusta && borderRays && borderRays.length >= 12 && (
+            <SceneColorsProvider colors={{ signal: ringColor }}>
+              <CameraFrustum
+                borderRays={borderRays}
+                depth={depth}
+                active={active}
+                onSelect={onSelect}
+              />
+            </SceneColorsProvider>
+          )}
+        </PoseGroup>
+      ))}
     </group>
   );
 }

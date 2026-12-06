@@ -824,3 +824,101 @@ async fn scenarios_endpoint_supports_gzip_compression() {
         plain_bytes.len()
     );
 }
+
+#[tokio::test]
+async fn stereo_run_and_stereo_frame_endpoints_serve_parallax_pairs() {
+    let app = build_router(AppState::new(), None);
+    let (status, run_resp) = post_json(
+        &app,
+        "/api/run",
+        serde_json::json!({
+            "scenario": "g1_pose_reach_nominal",
+            "seed": 702,
+            "guidance_law": "pbvs",
+            "stereo_rig": "wrist_stereo",
+            "part_elevation_mm": 60.0,
+            "part_tilt_deg": [6.0, -4.0]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "stereo run failed: {run_resp}");
+    assert_eq!(run_resp["stereo_rig"]["mode"], "wrist_stereo");
+    assert!(run_resp["stereo_rig"]["eih_left_in_cam"].is_object());
+    assert!(run_resp["stereo_rig"]["eih_right_in_cam"].is_object());
+    assert!(run_resp["stereo_rig"]["eih_baseline_mm"].as_f64().unwrap() > 70.0);
+    assert_eq!(run_resp["pose_reach"]["metrics"]["success"], true);
+
+    let run_id = run_resp["run_id"].as_str().unwrap();
+    let stereo_req = Request::builder()
+        .uri(format!("/api/runs/{run_id}/stereo-frame/0?rig=eih"))
+        .body(Body::empty())
+        .unwrap();
+    let stereo_resp = app.clone().oneshot(stereo_req).await.unwrap();
+    assert_eq!(stereo_resp.status(), StatusCode::OK);
+    let stereo_bytes = stereo_resp.into_body().collect().await.unwrap().to_bytes();
+    let stereo_json: serde_json::Value = serde_json::from_slice(&stereo_bytes).unwrap();
+    assert_eq!(stereo_json["rig"], "eih");
+    assert_eq!(stereo_json["left"]["camera"], "eih_left");
+    assert_eq!(stereo_json["right"]["camera"], "eih_right");
+    assert_eq!(
+        stereo_json["left"]["step_index"],
+        stereo_json["right"]["step_index"]
+    );
+    assert_ne!(
+        stereo_json["left"]["png_base64"], stereo_json["right"]["png_base64"],
+        "left and right stereo PNGs should show geometric parallax"
+    );
+
+    let single_right_req = Request::builder()
+        .uri(format!("/api/runs/{run_id}/frame/0?camera=eih_right"))
+        .body(Body::empty())
+        .unwrap();
+    let single_right_resp = app.oneshot(single_right_req).await.unwrap();
+    assert_eq!(single_right_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn preview_scene_honors_dual_stereo_and_part_elevation() {
+    let app = build_router(AppState::new(), None);
+    let get_req = Request::builder()
+        .uri("/api/scenarios/e4_eye_in_hand_contour_follow/config")
+        .body(Body::empty())
+        .unwrap();
+    let cfg_resp = app.clone().oneshot(get_req).await.unwrap();
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    let cfg_bytes = cfg_resp.into_body().collect().await.unwrap().to_bytes();
+    let mut cfg: serde_json::Value = serde_json::from_slice(&cfg_bytes).unwrap();
+    let flat_z = cfg["table_centre_world_m"].as_f64().unwrap_or(0.0);
+
+    cfg["stereo_rig"] = serde_json::json!("dual_stereo");
+    cfg["part_elevation_mm"] = serde_json::json!(50.0);
+    let (status_flat, flat_prev) = {
+        let mut flat_cfg = cfg.clone();
+        flat_cfg["part_elevation_mm"] = serde_json::json!(0.0);
+        post_json(
+            &app,
+            "/api/preview-scene",
+            serde_json::json!({ "config": flat_cfg }),
+        )
+        .await
+    };
+    assert_eq!(status_flat, StatusCode::OK);
+    let (status_elev, elev_prev) = post_json(
+        &app,
+        "/api/preview-scene",
+        serde_json::json!({ "config": cfg }),
+    )
+    .await;
+    assert_eq!(status_elev, StatusCode::OK);
+    let _ = flat_z;
+    let z_flat = flat_prev["true_world_se3_object"]["translation"][2]
+        .as_f64()
+        .unwrap();
+    let z_elev = elev_prev["true_world_se3_object"]["translation"][2]
+        .as_f64()
+        .unwrap();
+    assert!((z_elev - z_flat - 0.05).abs() < 1e-4);
+    assert_eq!(elev_prev["stereo_rig"]["mode"], "dual_stereo");
+    assert!(elev_prev["stereo_rig"]["eih_left_in_cam"].is_object());
+    assert!(elev_prev["stereo_rig"]["ext_left_world"].is_object());
+}

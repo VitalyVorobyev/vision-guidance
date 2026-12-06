@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { FrameResponse } from "../types/api";
 import {
   ALL_LAYERS,
+  hasStereoPairForCamera,
   layerOf,
   nextCorner,
   otherCamera,
   overlayPoints,
   overlayPolylines,
   primaryCamera,
+  stereoBaselineMm,
 } from "./frameOverlay";
 
 function frame(camera: "eih" | "ext"): FrameResponse {
@@ -72,5 +74,24 @@ describe("camera layout", () => {
     for (let i = 0; i < 3; i++) seen.add((c = nextCorner(c)));
     expect(seen.size).toBe(4);
     expect(c).toBe("top-right");
+  });
+
+  it("detects active stereo pairs and baselines per camera", () => {
+    const idIso = { rotation: [0, 0, 0, 1] as [number, number, number, number], translation: [0, 0, 0] as [number, number, number] };
+    const wristRun = {
+      stereo_rig: {
+        mode: "wrist_stereo" as const,
+        eih_left_in_cam: idIso,
+        eih_right_in_cam: idIso,
+        eih_baseline_mm: 80,
+        ext_left_world: null,
+        ext_right_world: null,
+        ext_baseline_mm: 240,
+      },
+    };
+    expect(hasStereoPairForCamera(wristRun, "eih")).toBe(true);
+    expect(hasStereoPairForCamera(wristRun, "ext")).toBe(false);
+    expect(stereoBaselineMm(wristRun, "eih")).toBe(80);
+    expect(stereoBaselineMm(wristRun, "ext")).toBeNull();
   });
 });

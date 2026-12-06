@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "../api/client";
 import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
-import { otherCamera, primaryCamera } from "../lib/frameOverlay";
+import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
@@ -14,6 +14,8 @@ import type {
   ScenarioConfig,
   ScenarioDescriptor,
   ShapePreset,
+  StereoFrameResponse,
+  StereoRigMode,
   SweepPoint,
 } from "../types/api";
 
@@ -39,6 +41,8 @@ export type ComparePresetId =
   | "e2_coarse_vs_hybrid"
   | "e5_nominal_vs_calib_mismatch"
   | "active_view_vs_fixed"
+  | "stereo_vs_mono_pose_reach"
+  | "stereo_vs_mono_glare"
   | "e0_pbvs_vs_ibvs"
   | "e0_calib_mismatch";
 
@@ -61,6 +65,10 @@ interface GuidanceState {
   guidanceLaw: string;
   useEstimator: boolean;
   calibMismatchZMm: number;
+  stereoRig: StereoRigMode;
+  partElevationMm: number;
+  partTiltRollDeg: number;
+  partTiltPitchDeg: number;
   /** G1: false means "use the scenario's own seed" (it is not sent). */
   seedTouched: boolean;
 
@@ -94,6 +102,11 @@ interface GuidanceState {
   loadingFrame: boolean;
   /** The other camera's frame for the picture-in-picture inset (null while folded or loading). */
   insetFrame: FrameResponse | null;
+  /** Side-by-side L | R stereo viewport toggle when active camera has a calibrated stereo rig. */
+  stereoSplit: boolean;
+  setStereoSplit: (split: boolean) => void;
+  /** Synchronized L | R stereo frame pair for the active rig. */
+  stereoFrameData: StereoFrameResponse | null;
   /** Make the inset camera the main one (and vice versa), keeping both images. */
   swapCameras: () => void;
 
@@ -129,6 +142,10 @@ export interface GuidanceParamsPatch {
   guidanceLaw: string;
   useEstimator: boolean;
   calibMismatchZMm: number;
+  stereoRig: StereoRigMode;
+  partElevationMm: number;
+  partTiltRollDeg: number;
+  partTiltPitchDeg: number;
   seed: number;
   shapePreset: ShapePreset;
   controllerOverride: ControllerMode;
@@ -282,9 +299,24 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
 /** Bumped on every parameter edit; compared against the value captured when a run started. */
 let paramsRev = 0;
 
+type ScheduledStereoFrame = StereoFrameResponse & { camera: CameraId };
+
 const frameScheduler = new FrameScheduler<FrameResponse>({
   fetchFrame: (k) => api.frame(k.runId, k.step, k.camera),
   onFrame: (frame) => useGuidanceStore.setState({ frameData: frame }),
+  onPending: (loadingFrame) => useGuidanceStore.setState({ loadingFrame }),
+});
+
+const stereoScheduler = new FrameScheduler<ScheduledStereoFrame>({
+  fetchFrame: async (k) => {
+    const s = await api.stereoFrame(k.runId, k.step, k.camera);
+    return { ...s, camera: s.rig };
+  },
+  onFrame: (pair) =>
+    useGuidanceStore.setState({
+      stereoFrameData: pair,
+      frameData: pair.left,
+    }),
   onPending: (loadingFrame) => useGuidanceStore.setState({ loadingFrame }),
 });
 
@@ -299,17 +331,28 @@ const insetScheduler = new FrameScheduler<FrameResponse>({
 
 /** Ask the schedulers for the frames matching the current step: main camera, then the inset. */
 function requestFrame(): void {
-  const { runData, stepIndex, activeCamera, playing } = useGuidanceStore.getState();
+  const { runData, stepIndex, activeCamera, playing, stereoSplit } = useGuidanceStore.getState();
   if (!runData) return;
   const stride = runData.capture_stride_steps;
   const last = runData.log.steps.length - 1;
   const step = snapToCapture(stepIndex, stride);
   // Stride 1 means every step is its own (re-rendered) frame: prefetching would only queue work.
   const next = step + Math.max(1, stride ?? 1);
-  frameScheduler.want(
-    { runId: runData.run_id, camera: activeCamera, step },
-    playing && (stride ?? 1) > 1 && next <= last ? { runId: runData.run_id, camera: activeCamera, step: next } : null,
-  );
+  if (stereoSplit && hasStereoPairForCamera(runData, activeCamera)) {
+    stereoScheduler.want(
+      { runId: runData.run_id, camera: activeCamera, step },
+      playing && (stride ?? 1) > 1 && next <= last
+        ? { runId: runData.run_id, camera: activeCamera, step: next }
+        : null,
+    );
+  } else {
+    frameScheduler.want(
+      { runId: runData.run_id, camera: activeCamera, step },
+      playing && (stride ?? 1) > 1 && next <= last
+        ? { runId: runData.run_id, camera: activeCamera, step: next }
+        : null,
+    );
+  }
   const view = useViewStore.getState();
   if (!view.insetFolded && !view.presenting) {
     insetScheduler.want({ runId: runData.run_id, camera: otherCamera(activeCamera), step });
@@ -334,6 +377,10 @@ function applyScenario(slug: string): void {
     guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
     useEstimator: false,
     calibMismatchZMm: 0,
+    stereoRig: "mono",
+    partElevationMm: 0,
+    partTiltRollDeg: 0,
+    partTiltPitchDeg: 0,
     seedTouched: false,
   }));
   // Lead with the camera that drives perception; the other one goes to the inset.
@@ -358,6 +405,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   guidanceLaw: "pbvs",
   useEstimator: false,
   calibMismatchZMm: 0,
+  stereoRig: "mono",
+  partElevationMm: 0,
+  partTiltRollDeg: 0,
+  partTiltPitchDeg: 0,
   seedTouched: false,
 
   paramsDirty: false,
@@ -391,14 +442,20 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       const data = await api.runConfig(config);
       const meta = get().scenarios.find((d) => d.slug === config.id);
       frameScheduler.reset();
+      stereoScheduler.reset();
       insetScheduler.reset();
       set({
         activeScenario: config.id,
         activeCustomConfig: config,
+        stereoRig: config.stereo_rig ?? "mono",
+        partElevationMm: config.part_elevation_mm ?? 0,
+        partTiltRollDeg: config.part_tilt_deg?.[0] ?? 0,
+        partTiltPitchDeg: config.part_tilt_deg?.[1] ?? 0,
         runData: data,
         stepIndex: 0,
         running: false,
         frameData: null,
+        stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
         paramsDirty: false,
@@ -427,6 +484,13 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const isLaser = s.activeScenario.startsWith("e5_");
     // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
     // must not be sent (the server rejects the pose-reach ones on every other scenario).
+    const stereoPatch: Partial<RunRequest> = {
+      ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
+      ...(s.partElevationMm !== 0 ? { part_elevation_mm: s.partElevationMm } : {}),
+      ...(s.partTiltRollDeg !== 0 || s.partTiltPitchDeg !== 0
+        ? { part_tilt_deg: [s.partTiltRollDeg, s.partTiltPitchDeg] as [number, number] }
+        : {}),
+    };
     const req: RunRequest = isPoseReach
       ? {
           scenario: s.activeScenario,
@@ -434,6 +498,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
           use_estimator: s.useEstimator,
           ...(s.seedTouched ? { seed: s.seed } : {}),
           ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
+          ...stereoPatch,
         }
       : isLaser
         ? {
@@ -445,28 +510,32 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
             dropout_enabled: s.dropoutEnabled,
             calib_mismatch_mm: s.calibMismatchMm,
             calib_mismatch_deg: s.calibMismatchDeg,
+            ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
           }
         : {
-      scenario: s.activeScenario,
-      seed: s.seed,
-      shape_preset: s.shapePreset,
-      controller: s.controllerOverride,
-      disturbance_mm: s.disturbanceMm,
-      disturbance_yaw_deg: s.disturbanceYawDeg,
-      delay_ms: s.delayMs,
-      dropout_enabled: s.dropoutEnabled,
-      calib_mismatch_mm: s.calibMismatchMm,
-      calib_mismatch_deg: s.calibMismatchDeg,
-    };
+            scenario: s.activeScenario,
+            seed: s.seed,
+            shape_preset: s.shapePreset,
+            controller: s.controllerOverride,
+            disturbance_mm: s.disturbanceMm,
+            disturbance_yaw_deg: s.disturbanceYawDeg,
+            delay_ms: s.delayMs,
+            dropout_enabled: s.dropoutEnabled,
+            calib_mismatch_mm: s.calibMismatchMm,
+            calib_mismatch_deg: s.calibMismatchDeg,
+            ...stereoPatch,
+          };
     try {
       const data = await api.run(req);
       frameScheduler.reset();
+      stereoScheduler.reset();
       insetScheduler.reset();
       set({
         runData: data,
         stepIndex: 0,
         running: false,
         frameData: null,
+        stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
         paramsDirty: paramsRev !== rev,
@@ -511,15 +580,19 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     if (activeCamera === get().activeCamera) return;
     // The two images trade places: the inset's frame is the new main camera's frame, so it
     // shows at once. Never keep showing the other camera's image under the new tab.
-    const { frameData, insetFrame, runData } = get();
+    const { frameData, insetFrame, runData, stereoFrameData } = get();
     const reuse = (f: FrameResponse | null, cam: CameraId) =>
       f && runData && f.run_id === runData.run_id && f.camera === cam ? f : null;
+    const reuseStereo = (s: StereoFrameResponse | null, cam: CameraId) =>
+      s && runData && s.run_id === runData.run_id && s.rig === cam ? s : null;
     set({
       activeCamera,
       frameData: reuse(insetFrame, activeCamera),
+      stereoFrameData: reuseStereo(stereoFrameData, activeCamera),
       insetFrame: reuse(frameData, otherCamera(activeCamera)),
     });
     frameScheduler.invalidateDisplay();
+    stereoScheduler.invalidateDisplay();
     insetScheduler.invalidateDisplay();
     requestFrame();
   },
@@ -527,6 +600,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   frameData: null,
   loadingFrame: false,
   insetFrame: null,
+  stereoSplit: true,
+  setStereoSplit: (stereoSplit) => {
+    set({ stereoSplit });
+    frameScheduler.invalidateDisplay();
+    stereoScheduler.invalidateDisplay();
+    requestFrame();
+  },
+  stereoFrameData: null,
 
   comparePreset: "e4_feedback_vs_open",
   compareData: null,
