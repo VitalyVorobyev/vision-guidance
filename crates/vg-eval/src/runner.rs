@@ -21,11 +21,10 @@ use vg_sim::{
 };
 
 use crate::frame_sink::EihFrameSink;
-use crate::laser_runner::surface_for_scenario;
+use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, summarize_run};
 use crate::pose_reach::sample_draw;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
-use vg_control::{Surface3dControlConfig, desired_surface_camera_rotation};
 use vg_core::Pose2D;
 use vg_sim::Surface3D;
 
@@ -99,22 +98,12 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
 
     if cfg.id.is_e5_laser() {
         let surf = surface_for_scenario(cfg, cell.table_centre_world_m());
-        let f0 = surf.eval_seam(-0.055);
-        let n0 = Vector3::new(f0.normal_world[0], f0.normal_world[1], f0.normal_world[2]);
-        let t0 = Vector3::new(
-            f0.tangent_world[0],
-            f0.tangent_world[1],
-            f0.tangent_world[2],
-        );
-        let p0 = Vector3::new(
-            f0.point_world_m[0],
-            f0.point_world_m[1],
-            f0.point_world_m[2],
-        );
-        let desired_cam_start = Isometry3::from_parts(
-            Translation3::from(p0 + n0 * Surface3dControlConfig::default().desired_standoff_m),
-            desired_surface_camera_rotation(t0, n0),
-        );
+        let origin = surf.origin_world_m();
+        let panel_delta_0 = panel_base_delta_iso(cfg, origin)
+            * Isometry3::translation(origin[0], origin[1], origin[2])
+            * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0)
+            * Isometry3::translation(-origin[0], -origin[1], -origin[2]);
+        let desired_cam_start = initial_wrist_camera_pose(cfg, &surf, &panel_delta_0);
         let base_se3_tool0 =
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
         let q0 = match cell
@@ -127,9 +116,8 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
                 DEFAULT_INITIAL_Q.to_vec()
             }
         };
-        let origin = surf.origin_world_m();
-        let world_se3_object = Isometry3::translation(origin[0], origin[1], origin[2])
-            * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
+        let world_se3_object =
+            panel_delta_0 * Isometry3::translation(origin[0], origin[1], origin[2]);
         return InitialSceneState {
             q0,
             world_se3_object,
@@ -581,6 +569,9 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
             overlay,
             profile_3d_world_m: Vec::new(),
             estimated_normal_world: None,
+            groove_area_mm2: None,
+            commanded_feed_mm_s: None,
+            cross_sensor_residual_px: None,
         });
 
         q = act.q;

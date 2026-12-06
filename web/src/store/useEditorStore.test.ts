@@ -128,6 +128,30 @@ describe("useEditorStore helpers", () => {
     expect(errs.some((e) => e.includes("tilt"))).toBe(true);
   });
 
+  it("validates new joint surfaces and laser control bounds", () => {
+    const lap = sampleConfig();
+    lap.surface_3d = {
+      kind: "lap_joint_seam",
+      origin_world_m: [0.5, 0, 0.015],
+      tilt_x_deg: 7,
+      tilt_y_deg: -8,
+      seam_half_length_m: 0.14,
+      step_height_m: 0.004,
+    };
+    expect(validateDraftLocal(lap)).toEqual([]);
+
+    const fillet = sampleConfig();
+    fillet.surface_3d = {
+      kind: "fillet_corner_seam",
+      origin_world_m: [0.5, 0, 0.015],
+      tilt_x_deg: 6,
+      tilt_y_deg: -7,
+      seam_half_length_m: 0.14,
+      dihedral_deg: 170,
+    };
+    expect(validateDraftLocal(fillet).some((e) => e.includes("dihedral_deg"))).toBe(true);
+  });
+
   it("slugifies titles cleanly and formats reproducible CLI commands", () => {
     expect(slugifyTitle("Steep V-Groove Test!")).toBe("steep_v_groove_test");
     expect(buildCliCommand(sampleConfig())).toBe(

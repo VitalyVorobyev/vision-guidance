@@ -15,6 +15,7 @@ type Tone = "normal" | "info" | "warning" | "defect";
 
 function ctrlTone(status: ControllerStatus): Tone {
   if (status === "converged" || status === "tracking") return "normal";
+  if (status === "searching" || status === "approaching") return "info";
   if (status === "hold" || status === "limit_saturated" || status === "singularity_guard")
     return "warning";
   return "defect";
@@ -70,6 +71,8 @@ function LiveValue({
             {o.status === "lost"
               ? "no measurement"
               : `age ${o.age_ms.toFixed(0)} ms · q ${o.quality.toFixed(2)}`}
+            {laser && step.groove_area_mm2 != null && ` · A ${step.groove_area_mm2.toFixed(1)} mm²`}
+            {laser && step.cross_sensor_residual_px != null && ` · wd ${step.cross_sensor_residual_px.toFixed(2)} px`}
           </span>
         </span>
       );
@@ -92,7 +95,7 @@ function LiveValue({
               {pose
                 ? `${step.error.pose_pos_mm.toFixed(2)} mm · ${step.error.pose_rot_deg.toFixed(2)}°`
                 : laser
-                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${step.error.standoff_mm.toFixed(2)} mm`
+                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${step.error.standoff_mm.toFixed(2)} mm${step.commanded_feed_mm_s != null ? ` · v ${step.commanded_feed_mm_s.toFixed(1)} mm/s` : ""}`
                   : `ct ${step.error.cross_track_mm.toFixed(2)} mm`}
             </span>
           </span>
@@ -382,6 +385,22 @@ function GoalCard({ run }: { run: RunResponse }) {
                   unit="%"
                   pass={null}
                 />
+                {laser && sum.lock_time_s != null && (
+                  <tr className="border-t border-line/60">
+                    <td className="py-1 pr-2 text-fg-muted">Seam lock time</td>
+                    <td colSpan={3} className="py-1 text-right font-mono text-fg">
+                      {sum.lock_time_s.toFixed(2)} s
+                    </td>
+                  </tr>
+                )}
+                {laser && sum.cross_sensor_residual_px != null && (
+                  <tr className="border-t border-line/60">
+                    <td className="py-1 pr-2 text-fg-muted">Watchdog residual</td>
+                    <td colSpan={3} className="py-1 text-right font-mono text-fg">
+                      {sum.cross_sensor_residual_px.toFixed(2)} px
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
             {gates.expectStopped && (

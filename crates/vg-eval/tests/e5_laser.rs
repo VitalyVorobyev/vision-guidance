@@ -1,5 +1,7 @@
-use vg_core::ControllerStatus;
-use vg_eval::{ScenarioConfig, ScenarioId, run_laser_scenario_with_diagnostics, run_scenario};
+use vg_core::{ControllerStatus, RecoveryEventKind};
+use vg_eval::{
+    LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario_with_diagnostics, run_scenario,
+};
 
 #[test]
 fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_normal_flips() {
@@ -166,5 +168,197 @@ fn e5_honors_occlusion_window_and_workpiece_step_shift() {
     assert!(
         final_ct < 1.0,
         "expected 6-DOF controller to recover cross-track error below 1.0 mm after 4 mm shift, got {final_ct:.3}"
+    );
+}
+
+#[test]
+fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
+    for id in [
+        ScenarioId::E5LapJointLaser,
+        ScenarioId::E5FilletCornerLaser,
+        ScenarioId::E5VariableGapAdaptiveSpeed,
+    ] {
+        let diag = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(id)).unwrap();
+        let s = &diag.log.summary;
+        println!(
+            "{}: ok={} 3d_rms={:.3}mm ct_rms={:.3}mm so_rms={:.3}mm norm_err={:.2}deg flips={}",
+            id.slug(),
+            s.success,
+            diag.surface_pos_3d_rms_mm,
+            s.cross_track_rms_mm,
+            s.standoff_rms_mm,
+            s.yaw_rms_deg,
+            diag.normal_flip_count
+        );
+        assert!(
+            s.success,
+            "{} failed: reasons={:?}",
+            id.slug(),
+            s.failure_reasons
+        );
+        assert_eq!(diag.normal_flip_count, 0, "{} flipped normal", id.slug());
+    }
+
+    // Verify adaptive speed modulates inversely with groove cross-sectional area.
+    let var_gap = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+        ScenarioId::E5VariableGapAdaptiveSpeed,
+    ))
+    .unwrap();
+    let mut min_feed = f64::INFINITY;
+    let mut max_feed = 0.0_f64;
+    let mut early_narrow_feeds = Vec::new();
+    let mut mid_wide_feeds = Vec::new();
+    for st in &var_gap.log.steps {
+        if let Some(feed) = st.commanded_feed_mm_s
+            && feed > 1.0
+        {
+            min_feed = min_feed.min(feed);
+            max_feed = max_feed.max(feed);
+            if (0.5..=1.1).contains(&st.sim_time_s) {
+                early_narrow_feeds.push(feed);
+            } else if (2.3..=3.2).contains(&st.sim_time_s) {
+                mid_wide_feeds.push(feed);
+            }
+        }
+    }
+    assert!(
+        max_feed - min_feed > 7.0,
+        "expected adaptive feed modulation > 7 mm/s, got min={min_feed:.1} max={max_feed:.1}"
+    );
+    assert!(!early_narrow_feeds.is_empty() && !mid_wide_feeds.is_empty());
+    let wide_mean = mid_wide_feeds.iter().sum::<f64>() / mid_wide_feeds.len() as f64;
+    let narrow_mean = early_narrow_feeds.iter().sum::<f64>() / early_narrow_feeds.len() as f64;
+    assert!(
+        narrow_mean > wide_mean + 6.0,
+        "expected faster torch feed over narrow start ({narrow_mean:.1} mm/s) vs wide center ({wide_mean:.1} mm/s)"
+    );
+}
+
+#[test]
+fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
+    let blind = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+        ScenarioId::E5BlindSearchAndLock,
+    ))
+    .unwrap();
+    let sb = &blind.log.summary;
+    println!(
+        "E5 blind_search: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
+        sb.success, sb.lock_time_s, sb.cross_track_rms_mm, sb.standoff_rms_mm, sb.yaw_rms_deg
+    );
+    assert!(
+        sb.success,
+        "E5 blind search failed: {:?}",
+        sb.failure_reasons
+    );
+    let blind_lock = sb.lock_time_s.expect("blind lock time");
+    assert!(
+        blind_lock > 0.15,
+        "expected non-trivial blind search duration, got {blind_lock:.3} s"
+    );
+    assert!(blind.log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::SeamLocked)
+    }));
+
+    let ov = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+        ScenarioId::E5OverheadGuidedLaserLock,
+    ))
+    .unwrap();
+    let so = &ov.log.summary;
+    println!(
+        "E5 overhead_guided: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
+        so.success, so.lock_time_s, so.cross_track_rms_mm, so.standoff_rms_mm, so.yaw_rms_deg
+    );
+    assert!(
+        so.success,
+        "E5 overhead guided failed: {:?}",
+        so.failure_reasons
+    );
+    let ov_lock = so.lock_time_s.expect("overhead lock time");
+    assert!(
+        ov_lock < 2.2,
+        "expected overhead guided lock within 2.2 s, got {ov_lock:.3} s"
+    );
+    assert!(ov.log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::OverheadCoarseLocalized)
+    }));
+    assert!(!ov.log.planned_path_world_m.is_empty());
+
+    let spatter = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+        ScenarioId::E5SpatterAndMovingSeam,
+    ))
+    .unwrap();
+    let ss = &spatter.log.summary;
+    println!(
+        "E5 spatter_moving: ok={} spatter_rej={} ct_rms={:.3}mm so_rms={:.3}mm",
+        ss.success, spatter.total_spatter_rejected, ss.cross_track_rms_mm, ss.standoff_rms_mm
+    );
+    assert!(
+        ss.success,
+        "E5 spatter moving seam failed: {:?}",
+        ss.failure_reasons
+    );
+}
+
+#[test]
+fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
+    let fault = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+        ScenarioId::E5CrossSensorCalibWatchdog,
+    ))
+    .unwrap();
+    println!(
+        "E5 watchdog fault: ok={} res_px={:?} final_status={:?}",
+        fault.log.summary.success,
+        fault.log.summary.cross_sensor_residual_px,
+        fault.log.steps.last().map(|s| s.command.status)
+    );
+    assert!(
+        fault.log.summary.success,
+        "expected watchdog to pass expect_stopped gate: {:?}",
+        fault.log.summary.failure_reasons
+    );
+    assert_eq!(
+        fault.log.steps.last().map(|s| s.command.status),
+        Some(ControllerStatus::Stopped)
+    );
+    assert!(fault.log.steps.iter().any(|s| {
+        s.recovery_event
+            .as_ref()
+            .is_some_and(|e| e.kind == RecoveryEventKind::CrossSensorCalibrationFault)
+    }));
+    let fault_res = fault
+        .log
+        .summary
+        .cross_sensor_residual_px
+        .expect("fault residual");
+    assert!(
+        fault_res > 3.0,
+        "expected watchdog residual > 3.0 px on mismatch, got {fault_res:.2}"
+    );
+
+    // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
+    let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    nom_cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    let nom = run_laser_scenario_with_diagnostics(&nom_cfg).unwrap();
+    let nom_res = nom
+        .log
+        .summary
+        .cross_sensor_residual_px
+        .expect("nominal residual");
+    println!(
+        "E5 watchdog nominal control: ok={} res_px={:.2}",
+        nom.log.summary.success, nom_res
+    );
+    assert!(
+        nom.log.summary.success,
+        "nominal watchdog false-failed: {:?}",
+        nom.log.summary.failure_reasons
+    );
+    assert!(
+        nom_res < 1.5,
+        "expected nominal cross-sensor residual < 1.5 px, got {nom_res:.2}"
     );
 }

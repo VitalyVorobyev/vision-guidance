@@ -3,13 +3,60 @@
 use crate::pose_reach::{PoseReachSpec, PoseTolerance, StartPoseBox};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, UncertaintyPolicy,
+    ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
+    UncertaintyPolicy,
 };
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
-    ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, Surface3D, TimingPerturbations,
+    LaserRenderHazards, ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, Surface3D,
+    TimingPerturbations,
 };
+
+/// Laser triangulation sensor architecture used in E5 scenarios.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaserSensorMode {
+    /// Wrist-mounted camera + laser stripe only (local 3D sensing or blind raster search).
+    #[default]
+    WristOnly,
+    /// Overhead external camera localizes the shifted panel at startup to guide wrist lock-on.
+    OverheadGuided,
+    /// Wrist laser tracks while overhead camera cross-checks stripe reprojection for calibration faults.
+    OverheadWatchdog,
+}
+
+/// Complete E5 laser runner configuration serialized inside `ScenarioConfig::laser`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LaserRunConfig {
+    /// Sensor fusion / watchdog mode.
+    #[serde(default)]
+    pub sensor_mode: LaserSensorMode,
+    /// 6-DOF surface follower, look-ahead, adaptive speed, and search parameters.
+    #[serde(default)]
+    pub control: Surface3dControlConfig,
+    /// Photometric laser hazards (ghost specular stripe and spatter sparks).
+    #[serde(default)]
+    pub hazards: LaserRenderHazards,
+    /// Initial wrist search offset in local Darboux frame `[du_mm, dv_mm, dn_mm, dyaw_deg]`.
+    #[serde(default)]
+    pub initial_search_offset_mm_deg: [f64; 4],
+    /// Rigid base panel shift relative to table nominal origin `[dx_mm, dy_mm, dyaw_deg]`.
+    #[serde(default)]
+    pub panel_pose_offset_mm_deg: [f64; 3],
+}
+
+impl Default for LaserRunConfig {
+    fn default() -> Self {
+        Self {
+            sensor_mode: LaserSensorMode::default(),
+            control: Surface3dControlConfig::default(),
+            hazards: LaserRenderHazards::default(),
+            initial_search_offset_mm_deg: [0.0; 4],
+            panel_pose_offset_mm_deg: [0.0; 3],
+        }
+    }
+}
 
 /// Distinguishes flagship research experiments from engineering/regression suite presets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +158,20 @@ pub enum ScenarioId {
     E5LaserCalibMismatch,
     /// E5: Grazing ray-sheet incidence rejected explicitly by `LaserProfileReject::GrazingRay` -> `Stopped`.
     E5GrazingRayGuard,
+    /// E5: Lap joint (step edge) laser triangulation with trailing tool look-ahead offset.
+    E5LapJointLaser,
+    /// E5: Two-plate fillet corner T-joint laser triangulation with bisector normal & look-ahead.
+    E5FilletCornerLaser,
+    /// E5: S-curved variable-gap V-groove with adaptive welding feed speed from groove area.
+    E5VariableGapAdaptiveSpeed,
+    /// E5: Wrist-only blind raster search off-seam -> lock-on -> 6-DOF seam tracking.
+    E5BlindSearchAndLock,
+    /// E5: Overhead camera + wrist laser coarse-to-fine lock-on on an out-of-FOV shifted panel.
+    E5OverheadGuidedLaserLock,
+    /// E5: Cross-sensor calibration watchdog comparing wrist 3D stripe against overhead view.
+    E5CrossSensorCalibWatchdog,
+    /// E5 regression (F15): Moving panel with specular ghost reflection and weld spatter blobs.
+    E5SpatterAndMovingSeam,
     /// E4: Planar contour following with active 2-DOF camera tilt (<=15 deg cone) to avoid
     /// directional specular glare. Built from the E4 planar preset; it is not a laser/3D run.
     /// Accepts the legacy ID `e5_active_glare_avoidance` on input.
@@ -167,6 +228,13 @@ impl ScenarioId {
             Self::E5CurvedSurfaceSeam => "e5_curved_surface_seam",
             Self::E5LaserCalibMismatch => "e5_laser_calib_mismatch",
             Self::E5GrazingRayGuard => "e5_grazing_ray_guard",
+            Self::E5LapJointLaser => "e5_lap_joint_laser",
+            Self::E5FilletCornerLaser => "e5_fillet_corner_laser",
+            Self::E5VariableGapAdaptiveSpeed => "e5_variable_gap_adaptive_speed",
+            Self::E5BlindSearchAndLock => "e5_blind_search_and_lock",
+            Self::E5OverheadGuidedLaserLock => "e5_overhead_guided_laser_lock",
+            Self::E5CrossSensorCalibWatchdog => "e5_cross_sensor_calib_watchdog",
+            Self::E5SpatterAndMovingSeam => "e5_spatter_and_moving_seam",
             Self::E4ActiveGlareAvoidance => "e4_active_glare_avoidance",
             Self::E6PriorGuidedAcquisitionMoved => "e6_prior_guided_acquisition_moved",
             Self::E6PriorGuidedAcquisitionScaled => "e6_prior_guided_acquisition_scaled",
@@ -215,6 +283,13 @@ impl ScenarioId {
             "e5_curved_surface_seam" => Some(Self::E5CurvedSurfaceSeam),
             "e5_laser_calib_mismatch" => Some(Self::E5LaserCalibMismatch),
             "e5_grazing_ray_guard" => Some(Self::E5GrazingRayGuard),
+            "e5_lap_joint_laser" => Some(Self::E5LapJointLaser),
+            "e5_fillet_corner_laser" => Some(Self::E5FilletCornerLaser),
+            "e5_variable_gap_adaptive_speed" => Some(Self::E5VariableGapAdaptiveSpeed),
+            "e5_blind_search_and_lock" => Some(Self::E5BlindSearchAndLock),
+            "e5_overhead_guided_laser_lock" => Some(Self::E5OverheadGuidedLaserLock),
+            "e5_cross_sensor_calib_watchdog" => Some(Self::E5CrossSensorCalibWatchdog),
+            "e5_spatter_and_moving_seam" => Some(Self::E5SpatterAndMovingSeam),
             "e4_active_glare_avoidance" | "e5_active_glare_avoidance" => {
                 Some(Self::E4ActiveGlareAvoidance)
             }
@@ -255,6 +330,13 @@ impl ScenarioId {
                 | Self::E5CurvedSurfaceSeam
                 | Self::E5LaserCalibMismatch
                 | Self::E5GrazingRayGuard
+                | Self::E5LapJointLaser
+                | Self::E5FilletCornerLaser
+                | Self::E5VariableGapAdaptiveSpeed
+                | Self::E5BlindSearchAndLock
+                | Self::E5OverheadGuidedLaserLock
+                | Self::E5CrossSensorCalibWatchdog
+                | Self::E5SpatterAndMovingSeam
         )
     }
 }
@@ -485,6 +567,9 @@ pub struct ScenarioConfig {
     /// Optional explicit 3D surface & seam geometry override (E5 laser scenarios).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface_3d: Option<Surface3D>,
+    /// E5 laser sensor mode, look-ahead/search control, hazards, and panel shift config.
+    #[serde(default)]
+    pub laser: LaserRunConfig,
     /// Optional user-defined title authored in the Scenario Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
@@ -523,6 +608,7 @@ impl ScenarioConfig {
             laser_mismatch: LaserCalibrationMismatch::default(),
             pose_reach: None,
             surface_3d: None,
+            laser: LaserRunConfig::default(),
             custom_title: None,
             gate,
         };
@@ -1033,6 +1119,139 @@ impl ScenarioConfig {
                 };
                 base
             }
+            ScenarioId::E5LapJointLaser => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 506;
+                base.duration_s = 3.4;
+                base.laser.control.tool_lookahead_m = 0.025;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.75),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(2.5),
+                    max_standoff_rms_mm: Some(0.75),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5FilletCornerLaser => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 507;
+                base.duration_s = 3.4;
+                base.laser.control.tool_lookahead_m = 0.025;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.85),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.0),
+                    max_standoff_rms_mm: Some(0.85),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5VariableGapAdaptiveSpeed => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 508;
+                base.duration_s = 4.2;
+                base.laser.control.tool_lookahead_m = 0.018;
+                base.laser.control.adaptive_speed_enabled = true;
+                base.laser.control.nominal_groove_area_mm2 = 28.0;
+                base.laser.control.min_speed_m_s = 0.014;
+                base.laser.control.max_speed_m_s = 0.055;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(1.60),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(4.5),
+                    max_standoff_rms_mm: Some(0.95),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5BlindSearchAndLock => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 509;
+                base.duration_s = 5.4;
+                base.laser.sensor_mode = LaserSensorMode::WristOnly;
+                base.laser.initial_search_offset_mm_deg = [0.0, 92.0, 10.0, 6.0];
+                base.laser.control.search_enabled = true;
+                base.laser.control.search_sweep_amp_m = 0.105;
+                base.laser.control.search_sweep_speed_m_s = 0.12;
+                base.laser.control.search_timeout_s = 4.2;
+                base.laser.control.lock_frames_required = 3;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.80),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.0),
+                    max_standoff_rms_mm: Some(0.80),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5OverheadGuidedLaserLock => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 510;
+                base.duration_s = 4.5;
+                base.laser.sensor_mode = LaserSensorMode::OverheadGuided;
+                base.laser.panel_pose_offset_mm_deg = [50.0, -78.0, 8.0];
+                base.laser.control.search_enabled = true;
+                base.laser.control.search_sweep_amp_m = 0.050;
+                base.laser.control.search_sweep_speed_m_s = 0.095;
+                base.laser.control.search_timeout_s = 3.8;
+                base.laser.control.lock_frames_required = 3;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.90),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.5),
+                    max_standoff_rms_mm: Some(0.90),
+                    expect_stopped: false,
+                };
+                base
+            }
+            ScenarioId::E5CrossSensorCalibWatchdog => {
+                let mut base = Self::preset(ScenarioId::E5LaserCalibMismatch);
+                base.id = id;
+                base.seed = 511;
+                base.duration_s = 2.8;
+                base.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+                base.laser.control.watchdog_max_residual_px = 3.0;
+                base.laser.control.watchdog_fault_frames = 3;
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: None,
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
+                    expect_stopped: true,
+                };
+                base
+            }
+            ScenarioId::E5SpatterAndMovingSeam => {
+                let mut base = Self::preset(ScenarioId::E5TiltedPlaneLaser);
+                base.id = id;
+                base.seed = 512;
+                base.duration_s = 3.6;
+                base.object_motion = ObjectMotion::ConstantVelocity {
+                    vx_mm_s: 0.0,
+                    vy_mm_s: 5.0,
+                    omega_deg_s: 1.2,
+                };
+                base.laser.hazards = LaserRenderHazards {
+                    ghost_reflection_strength: 0.55,
+                    ghost_offset_px: 18.0,
+                    spatter_blob_count: 6,
+                    spatter_peak_dn: 230.0,
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(1.65),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(3.5),
+                    max_standoff_rms_mm: Some(1.0),
+                    expect_stopped: false,
+                };
+                base
+            }
             ScenarioId::E4ActiveGlareAvoidance => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
@@ -1365,6 +1584,62 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
+            id: ScenarioId::E5LapJointLaser,
+            slug: ScenarioId::E5LapJointLaser.slug().to_owned(),
+            title: "E5: Lap Joint Step-Edge Tracking".to_owned(),
+            description: "Detects a 4 mm overlapping sheet step root with demeaned plateau slopes and guides a trailing torch 25 mm behind the laser scan.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5FilletCornerLaser,
+            slug: ScenarioId::E5FilletCornerLaser.slug().to_owned(),
+            title: "E5: T-Joint Fillet Corner Tracking".to_owned(),
+            description: "Fits intersecting plates by two-line hinge regression to locate the fillet crease, orient along the angle bisector, and guide a trailing torch.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5VariableGapAdaptiveSpeed,
+            slug: ScenarioId::E5VariableGapAdaptiveSpeed.slug().to_owned(),
+            title: "E5: S-Curve Variable-Gap Adaptive Speed".to_owned(),
+            description: "Tracks a sinuous variable-depth groove while regulating feed speed inversely with measured groove cross-sectional area.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5BlindSearchAndLock,
+            slug: ScenarioId::E5BlindSearchAndLock.slug().to_owned(),
+            title: "E5: Wrist-Only Blind Search & Lock".to_owned(),
+            description: "Starts off-seam without seeing the groove, sweeps laterally with wrist laser alone until locked on, then tracks sub-millimetre.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5OverheadGuidedLaserLock,
+            slug: ScenarioId::E5OverheadGuidedLaserLock.slug().to_owned(),
+            title: "E5: Overhead Camera + Wrist Laser Lock".to_owned(),
+            description: "Localizes an out-of-wrist-FOV shifted panel from the overhead camera, executes coarse approach, locks onto the 3D seam, and tracks.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5CrossSensorCalibWatchdog,
+            slug: ScenarioId::E5CrossSensorCalibWatchdog.slug().to_owned(),
+            title: "E5: Cross-Sensor Calibration Watchdog".to_owned(),
+            description: "Detects unmodeled laser calibration drift by comparing wrist-triangulated 3D stripe points against the overhead image and stops safely.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E5SpatterAndMovingSeam,
+            slug: ScenarioId::E5SpatterAndMovingSeam.slug().to_owned(),
+            title: "E5: Spatter, Ghost Glare & Moving Seam".to_owned(),
+            description: "Tracks a drifting, rotating tilted V-groove under specular ghost reflection and spatter blobs via 3D median filtering (F15).".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
             id: ScenarioId::E6PriorGuidedAcquisitionMoved,
             slug: ScenarioId::E6PriorGuidedAcquisitionMoved.slug().to_owned(),
             title: "E6: Prior-Guided Acquisition (Moved Part)".to_owned(),
@@ -1476,7 +1751,12 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
         match cfg.runner_kind() {
-            RunnerKind::Laser => "laser stripe",
+            RunnerKind::Laser => match cfg.laser.sensor_mode {
+                LaserSensorMode::WristOnly => "laser stripe",
+                LaserSensorMode::OverheadGuided | LaserSensorMode::OverheadWatchdog => {
+                    "overhead + laser"
+                }
+            },
             RunnerKind::Image if wrist => "wrist camera",
             RunnerKind::Image => "external camera",
             RunnerKind::Analytical => "no image",
@@ -1539,7 +1819,14 @@ impl ScenarioId {
             Self::E5TiltedPlaneLaser
             | Self::E5CurvedSurfaceSeam
             | Self::E5LaserCalibMismatch
-            | Self::E5GrazingRayGuard => "E5",
+            | Self::E5GrazingRayGuard
+            | Self::E5LapJointLaser
+            | Self::E5FilletCornerLaser
+            | Self::E5VariableGapAdaptiveSpeed
+            | Self::E5BlindSearchAndLock
+            | Self::E5OverheadGuidedLaserLock
+            | Self::E5CrossSensorCalibWatchdog
+            | Self::E5SpatterAndMovingSeam => "E5",
             Self::E6PriorGuidedAcquisitionMoved | Self::E6PriorGuidedAcquisitionScaled => "E6",
             Self::G1PoseReachReference
             | Self::G1PoseReachNominal
@@ -1565,6 +1852,7 @@ impl ScenarioId {
             | Self::E4OcclusionHoldStop
             | Self::E4UncertaintyAblation
             | Self::E5GrazingRayGuard
+            | Self::E5SpatterAndMovingSeam
             | Self::G1PoseReachReference => ScenarioCategory::RegressionSuite,
             Self::E3DynamicConstantVelocity
             | Self::E3DynamicSinusoidal
@@ -1577,6 +1865,12 @@ impl ScenarioId {
             | Self::E5TiltedPlaneLaser
             | Self::E5CurvedSurfaceSeam
             | Self::E5LaserCalibMismatch
+            | Self::E5LapJointLaser
+            | Self::E5FilletCornerLaser
+            | Self::E5VariableGapAdaptiveSpeed
+            | Self::E5BlindSearchAndLock
+            | Self::E5OverheadGuidedLaserLock
+            | Self::E5CrossSensorCalibWatchdog
             | Self::E6PriorGuidedAcquisitionMoved
             | Self::E6PriorGuidedAcquisitionScaled
             | Self::G1PoseReachNominal
@@ -1740,7 +2034,111 @@ impl ScenarioConfig {
                         );
                     }
                 }
+                Surface3D::LapJointSeam {
+                    origin_world_m,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    step_height_m,
+                } => {
+                    if !origin_world_m.iter().all(|v| v.is_finite()) {
+                        errors.push("surface_3d.origin_world_m must be finite".to_owned());
+                    }
+                    if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_x_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_y_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
+                        errors.push("surface_3d.seam_half_length_m must be > 0.01 m".to_owned());
+                    }
+                    if !step_height_m.is_finite() || !(0.001..=0.025).contains(step_height_m) {
+                        errors.push(
+                            "surface_3d.step_height_m must be in [0.001, 0.025] m".to_owned(),
+                        );
+                    }
+                }
+                Surface3D::FilletCornerSeam {
+                    origin_world_m,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    dihedral_deg,
+                } => {
+                    if !origin_world_m.iter().all(|v| v.is_finite()) {
+                        errors.push("surface_3d.origin_world_m must be finite".to_owned());
+                    }
+                    if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_x_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_y_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
+                        errors.push("surface_3d.seam_half_length_m must be > 0.01 m".to_owned());
+                    }
+                    if !dihedral_deg.is_finite() || !(85.0..=155.0).contains(dihedral_deg) {
+                        errors.push("surface_3d.dihedral_deg must be in [85, 155]".to_owned());
+                    }
+                }
+                Surface3D::CurvedVariableGapSeam {
+                    origin_world_m,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    lateral_amp_m,
+                    lateral_wavelength_m,
+                    groove_depth_min_m,
+                    groove_depth_max_m,
+                    groove_half_width_min_m,
+                    groove_half_width_max_m,
+                } => {
+                    if !origin_world_m.iter().all(|v| v.is_finite()) {
+                        errors.push("surface_3d.origin_world_m must be finite".to_owned());
+                    }
+                    if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_x_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_y_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
+                        errors.push("surface_3d.seam_half_length_m must be > 0.01 m".to_owned());
+                    }
+                    if !lateral_amp_m.is_finite() || lateral_amp_m.abs() > 0.04 {
+                        errors
+                            .push("surface_3d.lateral_amp_m must be in [-0.04, 0.04] m".to_owned());
+                    }
+                    if !lateral_wavelength_m.is_finite() || *lateral_wavelength_m < 0.03 {
+                        errors.push("surface_3d.lateral_wavelength_m must be >= 0.03 m".to_owned());
+                    }
+                    if !groove_depth_min_m.is_finite()
+                        || !groove_depth_max_m.is_finite()
+                        || *groove_depth_min_m < 0.0005
+                        || *groove_depth_max_m < *groove_depth_min_m
+                    {
+                        errors.push("surface_3d.groove_depth_{min,max}_m invalid".to_owned());
+                    }
+                    if !groove_half_width_min_m.is_finite()
+                        || !groove_half_width_max_m.is_finite()
+                        || *groove_half_width_min_m < 0.001
+                        || *groove_half_width_max_m < *groove_half_width_min_m
+                    {
+                        errors.push("surface_3d.groove_half_width_{min,max}_m invalid".to_owned());
+                    }
+                }
             }
+        }
+        if !self.laser.control.tool_lookahead_m.is_finite()
+            || !(0.0..=0.08).contains(&self.laser.control.tool_lookahead_m)
+        {
+            errors.push("laser.control.tool_lookahead_m must be in [0.0, 0.08] m".to_owned());
+        }
+        if !self.laser.hazards.ghost_reflection_strength.is_finite()
+            || !(0.0..=1.0).contains(&self.laser.hazards.ghost_reflection_strength)
+        {
+            errors.push("laser.hazards.ghost_reflection_strength must be in [0.0, 1.0]".to_owned());
         }
         for (name, val) in [
             (
@@ -2185,22 +2583,37 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
             }
         }
         RunnerKind::Laser => {
-            out.push(stage(
-                PipelineStageKind::Camera,
-                "Eye-in-hand camera + laser line (synthetic stripe image)",
-                format!(
-                    "A laser-stripe image is rendered at {fps} Hz by intersecting the true laser plane with the 3D surface{latency}."
-                ),
-            ));
+            if cfg.laser.sensor_mode != LaserSensorMode::WristOnly {
+                let role = if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+                    "overhead camera localizes the shifted panel at startup; "
+                } else {
+                    "overhead camera monitors live laser stripe reprojection; "
+                };
+                out.push(stage(
+                    PipelineStageKind::Camera,
+                    "External + wrist laser line (synthetic images)",
+                    format!(
+                        "{role}a laser-stripe image is rendered at {fps} Hz by intersecting the true laser plane with the 3D surface{latency}."
+                    ),
+                ));
+            } else {
+                out.push(stage(
+                    PipelineStageKind::Camera,
+                    "Eye-in-hand camera + laser line (synthetic stripe image)",
+                    format!(
+                        "A laser-stripe image is rendered at {fps} Hz by intersecting the true laser plane with the 3D surface{latency}."
+                    ),
+                ));
+            }
             out.push(stage(
                 PipelineStageKind::Perception,
                 "Laser stripe triangulation + seam detection",
-                "Extracts the subpixel stripe, triangulates a 3D profile with the assumed laser-plane calibration, rejects ill-conditioned grazing rays, and locates the V-groove seam and surface normal.".to_owned(),
+                "Extracts the subpixel stripe, rejects grazing rays and 3D spatter outliers, fits V-groove/lap/fillet geometry, and estimates the Darboux frame.".to_owned(),
             ));
             out.push(stage(
                 PipelineStageKind::Controller,
                 "6-DOF surface/seam follower",
-                "Keeps the camera at the desired stand-off and normal to the estimated surface while advancing along the seam; holds, then latches a stop, if observations are lost.".to_owned(),
+                "Executes optional overhead approach or blind raster search until lock-on, then follows the 3D seam at target stand-off with trailing tool look-ahead and adaptive speed.".to_owned(),
             ));
         }
     }
@@ -2277,6 +2690,27 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         }
         ScenarioId::E5GrazingRayGuard => {
             "Detect that the laser sheet meets the camera rays at a near-grazing angle, where triangulation is ill-conditioned, and stop safely. The perception stage must reject the unreliable samples explicitly so the robot holds and stops instead of following bad 3D data."
+        }
+        ScenarioId::E5LapJointLaser => {
+            "Locate and track the root edge of an overlapping 4 mm lap joint in 6 DOF while buffering look-ahead scans so a physical torch trailing 25 mm behind the laser follows the true step corner."
+        }
+        ScenarioId::E5FilletCornerLaser => {
+            "Follow a 100° intersecting two-plate fillet corner by regressing both flanks to find the crease and bisector normal, orienting the trailing torch along the corner."
+        }
+        ScenarioId::E5VariableGapAdaptiveSpeed => {
+            "Track an S-curved V-groove whose gap width and depth vary smoothly along the seam, slowing down over wider grooves and speeding up where the groove narrows while trailing the torch 25 mm behind the laser."
+        }
+        ScenarioId::E5BlindSearchAndLock => {
+            "Start off-seam with wrist laser triangulation only (no groove in initial view), sweep laterally across the panel until locking onto the V-groove, and then track sub-millimetre."
+        }
+        ScenarioId::E5OverheadGuidedLaserLock => {
+            "Use the overhead external camera to locate a shifted, rotated panel whose seam starts outside the wrist FOV, guide coarse approach onto the seam, and hand over to closed-loop 3D laser tracking."
+        }
+        ScenarioId::E5CrossSensorCalibWatchdog => {
+            "Detect an unmodeled laser-plane calibration error that degrades stand-off accuracy by projecting the wrist-triangulated 3D stripe into the overhead view and halting when the cross-sensor residual breaches tolerance."
+        }
+        ScenarioId::E5SpatterAndMovingSeam => {
+            "Track a drifting, rotating tilted V-groove seam under specular ghost stripe reflections and bright spatter blobs using 3D spatial median outlier filtering."
         }
         ScenarioId::E4ActiveGlareAvoidance => {
             "Trace a flat contour where direction-dependent specular glare washes out parts of the edge. The robot may tilt its camera within a small cone to change the viewing angle and move the glare away from the edge while still following the contour."

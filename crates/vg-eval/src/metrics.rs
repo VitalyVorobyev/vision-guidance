@@ -37,9 +37,34 @@ pub fn summarize_run(
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
 
-    let cross_tracks: Vec<f64> = steps.iter().map(|s| s.error.cross_track_mm).collect();
-    let yaws: Vec<f64> = steps.iter().map(|s| s.error.yaw_deg).collect();
-    let standoffs: Vec<f64> = steps.iter().map(|s| s.error.standoff_mm).collect();
+    let is_acquisition_run = steps.iter().any(|s| {
+        matches!(
+            s.command.status,
+            ControllerStatus::Searching | ControllerStatus::Approaching
+        )
+    });
+    let lock_idx = if is_acquisition_run {
+        steps.iter().position(|s| {
+            matches!(
+                s.command.status,
+                ControllerStatus::Tracking
+                    | ControllerStatus::Converged
+                    | ControllerStatus::LimitSaturated
+                    | ControllerStatus::SingularityGuard
+            )
+        })
+    } else {
+        None
+    };
+    let lock_time_s = lock_idx.map(|i| steps[i].sim_time_s);
+    let eval_steps: &[StepRecord] = match lock_idx {
+        Some(li) => &steps[li..],
+        None => steps,
+    };
+
+    let cross_tracks: Vec<f64> = eval_steps.iter().map(|s| s.error.cross_track_mm).collect();
+    let yaws: Vec<f64> = eval_steps.iter().map(|s| s.error.yaw_deg).collect();
+    let standoffs: Vec<f64> = eval_steps.iter().map(|s| s.error.standoff_mm).collect();
 
     let cross_track_rms_mm = rms(&cross_tracks);
     let cross_track_p95_mm = percentile_abs(&cross_tracks, 0.95);
@@ -170,8 +195,17 @@ pub fn summarize_run(
                     }
                 }
                 vg_core::RecoveryEventKind::Tier3GlobalProposalRejected
-                | vg_core::RecoveryEventKind::SafeStopLatched => {}
+                | vg_core::RecoveryEventKind::SafeStopLatched
+                | vg_core::RecoveryEventKind::SeamLocked
+                | vg_core::RecoveryEventKind::OverheadCoarseLocalized
+                | vg_core::RecoveryEventKind::CrossSensorCalibrationFault => {}
             }
+        }
+        if matches!(
+            s.command.status,
+            ControllerStatus::Searching | ControllerStatus::Approaching
+        ) {
+            continue;
         }
         let unhealthy =
             s.command.status == ControllerStatus::Hold || !s.observation.status.is_usable();
@@ -218,7 +252,20 @@ pub fn summarize_run(
         Some(100.0 * covered as f64 / cov_samples.len() as f64)
     };
 
+    let residuals: Vec<f64> = steps
+        .iter()
+        .filter_map(|s| s.cross_sensor_residual_px)
+        .collect();
+    let cross_sensor_residual_px = if residuals.is_empty() {
+        None
+    } else {
+        Some(residuals.iter().sum::<f64>() / residuals.len() as f64)
+    };
+
     let mut failure_reasons = Vec::new();
+    if is_acquisition_run && lock_idx.is_none() && !gate.expect_stopped {
+        failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
+    }
     if let Some(max_ct) = gate.max_cross_track_rms_mm
         && cross_track_rms_mm > max_ct
     {
@@ -298,6 +345,8 @@ pub fn summarize_run(
         nees_mean,
         uncertainty_coverage_95_pct,
         prior_provenance: None,
+        lock_time_s,
+        cross_sensor_residual_px,
         success: failure_reasons.is_empty(),
         failure_reasons,
     }

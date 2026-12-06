@@ -922,6 +922,9 @@ pub fn run_image_scenario_with_sink(
             overlay: step_overlay,
             profile_3d_world_m: Vec::new(),
             estimated_normal_world: None,
+            groove_area_mm2: None,
+            commanded_feed_mm_s: None,
+            cross_sensor_residual_px: None,
         });
 
         q = act.q;

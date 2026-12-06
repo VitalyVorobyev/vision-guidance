@@ -49,6 +49,9 @@ const RECOVERY_TONE: Record<RecoveryEventKind, TimelineEvent["tone"]> = {
   tier3_global_proposal_accepted: "normal",
   tier3_global_proposal_rejected: "defect",
   safe_stop_latched: "defect",
+  seam_locked: "normal",
+  overhead_coarse_localized: "normal",
+  cross_sensor_calibration_fault: "defect",
 };
 
 /** Server-declared events (disturbance, dropout) plus recovery events found in step records. */

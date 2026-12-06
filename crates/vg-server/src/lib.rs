@@ -27,7 +27,7 @@ use vg_eval::{
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image,
+    Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image_with_hazards,
     render_planar_image, render_surface_overhead_image,
 };
 
@@ -1054,10 +1054,13 @@ fn scene_geometry_wires(
     };
 
     let surface_mesh = surface_3d.map(|surf| {
-        let mesh = surf.sample_mesh(48, 65, 0.055);
+        let mesh = surf.sample_mesh(48, 65, surf.panel_half_width_m());
         let kind = match surf {
             Surface3D::TiltedPlaneSeam { .. } => "tilted_plane",
             Surface3D::CylindricalFilletSeam { .. } => "cylindrical_fillet",
+            Surface3D::LapJointSeam { .. } => "lap_joint",
+            Surface3D::FilletCornerSeam { .. } => "fillet_corner",
+            Surface3D::CurvedVariableGapSeam { .. } => "curved_variable_gap",
         }
         .to_owned();
         SurfaceMeshWire {
@@ -1300,20 +1303,24 @@ fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, Api
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
         if let Some(ref surf) = initial.surface_3d {
+            let origin = surf.origin_world_m();
+            let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+            let delta_inv = (initial.world_se3_object * world_se3_origin.inverse()).inverse();
             let noise_dn = cfg.render.noise_std_dn.min(3.5);
-            let eih_img = render_laser_stripe_image(
+            let eih_img = render_laser_stripe_image_with_hazards(
                 surf,
-                &poses.world_se3_cam_eih,
+                &(delta_inv * poses.world_se3_cam_eih),
                 &true_cal.eye_in_hand,
                 &true_cal.laser_plane,
                 noise_dn,
+                &cfg.laser.hazards,
                 &mut frame_rng,
             );
             let ext_img = render_surface_overhead_image(
                 surf,
-                &true_cal.external.parent_se3_camera,
+                &(delta_inv * true_cal.external.parent_se3_camera),
                 &true_cal.external,
-                Some(&poses.world_se3_cam_eih),
+                Some(&(delta_inv * poses.world_se3_cam_eih)),
                 Some(&true_cal.laser_plane),
                 noise_dn,
                 &mut frame_rng,
@@ -1683,12 +1690,13 @@ fn re_render_frame(
             }
             vision_metrology::Image::from_vec(w, h, data).expect("valid occluded image dims")
         } else {
-            render_laser_stripe_image(
+            render_laser_stripe_image_with_hazards(
                 surf,
                 &(delta_inv * cam_pose),
                 &true_cal.eye_in_hand,
                 &true_cal.laser_plane,
                 noise_dn,
+                &cached.cfg.laser.hazards,
                 &mut frame_rng,
             )
         }

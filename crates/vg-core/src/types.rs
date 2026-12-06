@@ -212,6 +212,19 @@ impl Default for LaserPlaneCalibration {
     }
 }
 
+/// Industrial weld/joint seam profile geometry measured by laser triangulation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaserJointKind {
+    /// Machined V-groove notch along a planar or curved panel.
+    #[default]
+    VGroove,
+    /// Overlapping sheet lap joint with a discrete vertical step edge.
+    LapStep,
+    /// Intersecting two-plate T-joint / fillet corner crease.
+    FilletCorner,
+}
+
 /// 3D calibrated laser-profile seam & local Darboux surface frame observation (E5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LocalSurfaceSeamObservation {
@@ -233,6 +246,18 @@ pub struct LocalSurfaceSeamObservation {
     pub pos_sigma_mm: [f64; 3],
     /// Downsampled 3D stripe points in world metres for telemetry & Studio 3D rendering.
     pub profile_points_world_m: Vec<[f64; 3]>,
+    /// Joint profile classification observed on the laser stripe.
+    #[serde(default)]
+    pub joint_kind: LaserJointKind,
+    /// Estimated groove/joint cross-sectional area (mm^2) for adaptive welding speed.
+    #[serde(default)]
+    pub groove_area_mm2: f64,
+    /// Estimated groove top width or lap step height (mm).
+    #[serde(default)]
+    pub groove_width_mm: f64,
+    /// Count of 3D outlier samples rejected as spatter/ghost glare.
+    #[serde(default)]
+    pub spatter_rejected: usize,
 }
 
 /// Propagated 2D task-space variance for [`LocalEdgeObservation`].
@@ -349,6 +374,10 @@ impl AssumedCalibration {
 pub enum ControllerStatus {
     /// Actively tracking visual feedback.
     Tracking,
+    /// Performing wrist-only blind search sweep for seam lock-on.
+    Searching,
+    /// Overhead-guided coarse approach toward workspace seam start.
+    Approaching,
     /// Target error within convergence tolerance.
     Converged,
     /// Conservative zero-velocity hold due to stale/lost observation.
@@ -406,6 +435,12 @@ pub enum RecoveryEventKind {
     Tier3GlobalProposalRejected,
     /// Safety monitor latched conservative zero-velocity stop.
     SafeStopLatched,
+    /// Laser tracker acquired and locked onto the 3D seam after search/approach.
+    SeamLocked,
+    /// Overhead external camera localized a shifted workpiece to guide coarse approach.
+    OverheadCoarseLocalized,
+    /// Cross-sensor watchdog detected inconsistent wrist-laser vs overhead-stripe geometry.
+    CrossSensorCalibrationFault,
 }
 
 /// Recovery or verification event recorded at a simulation step.
@@ -546,6 +581,15 @@ pub struct StepRecord {
     /// Optional estimated outward 3D surface unit normal at seam (E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_normal_world: Option<[f64; 3]>,
+    /// Observed cross-sectional groove/fillet area at this step (mm^2, E5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groove_area_mm2: Option<f64>,
+    /// Commanded tangential feed speed at this step (mm/s, E5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commanded_feed_mm_s: Option<f64>,
+    /// Cross-sensor overhead vs triangulated stripe pixel residual (px, E5 watchdog).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_sensor_residual_px: Option<f64>,
 }
 
 /// Aggregated metrics across a complete experiment run.
@@ -616,6 +660,12 @@ pub struct RunSummary {
     /// `truth_perturbed_sim` marks a simulated prior derived from ground truth, not a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_provenance: Option<String>,
+    /// Time from run start to first verified 3D seam lock-on in acquisition runs (s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_time_s: Option<f64>,
+    /// Mean overhead-vs-wrist laser stripe cross-sensor consistency residual (px).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_sensor_residual_px: Option<f64>,
     /// Overall pass/fail verdict against the scenario's declared gate.
     pub success: bool,
     /// Explicit reasons when `success` is `false` or warnings occurred.
@@ -725,6 +775,9 @@ mod tests {
                 overlay: None,
                 profile_3d_world_m: Vec::new(),
                 estimated_normal_world: None,
+                groove_area_mm2: None,
+                commanded_feed_mm_s: None,
+                cross_sensor_residual_px: None,
             }],
             summary: RunSummary {
                 total_steps: 1,
@@ -755,6 +808,8 @@ mod tests {
                 nees_mean: None,
                 uncertainty_coverage_95_pct: None,
                 prior_provenance: None,
+                lock_time_s: None,
+                cross_sensor_residual_px: None,
                 success: true,
                 failure_reasons: vec![],
             },

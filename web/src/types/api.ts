@@ -29,6 +29,8 @@ export type ObservationStatus =
 
 export type ControllerStatus =
   | "tracking"
+  | "searching"
+  | "approaching"
   | "converged"
   | "hold"
   | "stopped"
@@ -276,7 +278,10 @@ export type RecoveryEventKind =
   | "tier2_local_recovered"
   | "tier3_global_proposal_accepted"
   | "tier3_global_proposal_rejected"
-  | "safe_stop_latched";
+  | "safe_stop_latched"
+  | "seam_locked"
+  | "overhead_coarse_localized"
+  | "cross_sensor_calibration_fault";
 
 export interface RecoveryEvent {
   kind: RecoveryEventKind;
@@ -323,6 +328,9 @@ export interface StepRecord {
   overlay?: OverlaySnapshot2D;
   profile_3d_world_m?: [number, number, number][];
   estimated_normal_world?: [number, number, number] | null;
+  groove_area_mm2?: number | null;
+  commanded_feed_mm_s?: number | null;
+  cross_sensor_residual_px?: number | null;
 }
 
 export interface RunSummary {
@@ -354,6 +362,8 @@ export interface RunSummary {
   nees_mean?: number | null;
   uncertainty_coverage_95_pct?: number | null;
   prior_provenance?: string | null;
+  lock_time_s?: number | null;
+  cross_sensor_residual_px?: number | null;
   success: boolean;
   failure_reasons: string[];
 }
@@ -566,7 +576,75 @@ export type Surface3D =
       seam_half_length_m: number;
       groove_depth_m: number;
       groove_half_width_m: number;
+    }
+  | {
+      kind: "lap_joint_seam";
+      origin_world_m: [number, number, number];
+      tilt_x_deg: number;
+      tilt_y_deg: number;
+      seam_half_length_m: number;
+      step_height_m: number;
+    }
+  | {
+      kind: "fillet_corner_seam";
+      origin_world_m: [number, number, number];
+      tilt_x_deg: number;
+      tilt_y_deg: number;
+      seam_half_length_m: number;
+      dihedral_deg: number;
+    }
+  | {
+      kind: "curved_variable_gap_seam";
+      origin_world_m: [number, number, number];
+      tilt_x_deg: number;
+      tilt_y_deg: number;
+      seam_half_length_m: number;
+      lateral_amp_m: number;
+      lateral_wavelength_m: number;
+      groove_depth_min_m: number;
+      groove_depth_max_m: number;
+      groove_half_width_min_m: number;
+      groove_half_width_max_m: number;
     };
+
+export type LaserSensorMode = "wrist_only" | "overhead_guided" | "overhead_watchdog";
+
+export interface LaserRenderHazards {
+  ghost_reflection_strength: number;
+  ghost_offset_px: number;
+  spatter_blob_count: number;
+  spatter_peak_dn: number;
+}
+
+export interface Surface3dControlConfig {
+  desired_standoff_m: number;
+  nominal_speed_m_s: number;
+  gain_pos: number;
+  gain_ori: number;
+  max_linear_m_s: number;
+  max_angular_rad_s: number;
+  tool_lookahead_m: number;
+  adaptive_speed_enabled: boolean;
+  nominal_groove_area_mm2: number;
+  min_speed_m_s: number;
+  max_speed_m_s: number;
+  search_enabled: boolean;
+  search_sweep_amp_m: number;
+  search_sweep_speed_m_s: number;
+  search_timeout_s: number;
+  lock_frames_required: number;
+  watchdog_max_residual_px: number;
+  watchdog_fault_frames: number;
+  [key: string]: unknown;
+}
+
+export interface LaserRunConfig {
+  sensor_mode: LaserSensorMode;
+  control: Surface3dControlConfig;
+  hazards: LaserRenderHazards;
+  initial_search_offset_mm_deg: [number, number, number, number];
+  panel_pose_offset_mm_deg: [number, number, number];
+}
 
 export type ObjectMotion =
   | { type: "static" }
@@ -713,6 +791,7 @@ export interface ScenarioConfig {
     [key: string]: unknown;
   } | null;
   surface_3d?: Surface3D | null;
+  laser?: LaserRunConfig;
   custom_title?: string | null;
   gate: AcceptanceGate;
 }

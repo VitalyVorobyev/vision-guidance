@@ -1,22 +1,33 @@
-//! Calibrated 3D laser-stripe extraction and Darboux surface-seam frame estimation (E5)
-//! composed over `vision-metrology::laser` and `vision-metrology::metric::laser_line_to_profile`.
+//! Calibrated 3D laser-stripe extraction, multi-joint Darboux surface-seam frame estimation (E5),
+//! overhead surface localization, and cross-sensor calibration consistency checking.
 
 use std::collections::VecDeque;
 
-use nalgebra::{Isometry3, Vector3};
+use nalgebra::{Isometry3, Point3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, LocalSurfaceSeamObservation, ObservationStatus,
-    OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    AssumedCalibration, CalibrationBridge, LaserJointKind, LocalSurfaceSeamObservation,
+    ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::Image;
+use vision_metrology::contour::Connectivity;
 use vision_metrology::laser::{LaserExtractConfig, LaserExtractor, ScanAxis};
 use vision_metrology::metric::{
-    LaserProfileConfig, LaserProfilePoint, LaserProfileReject, laser_line_to_profile,
+    LaserProfileConfig, LaserProfilePoint, LaserProfileReject, Plane3, laser_line_to_profile,
+    pixel_to_plane,
 };
+use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary};
+use vision_metrology::{Image, Point2f};
 
 use crate::error::Result;
+
+const fn default_max_profile_jump_m() -> f64 {
+    0.012
+}
+
+const fn default_min_seam_prominence_m() -> f64 {
+    0.0012
+}
 
 /// Configuration for [`LaserSeamTracker`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +48,15 @@ pub struct LaserSeamTrackerConfig {
     pub pixel_sigma_px: f64,
     /// EMA smoothing weight `alpha` in `(0, 1]` applied to estimated outward surface normal.
     pub normal_ema_alpha: f64,
+    /// Joint profile geometry expected on the laser stripe.
+    #[serde(default)]
+    pub joint_kind: LaserJointKind,
+    /// Maximum allowable 3D jump relative to local 7-point median before rejecting spatter/glare (m).
+    #[serde(default = "default_max_profile_jump_m")]
+    pub max_profile_jump_m: f64,
+    /// Minimum geometric prominence (V-groove depth or lap step height, m) to accept lock.
+    #[serde(default = "default_min_seam_prominence_m")]
+    pub min_seam_prominence_m: f64,
 }
 
 impl Default for LaserSeamTrackerConfig {
@@ -50,12 +70,15 @@ impl Default for LaserSeamTrackerConfig {
             max_grazing_fraction: 0.40,
             pixel_sigma_px: 0.15,
             normal_ema_alpha: 0.45,
+            joint_kind: LaserJointKind::default(),
+            max_profile_jump_m: default_max_profile_jump_m(),
+            min_seam_prominence_m: default_min_seam_prominence_m(),
         }
     }
 }
 
-/// Stateful 3D laser-stripe surface & seam tracker maintaining sign-continuous
-/// surface normals and multi-frame travel tangents.
+/// Stateful 3D laser-stripe surface & seam tracker maintaining camera-facing,
+/// sign-continuous surface normals and multi-frame travel tangents.
 #[derive(Clone, Debug)]
 pub struct LaserSeamTracker {
     cfg: LaserSeamTrackerConfig,
@@ -68,7 +91,7 @@ pub struct LaserSeamTracker {
 /// Output bundle returned by [`LaserSeamTracker::extract`].
 #[derive(Clone, Debug)]
 pub struct LaserTrackOutcome {
-    /// Explicit observation validity status (`Valid` or `Lost` on grazing/insufficient stripe).
+    /// Explicit observation validity status (`Valid` or `Lost` on grazing/insufficient/flat stripe).
     pub status: ObservationStatus,
     /// Scalar quality score in `[0.0, 1.0]`.
     pub quality: f64,
@@ -80,8 +103,481 @@ pub struct LaserTrackOutcome {
     pub grazing_rejected: usize,
 }
 
+/// Truth-free 3D coarse seam localization prior extracted from an overhead external camera image.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OverheadSeamPrior {
+    /// Suggested seam approach start point on the assumed workplane (world metres).
+    pub start_world_m: [f64; 3],
+    /// Suggested seam far endpoint on the assumed workplane (world metres).
+    pub end_world_m: [f64; 3],
+    /// Unit seam travel tangent in world frame along major workpiece axis.
+    pub tangent_world: [f64; 3],
+    /// Estimated workpiece length along major axis (metres).
+    pub panel_length_m: f64,
+    /// Scalar localization confidence in `[0.0, 1.0]`.
+    pub confidence: f64,
+    /// Pixel-space overlay showing detected panel boundary and coarse axis.
+    pub overlay: OverlaySnapshot2D,
+}
+
+/// Result of comparing the wrist-triangulated 3D laser stripe against its projection in the
+/// overhead external camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CrossSensorWatchdogReading {
+    /// Median pixel residual between projected 3D stripe and observed overhead stripe (px).
+    pub residual_px: f64,
+    /// Number of triangulated points matched against overhead stripe pixels.
+    pub matched_points: usize,
+    /// Whether `residual_px` exceeded the configured fault threshold with sufficient support.
+    pub fault: bool,
+}
+
+fn median_scalar(vals: &mut [f64]) -> f64 {
+    vals.sort_by(f64::total_cmp);
+    vals[vals.len() / 2]
+}
+
+fn filter_spatter_outliers<'a>(
+    pts: &[Vector3<f64>],
+    samples: &[&'a LaserProfilePoint],
+    max_jump_m: f64,
+    min_keep: usize,
+    joint_kind: LaserJointKind,
+) -> (Vec<Vector3<f64>>, Vec<&'a LaserProfilePoint>, usize) {
+    let n = pts.len();
+    if n < 7 {
+        return (pts.to_vec(), samples.to_vec(), 0);
+    }
+
+    // 1. Segment into 2D contiguous stripe runs (`|dy| <= 3.5 px`); discard short disconnected
+    //    islands caused by off-stripe spatter blobs when enough main-stripe points exist.
+    let max_col_step = if joint_kind == LaserJointKind::LapStep {
+        5.0
+    } else {
+        2.5
+    };
+    let mut keep_island = vec![true; n];
+    if n >= min_keep {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        let mut run_start = 0usize;
+        for i in 1..n {
+            let p0 = samples[i - 1].pixel;
+            let p1 = samples[i].pixel;
+            if (p1.y - p0.y).abs() > 3.5 || (p1.x - p0.x).abs() > max_col_step {
+                runs.push((run_start, i));
+                run_start = i;
+            }
+        }
+        runs.push((run_start, n));
+        let main_count: usize = runs
+            .iter()
+            .filter(|(a, b)| b - a >= 16)
+            .map(|(a, b)| b - a)
+            .sum();
+        if main_count >= min_keep {
+            for (a, b) in runs {
+                if b - a < 16 {
+                    for slot in &mut keep_island[a..b] {
+                        *slot = false;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut stage1_pts = Vec::with_capacity(n);
+    let mut stage1_samples = Vec::with_capacity(n);
+    let mut rejected = 0usize;
+    for i in 0..n {
+        if keep_island[i] {
+            stage1_pts.push(pts[i]);
+            stage1_samples.push(samples[i]);
+        } else {
+            rejected += 1;
+        }
+    }
+
+    if max_jump_m <= 0.0 || stage1_pts.len() < 15 {
+        return (stage1_pts, stage1_samples, rejected);
+    }
+
+    // 2. Local 15-point coordinate-wise 3D median filter to suppress residual wide spatter blobs.
+    let m = stage1_pts.len();
+    let mut kept_pts = Vec::with_capacity(m);
+    let mut kept_samples = Vec::with_capacity(m);
+    let mut xs = [0.0_f64; 15];
+    let mut ys = [0.0_f64; 15];
+    let mut zs = [0.0_f64; 15];
+
+    for i in 0..m {
+        let lo = i.saturating_sub(7);
+        let hi = (i + 8).min(m);
+        let len = hi - lo;
+        for (k, j) in (lo..hi).enumerate() {
+            xs[k] = stage1_pts[j].x;
+            ys[k] = stage1_pts[j].y;
+            zs[k] = stage1_pts[j].z;
+        }
+        let med = Vector3::new(
+            median_scalar(&mut xs[..len]),
+            median_scalar(&mut ys[..len]),
+            median_scalar(&mut zs[..len]),
+        );
+        if (stage1_pts[i] - med).norm() <= max_jump_m {
+            kept_pts.push(stage1_pts[i]);
+            kept_samples.push(stage1_samples[i]);
+        } else {
+            rejected += 1;
+        }
+    }
+    (kept_pts, kept_samples, rejected)
+}
+
+struct SeamProfileFit {
+    seam_pt: Vector3<f64>,
+    seam_px: Point2f,
+    cross_dir: Vector3<f64>,
+    norm_ref_dir: Vector3<f64>,
+    groove_width_mm: f64,
+    groove_area_mm2: f64,
+}
+
+struct LaserProfileProjection<'a> {
+    pts_w: &'a [Vector3<f64>],
+    samples: &'a [&'a LaserProfilePoint],
+    e1: Vector3<f64>,
+    e2: Vector3<f64>,
+    p_left: Vector3<f64>,
+    s_vals: &'a [f64],
+    h_vals: &'a [f64],
+}
+
+fn fit_v_groove_seam(
+    proj: &LaserProfileProjection<'_>,
+    min_prominence_m: f64,
+) -> Option<SeamProfileFit> {
+    let m = proj.pts_w.len();
+    let flank_k = (m / 5).max(3);
+    let h_left = proj.h_vals[..flank_k].iter().sum::<f64>() / flank_k as f64;
+    let h_right = proj.h_vals[(m - flank_k)..].iter().sum::<f64>() / flank_k as f64;
+    let s_left = proj.s_vals[..flank_k].iter().sum::<f64>() / flank_k as f64;
+    let s_right = proj.s_vals[(m - flank_k)..].iter().sum::<f64>() / flank_k as f64;
+    let s_span = (s_right - s_left).max(1e-6);
+
+    let h_base = |s: f64| -> f64 { h_left + (h_right - h_left) * ((s - s_left) / s_span) };
+
+    // Downward depression into the V-groove (opposite camera-facing e2).
+    let mut deps = vec![0.0_f64; m];
+    for i in 0..m {
+        deps[i] = h_base(proj.s_vals[i]) - proj.h_vals[i];
+    }
+
+    let i_start = m / 5;
+    let i_end = (4 * m) / 5;
+    let mut best_idx = m / 2;
+    let mut best_dep = f64::NEG_INFINITY;
+    for (i, &d) in deps.iter().enumerate().take(i_end).skip(i_start) {
+        if d > best_dep {
+            best_dep = d;
+            best_idx = i;
+        }
+    }
+
+    if !best_dep.is_finite() || best_dep < min_prominence_m {
+        return None;
+    }
+
+    let mut best_s = proj.s_vals[best_idx];
+    if best_idx > i_start && best_idx + 1 < i_end {
+        let y0 = deps[best_idx - 1];
+        let y1 = deps[best_idx];
+        let y2 = deps[best_idx + 1];
+        let denom = y0 - 2.0 * y1 + y2;
+        if denom.abs() > 1e-12 {
+            let delta = (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5);
+            let ds = if delta >= 0.0 {
+                delta * (proj.s_vals[best_idx + 1] - proj.s_vals[best_idx])
+            } else {
+                delta * (proj.s_vals[best_idx] - proj.s_vals[best_idx - 1])
+            };
+            best_s += ds;
+        }
+    }
+
+    let thresh = 0.25 * best_dep;
+    let mut w_left = best_idx;
+    while w_left > 0 && deps[w_left] >= thresh {
+        w_left -= 1;
+    }
+    let mut w_right = best_idx;
+    while w_right + 1 < m && deps[w_right] >= thresh {
+        w_right += 1;
+    }
+    let groove_width_mm = m_to_mm((proj.s_vals[w_right] - proj.s_vals[w_left]).abs());
+    let mut area_m2 = 0.0_f64;
+    for k in w_left..w_right {
+        let d0 = deps[k].max(0.0);
+        let d1 = deps[k + 1].max(0.0);
+        area_m2 += 0.5 * (d0 + d1) * (proj.s_vals[k + 1] - proj.s_vals[k]).abs();
+    }
+
+    let seam_pt = proj.p_left + proj.e1 * best_s + proj.e2 * h_base(best_s);
+    Some(SeamProfileFit {
+        seam_pt,
+        seam_px: proj.samples[best_idx].pixel,
+        cross_dir: proj.e1,
+        norm_ref_dir: proj.e2,
+        groove_width_mm,
+        groove_area_mm2: area_m2 * 1e6,
+    })
+}
+
+fn fit_lap_step_seam(
+    proj: &LaserProfileProjection<'_>,
+    min_prominence_m: f64,
+) -> Option<SeamProfileFit> {
+    let m = proj.h_vals.len();
+    let flank_k = (m / 5).max(4);
+    let i_start = m / 5;
+    let i_end = (4 * m) / 5;
+    if i_end <= i_start + 1 || m < 2 * flank_k {
+        return None;
+    }
+
+    // Estimate the shared plateau slope from both outer flanks (each demeaned independently so
+    // the vertical step between sheets does not bias the sheet orientation).
+    let mean_sh = |range: std::ops::Range<usize>| -> (f64, f64) {
+        let n = range.len() as f64;
+        let ms = proj.s_vals[range.clone()].iter().sum::<f64>() / n;
+        let mh = proj.h_vals[range].iter().sum::<f64>() / n;
+        (ms, mh)
+    };
+    let (ms_l, mh_l) = mean_sh(0..flank_k);
+    let (ms_r, mh_r) = mean_sh((m - flank_k)..m);
+    let mut num = 0.0_f64;
+    let mut den = 0.0_f64;
+    for i in 0..flank_k {
+        let ds = proj.s_vals[i] - ms_l;
+        num += ds * (proj.h_vals[i] - mh_l);
+        den += ds * ds;
+    }
+    for i in (m - flank_k)..m {
+        let ds = proj.s_vals[i] - ms_r;
+        num += ds * (proj.h_vals[i] - mh_r);
+        den += ds * ds;
+    }
+    let sheet_slope = if den > 1e-12 {
+        (num / den).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut e1_sheet = (proj.e1 + proj.e2 * sheet_slope).normalize();
+    let mut e2_sheet = (proj.e2 - proj.e1 * sheet_slope).normalize();
+    if e2_sheet.dot(&proj.e2) < 0.0 {
+        e2_sheet = -e2_sheet;
+        e1_sheet = -e1_sheet;
+    }
+    let s_sheet: Vec<f64> = proj
+        .pts_w
+        .iter()
+        .map(|p| (p - proj.p_left).dot(&e1_sheet))
+        .collect();
+    let h_sheet: Vec<f64> = proj
+        .pts_w
+        .iter()
+        .map(|p| (p - proj.p_left).dot(&e2_sheet))
+        .collect();
+
+    let mut pref_h = vec![0.0_f64; m + 1];
+    let mut pref_h2 = vec![0.0_f64; m + 1];
+    for i in 0..m {
+        pref_h[i + 1] = pref_h[i] + h_sheet[i];
+        pref_h2[i + 1] = pref_h2[i] + h_sheet[i] * h_sheet[i];
+    }
+    let total_h = pref_h[m];
+    let total_h2 = pref_h2[m];
+
+    let mut best_k = m / 2;
+    let mut best_sse = f64::INFINITY;
+    let mut best_hl = 0.0_f64;
+    let mut best_hr = 0.0_f64;
+    for k in i_start..=i_end {
+        let nl = k as f64;
+        let nr = (m - k) as f64;
+        let sl = pref_h[k];
+        let sr = total_h - sl;
+        let sse_l = pref_h2[k] - (sl * sl) / nl;
+        let sse_r = (total_h2 - pref_h2[k]) - (sr * sr) / nr;
+        let sse = sse_l + sse_r;
+        if sse < best_sse {
+            best_sse = sse;
+            best_k = k;
+            best_hl = sl / nl;
+            best_hr = sr / nr;
+        }
+    }
+
+    let step_height = (best_hr - best_hl).abs();
+    if step_height < min_prominence_m {
+        return None;
+    }
+
+    // Refine step transition coordinate around `best_k` via linear interpolation at mid-height.
+    let h_mid = 0.5 * (best_hl + best_hr);
+    let win_lo = best_k.saturating_sub(4);
+    let win_hi = (best_k + 4).min(m - 1);
+    let mut s_step = s_sheet[best_k.min(m - 1)];
+    for k in win_lo..win_hi {
+        let a = h_sheet[k] - h_mid;
+        let b = h_sheet[k + 1] - h_mid;
+        if a * b <= 0.0 && (h_sheet[k + 1] - h_sheet[k]).abs() > 1e-9 {
+            let t = ((h_mid - h_sheet[k]) / (h_sheet[k + 1] - h_sheet[k])).clamp(0.0, 1.0);
+            s_step = s_sheet[k] + t * (s_sheet[k + 1] - s_sheet[k]);
+            break;
+        }
+    }
+
+    let h_root = best_hl.min(best_hr);
+    let seam_pt = proj.p_left + e1_sheet * s_step + e2_sheet * h_root;
+    let step_mm = m_to_mm(step_height);
+    Some(SeamProfileFit {
+        seam_pt,
+        seam_px: proj.samples[best_k.min(m - 1)].pixel,
+        cross_dir: e1_sheet,
+        norm_ref_dir: e2_sheet,
+        groove_width_mm: step_mm,
+        groove_area_mm2: 0.5 * step_mm * step_mm,
+    })
+}
+
+fn fit_line_ols_stats(
+    n: f64,
+    sum_s: f64,
+    sum_s2: f64,
+    sum_h: f64,
+    sum_sh: f64,
+    sum_h2: f64,
+) -> Option<(f64, f64, f64)> {
+    let denom = n * sum_s2 - sum_s * sum_s;
+    if denom.abs() < 1e-12 || n < 3.0 {
+        return None;
+    }
+    let a = (n * sum_sh - sum_s * sum_h) / denom;
+    let b = (sum_h - a * sum_s) / n;
+    let sse = (sum_h2 - 2.0 * a * sum_sh - 2.0 * b * sum_h
+        + a * a * sum_s2
+        + 2.0 * a * b * sum_s
+        + n * b * b)
+        .max(0.0);
+    Some((a, b, sse))
+}
+
+fn fit_fillet_corner_seam(
+    samples: &[&LaserProfilePoint],
+    e1: Vector3<f64>,
+    e2: Vector3<f64>,
+    p_left: Vector3<f64>,
+    s_vals: &[f64],
+    h_vals: &[f64],
+) -> Option<SeamProfileFit> {
+    let m = s_vals.len();
+    let k_lo = m / 4;
+    let k_hi = (3 * m) / 4;
+    if k_hi <= k_lo + 1 {
+        return None;
+    }
+
+    let mut ps = vec![0.0_f64; m + 1];
+    let mut ps2 = vec![0.0_f64; m + 1];
+    let mut ph = vec![0.0_f64; m + 1];
+    let mut psh = vec![0.0_f64; m + 1];
+    let mut ph2 = vec![0.0_f64; m + 1];
+    for i in 0..m {
+        let s = s_vals[i];
+        let h = h_vals[i];
+        ps[i + 1] = ps[i] + s;
+        ps2[i + 1] = ps2[i] + s * s;
+        ph[i + 1] = ph[i] + h;
+        psh[i + 1] = psh[i] + s * h;
+        ph2[i + 1] = ph2[i] + h * h;
+    }
+
+    let mut best = None::<(usize, f64, f64, f64, f64, f64)>;
+    for k in k_lo..=k_hi {
+        let Some((a1, b1, sse1)) =
+            fit_line_ols_stats(k as f64, ps[k], ps2[k], ph[k], psh[k], ph2[k])
+        else {
+            continue;
+        };
+        let nr = (m - k) as f64;
+        let Some((a2, b2, sse2)) = fit_line_ols_stats(
+            nr,
+            ps[m] - ps[k],
+            ps2[m] - ps2[k],
+            ph[m] - ph[k],
+            psh[m] - psh[k],
+            ph2[m] - ph2[k],
+        ) else {
+            continue;
+        };
+        let total = sse1 + sse2;
+        if best.is_none_or(|b| total < b.5) {
+            best = Some((k, a1, b1, a2, b2, total));
+        }
+    }
+
+    let (best_k, a1, b1, a2, b2, _) = best?;
+    let slope_diff = a1 - a2;
+    if slope_diff.abs() < 0.08 {
+        return None;
+    }
+
+    let s_int = (b2 - b1) / slope_diff;
+    let h_int = a1 * s_int + b1;
+    // Reject intersection way outside profile segment span.
+    let s_min = s_vals.first().copied().unwrap_or(0.0);
+    let s_max = s_vals.last().copied().unwrap_or(0.0);
+    if s_int < s_min - 0.015 || s_int > s_max + 0.015 {
+        return None;
+    }
+
+    // Two rays radiating away from the root vertex: left flank toward -s, right flank toward +s.
+    let d1 = Vector2::new(-1.0, -a1).normalize();
+    let d2 = Vector2::new(1.0, a2).normalize();
+    let cos_phi = d1.dot(&d2).clamp(-1.0, 1.0);
+    let dihedral_deg = cos_phi.acos().to_degrees();
+    if dihedral_deg > 165.0 {
+        return None;
+    }
+
+    let mut bis = d1 + d2;
+    if bis.norm_squared() < 1e-12 {
+        bis = Vector2::new(0.0, 1.0);
+    } else {
+        bis = bis.normalize();
+    }
+    if bis.y < 0.0 {
+        bis = -bis;
+    }
+
+    let norm_ref_dir = (e1 * bis.x + e2 * bis.y).normalize();
+    // Cross direction in laser plane perpendicular to bisector (`cross_2d = (bis.y, -bis.x)`).
+    let cross_dir = (e1 * bis.y - e2 * bis.x).normalize();
+
+    let seam_pt = p_left + e1 * s_int + e2 * h_int;
+    let half_rad = (180.0 - dihedral_deg).clamp(10.0, 120.0).to_radians() * 0.5;
+    Some(SeamProfileFit {
+        seam_pt,
+        seam_px: samples[best_k.min(m - 1)].pixel,
+        cross_dir,
+        norm_ref_dir,
+        groove_width_mm: 8.0,
+        groove_area_mm2: 0.5 * 8.0 * 8.0 * half_rad.tan(),
+    })
+}
+
 impl LaserSeamTracker {
-    /// Create a new tracker initialized with sign-consistent outward `+Z` normal continuity.
+    /// Create a new tracker maintaining camera-facing surface normal continuity.
     #[must_use]
     pub fn new(cfg: LaserSeamTrackerConfig) -> Self {
         let mut extractor = LaserExtractor::new();
@@ -95,8 +591,16 @@ impl LaserSeamTracker {
         }
     }
 
-    /// Extract 2D subpixel laser stripe, lift via `laser_line_to_profile`, detect V-groove seam,
-    /// and estimate sign-continuous Darboux frame `(t, n, b)` using **only** `AssumedCalibration`.
+    /// Clear previous tangent/normal/seam history (used when transitioning from blind search to lock).
+    pub fn reset_history(&mut self) {
+        self.prev_normal_world = None;
+        self.prev_tangent_world = None;
+        self.seam_history.clear();
+    }
+
+    /// Extract 2D subpixel laser stripe, lift via `laser_line_to_profile`, reject spatter outliers,
+    /// detect joint seam, and estimate camera-facing Darboux frame `(t, n, b)` using **only**
+    /// `AssumedCalibration`.
     pub fn extract(
         &mut self,
         image: &Image<u8>,
@@ -186,8 +690,7 @@ impl LaserSeamTracker {
             });
         }
 
-        // Convert valid 3D profile points to SI metres (f64).
-        let pts_w: Vec<Vector3<f64>> = valid_samples
+        let raw_pts_w: Vec<Vector3<f64>> = valid_samples
             .iter()
             .map(|p| {
                 Vector3::new(
@@ -198,61 +701,85 @@ impl LaserSeamTracker {
             })
             .collect();
 
-        // Fit baseline flank chord using outer left & right 20% regions away from the central groove.
+        let (pts_w, clean_samples, spatter_rejected) = filter_spatter_outliers(
+            &raw_pts_w,
+            &valid_samples,
+            self.cfg.max_profile_jump_m,
+            self.cfg.min_valid_points,
+            self.cfg.joint_kind,
+        );
+        if pts_w.len() < self.cfg.min_valid_points {
+            return Ok(LaserTrackOutcome {
+                status: ObservationStatus::Lost,
+                quality: 0.0,
+                observation: None,
+                overlay,
+                grazing_rejected,
+            });
+        }
+
         let m = pts_w.len();
         let flank_k = (m / 5).max(3);
         let p_left = pts_w[..flank_k].iter().sum::<Vector3<f64>>() / flank_k as f64;
         let p_right = pts_w[(m - flank_k)..].iter().sum::<Vector3<f64>>() / flank_k as f64;
-        let cross_dir = (p_right - p_left).normalize();
-
-        // Find maximum perpendicular deviation from the flank chord inside central [0.2*m, 0.8*m].
-        let i_start = m / 5;
-        let i_end = (4 * m) / 5;
-        let mut best_idx = m / 2;
-        let mut best_dev = -1.0_f64;
-        let mut devs = vec![0.0_f64; m];
-        let mut s_vals = vec![0.0_f64; m];
-        for i in i_start..i_end {
-            let rel = pts_w[i] - p_left;
-            let s = rel.dot(&cross_dir);
-            let dev = (rel - cross_dir * s).norm();
-            devs[i] = dev;
-            s_vals[i] = s;
-            if dev > best_dev {
-                best_dev = dev;
-                best_idx = i;
-            }
+        let chord = p_right - p_left;
+        if chord.norm_squared() < 1e-10 {
+            return Ok(LaserTrackOutcome {
+                status: ObservationStatus::Lost,
+                quality: 0.0,
+                observation: None,
+                overlay,
+                grazing_rejected,
+            });
         }
 
-        // Quadratic 3-point sub-scanline interpolation on perpendicular groove depth.
-        let mut best_s = s_vals[best_idx];
-        if best_idx > i_start && best_idx + 1 < i_end {
-            let y0 = devs[best_idx - 1];
-            let y1 = devs[best_idx];
-            let y2 = devs[best_idx + 1];
-            let denom = y0 - 2.0 * y1 + y2;
-            if denom.abs() > 1e-12 {
-                let delta = (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5);
-                let ds = if delta >= 0.0 {
-                    delta * (s_vals[best_idx + 1] - s_vals[best_idx])
-                } else {
-                    delta * (s_vals[best_idx] - s_vals[best_idx - 1])
-                };
-                best_s += ds;
-            }
-        }
+        // Camera-facing outward direction (-Z_cam in world) determines intrinsic normal polarity.
+        let cam_forward = assumed_world_se3_cam_at_capture.rotation * Vector3::z();
+        let cam_toward = -cam_forward;
+        let e1 = chord.normalize();
+        let n_proj = cam_toward - e1 * cam_toward.dot(&e1);
+        let e2 = if n_proj.norm_squared() > 1e-12 {
+            n_proj.normalize()
+        } else {
+            cam_toward
+        };
+        let s_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e1)).collect();
+        let h_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e2)).collect();
 
-        // Interpolate the nominal surface seam point right on the ungrooved flank chord!
-        let seam_pt = p_left + cross_dir * best_s;
-        let seam_px = valid_samples[best_idx].pixel;
+        let proj = LaserProfileProjection {
+            pts_w: &pts_w,
+            samples: &clean_samples,
+            e1,
+            e2,
+            p_left,
+            s_vals: &s_vals,
+            h_vals: &h_vals,
+        };
+        let fit_opt = match self.cfg.joint_kind {
+            LaserJointKind::VGroove => fit_v_groove_seam(&proj, self.cfg.min_seam_prominence_m),
+            LaserJointKind::LapStep => fit_lap_step_seam(&proj, self.cfg.min_seam_prominence_m),
+            LaserJointKind::FilletCorner => {
+                fit_fillet_corner_seam(&clean_samples, e1, e2, p_left, &s_vals, &h_vals)
+            }
+        };
+
+        let Some(fit) = fit_opt else {
+            return Ok(LaserTrackOutcome {
+                status: ObservationStatus::Lost,
+                quality: 0.0,
+                observation: None,
+                overlay,
+                grazing_rejected,
+            });
+        };
+
+        let seam_pt = fit.seam_pt;
         overlay.points.push(OverlayPoint2D {
-            u: seam_px.x,
-            v: seam_px.y,
+            u: fit.seam_px.x,
+            v: fit.seam_px.y,
             valid: true,
         });
 
-        // Compute multi-frame seam travel tangent `d_along` over a >= 14 mm baseline to eliminate
-        // startup cross-seam lever-arm amplification.
         self.seam_history.push_back(seam_pt);
         if self.seam_history.len() > 40 {
             self.seam_history.pop_front();
@@ -284,19 +811,21 @@ impl LaserSeamTracker {
         };
         self.prev_tangent_world = Some(tangent_world);
 
-        // Construct surface normal perpendicular to both `tangent_world` and `cross_dir`
-        // with strict sign continuity against `prev_normal_world`.
-        let mut raw_n = tangent_world.cross(&cross_dir);
+        let mut raw_n = tangent_world.cross(&fit.cross_dir);
         if raw_n.norm_squared() < 1e-12 {
-            raw_n = self.prev_normal_world.unwrap_or_else(Vector3::z);
+            raw_n = self.prev_normal_world.unwrap_or(fit.norm_ref_dir);
         } else {
             raw_n = raw_n.normalize();
         }
-        let sign_ref = self.prev_normal_world.unwrap_or_else(Vector3::z);
-        if raw_n.dot(&sign_ref) < 0.0 {
+        // First orient against intrinsic camera-facing normal, then enforce temporal continuity.
+        if raw_n.dot(&fit.norm_ref_dir) < 0.0 {
             raw_n = -raw_n;
         }
-        // Re-orthogonalize against `tangent_world` so `(t, n, b)` is strictly orthonormal.
+        if let Some(prev_n) = self.prev_normal_world
+            && raw_n.dot(&prev_n) < 0.0
+        {
+            raw_n = -raw_n;
+        }
         let raw_n_orth = (raw_n - tangent_world * raw_n.dot(&tangent_world)).normalize();
         let normal_world = if let Some(prev_n) = self.prev_normal_world {
             let blended = (prev_n * (1.0 - self.cfg.normal_ema_alpha)
@@ -309,17 +838,16 @@ impl LaserSeamTracker {
         self.prev_normal_world = Some(normal_world);
         let binormal_world = tangent_world.cross(&normal_world).normalize();
 
-        let mean_mm_per_px = valid_samples
+        let mean_mm_per_px = clean_samples
             .iter()
             .map(|s| f64::from(s.mm_per_px))
             .sum::<f64>()
-            / valid_samples.len() as f64;
+            / clean_samples.len() as f64;
         let sigma_meas_mm = mean_mm_per_px * self.cfg.pixel_sigma_px;
         let unc = &assumed.inner().uncertainty;
         let sigma_total_mm = sigma_meas_mm.hypot(unc.eih_pos_sigma_mm);
         let pos_sigma_mm = [sigma_total_mm, sigma_total_mm, sigma_total_mm * 1.25];
 
-        // Downsample 3D stripe points to <= 40 vertices for compact replay logs & 3D mesh fan.
         let max_keep = 40usize;
         let step = (pts_w.len() / max_keep).max(1);
         let mut profile_points_world_m: Vec<[f64; 3]> = pts_w
@@ -334,8 +862,7 @@ impl LaserSeamTracker {
             }
         }
 
-        let quality = (valid_samples.len() as f64 / (h as f64 * 0.65)).clamp(0.0, 1.0);
-        let _ = m_to_mm(0.0);
+        let quality = (clean_samples.len() as f64 / (h as f64 * 0.65)).clamp(0.0, 1.0);
 
         Ok(LaserTrackOutcome {
             status: ObservationStatus::Valid,
@@ -346,13 +873,462 @@ impl LaserSeamTracker {
                 normal_world: [normal_world.x, normal_world.y, normal_world.z],
                 binormal_world: [binormal_world.x, binormal_world.y, binormal_world.z],
                 mean_mm_per_px,
-                valid_points: valid_samples.len(),
+                valid_points: clean_samples.len(),
                 grazing_rejected,
                 pos_sigma_mm,
                 profile_points_world_m,
+                joint_kind: self.cfg.joint_kind,
+                groove_area_mm2: fit.groove_area_mm2,
+                groove_width_mm: fit.groove_width_mm,
+                spatter_rejected,
             }),
             overlay,
             grazing_rejected,
         })
+    }
+}
+
+/// Truth-free overhead localization of a 3D panel workpiece from a single external grayscale
+/// image using Otsu segmentation + PCA major axis in the assumed workplane.
+pub fn localize_surface_from_overhead(
+    image: &Image<u8>,
+    assumed: &AssumedCalibration,
+    nominal_panel_z_offset_m: f64,
+) -> Result<Option<OverheadSeamPrior>> {
+    let thresh = otsu_threshold(image).max(70);
+    let mask = threshold_binary(image, thresh);
+    let loops = boundaries_of_mask(&mask, Connectivity::C8);
+    let Some(best_loop) = loops
+        .iter()
+        .filter(|l| l.kind == LoopKind::Outer && !l.is_clipped() && l.signed_area().abs() >= 200.0)
+        .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+    else {
+        return Ok(None);
+    };
+
+    let ext = &assumed.inner().external;
+    let vm_cam = CalibrationBridge::to_vm_camera(&ext.params)?;
+    let world_se3_panel = assumed.inner().world_se3_table
+        * Isometry3::translation(0.0, 0.0, nominal_panel_z_offset_m);
+    let vm_pose =
+        CalibrationBridge::world_poses_to_vm_pose3(&ext.parent_se3_camera, &world_se3_panel);
+    let plane = Plane3::xy();
+
+    let mut pts_world: Vec<Vector3<f64>> = Vec::with_capacity(best_loop.points.len());
+    for &px in &best_loop.points {
+        if let Some(p_mm) = pixel_to_plane(&vm_cam, &vm_pose, &plane, px) {
+            let pw = world_se3_panel
+                * Point3::new(mm_to_m(f64::from(p_mm.x)), mm_to_m(f64::from(p_mm.y)), 0.0);
+            pts_world.push(pw.coords);
+        }
+    }
+    if pts_world.len() < 8 {
+        return Ok(None);
+    }
+
+    let n = pts_world.len() as f64;
+    let mean = pts_world.iter().sum::<Vector3<f64>>() / n;
+    let mut cxx = 0.0_f64;
+    let mut cxy = 0.0_f64;
+    let mut cyy = 0.0_f64;
+    for p in &pts_world {
+        let dx = p.x - mean.x;
+        let dy = p.y - mean.y;
+        cxx += dx * dx;
+        cxy += dx * dy;
+        cyy += dy * dy;
+    }
+    cxx /= n;
+    cxy /= n;
+    cyy /= n;
+
+    // Principal axis of the 2x2 XY covariance matrix.
+    let diff = cxx - cyy;
+    let disc = (diff * diff + 4.0 * cxy * cxy).sqrt();
+    let lambda_max = 0.5 * (cxx + cyy + disc);
+    let mut axis = if cxy.abs() > 1e-12 {
+        Vector3::new(lambda_max - cyy, cxy, 0.0)
+    } else if cxx >= cyy {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
+    if axis.norm_squared() < 1e-12 {
+        axis = Vector3::x();
+    } else {
+        axis = axis.normalize();
+    }
+    // Canonicalize travel direction along +X_table.
+    if axis.x < 0.0 {
+        axis = -axis;
+    }
+
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    for p in &pts_world {
+        let u = (p - mean).dot(&axis);
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+    }
+    let panel_length_m = (u_max - u_min).max(0.02);
+    let inset_m = (0.16 * panel_length_m).clamp(0.025, 0.055);
+    let start_w = mean + axis * (u_min + inset_m);
+    let end_w = mean + axis * (u_max - inset_m);
+
+    // Project detected contour + coarse seam axis into overlay.
+    let calib_cam = CalibrationBridge::to_calib_camera(&ext.params)?;
+    let cam_se3_world = ext.parent_se3_camera.inverse();
+    let proj_px = |pw: Vector3<f64>| -> Option<[f32; 2]> {
+        let pc = cam_se3_world * Point3::from(pw);
+        if pc.z <= 0.05 {
+            return None;
+        }
+        calib_cam
+            .project_point(&pc)
+            .map(|p| [p.x as f32, p.y as f32])
+    };
+    let contour_px: Vec<[f32; 2]> = best_loop
+        .points
+        .iter()
+        .step_by((best_loop.points.len() / 64).max(1))
+        .map(|p| [p.x, p.y])
+        .collect();
+    let mut polylines = vec![OverlayPolyline2D {
+        label: "overhead_panel".to_owned(),
+        points: contour_px,
+        closed: true,
+    }];
+    if let (Some(p0), Some(p1)) = (proj_px(start_w), proj_px(end_w)) {
+        polylines.push(OverlayPolyline2D {
+            label: "overhead_seam_prior".to_owned(),
+            points: vec![p0, p1],
+            closed: false,
+        });
+    }
+    let overlay = OverlaySnapshot2D {
+        width: ext.resolution[0],
+        height: ext.resolution[1],
+        polylines,
+        points: proj_px(start_w)
+            .map(|p| {
+                vec![OverlayPoint2D {
+                    u: p[0],
+                    v: p[1],
+                    valid: true,
+                }]
+            })
+            .unwrap_or_default(),
+    };
+
+    Ok(Some(OverheadSeamPrior {
+        start_world_m: [start_w.x, start_w.y, start_w.z],
+        end_world_m: [end_w.x, end_w.y, end_w.z],
+        tangent_world: [axis.x, axis.y, axis.z],
+        panel_length_m,
+        confidence: (best_loop.signed_area().abs() / 4000.0).clamp(0.4, 1.0),
+        overlay,
+    }))
+}
+
+/// Truth-free cross-sensor consistency check comparing wrist-triangulated 3D stripe points
+/// (projected through `assumed.external`) against bright laser pixels observed by the overhead
+/// external camera.
+pub fn check_overhead_stripe_consistency(
+    overhead_image: &Image<u8>,
+    assumed: &AssumedCalibration,
+    assumed_profile_world_m: &[[f64; 3]],
+    threshold_px: f64,
+) -> Result<CrossSensorWatchdogReading> {
+    let ext = &assumed.inner().external;
+    let calib_cam = CalibrationBridge::to_calib_camera(&ext.params)?;
+    let cam_se3_world = ext.parent_se3_camera.inverse();
+    let w = overhead_image.width();
+    let h = overhead_image.height();
+
+    let mut proj_pts: Vec<[f64; 2]> = Vec::with_capacity(assumed_profile_world_m.len());
+    for pw in assumed_profile_world_m {
+        let pc = cam_se3_world * Point3::new(pw[0], pw[1], pw[2]);
+        if pc.z <= 0.05 {
+            continue;
+        }
+        if let Some(px) = calib_cam.project_point(&pc)
+            && px.x >= 0.0
+            && px.x < w as f64
+            && px.y >= 0.0
+            && px.y < h as f64
+        {
+            proj_pts.push([px.x, px.y]);
+        }
+    }
+
+    let data = overhead_image.data();
+    let mut stripe_px: Vec<[f64; 2]> = Vec::new();
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            if data[row + x] >= 215 {
+                stripe_px.push([x as f64, y as f64]);
+            }
+        }
+    }
+
+    if proj_pts.len() < 8 || stripe_px.len() < 8 {
+        return Ok(CrossSensorWatchdogReading::default());
+    }
+
+    let mut dists: Vec<f64> = Vec::with_capacity(proj_pts.len());
+    for p in &proj_pts {
+        let mut best_d2 = f64::INFINITY;
+        for q in &stripe_px {
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            let d2 = dx * dx + dy * dy;
+            if d2 < best_d2 {
+                best_d2 = d2;
+            }
+        }
+        dists.push(best_d2.sqrt());
+    }
+    dists.sort_by(f64::total_cmp);
+    let residual_px = dists[dists.len() / 2];
+
+    Ok(CrossSensorWatchdogReading {
+        residual_px,
+        matched_points: dists.len(),
+        fault: residual_px > threshold_px,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{
+        BrownConrady5, CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+    use nalgebra::{Rotation3, Translation3, UnitQuaternion};
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
+    };
+
+    use super::*;
+
+    fn test_calibration() -> AssumedCalibration {
+        let eih_res = [320, 240];
+        let ext_res = [640, 480];
+        let make_cam = |fx: f64, res: [u32; 2], pose: Isometry3<f64>| CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::BrownConrady5 {
+                    params: BrownConrady5 {
+                        k1: -0.06,
+                        k2: 0.015,
+                        k3: 0.0,
+                        p1: 0.0,
+                        p2: 0.0,
+                        iters: 8,
+                    },
+                },
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx,
+                    fy: fx,
+                    cx: f64::from(res[0]) * 0.5,
+                    cy: f64::from(res[1]) * 0.5,
+                },
+            ),
+            resolution: res,
+            parent_se3_camera: pose,
+        };
+        let ext_pose = Isometry3::from_parts(
+            Translation3::new(0.45, 0.0, 0.72),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: make_cam(520.0, eih_res, Isometry3::translation(0.0, 0.0, 0.04)),
+            external: make_cam(950.0, ext_res, ext_pose),
+            world_se3_table: Isometry3::translation(0.45, 0.0, 0.0),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test-v1".to_owned(),
+        })
+    }
+
+    fn render_synthetic_profile_image(
+        assumed: &AssumedCalibration,
+        cam_pose: &Isometry3<f64>,
+        height_fn: impl Fn(f64) -> f64,
+        spatter: &[(usize, usize)],
+    ) -> Image<u8> {
+        let eih = &assumed.inner().eye_in_hand;
+        let w = eih.resolution[0] as usize;
+        let h = eih.resolution[1] as usize;
+        let mut data = vec![20u8; w * h];
+        let calib_cam = CalibrationBridge::to_calib_camera(&eih.params).expect("cam");
+        let laser = assumed.inner().laser_plane;
+        let n_cam = Vector3::from_row_slice(&laser.normal_cam).normalize();
+        let cam_se3_world = cam_pose.inverse();
+
+        let mut uv = Vec::new();
+        for i in 0..200 {
+            let v = -0.06 + 0.12 * (i as f64 / 199.0);
+            let z = height_fn(v);
+            // Solve for u along X so point falls onto laser plane.
+            let p0 = cam_se3_world * Point3::new(0.45, v, z);
+            let du = Vector3::new(1.0, 0.0, 0.0);
+            let du_cam = cam_se3_world.rotation * du;
+            let u = -(n_cam.dot(&p0.coords) + laser.offset_m) / n_cam.dot(&du_cam);
+            let pw = Point3::new(0.45 + u, v, z);
+            let pc = cam_se3_world * pw;
+            if let Some(px) = calib_cam.project_point(&pc) {
+                uv.push([px.x, px.y]);
+            }
+        }
+        uv.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        for r in 0..h {
+            let vf = r as f64;
+            for win in uv.windows(2) {
+                let (u0, v0) = (win[0][0], win[0][1]);
+                let (u1, v1) = (win[1][0], win[1][1]);
+                if (v0 <= vf && vf <= v1) || (v1 <= vf && vf <= v0) {
+                    let denom = (v1 - v0).abs();
+                    let t = if denom > 1e-6 {
+                        (vf - v0) / (v1 - v0)
+                    } else {
+                        0.5
+                    };
+                    let uc = u0 + t * (u1 - u0);
+                    for c in 0..w {
+                        let du = c as f64 - uc;
+                        if du.abs() <= 5.0 {
+                            let val = 20.0 + 210.0 * (-0.5 * (du / 1.2).powi(2)).exp();
+                            data[r * w + c] = val.round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        for &(cx, cy) in spatter {
+            for ry in cy.saturating_sub(3)..=(cy + 3).min(h - 1) {
+                for rx in cx.saturating_sub(3)..=(cx + 3).min(w - 1) {
+                    data[ry * w + rx] = 240;
+                }
+            }
+        }
+        Image::from_vec(w, h, data).expect("dims")
+    }
+
+    #[test]
+    fn tracker_detects_lap_fillet_flat_rejection_and_spatter_filtering() {
+        let assumed = test_calibration();
+        let cam_pose = Isometry3::from_parts(
+            Translation3::new(0.45, 0.0, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+
+        // 1. Flat plate -> rejected as Lost due to insufficient seam prominence.
+        let flat_img = render_synthetic_profile_image(&assumed, &cam_pose, |_| 0.0, &[]);
+        let mut v_tracker = LaserSeamTracker::new(LaserSeamTrackerConfig::default());
+        let flat_out = v_tracker
+            .extract(&flat_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(flat_out.status, ObservationStatus::Lost);
+
+        // 2. Lap step (4 mm) -> detects root near v=0 and width ~4 mm.
+        let lap_img = render_synthetic_profile_image(
+            &assumed,
+            &cam_pose,
+            |v| if v < 0.0 { 0.0 } else { 0.004 },
+            &[],
+        );
+        let mut lap_tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+            joint_kind: LaserJointKind::LapStep,
+            ..LaserSeamTrackerConfig::default()
+        });
+        let lap_out = lap_tracker
+            .extract(&lap_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .unwrap();
+        let lap_obs = lap_out.observation.expect("valid lap");
+        assert!(lap_obs.seam_point_world_m[1].abs() < 0.002);
+        assert!((lap_obs.groove_width_mm - 4.0).abs() < 0.6);
+
+        // 3. Fillet corner (100 deg dihedral -> 40 deg flank slope) + spatter outliers.
+        let slope = 40.0_f64.to_radians().tan();
+        let fillet_img = render_synthetic_profile_image(
+            &assumed,
+            &cam_pose,
+            |v| v.abs() * slope,
+            &[(220, 90), (220, 145)],
+        );
+        let mut fillet_tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+            joint_kind: LaserJointKind::FilletCorner,
+            ..LaserSeamTrackerConfig::default()
+        });
+        let fillet_out = fillet_tracker
+            .extract(&fillet_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .unwrap();
+        let fillet_obs = fillet_out.observation.expect("valid fillet");
+        assert!(fillet_obs.seam_point_world_m[1].abs() < 0.002);
+        assert!(fillet_obs.normal_world[2] > 0.9);
+    }
+
+    #[test]
+    fn overhead_localization_and_watchdog_detect_shift_and_stripe_residual() {
+        let assumed = test_calibration();
+        let ext = &assumed.inner().external;
+        let w = ext.resolution[0] as usize;
+        let h = ext.resolution[1] as usize;
+        let mut fb = vec![42u8; w * h];
+        let calib_ext = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
+        let cam_se3_world = ext.parent_se3_camera.inverse();
+
+        // Draw shifted/rotated rectangle panel (280x130 mm) centered at (0.50, -0.05) yaw 15 deg.
+        let panel_rot = Rotation3::from_euler_angles(0.0, 0.0, 15.0_f64.to_radians());
+        let panel_center = Vector3::new(0.50, -0.05, 0.015);
+        for y in 0..h {
+            for x in 0..w {
+                // Simple backproject to z=0.015 plane to test inside panel box.
+                let ray = calib_ext.backproject_pixel(&nalgebra::Point2::new(x as f64, y as f64));
+                let ray_w = ext.parent_se3_camera.rotation * ray.direction;
+                let t = (0.015 - ext.parent_se3_camera.translation.vector.z) / ray_w.z;
+                let pw = ext.parent_se3_camera.translation.vector + ray_w * t;
+                let local = panel_rot.inverse() * (pw - panel_center);
+                if local.x.abs() <= 0.14 && local.y.abs() <= 0.065 {
+                    fb[y * w + x] = 140;
+                }
+            }
+        }
+        // Draw bright overhead stripe along X=0 in panel local frame rotated.
+        let mut profile_true = Vec::new();
+        let mut profile_bad = Vec::new();
+        for i in 0..40 {
+            let v = -0.05 + 0.10 * (i as f64 / 39.0);
+            let pw = panel_center + panel_rot * Vector3::new(0.0, v, 0.0);
+            profile_true.push([pw.x, pw.y, pw.z]);
+            profile_bad.push([pw.x + 0.010, pw.y + 0.008, pw.z]);
+            let pc = cam_se3_world * Point3::from(pw);
+            if let Some(px) = calib_ext.project_point(&pc) {
+                let cx = px.x.round() as usize;
+                let cy = px.y.round() as usize;
+                if cx < w && cy < h {
+                    fb[cy * w + cx] = 248;
+                }
+            }
+        }
+        let ov_img = Image::from_vec(w, h, fb).unwrap();
+        let prior = localize_surface_from_overhead(&ov_img, &assumed, 0.015)
+            .unwrap()
+            .expect("overhead prior");
+        assert!(prior.panel_length_m > 0.24 && prior.panel_length_m < 0.32);
+        let t_true = panel_rot * Vector3::x();
+        let t_est = Vector3::from_row_slice(&prior.tangent_world);
+        assert!(t_true.dot(&t_est).abs() > 0.96);
+
+        let good_w =
+            check_overhead_stripe_consistency(&ov_img, &assumed, &profile_true, 3.0).unwrap();
+        assert!(!good_w.fault && good_w.residual_px < 1.5);
+
+        let bad_w =
+            check_overhead_stripe_consistency(&ov_img, &assumed, &profile_bad, 3.0).unwrap();
+        assert!(bad_w.fault && bad_w.residual_px > 5.0);
     }
 }

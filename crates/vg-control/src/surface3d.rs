@@ -1,4 +1,6 @@
-//! 6-DOF calibrated 3D surface & seam-following controller (`p_d(u) = r(u) + d * n(u)`).
+//! 6-DOF calibrated 3D surface & seam-following controller (`p_d(u) = r(u) + d * n(u)`),
+//! supporting look-ahead tool offset buffering, adaptive welding speed, wrist blind search,
+//! and overhead-guided coarse approach.
 
 use std::collections::VecDeque;
 
@@ -13,6 +15,54 @@ use vg_core::{
 use crate::error::Result;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
+
+const fn default_nominal_groove_area_mm2() -> f64 {
+    19.25
+}
+
+const fn default_min_speed_m_s() -> f64 {
+    0.012
+}
+
+const fn default_max_speed_m_s() -> f64 {
+    0.055
+}
+
+const fn default_search_sweep_amp_m() -> f64 {
+    0.042
+}
+
+const fn default_search_sweep_speed_m_s() -> f64 {
+    0.055
+}
+
+const fn default_search_timeout_s() -> f64 {
+    4.0
+}
+
+const fn default_lock_frames_required() -> usize {
+    3
+}
+
+const fn default_watchdog_max_residual_px() -> f64 {
+    3.0
+}
+
+const fn default_watchdog_fault_frames() -> usize {
+    3
+}
+
+/// High-level phase of [`Surface3dController`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaserGuidancePhase {
+    /// Moving toward an overhead-localized coarse seam start pose.
+    Approaching,
+    /// Sweeping laterally to lock onto the 3D seam with wrist laser only.
+    Searching,
+    /// Locked onto and following the 3D seam in all 6 DOF.
+    Tracking,
+}
 
 /// Tuning parameters for [`Surface3dController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +83,42 @@ pub struct Surface3dControlConfig {
     pub safety: SafetyConfig,
     /// DLS velocity resolver parameters.
     pub dls: DlsConfig,
+    /// Trailing physical tool offset behind the laser line along `-tangent` (m).
+    #[serde(default)]
+    pub tool_lookahead_m: f64,
+    /// Modulate feed speed inversely with measured groove area (`v ∝ A_nom / A_meas`).
+    #[serde(default)]
+    pub adaptive_speed_enabled: bool,
+    /// Nominal groove cross-sectional area corresponding to `nominal_speed_m_s` (mm^2).
+    #[serde(default = "default_nominal_groove_area_mm2")]
+    pub nominal_groove_area_mm2: f64,
+    /// Minimum adaptive feed speed floor (m/s).
+    #[serde(default = "default_min_speed_m_s")]
+    pub min_speed_m_s: f64,
+    /// Maximum adaptive feed speed ceiling (m/s).
+    #[serde(default = "default_max_speed_m_s")]
+    pub max_speed_m_s: f64,
+    /// Start in wrist-only blind search mode instead of immediate tracking.
+    #[serde(default)]
+    pub search_enabled: bool,
+    /// Half-amplitude of lateral wrist search raster sweep (m).
+    #[serde(default = "default_search_sweep_amp_m")]
+    pub search_sweep_amp_m: f64,
+    /// Peak lateral sweep speed during search (m/s).
+    #[serde(default = "default_search_sweep_speed_m_s")]
+    pub search_sweep_speed_m_s: f64,
+    /// Maximum allowed time before latching `Stopped` if seam lock is never acquired (s).
+    #[serde(default = "default_search_timeout_s")]
+    pub search_timeout_s: f64,
+    /// Consecutive fresh valid seam observations required to latch tracking lock.
+    #[serde(default = "default_lock_frames_required")]
+    pub lock_frames_required: usize,
+    /// Overhead cross-sensor pixel residual threshold before flagging calibration fault (px).
+    #[serde(default = "default_watchdog_max_residual_px")]
+    pub watchdog_max_residual_px: f64,
+    /// Consecutive over-threshold watchdog readings required before latching `Stopped`.
+    #[serde(default = "default_watchdog_fault_frames")]
+    pub watchdog_fault_frames: usize,
 }
 
 impl Default for Surface3dControlConfig {
@@ -46,6 +132,18 @@ impl Default for Surface3dControlConfig {
             max_angular_rad_s: 0.75,
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
+            tool_lookahead_m: 0.0,
+            adaptive_speed_enabled: false,
+            nominal_groove_area_mm2: default_nominal_groove_area_mm2(),
+            min_speed_m_s: default_min_speed_m_s(),
+            max_speed_m_s: default_max_speed_m_s(),
+            search_enabled: false,
+            search_sweep_amp_m: default_search_sweep_amp_m(),
+            search_sweep_speed_m_s: default_search_sweep_speed_m_s(),
+            search_timeout_s: default_search_timeout_s(),
+            lock_frames_required: default_lock_frames_required(),
+            watchdog_max_residual_px: default_watchdog_max_residual_px(),
+            watchdog_fault_frames: default_watchdog_fault_frames(),
         }
     }
 }
@@ -74,15 +172,24 @@ struct SeamSample3D {
     pt: Vector3<f64>,
     tangent: Vector3<f64>,
     normal: Vector3<f64>,
+    groove_area_mm2: f64,
 }
 
-/// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering.
+/// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
+/// adaptive feed speed, blind search sweep, and overhead approach state machine.
 #[derive(Clone, Debug)]
 pub struct Surface3dController {
     cfg: Surface3dControlConfig,
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
+    phase: LaserGuidancePhase,
+    approach_target: Option<Isometry3<f64>>,
+    search_origin_cam: Option<Isometry3<f64>>,
+    search_started_s: Option<f64>,
+    consecutive_lock_frames: usize,
+    last_lock_seq: Option<u64>,
     last_seq: Option<u64>,
+    last_commanded_speed_m_s: f64,
     history: VecDeque<SeamSample3D>,
 }
 
@@ -90,13 +197,53 @@ impl Surface3dController {
     /// Construct a new 6-DOF surface seam controller.
     #[must_use]
     pub fn new(cfg: Surface3dControlConfig) -> Self {
+        let phase = if cfg.search_enabled {
+            LaserGuidancePhase::Searching
+        } else {
+            LaserGuidancePhase::Tracking
+        };
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             safety: SafetyMonitor::new(cfg.safety),
+            phase,
+            approach_target: None,
+            search_origin_cam: None,
+            search_started_s: None,
+            consecutive_lock_frames: 0,
+            last_lock_seq: None,
             last_seq: None,
-            history: VecDeque::with_capacity(80),
+            last_commanded_speed_m_s: cfg.nominal_speed_m_s,
+            history: VecDeque::with_capacity(120),
             cfg,
         }
+    }
+
+    /// Switch into overhead-guided coarse approach toward `target_cam_pose` in world frame.
+    pub fn set_approach_target(&mut self, target_cam_pose: Isometry3<f64>) {
+        self.approach_target = Some(target_cam_pose);
+        self.phase = LaserGuidancePhase::Approaching;
+        self.consecutive_lock_frames = 0;
+        self.last_lock_seq = None;
+        self.search_origin_cam = None;
+        self.search_started_s = None;
+        self.history.clear();
+    }
+
+    /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
+    pub fn report_watchdog_fault(&mut self, reason: String) {
+        self.safety.latch_stop(reason);
+    }
+
+    /// Current acquisition/tracking phase.
+    #[must_use]
+    pub const fn phase(&self) -> LaserGuidancePhase {
+        self.phase
+    }
+
+    /// Tangential feed speed commanded on the latest step (m/s).
+    #[must_use]
+    pub const fn last_commanded_speed_m_s(&self) -> f64 {
+        self.last_commanded_speed_m_s
     }
 
     /// Compute one control step from joint positions `q`, assumed eye-in-hand camera pose,
@@ -111,7 +258,236 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
+        if let Some(reason) = self.safety.latched_stop_reason() {
+            self.last_commanded_speed_m_s = 0.0;
+            return Ok(DlsVelocityResolver::zero_command(
+                dof,
+                ControllerStatus::Stopped,
+                reason.to_owned(),
+            ));
+        }
+
+        // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
+        // Stay in acquisition while a valid observation pulls the camera within 4 mm of the seam.
+        let mut centering_obs: Option<&LocalSurfaceSeamObservation> = None;
+        if self.phase != LaserGuidancePhase::Tracking {
+            if let Some(env) = latest_obs {
+                if env.status.is_usable()
+                    && let Some(ref obs) = env.payload
+                {
+                    centering_obs = Some(obs);
+                    let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
+                    let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
+                    let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
+                    let lock_goal = obs_pt
+                        + obs_n * self.cfg.desired_standoff_m
+                        + obs_t * self.cfg.tool_lookahead_m;
+                    let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
+                    // Strip longitudinal component along `obs_t` because the laser sheet sits ~18 mm ahead of optical center.
+                    let align_err = (raw_err - obs_t * raw_err.dot(&obs_t)).norm();
+                    if self.last_lock_seq != Some(env.seq) {
+                        self.last_lock_seq = Some(env.seq);
+                        if align_err <= 0.005 {
+                            self.consecutive_lock_frames += 1;
+                        } else {
+                            self.consecutive_lock_frames = 0;
+                        }
+                    }
+                } else if self.last_lock_seq != Some(env.seq) {
+                    self.last_lock_seq = Some(env.seq);
+                    self.consecutive_lock_frames = 0;
+                }
+            }
+            if self.consecutive_lock_frames >= self.cfg.lock_frames_required.max(1) {
+                self.phase = LaserGuidancePhase::Tracking;
+                self.safety.clear_loss_timer();
+                self.history.clear();
+                self.last_seq = None;
+            }
+        }
+
+        match self.phase {
+            LaserGuidancePhase::Approaching => {
+                if let Some(obs) = centering_obs {
+                    return self.step_pull_in(
+                        robot,
+                        assumed,
+                        q,
+                        assumed_world_se3_cam_now,
+                        obs,
+                        ControllerStatus::Approaching,
+                    );
+                } else if let Some(tgt) = self.approach_target {
+                    let p_now = assumed_world_se3_cam_now.translation.vector;
+                    let e_pos = tgt.translation.vector - p_now;
+                    if e_pos.norm() <= 0.008 && t_sim > 0.3 {
+                        self.phase = LaserGuidancePhase::Searching;
+                        self.search_origin_cam = Some(*assumed_world_se3_cam_now);
+                        self.search_started_s = Some(t_sim);
+                    } else {
+                        let mut v_world = e_pos * self.cfg.gain_pos;
+                        let v_norm = v_world.norm();
+                        if v_norm > self.cfg.max_linear_m_s {
+                            v_world *= self.cfg.max_linear_m_s / v_norm;
+                        }
+                        let r_err = assumed_world_se3_cam_now.rotation.inverse() * tgt.rotation;
+                        let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
+                        let w_norm = w_cam.norm();
+                        if w_norm > self.cfg.max_angular_rad_s {
+                            w_cam *= self.cfg.max_angular_rad_s / w_norm;
+                        }
+                        self.last_commanded_speed_m_s = v_world.norm();
+                        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
+                        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+                        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+                        let base_se3_tool0 =
+                            assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
+                        let tcp_twist = camera_twist_to_tcp_base_twist(
+                            &base_se3_tool0,
+                            &assumed_tool0_se3_cam,
+                            &twist_cam,
+                        );
+                        return Ok(self.resolver.resolve(
+                            robot,
+                            q,
+                            tcp_twist,
+                            ControllerStatus::Approaching,
+                            None,
+                        ));
+                    }
+                } else {
+                    self.phase = LaserGuidancePhase::Searching;
+                }
+            }
+            LaserGuidancePhase::Searching => {
+                if let Some(obs) = centering_obs {
+                    return self.step_pull_in(
+                        robot,
+                        assumed,
+                        q,
+                        assumed_world_se3_cam_now,
+                        obs,
+                        ControllerStatus::Searching,
+                    );
+                }
+            }
+            LaserGuidancePhase::Tracking => {
+                return self.step_tracking(
+                    t_sim,
+                    robot,
+                    assumed,
+                    q,
+                    assumed_world_se3_cam_now,
+                    latest_obs,
+                );
+            }
+        }
+
+        // `Searching` raster sweep (also handles transition from `Approaching` at target).
+        let search_t0 = *self.search_started_s.get_or_insert(t_sim);
+        let t_elapsed = (t_sim - search_t0).max(0.0);
+        if t_sim >= self.cfg.search_timeout_s {
+            let msg = format!(
+                "seam search timed out after {:.2} s without lock-on",
+                self.cfg.search_timeout_s
+            );
+            self.safety.latch_stop(msg.clone());
+            self.last_commanded_speed_m_s = 0.0;
+            return Ok(DlsVelocityResolver::zero_command(
+                dof,
+                ControllerStatus::Stopped,
+                msg,
+            ));
+        }
+
+        let origin = *self
+            .search_origin_cam
+            .get_or_insert(*assumed_world_se3_cam_now);
+        let lat_dir = (origin.rotation * Vector3::y()).normalize();
+        let fwd_dir = (origin.rotation * Vector3::x()).normalize();
+        let amp = self.cfg.search_sweep_amp_m.max(0.01);
+        let omega = self.cfg.search_sweep_speed_m_s.max(0.01) / amp;
+        let lateral_offset = amp * (omega * t_elapsed).sin();
+        let fwd_creep = 0.008 * t_elapsed;
+        let p_desired = origin.translation.vector + lat_dir * lateral_offset + fwd_dir * fwd_creep;
+
+        let mut v_world = (p_desired - assumed_world_se3_cam_now.translation.vector)
+            * self.cfg.gain_pos
+            + lat_dir * (self.cfg.search_sweep_speed_m_s * (omega * t_elapsed).cos());
+        let v_norm = v_world.norm();
+        if v_norm > self.cfg.max_linear_m_s {
+            v_world *= self.cfg.max_linear_m_s / v_norm;
+        }
+        let r_err = assumed_world_se3_cam_now.rotation.inverse() * origin.rotation;
+        let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
+        let w_norm = w_cam.norm();
+        if w_norm > self.cfg.max_angular_rad_s {
+            w_cam *= self.cfg.max_angular_rad_s / w_norm;
+        }
+        self.last_commanded_speed_m_s = 0.0;
+        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
+        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
+        let tcp_twist =
+            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
+
+        Ok(self
+            .resolver
+            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, None))
+    }
+
+    fn step_pull_in(
+        &mut self,
+        robot: &RobotModel,
+        assumed: &AssumedCalibration,
+        q: &[f64],
+        assumed_world_se3_cam_now: &Isometry3<f64>,
+        obs: &LocalSurfaceSeamObservation,
+        status: ControllerStatus,
+    ) -> Result<RobotCommand> {
+        let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
+        let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
+        let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
+        let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
+        let p_goal =
+            obs_pt + obs_n * self.cfg.desired_standoff_m + obs_t * self.cfg.tool_lookahead_m;
+        let e_pos = p_goal - cam_pos_w;
+        let e_perp = e_pos - obs_t * e_pos.dot(&obs_t);
+        let mut v_world = e_perp * self.cfg.gain_pos;
+        let v_norm = v_world.norm();
+        if v_norm > self.cfg.max_linear_m_s {
+            v_world *= self.cfg.max_linear_m_s / v_norm;
+        }
+        let r_desired = desired_surface_camera_rotation(obs_t, obs_n);
+        let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
+        let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
+        let w_norm = w_cam.norm();
+        if w_norm > self.cfg.max_angular_rad_s {
+            w_cam *= self.cfg.max_angular_rad_s / w_norm;
+        }
+        self.last_commanded_speed_m_s = 0.0;
+        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
+        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
+        let tcp_twist =
+            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
+        Ok(self.resolver.resolve(robot, q, tcp_twist, status, None))
+    }
+
+    fn step_tracking(
+        &mut self,
+        t_sim: f64,
+        robot: &RobotModel,
+        assumed: &AssumedCalibration,
+        q: &[f64],
+        assumed_world_se3_cam_now: &Isometry3<f64>,
+        latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
+    ) -> Result<RobotCommand> {
+        let dof = robot.dof();
         if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+            self.last_commanded_speed_m_s = 0.0;
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
         let env = latest_obs.expect("safety verified payload exists");
@@ -140,26 +516,39 @@ impl Surface3dController {
                     obs.normal_world[2],
                 )
                 .normalize(),
+                groove_area_mm2: obs.groove_area_mm2,
             };
             self.history.push_back(sample);
-            if self.history.len() > 80 {
+            if self.history.len() > 120 {
                 self.history.pop_front();
             }
         }
 
-        // Look up the local seam Darboux frame closest to the projected TCP on the surface
-        // so lookahead laser scans (~18 mm ahead) never induce corner cutting or height lag.
+        // Control the physical torch point trailing `tool_lookahead_m` behind the laser line.
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
+        let cam_x_world = assumed_world_se3_cam_now.rotation * Vector3::x();
+        let ctrl_pos_w = cam_pos_w - cam_x_world * self.cfg.tool_lookahead_m;
         let cam_down_n = -(assumed_world_se3_cam_now.rotation * Vector3::z());
-        let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.desired_standoff_m;
-        let (ref_pt, t_ref, n_ref) = self.query_nearest_seam_frame(approx_surf_pt);
+        let approx_surf_pt = ctrl_pos_w - cam_down_n * self.cfg.desired_standoff_m;
+        let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
 
-        let p_desired = ref_pt + n_ref * self.cfg.desired_standoff_m;
+        let feed_speed = if self.cfg.adaptive_speed_enabled && area_ref > 0.5 {
+            let ratio = (self.cfg.nominal_groove_area_mm2 / area_ref).clamp(0.45, 2.2);
+            (self.cfg.nominal_speed_m_s * ratio)
+                .clamp(self.cfg.min_speed_m_s, self.cfg.max_speed_m_s)
+        } else {
+            self.cfg.nominal_speed_m_s
+        };
+        self.last_commanded_speed_m_s = feed_speed;
+
+        // Place camera `tool_lookahead_m` ahead of `ref_pt` so trailing torch sits on `ref_pt`.
+        let p_desired =
+            ref_pt + n_ref * self.cfg.desired_standoff_m + t_ref * self.cfg.tool_lookahead_m;
         let e_pos = p_desired - cam_pos_w;
         // Strip longitudinal component along `t_ref` so lookahead distance never surges speed.
         let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 
-        let mut v_world = t_ref * self.cfg.nominal_speed_m_s + e_perp * self.cfg.gain_pos;
+        let mut v_world = t_ref * feed_speed + e_perp * self.cfg.gain_pos;
         let v_norm = v_world.norm();
         if v_norm > self.cfg.max_linear_m_s {
             v_world *= self.cfg.max_linear_m_s / v_norm;
@@ -188,23 +577,65 @@ impl Surface3dController {
     fn query_nearest_seam_frame(
         &self,
         surf_query: Vector3<f64>,
-    ) -> (Vector3<f64>, Vector3<f64>, Vector3<f64>) {
+    ) -> (Vector3<f64>, Vector3<f64>, Vector3<f64>, f64) {
         if self.history.is_empty() {
-            return (surf_query, Vector3::x(), Vector3::z());
+            return (
+                surf_query,
+                Vector3::x(),
+                Vector3::z(),
+                self.cfg.nominal_groove_area_mm2,
+            );
         }
-        let mut best_i = self.history.len() - 1;
+        if self.history.len() == 1 {
+            let s_curr = self.history[0];
+            let seg = s_curr.pt - surf_query;
+            let proj = s_curr.pt - s_curr.tangent * seg.dot(&s_curr.tangent);
+            return (proj, s_curr.tangent, s_curr.normal, s_curr.groove_area_mm2);
+        }
+        // Project onto the closest polyline segment inside `history` when in bounds, or
+        // tangent-project linearly beyond endpoints.
+        let mut best_seg = 0usize;
+        let mut best_t = 0.0_f64;
         let mut best_d2 = f64::INFINITY;
-        for (i, s) in self.history.iter().enumerate() {
-            let d2 = (s.pt - surf_query).norm_squared();
+        for i in 0..(self.history.len() - 1) {
+            let a = self.history[i].pt;
+            let b = self.history[i + 1].pt;
+            let ab = b - a;
+            let ab2 = ab.norm_squared();
+            let t = if ab2 > 1e-12 {
+                ((surf_query - a).dot(&ab) / ab2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = a + ab * t;
+            let d2 = (q - surf_query).norm_squared();
             if d2 < best_d2 {
                 best_d2 = d2;
-                best_i = i;
+                best_seg = i;
+                best_t = t;
             }
         }
-        // Project onto segment around `best_i` for smooth interpolation.
-        let s_curr = self.history[best_i];
-        let seg = s_curr.pt - surf_query;
-        let proj = s_curr.pt - s_curr.tangent * seg.dot(&s_curr.tangent);
-        (proj, s_curr.tangent, s_curr.normal)
+        let s0 = self.history[best_seg];
+        let s1 = self.history[best_seg + 1];
+        if best_seg == 0 && best_t == 0.0 {
+            let seg = s0.pt - surf_query;
+            let proj = s0.pt - s0.tangent * seg.dot(&s0.tangent);
+            return (proj, s0.tangent, s0.normal, s0.groove_area_mm2);
+        }
+        if best_seg + 2 == self.history.len() && best_t == 1.0 {
+            let seg = s1.pt - surf_query;
+            let proj = s1.pt - s1.tangent * seg.dot(&s1.tangent);
+            return (proj, s1.tangent, s1.normal, s1.groove_area_mm2);
+        }
+        let pt = s0.pt * (1.0 - best_t) + s1.pt * best_t;
+        let ab = s1.pt - s0.pt;
+        let seg_tangent = if ab.norm_squared() > 1e-10 {
+            ab.normalize()
+        } else {
+            (s0.tangent * (1.0 - best_t) + s1.tangent * best_t).normalize()
+        };
+        let nrm = (s0.normal * (1.0 - best_t) + s1.normal * best_t).normalize();
+        let area = s0.groove_area_mm2 * (1.0 - best_t) + s1.groove_area_mm2 * best_t;
+        (pt, seg_tangent, nrm, area)
     }
 }
