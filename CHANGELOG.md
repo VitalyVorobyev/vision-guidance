@@ -86,6 +86,10 @@ The **Added** entries were written when each feature landed and are kept as hist
   - covariance-aware vs nominal: no longer asserted (F18).
   
   The 10-seed study showed both comparisons were seed luck even under the flat model.
+
+  Two shifts are not yet explained:
+  - G1's unfiltered IBVS and hybrid laws end 0.33 mm from the goal instead of 0.14 mm. They still pass the 1 mm tolerance.
+  - The clean E4 scene gains a constant lateral perception offset of +0.062 mm. Its RMS was 0.041 mm and is now 0.067 mm.
 - The Studio re-renders external-camera frames with the render configuration the runner used (`vg_eval::external_render_config`), not the scenario's eye-in-hand one. They differed in `e4_harsh_photometric`.
 - The worktable is finite and covers the external camera's view with ≥ 20 mm margin (tested). The robot stands on a pedestal; the floor is at world z = −0.75 m.
 - Dependencies (web): `@vitavision/three` / `three-react` gain the lit `SceneCanvas` and `Robot` options (lab-ui PR #158); `playwright` (dev) for media capture.
