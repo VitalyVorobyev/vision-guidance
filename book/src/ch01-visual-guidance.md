@@ -79,7 +79,7 @@ overhead camera (`vg_sim::workcell::default_assumed_calibration`).
 Chapters 1–5 concentrate on pose reach, because it is the smallest task that exercises
 the whole loop and because the classical control laws are defined for it. Contour and
 seam following, moving parts, uncertainty and recovery from lost tracking are the
-subjects of chapters 6–10, which are not yet written.
+subjects of chapters 6–10.
 
 ## The loop
 
@@ -150,7 +150,7 @@ controller status (`vg_core::ControllerStatus`):
 
 The thresholds are `SafetyConfig::default()` in `crates/vg-control/src/safety.rs`. The
 rule behind them is that a controller without information does not move. It neither
-extrapolates indefinitely nor substitutes a guess. Chapter 10 (not yet written) treats
+extrapolates indefinitely nor substitutes a guess. Chapter 10 treats
 loss and recovery in detail; chapter 5 shows these states deciding the outcome of
 experiments.
 

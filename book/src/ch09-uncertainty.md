@@ -1,17 +1,484 @@
 # Uncertainty
 
-> **Not yet written.** This page states the planned scope only.
+## The idea
 
-This chapter will explain how measurement uncertainty is carried from pixels to the
-task: first-order propagation of pixel noise and calibration priors through
-back-projection to a covariance in task coordinates, gating of measurements by
-Mahalanobis distance, and control policies that reduce speed or gain when the estimate
-is poor. It will separate what the implemented covariance accounts for from what it
-leaves out.
+A measurement without a statement of how good it is invites misuse. "The edge is
+0.4 mm to the left" means one thing if the measurement scatters by 0.02 mm and another
+if it scatters by 1 mm. In the first case the controller should correct firmly; in the
+second it should correct gently, slow down, or wait for a better image.
 
-It will draw on:
+To make this usable, perception must report an *uncertainty* along with every value,
+and the report must be **honest**: the stated spread must match the errors that
+actually occur. This chapter shows
 
-- `crates/vg-control/src/uncertainty.rs` (`UncertaintyPolicy`, `InnovationGate`)
-- `TaskCovariance2D` and its propagation in `vg-perception`
-- the uncertainty priors in `vg_core::CalibrationSet`
-- scenario `e4_uncertainty_ablation`
+- how the spread of a derived quantity follows from the spread of its inputs;
+- what this project's perception code actually reports, which is a much simplified
+  version of that;
+- how to test whether a reported uncertainty is honest;
+- how a controller can use it, and what the measurements say about whether that helped.
+
+The results are sobering, and they are reported as measured. The covariance of this
+project is far too wide on clean images, too narrow under strong glare, and the control
+policy built on it does not outperform a simple quality threshold.
+
+## Variance, covariance and propagation
+
+The **variance** $\sigma^{2}$ of a quantity is the mean squared deviation from its
+mean; $\sigma$ is the *standard deviation*. For several quantities collected in a
+vector $\mathbf{x}$, the **covariance matrix**
+
+$$
+\boldsymbol{\Sigma}_x = \operatorname{E}\bigl[(\mathbf{x}-\bar{\mathbf{x}})(\mathbf{x}-\bar{\mathbf{x}})^{\top}\bigr]
+$$
+
+holds the variances on its diagonal and, off the diagonal, the *covariances*, which
+say whether two errors tend to occur together.
+
+Suppose a result is computed from the inputs, $\mathbf{y} = f(\mathbf{x})$. For small
+deviations the function is nearly linear,
+
+$$
+\mathbf{y} - \bar{\mathbf{y}} \approx \mathbf{J}\,(\mathbf{x} - \bar{\mathbf{x}}),
+\qquad \mathbf{J} = \frac{\partial f}{\partial\mathbf{x}},
+$$
+
+and inserting this into the definition gives the **first-order propagation of
+covariance**:
+
+$$
+\boldsymbol{\Sigma}_y = \mathbf{J}\,\boldsymbol{\Sigma}_x\,\mathbf{J}^{\top}. \tag{9.1}
+$$
+
+Everything in this chapter is an application of (9.1). It is exact for linear
+functions and an approximation otherwise, good while the input errors are small
+compared with the scale on which $f$ bends.
+
+Three applications are needed.
+
+**A pixel on the table.** Back-projection to the table (chapter 4) maps a pixel to a
+point of the plane. For a camera looking straight down from height $h$ with focal
+length $f$, the Jacobian is $h/f$ times the identity: a pixel error $\sigma_{px}$
+becomes $\sigma_{px}\,h/f$ on the table, 0.67 mm per pixel at 0.35 m.
+
+**An average.** The mean of $N$ independent measurements of equal variance has
+$\mathbf{J} = (1/N, \dots, 1/N)$, and (9.1) gives $\sigma^{2}/N$. The lateral position
+of an edge, measured at $N$ stations, is such a mean:
+
+$$
+\sigma_{\text{lat}}^{2} = \frac{(\sigma_{px}\,h/f)^{2}}{N}. \tag{9.2}
+$$
+
+**The direction of a fitted line.** A straight line fitted through $N$ points at
+positions $s_i$ along the edge, each with lateral noise $\sigma$, has a slope with
+variance $\sigma^{2}/\sum_i (s_i-\bar{s})^{2}$. For points spread evenly over a length
+$L$, $\sum_i (s_i - \bar s)^{2} = N L^{2}/12$, so
+
+$$
+\sigma_\psi^{2} = \frac{12\,\sigma^{2}}{N\,L^{2}}. \tag{9.3}
+$$
+
+The direction of an edge is known better the longer the visible piece. A 60 mm piece
+measured with 0.1 mm noise at 20 stations gives 0.0013 rad, or 0.07°.
+
+**Calibration.** The same rule covers errors in calibration. If the camera position
+relative to the flange is uncertain by $\sigma_p$ and its orientation by
+$\sigma_\theta$, a point seen at distance $h$ is displaced by the position error plus
+the rotation error times the lever arm, so
+
+$$
+\sigma_{\text{cal}}^{2} = \sigma_p^{2} + (h\,\sigma_\theta)^{2}. \tag{9.4}
+$$
+
+There is one essential difference between (9.2) and (9.4). Pixel noise is drawn anew
+in every image, and averaging over stations and over frames reduces it. A calibration
+error is **the same in every image**. It is a *bias*: it does not average out, the
+loop cannot see it (chapter 2), and treating it as if it were noise misdescribes it.
+This distinction is at the root of the results below.
+
+## What this project propagates
+
+The observation of the contour follower carries a `TaskCovariance2D`
+(`crates/vg-core/src/types.rs`): variances of the lateral position (mm²) and of the
+direction (deg²), a covariance between the two, and the two lateral contributions
+separately as `measurement_sigma_lat_mm` and `calibration_sigma_lat_mm`.
+
+It is computed at the end of `track_local_edge` in
+`crates/vg-perception/src/eye_in_hand.rs` (`unc` is the `UncertaintyPriors` of the
+assumed calibration):
+
+```rust
+let sigma_px = f64::from(tracked.summary.residual_rms).max(unc.pixel_noise_floor_px);
+let n_eff = (used_pts.len() as f64).max(1.0);
+let glare_inflate = 1.0 + 4.0 * saturated_station_frac;
+let meas_var_lat_mm2 = (sigma_px * mm_per_px).powi(2) / n_eff * glare_inflate;
+// ... direction term ...
+let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
+let cal_var_lat_mm2 =
+    unc.eih_pos_sigma_mm.powi(2) + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2);
+let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
+let var_lat_mm2 = meas_var_lat_mm2 + cal_var_lat_mm2;
+let var_yaw_deg2 = meas_var_yaw_deg2 + cal_var_yaw_deg2;
+
+let covariance = TaskCovariance2D {
+    var_lat_mm2,
+    var_yaw_deg2,
+    cov_lat_yaw: 0.0,
+    measurement_sigma_lat_mm: meas_var_lat_mm2.sqrt(),
+    calibration_sigma_lat_mm: cal_var_lat_mm2.sqrt(),
+    saturated_station_frac,
+};
+```
+
+Compared with a full application of (9.1), this is a **simplified model**, and the
+simplifications should be read as such.
+
+| Term | What the code uses | What it leaves out or changes |
+|---|---|---|
+| Pixel noise | the tracker's residual RMS, at least 0.15 px | the residual measures roughness about the smoothed curve, not error of the curve |
+| Pixel to table | one scalar `mm_per_px`, from displacing the middle point by one pixel in each direction | no Jacobian matrix; the same scale for all stations and both directions |
+| Averaging | division by the number of used stations, as in (9.2) | stations are assumed independent; the smoother correlates them |
+| Glare | variance multiplied by $1 + 4 \times$ saturated fraction | an empirical factor, not derived |
+| Direction | $(\sigma/(L/\sqrt{12}))^{2}/\sqrt{N}$ plus a curvature term $\max(\lvert\kappa\rvert \cdot 12\ \text{mm},\ 0.75°)^{2}$ | (9.3) has $1/N$, the code $1/\sqrt{N}$; the curvature term is a fixed allowance for the bending of the edge |
+| Hand-eye | equation (9.4) with 0.15 mm and 0.05° at the believed stand-off (350 mm here) | added as variance although it is a bias |
+| Table height | not used | the prior `table_z_sigma_mm` (0.20 mm) exists in `UncertaintyPriors` and this function never reads it |
+| Intrinsics, distortion | not used | — |
+| Lateral–yaw covariance | **set to zero** | the two are correlated whenever the reference point is not at the middle of the visible piece |
+
+The last row deserves a remark. A line fitted to points has an uncertain position and
+an uncertain direction, and these are independent only at the centroid of the points.
+Evaluated a distance $a$ away, the lateral variance grows by $a^{2}\sigma_\psi^{2}$ and
+a covariance $a\,\sigma_\psi^{2}$ appears. The code evaluates the edge at the point
+nearest to the optical axis and takes the middle of the tracked piece as
+representative. `cov_lat_yaw` is a field that is carried and always zero.
+
+### What the numbers are
+
+In `e4_eye_in_hand_contour_follow` (tier B, seed 401) the logged lateral standard
+deviation is **0.3407–0.3408 mm on every one of the 90 frames**. The calibration term
+(9.4) alone is
+
+$$
+\sqrt{0.15^{2} + (350 \times 0.05 \times \pi/180)^{2}} = \sqrt{0.0225 + 0.0933} = 0.340\ \text{mm},
+$$
+
+which leaves about 0.02 mm for the measurement term. The reported uncertainty is, to
+three digits, a constant chosen in the calibration file. It hardly responds to the
+image. The direction is reported with a standard deviation of 10–11°, almost all of it
+the curvature allowance.
+
+## Is the covariance honest? NEES and coverage
+
+A reported covariance can be tested wherever the true value is known, as it is in
+simulation. Let $\mathbf{e}$ be the actual error of a measurement of dimension $n$ and
+$\boldsymbol{\Sigma}$ its reported covariance. The **normalised estimation error
+squared** (NEES) is
+
+$$
+\varepsilon = \mathbf{e}^{\top}\boldsymbol{\Sigma}^{-1}\mathbf{e}. \tag{9.5}
+$$
+
+If the errors are Gaussian with exactly the reported covariance, $\varepsilon$ follows
+a chi-square distribution with $n$ degrees of freedom, whose mean is $n$. So the
+average of $\varepsilon/n$ over many measurements should be close to 1:
+
+| Mean of $\varepsilon/n$ | Interpretation |
+|---|---|
+| ≈ 1 | consistent |
+| ≪ 1 | **conservative**: the stated uncertainty is too large |
+| ≫ 1 | **overconfident**: the stated uncertainty is too small |
+
+A second, more direct test is **coverage**: the fraction of measurements whose error
+lies within the stated interval. For a Gaussian error, 95 % should lie within
+$\pm 1.96\,\sigma$.
+
+The two failures are not equally harmful. A conservative covariance wastes
+performance: the controller is more careful than it needs to be. An overconfident one
+is dangerous: gates accept outliers, and filters weight bad data heavily.
+
+The evaluator computes both (`crates/vg-eval/src/image_runner.rs` and `metrics.rs`).
+The truth is the simulation's exact shape at capture time. The NEES uses the diagonal
+covariance and is divided by $n = 2$:
+
+```rust
+nees_val = Some(
+    0.5 * ((est_lat * est_lat) / cov.var_lat_mm2.max(1e-6)
+        + (est_yaw_deg * est_yaw_deg) / cov.var_yaw_deg2.max(1e-6)),
+);
+```
+
+The coverage (`uncertainty_coverage_95_pct`) is computed for the lateral component
+only. Both are accumulated over control steps, so each camera frame is counted for as
+many steps as it stays in use.
+
+## Showcase: testing the covariance
+
+The values are part of the `ExperimentLog` metrics (`mean_nees`,
+`uncertainty_coverage_95_pct`); `vg-cli run` does not print them. The test suite does:
+
+```bash
+cargo test --release -p vg-eval --test uncertainty_control -- --nocapture
+```
+
+```text
+E4 nominal: nees=0.018 cov95=100.0% ct_rms=0.485mm
+E4 calibrated mismatch: nees=0.221 cov95=100.0%
+```
+
+![Scatter chart of the lateral measurement error of each of 90 camera frames against time. All points lie within plus or minus 0.07 mm of zero. A shaded band from minus 0.668 to plus 0.668 mm marks the reported 95 percent interval, about ten times wider than the scatter.](figures/sigma.svg)
+
+*Figure 9.1 — Actual lateral measurement error per frame (dots) and the reported
+±1.96σ interval (band). Tier B, scenario `e4_eye_in_hand_contour_follow`, seed 401,
+one run, 90 frames.*
+
+**Clean image, exact calibration: conservative by a factor of eight.** The measured
+errors have an RMS of 0.041 mm and never exceed 0.071 mm. The reported standard
+deviation is 0.341 mm. The NEES is 0.018 where 1 would be consistent, and the coverage
+is 100 % where 95 % would be. The reason is the calibration term: the simulation's
+calibration is exact in this scenario, so the 0.340 mm allowed for it describes an
+error that is not present.
+
+**With the calibration error the term is meant for: still conservative.** The second
+line of output is a run in which the true hand-eye transform differs from the assumed
+one by 0.25 mm and 0.15°. The measurements now carry a constant bias of −0.22 mm,
+inside the stated 0.34 mm. NEES 0.221, coverage 100 %. The covariance "covers" the
+bias, in the sense that the error is within the band. But the error is the same in
+every frame, which a variance cannot express, and the tracking result is worse (0.585
+mm RMS against 0.485 mm) without any change in the reported uncertainty.
+
+**Under strong glare: overconfident.** In `e4_active_glare_avoidance` (tier B, seed
+505) specular highlights lie on the edge. With the camera held perpendicular, the
+measurement error has an RMS of 0.69 mm with a mean of about −0.6 mm, while the
+reported standard deviation stays at 0.342 mm. NEES 2.04, coverage 59 %. With the
+viewpoint adaptation of chapter 10 switched on: error RMS 0.89 mm, NEES 4.25,
+coverage 63.5 %. The glare shifts the detected edge systematically; neither the
+residual RMS nor the saturation factor captures a shift of the whole curve. (These
+figures come from logs of single runs made for this book with the scenario's
+configuration; they are not printed by a repository command.)
+
+So the reported covariance is not calibrated in either direction. It is a fixed
+allowance that is generous when nothing is wrong and insufficient when the image is
+actually bad. The project's status file states the first half (NEES 0.018–0.221,
+"conservative"); the overconfident case under glare is a finding of this chapter.
+
+## Using uncertainty in control
+
+### Gating by Mahalanobis distance
+
+A *gate* decides whether a new measurement is plausible. The natural test measures the
+surprise in units of the expected spread. For a difference $\mathbf{d}$ between the
+new measurement and what was expected, with covariance $\mathbf{S}$, the squared
+Mahalanobis distance
+
+$$
+d^{2} = \mathbf{d}^{\top}\mathbf{S}^{-1}\mathbf{d}
+$$
+
+follows a chi-square distribution if the model is right. A threshold is chosen from
+its quantiles: for two degrees of freedom, 99 % of consistent measurements have
+$d^{2} < 9.21$.
+
+### Attenuation in place of rejection
+
+A hard gate has a cliff: a measurement just outside is ignored completely. *Huber's*
+loss (Huber 1964) gives a graded response. Errors up to a threshold $k$ count fully;
+beyond it their influence stays constant. As a weight on the measurement:
+
+$$
+w(d) = \begin{cases} 1, & d \le k,\\[2pt] k/d, & d > k. \end{cases} \tag{9.6}
+$$
+
+A measurement twice as far out as the threshold receives half the weight.
+
+### Gain from relative confidence
+
+When a prior estimate with variance $\sigma_0^{2}$ is combined with a measurement of
+variance $\sigma_m^{2}$, the optimal weight of the measurement is the scalar Kalman
+gain
+
+$$
+K = \frac{\sigma_0^{2}}{\sigma_0^{2} + \sigma_m^{2}}. \tag{9.7}
+$$
+
+A noisy measurement ($\sigma_m \gg \sigma_0$) deserves a small correction.
+
+### The three policies of this project
+
+`UncertaintyPolicy` in `crates/vg-control/src/uncertainty.rs` offers three behaviours
+for the contour follower.
+
+| Policy | Rule |
+|---|---|
+| `Nominal` | use every usable observation at full gain and speed |
+| `HeuristicConfidenceGate` | `Hold` if the tracker's support is below 0.72 or its residual above 1.8 px; otherwise as `Nominal` |
+| `CovarianceAware` | gate, attenuate, and scale gain and speed from the covariance, as below |
+
+The covariance-aware policy (`InnovationGate::evaluate`) does four things.
+
+1. **Uncertainty limit.** If $\sqrt{\texttt{var\_lat}}$ exceeds `max_sigma_lat_mm`
+   (3.5 mm), hold.
+2. **Gate on the change between frames.** With $\Delta_{\text{lat}}$ (mm) and
+   $\Delta_\psi$ (degrees) the change from the last accepted observation, and
+   $\Delta t$ the time between them,
+
+   $$
+   d^{2} = \frac{\Delta_{\text{lat}}^{2}}{\sigma_{\text{lat}}^{2} + a_{\text{lat}}^{2}}
+         + \frac{\Delta_\psi^{2}}{\sigma_\psi^{2} + a_\psi^{2}},
+   \qquad a_{\text{lat}} = 30\,\Delta t + 0.5\ \text{mm},\quad a_\psi = 25\,\Delta t + 1°.
+   $$
+
+   The allowances $a$ stand for the motion expected between frames. If $d^{2}$ exceeds
+   the gate (11.34), the correction is scaled by the Huber weight (9.6) with
+   $k = \sqrt{11.34}$, limited to the range 0.2–1:
+
+   ```rust
+   huber_scale = (mahalanobis_gate_sq / dm_sq).sqrt().clamp(0.20, 1.0);
+   ```
+
+   After two consecutive outliers the new level is accepted as real.
+3. **Gain.** The lateral gain is multiplied by (9.7), with $\sigma_0$ =
+   `prior_sigma_lat_mm` and $\sigma_m$ the *measurement* part of the lateral standard
+   deviation enlarged by $1 + 3 \times$ saturated fraction, limited to 0.75–1.
+4. **Speed.** The term $u$ of equation (7.6) is `uncertainty_slowdown_per_mm` (1.2 per
+   mm) times the same enlarged $\sigma_m$, low-pass filtered.
+
+Some remarks on what this is and is not.
+
+- The gate compares **consecutive measurements**. It is not the innovation of a
+  filter, which would compare a measurement with a model prediction (chapter 8,
+  equation (8.5)). The camera's travel along a curved edge changes the measured
+  direction legitimately; the fixed allowances stand in for a prediction.
+- The threshold 11.34 is labelled in the source as chi-square with 2 degrees of
+  freedom. It is the 99 % point for **3** degrees of freedom; for the 2 that are
+  tested it corresponds to about 99.7 %.
+- The gate uses the *total* variance, which is dominated by the constant calibration
+  term. Gain and speed use the *measurement* part, which is a few hundredths of a
+  millimetre on clean images. With a prior of 0.9–1.5 mm, equation (9.7) then gives a
+  gain factor very close to 1, and the speed reduction is a few per cent. On most
+  frames the policy changes little.
+- When the estimator of chapter 8 is active, it passes on observations with
+  `support = 1.0` and `residual_rms_px = 0.0`. The heuristic policy can then never
+  hold.
+
+## Showcase: do the policies help?
+
+The scenario `e4_uncertainty_ablation` follows the static kidney outline with two
+glare spots on the path, 8.5 grey levels of image noise and motion blur.
+
+```bash
+vg-cli run e4_uncertainty_ablation
+```
+
+```text
+scenario=e4_uncertainty_ablation fidelity=SyntheticImage seed=406 steps=450 sim=4.49s wall=1096.91ms success=true
+  cross_track: rms=0.2522mm p95=0.4748mm max=0.5208mm | yaw: rms=2.3427deg max=4.0115deg | standoff_rms=0.0014mm
+  coverage=99.6% lost_steps=2 mean_lat=39.9ms min_manip=0.07280 sat=74.7% final_pos=0.1304mm
+```
+
+That is the covariance-aware policy, the scenario's default. `vg-cli` has no switch for
+the policy; the three-way comparison is a test (the same command as above) and can be
+made interactively in the Studio:
+
+```text
+Glare ablation: Nominal ct=0.267/0.566mm jerk=701.5 | Heur ct=0.131/0.325mm jerk=405.5 | CovAware ct=0.252/0.521mm jerk=737.5
+```
+
+| Policy | Cross-track RMS (mm) | Maximum (mm) | Jerk (rad/s³) | Steps in `Hold` | Progress at end |
+|---|---:|---:|---:|---:|---:|
+| Nominal | 0.267 | 0.566 | 701.5 | 0 | 0.284 |
+| Heuristic gate | 0.131 | 0.325 | 405.5 | 300 of 450 | 0.096 |
+| Covariance-aware | 0.252 | 0.521 | 737.5 | 0 | 0.273 |
+
+(Tier B, seed 406, one run each. "Progress" is `final_progress_frac`, the normalised progress
+along the task path at the last step; the hold counts and progress values are from logs made for this
+book.)
+
+Read plainly:
+
+- **The covariance-aware policy does not beat the heuristic gate.** 0.252 mm against
+  0.131 mm.
+- **Against no policy at all it gains 0.015 mm**, 6 %, with slightly higher jerk. On
+  four further seeds (407–410) the cross-track RMS for nominal and covariance-aware was
+  0.308/0.293, 0.251/0.274, 0.253/0.259 and 0.288/0.263 mm: better on three of five
+  seeds including 406, worse on two. The difference is within the variation between
+  seeds. **No benefit is demonstrated.**
+- **The heuristic gate's figure is not a like-for-like win either.** It holds on 300
+  of 450 steps and covers one third of the distance. A robot that stands still for two
+  thirds of the run accumulates little error. Its advantage in RMS is bought with
+  throughput, and the comparison does not normalise for it. On the other seeds its
+  progress was likewise 0.093–0.098 against 0.27–0.28.
+- **The comparison has a confound.** The runner switches the tracker's glare-station
+  rejection (chapter 6) off for the `Nominal` policy and on for the other two. The
+  "nominal" row therefore differs from the others in perception as well as in control.
+
+Why the elaborate policy achieves so little follows from the previous sections. Its
+inputs barely vary: the total variance is a constant, the measurement part is tiny,
+and under glare, where it should react, the covariance does not reflect the actual
+error. A policy cannot extract information that the covariance does not contain. The
+heuristic gate uses `support` and `residual_rms_px` directly, and these do respond to
+a damaged image.
+
+### In the Studio
+
+- **Studio** workspace, an E4 scenario: the camera view has an overlay
+  "2σ Uncertainty", a ring of twice the reported lateral standard deviation around the
+  measured edge point. It keeps the same size from frame to frame, which is the
+  finding above made visible.
+- The *Control* tab has the selector "Active policy" for the three policies.
+- **Compare** workspace, preset *E4: Nominal vs Covariance-Aware*.
+
+## Limitations and failure modes
+
+- **The covariance is a model with fixed allowances, not a propagation.** The table
+  above lists the simplifications; the lateral–yaw covariance is zero by
+  construction.
+- **Not calibrated.** NEES 0.018 on clean images (conservative), 2–4 under strong
+  glare (overconfident). All single runs, tier B.
+- **Bias is treated as variance.** Hand-eye uncertainty is added to the variance of
+  every frame. It is constant over a run and cannot be averaged out or gated.
+- **NEES and coverage are counted per control step**, which repeats each frame; the
+  coverage is lateral only. Neither is a rigorous consistency test with confidence
+  bounds.
+- **The covariance-aware policy shows no demonstrated benefit**, and the ablation that
+  tests it has a confound and no throughput normalisation.
+- **The gate is not an innovation gate.** It has no motion model and relies on fixed
+  allowances; on fast or strongly curved motion its false-alarm rate is unknown.
+- **Uncertainty exists only for the planar edge observation.** The part pose of
+  chapter 5 carries no covariance. The laser observation of chapter 7 carries three
+  position standard deviations from a similar simplified rule, and nothing uses them
+  for control.
+- **Truth is available only in simulation.** None of these tests can be run on real
+  data without an independent reference measurement.
+
+## References
+
+Propagation of covariance through geometric computations: Hartley and Zisserman
+(2004). Filter consistency, NEES and chi-square gating: Bar-Shalom, Li and Kirubarajan
+(2001). Robust estimation and the loss that bears his name: Huber (1964). The Kalman
+gain: Kalman (1960). Full entries in [chapter 14](ch14-references.md). Project
+documents: `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and the "Known
+limitations" section of `docs/dev/status.md`.
+
+## Exercises
+
+1. Derive (9.1) from the linearisation, and use it to show that the mean of $N$
+   independent values of variance $\sigma^{2}$ has variance $\sigma^{2}/N$.
+2. Derive (9.3) for $N$ points evenly spaced over a length $L$ (use the continuous
+   approximation $\sum (s_i-\bar s)^{2} \approx N L^{2}/12$). Evaluate it for
+   $\sigma = 0.1$ mm, $N = 30$, $L = 80$ mm, and compare with the value the code's
+   formula gives with $1/\sqrt{N}$.
+3. Compute the calibration term (9.4) for $\sigma_p = 0.15$ mm and
+   $\sigma_\theta = 0.05°$ at stand-offs of 0.2, 0.35 and 0.5 m. Which contribution
+   dominates at each?
+4. A line is fitted with position variance $\sigma_c^{2}$ at the centroid and
+   direction variance $\sigma_\psi^{2}$. Use (9.1) to obtain the lateral variance and
+   the lateral–direction covariance at a point a distance $a$ along the line.
+5. A scalar measurement has a true error of standard deviation 0.05 mm plus a constant
+   bias of 0.2 mm, and a reported standard deviation of 0.34 mm. Compute the expected
+   NEES and the 95 % coverage. Repeat for a bias of 0.6 mm.
+6. The gate threshold is 11.34. Using a chi-square table, give the probability that a
+   consistent two-dimensional measurement is attenuated. What threshold gives 1 %?
+7. With $\sigma_0 = 0.9$ mm, for which $\sigma_m$ does (9.7) reach the lower limit
+   0.75 of the gain factor? Compare with the measurement standard deviations quoted in
+   this chapter.
+8. Propose a normalisation that makes the three rows of the ablation table
+   comparable, and state what additional quantity must be logged for it.
