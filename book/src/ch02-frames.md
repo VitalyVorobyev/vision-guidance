@@ -281,7 +281,7 @@ project keeps them in one structure, `vg_core::CalibrationSet`:
 | **External camera pose** (`external.parent_se3_camera`) | ${}^{w}\mathbf{T}_{c_\text{ext}}$ | overhead camera → world |
 | **Table plane** (`world_se3_table`) | ${}^{w}\mathbf{T}_{\pi}$ | lets a single camera turn a pixel into a 3D point by intersecting its ray with the plane |
 | **Laser plane** | plane of the laser light sheet in the camera frame | triangulation in the seam-following scenarios |
-| **Uncertainty priors** | assumed standard deviations of pixel noise, hand-eye and table height | used by uncertainty propagation (chapter 9, not yet written) |
+| **Uncertainty priors** | assumed standard deviations of pixel noise, hand-eye and table height | used by uncertainty propagation (chapter 9) |
 
 In a real cell these numbers come from calibration procedures: imaging a known target
 for the intrinsics, moving the robot while observing a target for the hand-eye

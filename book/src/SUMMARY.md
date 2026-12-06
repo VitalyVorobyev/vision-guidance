@@ -15,13 +15,13 @@
 
 # Perception, time and robustness
 
-- [Classical perception (not yet written)](ch06-perception.md)
-- [Contour and seam following (not yet written)](ch07-contour-seam.md)
-- [Time (not yet written)](ch08-time.md)
-- [Uncertainty (not yet written)](ch09-uncertainty.md)
-- [Robustness (not yet written)](ch10-robustness.md)
+- [Classical perception](ch06-perception.md)
+- [Contour and seam following](ch07-contour-seam.md)
+- [Time](ch08-time.md)
+- [Uncertainty](ch09-uncertainty.md)
+- [Robustness](ch10-robustness.md)
 - [Learned perception (not yet written)](ch11-learned-perception.md)
-- [Embedded deployment and the parity contract (not yet written)](ch12-embedded.md)
+- [Embedded deployment and the parity contract](ch12-embedded.md)
 
 # Reference
 

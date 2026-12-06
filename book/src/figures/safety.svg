@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 688 250" width="688" height="250" font-family="Helvetica, Arial, sans-serif">
+<rect width="688" height="250" fill="#ffffff"/>
+<defs><marker id="ak" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#191919"/></marker><marker id="ab" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#257de0"/></marker><marker id="ao" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#f47230"/></marker><marker id="ag" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#666666"/></marker><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#ec4647"/></marker></defs>
+<rect x="40" y="70" width="150" height="62" rx="6" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<text x="115.0" y="97.0" font-size="13" fill="#191919" text-anchor="middle" font-weight="bold" >Tracking</text>
+<text x="115.0" y="116.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >law commands motion</text>
+<rect x="270" y="70" width="150" height="62" rx="6" fill="#ffffff" stroke="#f2a600" stroke-width="2"/>
+<text x="345.0" y="97.0" font-size="13" fill="#191919" text-anchor="middle" font-weight="bold" >Hold</text>
+<text x="345.0" y="116.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >zero velocity</text>
+<rect x="500" y="70" width="150" height="62" rx="6" fill="#ffffff" stroke="#ec4647" stroke-width="2"/>
+<text x="575.0" y="97.0" font-size="13" fill="#191919" text-anchor="middle" font-weight="bold" >Stopped</text>
+<text x="575.0" y="116.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >zero velocity, latched</text>
+<line x1="190.0" y1="90.0" x2="268.0" y2="90.0" stroke="#191919" stroke-width="1.6" marker-end="url(#ak)"/>
+<text x="229.0" y="36.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >no payload, status not</text>
+<text x="229.0" y="50.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >usable, or age &gt; max_stale_s</text>
+<line x1="270.0" y1="116.0" x2="192.0" y2="116.0" stroke="#191919" stroke-width="1.6" marker-end="url(#ak)"/>
+<text x="229.0" y="146.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >a usable, fresh</text>
+<text x="229.0" y="160.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >observation arrives</text>
+<line x1="420.0" y1="101.0" x2="498.0" y2="101.0" stroke="#191919" stroke-width="1.6" marker-end="url(#ak)"/>
+<text x="459.0" y="36.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >unhealthy for</text>
+<text x="459.0" y="50.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >max_dropout_s</text>
+<text x="575.0" y="160.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >no way out: a new</text>
+<text x="575.0" y="174.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >controller must be built</text>
+<text x="40.0" y="226.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >Defaults: max_stale_s = 0.25 s, max_dropout_s = 0.50 s (SafetyConfig). The dropout clock starts at the first unhealthy step.</text>
+</svg>

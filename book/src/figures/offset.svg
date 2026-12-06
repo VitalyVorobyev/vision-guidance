@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 688 270" width="688" height="270" font-family="Helvetica, Arial, sans-serif">
+<rect width="688" height="270" fill="#ffffff"/>
+<defs><marker id="ak" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#191919"/></marker><marker id="ab" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#257de0"/></marker><marker id="ao" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#f47230"/></marker><marker id="ag" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#666666"/></marker><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#ec4647"/></marker></defs>
+<polygon points="40.0,122.0 154.0,122.0 154.0,46.0 211.0,46.0 211.0,122.0 325.0,122.0 325.0,236.0 40.0,236.0" fill="#f4f4f4" stroke="#191919" stroke-width="2.0" stroke-linejoin="round"/>
+<polygon points="57.1,139.1 171.1,139.1 171.1,63.1 193.9,63.1 193.9,139.1 307.9,139.1 307.9,218.9 57.1,218.9" fill="none" stroke="#257de0" stroke-width="2.0" stroke-linejoin="round"/>
+<text x="40.0" y="24.0" font-size="12" fill="#191919" text-anchor="start" font-weight="bold" >offset 9: valid</text>
+<text x="40.0" y="40.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >distance smaller than half the tab width (15)</text>
+<polygon points="370.0,122.0 484.0,122.0 484.0,46.0 541.0,46.0 541.0,122.0 655.0,122.0 655.0,236.0 370.0,236.0" fill="#f4f4f4" stroke="#191919" stroke-width="2.0" stroke-linejoin="round"/>
+<polygon points="409.9,161.9 523.9,161.9 523.9,85.9 501.1,85.9 501.1,161.9 615.1,161.9 615.1,196.1 409.9,196.1" fill="none" stroke="#f47230" stroke-width="2.0" stroke-linejoin="round"/>
+<text x="370.0" y="24.0" font-size="12" fill="#191919" text-anchor="start" font-weight="bold" >offset 21: fold</text>
+<text x="370.0" y="40.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >the two tab walls pass each other</text>
+<line x1="523.9" y1="85.9" x2="501.1" y2="85.9" stroke="#ec4647" stroke-width="4"/>
+<text x="552.4" y="87.8" font-size="11" fill="#ec4647" text-anchor="start" font-weight="normal" >reversed span</text>
+<text x="40.0" y="262.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >Grey: the part. Coloured: its outline shifted inward by the offset distance, segment by segment.</text>
+</svg>

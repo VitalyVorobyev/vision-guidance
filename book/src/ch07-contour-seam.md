@@ -1,18 +1,590 @@
 # Contour and seam following
 
-> **Not yet written.** This page states the planned scope only.
+## The idea
 
-This chapter will cover tasks in which the goal is a path and not a pose: acquiring
-an unknown planar contour with the overhead camera, following it with the wrist camera
-while correcting cross-track and yaw error, the moving frame along a curve (tangent,
-normal, curvature) that the controller regulates in, and the extension to a
-non-planar surface with a calibrated laser stripe, where stand-off and surface normal
-are estimated by triangulation.
+Chapter 5 brought the camera to one pose and stopped. Many industrial tasks instead
+require the tool to **travel along something**: the outline of a part for trimming or
+sealing, a seam between two sheets for welding. The goal is no longer a pose but a
+curve, to be traversed at a chosen speed while staying on it.
 
-It will draw on:
+The motion splits naturally into two parts.
 
-- `crates/vg-control/src/contour.rs` (`ContourFollowerController`)
-- `crates/vg-control/src/surface3d.rs` (`Surface3dController`)
-- `crates/vg-perception/src/laser3d.rs` (`LaserSeamTracker`)
-- `crates/vg-eval/src/image_runner.rs`, `crates/vg-eval/src/laser_runner.rs`
-- scenarios `e0_line_follow_disturbance`, `e4_*`, `e5_*`
+- **Along the curve** nothing needs correcting. The tool should simply advance at the
+  process speed. This part is *feedforward*: a command computed from the plan, not from
+  an error.
+- **Across the curve** every deviation is an error to be removed. This part is
+  *feedback*.
+
+A camera on the wrist looks at the piece of curve just under the tool and measures, in
+every image, where the curve is and which way it runs. The controller steers on that
+measurement. If the part is not where the plan assumed, or moves during the process,
+the tool still follows the real edge.
+
+The chapter treats two versions of the task. On a **flat part** the curve lies in the
+known table plane and the camera needs to control three quantities: lateral position,
+height and heading. On a **curved surface** the height and the surface tilt are unknown
+too; a laser line projected onto the surface makes them measurable, and the controller
+steers all six degrees of freedom.
+
+## Curves, frames and errors
+
+A planar curve is described by a position $\mathbf{c}(s)$ as a function of *arc length*
+$s$, the distance travelled along it. With this parameter the derivative is a unit
+vector, the **tangent**
+
+$$
+\mathbf{t}(s) = \frac{d\mathbf{c}}{ds}, \qquad \lVert\mathbf{t}\rVert = 1 .
+$$
+
+The **normal** is the tangent turned by +90° (counter-clockwise seen from above):
+
+$$
+\mathbf{n} = (-t_y,\ t_x).
+$$
+
+It points to the left of the direction of travel. The code stores it as
+`normal_world`, documented as the "left-hand unit normal `(-t_y, t_x)`".
+
+The tangent turns as the curve bends. The rate of turning per unit of arc length is the
+**curvature** $\kappa$:
+
+$$
+\frac{d\mathbf{t}}{ds} = \kappa\,\mathbf{n}, \qquad \kappa = \frac{d\psi}{ds},
+$$
+
+where $\psi = \operatorname{atan2}(t_y, t_x)$ is the direction of the tangent. $\kappa$
+is positive where the curve turns left (towards $\mathbf{n}$) and negative where it
+turns right; $1/\lvert\kappa\rvert$ is the radius of the circle that fits the curve
+locally. The project stores curvature in 1/mm (`curvature_inv_mm`).
+
+![A curve seen from above with a marked edge point, its tangent arrow along the direction of travel and its normal arrow to the left. A square marks the camera, offset from the curve; a dashed line shows its distance from the curve along the normal, and an arrow shows the camera x axis rotated away from the tangent direction.](figures/follow.svg)
+
+*Figure 7.1 — The quantities of contour following, seen from above the table.*
+
+Let $\mathbf{p}$ be the measured point of the curve nearest to the camera and
+$\mathbf{c}_{\text{cam}}$ the position of the camera. Two errors describe how well the
+camera follows the curve.
+
+The **cross-track error** is the signed distance of the camera from the curve, measured
+along the normal:
+
+$$
+e_n = (\mathbf{c}_{\text{cam}} - \mathbf{p})\cdot\mathbf{n} - d^{*}, \tag{7.1}
+$$
+
+where $d^{*}$ is the desired lateral offset (`desired_lateral_offset_mm`; zero to ride
+on the edge, −2.5 mm to ride 2.5 mm to its right). $e_n > 0$ means the camera is too
+far to the left.
+
+The **heading error** $e_\psi$ is the angle between the camera's $x$ axis and the
+tangent. The convention of this project is that the camera looks straight down with its
+image $x$ axis along the direction of travel; the edge then appears as a horizontal
+line through the image centre, which is the best-conditioned view for the tracker of
+chapter 6.
+
+A third error concerns the height: $e_z = (z_{\text{cam}} - z_{\text{table}}) - h^{*}$
+with the desired stand-off $h^{*}$ (0.35 m in these scenarios).
+
+## The control law on a plane
+
+### Lateral feedback
+
+Suppose first that the curve is a straight line and the camera moves with a velocity
+$\mathbf{v}$ in the table plane. Differentiating (7.1) with $\mathbf{p}$ and
+$\mathbf{n}$ fixed:
+
+$$
+\dot e_n = \mathbf{v}\cdot\mathbf{n}.
+$$
+
+Only the velocity component across the curve changes the cross-track error. Choosing
+that component proportional to the error with opposite sign,
+$\mathbf{v}\cdot\mathbf{n} = -k_n e_n$, gives
+
+$$
+\dot e_n = -k_n e_n \quad\Longrightarrow\quad e_n(t) = e_n(0)\,e^{-k_n t}. \tag{7.2}
+$$
+
+The error decays exponentially with time constant $1/k_n$. With $k_n = 4\ \text{s}^{-1}$
+(`gain_lateral`, the default) an error falls to 13.5 % in half a second.
+
+### Tangential feedforward
+
+The component of $\mathbf{v}$ along the tangent does not appear in (7.2). It is free
+and is set to the desired travel speed $v_t$. The complete planar velocity command is
+
+$$
+\mathbf{v} = \underbrace{v_t\,\mathbf{t}}_{\text{feedforward}}
+\;-\; \underbrace{k_n\,e_n\,\mathbf{n}}_{\text{lateral feedback}}
+\;-\; \underbrace{k_z\,e_z\,\hat{\mathbf{z}}}_{\text{height feedback}}. \tag{7.3}
+$$
+
+### Heading: feedback plus curvature feedforward
+
+The heading error is removed in the same way as an orientation error in chapter 5. Let
+$\mathbf{R}^{*}$ be the desired camera orientation (image $x$ along $\mathbf{t}$,
+optical axis along $-\hat{\mathbf{z}}$) and $\mathbf{R}$ the present one. The rotation
+vector $\theta\mathbf{u}$ of $\mathbf{R}^{\top}\mathbf{R}^{*}$ is the remaining
+rotation, expressed in the camera frame, and the feedback is
+$\boldsymbol{\omega} = k_\psi\,\theta\mathbf{u}$.
+
+On a curve, feedback alone always lags. While the camera travels at $v_t$ along a curve
+of curvature $\kappa$, the tangent turns at the rate
+
+$$
+\dot\psi = \frac{d\psi}{ds}\,\frac{ds}{dt} = \kappa\,v_t . \tag{7.4}
+$$
+
+A proportional controller can only produce this turning rate from a standing error
+$e_\psi = \kappa v_t / k_\psi$. The remedy is to command the turning rate directly and
+leave to the feedback only what remains:
+
+$$
+\boldsymbol{\omega}_c = k_\psi\,\theta\mathbf{u} \;+\; \mathbf{R}^{\top}\,(0,\ 0,\ \kappa\,v_t)^{\top}. \tag{7.5}
+$$
+
+This is **curvature feedforward**. The second term is a rotation about the world
+vertical, converted to the camera frame. The sign needs no extra care: a left turn has
+$\kappa > 0$ and is a positive rotation about $+\hat{\mathbf{z}}$.
+
+### Speed scheduling
+
+A corner taken at full speed asks for a turning rate $\kappa v_t$ that the joints may
+not deliver, and the measurement is worst exactly there. The travel speed is therefore
+reduced where the curve bends:
+
+$$
+v_t = \frac{v_{\text{nom}}}{1 + c_\kappa\,\lvert\kappa\rvert + u}. \tag{7.6}
+$$
+
+$c_\kappa$ is a length (`curvature_slowdown_mm`, 20 mm by default, 35 mm in the E4
+scenarios): on a radius equal to $c_\kappa$ the speed is halved. The term $u \ge 0$
+is an additional slow-down from measurement uncertainty; it is zero unless the policy
+of chapter 9 is switched on.
+
+### A moving part
+
+If the part itself moves with a velocity whose component across the curve is $v_n$,
+then $\dot e_n = \mathbf{v}\cdot\mathbf{n} - v_n$, and the law (7.3) settles at the
+constant error
+
+$$
+e_n = -\frac{v_n}{k_n}. \tag{7.7}
+$$
+
+A part drifting sideways at 5 mm/s is followed 1.25 mm behind with $k_n = 4\
+\text{s}^{-1}$. Removing this lag needs an estimate of the velocity, added as a further
+feedforward term. That is the estimator of chapter 8.
+
+## How this project implements the planar law
+
+`ContourFollowerController::step` in `crates/vg-control/src/contour.rs` implements
+(7.1)–(7.6). After the safety check (chapter 10) and the optional estimator and
+uncertainty policy (chapters 8 and 9), the core is short:
+
+```rust
+let speed_scale = 1.0
+    / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs() + speed_uncertainty_term);
+let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
+
+let r_nom = desired_downward_camera_rotation(obs.tangent_world);
+let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
+let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.0 + obj_omega_z);
+let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
+    + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
+
+let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
+let lat_err_m = signed_lat_m - desired_lat_m;
+let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
+let v_world = t_w * v_tangent + obj_ff_vel_world
+    - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
+    - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
+```
+
+(The excerpt omits the active-viewpoint branch of chapter 10.) The factor 1000 converts
+the curvature from 1/mm to 1/m. `obj_ff_vel_world` and `obj_omega_z` are the velocity
+feedforward of the estimator and are zero without it. The resulting camera twist is
+converted to a flange twist with the assumed hand-eye transform and to joint velocities
+by damped least squares, as in chapter 3.
+
+Three properties of this implementation are worth stating.
+
+**The error is recomputed at every control step.** The observation carries the edge
+point $\mathbf{p}$, the tangent and the normal in *world* coordinates. The cross-track
+error is computed from these and from the camera position **now**, not taken from the
+image. Between two camera frames (the camera delivers 20–25 frames per second, the
+controller runs at 100 Hz) the robot moves and the error is updated accordingly. For a
+static part this makes the law insensitive to the age of the observation: an old
+measurement of a line that has not moved is still correct.
+
+**The same holds for height and for the hand-eye error.** Height is not measured by the
+camera at all. $e_z$ uses the believed camera height above the assumed table. A wrong
+table height or hand-eye offset along the optical axis goes straight into the true
+stand-off, unseen (chapter 2).
+
+**The controller follows the camera, not a tool.** All errors are defined for the
+camera's optical centre. A tool mounted beside the camera would need its offset added
+to $d^{*}$ and, on curves, a correction for the lever arm.
+
+The desired orientation is built by `desired_downward_camera_rotation`: columns
+$\mathbf{x}_c = (t_x, t_y, 0)$, $\mathbf{z}_c = (0, 0, -1)$,
+$\mathbf{y}_c = \mathbf{z}_c \times \mathbf{x}_c$.
+
+### Open loop, for comparison
+
+`OpenLoopPathController` in the same file is the baseline without a camera in the loop.
+It receives a list of waypoints with tangents, computed once from the overhead image
+before the motion starts (chapter 6), and applies the *same* law (7.3) with the
+waypoint in place of the measured edge point. It switches to the next waypoint when the
+camera is within 4 mm of the current one. It has no curvature feedforward and no speed
+scheduling.
+
+"Open loop" here refers to the *visual* loop. The robot still closes its joint loops
+and tracks the planned path accurately. What it cannot do is notice that the part is
+not where the plan says.
+
+## Showcase: a part that moves during the task
+
+```bash
+vg-cli compare e0_line_follow_disturbance e0_line_follow_disturbance \
+       --baseline-controller open_loop_baseline
+```
+
+```text
+--- Baseline ---
+scenario=e0_line_follow_disturbance fidelity=Analytical seed=103 steps=360 sim=3.59s wall=1.45ms success=false
+  cross_track: rms=5.8961mm p95=9.1729mm max=9.5262mm | yaw: rms=2.0003deg max=2.5000deg | standoff_rms=0.0438mm
+  ...
+--- Candidate ---
+scenario=e0_line_follow_disturbance fidelity=Analytical seed=103 steps=360 sim=3.59s wall=1.29ms success=true
+  cross_track: rms=1.3433mm p95=3.5185mm max=5.2170mm | yaw: rms=0.7368deg max=2.4767deg | standoff_rms=0.0438mm
+  ...
+Delta: cross_track_rms=-4.5528mm (4.39x improvement), yaw_rms=-1.2635deg
+```
+
+A straight edge is followed from a start 4 mm to the side. At 1.4 s the edge jumps by
+6 mm and turns by 2.5°. Measurements are 20 ms old on arrival.
+
+![Line chart of cross-track error against time. Both curves start at 4 mm and decay to zero by 1 s. At 1.4 s both jump to about minus 5.2 mm. The closed-loop curve returns to zero within about one second; the open-loop curve keeps growing linearly to minus 9.5 mm at 3.6 s.](figures/openclosed.svg)
+
+*Figure 7.2 — Cross-track error with and without the camera in the loop. Tier A,
+scenario `e0_line_follow_disturbance`, seed 103, one run each.*
+
+Before the disturbance the two runs behave alike: both remove the initial 4 mm with the
+time constant $1/k_n$. After it, the closed loop removes the new error along the same
+exponential (−5.18 mm at 1.40 s, −0.69 mm at 1.92 s; equation (7.2) predicts a factor
+$e^{-2} = 0.135$ over 0.5 s). The open loop keeps following the planned line. Its error
+does not merely stay at 5.2 mm: the edge has also *turned*, so the planned line and the
+real edge diverge, and the error grows to 9.5 mm.
+
+The same comparison on rendered images, with a curved outline:
+
+```bash
+vg-cli compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
+```
+
+```text
+Delta: cross_track_rms=-0.9810mm (3.02x improvement), yaw_rms=-0.4297deg
+```
+
+Here the outline of a kidney-shaped part is first extracted from the overhead camera,
+then followed with the wrist camera at 20 frames per second; the part is shifted by
+4.5 mm and 2° at 2.0 s. Closed loop: 0.485 mm RMS, maximum 2.74 mm, 0.27 mm at the end.
+Open loop: 1.466 mm RMS, 3.33 mm at the end. (Tier B, seed 401, one run each.)
+
+The maximum of 2.74 mm in the closed-loop run is the disturbance itself, seen for the
+few frames it takes to react. A closed loop cannot prevent an error it has not yet
+observed; it bounds how long the error lasts.
+
+The baseline run prints `success=false`. That is a defect of the scenario, not a
+finding: the baseline carries the gate of the closed-loop run (1.0 mm RMS) and can
+never pass it (chapter 13).
+
+## Following a seam on a curved surface
+
+### What a single camera cannot see
+
+On a flat part the camera measures position in the plane, and height is taken from the
+known table. On a curved panel the height under the camera changes along the path and
+is not known. A single image cannot supply it: moving a surface away from the camera
+and enlarging it produce the same picture.
+
+*Laser triangulation* adds the missing information. A line laser fixed to the camera
+projects a thin sheet of light. The sheet meets the surface in a bright stripe. Because
+the laser looks at the surface from a different direction than the camera, the position
+of the stripe in the image depends on the distance of the surface.
+
+![Side view. A camera centre at the top with its optical axis pointing down. A laser to the right emits a sheet, drawn as a red line inclined at 35 degrees to the axis, which meets the surface at point P. A viewing ray from the camera centre reaches P. A second, lower surface is met at a point shifted to the left, seen under a different ray.](figures/triangulation.svg)
+
+*Figure 7.3 — Laser triangulation in the camera's x–z plane. The sheet is seen edge-on.
+A surface farther away is met at a different place and therefore under a different
+viewing ray.*
+
+### Ray–plane intersection
+
+The laser sheet is a plane fixed in the camera frame. With unit normal $\mathbf{n}$
+and offset $d$, a point $\mathbf{X}$ (camera coordinates) lies on it when
+
+$$
+\mathbf{n}\cdot\mathbf{X} + d = 0. \tag{7.8}
+$$
+
+A pixel on the stripe defines a viewing ray. With normalised image coordinates
+$(x, y)$ of the undistorted pixel, the ray is $\mathbf{X} = t\,\mathbf{r}$ with
+$\mathbf{r} = (x, y, 1)$ and $t > 0$. Substituting into (7.8):
+
+$$
+t = -\frac{d}{\mathbf{n}\cdot\mathbf{r}}, \qquad \mathbf{X} = t\,\mathbf{r}. \tag{7.9}
+$$
+
+Since $r_z = 1$, the parameter $t$ is the depth $Z$ of the point. Each stripe pixel
+yields one 3D point; one image yields a whole *profile*, a cross-section of the surface
+along the stripe.
+
+The pair $(\mathbf{n}, d)$ is the **laser plane calibration**. It is part of the
+calibration set (`LaserPlaneCalibration` in `crates/vg-core/src/types.rs`), with a true
+and an assumed copy like every other calibration quantity. The default is
+$\mathbf{n} = (-\cos 35°,\ 0,\ -\sin 35°)$ and $d = 0.2155$ m: the sheet makes an angle
+of 35° with the optical axis and meets a surface at 0.35 m depth 18 mm ahead of the
+optical axis, along the camera's $x$ axis, which is the direction of travel. The laser
+therefore measures the seam slightly *before* the camera gets there.
+
+### Sensitivity, and why grazing rays are rejected
+
+How much does the 3D point move when the stripe is located one pixel differently?
+Differentiate (7.9) with respect to an image coordinate $c$ (a column or a row), with
+$\mathbf{r}_c = \partial\mathbf{r}/\partial c$:
+
+$$
+\frac{\partial\mathbf{X}}{\partial c}
+= -d\,\frac{\mathbf{r}_c\,(\mathbf{n}\cdot\mathbf{r}) - \mathbf{r}\,(\mathbf{n}\cdot\mathbf{r}_c)}{(\mathbf{n}\cdot\mathbf{r})^{2}}. \tag{7.10}
+$$
+
+The denominator is the square of $\mathbf{n}\cdot\mathbf{r}$, which is proportional to
+the sine of the angle between the viewing ray and the sheet. When a ray runs nearly
+*within* the sheet, the two barely intersect, the denominator goes to zero, and a
+small pixel error becomes an arbitrarily large error in space. Such a ray is called
+*grazing*.
+
+For the default geometry, at the image point where the stripe normally lies
+($x \approx 0.051$), $\mathbf{n}\cdot\mathbf{r} = -0.616$ and (7.10) gives about
+0.9 mm of depth per pixel of stripe position, against 0.67 mm per pixel within the
+plane. A triangulation angle of 35° thus measures depth about as finely as position.
+A sheet at only 5° to the optical axis, crossing it at the same depth, would cost
+7.7 mm of depth per pixel.
+
+The upstream function `laser_line_to_profile` computes (7.9) for every stripe point,
+reports $\lVert\partial\mathbf{X}/\partial c\rVert$ as `mm_per_px`, and marks a sample
+as `GrazingRay` when the angle between ray and sheet is below `min_incidence_deg`
+(5° here).
+
+### Finding the stripe and the seam
+
+`LaserSeamTracker::extract` in `crates/vg-perception/src/laser3d.rs`:
+
+1. **Stripe.** The upstream `LaserExtractor` scans every image row. In each row it
+   finds the pair of a rising and a falling edge that bounds a bright band 1–12 px
+   wide, and takes the **midpoint of the two subpixel edge positions** as the stripe
+   centre. (It is not an intensity centroid.)
+2. **Profile.** Each centre is triangulated with the *assumed* camera model and laser
+   plane and transformed to the world with the assumed camera pose at capture time.
+3. **Validity.** The observation is `Lost` if fewer than 24 points are valid or if more
+   than 40 % of the detected points were grazing.
+4. **Seam.** The seam is a V-groove, a notch 3.5 mm deep and 11 mm wide in the
+   scenarios. A straight chord is laid through the means of the outer 20 % of the
+   profile at either end, which lie on the undisturbed surface. The profile point
+   farthest from the chord within the central 60 % is the bottom of the groove; a
+   parabola through it and its two neighbours refines the position. The **seam point
+   is then placed on the chord**, not at the groove bottom: the controller should hold
+   its stand-off from the surface, not from the bottom of the notch.
+
+### Building a surface frame
+
+Six degrees of freedom need an orientation reference: a frame attached to the surface
+at the seam. It consists of the tangent $\mathbf{t}$ along the seam, the outward
+surface normal $\mathbf{n}$, and $\mathbf{b} = \mathbf{t}\times\mathbf{n}$ across the
+seam. (A frame of tangent, surface normal and their cross product along a curve on a
+surface is known as a *Darboux frame*; the code uses that name.)
+
+One profile gives only the cross-seam direction, the direction of the chord. The
+tangent needs motion:
+
+- **Tangent**: the direction from an earlier seam point at least 14 mm back to the
+  current one, smoothed exponentially (weight 0.45 on the new value). Until 14 mm have
+  been travelled, a hint is used: the camera's $x$ axis.
+- **Normal**: $\mathbf{t} \times \text{chord direction}$, made perpendicular to
+  $\mathbf{t}$, smoothed in the same way.
+- **Sign.** A cross product has two possible signs, and a normal that flips sends the
+  camera to the other side of the surface. The sign is chosen to agree with the
+  previous normal (with $+\hat{\mathbf{z}}$ for the first frame).
+
+### The six-degree-of-freedom law
+
+`Surface3dController::step` in `crates/vg-control/src/surface3d.rs`. The desired camera
+position is the seam point raised along the normal by the stand-off:
+
+$$
+\mathbf{p}^{*} = \mathbf{p}_{\text{seam}} + h^{*}\,\mathbf{n}.
+$$
+
+The position error $\mathbf{e} = \mathbf{p}^{*} - \mathbf{c}_{\text{cam}}$ is split.
+Its component along the tangent is discarded; the remainder
+$\mathbf{e}_\perp = \mathbf{e} - (\mathbf{e}\cdot\mathbf{t})\,\mathbf{t}$ contains
+cross-track and stand-off error together. Then
+
+$$
+\mathbf{v} = v_t\,\mathbf{t} + k_p\,\mathbf{e}_\perp, \qquad
+\boldsymbol{\omega}_c = k_o\,\theta\mathbf{u}, \tag{7.11}
+$$
+
+with $\theta\mathbf{u}$ from $\mathbf{R}^{\top}\mathbf{R}^{*}$ and the desired
+orientation "optical axis along $-\mathbf{n}$, image $x$ along $\mathbf{t}$". Both
+velocities are clamped (0.14 m/s and 0.75 rad/s). The structure is that of (7.3) with
+the two feedback directions merged; there is no curvature feedforward and no speed
+scheduling.
+
+One detail is specific to the look-ahead of the laser. The stripe lies 18 mm ahead of
+the camera, so the newest measurement describes a place the camera has not reached. The
+controller keeps the last 80 seam samples and uses the one **nearest to the point under
+the camera** as reference:
+
+```rust
+let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.desired_standoff_m;
+let (ref_pt, t_ref, n_ref) = self.query_nearest_seam_frame(approx_surf_pt);
+let p_desired = ref_pt + n_ref * self.cfg.desired_standoff_m;
+let e_pos = p_desired - cam_pos_w;
+let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
+```
+
+### The simulated surface
+
+`crates/vg-sim/src/surface.rs` provides two surfaces with a V-groove seam: a plane
+tilted by 9° and −10°, and a cylindrical panel of 280 mm radius rolled by 8°.
+`render_laser_stripe_image` intersects the **true** laser plane with the surface
+(bisection along each cross-seam line), projects the intersection through the true
+camera and draws a Gaussian stripe of $\sigma = 1.25$ px on a dark image with noise.
+The image contains the stripe and nothing else: no ambient light, no surface texture,
+no speckle, no secondary reflections.
+
+## Showcase: seam following with a laser
+
+```bash
+vg-cli run e5_tilted_plane_laser
+vg-cli run e5_curved_surface_seam
+vg-cli run e5_laser_calib_mismatch
+```
+
+```text
+scenario=e5_tilted_plane_laser ... success=true
+  cross_track: rms=0.0096mm ... max=0.0195mm | yaw: rms=0.0101deg max=0.0267deg | standoff_rms=0.0367mm
+scenario=e5_curved_surface_seam ... success=true
+  cross_track: rms=0.0201mm ... max=0.0653mm | yaw: rms=1.6059deg max=2.9157deg | standoff_rms=0.2542mm
+scenario=e5_laser_calib_mismatch ... success=true
+  cross_track: rms=0.0542mm ... max=0.2140mm | yaw: rms=0.2334deg max=0.5196deg | standoff_rms=14.7988mm
+```
+
+In these runs the column "yaw" holds the angle between the camera's viewing direction
+and the true surface normal. (Tier B, seeds 501, 502 and 503, one run each.)
+
+| Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS |
+|---|---:|---:|---:|
+| Tilted plane | 0.010 mm | 0.037 mm | 0.01° |
+| Cylinder, $R = 280$ mm | 0.020 mm | 0.254 mm | 1.61° |
+| Tilted plane, wrong laser plane | 0.054 mm | 14.799 mm | 0.23° |
+
+On the plane the camera holds seam, height and tilt to hundredths of a millimetre and
+of a degree. On the cylinder the stand-off and tilt errors are larger: the normal is
+estimated from a 14 mm baseline and smoothed, so on a surface whose normal turns
+continuously the estimate lags, and there is no feedforward for it.
+
+**The third row is the lesson of this section.** The true laser plane is tilted by 1.5°
+and shifted by 2.2 mm relative to the assumed one. The seam is still followed to
+0.05 mm, and the camera still looks along the surface normal. But it flies 14.8 mm
+(RMS; 15.96 mm at the end of the run) from the intended stand-off, and nothing in the
+loop reports it: the controller believes its triangulated depth. Equation (7.9)
+predicts the size. An offset error $\delta d$ changes the depth by
+$\delta d/\lvert\mathbf{n}\cdot\mathbf{r}\rvert = 2.2/0.616 = 3.6$ mm; a rotation of
+the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf{r}$ by
+about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
+= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm, which is
+the size of the measured error. (The direction of each contribution was not checked
+separately.)
+
+This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
+a feedback loop removes errors it can observe, and a calibration error along the
+measuring direction is not one of them. The gate of this scenario is set loosely (6 mm
+cross-track RMS) and does not test the stand-off; "success=true" here means that the
+run completed, not that 14.8 mm is acceptable.
+
+### In the Studio
+
+- An **E4** scenario in the **Studio** workspace: the 3D scene shows the outline, the
+  planned path and the camera path; the timeline shows **Cross-track error** and
+  **Yaw error** with the gate as a reference line. In the *Perturb* tab, change the
+  step disturbance and run again. The *Control* tab switches between closed loop and
+  the open-loop baseline; the **Compare** workspace overlays both.
+- An **E5** scenario: the camera view shows the stripe with the detected seam point,
+  the 3D scene the triangulated profile at each step and the estimated normal. On the
+  E5 scenarios the *Perturb* controls for a dropout window and for a disturbance of
+  the part have **no effect**: the laser runner reads neither (chapter 13).
+
+## Limitations and failure modes
+
+- **Simulation at tiers A and B, one seed per result.** The E5 rows in particular are
+  single runs on a rendered stripe without ambient light, texture, speckle or
+  inter-reflection. Real laser stripes on metal are dominated by exactly those effects.
+- **Height on a plane is not measured.** The planar law holds the *believed* height
+  above the *assumed* table.
+- **Proportional feedback only.** There is no integral action. A constant disturbance,
+  such as a steadily drifting part (7.7), leaves a constant error unless the estimator
+  of chapter 8 supplies the feedforward.
+- **Curvature feedforward uses the measured curvature**, a second derivative of a
+  measured curve, estimated over a 6 mm window. It is noisy, and on the kidney outline
+  the heading error (2.9° RMS in E4) is much larger than on a straight line (0.74°).
+- **No look-ahead on the plane.** The planar controller reacts to the curvature under
+  the camera. It does not slow down *before* a corner.
+- **Sharp corners are not handled.** At a true corner the curvature is unbounded, the
+  tracker's smoother rounds it, and the law cuts it. No scenario contains a path that
+  must stop and turn.
+- **The camera is the controlled point.** No tool offset is modelled.
+- **The seam detector assumes a V-groove** deeper than the noise and centred within
+  the middle 60 % of the stripe. A butt joint without a gap, a lap joint or a groove
+  near the image edge would need a different detector.
+- **The surface frame needs motion.** For the first 14 mm the tangent is a guess. A
+  seam that turns sharply relative to the 14 mm baseline is followed with a lag.
+- **The normal's sign is kept by continuity only.** No scenario shows a flip (the runs
+  above report none), but nothing other than continuity prevents one.
+- **A wrong laser plane is invisible to the loop** (14.8 mm above).
+- **The E5 scenarios accept dropout and disturbance settings and ignore them.**
+
+## References
+
+Path-following and tracking laws in task coordinates, including feedforward of the
+reference motion: Siciliano, Sciavicco, Villani and Oriolo (2009); Corke (2017).
+Visual servoing on moving targets and the feedforward term for target motion:
+Chaumette and Hutchinson (2007). Ray–plane geometry and camera models: Hartley and
+Zisserman (2004). Subpixel extraction of line-shaped structures such as laser stripes:
+Steger (1998). Full entries in [chapter 14](ch14-references.md). Project documents:
+`docs/dev/adr/0003-visual-control-and-safety-policy.md` and the E5 section of
+`docs/dev/status.md`.
+
+## Exercises
+
+1. A circle of radius 50 mm is traversed counter-clockwise seen from above. Give
+   $\mathbf{t}$, $\mathbf{n}$ and $\kappa$ at its rightmost point. Does $\mathbf{n}$
+   point into or out of the circle? Repeat for clockwise travel.
+2. With $v_{\text{nom}} = 40$ mm/s, $c_\kappa = 35$ mm and a radius of 25 mm, compute
+   the travel speed from (7.6) and the turning rate from (7.4) in degrees per second.
+3. Without curvature feedforward and with $k_\psi = 6.5\ \text{s}^{-1}$, what standing
+   heading error does the situation of exercise 2 produce?
+4. In figure 7.2 the open-loop error grows linearly after the disturbance. From the
+   travel speed (45 mm/s) and the rotation of the edge (2.5°), predict the slope and
+   compare with the figure (−5.21 mm at 1.40 s, −9.47 mm at 3.56 s).
+5. Derive (7.9) and (7.10). For the default laser plane and a ray through the image
+   centre, compute the depth and the depth change per pixel ($f = 520$ px).
+6. A sheet makes an angle $\alpha$ with the optical axis and crosses it at depth $Z_0$.
+   Show that for a ray near the axis the depth sensitivity is approximately
+   $Z_0/(f \tan\alpha)$ per pixel. At which $\alpha$ does depth resolution equal the
+   in-plane resolution $Z_0/f$?
+7. Run `vg-cli run e5_grazing_ray_guard`. The run never moves. Using the validity rule
+   of `LaserSeamTracker::extract`, explain why, and why this is the intended outcome.

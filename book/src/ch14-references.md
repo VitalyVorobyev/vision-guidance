@@ -78,6 +78,58 @@ work.
   Pattern Analysis and Machine Intelligence* 22(11), 2000, pp. 1330–1334.
   — Intrinsic calibration from views of a plane.
 
+## Image measurement and registration
+
+- P. J. Besl and N. D. McKay. "A method for registration of 3-D shapes." *IEEE
+  Transactions on Pattern Analysis and Machine Intelligence* 14(2), 1992, pp. 239–256.
+  — The iterative closest point algorithm; chapter 6 uses its planar point-to-polyline
+  form.
+- J. Canny. "A computational approach to edge detection." *IEEE Transactions on Pattern
+  Analysis and Machine Intelligence* 8(6), 1986, pp. 679–698.
+  — Edges as maxima of a smoothed derivative; the trade-off between detection and
+  localisation.
+- D. H. Douglas and T. K. Peucker. "Algorithms for the reduction of the number of
+  points required to represent a digitized line or its caricature." *The Canadian
+  Cartographer* 10(2), 1973, pp. 112–122.
+  — Polyline simplification, found independently of Ramer.
+- R. Grompone von Gioi, J. Jakubowicz, J.-M. Morel and G. Randall. "LSD: A fast line
+  segment detector with a false detection control." *IEEE Transactions on Pattern
+  Analysis and Machine Intelligence* 32(4), 2010, pp. 722–732.
+  — The line segment detector. The upstream implementation used in chapter 6 follows
+  it in outline only.
+- N. Otsu. "A threshold selection method from gray-level histograms." *IEEE
+  Transactions on Systems, Man, and Cybernetics* 9(1), 1979, pp. 62–66.
+  — The global threshold of chapter 6.
+- U. Ramer. "An iterative procedure for the polygonal approximation of plane curves."
+  *Computer Graphics and Image Processing* 1(3), 1972, pp. 244–256.
+  — Polyline simplification.
+- C. Steger. "An unbiased detector of curvilinear structures." *IEEE Transactions on
+  Pattern Analysis and Machine Intelligence* 20(2), 1998, pp. 113–125.
+  — Subpixel extraction of lines and their edges, with analysis of the bias; background
+  for chapters 6 and 7.
+- C. Steger. "Occlusion, clutter, and illumination invariant object recognition."
+  *International Archives of Photogrammetry and Remote Sensing*, 2002.
+  — Shape-based matching by gradient directions, the principle of the matcher used for
+  re-localisation in chapter 10. (Volume and pages omitted; not verified for this
+  book.)
+- S. Umeyama. "Least-squares estimation of transformation parameters between two point
+  patterns." *IEEE Transactions on Pattern Analysis and Machine Intelligence* 13(4),
+  1991, pp. 376–380.
+  — Closed-form rigid and similarity fits, equation (6.6).
+
+## Estimation and uncertainty
+
+- Y. Bar-Shalom, X. R. Li and T. Kirubarajan. *Estimation with Applications to Tracking
+  and Navigation.* Wiley, 2001.
+  — Kalman filtering, motion models, gating, and consistency tests (NEES) of chapters 8
+  and 9.
+- P. J. Huber. "Robust estimation of a location parameter." *The Annals of Mathematical
+  Statistics* 35(1), 1964, pp. 73–101.
+  — The loss function behind the attenuation of chapter 9.
+- R. E. Kalman. "A new approach to linear filtering and prediction problems."
+  *Transactions of the ASME, Journal of Basic Engineering* 82, 1960, pp. 35–45.
+  — The filter of chapter 8.
+
 ## Textbook covering the whole subject
 
 - P. Corke. *Robotics, Vision and Control: Fundamental Algorithms in MATLAB.* 2nd
@@ -135,6 +187,12 @@ for this book and are not repeated here; consult that file for them.
 - `docs/dev/adr/0002-closed-loop-simulation-and-truth-isolation.md` — true and assumed
   calibration.
 - `docs/dev/adr/0003-visual-control-and-safety-policy.md` — hold and stop policy.
+- `docs/dev/adr/0004-fast-image-synthesis-and-metrology-pipeline.md` — the rasteriser
+  and the classical perception pipeline of chapter 6.
+- `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` — perturbations,
+  benchmark groups and metric definitions used in chapters 8–10.
+- `docs/dev/adr/0007-mode-c-replay-and-embedded-imx95-contract.md` — replay dataset and
+  log comparison, with the amendment that withdraws the tier C renderer (chapter 12).
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
 - `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md` — the pose-reach task,
   the four laws and the metric definitions of chapter 5.

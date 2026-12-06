@@ -22,9 +22,10 @@ again.
 
 | Chapter | State |
 |---|---|
-| Preface, 1–5 | written |
-| 6–12 | **not yet written**: each is a one-paragraph statement of scope |
-| 13 Experiments catalogue | written for the experiments used in chapters 1–5 |
+| Preface, 1–10 | written |
+| 11 Learned perception | **not yet written**: a one-paragraph statement of scope |
+| 12 Embedded deployment | written; short, because no device and no recorded image exist |
+| 13 Experiments catalogue | written for all 30 scenarios |
 | 14 References | written |
 
 ## How to read it
@@ -33,6 +34,13 @@ Chapters 1–4 are foundations: the problem and the loop (1), coordinate frames 
 calibration (2), robot kinematics (3), and how a camera forms an image and how the
 simulator imitates one (4). Chapter 5 is the first place where everything meets: four
 guidance laws are derived and then compared by Monte Carlo simulation on one task.
+
+Chapters 6–10 build on that: how edges and outlines are measured in an image (6),
+following a contour or a seam instead of reaching a pose (7), delay and moving parts
+(8), measurement uncertainty and its use in control (9), and loss of tracking and
+recovery (10). Several results in these chapters are weak or negative, and they are
+reported as measured. Chapter 12 states what exists towards embedded deployment, which
+is little.
 
 Read chapter 2 before anything else if you intend to read code: the naming convention
 for transforms (`a_se3_b`) is used on every page and in every source file.
@@ -138,6 +146,14 @@ indices.
 | $\theta\mathbf{u}$ | rotation vector: axis $\mathbf{u}$ (unit) times angle $\theta$ | `scaled_axis()` |
 | $\lambda$ | a gain (1/s) in control laws; a damping factor in chapter 3 (the text says which) | `gain`, `lambda_min` |
 | $Z^{*}$ | depth of the target at the goal pose (the goal *stand-off*) | `goal_depth_m` |
+| $s$ | arc length along a curve (chapters 6–8); not to be confused with the feature vector $\mathbf{s}$ | `s_mm` |
+| $\mathbf{t}$, $\mathbf{n}$ | unit tangent of a curve and its left normal $(-t_y, t_x)$; on a surface $\mathbf{n}$ is the outward normal | `tangent_world`, `normal_world` |
+| $\kappa$ | curvature of a planar curve, positive when turning towards $\mathbf{n}$ | `curvature_inv_mm` |
+| $e_n$, $e_\psi$, $e_z$ | cross-track, heading and stand-off error of contour following | `cross_track_mm`, `yaw_deg`, `standoff_mm` |
+| $\tau$ | delay between exposure and arrival of a measurement | `delay_s` |
+| $\sigma$, $\boldsymbol{\Sigma}$ | standard deviation; covariance matrix | `sigma_lat_mm`, `TaskCovariance2D` |
+| $\varepsilon$ | normalised estimation error squared (NEES), chapter 9 | `nees` |
+| $d^{2}$ | squared Mahalanobis distance | `mahalanobis_gate_sq` |
 
 Conventions that hold everywhere:
 

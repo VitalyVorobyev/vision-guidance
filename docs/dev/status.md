@@ -29,7 +29,7 @@ Wall-clock figures are those recorded when each result was first added (debug te
 
 ## Documentation: the book
 
-`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–5, experiments catalogue (E0 basics and the five G1 scenarios), references. Stubs marked "not yet written": chapters 6–12. It adds no new measurements except three single-run observations, all reproducible with the commands printed in the book:
+`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–10 and 12, experiments catalogue (all 30 scenarios), references. Stub marked "not yet written": chapter 11. Chapters 6–10 and 13 list the disagreements between this file and the code that were found while writing them. Chapters 6–10 add single-run observations and a few extra-seed runs (policy ablation seeds 407–410, active viewpoint seeds 506–509, covariance consistency under glare); each is described with its provenance in the chapter that uses it, and those made with a scratch program are marked as not reproducible by a repository command. The first part added three single-run observations, all reproducible with the commands printed in the book:
 
 - **Camera retreat (tier A, `g1_pose_reach_wide_start`, seed 1004, with the filter):** IBVS backs away to a stand-off error of 134.8 mm at 0.72 s and still succeeds (path 258.6 mm); hybrid 2.5D and PBVS do not retreat (paths 43.6 mm and 30.9 mm). Seed 1109 with IBVS and the filter: part leaves the image, singularity guard (minimum manipulability 0.00004), latched stop 552.7 mm from the goal.
 - **Success by start rotation (tier A, `g1_pose_reach_wide_start`, N = 200, base seed 1000):** every failure of IBVS with the filter (30/200) has a start rotation of at least 130°; grouped counts are in book chapter 5.

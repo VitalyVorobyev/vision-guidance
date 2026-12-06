@@ -281,7 +281,7 @@ Two consequences follow, and both are used in chapter 5.
   be back-projected from that pose, not from the present one. The robot has moved in
   between.
 
-Chapter 8 (not yet written) treats delay compensation.
+Chapter 8 treats delay compensation.
 
 ## Showcase
 
@@ -300,7 +300,7 @@ scenario=g1_pose_reach_nominal fidelity=SyntheticImage seed=702 steps=500 sim=4.
 ```
 
 The last line is the subject of this chapter. In each of the 125 images the perception
-code (`vg_perception::measure_part_pose`; chapter 6, not yet written) found the outline
+code (`vg_perception::measure_part_pose`; chapter 6) found the outline
 of the bracket, lifted it to the assumed table plane by the ray–plane intersection
 above, and fitted the known part shape to it. The evaluator compared each measured part
 pose with the true one: 0.022 mm and 0.021° RMS. With one pixel covering 0.58 mm, that
