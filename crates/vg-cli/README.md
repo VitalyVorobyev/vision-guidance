@@ -1,0 +1,31 @@
+# vg-cli
+
+Headless command-line runner over `vg-eval`. It is an internal tool for scripted experiments, regression checks and agent-driven development; people exploring the project should use the Guidance Studio or the book (see the top-level README).
+
+```bash
+cargo run -p vg-cli -- list
+cargo run -p vg-cli -- run e4_eye_in_hand_contour_follow --out run.json
+cargo run -p vg-cli -- compare e4_open_loop_baseline e4_eye_in_hand_contour_follow
+cargo run --release -p vg-cli -- pose-reach-mc g1_pose_reach_nominal --trials 50
+```
+
+Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug build and about 0.4 s in release.
+
+| Subcommand | What it does |
+|---|---|
+| `list` | List scenarios with their evidence tier. |
+| `run <scenario> [--seed N] [--delay-ms X] [--controller pbvs\|ibvs\|contour_closed_loop\|open_loop_baseline] [--law look_then_move\|pbvs\|ibvs\|hybrid_2_5d] [--estimator] [--out log.json]` | Run one scenario and optionally save its `ExperimentLog`. `--law` and `--estimator` select the guidance law and the target pose filter on the `g1_pose_reach_*` scenarios. |
+| `pose-reach-mc <g1 scenario> [--trials 50] [--base-seed 1000] [--laws a,b] [--estimator off\|on\|both] [--out report.json]` | Seeded Monte Carlo comparison of guidance laws on a pose-reach scenario: prints a Markdown table (success rate with counts, error p50/p95, time to converge, loss and saturation figures) and optionally writes every trial as JSON. |
+| `compare <baseline> <candidate> [--baseline-controller ...]` | Run two scenarios and print the difference. |
+| `sweep <scenario> [--delays-ms 0,20,40,80,120]` | Observation-delay sweep. |
+| `replay <log.json>` | Print the summary of a saved `ExperimentLog`. |
+| `e2-suite [--seed N]` | Unknown-contour extraction benchmark over four shapes. |
+| `e2-hybrid [--seed N] [--write-assets DIR]` | Coarse-prior vs subpixel-refined ablation with a **simulated** prior; `--write-assets` regenerates `assets/priors/*.json`. |
+| `bench [--tier all\|nominal\|photometric\|timing] [--seeds N] [--base-seed N] [--out report.json]` | Multi-seed benchmark across perturbation sets. |
+| `learned-scenes` / `learned-eval` | Render the L1 study scenes; score frozen learned priors (`--priors DIR --split heldout`). See `docs/research/learned-vision-track.md`. |
+| `replay-dataset --manifest manifest.json [--out log.json]` | Replay a PNG dataset (ingestion format for tier B, C or R images; only tier B data exists). |
+| `diff-embedded --desktop a.json --device b.json` | Compare two logs against the desktop-vs-device tolerances. No device log exists yet. |
+
+Scenario IDs renamed in the roadmap clean-up still work as input aliases: `e5_active_glare_avoidance` → `e4_active_glare_avoidance`, `e6_teach_repeat_rigid` → `e6_prior_guided_acquisition_moved`, `e6_teach_repeat_variant` → `e6_prior_guided_acquisition_scaled`.
+
+Server options (`vg-server`): `--host` (default `127.0.0.1`), `--port` (default `8787`), `--static-dir <dir>`, `--robot-assets-dir <dir>` (default: `assets/robots`), `--log <ExperimentLog.json>` to preload a saved run as `replay-0`. `VG_SERVER_URL` points the Vite dev server at a different backend.

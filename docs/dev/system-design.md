@@ -27,6 +27,21 @@ vg-core, vg-sim, vg-control, vg-eval ──> vg-wasm ── wasm-bindgen ──>
 | `vg-server` | `vg-core`, `vg-sim`, `vg-eval` |
 | `vg-wasm` | `vg-core`, `vg-sim`, `vg-control`, `vg-eval` |
 
+### Crate purposes
+
+| Crate | Purpose |
+|---|---|
+| `vg-core` | Frame conventions (`a_se3_b`), m ↔ mm `CalibrationBridge` (camera and laser plane), truth/assumed calibration newtypes, `FidelityTier`, observation envelopes, task covariance, deterministic RNG, and the `ExperimentLog` schema. |
+| `vg-sim` | Incremental UR5e workcell (backed by `etendue`), kinematic actuator with limits, servo lag, command delay and hidden joint bias, moving-object disturbances, delayed/lossy observation queue with staged latency and burst drops, tier A observers, and the tier B rasterisers (planar SDF shapes with texture, glare and motion blur; 3D surface laser stripe). |
+| `vg-perception` | Classical perception composed over `vision-metrology`: LSD line and unknown-contour extraction, local eye-in-hand `EdgeTracker` with covariance, three-tier re-acquisition (`reacquire`), coarse-prior providers and refinement (`prior`; classical Otsu, a truth-perturbed simulation, frozen-file replay — no learned model), laser-stripe seam tracking (`laser3d`). |
+| `vg-control` | Damped-least-squares Jacobian velocity resolver, PBVS, IBVS, contour follower with curvature feedforward, uncertainty policy and innovation gate (`uncertainty`), delay-compensating edge-state estimator (`estimator`; see backlog H10), active viewpoint (`active_view`), 6-DOF surface/seam controller (`surface3d`), `Hold` → `Stopped` safety monitor. |
+| `vg-eval` | Deterministic scenario runners (analytical, image, laser), scenario catalog and metadata, independent metric evaluation and gates, E2 contour suite, coarse-prior ablation, latency sweeps, multi-seed benchmark, PNG replay-dataset ingestion, log comparison contract, passive frame sink. |
+| `vg-cli` | Headless CLI over `vg-eval` for scripted and agent-driven runs; reference in [`crates/vg-cli/README.md`](../../crates/vg-cli/README.md). |
+| `vg-wasm` | WebAssembly bindings for the book's live demos (ADR 0011). |
+| `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames, robot mesh assets; optionally hosts the built SPA and preloads a saved log. |
+| `web/` | Guidance Studio: React + `@vitavision/*` workbench that replays runs computed by `vg-server`. Holds no simulation or perception logic. |
+| `ml/` | Optional `uv`-managed Python sidecar for region priors. Runs real models offline (SAM 3, SAM 2.1, DINOv3; optional `learned` extra) and writes frozen prior files that Rust replays (roadmap track 3, ADR 0010); the default install has only a NumPy threshold backend. Not needed to build or test the Rust workspace. |
+
 `vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and maps request fields onto `ObjectMotion` / `CalibrationMismatch`. It reaches `vg-control` types only through `vg-eval` re-exports and does not depend on `vg-perception`.
 
 Notice the strict separation:
