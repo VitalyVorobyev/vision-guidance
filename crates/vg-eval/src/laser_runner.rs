@@ -1,25 +1,32 @@
-//! E5 Calibrated 3D laser-stripe surface & spatial seam-following runner.
+//! E5 Calibrated 3D laser-stripe surface, multi-joint & dual-sensor spatial seam-following runner.
 
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
-use nalgebra::{Isometry3, Translation3, Vector3};
-use vg_control::{Surface3dControlConfig, Surface3dController, desired_surface_camera_rotation};
-use vg_core::frames::m_to_mm;
+use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use vg_control::{LaserGuidancePhase, Surface3dController, desired_surface_camera_rotation};
+use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationEnvelope,
-    ObservationStatus, ObservationSummary, Pose2D, StepRecord, TaskError,
+    ObservationStatus, ObservationSummary, Pose2D, RecoveryEvent, RecoveryEventKind, StepRecord,
+    TaskError,
 };
-use vg_perception::{LaserSeamTracker, LaserSeamTrackerConfig};
+use vg_perception::{
+    LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
+    localize_surface_from_overhead,
+};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
-use vg_sim::{ActuatorState, ObservationQueue, Surface3D, Workcell, render_laser_stripe_image};
+use vg_sim::{
+    ActuatorState, ObservationQueue, Surface3D, Workcell, render_laser_stripe_image_with_hazards,
+    render_surface_overhead_image,
+};
 use vision_metrology::Image;
 
 use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
 use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
-use crate::scenarios::{ScenarioConfig, ScenarioId};
+use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 
 /// Construct the [`Surface3D`] for an E5 scenario: honors an explicit `cfg.surface_3d`
 /// override when provided, otherwise constructs the preset surface anchored on the worktable.
@@ -42,6 +49,32 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
             groove_depth_m: 0.0035,
             groove_half_width_m: 0.0055,
         },
+        ScenarioId::E5LapJointLaser => Surface3D::LapJointSeam {
+            origin_world_m: origin,
+            tilt_x_deg: 7.0,
+            tilt_y_deg: -8.0,
+            seam_half_length_m: 0.14,
+            step_height_m: 0.004,
+        },
+        ScenarioId::E5FilletCornerLaser => Surface3D::FilletCornerSeam {
+            origin_world_m: origin,
+            tilt_x_deg: 6.0,
+            tilt_y_deg: -7.0,
+            seam_half_length_m: 0.14,
+            dihedral_deg: 100.0,
+        },
+        ScenarioId::E5VariableGapAdaptiveSpeed => Surface3D::CurvedVariableGapSeam {
+            origin_world_m: origin,
+            tilt_x_deg: 6.0,
+            tilt_y_deg: -8.0,
+            seam_half_length_m: 0.14,
+            lateral_amp_m: 0.012,
+            lateral_wavelength_m: 0.24,
+            groove_depth_min_m: 0.0020,
+            groove_depth_max_m: 0.0048,
+            groove_half_width_min_m: 0.0038,
+            groove_half_width_max_m: 0.0080,
+        },
         _ => Surface3D::TiltedPlaneSeam {
             origin_world_m: origin,
             tilt_x_deg: 9.0,
@@ -53,6 +86,63 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
     }
 }
 
+/// Rigid SE(3) panel base shift around `origin` from `cfg.laser.panel_pose_offset_mm_deg`.
+#[must_use]
+pub fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Isometry3<f64> {
+    let [dx_mm, dy_mm, dyaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
+    let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+    let local = Pose2D::from_mm_deg(dx_mm, dy_mm, dyaw_deg).to_isometry();
+    world_se3_origin * local * world_se3_origin.inverse()
+}
+
+/// Compute initial wrist camera pose at `t = 0` honoring sensor mode, search offsets, and
+/// trailing tool look-ahead.
+#[must_use]
+pub fn initial_wrist_camera_pose(
+    cfg: &ScenarioConfig,
+    surface: &Surface3D,
+    world_se3_surface_delta_0: &Isometry3<f64>,
+) -> Isometry3<f64> {
+    let u_start = if cfg.laser.control.adaptive_speed_enabled {
+        -0.085_f64
+    } else {
+        -0.055_f64
+    };
+    let f0_raw = surface.eval_seam(u_start);
+    let p_raw = Vector3::from_row_slice(&f0_raw.point_world_m);
+    let t_raw = Vector3::from_row_slice(&f0_raw.tangent_world);
+    let n_raw = Vector3::from_row_slice(&f0_raw.normal_world);
+    let standoff = cfg.laser.control.desired_standoff_m;
+
+    if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+        // Park at nominal table seam start, blind to `panel_pose_offset_mm_deg`.
+        return Isometry3::from_parts(
+            Translation3::from(p_raw + n_raw * standoff),
+            desired_surface_camera_rotation(t_raw, n_raw),
+        );
+    }
+
+    let p0 = (world_se3_surface_delta_0 * Point3::from(p_raw)).coords;
+    let t0 = (world_se3_surface_delta_0.rotation * t_raw).normalize();
+    let n0 = (world_se3_surface_delta_0.rotation * n_raw).normalize();
+    let b_pos = n0.cross(&t0).normalize();
+
+    let [du_mm, dv_mm, dn_mm, dyaw_deg] = cfg.laser.initial_search_offset_mm_deg;
+    let lookahead_u = if cfg.laser.control.search_enabled {
+        0.0
+    } else {
+        cfg.laser.control.tool_lookahead_m
+    };
+
+    let cam_pos = p0
+        + n0 * (standoff + mm_to_m(dn_mm))
+        + t0 * (lookahead_u + mm_to_m(du_mm))
+        + b_pos * mm_to_m(dv_mm);
+    let base_rot = desired_surface_camera_rotation(t0, n0);
+    let yaw_rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), dyaw_deg.to_radians());
+    Isometry3::from_parts(Translation3::from(cam_pos), base_rot * yaw_rot)
+}
+
 /// Summary report returned alongside diagnostic checks (e.g. normal flip & grazing counters).
 #[derive(Clone, Debug)]
 pub struct E5RunDiagnostics {
@@ -62,6 +152,8 @@ pub struct E5RunDiagnostics {
     pub normal_flip_count: usize,
     /// Total scan samples rejected by `laser_line_to_profile` for `GrazingRay`.
     pub total_grazing_rejected: usize,
+    /// Total 3D outlier samples rejected by spatter/median filtering.
+    pub total_spatter_rejected: usize,
     /// 3D surface position RMS error (cross-track + standoff radial norm, mm).
     pub surface_pos_3d_rms_mm: f64,
 }
@@ -86,31 +178,21 @@ pub fn run_laser_scenario_with_sink(
     let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
     let mut rng = DeterministicRng::new(cfg.seed);
     let surface = surface_for_scenario(cfg, cell.table_centre_world_m());
+    let surf_origin = surface.origin_world_m();
+    let world_se3_surf_origin =
+        Isometry3::translation(surf_origin[0], surf_origin[1], surf_origin[2]);
+    let [off_x_mm, off_y_mm, off_yaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
+    let panel_offset_local = Pose2D::from_mm_deg(off_x_mm, off_y_mm, off_yaw_deg).to_isometry();
 
-    let u_start = -0.055_f64;
-    let f0 = surface.eval_seam(u_start);
-    let n0 = Vector3::new(f0.normal_world[0], f0.normal_world[1], f0.normal_world[2]);
-    let t0 = Vector3::new(
-        f0.tangent_world[0],
-        f0.tangent_world[1],
-        f0.tangent_world[2],
-    );
-    let p0 = Vector3::new(
-        f0.point_world_m[0],
-        f0.point_world_m[1],
-        f0.point_world_m[2],
-    );
+    let delta_0 = cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
+    let world_se3_object_0 = world_se3_surf_origin * panel_offset_local * delta_0;
+    let world_se3_surface_delta_0 = world_se3_object_0 * world_se3_surf_origin.inverse();
 
-    let surf_cfg = Surface3dControlConfig {
-        safety: cfg.contour.safety,
-        dls: cfg.contour.dls,
-        ..Surface3dControlConfig::default()
-    };
+    let mut surf_cfg = cfg.laser.control;
+    surf_cfg.safety = cfg.contour.safety;
+    surf_cfg.dls = cfg.contour.dls;
 
-    let desired_cam_start = Isometry3::from_parts(
-        Translation3::from(p0 + n0 * surf_cfg.desired_standoff_m),
-        desired_surface_camera_rotation(t0, n0),
-    );
+    let desired_cam_start = initial_wrist_camera_pose(cfg, &surface, &world_se3_surface_delta_0);
     let tool0_se3_cam = cell
         .assumed_calibration()
         .inner()
@@ -127,10 +209,57 @@ pub fn run_laser_scenario_with_sink(
     let mut q_dot = vec![0.0_f64; cell.robot().dof()];
     let mut act_state = ActuatorState::new(cell.robot().dof());
 
-    let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig::default());
+    let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+        joint_kind: surface.joint_kind(),
+        ..LaserSeamTrackerConfig::default()
+    });
     let mut controller = Surface3dController::new(surf_cfg);
     let mut obs_queue: ObservationQueue<LocalSurfaceSeamObservation> = ObservationQueue::new();
     let mut latest_obs: Option<ObservationEnvelope<LocalSurfaceSeamObservation>> = None;
+
+    let mut planned_path_world_m: Vec<[f64; 3]> = Vec::new();
+    let mut initial_overhead_event: Option<RecoveryEvent> = None;
+
+    if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+        let true_poses_0 = cell.resolve_true_poses(&true_q);
+        let true_ext = &cell.true_calibration().inner().external;
+        let true_laser = &cell.true_calibration().inner().laser_plane;
+        let delta_0_inv = world_se3_surface_delta_0.inverse();
+        let ov_img = render_surface_overhead_image(
+            &surface,
+            &(delta_0_inv * true_ext.parent_se3_camera),
+            true_ext,
+            Some(&(delta_0_inv * true_poses_0.world_se3_cam_eih)),
+            Some(true_laser),
+            cfg.render.noise_std_dn.min(2.0),
+            &mut rng,
+        );
+        if let Some(prior) =
+            localize_surface_from_overhead(&ov_img, cell.assumed_calibration(), 0.015)?
+        {
+            let tgt_t = Vector3::from_row_slice(&prior.tangent_world).normalize();
+            let tgt_n = Vector3::z();
+            let tgt_p = Vector3::from_row_slice(&prior.start_world_m)
+                + tgt_n * surf_cfg.desired_standoff_m
+                + tgt_t * surf_cfg.tool_lookahead_m;
+            let tgt_cam = Isometry3::from_parts(
+                Translation3::from(tgt_p),
+                desired_surface_camera_rotation(tgt_t, tgt_n),
+            );
+            controller.set_approach_target(tgt_cam);
+            planned_path_world_m.push(prior.start_world_m);
+            planned_path_world_m.push(prior.end_world_m);
+            initial_overhead_event = Some(RecoveryEvent {
+                kind: RecoveryEventKind::OverheadCoarseLocalized,
+                detail: format!(
+                    "overhead PCA start=({:.3}, {:.3}) len={:.1} mm",
+                    prior.start_world_m[0],
+                    prior.start_world_m[1],
+                    prior.panel_length_m * 1000.0
+                ),
+            });
+        }
+    }
 
     let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
     let mut next_capture_s = 0.0_f64;
@@ -139,11 +268,20 @@ pub fn run_laser_scenario_with_sink(
 
     let mut normal_flip_count = 0usize;
     let mut total_grazing_rejected = 0usize;
+    let mut total_spatter_rejected = 0usize;
     let mut sum_sq_3d_mm = 0.0_f64;
+    let mut consecutive_wd_faults = 0usize;
+    let mut watchdog_tripped = false;
+    let mut seam_lock_emitted = false;
     let total_travel_span_m = 0.11_f64;
-    let surf_origin = surface.origin_world_m();
-    let world_se3_surf_origin =
-        Isometry3::translation(surf_origin[0], surf_origin[1], surf_origin[2]);
+
+    let f0_raw = surface.eval_seam(if cfg.laser.control.adaptive_speed_enabled {
+        -0.085
+    } else {
+        -0.055
+    });
+    let p0_raw = Vector3::from_row_slice(&f0_raw.point_world_m);
+    let t0_raw = Vector3::from_row_slice(&f0_raw.tangent_world);
 
     for step_idx in 0..n_steps {
         let step_wall_start = Instant::now();
@@ -154,13 +292,20 @@ pub fn run_laser_scenario_with_sink(
         let delta_local = cfg
             .object_motion
             .table_se3_object(&Pose2D::identity(), t_sim);
-        let world_se3_object = world_se3_surf_origin * delta_local;
+        let world_se3_object = world_se3_surf_origin * panel_offset_local * delta_local;
         let world_se3_surface_delta = world_se3_object * world_se3_surf_origin.inverse();
         let surface_delta_inv = world_se3_surface_delta.inverse();
 
         let mut step_overlay = None;
         let mut step_profile_3d: Vec<[f64; 3]> = Vec::new();
         let mut step_est_normal: Option<[f64; 3]> = None;
+        let mut step_groove_area: Option<f64> = None;
+        let mut step_watchdog_residual: Option<f64> = None;
+        let mut step_recovery_event: Option<RecoveryEvent> = if step_idx == 0 {
+            initial_overhead_event.take()
+        } else {
+            None
+        };
 
         if t_sim + 1e-12 >= next_capture_s {
             next_capture_s += cam_period_s;
@@ -170,6 +315,7 @@ pub fn run_laser_scenario_with_sink(
                 .render_occlusion_window
                 .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
             let noise_dn = cfg.render.noise_std_dn.min(3.5);
+            let cam_in_unmoved = surface_delta_inv * poses.world_se3_cam_eih;
             let img = if occluded {
                 let w = true_eih.resolution[0] as usize;
                 let h = true_eih.resolution[1] as usize;
@@ -181,13 +327,13 @@ pub fn run_laser_scenario_with_sink(
                 }
                 Image::from_vec(w, h, data).expect("valid occluded image dims")
             } else {
-                let cam_in_unmoved = surface_delta_inv * poses.world_se3_cam_eih;
-                render_laser_stripe_image(
+                render_laser_stripe_image_with_hazards(
                     &surface,
                     &cam_in_unmoved,
                     true_eih,
                     true_laser,
                     noise_dn,
+                    &cfg.laser.hazards,
                     &mut rng,
                 )
             };
@@ -204,26 +350,72 @@ pub fn run_laser_scenario_with_sink(
             total_grazing_rejected += outcome.grazing_rejected;
             step_overlay = Some(outcome.overlay);
             if let Some(ref obs) = outcome.observation {
+                total_spatter_rejected += obs.spatter_rejected;
                 step_profile_3d = obs.profile_points_world_m.clone();
                 step_est_normal = Some(obs.normal_world);
-                let obs_pt_unmoved = surface_delta_inv
-                    * nalgebra::Point3::new(
-                        obs.seam_point_world_m[0],
-                        obs.seam_point_world_m[1],
-                        obs.seam_point_world_m[2],
+                step_groove_area = Some(obs.groove_area_mm2);
+
+                // Check normal sign only once tracking has locked or outside blind/overhead approach.
+                let is_pre_lock = !matches!(controller.phase(), LaserGuidancePhase::Tracking);
+                if !is_pre_lock {
+                    let obs_pt_unmoved = surface_delta_inv
+                        * Point3::new(
+                            obs.seam_point_world_m[0],
+                            obs.seam_point_world_m[1],
+                            obs.seam_point_world_m[2],
+                        );
+                    let tf = surface.nearest_seam_frame([
+                        obs_pt_unmoved.x,
+                        obs_pt_unmoved.y,
+                        obs_pt_unmoved.z,
+                    ]);
+                    let tf_normal = world_se3_surface_delta.rotation
+                        * Vector3::from_row_slice(&tf.normal_world);
+                    let dot_n = obs.normal_world[0] * tf_normal.x
+                        + obs.normal_world[1] * tf_normal.y
+                        + obs.normal_world[2] * tf_normal.z;
+                    if dot_n < 0.0 {
+                        normal_flip_count += 1;
+                    }
+                }
+
+                if cfg.laser.sensor_mode == LaserSensorMode::OverheadWatchdog && !occluded {
+                    let true_ext = &cell.true_calibration().inner().external;
+                    let ov_img = render_surface_overhead_image(
+                        &surface,
+                        &(surface_delta_inv * true_ext.parent_se3_camera),
+                        true_ext,
+                        Some(&cam_in_unmoved),
+                        Some(true_laser),
+                        cfg.render.noise_std_dn.min(2.0),
+                        &mut rng,
                     );
-                let tf = surface.nearest_seam_frame([
-                    obs_pt_unmoved.x,
-                    obs_pt_unmoved.y,
-                    obs_pt_unmoved.z,
-                ]);
-                let tf_normal = world_se3_surface_delta.rotation
-                    * Vector3::new(tf.normal_world[0], tf.normal_world[1], tf.normal_world[2]);
-                let dot_n = obs.normal_world[0] * tf_normal.x
-                    + obs.normal_world[1] * tf_normal.y
-                    + obs.normal_world[2] * tf_normal.z;
-                if dot_n < 0.0 {
-                    normal_flip_count += 1;
+                    let wd = check_overhead_stripe_consistency(
+                        &ov_img,
+                        cell.assumed_calibration(),
+                        &obs.profile_points_world_m,
+                        surf_cfg.watchdog_max_residual_px,
+                    )?;
+                    step_watchdog_residual = Some(wd.residual_px);
+                    if wd.fault {
+                        consecutive_wd_faults += 1;
+                        if consecutive_wd_faults >= surf_cfg.watchdog_fault_frames.max(1)
+                            && !watchdog_tripped
+                        {
+                            watchdog_tripped = true;
+                            let reason = format!(
+                                "cross-sensor stripe residual {:.2} px > {:.2} px",
+                                wd.residual_px, surf_cfg.watchdog_max_residual_px
+                            );
+                            controller.report_watchdog_fault(reason.clone());
+                            step_recovery_event = Some(RecoveryEvent {
+                                kind: RecoveryEventKind::CrossSensorCalibrationFault,
+                                detail: reason,
+                            });
+                        }
+                    } else {
+                        consecutive_wd_faults = 0;
+                    }
                 }
             }
             obs_queue.push_capture(
@@ -242,6 +434,7 @@ pub fn run_laser_scenario_with_sink(
             latest_obs = Some(arrived);
         }
 
+        let prev_phase = controller.phase();
         let command = controller.step(
             t_sim,
             cell.robot(),
@@ -250,6 +443,20 @@ pub fn run_laser_scenario_with_sink(
             &assumed_cam_now,
             latest_obs.as_ref(),
         )?;
+        let next_phase = controller.phase();
+        if prev_phase != LaserGuidancePhase::Tracking
+            && next_phase == LaserGuidancePhase::Tracking
+            && !seam_lock_emitted
+        {
+            seam_lock_emitted = true;
+            if step_recovery_event.is_none() {
+                step_recovery_event = Some(RecoveryEvent {
+                    kind: RecoveryEventKind::SeamLocked,
+                    detail: format!("locked onto seam at t={t_sim:.2}s"),
+                });
+            }
+        }
+        let commanded_feed_mm_s = Some(m_to_mm(controller.last_commanded_speed_m_s()));
 
         let obs_summary = if let Some(ref env) = latest_obs {
             let eff_status = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
@@ -263,6 +470,7 @@ pub fn run_laser_scenario_with_sink(
             {
                 step_profile_3d = o.profile_points_world_m.clone();
                 step_est_normal = Some(o.normal_world);
+                step_groove_area = Some(o.groove_area_mm2);
             }
             ObservationSummary {
                 seq: Some(env.seq),
@@ -289,46 +497,34 @@ pub fn run_laser_scenario_with_sink(
             }
         };
 
-        // Ground-truth 3D surface evaluation against `surface.nearest_seam_frame(cam_pos)`.
+        // Ground-truth 3D surface evaluation at the controlled trailing torch position.
         let cam_p = poses.world_se3_cam_eih.translation.vector;
-        let cam_p_unmoved = surface_delta_inv * nalgebra::Point3::from(cam_p);
+        let cam_x = poses.world_se3_cam_eih.rotation * Vector3::x();
+        let torch_p = cam_p - cam_x * surf_cfg.tool_lookahead_m;
+        let torch_p_unmoved = surface_delta_inv * Point3::from(torch_p);
         let true_frame =
-            surface.nearest_seam_frame([cam_p_unmoved.x, cam_p_unmoved.y, cam_p_unmoved.z]);
-        let true_pt = world_se3_surface_delta
-            * nalgebra::Point3::new(
-                true_frame.point_world_m[0],
-                true_frame.point_world_m[1],
-                true_frame.point_world_m[2],
-            );
-        let true_pt = true_pt.coords;
-        let true_t = world_se3_surface_delta.rotation
-            * Vector3::new(
-                true_frame.tangent_world[0],
-                true_frame.tangent_world[1],
-                true_frame.tangent_world[2],
-            );
-        let true_n = world_se3_surface_delta.rotation
-            * Vector3::new(
-                true_frame.normal_world[0],
-                true_frame.normal_world[1],
-                true_frame.normal_world[2],
-            );
-        let true_b = world_se3_surface_delta.rotation
-            * Vector3::new(
-                true_frame.binormal_world[0],
-                true_frame.binormal_world[1],
-                true_frame.binormal_world[2],
-            );
+            surface.nearest_seam_frame([torch_p_unmoved.x, torch_p_unmoved.y, torch_p_unmoved.z]);
+        let true_pt = (world_se3_surface_delta
+            * Point3::from(Vector3::from_row_slice(&true_frame.point_world_m)))
+        .coords;
+        let true_t =
+            world_se3_surface_delta.rotation * Vector3::from_row_slice(&true_frame.tangent_world);
+        let true_n =
+            world_se3_surface_delta.rotation * Vector3::from_row_slice(&true_frame.normal_world);
+        let true_b =
+            world_se3_surface_delta.rotation * Vector3::from_row_slice(&true_frame.binormal_world);
 
         let p_goal = true_pt + true_n * surf_cfg.desired_standoff_m;
-        let diff = cam_p - p_goal;
+        let diff = torch_p - p_goal;
         let cross_track_mm = m_to_mm(diff.dot(&true_b));
         let standoff_mm = m_to_mm(diff.dot(&true_n));
-        let p0_moved = (world_se3_surface_delta * nalgebra::Point3::from(p0)).coords;
-        let t0_moved = world_se3_surface_delta.rotation * t0;
+        let p0_moved = (world_se3_surface_delta * Point3::from(p0_raw)).coords;
+        let t0_moved = world_se3_surface_delta.rotation * t0_raw;
         let along_track_mm = m_to_mm((true_pt - p0_moved).dot(&t0_moved));
         let pos_3d_mm = cross_track_mm.hypot(standoff_mm);
-        sum_sq_3d_mm += pos_3d_mm * pos_3d_mm;
+        if controller.phase() == LaserGuidancePhase::Tracking {
+            sum_sq_3d_mm += pos_3d_mm * pos_3d_mm;
+        }
 
         let cam_view_up = -(poses.world_se3_cam_eih.rotation * Vector3::z());
         let normal_err_deg = cam_view_up
@@ -336,7 +532,6 @@ pub fn run_laser_scenario_with_sink(
             .clamp(-1.0, 1.0)
             .acos()
             .to_degrees();
-        let cam_x = poses.world_se3_cam_eih.rotation * Vector3::x();
         let tan_err_deg = cam_x.dot(&true_t).clamp(-1.0, 1.0).acos().to_degrees();
         let pose_rot_deg = normal_err_deg.hypot(tan_err_deg);
         let progress_frac = ((true_pt - p0_moved).norm() / total_travel_span_m).clamp(0.0, 1.0);
@@ -380,10 +575,13 @@ pub fn run_laser_scenario_with_sink(
             min_joint_margin_rad: act.min_joint_margin_rad,
             error,
             nees: None,
-            recovery_event: None,
+            recovery_event: step_recovery_event,
             overlay: step_overlay,
             profile_3d_world_m: step_profile_3d,
             estimated_normal_world: step_est_normal,
+            groove_area_mm2: step_groove_area,
+            commanded_feed_mm_s,
+            cross_sensor_residual_px: step_watchdog_residual,
         });
 
         q = act.q;
@@ -393,7 +591,17 @@ pub fn run_laser_scenario_with_sink(
 
     let total_wall_time_ms = run_start.elapsed().as_secs_f64() * 1000.0;
     let mut summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
-    let surface_pos_3d_rms_mm = (sum_sq_3d_mm / steps.len().max(1) as f64).sqrt();
+    let tracking_steps = steps
+        .iter()
+        .filter(|s| {
+            !matches!(
+                s.command.status,
+                vg_core::ControllerStatus::Searching | vg_core::ControllerStatus::Approaching
+            )
+        })
+        .count()
+        .max(1);
+    let surface_pos_3d_rms_mm = (sum_sq_3d_mm / tracking_steps as f64).sqrt();
     if !cfg.gate.expect_stopped && normal_flip_count > 0 {
         summary.success = false;
         summary
@@ -410,13 +618,14 @@ pub fn run_laser_scenario_with_sink(
         config: serde_json::to_value(cfg)?,
         steps,
         summary,
-        planned_path_world_m: Vec::new(),
+        planned_path_world_m,
     };
 
     Ok(E5RunDiagnostics {
         log,
         normal_flip_count,
         total_grazing_rejected,
+        total_spatter_rejected,
         surface_pos_3d_rms_mm,
     })
 }

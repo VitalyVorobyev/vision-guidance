@@ -31,6 +31,9 @@ pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 pub use pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
 pub use safety::{SafetyConfig, SafetyMonitor};
-pub use surface3d::{Surface3dControlConfig, Surface3dController, desired_surface_camera_rotation};
+pub use surface3d::{
+    LaserGuidancePhase, Surface3dControlConfig, Surface3dController,
+    desired_surface_camera_rotation,
+};
 pub use target_estimator::{TargetFilterConfig, TargetPoseFilter};
 pub use uncertainty::{InnovationGate, UncertaintyDecision, UncertaintyPolicy};

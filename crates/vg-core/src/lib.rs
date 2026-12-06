@@ -13,9 +13,9 @@ pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle
 pub use rng::DeterministicRng;
 pub use types::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
-    ControllerStatus, ExperimentLog, FidelityTier, LaserPlaneCalibration, LocalEdgeObservation,
-    LocalSurfaceSeamObservation, ObservationEnvelope, ObservationStatus, ObservationSummary,
-    ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
-    PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StepRecord,
-    TaskCovariance2D, TaskError, TrueCalibration,
+    ControllerStatus, ExperimentLog, FidelityTier, LaserJointKind, LaserPlaneCalibration,
+    LocalEdgeObservation, LocalSurfaceSeamObservation, ObservationEnvelope, ObservationStatus,
+    ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    Point2Mm, PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary,
+    StepRecord, TaskCovariance2D, TaskError, TrueCalibration,
 };

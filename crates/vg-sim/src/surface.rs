@@ -3,7 +3,9 @@
 
 use nalgebra::{Isometry3, Point3, Rotation3, Translation3, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{CalibrationBridge, CameraCalibration, DeterministicRng, LaserPlaneCalibration};
+use vg_core::{
+    CalibrationBridge, CameraCalibration, DeterministicRng, LaserJointKind, LaserPlaneCalibration,
+};
 use vision_metrology::Image;
 
 /// True 3D workpiece surface and seam geometry in world coordinates (SI metres).
@@ -40,6 +42,55 @@ pub enum Surface3D {
         /// Half-width of V-groove notch (m).
         groove_half_width_m: f64,
     },
+    /// Overlapping sheet lap joint with a discrete vertical step edge along local `+u`.
+    LapJointSeam {
+        /// Lower root corner `(u = 0, v = 0)` in world metres.
+        origin_world_m: [f64; 3],
+        /// Roll around local `+X` axis (deg).
+        tilt_x_deg: f64,
+        /// Pitch around local `+Y` axis (deg).
+        tilt_y_deg: f64,
+        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        seam_half_length_m: f64,
+        /// Upper sheet overlap step height (m, positive `+Z` for `v > 0`).
+        step_height_m: f64,
+    },
+    /// Intersecting two-plate T-joint / fillet corner crease with dihedral interior angle.
+    FilletCornerSeam {
+        /// Root crease `(u = 0, v = 0)` in world metres.
+        origin_world_m: [f64; 3],
+        /// Roll around local `+X` axis (deg).
+        tilt_x_deg: f64,
+        /// Pitch around local `+Y` axis (deg).
+        tilt_y_deg: f64,
+        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        seam_half_length_m: f64,
+        /// Interior dihedral angle between the two plates (deg, e.g. 90..150).
+        dihedral_deg: f64,
+    },
+    /// Planar workpiece with an S-curved V-groove seam whose depth and width vary along `u`.
+    CurvedVariableGapSeam {
+        /// Seam origin `(u = 0, v = 0)` in world metres.
+        origin_world_m: [f64; 3],
+        /// Roll around local `+X` axis (deg).
+        tilt_x_deg: f64,
+        /// Pitch around local `+Y` axis (deg).
+        tilt_y_deg: f64,
+        /// Valid seam parameter span `[-half_len, +half_len]` (m).
+        seam_half_length_m: f64,
+        /// Lateral S-curve sinusoidal amplitude in `v` (m).
+        lateral_amp_m: f64,
+        /// Spatial wavelength of S-curve modulation (m).
+        lateral_wavelength_m: f64,
+        /// Minimum V-groove depth at narrow ends (m).
+        groove_depth_min_m: f64,
+        /// Maximum V-groove depth at center bulge (m).
+        groove_depth_max_m: f64,
+        /// Minimum V-groove half-width at narrow ends (m).
+        groove_half_width_min_m: f64,
+        /// Maximum V-groove half-width at center bulge (m).
+        groove_half_width_max_m: f64,
+    },
 }
 
 /// Exact ground-truth Darboux frame at a surface seam parameter `u`.
@@ -69,41 +120,93 @@ pub struct SurfaceMesh3D {
 }
 
 impl Surface3D {
+    /// Classification of the joint profile represented by this surface.
+    #[must_use]
+    pub const fn joint_kind(&self) -> LaserJointKind {
+        match *self {
+            Self::TiltedPlaneSeam { .. }
+            | Self::CylindricalFilletSeam { .. }
+            | Self::CurvedVariableGapSeam { .. } => LaserJointKind::VGroove,
+            Self::LapJointSeam { .. } => LaserJointKind::LapStep,
+            Self::FilletCornerSeam { .. } => LaserJointKind::FilletCorner,
+        }
+    }
+
+    /// Physical panel half-width perpendicular to the seam (metres).
+    #[must_use]
+    pub const fn panel_half_width_m(&self) -> f64 {
+        match *self {
+            Self::CurvedVariableGapSeam { .. } => 0.075,
+            _ => 0.065,
+        }
+    }
+
     /// Surface origin `[x, y, z]` in world metres.
     #[must_use]
     pub const fn origin_world_m(&self) -> [f64; 3] {
         match *self {
             Self::TiltedPlaneSeam { origin_world_m, .. }
-            | Self::CylindricalFilletSeam { origin_world_m, .. } => origin_world_m,
+            | Self::CylindricalFilletSeam { origin_world_m, .. }
+            | Self::LapJointSeam { origin_world_m, .. }
+            | Self::FilletCornerSeam { origin_world_m, .. }
+            | Self::CurvedVariableGapSeam { origin_world_m, .. } => origin_world_m,
         }
     }
 
-    const fn seam_half_length_m(&self) -> f64 {
+    /// Seam arc half-length along `+u` (metres).
+    #[must_use]
+    pub const fn seam_half_length_m(&self) -> f64 {
         match *self {
             Self::TiltedPlaneSeam {
                 seam_half_length_m, ..
             }
             | Self::CylindricalFilletSeam {
+                seam_half_length_m, ..
+            }
+            | Self::LapJointSeam {
+                seam_half_length_m, ..
+            }
+            | Self::FilletCornerSeam {
+                seam_half_length_m, ..
+            }
+            | Self::CurvedVariableGapSeam {
                 seam_half_length_m, ..
             } => seam_half_length_m,
         }
     }
 
-    const fn groove_half_width_m(&self) -> f64 {
+    fn variable_gap_params(&self, u: f64) -> (f64, f64, f64, f64) {
         match *self {
-            Self::TiltedPlaneSeam {
-                groove_half_width_m,
+            Self::CurvedVariableGapSeam {
+                seam_half_length_m,
+                lateral_amp_m,
+                lateral_wavelength_m,
+                groove_depth_min_m,
+                groove_depth_max_m,
+                groove_half_width_min_m,
+                groove_half_width_max_m,
                 ..
+            } => {
+                let half_len = seam_half_length_m.max(0.02);
+                let wl = lateral_wavelength_m.max(0.02);
+                let k = std::f64::consts::TAU / wl;
+                let vc = lateral_amp_m * (k * u).sin();
+                let dvc = lateral_amp_m * k * (k * u).cos();
+                let s_mod =
+                    0.5 * (1.0 - (std::f64::consts::TAU * (u + half_len) / (2.0 * half_len)).cos());
+                let depth = groove_depth_min_m + s_mod * (groove_depth_max_m - groove_depth_min_m);
+                let hw = groove_half_width_min_m
+                    + s_mod * (groove_half_width_max_m - groove_half_width_min_m);
+                (vc, dvc, depth, hw)
             }
-            | Self::CylindricalFilletSeam {
-                groove_half_width_m,
-                ..
-            } => groove_half_width_m,
+            _ => (0.0, 0.0, 0.0, 0.005),
         }
     }
 
-    fn groove_offset(&self, v: f64) -> f64 {
-        let (depth, hw) = match *self {
+    /// Analytical ground-truth groove cross-sectional area at parameter `u` (mm^2).
+    #[must_use]
+    pub fn true_groove_area_mm2(&self, u: f64) -> f64 {
+        match *self {
             Self::TiltedPlaneSeam {
                 groove_depth_m,
                 groove_half_width_m,
@@ -113,13 +216,64 @@ impl Surface3D {
                 groove_depth_m,
                 groove_half_width_m,
                 ..
-            } => (groove_depth_m, groove_half_width_m),
-        };
-        let av = v.abs();
-        if av >= hw {
-            0.0
-        } else {
-            -depth * (1.0 - av / hw.max(1e-6))
+            } => (groove_depth_m * 1000.0) * (groove_half_width_m * 1000.0),
+            Self::LapJointSeam { step_height_m, .. } => {
+                let h_mm = step_height_m * 1000.0;
+                0.5 * h_mm * h_mm
+            }
+            Self::FilletCornerSeam { dihedral_deg, .. } => {
+                let half_rad = (180.0 - dihedral_deg.clamp(85.0, 150.0)).to_radians() * 0.5;
+                0.5 * 8.0 * 8.0 * half_rad.tan()
+            }
+            Self::CurvedVariableGapSeam { .. } => {
+                let (_, _, depth, hw) = self.variable_gap_params(u);
+                (depth * 1000.0) * (hw * 1000.0)
+            }
+        }
+    }
+
+    fn profile_offset(&self, u: f64, v: f64) -> f64 {
+        match *self {
+            Self::TiltedPlaneSeam {
+                groove_depth_m,
+                groove_half_width_m,
+                ..
+            }
+            | Self::CylindricalFilletSeam {
+                groove_depth_m,
+                groove_half_width_m,
+                ..
+            } => {
+                let av = v.abs();
+                if av >= groove_half_width_m {
+                    0.0
+                } else {
+                    -groove_depth_m * (1.0 - av / groove_half_width_m.max(1e-6))
+                }
+            }
+            Self::LapJointSeam { step_height_m, .. } => {
+                const BEVEL_HALF: f64 = 0.0004;
+                if v <= -BEVEL_HALF {
+                    0.0
+                } else if v >= BEVEL_HALF {
+                    step_height_m
+                } else {
+                    step_height_m * ((v + BEVEL_HALF) / (2.0 * BEVEL_HALF))
+                }
+            }
+            Self::FilletCornerSeam { dihedral_deg, .. } => {
+                let alpha = (180.0 - dihedral_deg.clamp(85.0, 150.0)).to_radians() * 0.5;
+                v.abs() * alpha.tan()
+            }
+            Self::CurvedVariableGapSeam { .. } => {
+                let (vc, _, depth, hw) = self.variable_gap_params(u);
+                let av = (v - vc).abs();
+                if av >= hw {
+                    0.0
+                } else {
+                    -depth * (1.0 - av / hw.max(1e-6))
+                }
+            }
         }
     }
 
@@ -127,15 +281,27 @@ impl Surface3D {
         &self,
         u: f64,
         v: f64,
-        include_groove: bool,
+        include_profile: bool,
     ) -> ([f64; 3], [f64; 3], [f64; 3]) {
-        let g = if include_groove {
-            self.groove_offset(v)
+        let g = if include_profile {
+            self.profile_offset(u, v)
         } else {
             0.0
         };
         match *self {
             Self::TiltedPlaneSeam {
+                origin_world_m,
+                tilt_x_deg,
+                tilt_y_deg,
+                ..
+            }
+            | Self::LapJointSeam {
+                origin_world_m,
+                tilt_x_deg,
+                tilt_y_deg,
+                ..
+            }
+            | Self::FilletCornerSeam {
                 origin_world_m,
                 tilt_x_deg,
                 tilt_y_deg,
@@ -152,6 +318,28 @@ impl Surface3D {
                 );
                 let p = iso * Point3::new(u, v, g);
                 let t = rot * Vector3::x();
+                let n = rot * Vector3::z();
+                ([p.x, p.y, p.z], [t.x, t.y, t.z], [n.x, n.y, n.z])
+            }
+            Self::CurvedVariableGapSeam {
+                origin_world_m,
+                tilt_x_deg,
+                tilt_y_deg,
+                ..
+            } => {
+                let rot = Rotation3::from_euler_angles(
+                    tilt_x_deg.to_radians(),
+                    tilt_y_deg.to_radians(),
+                    0.0,
+                );
+                let iso = Isometry3::from_parts(
+                    Translation3::new(origin_world_m[0], origin_world_m[1], origin_world_m[2]),
+                    nalgebra::UnitQuaternion::from_rotation_matrix(&rot),
+                );
+                let (vc, dvc, _, _) = self.variable_gap_params(u);
+                let v_eval = if include_profile { v } else { vc };
+                let p = iso * Point3::new(u, v_eval, g);
+                let t = (rot * Vector3::new(1.0, dvc, 0.0)).normalize();
                 let n = rot * Vector3::z();
                 ([p.x, p.y, p.z], [t.x, t.y, t.z], [n.x, n.y, n.z])
             }
@@ -200,21 +388,30 @@ impl Surface3D {
     /// Find the closest seam Darboux frame `(point, t, n, b)` to an arbitrary 3D world point `p`.
     #[must_use]
     pub fn nearest_seam_frame(&self, world_pt_m: [f64; 3]) -> SeamFrame3D {
-        let (mut lo, mut hi) = match *self {
-            Self::TiltedPlaneSeam {
-                seam_half_length_m, ..
-            }
-            | Self::CylindricalFilletSeam {
-                seam_half_length_m, ..
-            } => (-seam_half_length_m * 1.4, seam_half_length_m * 1.4),
-        };
+        let half_len = self.seam_half_length_m();
+        let (mut lo, mut hi) = (-half_len * 1.4, half_len * 1.4);
         let p = Vector3::new(world_pt_m[0], world_pt_m[1], world_pt_m[2]);
         let dist_sq = |u: f64| -> f64 {
             let f = self.eval_seam(u);
             let q = Vector3::new(f.point_world_m[0], f.point_world_m[1], f.point_world_m[2]);
             (q - p).norm_squared()
         };
-        // Golden-section search over [lo, hi].
+        // Coarse scan so sinusoidal S-curves never get trapped in a distant local minimum.
+        let n_coarse = 16usize;
+        let mut best_u = 0.0_f64;
+        let mut best_d = f64::INFINITY;
+        for k in 0..=n_coarse {
+            let u = lo + (hi - lo) * (k as f64 / n_coarse as f64);
+            let d = dist_sq(u);
+            if d < best_d {
+                best_d = d;
+                best_u = u;
+            }
+        }
+        let step = (hi - lo) / n_coarse as f64;
+        lo = (best_u - step).max(-half_len * 1.4);
+        hi = (best_u + step).min(half_len * 1.4);
+
         let phi = 0.618_033_988_749_894_9_f64;
         let mut x1 = hi - phi * (hi - lo);
         let mut x2 = lo + phi * (hi - lo);
@@ -261,21 +458,33 @@ impl Surface3D {
             n_cam.dot(&p_cam.coords) + d_m
         };
 
-        // Estimate u where nominal beam intersects the surface near camera center.
-        let half_v = 0.042_f64;
-        let n = n_samples.max(16);
+        let half_v = self.panel_half_width_m();
+        let half_u = self.seam_half_length_m().max(0.01);
+        let n = n_samples.max(200);
+        let n_sub = 8usize;
         let mut pts = Vec::with_capacity(n);
 
         for i in 0..n {
             let frac = i as f64 / (n - 1) as f64;
             let v = -half_v + 2.0 * half_v * frac;
-            let mut u_lo = -0.22_f64;
-            let mut u_hi = 0.22_f64;
-            let f_lo = eval_plane_residual(u_lo, v);
-            let f_hi = eval_plane_residual(u_hi, v);
-            if f_lo * f_hi > 0.0 {
-                continue;
+
+            let mut bracket = None;
+            let mut u_prev = -half_u;
+            let mut f_prev = eval_plane_residual(u_prev, v);
+            for k in 1..=n_sub {
+                let u_curr = -half_u + (2.0 * half_u) * (k as f64 / n_sub as f64);
+                let f_curr = eval_plane_residual(u_curr, v);
+                if f_prev * f_curr <= 0.0 {
+                    bracket = Some((u_prev, f_prev, u_curr));
+                    break;
+                }
+                u_prev = u_curr;
+                f_prev = f_curr;
             }
+            let Some((mut u_lo, mut f_lo, mut u_hi)) = bracket else {
+                continue;
+            };
+
             for _ in 0..28 {
                 let u_mid = 0.5 * (u_lo + u_hi);
                 let f_mid = eval_plane_residual(u_mid, v);
@@ -288,11 +497,16 @@ impl Surface3D {
                     u_hi = u_mid;
                 } else {
                     u_lo = u_mid;
+                    f_lo = f_mid;
                 }
             }
             let u_sol = 0.5 * (u_lo + u_hi);
             let (pw, _, _) = self.eval_surface_point_and_normal(u_sol, v, true);
-            pts.push(Point3::new(pw[0], pw[1], pw[2]));
+            let p_world = Point3::new(pw[0], pw[1], pw[2]);
+            let p_cam = cam_se3_world * p_world;
+            if p_cam.z > 0.05 && (p_cam.y / p_cam.z).abs() <= 0.35 {
+                pts.push(p_world);
+            }
         }
         pts
     }
@@ -304,31 +518,86 @@ impl Surface3D {
         let nv_target = nv.max(7);
         let origin = self.origin_world_m();
         let half_u = self.seam_half_length_m().max(0.01);
-        let half_v = half_v_m.max(0.01);
-        let hw = self.groove_half_width_m().clamp(1e-4, half_v * 0.9);
+        let half_v = half_v_m.max(self.panel_half_width_m());
 
-        // Build cross-seam v samples with explicit vertices at -hw, 0, +hw for a sharp V-groove.
+        let v_profile = |iu: usize, side_n: usize, u: f64| -> Vec<f64> {
+            let _ = iu;
+            let mut v_vals = Vec::with_capacity(side_n * 2 + 7);
+            match *self {
+                Self::TiltedPlaneSeam {
+                    groove_half_width_m,
+                    ..
+                }
+                | Self::CylindricalFilletSeam {
+                    groove_half_width_m,
+                    ..
+                } => {
+                    let hw = groove_half_width_m.clamp(1e-4, half_v * 0.9);
+                    for i in 0..side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(-half_v + (half_v - hw) * frac);
+                    }
+                    v_vals.extend_from_slice(&[-hw, -0.5 * hw, 0.0, 0.5 * hw, hw]);
+                    for i in 1..=side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(hw + (half_v - hw) * frac);
+                    }
+                }
+                Self::LapJointSeam { .. } => {
+                    for i in 0..side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(-half_v + (half_v - 0.002) * frac);
+                    }
+                    v_vals.extend_from_slice(&[-0.002, -0.0004, 0.0, 0.0004, 0.002]);
+                    for i in 1..=side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(0.002 + (half_v - 0.002) * frac);
+                    }
+                }
+                Self::FilletCornerSeam { .. } => {
+                    for i in 0..=side_n {
+                        let frac = i as f64 / (side_n + 1) as f64;
+                        v_vals.push(-half_v * (1.0 - frac));
+                    }
+                    v_vals.push(0.0);
+                    for i in 1..=(side_n + 1) {
+                        let frac = i as f64 / (side_n + 1) as f64;
+                        v_vals.push(half_v * frac);
+                    }
+                }
+                Self::CurvedVariableGapSeam { .. } => {
+                    let (vc, _, _, hw) = self.variable_gap_params(u);
+                    let vc_clamped = vc.clamp(-half_v * 0.45, half_v * 0.45);
+                    let left_span = (half_v + vc_clamped - hw).max(1e-3);
+                    let right_span = (half_v - vc_clamped - hw).max(1e-3);
+                    for i in 0..side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(-half_v + left_span * frac);
+                    }
+                    v_vals.extend_from_slice(&[
+                        vc_clamped - hw,
+                        vc_clamped - 0.5 * hw,
+                        vc_clamped,
+                        vc_clamped + 0.5 * hw,
+                        vc_clamped + hw,
+                    ]);
+                    for i in 1..=side_n {
+                        let frac = i as f64 / side_n as f64;
+                        v_vals.push(vc_clamped + hw + right_span * frac);
+                    }
+                }
+            }
+            v_vals
+        };
+
         let side_n = ((nv_target.saturating_sub(5)) / 2).max(2);
-        let mut v_vals = Vec::with_capacity(side_n * 2 + 5);
-        for i in 0..side_n {
-            let frac = i as f64 / side_n as f64;
-            v_vals.push(-half_v + (half_v - hw) * frac);
-        }
-        v_vals.push(-hw);
-        v_vals.push(-0.5 * hw);
-        v_vals.push(0.0);
-        v_vals.push(0.5 * hw);
-        v_vals.push(hw);
-        for i in 1..=side_n {
-            let frac = i as f64 / side_n as f64;
-            v_vals.push(hw + (half_v - hw) * frac);
-        }
-        let nv_actual = v_vals.len();
+        let nv_actual = v_profile(0, side_n, -half_u).len();
 
         let mut grid_pts: Vec<Vector3<f64>> = Vec::with_capacity(nu * nv_actual);
         let mut positions_local_m = Vec::with_capacity(nu * nv_actual);
         for iu in 0..nu {
             let u = -half_u + (2.0 * half_u) * (iu as f64 / (nu - 1) as f64);
+            let v_vals = v_profile(iu, side_n, u);
             for &v in &v_vals {
                 let (pw, _, _) = self.eval_surface_point_and_normal(u, v, true);
                 let local = Vector3::new(pw[0] - origin[0], pw[1] - origin[1], pw[2] - origin[2]);
@@ -388,6 +657,43 @@ impl Surface3D {
     }
 }
 
+/// Optional photometric hazards for tier B laser-stripe rendering: secondary specular ghost
+/// stripe and bright weld spatter blobs near the stripe.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LaserRenderHazards {
+    /// Relative intensity `[0.0, 1.0]` of a secondary ghost reflection stripe.
+    #[serde(default)]
+    pub ghost_reflection_strength: f64,
+    /// Horizontal pixel offset of the ghost reflection stripe (px).
+    #[serde(default = "default_ghost_offset_px")]
+    pub ghost_offset_px: f64,
+    /// Number of seeded Gaussian weld spatter spark blobs injected near the laser stripe.
+    #[serde(default)]
+    pub spatter_blob_count: usize,
+    /// Peak brightness of spatter blobs (DN, `[0, 255]`).
+    #[serde(default = "default_spatter_peak_dn")]
+    pub spatter_peak_dn: f64,
+}
+
+const fn default_ghost_offset_px() -> f64 {
+    18.0
+}
+
+const fn default_spatter_peak_dn() -> f64 {
+    230.0
+}
+
+impl Default for LaserRenderHazards {
+    fn default() -> Self {
+        Self {
+            ghost_reflection_strength: 0.0,
+            ghost_offset_px: default_ghost_offset_px(),
+            spatter_blob_count: 0,
+            spatter_peak_dn: default_spatter_peak_dn(),
+        }
+    }
+}
+
 /// Render a realistic tier B grayscale laser-stripe image (`320×240`) by intersecting
 /// `true_laser_plane` with `surface` and projecting the 3D stripe into `true_cam`.
 #[must_use]
@@ -399,15 +705,39 @@ pub fn render_laser_stripe_image(
     noise_std_dn: f64,
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
+    render_laser_stripe_image_with_hazards(
+        surface,
+        world_se3_cam,
+        true_cam,
+        true_laser_plane,
+        noise_std_dn,
+        &LaserRenderHazards::default(),
+        rng,
+    )
+}
+
+/// Render a tier B grayscale laser-stripe image with configurable ghost reflection and
+/// seeded spatter hazards.
+#[must_use]
+pub fn render_laser_stripe_image_with_hazards(
+    surface: &Surface3D,
+    world_se3_cam: &Isometry3<f64>,
+    true_cam: &CameraCalibration,
+    true_laser_plane: &LaserPlaneCalibration,
+    noise_std_dn: f64,
+    hazards: &LaserRenderHazards,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
     let w = true_cam.resolution[0] as usize;
     let h = true_cam.resolution[1] as usize;
-    let mut data = vec![20u8; w * h];
+    let mut fb = vec![20.0_f64; w * h];
 
     let Ok(calib_cam) = CalibrationBridge::to_calib_camera(&true_cam.params) else {
+        let data = fb.into_iter().map(|v| v as u8).collect();
         return Image::from_vec(w, h, data).expect("valid dims");
     };
     let cam_se3_world = world_se3_cam.inverse();
-    let pts_world = surface.intersect_laser_sheet(world_se3_cam, true_laser_plane, 160);
+    let pts_world = surface.intersect_laser_sheet(world_se3_cam, true_laser_plane, 200);
 
     let mut uv_pts: Vec<[f64; 2]> = Vec::with_capacity(pts_world.len());
     for pw in &pts_world {
@@ -424,13 +754,15 @@ pub fn render_laser_stripe_image(
     }
     uv_pts.sort_by(|a, b| a[1].total_cmp(&b[1]));
 
-    // Interpolate u_center(row) along v and rasterize a clean 3.0 px Gaussian laser stripe.
     let sigma_px = 1.25_f64;
     let inv_two_sig2 = 0.5 / (sigma_px * sigma_px);
+    let ghost_strength = hazards.ghost_reflection_strength.clamp(0.0, 1.0);
+    let ghost_sigma_px = 2.0_f64;
+    let inv_two_ghost2 = 0.5 / (ghost_sigma_px * ghost_sigma_px);
 
-    for r in 0..h {
+    let mut row_centers: Vec<Option<f64>> = vec![None; h];
+    for (r, slot) in row_centers.iter_mut().enumerate() {
         let vf = r as f64;
-        // Find piecewise-linear bracket in uv_pts along v.
         let mut u_center = None;
         for win in uv_pts.windows(2) {
             let (u0, v0) = (win[0][0], win[0][1]);
@@ -446,29 +778,69 @@ pub fn render_laser_stripe_image(
                 break;
             }
         }
-
-        let row_off = r * w;
+        *slot = u_center;
         if let Some(uc) = u_center {
+            let row_off = r * w;
             let c_min = ((uc - 6.0).floor() as isize).max(0) as usize;
             let c_max = ((uc + 6.0).ceil() as isize).min(w as isize - 1) as usize;
-            for c in 0..w {
-                let mut val = 20.0_f64;
-                if c >= c_min && c <= c_max {
-                    let du = c as f64 - uc;
-                    val += 208.0 * (-du * du * inv_two_sig2).exp();
-                }
-                if noise_std_dn > 0.0 {
-                    val += rng.normal(0.0, noise_std_dn);
-                }
-                data[row_off + c] = val.round().clamp(0.0, 255.0) as u8;
+            for c in c_min..=c_max {
+                let du = c as f64 - uc;
+                fb[row_off + c] += 208.0 * (-du * du * inv_two_sig2).exp();
             }
-        } else if noise_std_dn > 0.0 {
-            for c in 0..w {
-                let val = 20.0 + rng.normal(0.0, noise_std_dn);
-                data[row_off + c] = val.round().clamp(0.0, 255.0) as u8;
+            if ghost_strength > 1e-4 {
+                let ug = uc + hazards.ghost_offset_px;
+                let gc_min = ((ug - 8.0).floor() as isize).max(0) as usize;
+                let gc_max = ((ug + 8.0).ceil() as isize).min(w as isize - 1) as usize;
+                for c in gc_min..=gc_max {
+                    let du = c as f64 - ug;
+                    fb[row_off + c] += (ghost_strength * 150.0) * (-du * du * inv_two_ghost2).exp();
+                }
             }
         }
     }
+
+    if hazards.spatter_blob_count > 0 && !uv_pts.is_empty() {
+        let valid_rows: Vec<(usize, f64)> = row_centers
+            .iter()
+            .enumerate()
+            .filter_map(|(r, opt)| opt.map(|u| (r, u)))
+            .collect();
+        if !valid_rows.is_empty() {
+            let peak = hazards.spatter_peak_dn.clamp(0.0, 255.0);
+            for b in 0..hazards.spatter_blob_count {
+                let pick = ((b * 37 + 13) % valid_rows.len()).min(valid_rows.len() - 1);
+                let (r_ref, u_ref) = valid_rows[pick];
+                let du_shift = (rng.uniform01() * 2.0 - 1.0) * 34.0;
+                let dv_shift = (rng.uniform01() * 2.0 - 1.0) * 10.0;
+                let cx = (u_ref + du_shift).clamp(4.0, (w as f64) - 5.0);
+                let cy = (r_ref as f64 + dv_shift).clamp(4.0, (h as f64) - 5.0);
+                let radius = 2.5 + rng.uniform01() * 3.0;
+                let sig = radius * 0.45;
+                let inv_2s2 = 0.5 / (sig * sig);
+                let rx0 = ((cx - radius * 2.0).floor() as isize).max(0) as usize;
+                let rx1 = ((cx + radius * 2.0).ceil() as isize).min(w as isize - 1) as usize;
+                let ry0 = ((cy - radius * 2.0).floor() as isize).max(0) as usize;
+                let ry1 = ((cy + radius * 2.0).ceil() as isize).min(h as isize - 1) as usize;
+                for ry in ry0..=ry1 {
+                    for rx in rx0..=rx1 {
+                        let d2 = (rx as f64 - cx).powi(2) + (ry as f64 - cy).powi(2);
+                        let add = peak * (-d2 * inv_2s2).exp();
+                        fb[ry * w + rx] = fb[ry * w + rx].max(20.0 + add);
+                    }
+                }
+            }
+        }
+    }
+
+    let data = fb
+        .into_iter()
+        .map(|mut v| {
+            if noise_std_dn > 0.0 {
+                v += rng.normal(0.0, noise_std_dn);
+            }
+            v.round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
 
     Image::from_vec(w, h, data).expect("image dims match")
 }
@@ -500,7 +872,7 @@ pub fn render_surface_overhead_image(
 
     let cam_se3_world = world_se3_cam.inverse();
     let origin = surface.origin_world_m();
-    let mesh = surface.sample_mesh(40, 49, 0.055);
+    let mesh = surface.sample_mesh(40, 49, surface.panel_half_width_m());
     let light_dir = Vector3::new(0.12, -0.18, 0.98).normalize();
 
     let mut proj: Vec<Option<[f64; 3]>> = Vec::with_capacity(mesh.positions_local_m.len());
@@ -576,7 +948,7 @@ pub fn render_surface_overhead_image(
     }
 
     if let (Some(eih_pose), Some(laser_plane)) = (world_se3_eih, true_laser_plane) {
-        let stripe_world = surface.intersect_laser_sheet(eih_pose, laser_plane, 160);
+        let stripe_world = surface.intersect_laser_sheet(eih_pose, laser_plane, 200);
         let mut stripe_px: Vec<[f64; 2]> = Vec::with_capacity(stripe_world.len());
         for pw in &stripe_world {
             let pc = cam_se3_world * pw;
@@ -603,7 +975,7 @@ pub fn render_surface_overhead_image(
                         let d2 = (ix as f64 - cx).powi(2) + (iy as f64 - cy).powi(2);
                         if d2 <= 1.25 {
                             let idx = iy * w + ix;
-                            fb[idx] = fb[idx].max(240.0);
+                            fb[idx] = fb[idx].max(245.0);
                         }
                     }
                 }
@@ -692,5 +1064,90 @@ mod tests {
         assert!(bg_count > 1000, "expected dark table background");
         assert!(panel_count > 1000, "expected shaded 3D panel pixels");
         assert!(stripe_count > 10, "expected bright laser stripe overlay");
+    }
+
+    #[test]
+    fn lap_fillet_and_variable_gap_surfaces_intersect_and_mesh_cleanly() {
+        let cell = Workcell::new(&crate::CalibrationMismatch::default()).expect("workcell");
+        let true_cal = cell.true_calibration().inner();
+        let origin = cell.table_centre_world_m();
+
+        let surfaces = vec![
+            Surface3D::LapJointSeam {
+                origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                tilt_x_deg: 6.0,
+                tilt_y_deg: -7.0,
+                seam_half_length_m: 0.14,
+                step_height_m: 0.004,
+            },
+            Surface3D::FilletCornerSeam {
+                origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                tilt_x_deg: 5.0,
+                tilt_y_deg: -6.0,
+                seam_half_length_m: 0.14,
+                dihedral_deg: 100.0,
+            },
+            Surface3D::CurvedVariableGapSeam {
+                origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                tilt_x_deg: 7.0,
+                tilt_y_deg: -8.0,
+                seam_half_length_m: 0.14,
+                lateral_amp_m: 0.018,
+                lateral_wavelength_m: 0.16,
+                groove_depth_min_m: 0.0022,
+                groove_depth_max_m: 0.0050,
+                groove_half_width_min_m: 0.0040,
+                groove_half_width_max_m: 0.0085,
+            },
+        ];
+
+        for surf in &surfaces {
+            let mesh = surf.sample_mesh(28, 37, surf.panel_half_width_m());
+            assert!(!mesh.positions_local_m.is_empty());
+            assert_eq!(mesh.positions_local_m.len(), mesh.normals_local.len());
+            assert_eq!(mesh.seam_curve_local_m.len(), 28);
+
+            let f0 = surf.eval_seam(0.0);
+            let n0 = Vector3::from_row_slice(&f0.normal_world);
+            let p0 = Vector3::from_row_slice(&f0.point_world_m);
+            let cam_pos = p0 + n0 * 0.35;
+            let rot = nalgebra::UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
+            let eih_pose = Isometry3::from_parts(Translation3::from(cam_pos), rot);
+            let hits = surf.intersect_laser_sheet(&eih_pose, &true_cal.laser_plane, 160);
+            assert!(
+                hits.len() > 80,
+                "expected >80 stripe hits for {:?}, got {}",
+                surf.joint_kind(),
+                hits.len()
+            );
+
+            // Moving well off the panel yields empty laser hits.
+            let off_pose =
+                Isometry3::from_parts(Translation3::from(p0 + Vector3::new(0.0, 0.25, 0.35)), rot);
+            assert!(
+                surf.intersect_laser_sheet(&off_pose, &true_cal.laser_plane, 120)
+                    .is_empty(),
+                "expected off-panel laser sheet to return zero hits"
+            );
+
+            // Hazards render without panic and inject bright pixels.
+            let mut rng = DeterministicRng::new(9);
+            let hazards = LaserRenderHazards {
+                ghost_reflection_strength: 0.55,
+                ghost_offset_px: 18.0,
+                spatter_blob_count: 6,
+                spatter_peak_dn: 230.0,
+            };
+            let img = render_laser_stripe_image_with_hazards(
+                surf,
+                &eih_pose,
+                &true_cal.eye_in_hand,
+                &true_cal.laser_plane,
+                2.0,
+                &hazards,
+                &mut rng,
+            );
+            assert!(img.data().iter().filter(|&&v| v > 150).count() > 50);
+        }
     }
 }

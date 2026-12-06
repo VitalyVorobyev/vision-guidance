@@ -97,30 +97,58 @@ export function validateDraftLocal(cfg: ScenarioConfig): string[] {
   }
   if (cfg.surface_3d) {
     const s = cfg.surface_3d;
-    if (s.kind === "tilted_plane_seam") {
-      if (Math.abs(s.tilt_x_deg) > 45 || Math.abs(s.tilt_y_deg) > 45) {
-        errors.push("surface_3d tilt angles must be within [-45, 45] deg");
-      }
-    } else {
+    if (!Number.isFinite(s.seam_half_length_m) || s.seam_half_length_m <= 0.01) {
+      errors.push("surface_3d.seam_half_length_m must be > 0.01 m");
+    }
+    if (s.kind === "cylindrical_fillet_seam") {
       if (!Number.isFinite(s.radius_m) || s.radius_m < 0.05 || s.radius_m > 5.0) {
         errors.push("surface_3d.radius_m must be in [0.05, 5.0] m");
       }
       if (Math.abs(s.roll_deg) > 45) {
         errors.push("surface_3d.roll_deg must be within [-45, 45] deg");
       }
+    } else {
+      if (Math.abs(s.tilt_x_deg) > 45 || Math.abs(s.tilt_y_deg) > 45) {
+        errors.push("surface_3d tilt angles must be within [-45, 45] deg");
+      }
     }
-    if (!Number.isFinite(s.seam_half_length_m) || s.seam_half_length_m <= 0.01) {
-      errors.push("surface_3d.seam_half_length_m must be > 0.01 m");
+    if (s.kind === "tilted_plane_seam" || s.kind === "cylindrical_fillet_seam") {
+      if (!Number.isFinite(s.groove_depth_m) || s.groove_depth_m < 0 || s.groove_depth_m > 0.03) {
+        errors.push("surface_3d.groove_depth_m must be in [0, 0.03] m");
+      }
+      if (
+        !Number.isFinite(s.groove_half_width_m) ||
+        s.groove_half_width_m < 0.0005 ||
+        s.groove_half_width_m > 0.05
+      ) {
+        errors.push("surface_3d.groove_half_width_m must be in [0.0005, 0.05] m");
+      }
+    } else if (s.kind === "lap_joint_seam") {
+      if (!Number.isFinite(s.step_height_m) || s.step_height_m < 0.001 || s.step_height_m > 0.025) {
+        errors.push("surface_3d.step_height_m must be in [0.001, 0.025] m");
+      }
+    } else if (s.kind === "fillet_corner_seam") {
+      if (!Number.isFinite(s.dihedral_deg) || s.dihedral_deg < 85 || s.dihedral_deg > 155) {
+        errors.push("surface_3d.dihedral_deg must be in [85, 155] deg");
+      }
+    } else if (s.kind === "curved_variable_gap_seam") {
+      if (Math.abs(s.lateral_amp_m) > 0.04) {
+        errors.push("surface_3d.lateral_amp_m must be in [-0.04, 0.04] m");
+      }
+      if (!Number.isFinite(s.lateral_wavelength_m) || s.lateral_wavelength_m < 0.03) {
+        errors.push("surface_3d.lateral_wavelength_m must be >= 0.03 m");
+      }
     }
-    if (!Number.isFinite(s.groove_depth_m) || s.groove_depth_m < 0 || s.groove_depth_m > 0.03) {
-      errors.push("surface_3d.groove_depth_m must be in [0, 0.03] m");
+  }
+  if (cfg.laser) {
+    if (cfg.laser.control.tool_lookahead_m < 0 || cfg.laser.control.tool_lookahead_m > 0.08) {
+      errors.push("laser.control.tool_lookahead_m must be in [0, 0.08] m");
     }
     if (
-      !Number.isFinite(s.groove_half_width_m) ||
-      s.groove_half_width_m < 0.0005 ||
-      s.groove_half_width_m > 0.05
+      cfg.laser.hazards.ghost_reflection_strength < 0 ||
+      cfg.laser.hazards.ghost_reflection_strength > 1
     ) {
-      errors.push("surface_3d.groove_half_width_m must be in [0.0005, 0.05] m");
+      errors.push("laser.hazards.ghost_reflection_strength must be in [0, 1]");
     }
   }
   const gates: [string, number | null | undefined][] = [

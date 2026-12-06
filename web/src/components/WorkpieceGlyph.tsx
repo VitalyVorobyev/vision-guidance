@@ -4,7 +4,13 @@
 
 import type { ScenarioDescriptor, ShapePreset } from "../types/api";
 
-export type WorkpieceShapeKind = ShapePreset | "tilted_plane" | "cylindrical_fillet";
+export type WorkpieceShapeKind =
+  | ShapePreset
+  | "tilted_plane"
+  | "cylindrical_fillet"
+  | "lap_joint"
+  | "fillet_corner"
+  | "curved_variable_gap";
 
 export function ShapeThumbnail({
   shape,
@@ -133,46 +139,127 @@ export function ShapeThumbnail({
           />
         </svg>
       );
+    case "lap_joint":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <path
+            d="M 6 22 H 23 V 15 H 42 V 25 H 6 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <line x1={23} y1={13} x2={23} y2={24} stroke="#38bdf8" strokeWidth={1.5} />
+          <polyline
+            points="10,20 22,20 24,13 38,13"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "fillet_corner":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <polyline
+            points="7,12 24,25 41,12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <line x1={24} y1={25} x2={24} y2={9} stroke="#38bdf8" strokeWidth={1.4} strokeDasharray="2 2" />
+          <polyline
+            points="12,14 24,23 36,14"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "curved_variable_gap":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          <rect
+            x={7}
+            y={8}
+            width={34}
+            height={20}
+            rx={3}
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+          />
+          <path
+            d="M 10 18 C 17 11, 21 25, 24 18 C 27 11, 31 25, 38 18"
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth={2.0}
+          />
+          <polyline
+            points="21,10 24,21 27,26"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+          />
+        </svg>
+      );
   }
 }
 
 function sensorAndShapeFor(sc: ScenarioDescriptor): {
-  sensor: "laser" | "ext" | "wrist" | "analytical";
+  sensor: "laser" | "overhead_laser" | "ext" | "wrist" | "analytical";
   shape: WorkpieceShapeKind;
   hazard: "motion" | "glare" | "calib" | "stop" | "delay" | null;
 } {
   const tags = sc.tags ?? [];
   const slug = sc.slug;
-  const sensor = tags.includes("laser stripe") || slug.startsWith("e5_")
-    ? "laser"
-    : tags.includes("external camera") || /^e[12]_/.test(slug)
-      ? "ext"
-      : tags.includes("no image") || sc.fidelity === "analytical"
-        ? "analytical"
-        : "wrist";
+  const sensor = tags.includes("overhead + laser") || slug.includes("overhead_guided") || slug.includes("watchdog")
+    ? "overhead_laser"
+    : tags.includes("laser stripe") || slug.startsWith("e5_")
+      ? "laser"
+      : tags.includes("external camera") || /^e[12]_/.test(slug)
+        ? "ext"
+        : tags.includes("no image") || sc.fidelity === "analytical"
+          ? "analytical"
+          : "wrist";
 
-  const shape: WorkpieceShapeKind = slug.includes("curved")
-    ? "cylindrical_fillet"
-    : slug.startsWith("e5_")
-      ? "tilted_plane"
-      : slug.startsWith("g1_")
-        ? "bracket_l"
-        : slug.startsWith("e6_")
-          ? "plate"
-          : slug.startsWith("e0_") || slug.startsWith("e1_")
-            ? "straight_edge"
-            : "kidney";
+  const shape: WorkpieceShapeKind = slug.includes("lap_joint")
+    ? "lap_joint"
+    : slug.includes("fillet_corner")
+      ? "fillet_corner"
+      : slug.includes("variable_gap")
+        ? "curved_variable_gap"
+        : slug.includes("curved")
+          ? "cylindrical_fillet"
+          : slug.startsWith("e5_")
+            ? "tilted_plane"
+            : slug.startsWith("g1_")
+              ? "bracket_l"
+              : slug.startsWith("e6_")
+                ? "plate"
+                : slug.startsWith("e0_") || slug.startsWith("e1_")
+                  ? "straight_edge"
+                  : "kidney";
 
   const hazard =
-    tags.includes("safe stop") || slug.includes("stop") || slug.includes("guard")
+    tags.includes("safe stop") || slug.includes("stop") || slug.includes("guard") || slug.includes("watchdog")
       ? "stop"
-      : slug.includes("glare") || slug.includes("harsh") || slug.includes("uncertainty")
+      : slug.includes("glare") || slug.includes("harsh") || slug.includes("uncertainty") || slug.includes("spatter")
         ? "glare"
         : slug.includes("calib") || slug.includes("mismatch")
           ? "calib"
           : slug.includes("latency") || slug.includes("lag")
             ? "delay"
-            : tags.includes("moving part") || slug.startsWith("e3_")
+            : tags.includes("moving part") || slug.startsWith("e3_") || slug.includes("moving")
               ? "motion"
               : null;
 
@@ -184,6 +271,7 @@ const SENSOR_BADGE: Record<
   { label: string; color: string }
 > = {
   laser: { label: "Laser 3D", color: "text-rose-500 border-rose-500/35 bg-rose-500/10" },
+  overhead_laser: { label: "Overhead + Laser", color: "text-indigo-400 border-indigo-400/35 bg-indigo-500/10" },
   ext: { label: "Overhead", color: "text-sky-500 border-sky-500/35 bg-sky-500/10" },
   wrist: { label: "Wrist cam", color: "text-emerald-500 border-emerald-500/35 bg-emerald-500/10" },
   analytical: { label: "Analytical", color: "text-amber-500 border-amber-500/35 bg-amber-500/10" },
@@ -213,11 +301,13 @@ export function ScenarioSchematic({
     const dotColor =
       sensor === "laser"
         ? "bg-rose-400"
-        : sensor === "ext"
-          ? "bg-sky-400"
-          : sensor === "wrist"
-            ? "bg-emerald-400"
-            : "bg-amber-400";
+        : sensor === "overhead_laser"
+          ? "bg-indigo-400"
+          : sensor === "ext"
+            ? "bg-sky-400"
+            : sensor === "wrist"
+              ? "bg-emerald-400"
+              : "bg-amber-400";
     return (
       <span
         className={`relative flex h-6 w-8 shrink-0 items-center justify-center rounded border ${

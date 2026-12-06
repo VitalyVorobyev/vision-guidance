@@ -25,6 +25,8 @@ import type {
   ControllerMode,
   ExternalPriorMode,
   FidelityTier,
+  LaserRunConfig,
+  LaserSensorMode,
   ObjectMotion,
   ScenarioConfig,
   ShapePreset,
@@ -217,6 +219,42 @@ function TaskSection({
   );
 }
 
+function defaultLaserConfig(cfg: ScenarioConfig): LaserRunConfig {
+  return (
+    cfg.laser ?? {
+      sensor_mode: "wrist_only",
+      control: {
+        desired_standoff_m: 0.35,
+        nominal_speed_m_s: 0.032,
+        gain_pos: 5.0,
+        gain_ori: 4.0,
+        max_linear_m_s: 0.14,
+        max_angular_rad_s: 0.75,
+        tool_lookahead_m: 0,
+        adaptive_speed_enabled: false,
+        nominal_groove_area_mm2: 19.25,
+        min_speed_m_s: 0.012,
+        max_speed_m_s: 0.055,
+        search_enabled: false,
+        search_sweep_amp_m: 0.042,
+        search_sweep_speed_m_s: 0.055,
+        search_timeout_s: 4.0,
+        lock_frames_required: 3,
+        watchdog_max_residual_px: 3.0,
+        watchdog_fault_frames: 3,
+      },
+      hazards: {
+        ghost_reflection_strength: 0,
+        ghost_offset_px: 18,
+        spatter_blob_count: 0,
+        spatter_peak_dn: 230,
+      },
+      initial_search_offset_mm_deg: [0, 0, 0, 0],
+      panel_pose_offset_mm_deg: [0, 0, 0],
+    }
+  );
+}
+
 function SceneSection({
   draft,
   update,
@@ -226,6 +264,9 @@ function SceneSection({
 }) {
   const surf = draft.surface_3d;
   const setSurface = (next: Surface3D) => update((c) => ({ ...c, surface_3d: next }));
+  const laserCfg = defaultLaserConfig(draft);
+  const updateLaser = (fn: (prev: LaserRunConfig) => LaserRunConfig) =>
+    update((c) => ({ ...c, laser: fn(defaultLaserConfig(c)) }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -236,8 +277,11 @@ function SceneSection({
               ariaLabel="3D surface geometry"
               value={surf.kind}
               options={[
-                { value: "tilted_plane_seam", label: "Tilted plane" },
-                { value: "cylindrical_fillet_seam", label: "Cylindrical fillet" },
+                { value: "tilted_plane_seam", label: "Tilted V-groove" },
+                { value: "cylindrical_fillet_seam", label: "Cylinder groove" },
+                { value: "lap_joint_seam", label: "Lap step" },
+                { value: "fillet_corner_seam", label: "Fillet T-joint" },
+                { value: "curved_variable_gap_seam", label: "S-curve var gap" },
               ]}
               onValueChange={(kind) => {
                 if (kind === surf.kind) return;
@@ -248,47 +292,56 @@ function SceneSection({
                     tilt_x_deg: 9,
                     tilt_y_deg: -10,
                     seam_half_length_m: surf.seam_half_length_m,
-                    groove_depth_m: surf.groove_depth_m,
-                    groove_half_width_m: surf.groove_half_width_m,
+                    groove_depth_m: 0.0035,
+                    groove_half_width_m: 0.0055,
                   });
-                } else {
+                } else if (kind === "cylindrical_fillet_seam") {
                   setSurface({
                     kind,
                     origin_world_m: surf.origin_world_m,
                     radius_m: 0.28,
                     roll_deg: 8,
                     seam_half_length_m: surf.seam_half_length_m,
-                    groove_depth_m: surf.groove_depth_m,
-                    groove_half_width_m: surf.groove_half_width_m,
+                    groove_depth_m: 0.0035,
+                    groove_half_width_m: 0.0055,
+                  });
+                } else if (kind === "lap_joint_seam") {
+                  setSurface({
+                    kind,
+                    origin_world_m: surf.origin_world_m,
+                    tilt_x_deg: 7,
+                    tilt_y_deg: -8,
+                    seam_half_length_m: surf.seam_half_length_m,
+                    step_height_m: 0.004,
+                  });
+                } else if (kind === "fillet_corner_seam") {
+                  setSurface({
+                    kind,
+                    origin_world_m: surf.origin_world_m,
+                    tilt_x_deg: 6,
+                    tilt_y_deg: -7,
+                    seam_half_length_m: surf.seam_half_length_m,
+                    dihedral_deg: 100,
+                  });
+                } else {
+                  setSurface({
+                    kind,
+                    origin_world_m: surf.origin_world_m,
+                    tilt_x_deg: 6,
+                    tilt_y_deg: -8,
+                    seam_half_length_m: surf.seam_half_length_m,
+                    lateral_amp_m: 0.012,
+                    lateral_wavelength_m: 0.24,
+                    groove_depth_min_m: 0.002,
+                    groove_depth_max_m: 0.0048,
+                    groove_half_width_min_m: 0.0038,
+                    groove_half_width_max_m: 0.008,
                   });
                 }
               }}
               columns={2}
             />
-            {surf.kind === "tilted_plane_seam" ? (
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Tilt X (roll)">
-                  <Slider
-                    value={surf.tilt_x_deg}
-                    min={-25}
-                    max={25}
-                    step={0.5}
-                    readout={`${surf.tilt_x_deg.toFixed(1)}°`}
-                    onValueChange={(v) => setSurface({ ...surf, tilt_x_deg: v })}
-                  />
-                </Field>
-                <Field label="Tilt Y (pitch)">
-                  <Slider
-                    value={surf.tilt_y_deg}
-                    min={-25}
-                    max={25}
-                    step={0.5}
-                    readout={`${surf.tilt_y_deg.toFixed(1)}°`}
-                    onValueChange={(v) => setSurface({ ...surf, tilt_y_deg: v })}
-                  />
-                </Field>
-              </div>
-            ) : (
+            {surf.kind === "cylindrical_fillet_seam" ? (
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Cylinder radius">
                   <Slider
@@ -311,6 +364,29 @@ function SceneSection({
                   />
                 </Field>
               </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Tilt X (roll)">
+                  <Slider
+                    value={surf.tilt_x_deg}
+                    min={-25}
+                    max={25}
+                    step={0.5}
+                    readout={`${surf.tilt_x_deg.toFixed(1)}°`}
+                    onValueChange={(v) => setSurface({ ...surf, tilt_x_deg: v })}
+                  />
+                </Field>
+                <Field label="Tilt Y (pitch)">
+                  <Slider
+                    value={surf.tilt_y_deg}
+                    min={-25}
+                    max={25}
+                    step={0.5}
+                    readout={`${surf.tilt_y_deg.toFixed(1)}°`}
+                    onValueChange={(v) => setSurface({ ...surf, tilt_y_deg: v })}
+                  />
+                </Field>
+              </div>
             )}
             <div className="grid grid-cols-3 gap-2">
               <Field label="Seam ±len (mm)">
@@ -322,22 +398,126 @@ function SceneSection({
                   onValueChange={(v) => setSurface({ ...surf, seam_half_length_m: v / 1000 })}
                 />
               </Field>
-              <Field label="Groove depth (mm)">
+              {(surf.kind === "tilted_plane_seam" || surf.kind === "cylindrical_fillet_seam") && (
+                <>
+                  <Field label="Groove depth (mm)">
+                    <NumberInput
+                      value={Number((surf.groove_depth_m * 1000).toFixed(2))}
+                      min={0.5}
+                      max={12}
+                      step={0.2}
+                      onValueChange={(v) => setSurface({ ...surf, groove_depth_m: v / 1000 })}
+                    />
+                  </Field>
+                  <Field label="Half-width (mm)">
+                    <NumberInput
+                      value={Number((surf.groove_half_width_m * 1000).toFixed(2))}
+                      min={1}
+                      max={20}
+                      step={0.2}
+                      onValueChange={(v) => setSurface({ ...surf, groove_half_width_m: v / 1000 })}
+                    />
+                  </Field>
+                </>
+              )}
+              {surf.kind === "lap_joint_seam" && (
+                <Field label="Step height (mm)">
+                  <NumberInput
+                    value={Number((surf.step_height_m * 1000).toFixed(2))}
+                    min={1}
+                    max={15}
+                    step={0.2}
+                    onValueChange={(v) => setSurface({ ...surf, step_height_m: v / 1000 })}
+                  />
+                </Field>
+              )}
+              {surf.kind === "fillet_corner_seam" && (
+                <Field label="Dihedral (°)">
+                  <NumberInput
+                    value={Number(surf.dihedral_deg.toFixed(1))}
+                    min={85}
+                    max={150}
+                    step={2}
+                    onValueChange={(v) => setSurface({ ...surf, dihedral_deg: v })}
+                  />
+                </Field>
+              )}
+              {surf.kind === "curved_variable_gap_seam" && (
+                <>
+                  <Field label="S-amp (mm)">
+                    <NumberInput
+                      value={Number((surf.lateral_amp_m * 1000).toFixed(1))}
+                      min={0}
+                      max={30}
+                      step={1}
+                      onValueChange={(v) => setSurface({ ...surf, lateral_amp_m: v / 1000 })}
+                    />
+                  </Field>
+                  <Field label="Max depth (mm)">
+                    <NumberInput
+                      value={Number((surf.groove_depth_max_m * 1000).toFixed(2))}
+                      min={1}
+                      max={12}
+                      step={0.2}
+                      onValueChange={(v) => setSurface({ ...surf, groove_depth_max_m: v / 1000 })}
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-2 border-t border-line pt-2">
+              <Field label="Panel ΔX (mm)">
                 <NumberInput
-                  value={Number((surf.groove_depth_m * 1000).toFixed(2))}
-                  min={0.5}
-                  max={12}
-                  step={0.2}
-                  onValueChange={(v) => setSurface({ ...surf, groove_depth_m: v / 1000 })}
+                  value={laserCfg.panel_pose_offset_mm_deg[0]}
+                  min={-95}
+                  max={95}
+                  step={5}
+                  onValueChange={(v) =>
+                    updateLaser((l) => ({
+                      ...l,
+                      panel_pose_offset_mm_deg: [
+                        v,
+                        l.panel_pose_offset_mm_deg[1],
+                        l.panel_pose_offset_mm_deg[2],
+                      ],
+                    }))
+                  }
                 />
               </Field>
-              <Field label="Half-width (mm)">
+              <Field label="Panel ΔY (mm)">
                 <NumberInput
-                  value={Number((surf.groove_half_width_m * 1000).toFixed(2))}
-                  min={1}
-                  max={20}
-                  step={0.2}
-                  onValueChange={(v) => setSurface({ ...surf, groove_half_width_m: v / 1000 })}
+                  value={laserCfg.panel_pose_offset_mm_deg[1]}
+                  min={-95}
+                  max={95}
+                  step={5}
+                  onValueChange={(v) =>
+                    updateLaser((l) => ({
+                      ...l,
+                      panel_pose_offset_mm_deg: [
+                        l.panel_pose_offset_mm_deg[0],
+                        v,
+                        l.panel_pose_offset_mm_deg[2],
+                      ],
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Panel ΔYaw (°)">
+                <NumberInput
+                  value={laserCfg.panel_pose_offset_mm_deg[2]}
+                  min={-30}
+                  max={30}
+                  step={2}
+                  onValueChange={(v) =>
+                    updateLaser((l) => ({
+                      ...l,
+                      panel_pose_offset_mm_deg: [
+                        l.panel_pose_offset_mm_deg[0],
+                        l.panel_pose_offset_mm_deg[1],
+                        v,
+                      ],
+                    }))
+                  }
                 />
               </Field>
             </div>
@@ -925,6 +1105,62 @@ function SensorsSection({
                   label="Force grazing ray incidence"
                 />
               </div>
+              <div className="col-span-2 mt-1 flex flex-col gap-2 border-t border-line pt-2">
+                <ChoiceGroup<LaserSensorMode>
+                  ariaLabel="Laser sensor architecture"
+                  value={(draft.laser ?? defaultLaserConfig(draft)).sensor_mode}
+                  options={[
+                    { value: "wrist_only", label: "Wrist laser" },
+                    { value: "overhead_guided", label: "Overhead + lock" },
+                    { value: "overhead_watchdog", label: "Watchdog" },
+                  ]}
+                  onValueChange={(mode) =>
+                    update((c) => ({
+                      ...c,
+                      laser: { ...defaultLaserConfig(c), sensor_mode: mode },
+                    }))
+                  }
+                  columns={3}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Ghost stripe">
+                    <Slider
+                      value={(draft.laser ?? defaultLaserConfig(draft)).hazards.ghost_reflection_strength}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      readout={`${Math.round((draft.laser ?? defaultLaserConfig(draft)).hazards.ghost_reflection_strength * 100)}%`}
+                      onValueChange={(v) =>
+                        update((c) => {
+                          const l = defaultLaserConfig(c);
+                          return {
+                            ...c,
+                            laser: { ...l, hazards: { ...l.hazards, ghost_reflection_strength: v } },
+                          };
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Spatter sparks">
+                    <Slider
+                      value={(draft.laser ?? defaultLaserConfig(draft)).hazards.spatter_blob_count}
+                      min={0}
+                      max={12}
+                      step={1}
+                      readout={`${(draft.laser ?? defaultLaserConfig(draft)).hazards.spatter_blob_count}`}
+                      onValueChange={(v) =>
+                        update((c) => {
+                          const l = defaultLaserConfig(c);
+                          return {
+                            ...c,
+                            laser: { ...l, hazards: { ...l.hazards, spatter_blob_count: Math.round(v) } },
+                          };
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1044,6 +1280,62 @@ function ControlSection({
                   />
                 </Field>
               </div>
+              {isLaser && (
+                <div className="flex flex-col gap-3 border-t border-line pt-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Tool look-ahead">
+                      <Slider
+                        value={Math.round((draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m * 1000)}
+                        min={0}
+                        max={40}
+                        step={2}
+                        readout={`${Math.round((draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m * 1000)} mm`}
+                        onValueChange={(v) =>
+                          update((c) => {
+                            const l = defaultLaserConfig(c);
+                            return { ...c, laser: { ...l, control: { ...l.control, tool_lookahead_m: v / 1000 } } };
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label="Watchdog px limit">
+                      <Slider
+                        value={(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px}
+                        min={1}
+                        max={10}
+                        step={0.5}
+                        readout={`${(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px.toFixed(1)} px`}
+                        onValueChange={(v) =>
+                          update((c) => {
+                            const l = defaultLaserConfig(c);
+                            return { ...c, laser: { ...l, control: { ...l.control, watchdog_max_residual_px: v } } };
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                  <Switch
+                    checked={(draft.laser ?? defaultLaserConfig(draft)).control.adaptive_speed_enabled}
+                    onCheckedChange={(v) =>
+                      update((c) => {
+                        const l = defaultLaserConfig(c);
+                        return { ...c, laser: { ...l, control: { ...l.control, adaptive_speed_enabled: v } } };
+                      })
+                    }
+                    label="Adaptive speed from groove area"
+                  />
+                  <Switch
+                    checked={(draft.laser ?? defaultLaserConfig(draft)).control.search_enabled}
+                    onCheckedChange={(v) =>
+                      update((c) => {
+                        const l = defaultLaserConfig(c);
+                        return { ...c, laser: { ...l, control: { ...l.control, search_enabled: v } } };
+                      })
+                    }
+                    label="Enable blind / approach acquisition phase"
+                  />
+                </div>
+              )}
               {!isLaser && (
                 <>
                   <Switch

@@ -15,7 +15,10 @@ pub use external::{
     extract_unknown_contour,
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
-pub use laser3d::{LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome};
+pub use laser3d::{
+    CrossSensorWatchdogReading, LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome,
+    OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
+};
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 #[cfg(feature = "ml-bridge")]
 pub use prior::HttpPriorClient;

@@ -29,8 +29,8 @@ pub use image_runner::{
     run_image_scenario_with_sink, scene_shape_for_preset,
 };
 pub use laser_runner::{
-    E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with_diagnostics,
-    run_laser_scenario_with_sink, surface_for_scenario,
+    E5RunDiagnostics, initial_wrist_camera_pose, panel_base_delta_iso, run_laser_scenario,
+    run_laser_scenario_with_diagnostics, run_laser_scenario_with_sink, surface_for_scenario,
 };
 pub use learned_study::{
     AcquisitionStatus, L1GateOutcome, L1MethodSummary, L1ScenesIndex, L1StudyReport,
@@ -52,8 +52,9 @@ pub use runner::{
     run_scenario_with_frame_sink, run_sweep,
 };
 pub use scenarios::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, PipelineStage,
-    PipelineStageKind, ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
-    ScenarioId, ShapePreset, guidance_law_catalog, list_scenarios,
+    AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,
+    LaserSensorMode, PipelineStage, PipelineStageKind, ScenarioCategory, ScenarioConfig,
+    ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, guidance_law_catalog,
+    list_scenarios,
 };
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};

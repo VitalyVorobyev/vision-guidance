@@ -138,6 +138,8 @@ function LaserSheetFan({
 function statusHex(status: ControllerStatus): string {
   if (status === "stopped") return "#f43f5e";
   if (status === "hold") return "#f59e0b";
+  if (status === "searching") return "#38bdf8";
+  if (status === "approaching") return "#6366f1";
   if (status === "limit_saturated" || status === "singularity_guard") return "#fb923c";
   return "#10b981";
 }
@@ -267,6 +269,28 @@ function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [number, num
     return [mid, [mid[0] + n[0] * 0.06, mid[1] + n[1] * 0.06, mid[2] + n[2] * 0.06]];
   }, [step, laserProfile]);
 
+  const lookaheadM = useMemo(() => {
+    const cfg = run.log.config as { laser?: { control?: { tool_lookahead_m?: number } } } | undefined;
+    const v = cfg?.laser?.control?.tool_lookahead_m;
+    return typeof v === "number" && Number.isFinite(v) && v > 0.001 ? v : 0;
+  }, [run.log.config]);
+
+  const trailingTorch = useMemo<{
+    torchPos: [number, number, number];
+    laserMid: [number, number, number];
+  } | null>(() => {
+    if (!step || lookaheadM <= 0 || laserProfile.length === 0) return null;
+    const mid = laserProfile[Math.floor(laserProfile.length / 2)]!;
+    const q = new THREE.Quaternion(...step.true_world_se3_cam.rotation);
+    const camX = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
+    const torchPos: [number, number, number] = [
+      mid[0] - camX.x * lookaheadM,
+      mid[1] - camX.y * lookaheadM,
+      mid[2] - camX.z * lookaheadM,
+    ];
+    return { torchPos, laserMid: mid };
+  }, [step, lookaheadM, laserProfile]);
+
   if (!step) return null;
   return (
     <>
@@ -286,6 +310,22 @@ function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [number, num
         </group>
       )}
       {normalArrow.length === 2 && <Line points={normalArrow} color="#a855f7" lineWidth={2.6} />}
+      {trailingTorch && (
+        <group>
+          <mesh position={trailingTorch.torchPos}>
+            <sphereGeometry args={[0.0042, 14, 14]} />
+            <meshBasicMaterial color="#f59e0b" />
+          </mesh>
+          <Line
+            points={[trailingTorch.torchPos, trailingTorch.laserMid]}
+            color="#f59e0b"
+            lineWidth={1.6}
+            dashed
+            dashSize={0.004}
+            gapSize={0.003}
+          />
+        </group>
+      )}
 
       {/* Path the tool has actually travelled so far */}
       <TravelledTrail points={tcpPath} upTo={stepIndex} />
@@ -647,6 +687,9 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           )}
           {hasLaser && <LegendRow color="#ef4444" label="Laser stripe" />}
           {hasNormal && <LegendRow color="#a855f7" label="Surface normal" />}
+          {((runData.log.config as { laser?: { control?: { tool_lookahead_m?: number } } })?.laser?.control?.tool_lookahead_m ?? 0) > 0.001 && (
+            <LegendRow color="#f59e0b" dot label="Trailing torch (look-ahead)" />
+          )}
           <StepStatus run={runData} />
         </div>
         </div>

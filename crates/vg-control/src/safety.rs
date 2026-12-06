@@ -40,6 +40,24 @@ impl SafetyMonitor {
         }
     }
 
+    /// Clear any transient loss timer (used after acquiring initial seam lock-on).
+    pub fn clear_loss_timer(&mut self) {
+        self.lost_since_s = None;
+    }
+
+    /// Explicitly latch a non-recoverable `Stopped` safety state (e.g. search timeout or cross-sensor fault).
+    pub fn latch_stop(&mut self, reason: String) {
+        if self.latched_stop_reason.is_none() {
+            self.latched_stop_reason = Some(reason);
+        }
+    }
+
+    /// Return the latched stop reason if already stopped.
+    #[must_use]
+    pub fn latched_stop_reason(&self) -> Option<&str> {
+        self.latched_stop_reason.as_deref()
+    }
+
     /// Evaluate observation health at `t_sim`.
     ///
     /// Returns `Ok(effective_status)` when motion is permitted (`Valid` / `Delayed`),

@@ -288,6 +288,9 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
             overlay: Some(outcome.overlay),
             profile_3d_world_m: Vec::new(),
             estimated_normal_world: None,
+            groove_area_mm2: None,
+            commanded_feed_mm_s: None,
+            cross_sensor_residual_px: None,
         });
     }
 
