@@ -30,6 +30,8 @@ import type {
   ObjectMotion,
   ScenarioConfig,
   ShapePreset,
+  StereoCalibrationMismatch,
+  StereoRigMode,
   Surface3D,
 } from "../types/api";
 import { ChoiceGroup } from "./ChoiceGroup";
@@ -59,6 +61,28 @@ const CONTROLLER_CHOICES: { value: ControllerMode; label: string }[] = [
   { value: "pbvs", label: "PBVS" },
   { value: "ibvs", label: "IBVS" },
 ];
+
+const STEREO_RIG_CHOICES: { value: StereoRigMode; label: string }[] = [
+  { value: "mono", label: "Mono" },
+  { value: "wrist_stereo", label: "Wrist L|R" },
+  { value: "ceiling_stereo", label: "Ceiling L|R" },
+  { value: "dual_stereo", label: "Dual" },
+];
+
+function defaultStereoMismatch(cfg: ScenarioConfig): StereoCalibrationMismatch {
+  return (
+    cfg.stereo_mismatch ?? {
+      eih_baseline_mm: 0,
+      eih_vergence_deg: 0,
+      eih_pitch_deg: 0,
+      eih_roll_deg: 0,
+      ext_baseline_mm: 0,
+      ext_vergence_deg: 0,
+      ext_pitch_deg: 0,
+      ext_roll_deg: 0,
+    }
+  );
+}
 
 function TipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -595,6 +619,45 @@ function SceneSection({
                 />
               </Field>
             </div>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Elevation (mm)">
+                <NumberInput
+                  value={draft.part_elevation_mm ?? 0}
+                  min={-20}
+                  max={150}
+                  step={5}
+                  onValueChange={(v) => update((c) => ({ ...c, part_elevation_mm: v }))}
+                />
+              </Field>
+              <Field label="Plane roll (°)">
+                <NumberInput
+                  value={draft.part_tilt_deg?.[0] ?? 0}
+                  min={-25}
+                  max={25}
+                  step={1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      part_tilt_deg: [v, c.part_tilt_deg?.[1] ?? 0],
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Plane pitch (°)">
+                <NumberInput
+                  value={draft.part_tilt_deg?.[1] ?? 0}
+                  min={-25}
+                  max={25}
+                  step={1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      part_tilt_deg: [c.part_tilt_deg?.[0] ?? 0, v],
+                    }))
+                  }
+                />
+              </Field>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <Field label="Contour offset (mm)">
                 <NumberInput
@@ -823,9 +886,83 @@ function SensorsSection({
   const isLaser = draft.id.startsWith("e5_");
   const occ = draft.render_occlusion_window;
   const drop = draft.timing.dropout_windows[0] ?? null;
+  const stereoMode: StereoRigMode = draft.stereo_rig ?? "mono";
+  const stMismatch = defaultStereoMismatch(draft);
 
   return (
     <div className="flex flex-col gap-4">
+      <Section title="Calibrated Stereo Rig">
+        <div className="flex flex-col gap-3">
+          <ChoiceGroup<StereoRigMode>
+            ariaLabel="Stereo rig architecture"
+            value={stereoMode}
+            options={STEREO_RIG_CHOICES}
+            onValueChange={(v) => update((c) => ({ ...c, stereo_rig: v }))}
+            columns={4}
+          />
+          {stereoMode !== "mono" && (
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Wrist baseline err (mm)">
+                <NumberInput
+                  value={stMismatch.eih_baseline_mm}
+                  min={-10}
+                  max={10}
+                  step={0.1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      stereo_mismatch: { ...defaultStereoMismatch(c), eih_baseline_mm: v },
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Wrist pitch drift (°)">
+                <NumberInput
+                  value={stMismatch.eih_pitch_deg}
+                  min={-5}
+                  max={5}
+                  step={0.1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      stereo_mismatch: { ...defaultStereoMismatch(c), eih_pitch_deg: v },
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Wrist vergence err (°)">
+                <NumberInput
+                  value={stMismatch.eih_vergence_deg}
+                  min={-5}
+                  max={5}
+                  step={0.1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      stereo_mismatch: { ...defaultStereoMismatch(c), eih_vergence_deg: v },
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Ceiling pitch drift (°)">
+                <NumberInput
+                  value={stMismatch.ext_pitch_deg}
+                  min={-5}
+                  max={5}
+                  step={0.1}
+                  onValueChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      stereo_mismatch: { ...defaultStereoMismatch(c), ext_pitch_deg: v },
+                    }))
+                  }
+                />
+              </Field>
+            </div>
+          )}
+        </div>
+      </Section>
+
       <Section title="Camera Timing & Occlusion">
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-2">

@@ -12,10 +12,10 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 
 ## Next up (after Milestone M2)
 
-Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: `Q1a`, `Q1b`, `C10`)**, and **Stereo PR 1–2 (`F19`, `F20`, `F21`, `C4`, `C7`, ADR 0013)** are complete. Next up:
+Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: `Q1a`, `Q1b`, `C10`)**, and **Calibrated Stereo Integration across Guidance (`F19–F22`, Stereo PR 1–3, ADR 0013)** are complete. Next up:
 
-1. **Calibrated Stereo Studio UI (`F22`)**:
-   - **F22** ([#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81)): Studio stereo sensor selection (`mono | wrist | ceiling | dual`), 3D stereo frusta/baseline visualization, and side-by-side `L | R` viewport.
+1. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
+2. **Milestone M3 / Learned Sequences:** **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering (prerequisite for L3/L4 per M2 no-go at Tier B) and **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
 2. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
 3. **Milestone M3 / Learned Sequences:** **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering (prerequisite for L3/L4 per M2 no-go at Tier B) and **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
 
@@ -92,7 +92,7 @@ Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: 
 | F19 | Calibrated stereo rig foundation (`vg-core` + `vg-sim` via `etendue_scene::RigLayout` + `FrameGraph`) for wrist, ceiling, and dual rigs, plus `StereoCalibrationMismatch` and elevated/tilted 3D Tier B stereo rendering (`render_surface_stereo_view`, `sample_elevated_lit_intensity`). | guidance stereo | core, sim | M | done (Stereo PR 1) | [#78](https://github.com/VitalyVorobyev/vision-guidance/issues/78) |
 | F20 | `vg-perception::stereo`: calibrated two-view ray triangulation, 3×3 covariance propagation, epipolar residual watchdog (`StereoCalibrationWatchdog`), height-free 6-DOF part pose/normal estimation (`measure_stereo_part_pose`), and glare-aware stereo edge tracking (`StereoEdgeTracker`). | guidance stereo | perception | L | done (Stereo PR 1) | [#79](https://github.com/VitalyVorobyev/vision-guidance/issues/79) |
 | F21 | Integrate stereo pose, depth `Z_i`, and normal `n` into `G1`, `G2`, and `G3` guidance with mono-vs-stereo statistical studies (`N >= 30`). | guidance stereo | control, eval | L | done (Stereo PR 2) | [#80](https://github.com/VitalyVorobyev/vision-guidance/issues/80) |
-| F22 | Guidance Studio stereo rig selector, 3D wrist/ceiling stereo frusta & baseline bar, and side-by-side `L \| R` camera viewport with epipolar overlays. | guidance stereo | server, web | M | open | [#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81) |
+| F22 | Guidance Studio stereo rig selector, 3D wrist/ceiling stereo frusta & baseline bar, and side-by-side `L \| R` camera viewport with epipolar overlays. | guidance stereo | server, web | M | done (Stereo PR 3) | [#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81) |
 
 ## Re-baselined gates
 

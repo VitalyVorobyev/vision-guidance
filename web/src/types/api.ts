@@ -11,6 +11,42 @@ export type ControllerMode =
   | "contour_closed_loop"
   | "open_loop_baseline";
 
+export type StereoRigMode = "mono" | "wrist_stereo" | "ceiling_stereo" | "dual_stereo";
+
+export type FrameCameraId = "eih" | "ext" | "eih_left" | "eih_right" | "ext_left" | "ext_right";
+
+export interface StereoCalibrationMismatch {
+  eih_baseline_mm: number;
+  eih_vergence_deg: number;
+  eih_pitch_deg: number;
+  eih_roll_deg: number;
+  ext_baseline_mm: number;
+  ext_vergence_deg: number;
+  ext_pitch_deg: number;
+  ext_roll_deg: number;
+}
+
+export interface StereoRigWire {
+  mode: StereoRigMode;
+  eih_left_in_cam?: Isometry3Json | null;
+  eih_right_in_cam?: Isometry3Json | null;
+  eih_baseline_mm: number;
+  ext_left_world?: Isometry3Json | null;
+  ext_right_world?: Isometry3Json | null;
+  ext_baseline_mm: number;
+}
+
+export interface StereoFrameResponse {
+  run_id: string;
+  step_index: number;
+  requested_step_index: number;
+  sim_time_s: number;
+  rig: "eih" | "ext";
+  baseline_mm: number;
+  left: FrameResponse;
+  right: FrameResponse;
+}
+
 export type ShapePreset =
   | "straight_edge"
   | "plate"
@@ -410,6 +446,9 @@ export interface RunRequest {
   guidance_law?: string;
   use_estimator?: boolean;
   calib_mismatch_z_mm?: number;
+  stereo_rig?: StereoRigMode;
+  part_elevation_mm?: number;
+  part_tilt_deg?: [number, number];
 }
 
 export interface RunResponse {
@@ -434,6 +473,8 @@ export interface RunResponse {
   surface_mesh?: SurfaceMeshWire;
   /** The cell the images are rendered in (ADR 0012). Absent on older servers. */
   cell?: CellWire;
+  /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
+  stereo_rig?: StereoRigWire;
 }
 
 /** Triangulated 3D workpiece surface mesh in surface-origin-local metres. */
@@ -803,6 +844,10 @@ export interface ScenarioConfig {
   } | null;
   surface_3d?: Surface3D | null;
   laser?: LaserRunConfig;
+  stereo_rig?: StereoRigMode;
+  stereo_mismatch?: StereoCalibrationMismatch;
+  part_elevation_mm?: number;
+  part_tilt_deg?: [number, number];
   custom_title?: string | null;
   gate: AcceptanceGate;
 }
@@ -825,4 +870,5 @@ export interface PreviewSceneResponse {
   image_width: number;
   image_height: number;
   ik_warning?: string | null;
+  stereo_rig?: StereoRigWire;
 }

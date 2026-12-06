@@ -1,5 +1,6 @@
 import type {
   CompareResponse,
+  FrameCameraId,
   FrameResponse,
   McResponse,
   PoseCompareResponse,
@@ -9,6 +10,7 @@ import type {
   RunResponse,
   ScenarioConfig,
   ScenarioDescriptor,
+  StereoFrameResponse,
   SweepPoint,
 } from "../types/api";
 
@@ -58,6 +60,8 @@ export const api = {
       | "e2_coarse_vs_hybrid"
       | "e5_nominal_vs_calib_mismatch"
       | "active_view_vs_fixed"
+      | "stereo_vs_mono_pose_reach"
+      | "stereo_vs_mono_glare"
       | "e0_pbvs_vs_ibvs"
       | "e0_calib_mismatch",
   ) =>
@@ -91,6 +95,11 @@ export const api = {
       body: JSON.stringify({ scenario, delays_ms, seed }),
     }),
 
-  frame: (runId: string, stepIndex: number, camera: "eih" | "ext") =>
+  frame: (runId: string, stepIndex: number, camera: FrameCameraId) =>
     requestJson<FrameResponse>(`/api/runs/${encodeURIComponent(runId)}/frame/${stepIndex}?camera=${camera}`),
+
+  stereoFrame: (runId: string, stepIndex: number, rig: "eih" | "ext") =>
+    requestJson<StereoFrameResponse>(
+      `/api/runs/${encodeURIComponent(runId)}/stereo-frame/${stepIndex}?rig=${rig}`,
+    ),
 };

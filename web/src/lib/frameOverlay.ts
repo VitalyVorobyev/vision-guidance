@@ -3,7 +3,7 @@
  * main camera stage and the picture-in-picture inset.
  */
 
-import type { FrameResponse, PoseReachInfo } from "../types/api";
+import type { FrameResponse, PoseReachInfo, PreviewSceneResponse, RunResponse } from "../types/api";
 
 export type CameraId = "eih" | "ext";
 export type InsetCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -76,8 +76,9 @@ export function overlayPolylines(
       ...(layer === "prior" ? { dash: [5, 4] } : {}),
     });
   }
-  // Pose-reach goal pixels belong to the eye-in-hand camera only.
-  if (pose && visible.stations && frame.camera === "eih") {
+  // Pose-reach goal pixels belong to the eye-in-hand camera (including its left stereo channel).
+  const camTag = frame.camera as string;
+  if (pose && visible.stations && (camTag === "eih" || camTag === "eih_left")) {
     const pts = frame.overlay.points;
     if (pts.length === pose.goal_pixels.length) {
       pts.forEach((pt, i) => {
@@ -107,6 +108,29 @@ export function primaryCamera(scenarioSlug: string, tags?: readonly string[]): C
 
 export function otherCamera(c: CameraId): CameraId {
   return c === "eih" ? "ext" : "eih";
+}
+
+/** True when `run` (or `preview`) carries an active calibrated stereo pair for `cam`. */
+export function hasStereoPairForCamera(
+  run: Pick<RunResponse | PreviewSceneResponse, "stereo_rig"> | null | undefined,
+  cam: CameraId,
+): boolean {
+  const rig = run?.stereo_rig;
+  if (!rig) return false;
+  return cam === "eih"
+    ? rig.eih_left_in_cam != null && rig.eih_right_in_cam != null
+    : rig.ext_left_world != null && rig.ext_right_world != null;
+}
+
+/** Physical stereo baseline in millimetres for `cam` when its stereo rig is active. */
+export function stereoBaselineMm(
+  run: Pick<RunResponse | PreviewSceneResponse, "stereo_rig"> | null | undefined,
+  cam: CameraId,
+): number | null {
+  if (!hasStereoPairForCamera(run, cam)) return null;
+  const rig = run?.stereo_rig;
+  if (!rig) return null;
+  return cam === "eih" ? rig.eih_baseline_mm : rig.ext_baseline_mm;
 }
 
 const CORNERS: InsetCorner[] = ["top-right", "bottom-right", "bottom-left", "top-left"];

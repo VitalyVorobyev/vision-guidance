@@ -22,6 +22,7 @@ import { RobotMeshes } from "./Viewport3D";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
+  StereoRigVisual,
   SurfaceWorkpiece,
   WristCameraBody,
   Workpiece,
@@ -78,13 +79,34 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
             <FrameAxes size={0.04} />
           </AtFrame>
           <AtFrame name={CAMERA_FRAME}>
-            <WristCameraBody />
-            <FrameAxes size={0.03} />
-            {preview.eih_border_rays_z1.length >= 12 && (
-              <CameraFrustum borderRays={preview.eih_border_rays_z1} depth={0.34} active={true} />
+            {preview.stereo_rig?.eih_left_in_cam && preview.stereo_rig?.eih_right_in_cam ? (
+              <StereoRigVisual
+                leftPose={preview.stereo_rig.eih_left_in_cam}
+                rightPose={preview.stereo_rig.eih_right_in_cam}
+                borderRays={preview.eih_border_rays_z1}
+                depth={0.34}
+                active={true}
+              />
+            ) : (
+              <>
+                <WristCameraBody />
+                <FrameAxes size={0.03} />
+                {preview.eih_border_rays_z1.length >= 12 && (
+                  <CameraFrustum borderRays={preview.eih_border_rays_z1} depth={0.34} active={true} />
+                )}
+              </>
             )}
           </AtFrame>
         </FrameTree>
+        {preview.stereo_rig?.ext_left_world && preview.stereo_rig?.ext_right_world && (
+          <StereoRigVisual
+            leftPose={preview.stereo_rig.ext_left_world}
+            rightPose={preview.stereo_rig.ext_right_world}
+            borderRays={preview.ext_border_rays_z1}
+            depth={0.68}
+            scale={1.35}
+          />
+        )}
       </SceneCanvas>
     </SceneColorsProvider>
   );

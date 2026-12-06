@@ -22,8 +22,10 @@ import { StalePill } from "./StalePill";
 import { CameraInset } from "./CameraInset";
 import {
   LAYER_COLOUR,
+  hasStereoPairForCamera,
   overlayPoints,
   overlayPolylines,
+  stereoBaselineMm,
   type OverlayVisibility,
 } from "../lib/frameOverlay";
 
@@ -38,6 +40,9 @@ export function CameraStage2D() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const setActiveCamera = useGuidanceStore((s) => s.setActiveCamera);
   const frameData = useGuidanceStore((s) => s.frameData);
+  const stereoSplit = useGuidanceStore((s) => s.stereoSplit);
+  const setStereoSplit = useGuidanceStore((s) => s.setStereoSplit);
+  const stereoFrameData = useGuidanceStore((s) => s.stereoFrameData);
   const runData = useGuidanceStore((s) => s.runData);
   const loadingFrame = useGuidanceStore((s) => s.loadingFrame);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -52,10 +57,29 @@ export function CameraStage2D() {
   const [showOffset, setShowOffset] = useState(true);
   const [showUncertainty, setShowUncertainty] = useState(true);
   const [showStations, setShowStations] = useState(true);
+  const [showEpipolar, setShowEpipolar] = useState(true);
 
   const pose = runData?.pose_reach;
   const laser = isLaserRun(runData);
   const seamLocked = frameData?.overlay.points.some((p) => p.valid) ?? false;
+  const hasStereo = hasStereoPairForCamera(runData, activeCamera);
+  const baselineMm = stereoBaselineMm(runData, activeCamera);
+  const showingSplit = hasStereo && stereoSplit && stereoFrameData?.rig === activeCamera;
+
+  const epipolarGuides = useMemo<PolylineSetItem[]>(() => {
+    if (!showingSplit || !stereoFrameData || !showEpipolar) return [];
+    const w = stereoFrameData.left.width;
+    const h = stereoFrameData.left.height;
+    return [0.25, 0.5, 0.75].map((frac, idx) => {
+      const y = Math.round(h * frac);
+      return {
+        id: `epi_${idx}`,
+        points: [0, y, w, y],
+        stroke: "rgba(56, 189, 248, 0.35)",
+        dash: [4, 4],
+      };
+    });
+  }, [showingSplit, stereoFrameData, showEpipolar]);
 
   const visible: OverlayVisibility = useMemo(
     () => ({
@@ -110,6 +134,26 @@ export function CameraStage2D() {
           columns={2}
           className="w-52 shrink-0"
         />
+        {hasStereo && (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-pressed={stereoSplit}
+              onClick={() => setStereoSplit(!stereoSplit)}
+              className={`rounded-control border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                stereoSplit ? "border-signal bg-signal text-white" : "border-line text-fg-muted hover:text-fg"
+              }`}
+              title="Toggle side-by-side L | R stereo viewport"
+            >
+              L | R
+            </button>
+            {baselineMm != null && (
+              <span className="hidden rounded-control border border-line bg-ground/60 px-1.5 py-0.5 font-mono text-[10px] text-fg-muted xl:inline">
+                B={baselineMm.toFixed(0)}mm
+              </span>
+            )}
+          </div>
+        )}
         <div className="ml-auto flex min-w-0 items-center gap-1.5">
           {provenance && (
             <span title={provenance} className="hidden min-w-0 truncate 2xl:inline">
@@ -142,7 +186,107 @@ export function CameraStage2D() {
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden bg-ground">
-        {frameData ? (
+        {showingSplit && stereoFrameData ? (
+          <div className="grid h-full w-full grid-cols-2 gap-px bg-line">
+            {(
+              [
+                {
+                  eye: "left" as const,
+                  tag: "L",
+                  accent: "text-sky-400 border-sky-400/40 bg-sky-400/10",
+                  frame: stereoFrameData.left,
+                  withFeatures: true,
+                },
+                {
+                  eye: "right" as const,
+                  tag: "R",
+                  accent: "text-purple-400 border-purple-400/40 bg-purple-400/10",
+                  frame: stereoFrameData.right,
+                  withFeatures: false,
+                },
+              ] as const
+            ).map(({ eye, tag, accent, frame, withFeatures }) => (
+              <div key={eye} className="relative h-full min-w-0 bg-ground">
+                <ImageStage
+                  key={`${frame.camera}_${stereoSplit}`}
+                  image={{ width: frame.width, height: frame.height }}
+                  view={saved?.camera === activeCamera ? saved.view : null}
+                  onView={(v) => setSaved({ camera: activeCamera, view: v })}
+                  onHover={setCursor}
+                  initialView="fit"
+                  toolbar={
+                    withFeatures ? (
+                      <StageToolbar>
+                        <StageToolbarDivider />
+                        <StageLayersMenu
+                          layers={[
+                            {
+                              id: "epipolar",
+                              label: "Epipolar rows",
+                              swatch: "#38bdf8",
+                              visible: showEpipolar,
+                            },
+                            {
+                              id: "prior",
+                              label: pose ? "Registered part model" : "Coarse Prior",
+                              swatch: LAYER_COLOUR.prior,
+                              visible: showPrior,
+                            },
+                            {
+                              id: "refined",
+                              label: laser ? "Laser stripe" : pose ? "Detected contour" : "Subpixel Refined",
+                              swatch: LAYER_COLOUR.refined,
+                              visible: showRefined,
+                            },
+                            {
+                              id: "stations",
+                              label: laser ? "Detected seam" : pose ? "Current features + error" : "Calipers",
+                              swatch: LAYER_COLOUR.stations,
+                              visible: showStations,
+                            },
+                          ]}
+                          onVisibleChange={(id, vis) => {
+                            if (id === "epipolar") setShowEpipolar(vis);
+                            if (id === "prior") setShowPrior(vis);
+                            if (id === "refined") setShowRefined(vis);
+                            if (id === "stations") setShowStations(vis);
+                          }}
+                        />
+                      </StageToolbar>
+                    ) : undefined
+                  }
+                  readout={
+                    <StageReadout
+                      cursor={cursor}
+                      extra={`${tag} · ${frame.width}×${frame.height}`}
+                    />
+                  }
+                  className="h-full w-full"
+                >
+                  <ImageLayer
+                    src={`data:image/png;base64,${frame.png_base64}`}
+                    alt={`${frame.camera} camera frame`}
+                  />
+                  {withFeatures ? (
+                    <>
+                      {(polylines.length > 0 || epipolarGuides.length > 0) && (
+                        <PolylineSet items={[...epipolarGuides, ...polylines]} />
+                      )}
+                      {stationPoints.length > 0 && <PointSet items={stationPoints} />}
+                    </>
+                  ) : (
+                    epipolarGuides.length > 0 && <PolylineSet items={epipolarGuides} />
+                  )}
+                </ImageStage>
+                <span
+                  className={`pointer-events-none absolute top-2 left-2 rounded-control border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${accent}`}
+                >
+                  {tag}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : frameData ? (
           <ImageStage
             key={frameData.camera}
             image={{ width: frameData.width, height: frameData.height }}

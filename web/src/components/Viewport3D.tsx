@@ -29,6 +29,7 @@ import { isLaserRun } from "../lib/runModel";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
+  StereoRigVisual,
   SurfaceWorkpiece,
   WristCameraBody,
   Workpiece,
@@ -562,17 +563,33 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             {/* True TCP frame */}
             <AtFrame name={TCP_FRAME}>{guides && <FrameAxes size={0.05} />}</AtFrame>
 
-            {/* True eye-in-hand camera and its field of view */}
+            {/* True eye-in-hand camera (mono or wrist stereo bar + dual frusta) */}
             <AtFrame name={CAMERA_FRAME}>
-              {cell && !extView && <WristCameraBody />}
-              {guides && <FrameAxes size={0.03} />}
-              {guides && runData.eih_border_rays_z1.length >= 12 && (
-                <CameraFrustum
+              {!extView &&
+              runData.stereo_rig?.eih_left_in_cam &&
+              runData.stereo_rig?.eih_right_in_cam ? (
+                <StereoRigVisual
+                  leftPose={runData.stereo_rig.eih_left_in_cam}
+                  rightPose={runData.stereo_rig.eih_right_in_cam}
                   borderRays={runData.eih_border_rays_z1}
                   depth={0.34}
+                  showFrusta={guides}
                   active={activeCamera === "eih"}
                   onSelect={() => setActiveCamera("eih")}
                 />
+              ) : (
+                <>
+                  {cell && !extView && <WristCameraBody />}
+                  {guides && <FrameAxes size={0.03} />}
+                  {guides && runData.eih_border_rays_z1.length >= 12 && (
+                    <CameraFrustum
+                      borderRays={runData.eih_border_rays_z1}
+                      depth={0.34}
+                      active={activeCamera === "eih"}
+                      onSelect={() => setActiveCamera("eih")}
+                    />
+                  )}
+                </>
               )}
             </AtFrame>
           </FrameTree>
@@ -619,21 +636,34 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             </group>
           )}
 
-          {/* External overhead camera frustum */}
-          <group
-            position={runData.external_camera_pose.translation}
-            quaternion={runData.external_camera_pose.rotation}
-          >
-            {guides && <FrameAxes size={0.035} />}
-            {guides && runData.ext_border_rays_z1.length >= 12 && (
-              <CameraFrustum
-                borderRays={runData.ext_border_rays_z1}
-                depth={0.68}
-                active={activeCamera === "ext"}
-                onSelect={() => setActiveCamera("ext")}
-              />
-            )}
-          </group>
+          {/* External overhead camera frustum (mono or ceiling stereo baseline bar) */}
+          {runData.stereo_rig?.ext_left_world && runData.stereo_rig?.ext_right_world ? (
+            <StereoRigVisual
+              leftPose={runData.stereo_rig.ext_left_world}
+              rightPose={runData.stereo_rig.ext_right_world}
+              borderRays={runData.ext_border_rays_z1}
+              depth={0.68}
+              showFrusta={guides}
+              active={activeCamera === "ext"}
+              onSelect={() => setActiveCamera("ext")}
+              scale={1.35}
+            />
+          ) : (
+            <group
+              position={runData.external_camera_pose.translation}
+              quaternion={runData.external_camera_pose.rotation}
+            >
+              {guides && <FrameAxes size={0.035} />}
+              {guides && runData.ext_border_rays_z1.length >= 12 && (
+                <CameraFrustum
+                  borderRays={runData.ext_border_rays_z1}
+                  depth={0.68}
+                  active={activeCamera === "ext"}
+                  onSelect={() => setActiveCamera("ext")}
+                />
+              )}
+            </group>
+          )}
         </SceneCanvas>
 
         {!bare && <StalePill />}
@@ -687,6 +717,12 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           )}
           {hasLaser && <LegendRow color="#ef4444" label="Laser stripe" />}
           {hasNormal && <LegendRow color="#a855f7" label="Surface normal" />}
+          {runData.stereo_rig && runData.stereo_rig.mode !== "mono" && (
+            <LegendRow
+              color="#38bdf8"
+              label={`Stereo (${runData.stereo_rig.mode.replace("_", " ")} · L cyan / R violet)`}
+            />
+          )}
           {((runData.log.config as { laser?: { control?: { tool_lookahead_m?: number } } })?.laser?.control?.tool_lookahead_m ?? 0) > 0.001 && (
             <LegendRow color="#f59e0b" dot label="Trailing torch (look-ahead)" />
           )}

@@ -126,6 +126,7 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
         };
     }
 
+    let part_plane = cfg.table_se3_part_plane();
     if let Some(pr) = cfg.pose_reach.as_ref() {
         return match sample_draw(pr, cfg.seed, cell) {
             Ok(draw) => {
@@ -134,7 +135,8 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
                     draw.part_pose_mm_deg[1],
                     draw.part_pose_mm_deg[2],
                 );
-                let world_se3_object = true_cal.world_se3_table * part_pose.to_isometry();
+                let world_se3_object =
+                    true_cal.world_se3_table * part_plane * part_pose.to_isometry();
                 InitialSceneState {
                     q0: draw.initial_q,
                     world_se3_object,
@@ -144,7 +146,9 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
             }
             Err(err) => InitialSceneState {
                 q0: DEFAULT_INITIAL_Q.to_vec(),
-                world_se3_object: true_cal.world_se3_table * cfg.initial_object_pose.to_isometry(),
+                world_se3_object: true_cal.world_se3_table
+                    * part_plane
+                    * cfg.initial_object_pose.to_isometry(),
                 surface_3d: None,
                 ik_warning: Some(format!("Pose-reach draw fell back to home: {err}")),
             },
@@ -152,6 +156,7 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
     }
 
     let world_se3_object = true_cal.world_se3_table
+        * part_plane
         * cfg
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, 0.0);
