@@ -157,14 +157,46 @@ Method: DINOv3 ViT-S/16 on the image upscaled 2× (feature cell = 8 image pixels
 
 Why it lost: the candidates differ only in outline. A patch in the middle of a flat grey bar looks like a patch in the middle of a flat grey bracket. The classical descriptor measures exactly the property that differs. The honest place to test feature-based selection is where appearance, not outline, identifies the part, or where no clean component exists (touching or overlapping parts) — tier C or R.
 
-Candidates (ii) dense correspondence for teach-and-repeat (L4) and (iii) pose initialisation for re-acquisition (L3) were not run; their designs (data, baseline, metric, gate) are in the roadmap. They were not chosen because (ii) needs part *variants* that the rasteriser can draw only as parameter changes of the same primitives, with no surface detail for features to correspond on, and (iii) needs an image sequence, which the offline protocol does not yet cover.
+Candidates (ii) dense correspondence for teach-and-repeat (L4) and (iii) pose initialisation for re-acquisition (L3) were not run; their designs (data, baseline, metric, gate) are in the roadmap. See the M2 update below for the formal go/no-go decision at tier B.
+
+## Milestone M2 update (`Q1a`, `Q1b`, `C10`) — closing L1 at tier B
+
+Milestone M2 directly tested the three remaining tier B caveats on L1 (`vg-cli learned-eval --q1a`, `--shading lit`, `--include-overlap`, stored under `assets/priors/learned/l1_clutter_lit/`, verified without Python by `crates/vg-eval/tests/l1_learned_priors.rs`):
+
+1. **`Q1a` Classical glare remedies (Flat held-out, N = 36):**
+   - **Intensity-only glare suppression (`GlareSuppressConfig`, `classical_glare_mask_{click,shape_select}`)** — computes Otsu strictly below `225` DN, trims bright halos above `median + 4.5 * MAD`, fills enclosed interior holes, and closes notches (`radius = 2` px) — **fails to close the glare gap (`12/36` failures, vs `11/36` without it)**. A Gaussian glare skirt centred near the boundary raises adjacent background intensity to part grey levels (~150–180 DN), so any intensity threshold merges the skirt into the foreground blob.
+   - **Taught outline template matching (`OutlineMatchPriorProvider`, `classical_outline_match:refined`)** — teaches a masked 360° `vision_metrology::matching::ShapeModel` from the same single reference image used by `ShapeSelectOtsuProvider` and DINOv3, clamping pixels at `225` DN after illumination flattening (`75.6 ms` CPU) — achieves **`0/36` failures** (`95%` Wilson CI `[0.0%, 9.6%]`, mean RMS `0.135 mm`, p95 max `0.439 mm`). Because `ShapeMatcher` correlates oriented gradient edges rather than raw grey thresholds, boundary glare cannot hijack the mask. Against `classical_outline_match:refined`, all reference-image and text learned rows **fail** (`dinov3_ref` `18/36` `p=0.0000`, `dinov3_ref_sam2` `10/36` `p=0.0020`, `sam3_text` `7/36` `p=0.0156`).
+2. **`Q1b` Touching & overlapping parts + `C10` (`Shading::Lit`, N = 48 held-out = 36 non-overlap + 12 `overlap`):**
+   - Extended `SceneShapeSpec` (`PartRenderStyle`) with per-distractor grey offsets (`±20..38` DN) and painter's `z_order` (`−1` / `+1`), casting soft contact shadows onto occluded parts under `Shading::Lit`.
+   - Re-exported all 5 learned models (`325` entries on 65 scenes, Apple M4 Pro `mps`, `float32`) and evaluated both `N = 36` (non-overlap Lit) and `N = 48` (Lit + Overlap):
+
+| Method (`:refined` or `:native`) | Operator input | Lit non-overlap `N=36` | `clutter` (`12`) | `low_contrast` (`12`) | `glare` (`12`) | `overlap` (`12`) | Total `N=48` [95% Wilson CI] | Mean RMS (mm) |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| `classical_otsu_largest:native` | none | 26/36 | 6 | 8 | 12 | 12 | 38/48 [65.7%, 88.3%] | 0.203 |
+| `classical_flat_shape_select` | reference image | 11/36 | 0 | 0 | 11 | 12 | 23/48 [34.5%, 61.7%] | 0.205 |
+| `classical_flat_click` | click | 11/36 | 0 | 0 | 11 | 12 | 23/48 [34.5%, 61.7%] | 0.205 |
+| `classical_glare_mask_click` | click | 12/36 | 0 | 0 | 12 | 12 | 24/48 [36.3%, 63.7%] | 0.160 |
+| `classical_outline_match` | reference image | **0/36** | **0** | **0** | **0** | **0** | **0/48** [0.0%, 7.4%] | 0.196 |
+| `sam2_click` | click | 2/36 | 0 | 1 | 1 | 3 | 5/48 [4.5%, 22.2%] | 0.219 |
+| `sam3_click` | click | 1/36 | 0 | 0 | 1 | 2 | 3/48 [2.1%, 16.8%] | 0.218 |
+| `sam3_text` | text phrase | 5/36 | 0 | 2 | 3 | 4 | 9/48 [10.2%, 31.9%] | 0.186 |
+| `dinov3_ref_sam2` | reference image | 8/36 | 1 | 3 | 4 | 7 | 15/48 [19.9%, 45.3%] | 0.185 |
+| `dinov3_ref` | reference image | 15/36 | 1 | 4 | 10 | 12 | 27/48 [42.3%, 69.3%] | 0.515 |
+
+- **Gate outcome (`l1_gate_best_classical`, Lit + Overlap, `N = 48`):**
+  - **When a clean teach image is available (`reference_image` or fixed class):** **`classical_outline_match:refined` wins cleanly (`0/48` failures vs `9/48`..`27/48` learned; sign test `p = 0.0000`..`0.0039`)**. All teach/text learned methods **fail** the M2 gate against `ShapeMatcher` on both Flat (`N = 36`) and Lit+Overlap (`N = 48`).
+  - **When NO shape template exists (1 operator click on an unseen shape):** **`sam3_click` (`3/48`, `20/0` wins, `p = 0.0000`) and `sam2_click` (`5/48`, `19/1` wins, `p = 0.0000`) decisively beat click-only thresholding (`23/48`, which merges `12/12` touching/overlapping parts and `11/12` glare parts)** with no accuracy degradation (`0.153–0.156` vs `0.204–0.205 mm` common RMS).
+  - **Effect of `Shading::Lit` (`C10`):** On the 36 non-overlap scenes, realistic shading + soft contact shadows slightly *improved* learned click/text rows (`sam3_click` `3 -> 1/36`, `sam2_click` `3 -> 2/36`, `sam3_text` `7 -> 5/36`, `dinov3_ref_sam2` `10 -> 8/36`) while leaving `classical_flat_*` (`11/36`) and `classical_outline_match` (`0/36`) unchanged.
+
+### Go / No-Go Decision for L3 and L4 at Tier B
+
+- **L3 (learned re-acquisition after loss) at Tier B — NO-GO (defer to Tier C / Stereo):** `OutlineMatchPriorProvider` (`ShapeMatcher`) is already the classical P3 Tier-3 initialiser and achieves `0/48` failures across clutter, low contrast, procedural glare, and touching/overlapping rigid shapes in `~80 ms` CPU once verified against a live frame (`H16`). Adding an image-sequence export just to run SAM 2 / SAM 3 / CoTracker at Tier B would test against a solved baseline. Revisit L3 only after Tier C physically based rendering (`R2`) introduces genuine material/shadow/motion-blur appearance shifts or multi-object self-occlusion in 3D stereo guidance.
+- **L4 (teach-and-repeat dense correspondence across variants) at Tier B — NO-GO (defer to Tier C):** While non-similarity part shape changes (`Bracket` aspect changes, new holes) defeat rigid `ShapeMatcher`, Tier B renders untextured uniform-albedo grey shapes with global sinusoidal shading, stripping out the semantic/textural cues needed for fair correspondence evaluation (`Q1c`/`Q1d`). Defer L4 to Tier C (`R2`) where surface markings, bevels, and physical appearance variation exist.
 
 ## Next experiments
 
-1. **Classical glare remedy** (cheap, tier B): add saturation-aware masking and outline template matching to the classical side and re-run the 49 scenes. If it closes the glare gap, L1 has no learned win left at tier B.
-2. **L5 / L1 at tier C**: the same protocol on physically rendered images of textured metal parts. This is the first place a learned result would mean something.
-3. **Touching and overlapping parts**: a case where no threshold yields one component per object; needs a small rasteriser extension (per-object grey level, occlusion order).
-4. **Distillation target (E4)**: if a learned step survives 1–3, train a small CNN student for that single step and measure it on the device.
+1. **Tier C (`R2`, T6) for L2–L5 and appearance-identified parts (`Q1c`/`Q1d`)**: re-evaluate zero-shot promptable segmentation, DINOv3 correspondence, and L3/L4 on physically rendered metallic/brushed scenes once `R2` lands.
+2. **Distillation target (`E4`)**: only after Tier C establishes a genuine learned win on untaught / open-vocabulary acquisition (or genuine semantic re-acquisition), distil the winning narrow proposal step for the i.MX 95 NPU.
 
 ## Survey: candidate model families
 
@@ -230,7 +262,7 @@ Embedded reference point: NXP documents the i.MX 95 NPU as an "eIQ Neutron N3-10
 - **Cost.** Depth Anything V2 Small 24.8 M parameters (relative depth only); Depth Anything 3 Small 34.3 M by the API (its README table says 0.08 B — sources disagree); Depth Pro 952 M, card: "2.25-megapixel depth map in 0.3 seconds on a standard GPU", metric without intrinsics.
 - **Licence.** Depth Anything V2 Small: `apache-2.0`; Base / Large: `cc-by-nc-4.0`. Depth Anything 3 Small / Base: `apache-2.0`; Large: `cc-by-nc-4.0`. Depth Pro: `apple-amlr`, research only. FoundationStereo: NVIDIA licence, research only (a commercial variant is offered through NGC).
 - **Papers.** Yang et al., 2024, arXiv 2406.09414; Lin et al., 2025, arXiv 2511.10647; Bochkovskii et al., 2024, arXiv 2410.02073; Wen et al., 2025, arXiv 2501.09898.
-- **Verdict: not relevant now.** The roadmap keeps stereo and learned depth out of scope; relative monocular depth cannot supply a metric stand-off, and the tier B images contain no depth cue at all. Reopen only with tier C and a task that lacks a range sensor.
+- **Verdict: revisit alongside Stereo (`F19–F22`) and Tier C (`R2`).** Calibrated stereo (wrist & ceiling) is now an active guidance track (`F19–F22`) providing exact metric depth and 3D surface normals across G1, G2, and G3; learned monocular/stereo depth remains deferred until Tier C and will only earn a place if it improves global initialization/recovery over calibrated triangulation (`Q9`).
 
 ### 7. Feature matching — LightGlue (+ SuperPoint / ALIKED / DISK), LoFTR / EfficientLoFTR, RoMa, MASt3R
 
@@ -251,5 +283,5 @@ Embedded reference point: NXP documents the i.MX 95 NPU as an "eIQ Neutron N3-10
 | Open-vocabulary detection | naming a part without a template | try later | meaningful only on tier C / R images |
 | Point tracking | fast channel under occlusion | try later | needs textured sequences |
 | 6D pose of novel objects | part pose for non-planar parts | not relevant now | planar tasks; needs 3D model and mostly depth |
-| Monocular / stereo depth | stand-off, surface | not relevant now | out of scope; no depth cue in tier B |
+| Monocular / stereo depth | stand-off, surface | defer learned; stereo active (`F19–F22`) | calibrated stereo active for G1–G3; learned depth waits for tier C |
 | Feature matching | rigid teach-and-repeat | try later | needs textured parts |

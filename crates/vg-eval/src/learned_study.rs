@@ -26,21 +26,25 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::{Pose2D, m_to_mm, mm_to_m};
 use vg_core::{CalibrationBridge, DeterministicRng};
 use vg_perception::{
-    ClassicalOtsuProvider, ContourExtractConfig, FlattenConfig, HybridPriorConfig,
-    JsonFilePriorProvider, PriorProposal, RegionPriorProvider, ShapeSelectOtsuProvider, TaskPrompt,
-    extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
+    ClassicalOtsuProvider, ContourExtractConfig, FlattenConfig, GlareSuppressConfig,
+    HybridPriorConfig, JsonFilePriorProvider, OutlineMatchPriorProvider, PriorProposal,
+    RegionPriorProvider, ShapeSelectOtsuProvider, TaskPrompt, extract_contour_from_prior,
+    extract_unknown_contour, lift_coarse_prior_only,
 };
 use vg_sim::raster::GlareSpot;
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell, render_planar_image,
+    PartRenderStyle, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell,
+    render_planar_image,
 };
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
 use crate::hybrid_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
+use crate::metrics::wilson_interval_95;
 use crate::replay_dataset::save_gray_png;
 use crate::scenarios::{ScenarioConfig, ScenarioId};
+use crate::studies::exact_sign_test_p_value;
 
 /// Study identifier used in file names and manifests.
 pub const L1_STUDY_ID: &str = "l1_clutter";
@@ -57,6 +61,27 @@ pub const FINGERPRINT_GRID: [usize; 2] = [8, 6];
 const OFFSET_MM: f32 = -3.0;
 /// Minimum depth inside the part of the simulated operator click (mm).
 const CLICK_MIN_DEPTH_MM: f64 = 6.0;
+
+/// Options controlling scene generation and classical comparator rows in [`run_l1_study_with_options`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct L1StudyOptions {
+    /// Tier B shading model (`Shading::Flat` default preserves original frozen L1 study; `Shading::Lit` for C10).
+    pub shading: Shading,
+    /// When `true`, include the M2 `Q1a` classical glare-remedy baselines (`GlareSuppressConfig` + `OutlineMatchPriorProvider`).
+    pub include_q1a: bool,
+    /// When `true`, append the M2 `Q1b` `"overlap"` family (16 touching/overlapping multi-part scenes).
+    pub include_overlap: bool,
+}
+
+impl Default for L1StudyOptions {
+    fn default() -> Self {
+        Self {
+            shading: Shading::Flat,
+            include_q1a: false,
+            include_overlap: false,
+        }
+    }
+}
 
 /// Development split (used to choose prompts and parameters) or held-out split (run once,
 /// after the gate was frozen).
@@ -358,7 +383,7 @@ fn sample_distractor(rng: &mut DeterministicRng, target: TargetKind) -> PlanarSh
     }
 }
 
-fn sample_render(rng: &mut DeterministicRng, family: &str) -> RenderConfig {
+fn sample_render(rng: &mut DeterministicRng, family: &str, shading: Shading) -> RenderConfig {
     let low = family == "low_contrast";
     let bg = if low {
         rng.uniform_range(70.0, 95.0)
@@ -394,8 +419,7 @@ fn sample_render(rng: &mut DeterministicRng, family: &str) -> RenderConfig {
         texture_freq_per_mm: rng.uniform_range(0.15, 0.30),
         glare_spots: Vec::new(),
         motion_blur_samples: 1,
-        // L1 is frozen on the flat model: its recorded results depend on it.
-        shading: Shading::Flat,
+        shading,
     }
 }
 
@@ -439,12 +463,187 @@ fn layout_is_valid(ctx: &Ctx, pose: &Pose2D, scene: &SceneShapeSpec) -> Result<b
     Ok(true)
 }
 
+fn all_parts_in_frame(ctx: &Ctx, pose: &Pose2D, scene: &SceneShapeSpec) -> Result<bool> {
+    const MARGIN_PX: f64 = 14.0;
+    let (w, h) = (ctx.cache.width() as f64, ctx.cache.height() as f64);
+    let mut shapes: Vec<(&PlanarShape, [f64; 2])> = vec![(&scene.primary, [0.0, 0.0])];
+    shapes.extend(scene.distractors.iter().map(|(s, o)| (s, *o)));
+    for (s, o) in shapes {
+        for p in ordered_true_boundary_mm(s, 2.0) {
+            let Some(uv) =
+                ctx.project_table_mm(obj_to_table_mm(pose, [p[0] + o[0], p[1] + o[1]]))?
+            else {
+                return Ok(false);
+            };
+            if uv[0] < MARGIN_PX
+                || uv[1] < MARGIN_PX
+                || uv[0] > w - MARGIN_PX
+                || uv[1] > h - MARGIN_PX
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn generate_overlap_scene(
+    ctx: &Ctx,
+    index: usize,
+    split: StudySplit,
+    seed: u64,
+    shading: Shading,
+) -> Result<L1Scene> {
+    let target = if index.is_multiple_of(2) {
+        TargetKind::Kidney
+    } else {
+        TargetKind::Bracket
+    };
+    let primary = target.shape();
+    let primary_boundary = ordered_true_boundary_mm(&primary, 2.0);
+    let mut interior_pts = Vec::new();
+    let mut x = -70.0_f64;
+    while x <= 70.0 {
+        let mut y = -70.0_f64;
+        while y <= 70.0 {
+            if primary.sdf_mm([x, y]) < -CLICK_MIN_DEPTH_MM {
+                interior_pts.push([x, y]);
+            }
+            y += 2.0;
+        }
+        x += 2.0;
+    }
+
+    let mut rng = DeterministicRng::new(seed ^ 0x4F56_4552_4C41_5031);
+    for _ in 0..5000 {
+        let pose = Pose2D::from_mm_deg(
+            rng.uniform_range(-70.0, 70.0),
+            rng.uniform_range(-45.0, 45.0),
+            rng.uniform_range(-180.0, 180.0),
+        );
+        // Pick primary-adjacent distractor 0 that touches or mildly overlaps primary.
+        let touch_shape = sample_distractor(&mut rng, target);
+        let touch_boundary = ordered_true_boundary_mm(&touch_shape, 3.0);
+        if touch_boundary.len() < 16 {
+            continue;
+        }
+        let anchor_p = primary_boundary[((rng.uniform01() * primary_boundary.len() as f64)
+            as usize)
+            .min(primary_boundary.len() - 1)];
+        let (_, _, cw_t) = primary.nearest_boundary_and_tangent_mm(anchor_p);
+        let out_n = [-cw_t[1], cw_t[0]];
+        let radial = rng.uniform_range(18.0, 52.0);
+        let tangent_jitter = rng.uniform_range(-20.0, 20.0);
+        let touch_off = [
+            anchor_p[0] + radial * out_n[0] + tangent_jitter * cw_t[0],
+            anchor_p[1] + radial * out_n[1] + tangent_jitter * cw_t[1],
+        ];
+
+        // Verify touching/overlapping gap in [-10.0, +1.5] mm and >= 65% visible interior.
+        let mut min_dist = f64::INFINITY;
+        for q in &touch_boundary {
+            min_dist = min_dist.min(primary.sdf_mm([q[0] + touch_off[0], q[1] + touch_off[1]]));
+        }
+        for p in &primary_boundary {
+            min_dist = min_dist.min(touch_shape.sdf_mm([p[0] - touch_off[0], p[1] - touch_off[1]]));
+        }
+        if !(-10.0..=1.5).contains(&min_dist) {
+            continue;
+        }
+        let unoccluded_interior = interior_pts
+            .iter()
+            .filter(|p| touch_shape.sdf_mm([p[0] - touch_off[0], p[1] - touch_off[1]]) > 3.0)
+            .count();
+        if unoccluded_interior * 100 < interior_pts.len() * 65 || unoccluded_interior < 30 {
+            continue;
+        }
+
+        let z_order_0 = if index.is_multiple_of(2) { -1 } else { 1 };
+        let fg_sign_0 = if rng.bernoulli(0.5) { 1.0 } else { -1.0 };
+        let style_0 = PartRenderStyle {
+            fg_dn_offset: fg_sign_0 * rng.uniform_range(20.0, 38.0),
+            z_order: z_order_0,
+        };
+
+        let mut distractors = vec![(touch_shape, touch_off)];
+        let mut styles = vec![style_0];
+
+        let n_extra = if rng.bernoulli(0.5) { 1 } else { 2 };
+        let mut extra_ok = true;
+        for _ in 0..n_extra {
+            let mut placed = false;
+            for _attempt in 0..60 {
+                let eshape = sample_distractor(&mut rng, target);
+                let ebound = ordered_true_boundary_mm(&eshape, 3.0);
+                if ebound.len() < 16 {
+                    continue;
+                }
+                let p_table = [
+                    rng.uniform_range(-195.0, 195.0),
+                    rng.uniform_range(-135.0, 135.0),
+                ];
+                let eoff = table_to_obj_mm(&pose, p_table);
+                let clear_primary = ebound
+                    .iter()
+                    .all(|q| primary.sdf_mm([q[0] + eoff[0], q[1] + eoff[1]]) >= 10.0)
+                    && primary_boundary
+                        .iter()
+                        .all(|p| eshape.sdf_mm([p[0] - eoff[0], p[1] - eoff[1]]) >= 10.0);
+                let clear_others = distractors.iter().all(|(os, oo)| {
+                    ebound.iter().all(|q| {
+                        os.sdf_mm([q[0] + eoff[0] - oo[0], q[1] + eoff[1] - oo[1]]) >= 10.0
+                    })
+                });
+                if clear_primary && clear_others {
+                    let sign = if rng.bernoulli(0.5) { 1.0 } else { -1.0 };
+                    distractors.push((eshape, eoff));
+                    styles.push(PartRenderStyle {
+                        fg_dn_offset: sign * rng.uniform_range(14.0, 32.0),
+                        z_order: 0,
+                    });
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                extra_ok = false;
+                break;
+            }
+        }
+        if !extra_ok {
+            continue;
+        }
+
+        let scene = SceneShapeSpec {
+            primary: primary.clone(),
+            distractors,
+            distractor_styles: styles,
+        };
+        if !all_parts_in_frame(ctx, &pose, &scene)? {
+            continue;
+        }
+        let render = sample_render(&mut rng, "overlap", shading);
+        return Ok(L1Scene {
+            id: format!("l1_overlap_{index:02}"),
+            split,
+            family: "overlap".to_owned(),
+            seed,
+            target,
+            table_pose_obj: pose,
+            scene,
+            render,
+        });
+    }
+    bail!("could not place a valid overlap scene for seed {seed}")
+}
+
 fn generate_scene(
     ctx: &Ctx,
     family: &str,
     index: usize,
     split: StudySplit,
     seed: u64,
+    shading: Shading,
 ) -> Result<L1Scene> {
     let target = if index.is_multiple_of(2) {
         TargetKind::Kidney
@@ -471,11 +670,12 @@ fn generate_scene(
         let scene = SceneShapeSpec {
             primary: target.shape(),
             distractors,
+            distractor_styles: Vec::new(),
         };
         if !layout_is_valid(ctx, &pose, &scene)? {
             continue;
         }
-        let mut render = sample_render(&mut rng, family);
+        let mut render = sample_render(&mut rng, family, shading);
         if family == "glare" {
             let boundary = ordered_true_boundary_mm(&scene.primary, 2.0);
             let k = ((rng.uniform01() * boundary.len() as f64) as usize).min(boundary.len() - 1);
@@ -517,7 +717,7 @@ const PER_FAMILY: usize = 16;
 const DEV_PER_FAMILY: usize = 4;
 const FAMILIES: [&str; 3] = ["clutter", "low_contrast", "glare"];
 
-fn build_scenes(ctx: &Ctx) -> Result<Vec<L1Scene>> {
+fn build_scenes_with_options(ctx: &Ctx, opts: L1StudyOptions) -> Result<Vec<L1Scene>> {
     let e2_cfg = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
     let (e2_scene, e2_render) = e2_cluttered_scene_and_render(&e2_cfg.render);
     let mut scenes = vec![L1Scene {
@@ -528,9 +728,8 @@ fn build_scenes(ctx: &Ctx) -> Result<Vec<L1Scene>> {
         target: TargetKind::Kidney,
         table_pose_obj: e2_cfg.initial_object_pose,
         scene: e2_scene,
-        // The E2 frame as L1 recorded it: the flat model (the E2 ablation itself is lit).
         render: RenderConfig {
-            shading: Shading::Flat,
+            shading: opts.shading,
             ..e2_render
         },
     }];
@@ -542,20 +741,36 @@ fn build_scenes(ctx: &Ctx) -> Result<Vec<L1Scene>> {
                 StudySplit::Heldout
             };
             let seed = 7000 + (f * 100 + i) as u64;
-            scenes.push(generate_scene(ctx, family, i, split, seed)?);
+            scenes.push(generate_scene(ctx, family, i, split, seed, opts.shading)?);
+        }
+    }
+    if opts.include_overlap {
+        for i in 0..PER_FAMILY {
+            let split = if i < DEV_PER_FAMILY {
+                StudySplit::Dev
+            } else {
+                StudySplit::Heldout
+            };
+            let seed = 7300 + i as u64;
+            scenes.push(generate_overlap_scene(ctx, i, split, seed, opts.shading)?);
         }
     }
     Ok(scenes)
+}
+
+/// Generate the seeded scene list with configurable [`L1StudyOptions`].
+pub fn l1_scenes_with_options(opts: L1StudyOptions) -> Result<Vec<L1Scene>> {
+    build_scenes_with_options(&Ctx::new()?, opts)
 }
 
 /// The seeded scene list of the L1 study: the E2 cluttered frame plus 16 scenes in each of
 /// three families (`clutter`, `low_contrast`, `glare`); the first four of each family and
 /// the E2 frame are the development split (13), the rest the held-out split (36).
 pub fn l1_scenes() -> Result<Vec<L1Scene>> {
-    build_scenes(&Ctx::new()?)
+    l1_scenes_with_options(L1StudyOptions::default())
 }
 
-fn reference_scene(target: TargetKind) -> L1Scene {
+fn reference_scene(target: TargetKind, shading: Shading) -> L1Scene {
     L1Scene {
         id: format!("reference_{}", target.slug()),
         split: StudySplit::Dev,
@@ -573,7 +788,7 @@ fn reference_scene(target: TargetKind) -> L1Scene {
             fg_texture_amp_dn: 10.0,
             bg_texture_amp_dn: 14.0,
             texture_freq_per_mm: 0.24,
-            shading: Shading::Flat,
+            shading,
             ..RenderConfig::default()
         },
     }
@@ -610,14 +825,26 @@ fn operator_click(ctx: &Ctx, scene: &L1Scene) -> Result<[f32; 2]> {
         let mut y = -80.0_f64;
         while y <= 80.0 {
             if shape.sdf_mm([x, y]) < -CLICK_MIN_DEPTH_MM {
-                interior.push([x, y]);
+                let occluded =
+                    scene
+                        .scene
+                        .distractors
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, (dshape, doff))| {
+                            scene.scene.distractor_style(idx).z_order > 0
+                                && dshape.sdf_mm([x - doff[0], y - doff[1]]) <= 3.0
+                        });
+                if !occluded {
+                    interior.push([x, y]);
+                }
             }
             y += 1.0;
         }
         x += 1.0;
     }
     if interior.is_empty() {
-        bail!("part has no interior deeper than {CLICK_MIN_DEPTH_MM} mm");
+        bail!("part has no unoccluded interior deeper than {CLICK_MIN_DEPTH_MM} mm");
     }
     let mut rng = DeterministicRng::new(scene.seed ^ 0x0C11_C4B5);
     let k = ((rng.uniform01() * interior.len() as f64) as usize).min(interior.len() - 1);
@@ -642,15 +869,15 @@ fn scene_meta(ctx: &Ctx, scene: &L1Scene, img: &Image<u8>) -> Result<L1SceneMeta
     })
 }
 
-/// Render every scene and teach image of the L1 study into `out_dir` (`scenes/*.png`,
-/// `reference/*.png`) and write `scenes.json`, the truth-free index the sidecar reads.
-pub fn write_l1_scenes(out_dir: &Path) -> Result<L1ScenesIndex> {
+/// Render every scene and teach image of the L1 study with configurable [`L1StudyOptions`]
+/// into `out_dir` (`scenes/*.png`, `reference/*.png`) and write `scenes.json`.
+pub fn write_l1_scenes_with_options(out_dir: &Path, opts: L1StudyOptions) -> Result<L1ScenesIndex> {
     let ctx = Ctx::new()?;
     std::fs::create_dir_all(out_dir.join("scenes"))?;
     std::fs::create_dir_all(out_dir.join("reference"))?;
     let mut references = Vec::new();
     for target in [TargetKind::Kidney, TargetKind::Bracket] {
-        let img = ctx.render(&reference_scene(target));
+        let img = ctx.render(&reference_scene(target, opts.shading));
         let rel = format!("reference/{}.png", target.slug());
         save_gray_png(&out_dir.join(&rel), &img)?;
         references.push(L1ReferenceMeta {
@@ -660,7 +887,7 @@ pub fn write_l1_scenes(out_dir: &Path) -> Result<L1ScenesIndex> {
         });
     }
     let mut scenes = Vec::new();
-    for scene in build_scenes(&ctx)? {
+    for scene in build_scenes_with_options(&ctx, opts)? {
         let img = ctx.render(&scene);
         let meta = scene_meta(&ctx, &scene, &img)?;
         save_gray_png(&out_dir.join(&meta.image), &img)?;
@@ -679,6 +906,12 @@ pub fn write_l1_scenes(out_dir: &Path) -> Result<L1ScenesIndex> {
         format!("{}\n", serde_json::to_string_pretty(&index)?),
     )?;
     Ok(index)
+}
+
+/// Render every scene and teach image of the L1 study into `out_dir` (`scenes/*.png`,
+/// `reference/*.png`) and write `scenes.json`, the truth-free index the sidecar reads.
+pub fn write_l1_scenes(out_dir: &Path) -> Result<L1ScenesIndex> {
+    write_l1_scenes_with_options(out_dir, L1StudyOptions::default())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -881,15 +1114,20 @@ struct Truth {
     target: PlanarShape,
     boundary_obj_mm: Vec<[f64; 2]>,
     distractors: Vec<(PlanarShape, [f64; 2])>,
+    distractor_z_orders: Vec<i32>,
     pose: Pose2D,
 }
 
 impl Truth {
     fn of(scene: &L1Scene) -> Self {
+        let distractor_z_orders = (0..scene.scene.distractors.len())
+            .map(|i| scene.scene.distractor_style(i).z_order)
+            .collect();
         Self {
             boundary_obj_mm: ordered_true_boundary_mm(&scene.scene.primary, 1.0),
             target: scene.scene.primary.clone(),
             distractors: scene.scene.distractors.clone(),
+            distractor_z_orders,
             pose: scene.table_pose_obj,
         }
     }
@@ -971,11 +1209,16 @@ impl Truth {
             }
             c
         };
+        for (idx, (shape, off)) in self.distractors.iter().enumerate() {
+            if self.distractor_z_orders[idx] > 0 && inside(&project(shape, *off)?) {
+                return Ok("distractor");
+            }
+        }
         if inside(&project(&self.target, [0.0, 0.0])?) {
             return Ok("part");
         }
-        for (shape, off) in &self.distractors {
-            if inside(&project(shape, *off)?) {
+        for (idx, (shape, off)) in self.distractors.iter().enumerate() {
+            if self.distractor_z_orders[idx] <= 0 && inside(&project(shape, *off)?) {
                 return Ok("distractor");
             }
         }
@@ -1066,42 +1309,48 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, f64) {
     (out, t0.elapsed().as_secs_f64() * 1000.0)
 }
 
-/// Evaluate every acquisition method of the L1 study.
-///
-/// `priors_dir` is a frozen learned-prior directory (`manifest.json` plus one
-/// [`PriorProposal`] file per scene and method); without it only the classical and
-/// simulated rows are produced. `split` restricts the scenes.
-///
-/// Rows (stage `alone` = proposal lifted to the table plane as is; `refined` = proposal
-/// plus the classical two-pass subpixel refinement of `extract_contour_from_prior`;
-/// `native` = the classical pipeline's own refinement):
-///
-/// - `classical_otsu_largest:native` — `extract_unknown_contour` without a prompt (the
-///   existing E2 baseline: largest thresholded component);
-/// - `classical_flat_shape_select` — illumination flattening, threshold and
-///   [`ShapeSelectOtsuProvider`] taught from the teach image (the strongest cheap classical
-///   alternative);
-/// - `classical_flat_click` — flattening, threshold and the component containing the
-///   operator click;
-/// - `truth_perturbed_sim` — the simulated prior (reference only; derived from truth);
-/// - one pair of rows per learned method in the manifest, and for methods that output a
-///   selection point, `<method>+otsu_component`: the thresholded component at that point.
+/// Evaluate every acquisition method of the L1 study (default `L1StudyOptions`: `Shading::Flat`).
 pub fn run_l1_study(priors_dir: Option<&Path>, split: Option<StudySplit>) -> Result<L1StudyReport> {
+    run_l1_study_with_options(priors_dir, split, L1StudyOptions::default())
+}
+
+/// Evaluate every acquisition method of the L1 study under [`L1StudyOptions`].
+pub fn run_l1_study_with_options(
+    priors_dir: Option<&Path>,
+    split: Option<StudySplit>,
+    opts: L1StudyOptions,
+) -> Result<L1StudyReport> {
     let ctx = Ctx::new()?;
     let assumed = ctx.cell.assumed_calibration();
     let manifest = priors_dir.map(LearnedPriorManifest::load).transpose()?;
     let hybrid_cfg = HybridPriorConfig::default();
 
     let mut selectors = BTreeMap::new();
+    let mut glare_selectors = BTreeMap::new();
+    let mut outline_matchers = BTreeMap::new();
     for target in [TargetKind::Kidney, TargetKind::Bracket] {
-        let teach_img = ctx.render(&reference_scene(target));
+        let teach_img = ctx.render(&reference_scene(target, opts.shading));
         selectors.insert(
             target,
             ShapeSelectOtsuProvider::teach(&teach_img, Some(FlattenConfig::default()))?,
         );
+        if opts.include_q1a {
+            let mut glare_sel =
+                ShapeSelectOtsuProvider::teach(&teach_img, Some(FlattenConfig::default()))?;
+            glare_sel.glare_suppress = Some(GlareSuppressConfig::default());
+            glare_selectors.insert(target, glare_sel);
+            outline_matchers.insert(
+                target,
+                OutlineMatchPriorProvider::teach(
+                    &teach_img,
+                    Some(FlattenConfig::default()),
+                    Some(225),
+                )?,
+            );
+        }
     }
 
-    let scenes: Vec<L1Scene> = build_scenes(&ctx)?
+    let scenes: Vec<L1Scene> = build_scenes_with_options(&ctx, opts)?
         .into_iter()
         .filter(|s| split.is_none_or(|sp| s.split == sp))
         .collect();
@@ -1206,6 +1455,49 @@ pub fn run_l1_study(priors_dir: Option<&Path>, split: Option<StudySplit>) -> Res
             ms,
             None,
         );
+
+        if opts.include_q1a {
+            let glare_click = ClassicalOtsuProvider {
+                strict_hint: true,
+                flatten: Some(FlattenConfig::default()),
+                glare_suppress: Some(GlareSuppressConfig::default()),
+                ..ClassicalOtsuProvider::default()
+            };
+            let (p, ms) = timed(|| glare_click.propose(&img, &click_prompt(click)));
+            push_pair(
+                &mut rows,
+                "classical_glare_mask_click",
+                "classical",
+                "click",
+                p.as_ref().ok(),
+                ms,
+                None,
+            );
+
+            let (p, ms) =
+                timed(|| glare_selectors[&scene.target].propose(&img, &TaskPrompt::default()));
+            push_pair(
+                &mut rows,
+                "classical_glare_mask_shape_select",
+                "classical",
+                "reference_image",
+                p.as_ref().ok(),
+                ms,
+                None,
+            );
+
+            let (p, ms) =
+                timed(|| outline_matchers[&scene.target].propose(&img, &TaskPrompt::default()));
+            push_pair(
+                &mut rows,
+                "classical_outline_match",
+                "classical",
+                "reference_image",
+                p.as_ref().ok(),
+                ms,
+                None,
+            );
+        }
 
         // 4) Simulated prior (derived from truth and perturbed; reference only).
         let mut base_px = Vec::new();
@@ -1433,30 +1725,27 @@ pub struct L1GateOutcome {
     pub accuracy_not_degraded: bool,
     /// Gate result: (a) and (b).
     pub pass: bool,
+    /// Exact two-sided binomial sign-test p-value on discordant pairs (learned-only vs comparator-only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_test_p_value: Option<f64>,
+    /// Wilson 95% confidence interval for the learned failure rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_rate_wilson_95: Option<[f64; 2]>,
 }
 
-/// Evaluate the L1 gate on a report (intended for the held-out split).
-///
-/// For every learned `:refined` row the comparator is the strongest classical row that
-/// receives the same kind of operator input: `classical_flat_click:refined` for
-/// click-prompted methods and `classical_flat_shape_select:refined` for methods taught
-/// once per part (a reference image or a text phrase). The gate passes when the learned
-/// row (a) fails on strictly fewer scenes and (b) has a mean refined RMS on the scenes
-/// both acquire that is at most [`L1_GATE_RMS_TOLERANCE_MM`] above the comparator's.
-#[must_use]
-pub fn l1_gate(report: &L1StudyReport) -> Vec<L1GateOutcome> {
-    let find = |key: &str| report.rows.iter().find(|r| r.row == key);
+fn evaluate_l1_gate_with_selector<F>(
+    report: &L1StudyReport,
+    pick_comparator: F,
+) -> Vec<L1GateOutcome>
+where
+    F: for<'a> Fn(&'a L1StudyReport, &'a L1MethodSummary) -> Option<&'a L1MethodSummary>,
+{
     let mut out = Vec::new();
     for row in &report.rows {
         if !row.row.ends_with(":refined") || !row.prior_source.starts_with("learned") {
             continue;
         }
-        let comparator_key = if row.prompt_kind == "click" {
-            "classical_flat_click:refined"
-        } else {
-            "classical_flat_shape_select:refined"
-        };
-        let Some(cmp) = find(comparator_key) else {
+        let Some(cmp) = pick_comparator(report, row) else {
             continue;
         };
         let ok = |o: &L1SceneOutcome| o.status == AcquisitionStatus::Success;
@@ -1479,9 +1768,11 @@ pub fn l1_gate(report: &L1StudyReport) -> Vec<L1GateOutcome> {
             (Some(l), Some(c)) => l <= c + L1_GATE_RMS_TOLERANCE_MM,
             _ => false,
         };
+        let p_val = exact_sign_test_p_value(l_only, l_only + c_only);
+        let [w_lo, w_hi] = wilson_interval_95(row.failures, row.n);
         out.push(L1GateOutcome {
             row: row.row.clone(),
-            comparator: comparator_key.to_owned(),
+            comparator: cmp.row.clone(),
             n: row.n,
             failures: row.failures,
             comparator_failures: cmp.failures,
@@ -1493,9 +1784,55 @@ pub fn l1_gate(report: &L1StudyReport) -> Vec<L1GateOutcome> {
             lower_failure_rate: lower,
             accuracy_not_degraded: accurate,
             pass: lower && accurate,
+            sign_test_p_value: Some(p_val),
+            failure_rate_wilson_95: Some([w_lo, w_hi]),
         });
     }
     out
+}
+
+/// Evaluate the L1 gate on a report (intended for the held-out split).
+///
+/// For every learned `:refined` row the comparator is the strongest classical row that
+/// receives the same kind of operator input: `classical_flat_click:refined` for
+/// click-prompted methods and `classical_flat_shape_select:refined` for methods taught
+/// once per part (a reference image or a text phrase). The gate passes when the learned
+/// row (a) fails on strictly fewer scenes and (b) has a mean refined RMS on the scenes
+/// both acquire that is at most [`L1_GATE_RMS_TOLERANCE_MM`] above the comparator's.
+#[must_use]
+pub fn l1_gate(report: &L1StudyReport) -> Vec<L1GateOutcome> {
+    evaluate_l1_gate_with_selector(report, |rep, row| {
+        let comparator_key = if row.prompt_kind == "click" {
+            "classical_flat_click:refined"
+        } else {
+            "classical_flat_shape_select:refined"
+        };
+        rep.rows.iter().find(|r| r.row == comparator_key)
+    })
+}
+
+/// Evaluate the M2 gate comparing every learned `:refined` row against the **strongest**
+/// available classical `:refined` row with matching operator input (`click` vs
+/// `reference_image`/`text`), including any Q1a classical glare remedies when present.
+#[must_use]
+pub fn l1_gate_best_classical(report: &L1StudyReport) -> Vec<L1GateOutcome> {
+    evaluate_l1_gate_with_selector(report, |rep, row| {
+        let wants_click = row.prompt_kind == "click";
+        rep.rows
+            .iter()
+            .filter(|r| {
+                r.prior_source == "classical"
+                    && r.row.ends_with(":refined")
+                    && ((wants_click && r.prompt_kind == "click")
+                        || (!wants_click && r.prompt_kind == "reference_image"))
+            })
+            .min_by_key(|r| {
+                (
+                    r.failures,
+                    r.rms_mean_mm.map_or(u64::MAX, |v| (v * 1e6) as u64),
+                )
+            })
+    })
 }
 
 /// Format gate outcomes as a Markdown table.
@@ -1504,12 +1841,12 @@ pub fn format_l1_gate_markdown(gate: &[L1GateOutcome]) -> String {
     let f = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |x| format!("{x:.3}"));
     let mut s = String::from(
         "| Learned row | Comparator | Failures | Comparator failures | Learned-only / comparator-only \
-         successes | RMS on common (mm) | Comparator RMS on common (mm) | (a) fewer failures | \
-         (b) accuracy kept | Gate |\n|---|---|---:|---:|---:|---:|---:|---|---|---|\n",
+         successes | RMS on common (mm) | Comparator RMS on common (mm) | Sign p | (a) fewer failures | \
+         (b) accuracy kept | Gate |\n|---|---|---:|---:|---:|---:|---:|---:|---|---|---|\n",
     );
     for g in gate {
         s.push_str(&format!(
-            "| `{}` | `{}` | {}/{} | {}/{} | {} / {} | {} (n={}) | {} | {} | {} | **{}** |\n",
+            "| `{}` | `{}` | {}/{} | {}/{} | {} / {} | {} (n={}) | {} | {} | {} | {} | **{}** |\n",
             g.row,
             g.comparator,
             g.failures,
@@ -1521,6 +1858,8 @@ pub fn format_l1_gate_markdown(gate: &[L1GateOutcome]) -> String {
             f(g.rms_mean_common_mm),
             g.common_successes,
             f(g.comparator_rms_mean_common_mm),
+            g.sign_test_p_value
+                .map_or_else(|| "—".to_owned(), |p| format!("{p:.4}")),
             if g.lower_failure_rate { "yes" } else { "no" },
             if g.accuracy_not_degraded { "yes" } else { "no" },
             if g.pass { "pass" } else { "fail" },
@@ -1593,7 +1932,7 @@ mod tests {
     #[test]
     fn scenes_index_carries_no_truth_fields() {
         let ctx = Ctx::new().unwrap();
-        let scene = &build_scenes(&ctx).unwrap()[1];
+        let scene = &build_scenes_with_options(&ctx, L1StudyOptions::default()).unwrap()[1];
         let img = ctx.render(scene);
         let meta = scene_meta(&ctx, scene, &img).unwrap();
         let json = serde_json::to_value(&meta).unwrap();

@@ -375,9 +375,32 @@ Reading, in short:
 
 Device dependence: the full export was repeated on Apple MPS (float32) and compared with the committed CPU files. All 245 (scene, method) results are the same: identical status, identical polygons vertex for vertex, identical DINOv3 selection points; scores differ by at most 1.2 × 10⁻⁵. A second CPU run of the 13 development scenes also reproduced the polygons exactly. MPS is about twice as fast (mean per image: DINOv3 0.21 s, DINOv3 + SAM 2.1 0.33 s, SAM 2.1 click 0.12 s, SAM 3 click 1.4 s, SAM 3 text 1.5 s). This was measured on one machine with one library set (torch 2.15.0, transformers 5.25.1); it is not a guarantee for other hardware, CUDA or other library versions — float differences that happen not to cross a mask threshold here could cross it elsewhere. Only `wall_ms` and `exported_utc` change between runs.
 
-This study is pinned to the flat shading model (`Shading::Flat`, bit-identical to the renderer it was recorded with); it was not re-measured under the lit model of ADR 0012, and its scenes differ from the default tier B images (backlog C10).
+This baseline study is pinned to the flat shading model (`Shading::Flat`). The **Milestone M2** update (`Q1a, Q1b, C10`) below re-evaluates the classical glare remedies and extends the full 5-model export to `Shading::Lit` plus 16 touching/overlapping scenes.
 
-Not done: any tier C/R image; closed-loop use of a learned prior; a classical glare remedy; touching or overlapping parts; more than two part shapes; any embedded-device timing.
+#### M2 Update — `Q1a` Classical Glare Remedies, `Q1b` Overlapping Parts, & `C10` `Shading::Lit` (`vg-cli learned-eval --priors assets/priors/learned/l1_clutter_lit --shading lit --include-overlap --split heldout --q1a`, tier B, release)
+
+- **Flat held-out (`N = 36`, `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout --q1a`):**
+  - `classical_glare_mask_click:refined` / `classical_glare_mask_shape_select:refined` (`GlareSuppressConfig`: Otsu `< 225` DN, foreground MAD upper fence, hole fill, `close_radius = 2`): **`12/36`** failures (`0.122 mm` mean RMS; negative result — boundary glare skirts match part intensity and still merge into the mask).
+  - `classical_outline_match:refined` (`OutlineMatchPriorProvider`: taught masked 360° `ShapeModel`, `flatten` + `225` DN clamp, `75.6 ms` CPU): **`0/36`** failures (`95%` Wilson CI `[0.0%, 9.6%]`, mean RMS `0.135 mm`, p95 max `0.439 mm`), defeating every teach/text learned row (`dinov3_ref` `18/36` `p=0.0000`, `dinov3_ref_sam2` `10/36` `p=0.0020`, `sam3_text` `7/36` `p=0.0156`). Without a teach template, `sam2_click` (`3/36`, `p=0.0215`) and `sam3_click` (`3/36`, `p=0.0078`) still beat `classical_flat_click` (`11/36`).
+- **Lit + Overlap held-out (`N = 48`: 36 non-overlap + 12 `overlap`, seeds `7004–7015, 7104–7115, 7204–7215, 7304–7315`, Apple MPS `float32` export in `assets/priors/learned/l1_clutter_lit/`, replayed deterministically in Rust without Python):**
+
+| Method (`:refined` or `:native`) | Operator input | Lit non-overlap (`36`) | `clutter` (`12`) | `low_contrast` (`12`) | `glare` (`12`) | `overlap` (`12`) | Total `N=48` [95% Wilson CI] | RMS mean (mm) | Model / Rust ms |
+|---|---|---:|---:|---:|---:|---:|---|---:|---|
+| `classical_otsu_largest:native` | none | 26/36 | 6 | 8 | 12 | 12 | 38/48 [65.7%, 88.3%] | 0.203 | — / 8.0 |
+| `classical_flat_shape_select:refined` | teach image | 11/36 | 0 | 0 | 11 | 12 | 23/48 [34.5%, 61.7%] | 0.205 | — / 11.2 |
+| `classical_flat_click:refined` | click | 11/36 | 0 | 0 | 11 | 12 | 23/48 [34.5%, 61.7%] | 0.205 | — / 14.5 |
+| `classical_glare_mask_click:refined` | click | 12/36 | 0 | 0 | 12 | 12 | 24/48 [36.3%, 63.7%] | 0.160 | — / 18.8 |
+| `classical_outline_match:refined` | teach image | **0/36** | **0** | **0** | **0** | **0** | **0/48** [0.0%, 7.4%] | 0.196 | — / 80.3 |
+| `sam3_click:refined` | click | 1/36 | 0 | 0 | 1 | 2 | **3/48** [2.1%, 16.8%] | 0.218 | 1380 / 8.5 |
+| `sam2_click:refined` | click | 2/36 | 0 | 1 | 1 | 3 | **5/48** [4.5%, 22.2%] | 0.219 | 122 / 8.6 |
+| `sam3_text:refined` | text phrase | 5/36 | 0 | 2 | 3 | 4 | 9/48 [10.2%, 31.9%] | 0.186 | 1517 / 7.5 |
+| `dinov3_ref_sam2:refined` | teach image | 8/36 | 1 | 3 | 4 | 7 | 15/48 [19.9%, 45.3%] | 0.185 | 325 / 8.5 |
+| `dinov3_ref:refined` | teach image | 15/36 | 1 | 4 | 10 | 12 | 27/48 [42.3%, 69.3%] | 0.515 | 203 / 9.5 |
+
+- **Gate outcome (`l1_gate_best_classical`, `N = 48`):** With a teach template, `classical_outline_match:refined` beats every teach/text learned method (`0/48`, sign test `p = 0.0000`..`0.0039`). Without a teach template (one operator click on an unseen shape), `sam3_click:refined` (`3/48`, `20/0` wins, `p = 0.0000`) and `sam2_click:refined` (`5/48`, `19/1` wins, `p = 0.0000`) beat click thresholding (`23/48`, which merges `12/12` overlapping parts) at equal or better refined accuracy (`0.153–0.156` vs `0.204–0.205 mm` common RMS).
+- **L3/L4 Tier B verdict ([`docs/research/learned-vision-track.md`](../research/learned-vision-track.md)):** **No-go** for L3 and L4 at tier B because `ShapeMatcher` already solves L1 clutter/low-contrast/glare/overlap cleanly (`0/48`) and Tier B lacks material appearance cues; defer L3/L4 to Tier C (`R2`, `T6`).
+
+Not done: any tier C/R image; closed-loop use of a learned prior; more than two target shapes; any embedded-device timing.
 
 ## Robot meshes in the Studio (roadmap R1; visual only, no effect on any result)
 
@@ -402,13 +425,12 @@ Not done: any tier C/R image; closed-loop use of a learned prior; a classical gl
 
 Evidence:
 
-- All results are tier A or B simulation. Learned-model evidence is limited to the offline L1 acquisition study on tier B images (36 held-out scenes, two part shapes, one seed set; the learned advantage is confined to procedural glare and the classical side had no glare remedy). There is no real-image, physically rendered, embedded-device or hardware evidence (see "Evidence Level" above).
+- All results are tier A or B simulation. Learned-model evidence covers the offline L1 acquisition study on tier B images across both `Shading::Flat` (36 held-out) and `Shading::Lit` + `overlap` (48 held-out), plus `Q1a` classical glare remedies (`OutlineMatchPriorProvider` achieves `0/36` Flat / `0/48` Lit+Overlap with a teach image; click-only SAM retains an advantage only when no shape template exists). There is no real-image, physically rendered, embedded-device or hardware evidence (see "Evidence Level" above).
 - The simulated prior is truth-derived (`vg_eval::PerturbedMaskPriorProvider`): it now resides in `vg-eval` (`H5`) and derives `confidence` from realized perturbation RMS (`H21`), while measuring only the refinement stage rather than true object discovery.
-- Reproducible multi-seed studies (`vg-cli study`, T9/C9) show neither `GlareTiltController` (`5/30` wins, `p = 0.0003`, mean `-0.054 mm` under `lit`) nor `CovarianceAware` control (`13/30` wins, `p = 0.5847`, mean `-0.001 mm` un-confounded) outperforms its baseline (F17, F18); `HeuristicConfidenceGate` lowers RMS by holding `70.4%` of steps (`progress 0.087` vs `0.287`). All remaining single-seed E1/E2/E5/E6 runs still reflect single seeds.
-- While covariance propagation (`H12`, `H22`) now includes `table_z_sigma_mm`, `1/N` yaw scaling, non-zero `cov_lat_yaw`, and per-frame 2×2 NEES evaluation, the covariance itself remains uncalibrated (`T1`): conservative on clean scenes (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`) and overconfident under unmodeled glare bias (`e4_active_glare_avoidance` NEES `1.797`, Lat Cov95 `67.1%`) or large calibration errors (`e0_calibration_mismatch` NEES `197.1`, `0.0%`).
+- Reproducible multi-seed studies (`vg-cli study`, T9/C9) show neither `GlareTiltController` (`5/30` wins, `p = 0.0003`, mean `-0.054 mm` under `lit`, `#69` closed as superseded) nor `CovarianceAware` control (`13/30` wins, `p = 0.5847`, mean `-0.001 mm` un-confounded, `#70` closed-negative) outperforms its baseline; `HeuristicConfidenceGate` lowers RMS by holding `70.4%` of steps (`progress 0.087` vs `0.287`). All remaining single-seed E1/E2/E5/E6 runs still reflect single seeds.
+- While covariance propagation (`H12`, `H22`) now includes `table_z_sigma_mm`, `1/N` yaw scaling, non-zero `cov_lat_yaw`, and per-frame 2×2 NEES evaluation, the covariance itself remains uncalibrated (`T1`, `#77`): conservative on clean scenes (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`) and overconfident under unmodeled glare bias (`e4_active_glare_avoidance` NEES `1.797`, Lat Cov95 `67.1%`) or large calibration errors (`e0_calibration_mismatch` NEES `197.1`, `0.0%`).
 - `e4_eye_in_hand_contour_follow` passes its re-baselined yaw gate by 0.46° (3.043° against 3.5°) and fails it under any added delay of 80 ms or more (delay sweep above). `e2_hybrid_textured_ablation` passes its 3.0° yaw gate by 0.045° (2.955°) and its re-baselined 2.5× improvement gate at 2.88×.
 - Tier B images contain no robot and no robot shadow: the arm never occludes or shades the part (ADR 0012, decision 6; backlog F16).
-- The L1 learned-prior results are on the flat shading model, not on the default lit one (backlog C10).
 - The lit model band-limits its textures to the pixel footprint. A real brushed part with streaks coarser than a pixel can break the LSD-like line detector: before the band limit, aliased brush marks made it merge a whole bar into one "line" (E1 cross-track 23.8 mm; ADR 0012, decision 4).
 - The lit model costs about 3–4× the flat one per frame (external 640 × 480 ≈ 25–40 ms, eye-in-hand 320 × 240 ≈ 6–10 ms in the optimised test profile; ADR 0012).
 - `compare_desktop_vs_device` does not compare angular twist, joint commands, yaw observations or timing.

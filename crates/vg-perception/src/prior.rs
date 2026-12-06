@@ -25,6 +25,7 @@
 //! refinement stage given a coarse boundary of a chosen error level. They are not evidence
 //! about any learned model. See `docs/dev/adr/0008-fidelity-vocabulary.md`.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Instant;
 
@@ -36,12 +37,16 @@ use vg_core::{
 };
 use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
 use vision_metrology::curve::{Curve, OffsetConfig, OffsetCurve, OffsetDefectKind};
+use vision_metrology::matching::{
+    Contrast, Refinement, ShapeMatcher, ShapeModel, ShapeModelBuilder, ShapeModelConfig,
+    ShapeSearchConfig,
+};
 use vision_metrology::measure::{
     EdgeCaliper, EdgeTrackConfig, EdgeTrackTuning, EdgeTracker, PolaritySelect,
 };
 use vision_metrology::metric::Plane3;
 use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary};
-use vision_metrology::{Image, Point2f};
+use vision_metrology::{Image, Point2f, Rect2f};
 
 use crate::error::{PerceptionError, Result};
 use crate::external::ContourDiagnostics;
@@ -259,6 +264,217 @@ pub fn flatten_illumination(image: &Image<u8>, cfg: &FlattenConfig) -> Image<u8>
     Image::from_vec(w, h, out).expect("matching buffer size")
 }
 
+/// Classical glare-suppression and saturation-aware thresholding configuration (`Q1a`).
+///
+/// Excludes near-saturated glare pixels from Otsu threshold estimation, trims bright glare
+/// halos above a robust foreground MAD fence, fills enclosed interior glare holes so the
+/// silhouette stays solid, and applies optional binary morphological closing to bridge
+/// minor boundary notches.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GlareSuppressConfig {
+    /// Pixels at or above this grey level (DN) are treated as glare-saturated and excluded
+    /// from the Otsu histogram.
+    pub glare_cap_dn: u8,
+    /// Upper foreground acceptance fence in units of non-glare foreground MAD above median.
+    pub fg_upper_mad_scale: f64,
+    /// Morphological closing radius (px) applied to the glare-suppressed binary mask.
+    pub close_radius_px: usize,
+}
+
+impl Default for GlareSuppressConfig {
+    fn default() -> Self {
+        Self {
+            glare_cap_dn: 225,
+            fg_upper_mad_scale: 4.5,
+            close_radius_px: 2,
+        }
+    }
+}
+
+/// Otsu threshold computed strictly on histogram bins `< glare_cap_dn` so saturated
+/// specular glare pixels cannot pull the threshold above normal part intensity.
+#[must_use]
+pub fn otsu_threshold_below(image: &Image<u8>, glare_cap_dn: u8) -> u8 {
+    let cap = usize::from(glare_cap_dn.max(2));
+    let mut hist = [0_u64; 256];
+    let mut total = 0_u64;
+    let mut sum_all = 0.0_f64;
+    for &px in image.data() {
+        if px < glare_cap_dn {
+            let b = usize::from(px);
+            hist[b] += 1;
+            total += 1;
+            sum_all += f64::from(px);
+        }
+    }
+    if total == 0 {
+        return otsu_threshold(image);
+    }
+
+    let mut w_bg = 0_u64;
+    let mut sum_bg = 0.0_f64;
+    let mut best_var = -1.0_f64;
+    let mut best_t = (cap / 2) as u8;
+    for (t, &count) in hist.iter().enumerate().take(cap) {
+        w_bg += count;
+        if w_bg == 0 {
+            continue;
+        }
+        let w_fg = total - w_bg;
+        if w_fg == 0 {
+            break;
+        }
+        sum_bg += (t as f64) * (count as f64);
+        let mean_bg = sum_bg / (w_bg as f64);
+        let mean_fg = (sum_all - sum_bg) / (w_fg as f64);
+        let diff = mean_bg - mean_fg;
+        let between = (w_bg as f64) * (w_fg as f64) * diff * diff;
+        if between > best_var {
+            best_var = between;
+            best_t = t as u8;
+        }
+    }
+    best_t
+}
+
+fn fill_interior_holes(mask: &mut [u8], w: usize, h: usize) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut visited = vec![false; w * h];
+    let mut queue = std::collections::VecDeque::new();
+    let push_if_bg = |x: usize,
+                      y: usize,
+                      visited: &mut [bool],
+                      queue: &mut std::collections::VecDeque<(usize, usize)>,
+                      mask: &[u8]| {
+        let idx = y * w + x;
+        if mask[idx] == 0 && !visited[idx] {
+            visited[idx] = true;
+            queue.push_back((x, y));
+        }
+    };
+    for x in 0..w {
+        push_if_bg(x, 0, &mut visited, &mut queue, mask);
+        push_if_bg(x, h - 1, &mut visited, &mut queue, mask);
+    }
+    for y in 0..h {
+        push_if_bg(0, y, &mut visited, &mut queue, mask);
+        push_if_bg(w - 1, y, &mut visited, &mut queue, mask);
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        if x > 0 {
+            push_if_bg(x - 1, y, &mut visited, &mut queue, mask);
+        }
+        if x + 1 < w {
+            push_if_bg(x + 1, y, &mut visited, &mut queue, mask);
+        }
+        if y > 0 {
+            push_if_bg(x, y - 1, &mut visited, &mut queue, mask);
+        }
+        if y + 1 < h {
+            push_if_bg(x, y + 1, &mut visited, &mut queue, mask);
+        }
+    }
+    for (idx, cell) in mask.iter_mut().enumerate() {
+        if *cell == 0 && !visited[idx] {
+            *cell = 255;
+        }
+    }
+}
+
+fn morph_step(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    radius: usize,
+    target_val: u8,
+    fill_val: u8,
+) -> Vec<u8> {
+    if radius == 0 || w == 0 || h == 0 {
+        return src.to_vec();
+    }
+    let mut dst = src.to_vec();
+    for y in 0..h {
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius).min(h - 1);
+        for x in 0..w {
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius).min(w - 1);
+            let mut hit = false;
+            'search: for yy in y0..=y1 {
+                let row = yy * w;
+                for &val in &src[row + x0..=row + x1] {
+                    if val == target_val {
+                        hit = true;
+                        break 'search;
+                    }
+                }
+            }
+            if hit {
+                dst[y * w + x] = fill_val;
+            }
+        }
+    }
+    dst
+}
+
+fn morph_dilate(mask: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    morph_step(mask, w, h, radius, 255, 255)
+}
+
+fn morph_close(mask: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    let dilated = morph_dilate(mask, w, h, radius);
+    morph_step(&dilated, w, h, radius, 0, 0)
+}
+
+fn threshold_mask_with_optional_glare(
+    image: &Image<u8>,
+    threshold_override: Option<u8>,
+    glare_suppress: Option<GlareSuppressConfig>,
+) -> Image<u8> {
+    let Some(gc) = glare_suppress else {
+        let thresh = threshold_override.unwrap_or_else(|| otsu_threshold(image));
+        return threshold_binary(image, thresh);
+    };
+
+    let thresh = threshold_override.unwrap_or_else(|| otsu_threshold_below(image, gc.glare_cap_dn));
+    let mut fg_vals: Vec<f64> = image
+        .data()
+        .iter()
+        .copied()
+        .filter(|&v| v > thresh && v < gc.glare_cap_dn)
+        .map(f64::from)
+        .collect();
+    let upper_fence = if fg_vals.len() >= 16 {
+        fg_vals.sort_by(f64::total_cmp);
+        let med = fg_vals[fg_vals.len() / 2];
+        let mut devs: Vec<f64> = fg_vals.iter().map(|v| (v - med).abs()).collect();
+        devs.sort_by(f64::total_cmp);
+        let mad = devs[devs.len() / 2].max(3.0);
+        (med + gc.fg_upper_mad_scale * mad).min(f64::from(gc.glare_cap_dn) - 1.0)
+    } else {
+        f64::from(gc.glare_cap_dn) - 1.0
+    };
+
+    let (w, h) = (image.width(), image.height());
+    let mut mask: Vec<u8> = image
+        .data()
+        .iter()
+        .map(|&v| {
+            let vf = f64::from(v);
+            if v > thresh && vf <= upper_fence {
+                255
+            } else {
+                0
+            }
+        })
+        .collect();
+    fill_interior_holes(&mut mask, w, h);
+    let closed = morph_close(&mask, w, h, gc.close_radius_px);
+    Image::from_vec(w, h, closed).expect("matching buffer size")
+}
+
 /// Pure-Rust classical Otsu + connected-components prior baseline.
 #[derive(Clone, Debug)]
 pub struct ClassicalOtsuProvider {
@@ -274,6 +490,8 @@ pub struct ClassicalOtsuProvider {
     /// Optional illumination flattening applied to a copy of the image before the
     /// threshold (`None`, the default, thresholds the image as is).
     pub flatten: Option<FlattenConfig>,
+    /// Optional saturation-aware glare suppression (`None` keeps plain binary Otsu).
+    pub glare_suppress: Option<GlareSuppressConfig>,
 }
 
 impl Default for ClassicalOtsuProvider {
@@ -284,6 +502,7 @@ impl Default for ClassicalOtsuProvider {
             threshold_override: None,
             strict_hint: true,
             flatten: None,
+            glare_suppress: None,
         }
     }
 }
@@ -297,10 +516,8 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
         let t0 = Instant::now();
         let flattened = self.flatten.map(|cfg| flatten_illumination(image, &cfg));
         let image = flattened.as_ref().unwrap_or(image);
-        let thresh = self
-            .threshold_override
-            .unwrap_or_else(|| otsu_threshold(image));
-        let mask = threshold_binary(image, thresh);
+        let mask =
+            threshold_mask_with_optional_glare(image, self.threshold_override, self.glare_suppress);
         let loops = boundaries_of_mask(&mask, Connectivity::C8);
         let candidates: Vec<_> = loops
             .iter()
@@ -456,6 +673,8 @@ pub struct ShapeSelectOtsuProvider {
     pub max_distance: f64,
     /// Optional illumination flattening applied before the threshold, in teaching and in use.
     pub flatten: Option<FlattenConfig>,
+    /// Optional saturation-aware glare suppression during inference (`None` keeps plain Otsu).
+    pub glare_suppress: Option<GlareSuppressConfig>,
 }
 
 fn simplified_loop(points: &[Point2f], eps: f32) -> Result<Vec<Point2f>> {
@@ -499,6 +718,7 @@ impl ShapeSelectOtsuProvider {
             rdp_eps_px: Self::DEFAULT_RDP_EPS_PX,
             max_distance: Self::DEFAULT_MAX_DISTANCE,
             flatten,
+            glare_suppress: None,
         })
     }
 }
@@ -512,7 +732,7 @@ impl RegionPriorProvider for ShapeSelectOtsuProvider {
         let t0 = Instant::now();
         let flattened = self.flatten.map(|cfg| flatten_illumination(image, &cfg));
         let image = flattened.as_ref().unwrap_or(image);
-        let mask = threshold_binary(image, otsu_threshold(image));
+        let mask = threshold_mask_with_optional_glare(image, None, self.glare_suppress);
         let loops = boundaries_of_mask(&mask, Connectivity::C8);
         let mut best: Option<(f64, Vec<Point2f>)> = None;
         for l in &loops {
@@ -545,16 +765,190 @@ impl RegionPriorProvider for ShapeSelectOtsuProvider {
         }
         Ok(PriorProposal {
             provider: self.name().to_owned(),
-            model_version: if self.flatten.is_some() {
-                "flatten-otsu-c8-area-compactness-hu1-v1"
-            } else {
-                "otsu-c8-area-compactness-hu1-v1"
+            model_version: match (self.flatten.is_some(), self.glare_suppress.is_some()) {
+                (true, true) => "flatten-otsu-glare-c8-area-compactness-hu1-v1",
+                (true, false) => "flatten-otsu-c8-area-compactness-hu1-v1",
+                (false, true) => "otsu-glare-c8-area-compactness-hu1-v1",
+                (false, false) => "otsu-c8-area-compactness-hu1-v1",
             }
             .to_owned(),
             license: "MIT-OR-Apache-2.0".to_owned(),
             wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
             confidence: (1.0 - distance / self.max_distance).clamp(0.0, 1.0) as f32,
             boundary_px: poly.iter().map(|p| [p.x, p.y]).collect(),
+            closed: prompt.target_closed,
+        })
+    }
+}
+
+/// Classical glare-robust outline matching taught from one clean reference image (`Q1a`).
+///
+/// Builds a full 360-degree `ShapeModel` masked to the taught Otsu component so background
+/// texture cannot dilute model points, and searches illumination-flattened scenes whose
+/// glare-saturated pixels are soft-clamped so glare highlights neither inflate contrast
+/// thresholds nor dominate normalized edge dot products.
+#[derive(Clone, Debug)]
+pub struct OutlineMatchPriorProvider {
+    shape_model: ShapeModel,
+    ref_contour_px: Vec<Point2f>,
+    /// Optional illumination flattening applied before edge extraction.
+    pub flatten: Option<FlattenConfig>,
+    /// Optional pixel clamp applied before `ShapeMatcher` search so glare saturates softly.
+    pub glare_cap_dn: Option<u8>,
+    /// Minimum similarity score required to accept a match (`[0, 1]`).
+    pub min_score: f32,
+    /// Minimum normalized gradient contrast as a fraction of the search image dynamic range.
+    pub search_min_contrast_frac: f32,
+    /// When `true` and a click hint is provided, require a match containing the hint.
+    pub strict_hint: bool,
+}
+
+fn clamp_image_above(image: &Image<u8>, cap: u8) -> Image<u8> {
+    let data: Vec<u8> = image.data().iter().map(|&v| v.min(cap)).collect();
+    Image::from_vec(image.width(), image.height(), data).expect("matching buffer size")
+}
+
+impl OutlineMatchPriorProvider {
+    /// Default RDP simplification tolerance (px) for the taught outline contour.
+    pub const DEFAULT_RDP_EPS_PX: f32 = 0.9;
+
+    /// Teach a 360-degree `ShapeModel` from one clean reference image showing the part alone.
+    pub fn teach(
+        reference_image: &Image<u8>,
+        flatten: Option<FlattenConfig>,
+        glare_cap_dn: Option<u8>,
+    ) -> Result<Self> {
+        let flattened = flatten.map(|cfg| flatten_illumination(reference_image, &cfg));
+        let ref_img = flattened.as_ref().unwrap_or(reference_image);
+        let mask = threshold_binary(ref_img, otsu_threshold(ref_img));
+        let loops = boundaries_of_mask(&mask, Connectivity::C8);
+        let best = loops
+            .iter()
+            .filter(|l| l.kind == LoopKind::Outer && !l.is_clipped())
+            .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+            .ok_or_else(|| {
+                PerceptionError::NoValidFeature(
+                    "OutlineMatchPriorProvider::teach found no unclipped outer loop".to_owned(),
+                )
+            })?;
+        let poly = simplified_loop(&best.points, Self::DEFAULT_RDP_EPS_PX)?;
+
+        let (mut min_u, mut min_v) = (f32::INFINITY, f32::INFINITY);
+        let (mut max_u, mut max_v) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for p in &poly {
+            min_u = min_u.min(p.x);
+            min_v = min_v.min(p.y);
+            max_u = max_u.max(p.x);
+            max_v = max_v.max(p.y);
+        }
+        let w = ref_img.width();
+        let h = ref_img.height();
+        let pad = 8.0_f32;
+        let x0 = (min_u - pad).max(2.0);
+        let y0 = (min_v - pad).max(2.0);
+        let x1 = (max_u + pad).min(w as f32 - 2.0);
+        let y1 = (max_v + pad).min(h as f32 - 2.0);
+        let roi = Rect2f {
+            x: x0,
+            y: y0,
+            width: (x1 - x0).max(16.0),
+            height: (y1 - y0).max(16.0),
+        };
+
+        // Dilate the Otsu foreground mask by 5 px so all boundary edgels stay inside the mask
+        // while any distant tabletop texture stays outside.
+        let dilated_mask = morph_dilate(mask.data(), w, h, 5);
+        let inclusion = Image::from_vec(w, h, dilated_mask).expect("matching buffer size");
+
+        let mut cfg = ShapeModelConfig {
+            min_contrast: Contrast::FractionOfRange(0.10),
+            angle_range: (-std::f32::consts::PI, std::f32::consts::PI),
+            ..ShapeModelConfig::default()
+        };
+        cfg.tuning.num_levels = NonZeroUsize::new(3);
+        let mut builder = ShapeModelBuilder::new();
+        let inclusion_view = inclusion.as_view();
+        let shape_model =
+            builder.build_with_mask(ref_img.as_view(), roi, Some(&inclusion_view), &cfg)?;
+
+        Ok(Self {
+            shape_model,
+            ref_contour_px: poly,
+            flatten,
+            glare_cap_dn,
+            min_score: 0.45,
+            search_min_contrast_frac: 0.05,
+            strict_hint: true,
+        })
+    }
+}
+
+impl RegionPriorProvider for OutlineMatchPriorProvider {
+    fn name(&self) -> &str {
+        "classical_outline_match"
+    }
+
+    fn propose(&self, image: &Image<u8>, prompt: &TaskPrompt) -> Result<PriorProposal> {
+        let t0 = Instant::now();
+        let flattened = self.flatten.map(|cfg| flatten_illumination(image, &cfg));
+        let img = flattened.as_ref().unwrap_or(image);
+        let clamped = self.glare_cap_dn.map(|cap| clamp_image_above(img, cap));
+        let search_img = clamped.as_ref().unwrap_or(img);
+
+        let mut search_cfg = ShapeSearchConfig {
+            min_score: self.min_score,
+            max_matches: NonZeroUsize::new(6),
+            max_overlap: 0.5,
+            min_contrast: Contrast::FractionOfRange(self.search_min_contrast_frac),
+            refinement: Refinement::LeastSquares,
+            ..ShapeSearchConfig::default()
+        };
+        search_cfg.tuning.greediness = 0.45;
+        let mut matcher = ShapeMatcher::new();
+        let matches = matcher.find(search_img.as_view(), &self.shape_model, &search_cfg);
+        if matches.is_empty() {
+            return Err(PerceptionError::NoValidFeature(
+                "OutlineMatchPriorProvider found no shape match above min_score".to_owned(),
+            ));
+        }
+
+        let candidates: Vec<(f32, Vec<Point2f>)> = matches
+            .iter()
+            .map(|m| {
+                let pts = self
+                    .ref_contour_px
+                    .iter()
+                    .map(|&p| m.pose * p)
+                    .collect::<Vec<_>>();
+                (m.score, pts)
+            })
+            .collect();
+
+        let (score, chosen) = if let Some(hint) = prompt.reference_hint_px {
+            let containing = candidates
+                .iter()
+                .find(|(_, pts)| point_in_poly_f32(hint, pts));
+            if let Some((s, pts)) = containing {
+                (*s, pts.clone())
+            } else if self.strict_hint {
+                return Err(PerceptionError::NoValidFeature(format!(
+                    "OutlineMatchPriorProvider: no match contains hint [{:.1}, {:.1}]",
+                    hint[0], hint[1]
+                )));
+            } else {
+                candidates[0].clone()
+            }
+        } else {
+            candidates[0].clone()
+        };
+
+        Ok(PriorProposal {
+            provider: self.name().to_owned(),
+            model_version: "flatten-shapematcher-360-v1".to_owned(),
+            license: "MIT-OR-Apache-2.0".to_owned(),
+            wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            confidence: score.clamp(0.0, 1.0),
+            boundary_px: chosen.iter().map(|p| [p.x, p.y]).collect(),
             closed: prompt.target_closed,
         })
     }
@@ -1083,5 +1477,55 @@ mod tests {
         }"#;
         let provider = JsonFilePriorProvider::from_json_str(json).unwrap();
         assert_eq!(provider.name(), "legacy");
+    }
+
+    #[test]
+    fn glare_suppress_recovers_part_with_boundary_glare_spot() {
+        let (w, h) = (240usize, 180usize);
+        let draw_scene = |with_glare: bool| -> Image<u8> {
+            let mut data = Vec::with_capacity(w * h);
+            for y in 0..h {
+                for x in 0..w {
+                    let in_part = (70..150).contains(&x) && (50..120).contains(&y);
+                    let mut v = if in_part { 155.0 } else { 70.0 };
+                    if with_glare {
+                        let dx = x as f64 - 110.0;
+                        let dy = y as f64 - 50.0;
+                        v += 170.0 * (-(dx * dx + dy * dy) / (2.0 * 14.0 * 14.0)).exp();
+                    }
+                    data.push(v.clamp(0.0, 255.0) as u8);
+                }
+            }
+            Image::from_vec(w, h, data).unwrap()
+        };
+
+        let ref_img = draw_scene(false);
+        let glare_img = draw_scene(true);
+
+        let otsu = ClassicalOtsuProvider {
+            strict_hint: true,
+            flatten: Some(FlattenConfig::default()),
+            glare_suppress: Some(GlareSuppressConfig::default()),
+            ..ClassicalOtsuProvider::default()
+        };
+        let prop = otsu
+            .propose(
+                &glare_img,
+                &TaskPrompt {
+                    reference_hint_px: Some([110.0, 90.0]),
+                    ..TaskPrompt::default()
+                },
+            )
+            .expect("glare-suppressed Otsu finds part");
+        assert!(prop.boundary_px.len() >= 4);
+
+        let matcher =
+            OutlineMatchPriorProvider::teach(&ref_img, Some(FlattenConfig::default()), Some(225))
+                .expect("teach outline matcher");
+        let matched = matcher
+            .propose(&glare_img, &TaskPrompt::default())
+            .expect("outline matcher locates part under glare");
+        assert!(matched.confidence >= 0.45);
+        assert!(matched.boundary_px.len() >= 4);
     }
 }

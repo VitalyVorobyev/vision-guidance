@@ -10,8 +10,8 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Question:** How should uncertainty from calibration, local fitting, learned priors and robot pose be represented together, so that NEES is near 1 on clean scenes and on stressed ones?
 - **Why:** P6 (covariance-aware control) cannot show a benefit while the covariance is uncalibrated on stressed scenes and conservative on clean ones.
 - **Evidence (tier B, M1 re-measured):** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`), while glare bias raises NEES to `1.797` (`67.1%` coverage on `e4_active_glare_avoidance`) and unmodeled 3 mm / 1.5° mismatch reaches NEES `197.1` (`0.0%` coverage).
-- **Would answer it:** `H12`, `H22`, and `H25` are fixed (`1/N` scaling, `table_z_sigma_mm` ray-plane propagation, 2×2 `cov_lat_yaw`, separated measurement vs calibration yaw bounds, per-frame 2×2 NEES/coverage, and E5 `max_pos_sigma_mm` guard). Remaining design work: model unmodeled glare bias variance so glare scenes achieve calibrated ~95% coverage and test under calibrated `CovarianceAware` control (`F18`).
-- **Serves:** P5, P6, G5. Research direction 2 (Q2).
+- **Would answer it:** `H12`, `H22`, and `H25` are fixed (`1/N` scaling, `table_z_sigma_mm` ray-plane propagation, 2×2 `cov_lat_yaw`, separated measurement vs calibration yaw bounds, per-frame 2×2 NEES/coverage, and E5 `max_pos_sigma_mm` guard). Remaining design work: model unmodeled glare bias variance and stereo baseline/vergence calibration uncertainty so glare and stereo scenes achieve calibrated ~95% coverage and test under calibrated `CovarianceAware` control (`F18` closed-negative).
+- **Serves:** P5, P6, G5, P9. Research direction 2 (Q2). **issue [#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)**
 
 ### T2 — Latency and staleness policy
 - **Question:** Which rule should decide between tracking, predicting and holding as the observation age grows? It needs to cover the staleness limit, the prediction horizon, hysteresis and clock-sync error.
@@ -66,16 +66,16 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 The nine in-scope directions of `research.md`, in its ranking, with the evidence so far. Direction 10 (VLA-supervised inspection) is out of scope.
 
 ### Q1 — Hybrid neural-to-subpixel: does a learned model pick the feature better, while classical refinement measures it?
-- **Evidence (L1, tier B, 36 held-out scenes):** Clutter and texture are solved classically (0/24 failures). Learned rows win only on procedural glare (SAM by click 2–3/12 failures against 11/12). After refinement the accuracy is not degraded (0.117–0.119 mm against 0.19–0.21 mm).
-- **Q1a Classical glare remedy (next, M2):** Does a saturation-aware mask or outline template matching close the glare gap on the same scenes? A negative result is acceptable. **issue [#64](https://github.com/VitalyVorobyev/vision-guidance/issues/64)**
-- **Q1b Touching and overlapping parts:** This needs per-object grey level and occlusion order in the rasteriser. **issue [#65](https://github.com/VitalyVorobyev/vision-guidance/issues/65)**
+- **Evidence (L1 + M2, tier B, 36 Flat & 48 Lit+Overlap held-out scenes):**
+  - **Q1a Classical glare remedy (**done M2**):** Intensity-based saturation masking (`GlareSuppressConfig`) still fails (`12/36` Flat, `24/48` Lit+Overlap) because boundary glare skirts match part grey levels; however, taught `ShapeMatcher` template matching (`OutlineMatchPriorProvider`, `76–80 ms` CPU from one teach image) achieves **`0/36` (Flat) and `0/48` (Lit+Overlap) failures**, beating every reference-image and text learned method (`dinov3_ref_sam2` `10/36` `p=0.0020` / `15/48` `p=0.0001`, `sam3_text` `7/36` `p=0.0156` / `9/48` `p=0.0039`). **issue [#64](https://github.com/VitalyVorobyev/vision-guidance/issues/64) (closed M2)**
+  - **Q1b Touching and overlapping parts (**done M2**):** Added `PartRenderStyle` (`fg_dn_offset`, `z_order`) to `vg-sim::raster` and evaluated 12 held-out `overlap` scenes (`Shading::Lit`). Click thresholding fails `12/12`, `classical_outline_match` (with teach image) scores `0/12`, and click-only SAM (`sam3_click` `2/12`, `3/48` overall, `p=0.0000`; `sam2_click` `3/12`, `5/48` overall, `p=0.0000`) wins when **no taught shape template exists**. **issue [#65](https://github.com/VitalyVorobyev/vision-guidance/issues/65) (closed M2)**
 - **Q1c Appearance-identified parts:** Does DINOv3 selection win when appearance, not outline, identifies the part? Needs tier C (T6).
-- **Q1d Distribution shift:** Do flat synthetic images unfairly hurt SAM 3 text prompts and DINOv3? To be answered at tier C.
+- **Q1d Distribution shift:** `C10` (`Shading::Lit`) slightly improved learned click/text rows on non-overlap scenes (`sam3_click` `3 -> 1/36`), but realistic Tier C materials remain open (T6).
 - **Serves:** L1, L1a, L5, P8.
 
 ### Q2 — Uncertainty-aware guidance: is the propagated covariance calibrated, and does using it improve control?
-- **Evidence:** Un-confounded `N = 30` study (`vg-cli study uncertainty-ablation`, `H13`): `CovarianceAware` (`0.204 mm`) shows no benefit over `Nominal` (`0.203 mm`, `13/30` wins, `p = 0.5847`). Covariance propagation (`H12`, `H22`) is fixed mechanically, but variance under glare (`NEES 1.797`) remains uncalibrated (`T1`).
-- **Next:** Calibrate glare uncertainty (`T1`), then re-run P6 under `vg-cli study uncertainty-ablation`.
+- **Evidence:** Un-confounded `N = 30` study (`vg-cli study uncertainty-ablation`, `H13`): `CovarianceAware` (`0.204 mm`) shows no benefit over `Nominal` (`0.203 mm`, `13/30` wins, `p = 0.5847`; issue `#70` closed negative). Covariance propagation (`H12`, `H22`) is fixed mechanically, but variance under glare (`NEES 1.797`) remains uncalibrated (`T1`, `#77`).
+- **Next:** Calibrate glare & stereo uncertainty (`T1`, `#77`), then re-run P6 under `vg-cli study uncertainty-ablation`.
 
 ### Q3 — Multirate semantic/global and geometric/local feedback: does the loop stay stable with a 20–200 ms semantic delay, dropped frames and false proposals?
 - **Evidence:** Live-frame verification is now enforced (`H16`) and `1.59 s` Tier-3 `ShapeMatcher` recovery after a `21.3 mm / 12°` jump passes (`0.047 mm` post-recovery). Near-edge false-proposal sweeps (`F12`, `T4`) remain open.
@@ -104,10 +104,10 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Open sub-questions:** Which narrow task to distil (ROI of the relevant edge, or a "tracking confidence / re-acquire" classifier)? Are DINOv3 ConvNeXt variants viable as targets? NPU support (T8).
 - **Serves:** E4.
 
-### Q9 — Local trajectory adaptation to varying surfaces, and whether learned depth adds anything
-- **Evidence:** Seam following on two synthetic surfaces (G3). Laser triangulation is the only 3D sensor modelled.
-- **Sub-question (expected negative):** Does learned depth add anything over calibrated laser triangulation inside the metric loop, or only as a cue for global recovery?
-- **Serves:** G3, F8.
+### Q9 — Local trajectory adaptation to varying surfaces, and whether stereo or learned depth adds anything
+- **Evidence:** Seam following on five synthetic 3D joint types (G3). With stereo now in-scope (`F19–F22`), wrist & ceiling stereo will benchmark passive 3D depth/normal & pose estimation directly against E5 laser triangulation and monocular baselines inside G1–G3.
+- **Sub-question:** Does calibrated passive stereo match laser triangulation accuracy or add robustness under glare/elevation, and does learned monocular depth add anything beyond calibrated triangulation at Tier C?
+- **Serves:** G1, G2, G3, F19–F22.
 
 ## Questions from `research.md` that are not yet turned into experiments
 

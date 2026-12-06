@@ -679,6 +679,15 @@ modified part, and surface detail that the rasteriser cannot draw.
 Both were deferred for stated reasons: the simulator cannot produce the images on
 which they would be meaningful.
 
+### Milestone M2 addendum (`Q1a`, `Q1b`, `C10`)
+
+The follow-up M2 pass tested the three caveats above directly at tier B
+(`vg-cli learned-eval --priors assets/priors/learned/l1_clutter_lit --shading lit --include-overlap --split heldout --q1a`):
+
+- **Classical glare remedies (`Q1a`, N = 36 Flat):** Saturation-aware thresholding (`GlareSuppressConfig`: Otsu below `225` DN, foreground MAD fence, hole fill, `close_radius = 2` px) did **not** close the glare gap (`12/36` failures vs `11/36`), because a Gaussian glare skirt on the background shares the foreground grey level. By contrast, teaching the 360° gradient-orientation `ShapeMatcher` of chapter 10 (`OutlineMatchPriorProvider`) from the single teach image achieved **`0/36` failures** (`0.135 mm` mean RMS), causing all teach-image and text learned methods to fail the gate against it (`p = 0.0000`–`0.0156`).
+- **Touching & overlapping parts (`Q1b`) and `Shading::Lit` (`C10`, N = 48 held-out):** Extending the rasteriser with per-part grey levels, painter occlusion order, and soft contact shadows adds 12 held-out `overlap` scenes to the 36 lit scenes. Click thresholding merges all `12/12` overlapping parts (`23/48` failures total); `OutlineMatchPriorProvider` achieves **`0/48` failures** (`0.196 mm` RMS); without a teach template, click-only SAM 3 (`3/48`, `p = 0.0000`) and SAM 2.1 (`5/48`, `p = 0.0000`) beat click thresholding cleanly at equal refined accuracy (`0.153–0.156 mm`).
+- **Go / No-Go at tier B:** **No-go** for running L3 or L4 at tier B. Because `ShapeMatcher` already handles all four tier B families (`0/48`) and tier B lacks material appearance cues, both tracks wait for physically based rendering (tier C, `R2`).
+
 ## Towards an embedded device
 
 The project's survey marks the following as **uncertain**, and so does this book.

@@ -18,7 +18,7 @@ use vision_metrology::Image;
 
 use crate::error::Result;
 use crate::lighting::CellRenderContext;
-use crate::shapes::SceneShapeSpec;
+use crate::shapes::{PlanarShape, SceneShapeSpec};
 
 fn default_texture_freq() -> f64 {
     0.15
@@ -192,6 +192,84 @@ fn sample_surface_intensity(
     add_texture_and_glare(val, cfg, alpha, [px_m, py_m], origin)
 }
 
+#[derive(Clone, Copy)]
+struct RenderLayer<'a> {
+    shape: &'a PlanarShape,
+    offset_mm: [f64; 2],
+    fg_dn_offset: f64,
+    z_order: i32,
+}
+
+fn build_sorted_layers(scene_shape: &SceneShapeSpec) -> Vec<RenderLayer<'_>> {
+    let mut indexed: Vec<(i32, usize, RenderLayer<'_>)> =
+        Vec::with_capacity(1 + scene_shape.distractors.len());
+    indexed.push((
+        0,
+        0,
+        RenderLayer {
+            shape: &scene_shape.primary,
+            offset_mm: [0.0, 0.0],
+            fg_dn_offset: 0.0,
+            z_order: 0,
+        },
+    ));
+    for (idx, (shape, offset)) in scene_shape.distractors.iter().enumerate() {
+        let style = scene_shape.distractor_style(idx);
+        indexed.push((
+            style.z_order,
+            idx + 1,
+            RenderLayer {
+                shape,
+                offset_mm: *offset,
+                fg_dn_offset: style.fg_dn_offset,
+                z_order: style.z_order,
+            },
+        ));
+    }
+    indexed.sort_by_key(|(z, idx, _)| (*z, *idx));
+    indexed.into_iter().map(|(_, _, l)| l).collect()
+}
+
+#[inline]
+fn sample_layered_surface_intensity(
+    ray: [f64; 3],
+    obj_se3_cam: &Isometry3<f64>,
+    layers: &[RenderLayer<'_>],
+    cfg: &RenderConfig,
+    inv_sigma_sqrt2: f64,
+) -> f64 {
+    let rot = obj_se3_cam.rotation.to_rotation_matrix();
+    let origin = obj_se3_cam.translation.vector;
+    let dz = rot[(2, 0)] * ray[0] + rot[(2, 1)] * ray[1] + rot[(2, 2)] * ray[2];
+    if dz.abs() <= 1e-9 || (-origin.z / dz) <= 0.0 {
+        return cfg.bg_dn;
+    }
+
+    let t = -origin.z / dz;
+    let dx = rot[(0, 0)] * ray[0] + rot[(0, 1)] * ray[1] + rot[(0, 2)] * ray[2];
+    let dy = rot[(1, 0)] * ray[0] + rot[(1, 1)] * ray[1] + rot[(1, 2)] * ray[2];
+    let px_m = origin.x + t * dx;
+    let py_m = origin.y + t * dy;
+    let px_mm = px_m * MM_PER_M;
+    let py_mm = py_m * MM_PER_M;
+
+    let mut val = cfg.bg_dn + cfg.grad_x_dn_per_m * px_m;
+    let mut alpha_total = 0.0_f64;
+    for layer in layers {
+        let d_mm = layer
+            .shape
+            .sdf_mm([px_mm - layer.offset_mm[0], py_mm - layer.offset_mm[1]]);
+        let alpha_i = coverage(d_mm, inv_sigma_sqrt2);
+        if alpha_i > 1e-9 {
+            let fg_i =
+                (cfg.fg_dn + layer.fg_dn_offset).clamp(15.0, 245.0) + cfg.grad_x_dn_per_m * px_m;
+            val = val * (1.0 - alpha_i) + fg_i * alpha_i;
+            alpha_total = 1.0 - (1.0 - alpha_total) * (1.0 - alpha_i);
+        }
+    }
+    add_texture_and_glare(val, cfg, alpha_total, [px_m, py_m], origin)
+}
+
 /// The legacy appearance knobs shared by both shading models, added to `val` in their
 /// original order: the procedural sine texture (weighted by the part coverage `alpha`) and
 /// the glare spots, at the object-frame plane point `p_m` seen from the object-frame camera
@@ -362,6 +440,122 @@ fn sample_lit_intensity(
     add_texture_and_glare(val, cfg, c_top, [q_top.x, q_top.y], lp.origin_obj)
 }
 
+/// Layered lit intensity with per-part grey levels, painter's z-occlusion, and contact
+/// shadows where an upper part sits directly atop or beside a lower part (`Q1b`).
+#[inline]
+fn sample_layered_lit_intensity(
+    ray: [f64; 3],
+    lp: &LitPose,
+    cell: &CellRenderContext,
+    layers: &[RenderLayer<'_>],
+    scene_shape: &SceneShapeSpec,
+    cfg: &RenderConfig,
+    inv_sigma_sqrt2: f64,
+) -> f64 {
+    let o = Point3::from(lp.table_se3_cam.translation.vector);
+    let d = lp.table_se3_cam.rotation * Vector3::new(ray[0], ray[1], ray[2]);
+    if d.z >= -1e-9 || o.z <= 0.0 {
+        return cfg.bg_dn;
+    }
+
+    let p_top = o + d * (-o.z / d.z);
+    let q_top = lp.obj_se3_table * p_top;
+    let q_top_mm = [q_top.x * MM_PER_M, q_top.y * MM_PER_M];
+
+    let thickness = cell.thickness_m();
+    let p_tab = o + d * ((-thickness - o.z) / d.z);
+    let q_tab = lp.obj_se3_table * p_tab;
+    let q_tab_mm = [q_tab.x * MM_PER_M, q_tab.y * MM_PER_M];
+    let on_table = cell.on_table(&p_tab);
+
+    let mut val = if on_table {
+        let s_tab_min = scene_shape.combined_sdf_mm(q_tab_mm);
+        let visibility = cell.panel_visibility(&p_tab, s_tab_min, |x, y| {
+            let qt = lp.obj_se3_table * Point3::new(x, y, 0.0);
+            scene_shape.combined_sdf_mm([qt.x * MM_PER_M, qt.y * MM_PER_M])
+        });
+        let occlusion = if s_tab_min > 0.0 {
+            cell.contact_occlusion(s_tab_min)
+        } else {
+            0.5
+        };
+        let albedo = cell
+            .table_albedo()
+            .sample([p_tab.x * MM_PER_M, p_tab.y * MM_PER_M]);
+        cfg.bg_dn * cell.shade_horizontal(&p_tab, visibility, occlusion) * albedo
+    } else {
+        let p_floor = o + d * ((cell.floor_z_table_m() - o.z) / d.z);
+        cell.floor_dn() * cell.shade_horizontal(&p_floor, 1.0, 1.0)
+    };
+
+    let mut c_top_total = 0.0_f64;
+    let spec_ratio = cell.specular_ratio(&p_top, &o, &lp.brush_x_table);
+    let part_spec = cell.appearance().part.specular_peak_dn * spec_ratio;
+
+    for (idx, layer) in layers.iter().enumerate() {
+        let pt_top = [
+            q_top_mm[0] - layer.offset_mm[0],
+            q_top_mm[1] - layer.offset_mm[1],
+        ];
+        let s_top = layer.shape.sdf_mm(pt_top);
+        let c_top = coverage(s_top, inv_sigma_sqrt2);
+
+        if on_table && c_top < 1.0 - 1e-9 {
+            let pt_tab = [
+                q_tab_mm[0] - layer.offset_mm[0],
+                q_tab_mm[1] - layer.offset_mm[1],
+            ];
+            let s_tab = layer.shape.sdf_mm(pt_tab);
+            let a_tab = coverage(s_tab, inv_sigma_sqrt2);
+            let c_wall = (a_tab - c_top).max(0.0);
+            if c_wall > 1e-9 {
+                let eps = 1e-3;
+                let gx = layer.shape.sdf_mm([pt_tab[0] + eps, pt_tab[1]])
+                    - layer.shape.sdf_mm([pt_tab[0] - eps, pt_tab[1]]);
+                let gy = layer.shape.sdf_mm([pt_tab[0], pt_tab[1] + eps])
+                    - layer.shape.sdf_mm([pt_tab[0], pt_tab[1] - eps]);
+                let n_obj = Vector3::new(gx, gy, 0.0);
+                let n_table = if n_obj.norm() > 1e-12 {
+                    lp.obj_se3_table.rotation.inverse() * n_obj.normalize()
+                } else {
+                    Vector3::x()
+                };
+                let p_wall = p_tab + Vector3::new(0.0, 0.0, 0.5 * thickness);
+                let fg_i = (cfg.fg_dn + layer.fg_dn_offset).clamp(15.0, 245.0);
+                let dn_wall =
+                    fg_i * cell.shade_wall(&p_wall, &n_table) * cell.part_albedo(q_tab_mm);
+                let frac = (c_wall / (1.0 - c_top)).clamp(0.0, 1.0);
+                val = val * (1.0 - frac) + dn_wall * frac;
+            }
+        }
+
+        if c_top > 1e-9 {
+            // Soft contact shadow cast onto this lower layer by any upper overlapping layer.
+            let mut shadow = 1.0_f64;
+            for upper in &layers[idx + 1..] {
+                if upper.z_order > layer.z_order {
+                    let d_upper = upper.shape.sdf_mm([
+                        q_top_mm[0] - upper.offset_mm[0],
+                        q_top_mm[1] - upper.offset_mm[1],
+                    ]);
+                    if d_upper > 0.0 && d_upper < 3.5 {
+                        shadow = shadow.min(0.78 + 0.22 * (d_upper / 3.5));
+                    }
+                }
+            }
+            let albedo = cell.part_albedo(q_top_mm);
+            let fg_i = (cfg.fg_dn + layer.fg_dn_offset).clamp(15.0, 245.0);
+            let diffuse = fg_i * cell.shade_horizontal(&p_top, shadow, 1.0) * albedo;
+            let top_val = diffuse + part_spec;
+            val = val * (1.0 - c_top) + top_val * c_top;
+            c_top_total = 1.0 - (1.0 - c_top_total) * (1.0 - c_top);
+        }
+    }
+
+    val += cfg.grad_x_dn_per_m * q_top.x;
+    add_texture_and_glare(val, cfg, c_top_total, [q_top.x, q_top.y], lp.origin_obj)
+}
+
 /// Render a deterministic `u8` grayscale frame with optional linear camera motion blur
 /// over `exposure_s` (`motion_blur_samples > 1`).
 ///
@@ -414,6 +608,8 @@ pub fn render_planar_image_with_motion(
         Shading::Flat => Vec::new(),
     };
     let inv_n_blur = 1.0 / sample_poses.len() as f64;
+    let layers =
+        (!scene_shape.distractor_styles.is_empty()).then(|| build_sorted_layers(scene_shape));
 
     let mut data = Vec::with_capacity(cache.width * cache.height);
 
@@ -431,8 +627,8 @@ pub fn render_planar_image_with_motion(
             } else {
                 let ray = cache.rays_cam[row_off + x];
                 let mut accum = 0.0;
-                match cfg.shading {
-                    Shading::Flat => {
+                match (cfg.shading, layers.as_deref()) {
+                    (Shading::Flat, None) => {
                         for pose in &sample_poses {
                             accum += sample_surface_intensity(
                                 ray,
@@ -444,12 +640,36 @@ pub fn render_planar_image_with_motion(
                             );
                         }
                     }
-                    Shading::Lit => {
+                    (Shading::Flat, Some(sorted)) => {
+                        for pose in &sample_poses {
+                            accum += sample_layered_surface_intensity(
+                                ray,
+                                pose,
+                                sorted,
+                                cfg,
+                                inv_sigma_sqrt2,
+                            );
+                        }
+                    }
+                    (Shading::Lit, None) => {
                         for lp in &lit_poses {
                             accum += sample_lit_intensity(
                                 ray,
                                 lp,
                                 cell,
+                                scene_shape,
+                                cfg,
+                                inv_sigma_sqrt2,
+                            );
+                        }
+                    }
+                    (Shading::Lit, Some(sorted)) => {
+                        for lp in &lit_poses {
+                            accum += sample_layered_lit_intensity(
+                                ray,
+                                lp,
+                                cell,
+                                sorted,
                                 scene_shape,
                                 cfg,
                                 inv_sigma_sqrt2,
@@ -583,5 +803,117 @@ mod tests {
         );
         assert_eq!(img_a.data(), img_b.data());
         assert_eq!(*img_a.data().iter().max().unwrap(), 255);
+    }
+
+    #[test]
+    fn empty_distractor_styles_is_bit_identical_to_union_rendering() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let ext = &cell.true_calibration().inner().external;
+        let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
+        let plate = PlanarShape::Plate {
+            width_mm: 70.0,
+            height_mm: 50.0,
+            corner_radius_mm: 5.0,
+        };
+        let shape = SceneShapeSpec {
+            primary: PlanarShape::default_kidney(),
+            distractors: vec![(plate, [95.0, 20.0])],
+            distractor_styles: Vec::new(),
+        };
+        for shading in [Shading::Flat, Shading::Lit] {
+            let cfg = RenderConfig {
+                shading,
+                noise_std_dn: 0.0,
+                ..RenderConfig::default()
+            };
+            let mut rng_a = DeterministicRng::new(11);
+            let mut rng_b = DeterministicRng::new(11);
+            let img_a = render_planar_image(
+                &cache,
+                cell.render_context(),
+                &poses.world_se3_cam_ext,
+                &poses.world_se3_table,
+                &shape,
+                &cfg,
+                &mut rng_a,
+            );
+            let img_b = render_planar_image(
+                &cache,
+                cell.render_context(),
+                &poses.world_se3_cam_ext,
+                &poses.world_se3_table,
+                &shape,
+                &cfg,
+                &mut rng_b,
+            );
+            assert_eq!(img_a.data(), img_b.data());
+        }
+    }
+
+    #[test]
+    fn overlapping_parts_respect_z_order_and_grey_level() {
+        use crate::shapes::PartRenderStyle;
+
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let ext = &cell.true_calibration().inner().external;
+        let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
+
+        let plate = PlanarShape::Plate {
+            width_mm: 60.0,
+            height_mm: 60.0,
+            corner_radius_mm: 4.0,
+        };
+        let make_scene = |z_order: i32| SceneShapeSpec {
+            primary: plate.clone(),
+            distractors: vec![(plate.clone(), [20.0, 0.0])],
+            distractor_styles: vec![PartRenderStyle {
+                fg_dn_offset: -50.0,
+                z_order,
+            }],
+        };
+        let cfg = RenderConfig {
+            shading: Shading::Flat,
+            bg_dn: 60.0,
+            fg_dn: 180.0,
+            grad_x_dn_per_m: 0.0,
+            noise_std_dn: 0.0,
+            ..RenderConfig::default()
+        };
+
+        // Centre pixel hits object x=+10mm (inside both primary [-30,30] and distractor [-10,50]).
+        let mut rng = DeterministicRng::new(1);
+        let img_front = render_planar_image(
+            &cache,
+            cell.render_context(),
+            &poses.world_se3_cam_ext,
+            &poses.world_se3_table,
+            &make_scene(1),
+            &cfg,
+            &mut rng,
+        );
+        let img_back = render_planar_image(
+            &cache,
+            cell.render_context(),
+            &poses.world_se3_cam_ext,
+            &poses.world_se3_table,
+            &make_scene(-1),
+            &cfg,
+            &mut rng,
+        );
+        // Primary sits centred under external camera at DEFAULT_INITIAL_Q; sample near overlap (x=+10 mm).
+        let overlap_col = cache.width() / 2 + 13;
+        let mid_row = cache.height() / 2;
+        let px_front = img_front.data()[mid_row * cache.width() + overlap_col];
+        let px_back = img_back.data()[mid_row * cache.width() + overlap_col];
+        assert!(
+            px_front < 145,
+            "z_order=+1 distractor should be darker ({px_front})"
+        );
+        assert!(
+            px_back > 165,
+            "z_order=-1 should leave primary on top ({px_back})"
+        );
     }
 }

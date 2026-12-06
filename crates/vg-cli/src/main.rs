@@ -7,14 +7,14 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
-    BenchmarkTier, ControllerMode, GuidanceLawKind, LawVariant, ParityTolerance, PoseReachReport,
-    ScenarioCategory, ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind, StudySplit,
-    compare_desktop_vs_device, compare_logs, editable_preset, format_benchmark_markdown,
-    format_l1_gate_markdown, format_l1_markdown, format_monte_carlo_markdown,
-    format_study_markdown, generate_frozen_prior_assets, l1_gate, list_scenarios,
-    run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study,
-    run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_study,
-    run_sweep, write_l1_scenes,
+    BenchmarkTier, ControllerMode, GuidanceLawKind, L1StudyOptions, LawVariant, ParityTolerance,
+    PoseReachReport, ScenarioCategory, ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind,
+    StudySplit, compare_desktop_vs_device, compare_logs, editable_preset,
+    format_benchmark_markdown, format_l1_gate_markdown, format_l1_markdown,
+    format_monte_carlo_markdown, format_study_markdown, generate_frozen_prior_assets, l1_gate,
+    l1_gate_best_classical, list_scenarios, run_benchmark_suite, run_e2_contour_suite,
+    run_e2_hybrid_ablation, run_l1_study_with_options, run_pose_reach, run_pose_reach_monte_carlo,
+    run_replay_dataset, run_scenario, run_study, run_sweep, write_l1_scenes_with_options,
 };
 
 #[derive(Parser)]
@@ -141,6 +141,12 @@ enum Command {
         /// Output directory (not committed; regenerate from seeds).
         #[arg(long, default_value = "runs/learned/l1_clutter")]
         out: PathBuf,
+        /// Tier B shading model: `flat` (default L1 baseline) or `lit` (ADR 0012 / C10).
+        #[arg(long, default_value = "flat")]
+        shading: String,
+        /// Append the M2 `overlap` family (16 touching/overlapping multi-part scenes, Q1b).
+        #[arg(long, default_value_t = false)]
+        include_overlap: bool,
     },
     /// Evaluate the L1 clutter/texture study: classical baselines, the simulated prior and,
     /// when `--priors` is given, frozen learned-model priors. No model runs here.
@@ -151,6 +157,16 @@ enum Command {
         /// Scene subset: `dev`, `heldout` or `all`.
         #[arg(long, default_value = "all")]
         split: String,
+        /// Tier B shading model: `flat` (default L1 baseline) or `lit` (ADR 0012 / C10).
+        #[arg(long, default_value = "flat")]
+        shading: String,
+        /// Include the M2 `overlap` family (16 touching/overlapping multi-part scenes, Q1b).
+        #[arg(long, default_value_t = false)]
+        include_overlap: bool,
+        /// Include the M2 `Q1a` classical glare-remedy baselines and compare against the
+        /// strongest classical baseline per input kind.
+        #[arg(long, default_value_t = false)]
+        q1a: bool,
         /// Write the full report as JSON.
         #[arg(long)]
         json: Option<PathBuf>,
@@ -223,6 +239,14 @@ fn parse_controller(name: &str) -> Result<ControllerMode> {
         "contour_closed_loop" => Ok(ControllerMode::ContourClosedLoop),
         "open_loop_baseline" => Ok(ControllerMode::OpenLoopBaseline),
         _ => bail!("unknown controller `{name}`"),
+    }
+}
+
+fn parse_shading(s: &str) -> Result<Shading> {
+    match s {
+        "lit" => Ok(Shading::Lit),
+        "flat" => Ok(Shading::Flat),
+        other => bail!("unknown shading `{other}` (expected lit or flat)"),
     }
 }
 
@@ -618,11 +642,21 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::LearnedScenes { out } => {
-            let index = write_l1_scenes(&out)?;
+        Command::LearnedScenes {
+            out,
+            shading,
+            include_overlap,
+        } => {
+            let opts = L1StudyOptions {
+                shading: parse_shading(&shading)?,
+                include_q1a: false,
+                include_overlap,
+            };
+            let index = write_l1_scenes_with_options(&out, opts)?;
             println!(
-                "wrote {} tier B scenes and {} teach images to {} (scenes.json carries no ground truth)",
+                "wrote {} tier B scenes ({}) and {} teach images to {} (scenes.json carries no ground truth)",
                 index.scenes.len(),
+                shading,
                 index.references.len(),
                 out.display()
             );
@@ -630,6 +664,9 @@ fn main() -> Result<()> {
         Command::LearnedEval {
             priors,
             split,
+            shading,
+            include_overlap,
+            q1a,
             json,
             gate_json,
         } => {
@@ -640,12 +677,22 @@ fn main() -> Result<()> {
                         .with_context(|| format!("unknown split `{other}` (dev, heldout, all)"))?,
                 ),
             };
-            let report = run_l1_study(priors.as_deref(), split)?;
+            let opts = L1StudyOptions {
+                shading: parse_shading(&shading)?,
+                include_q1a: q1a,
+                include_overlap,
+            };
+            let report = run_l1_study_with_options(priors.as_deref(), split, opts)?;
             println!("{}", format_l1_markdown(&report));
-            let gate = l1_gate(&report);
+            let gate = if q1a {
+                l1_gate_best_classical(&report)
+            } else {
+                l1_gate(&report)
+            };
             if !gate.is_empty() {
                 println!(
-                    "L1 gate on this subset\n\n{}",
+                    "L1 gate on this subset{}\n\n{}",
+                    if q1a { " (vs strongest classical)" } else { "" },
                     format_l1_gate_markdown(&gate)
                 );
             }
@@ -695,11 +742,7 @@ fn main() -> Result<()> {
                     "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator)"
                 )
             })?;
-            let parsed_shading = match shading.as_str() {
-                "lit" => Shading::Lit,
-                "flat" => Shading::Flat,
-                other => bail!("unknown shading `{other}` (expected lit or flat)"),
-            };
+            let parsed_shading = parse_shading(&shading)?;
             let report = run_study(&StudyConfig {
                 kind: parsed_kind,
                 seeds,

@@ -9,11 +9,13 @@
 use std::path::PathBuf;
 
 use vg_eval::{
-    AcquisitionStatus, L1StudyReport, LearnedPriorManifest, StudySplit, l1_gate,
-    resolve_prior_path, run_l1_study,
+    AcquisitionStatus, L1GateOutcome, L1StudyOptions, L1StudyReport, LearnedPriorManifest, Shading,
+    StudySplit, l1_gate, l1_gate_best_classical, resolve_prior_path, run_l1_study,
+    run_l1_study_with_options,
 };
 
 const PRIORS: &str = "assets/priors/learned/l1_clutter";
+const LIT_PRIORS: &str = "assets/priors/learned/l1_clutter_lit";
 /// Tolerance on RMS / p95 values when comparing with the recorded results (mm). The
 /// rasteriser uses the platform `sin` / `cos`, so a pixel may differ by one grey level
 /// between platforms; outcome classes and counts must still match exactly.
@@ -176,4 +178,73 @@ fn classical_and_simulated_rows_need_no_prior_files() {
         .find(|r| r.row == "truth_perturbed_sim:refined")
         .expect("simulated row");
     assert_eq!(sim.failures, 0);
+}
+
+#[test]
+fn lit_and_overlap_frozen_learned_priors_replay_and_reproduce_recorded_results() {
+    let dir = resolve_prior_path(LIT_PRIORS);
+    let manifest = LearnedPriorManifest::load(&dir).expect("lit manifest loads");
+    assert_eq!(manifest.methods.len(), 5);
+    for (key, method) in &manifest.methods {
+        assert!(!method.models.is_empty(), "{key}");
+        for model in &method.models {
+            assert!(model.repo_id.starts_with("facebook/"));
+            assert_eq!(model.revision.len(), 40);
+            assert!(!model.license.is_empty() && model.license != "n/a");
+        }
+        assert_eq!(
+            manifest.entries.iter().filter(|e| &e.method == key).count(),
+            65,
+            "{key}"
+        );
+    }
+
+    let opts = L1StudyOptions {
+        shading: Shading::Lit,
+        include_q1a: true,
+        include_overlap: true,
+    };
+    let report = run_l1_study_with_options(Some(&dir), None, opts).expect("lit L1 study runs");
+    assert_eq!(report.scene_ids.len(), 65);
+
+    let recorded_text = std::fs::read_to_string(dir.join("results.json")).expect("results.json");
+    let want_report: L1StudyReport = serde_json::from_str(&recorded_text).expect("parses");
+    assert_eq!(report.scene_ids, want_report.scene_ids);
+    for (got, want) in report.rows.iter().zip(&want_report.rows) {
+        assert_eq!(got.row, want.row);
+        assert_eq!(
+            (
+                got.failures,
+                got.wrong_object,
+                got.no_object,
+                got.gross_error
+            ),
+            (
+                want.failures,
+                want.wrong_object,
+                want.no_object,
+                want.gross_error
+            ),
+            "{}",
+            got.row
+        );
+        assert!(close(got.rms_mean_mm, want.rms_mean_mm), "{}", got.row);
+    }
+
+    let heldout = run_l1_study_with_options(Some(&dir), Some(StudySplit::Heldout), opts)
+        .expect("lit heldout runs");
+    assert_eq!(heldout.scene_ids.len(), 48);
+    let gate = l1_gate_best_classical(&heldout);
+    let gate_text =
+        std::fs::read_to_string(dir.join("gate_heldout.json")).expect("gate_heldout.json");
+    let want_gate: Vec<L1GateOutcome> = serde_json::from_str(&gate_text).expect("gate parses");
+    assert_eq!(gate.len(), want_gate.len());
+    for (g, w) in gate.iter().zip(&want_gate) {
+        assert_eq!(g.row, w.row);
+        assert_eq!(g.comparator, w.comparator);
+        assert_eq!(
+            (g.failures, g.comparator_failures, g.pass),
+            (w.failures, w.comparator_failures, w.pass)
+        );
+    }
 }

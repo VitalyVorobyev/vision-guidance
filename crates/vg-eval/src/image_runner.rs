@@ -171,6 +171,7 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
                     },
                     [92.0, 46.0],
                 )],
+                distractor_styles: Vec::new(),
             },
             vg_core::Pose2D::from_mm_deg(-18.0, -8.0, 6.0),
             -40.0_f32,

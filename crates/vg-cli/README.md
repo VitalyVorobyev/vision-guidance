@@ -25,7 +25,7 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | `e2-hybrid [--seed N] [--write-assets DIR]` | Coarse-prior vs subpixel-refined ablation with a **simulated** prior; `--write-assets` regenerates `assets/priors/*.json`. |
 | `bench [--tier all\|nominal\|photometric\|timing] [--seeds N] [--base-seed N] [--out report.json]` | Multi-seed benchmark across perturbation sets. |
 | `study <active-view\|uncertainty-ablation\|dynamic-estimator> [--seeds 30] [--base-seed N] [--shading lit\|flat] [--out report.json]` | Reproducible multi-seed statistical study with Wilson / Student-t 95% confidence intervals and exact sign-test p-values (T9 / C9). |
-| `learned-scenes` / `learned-eval` | Render the L1 study scenes; score frozen learned priors (`--priors DIR --split heldout`). See `docs/research/learned-vision-track.md`. |
+| `learned-scenes` / `learned-eval` | Render the L1 study scenes (`[--shading flat\|lit] [--include-overlap]`); score frozen learned priors and `Q1a` classical glare baselines (`[--priors DIR] [--split heldout] [--shading flat\|lit] [--include-overlap] [--q1a]`). See `docs/research/learned-vision-track.md`. |
 | `replay-dataset --manifest manifest.json [--out log.json]` | Replay a PNG dataset (ingestion format for tier B, C or R images; only tier B data exists). |
 | `diff-embedded --desktop a.json --device b.json` | Compare two logs against the desktop-vs-device tolerances. No device log exists yet. |
 

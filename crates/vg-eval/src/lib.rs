@@ -36,9 +36,10 @@ pub use laser_runner::{
     run_laser_scenario_with_diagnostics, run_laser_scenario_with_sink, surface_for_scenario,
 };
 pub use learned_study::{
-    AcquisitionStatus, L1GateOutcome, L1MethodSummary, L1ScenesIndex, L1StudyReport,
-    LearnedPriorManifest, StudySplit, format_l1_gate_markdown, format_l1_markdown, l1_gate,
-    run_l1_study, write_l1_scenes,
+    AcquisitionStatus, L1GateOutcome, L1MethodSummary, L1ScenesIndex, L1StudyOptions,
+    L1StudyReport, LearnedPriorManifest, StudySplit, format_l1_gate_markdown, format_l1_markdown,
+    l1_gate, l1_gate_best_classical, l1_scenes_with_options, run_l1_study,
+    run_l1_study_with_options, write_l1_scenes, write_l1_scenes_with_options,
 };
 pub use metrics::{
     ComparisonReport, SweepPoint, compare_logs, summarize_run, wilson_interval_95,
