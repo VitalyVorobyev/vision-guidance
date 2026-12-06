@@ -1,7 +1,7 @@
 [project]
 name = "vg-ml-sidecar"
 version = "0.1.0"
-description = "Optional Python region-prior sidecar for vision-guidance (NumPy baseline only; no learned model integrated yet)"
+description = "Optional Python sidecar for vision-guidance: offline learned region priors (SAM 2.1, SAM 3, DINOv3 behind the `learned` extra) and a NumPy baseline"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -13,12 +13,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sam = ["torch>=2.4", "ultralytics>=8.3"]
-dino = ["torch>=2.4", "transformers>=4.46"]
+# Heavy, optional: real learned backends (SAM 2.1, SAM 3, DINOv3) via Hugging Face
+# `transformers`. Not installed by default and never needed by CI.
+learned = ["torch>=2.6", "torchvision>=0.21", "transformers>=5.0", "huggingface-hub>=0.34"]
 
 [project.scripts]
 vg-ml-server = "vg_ml.server:main"
 vg-ml-export = "vg_ml.export_priors:main"
+vg-ml-export-study = "vg_ml.study:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]

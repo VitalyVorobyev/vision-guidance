@@ -31,7 +31,7 @@ Notice the strict separation:
 - `vg-perception` and `vg-control` **never** depend on `vg-sim`. They consume `ObservationEnvelope<T>` and `AssumedCalibration` from `vg-core` only.
 - `vg-eval` orchestrates `vg-sim`, `vg-perception`, and `vg-control`, logging both `TrueCalibration`/true poses (for independent evaluation only) and controller inputs.
 - `vg-cli` is a thin shell over `vg-eval`. `vg-server` runs scenarios through `vg-eval` and additionally uses `vg-sim` for frame re-rendering. The React Studio in `web/` is strictly a visual consumer and replay UI.
-- Region priors can come from an isolated `uv`-managed Python sidecar (`ml/`, over HTTP JSON under `vg-perception --features ml-bridge`) or from frozen JSON under `assets/priors/`. **No learned model is integrated**: the sidecar's only backend is a NumPy threshold baseline, and the bundled frozen priors are a truth-perturbed simulation written by `vg-eval` (`provider = "truth_perturbed_sim"`).
+- **Learned models run offline only** ([ADR 0010](adr/0010-offline-learned-prior-protocol.md)). The `uv`-managed Python sidecar (`ml/`, optional `learned` extra) runs real models (SAM 2.1, SAM 3, DINOv3) on PNG images written by `vg-cli learned-scenes` and writes frozen `PriorProposal` files plus a provenance manifest under `assets/priors/learned/`. The Rust side only replays them (`JsonFilePriorProvider`, `vg_eval::learned_study`), refines them classically and scores them. No Rust crate depends on Python, torch or ONNX, and CI loads no model. The sidecar sees an image and an operator-style prompt, never pose, shape or calibration. The older files `assets/priors/e2_textured_prior.json` and `e6_variant_prior.json` remain a truth-perturbed simulation written by `vg-eval` (`provider = "truth_perturbed_sim"`). An HTTP transport (`vg-perception --features ml-bridge`) exists and is used by no scenario or test.
 - Known boundary wart: `vg_perception::PerturbedMaskPriorProvider` is a simulation component that lives in `vg-perception`. `vg-eval` hands it a polygon projected from ground truth, which it degrades before any refinement sees it. The refinement and control paths receive only the degraded polygon, so invariant 5 holds for them, but the provider itself would sit more honestly in `vg-eval` or `vg-sim` (open item in `docs/ROADMAP.md`).
 
 ## Pose reach and guidance laws (G1)
@@ -47,6 +47,17 @@ One task, one law interface, one runner ([ADR 0009](adr/0009-pose-reach-and-guid
 | `PoseReachSpec`, `run_pose_reach`, `PoseReachReport`, `run_pose_reach_monte_carlo` | `vg-eval/src/pose_reach.rs` | Seeded draw of part and start pose, the closed-loop run, truth-side scoring, and the Monte Carlo batch. |
 
 `run_scenario` dispatches to `run_pose_reach` when `ScenarioConfig::pose_reach` is set. The law is a field of the spec, not a scenario: the same scenario and seed give the same part pose and start configuration for every law.
+
+## Learned-prior study (track 3)
+
+| Piece | Where | Role |
+|---|---|---|
+| `l1_scenes`, `write_l1_scenes`, `L1ScenesIndex` | `vg-eval/src/learned_study.rs` | Seeded tier B scene family (clutter, low contrast, glare, plus the E2 cluttered frame), development / held-out split, PNG export and the truth-free `scenes.json`. |
+| `vg_ml.learned`, `vg_ml.study` (`vg-ml-export-study`) | `ml/` | Real models behind the `learned` extra; export of frozen priors and `manifest.json`. Offline only. |
+| `LearnedPriorManifest`, `run_l1_study`, `l1_gate` | `vg-eval/src/learned_study.rs` | Replay of the frozen files, image-fingerprint check, common classical refinement, truth-side scoring and the pre-registered gate. |
+| `ShapeSelectOtsuProvider`, `ShapeDescriptor`, `flatten_illumination`, `ClassicalOtsuProvider::{strict_hint, flatten}` | `vg-perception/src/prior.rs` | Classical baselines the learned methods are compared with: illumination flattening, threshold, and component selection by taught shape descriptor or by click. |
+
+Ground truth enters this study only inside `vg-eval`: scene generation (including the simulated operator click) and scoring.
 
 ## Numbered Invariants
 
@@ -76,3 +87,4 @@ One task, one law interface, one runner ([ADR 0009](adr/0009-pose-reach-and-guid
 - [ADR 0007](adr/0007-mode-c-replay-and-embedded-imx95-contract.md): PNG replay dataset manifest (an ingestion format for tier B/C/R images) and the log comparison contract intended for i.MX95 parity. Amended 2026-12-05: no tier C/R data and no device evidence exist.
 - [ADR 0008](adr/0008-fidelity-vocabulary.md): The five evidence tiers (A analytical, B synthetic image, C physically rendered, R replayed real, L live hardware) and the rules for labelling evidence.
 - [ADR 0009](adr/0009-pose-reach-and-guidance-law-interface.md): The pose-reach task (G1), the `GuidanceLaw` interface and its four laws, part-pose measurement by contour registration, the target pose filter, and the metric and Monte Carlo definitions.
+- [ADR 0010](adr/0010-offline-learned-prior-protocol.md): Offline learned-prior protocol — what a model may see, frozen prior files and the provenance manifest, development / held-out discipline, determinism and credentials.

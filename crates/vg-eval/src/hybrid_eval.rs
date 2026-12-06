@@ -255,26 +255,11 @@ fn curve_rms_to_shape(
     (sum_sq / curve_table_mm.points().len().max(1) as f64).sqrt()
 }
 
-/// Run the full E2 textured refined-vs-coarse ablation and return structured comparison metrics.
-///
-/// All prior-based rows use the simulated truth-perturbed prior; the `frozen_json_hybrid`
-/// row replays the same prior from disk and is therefore numerically identical to
-/// `hybrid_subpixel` by construction.
-pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
-    let base_cfg = ScenarioConfig {
-        seed,
-        ..ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation)
-    };
-
-    // 1) Textured/cluttered scene Otsu stress test (background clutter distractors + high texture).
-    let cell = Workcell::new(&base_cfg.calibration_mismatch)?;
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
-    let ext_true = &cell.true_calibration().inner().external;
-    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
-    let obj_pose = base_cfg.initial_object_pose;
-    let table_se3_obj = obj_pose.to_isometry();
-    let world_se3_obj = poses.world_se3_table * table_se3_obj;
-    let cluttered_scene = SceneShapeSpec {
+/// The cluttered, textured external-camera scene of the E2 ablation: the kidney part with
+/// two larger plate distractors, strong background texture, an illumination gradient and
+/// sensor noise. Shared with the L1 learned-prior study so both use the identical frame.
+pub(crate) fn e2_cluttered_scene_and_render(base: &RenderConfig) -> (SceneShapeSpec, RenderConfig) {
+    let scene = SceneShapeSpec {
         primary: PlanarShape::default_kidney(),
         distractors: vec![
             (
@@ -295,7 +280,7 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
             ),
         ],
     };
-    let cluttered_render = RenderConfig {
+    let render = RenderConfig {
         bg_dn: 75.0,
         fg_dn: 155.0,
         grad_x_dn_per_m: 165.0,
@@ -303,8 +288,31 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
         fg_texture_amp_dn: 16.0,
         texture_freq_per_mm: 0.28,
         noise_std_dn: 9.0,
-        ..base_cfg.render.clone()
+        ..base.clone()
     };
+    (scene, render)
+}
+
+/// Run the full E2 textured refined-vs-coarse ablation and return structured comparison metrics.
+///
+/// All prior-based rows use the simulated truth-perturbed prior; the `frozen_json_hybrid`
+/// row replays the same prior from disk and is therefore numerically identical to
+/// `hybrid_subpixel` by construction.
+pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
+    let base_cfg = ScenarioConfig {
+        seed,
+        ..ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation)
+    };
+
+    // 1) Textured/cluttered scene Otsu stress test (background clutter distractors + high texture).
+    let cell = Workcell::new(&base_cfg.calibration_mismatch)?;
+    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let ext_true = &cell.true_calibration().inner().external;
+    let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
+    let obj_pose = base_cfg.initial_object_pose;
+    let table_se3_obj = obj_pose.to_isometry();
+    let world_se3_obj = poses.world_se3_table * table_se3_obj;
+    let (cluttered_scene, cluttered_render) = e2_cluttered_scene_and_render(&base_cfg.render);
     let mut rng = vg_core::DeterministicRng::new(seed);
     let cluttered_img = render_planar_image(
         &ext_cache,

@@ -1,10 +1,15 @@
-"""Region-prior backends.
+"""Region-prior backends behind the single-image `propose(image, prompt)` protocol.
 
-Only one backend is implemented: `GradientContourBackend`, a deterministic NumPy
-intensity-threshold baseline. No learned model (SAM, DINO, ...) is integrated yet.
-Names reserved for learned backends are listed in `PLANNED_BACKENDS`; requesting one
-raises `NotImplementedError` instead of silently falling back to the NumPy baseline,
-so a prior file can never carry a model name that did not produce it.
+- `numpy` — `GradientContourBackend`, a deterministic NumPy intensity-threshold baseline
+  (classical; needs no extra).
+- `sam2`, `sam3` — real promptable segmenters (SAM 2.1 Hiera tiny, SAM 3) from
+  `vg_ml.learned`, available with the optional `learned` extra. Their weights load on the
+  first `propose` call. Without the extra, or without access to a gated repository, the
+  call raises `BackendUnavailable`; it never falls back to the NumPy baseline, so a prior
+  can never carry the name of a model that did not produce it.
+- `dino` — reserved. The DINOv3 method needs a teach image, which this single-image
+  protocol cannot carry; it is available through `vg-ml-export-study` only. Requesting it
+  here raises `NotImplementedError`.
 """
 
 from __future__ import annotations
@@ -98,22 +103,78 @@ class GradientContourBackend:
         )
 
 
-#: Backend names reserved for learned models that are planned (see `docs/ROADMAP.md`,
-#: track 3) but not implemented.
-PLANNED_BACKENDS: tuple[str, ...] = ("sam2", "sam3", "dino")
+class PromptedSegmenterBackend:
+    """A real promptable segmenter behind the `propose` protocol.
+
+    `sam2` needs `prompt.reference_hint_px` (an operator click). `sam3` uses the click
+    when given and otherwise `prompt.label` as a text phrase.
+    """
+
+    def __init__(self, name: str, device: str = "cpu") -> None:
+        from . import learned
+
+        self.name = name
+        self.device = device
+        self._click_cls = learned.Sam2Click if name == "sam2" else learned.Sam3Click
+        self._text_cls = None if name == "sam2" else learned.Sam3Text
+        card = self._click_cls.cards[0]
+        self.model_version = card.version
+        self.license = card.license
+        self._methods: dict[str, object] = {}
+
+    def _method(self, cls):
+        if cls.key not in self._methods:
+            method = cls(self.device)
+            method.ensure_loaded()
+            self._methods[cls.key] = method
+        return self._methods[cls.key]
+
+    def propose(self, image: np.ndarray, prompt: TaskPrompt) -> PriorProposal:
+        if prompt.reference_hint_px is not None:
+            method = self._method(self._click_cls)
+            result = method.run(image, {"operator_click_px": list(prompt.reference_hint_px)})
+        elif self._text_cls is not None:
+            method = self._method(self._text_cls)
+            result = method.run(image, {"text_prompt": prompt.label})
+        else:
+            raise ValueError("backend `sam2` needs `reference_hint_px` (a click inside the target)")
+        if result.polygon is None:
+            raise ValueError(f"{method.provider}: no object found for the prompt")
+        return PriorProposal(
+            provider=method.provider,
+            model_version=method.model_version,
+            license=method.license,
+            wall_ms=result.wall_ms,
+            confidence=float(min(max(result.score, 0.0), 1.0)),
+            boundary_px=result.polygon,
+            closed=prompt.target_closed,
+        )
 
 
-def get_backend(name: str = "numpy") -> PriorBackend:
+#: Real learned backends (need the optional `learned` extra to run).
+LEARNED_BACKENDS: tuple[str, ...] = ("sam2", "sam3")
+#: Names reserved for methods that this single-image protocol cannot serve.
+PLANNED_BACKENDS: tuple[str, ...] = ("dino",)
+
+_CACHE: dict[tuple[str, str], PriorBackend] = {}
+
+
+def get_backend(name: str = "numpy", device: str = "cpu") -> PriorBackend:
     """Resolve a backend by name.
 
-    `numpy` (aliases `default`, `fallback`) is the only implemented backend. Names in
+    `numpy` (aliases `default`, `fallback`) is the classical baseline. `sam2` and `sam3`
+    return a lazily loaded real model (see `LEARNED_BACKENDS`). Names in
     `PLANNED_BACKENDS` raise `NotImplementedError`; anything else raises `ValueError`.
     """
     if name in ("numpy", "default", "fallback"):
         return GradientContourBackend()
+    if name in LEARNED_BACKENDS:
+        if (name, device) not in _CACHE:
+            _CACHE[(name, device)] = PromptedSegmenterBackend(name, device)
+        return _CACHE[(name, device)]
     if name in PLANNED_BACKENDS:
         raise NotImplementedError(
-            f"Backend `{name}` is not implemented: no learned model is integrated in "
-            "vg-ml-sidecar yet. Use `numpy`, or see docs/ROADMAP.md (learned perception track)."
+            f"Backend `{name}` is not implemented behind the single-image protocol: the DINOv3 "
+            "method needs a teach image. Use `vg-ml-export-study` (see ml/README.md)."
         )
     raise ValueError(f"Unknown backend: {name}")

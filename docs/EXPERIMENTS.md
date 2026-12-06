@@ -2,7 +2,7 @@
 
 Each experiment has a classical baseline, a hypothesis worth testing, a reproducible scenario and independent task-level ground truth. Prefer small experiments that can be shown at a sprint review. Report failure cases, not just selected successful videos.
 
-This document is the experiment **design**. Each section ends with an *Implementation status* note saying what exists, at which evidence tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)), and which called-for comparisons are not implemented. Measured numbers are in [`docs/dev/status.md`](dev/status.md); planned work is in [`docs/ROADMAP.md`](ROADMAP.md). **No learned model has been run in any experiment**, and all results so far are tier A or tier B simulation.
+This document is the experiment **design**. Each section ends with an *Implementation status* note saying what exists, at which evidence tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)), and which called-for comparisons are not implemented. Measured numbers are in [`docs/dev/status.md`](dev/status.md); planned work is in [`docs/ROADMAP.md`](ROADMAP.md). All results so far are tier A or tier B simulation. Learned models have been run in exactly one experiment — the L1 clutter/texture acquisition study under E2 — offline, on tier B images, through frozen prior files ([ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)); every other experiment is classical.
 
 ## E0 — Ideal visual feedback
 
@@ -28,7 +28,9 @@ Generate a procedural part library (plates, brackets, holes, slots, concavities,
 
 > **Implementation status (tier B).** Implemented: procedural shapes (kidney, L-bracket, plate with hole, plate with distractor), Otsu + boundary tracing + two-pass `EdgeTracker` refinement, offset curves with defect diagnostics (`vg-cli e2-suite`), and a refinement ablation from a **simulated** coarse prior (`vg-cli e2-hybrid`, `e2_hybrid_textured_ablation`).
 >
-> **Not implemented:** promptable segmentation (SAM family) and reference-based perception (DINO features) — no learned model has run; the coarse prior is ground truth projected and perturbed. Selection by click, ROI or prompt, self-intersection and partial-occlusion tests are also missing. The suite scenario does not apply its configured path offset. Roadmap items P1, P8, L0, L1, L2 and defect H1.
+> **Learned comparison (tier B, offline, roadmap L0 / L1).** `vg-cli learned-scenes` renders 49 seeded cluttered scenes (the E2 cluttered frame plus `clutter`, `low_contrast` and `glare` families; 13 development, 36 held-out) with a kidney or L-bracket target among two or three distractors. The Python sidecar runs real models on the PNG files and freezes their proposals: SAM 3 by text phrase, SAM 3 and SAM 2.1 (Hiera tiny) by one click, DINOv3 ViT-S/16 by one teach image (alone, and feeding its selected point to SAM 2.1). `vg-cli learned-eval` replays them, applies the same classical refinement to every proposal and scores them against three classical methods (largest thresholded component; illumination flattening + component selection by a taught shape descriptor; flattening + component at the operator click) and the simulated prior. Selection by click and by reference image are thereby implemented; selection by ROI is not. Design, gate and reading: [`docs/research/learned-vision-track.md`](research/learned-vision-track.md); numbers: [`docs/dev/status.md`](dev/status.md).
+>
+> **Not implemented:** any learned model on a tier C or R image; self-intersection and partial-occlusion tests; touching parts; text prompts for parts with real names. The suite scenario does not apply its configured path offset. Roadmap items P1, P8, L1, L2 and defect H1.
 
 ## E3 — Dynamic object tracking
 
@@ -62,7 +64,7 @@ Teach an inspection path on a reference part using a selected contour or keypoin
 
 > **Implementation status (tier B).** **Teach-and-repeat is not implemented.** There is no teach phase, no stored reference, and no transfer step. The two scenarios in this family, `e6_prior_guided_acquisition_moved` and `e6_prior_guided_acquisition_scaled` (formerly `e6_teach_repeat_rigid` / `e6_teach_repeat_variant`), acquire a moved or scaled plate afresh from a simulated coarse prior and then follow an offset path closed-loop.
 >
-> **Not implemented:** shape-matching/registration transfer of a taught path, learned dense correspondence (DINO family), semantic-correctness evaluation, part-family splits. Roadmap items G6 and L4.
+> **Not implemented:** shape-matching/registration transfer of a taught path, learned dense correspondence (DINO family), semantic-correctness evaluation, part-family splits. Roadmap items G6 and L4. The L4 experiment (DINOv3 dense correspondence against similarity registration on scaled and modified variants) is designed in the roadmap and not run; the one DINOv3 experiment that has run is one-shot part *selection* in the L1 study above, which is not path transfer.
 
 ## E7 — Embedded and physical deployment
 

@@ -113,7 +113,7 @@ fn load_gray_png(path: &Path) -> Result<Image<u8>> {
     Ok(Image::from_vec(w, h, gray)?)
 }
 
-fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
+pub(crate) fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
     let file = File::create(path)?;
     let w = BufWriter::new(file);
     let mut encoder = png::Encoder::new(w, img.width() as u32, img.height() as u32);

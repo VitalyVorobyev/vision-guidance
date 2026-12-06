@@ -1,0 +1,6045 @@
+{
+  "study": "l1_clutter",
+  "tier": "B",
+  "split": "all",
+  "failure_rms_mm": 2.0,
+  "scene_ids": [
+    "e2_clutter",
+    "l1_clutter_00",
+    "l1_clutter_01",
+    "l1_clutter_02",
+    "l1_clutter_03",
+    "l1_clutter_04",
+    "l1_clutter_05",
+    "l1_clutter_06",
+    "l1_clutter_07",
+    "l1_clutter_08",
+    "l1_clutter_09",
+    "l1_clutter_10",
+    "l1_clutter_11",
+    "l1_clutter_12",
+    "l1_clutter_13",
+    "l1_clutter_14",
+    "l1_clutter_15",
+    "l1_low_contrast_00",
+    "l1_low_contrast_01",
+    "l1_low_contrast_02",
+    "l1_low_contrast_03",
+    "l1_low_contrast_04",
+    "l1_low_contrast_05",
+    "l1_low_contrast_06",
+    "l1_low_contrast_07",
+    "l1_low_contrast_08",
+    "l1_low_contrast_09",
+    "l1_low_contrast_10",
+    "l1_low_contrast_11",
+    "l1_low_contrast_12",
+    "l1_low_contrast_13",
+    "l1_low_contrast_14",
+    "l1_low_contrast_15",
+    "l1_glare_00",
+    "l1_glare_01",
+    "l1_glare_02",
+    "l1_glare_03",
+    "l1_glare_04",
+    "l1_glare_05",
+    "l1_glare_06",
+    "l1_glare_07",
+    "l1_glare_08",
+    "l1_glare_09",
+    "l1_glare_10",
+    "l1_glare_11",
+    "l1_glare_12",
+    "l1_glare_13",
+    "l1_glare_14",
+    "l1_glare_15"
+  ],
+  "learned_methods": {
+    "dinov3_ref": {
+      "provider": "dinov3_vits16_reference",
+      "prompt_kind": "reference_image",
+      "models": [
+        {
+          "repo_id": "facebook/dinov3-vits16-pretrain-lvd1689m",
+          "revision": "114c1379950215c8b35dfcd4e90a5c251dde0d32",
+          "license": "DINOv3 License"
+        }
+      ],
+      "device": "cpu"
+    },
+    "dinov3_ref_sam2": {
+      "provider": "dinov3_vits16_reference+sam2.1_hiera_tiny_point",
+      "prompt_kind": "reference_image",
+      "models": [
+        {
+          "repo_id": "facebook/dinov3-vits16-pretrain-lvd1689m",
+          "revision": "114c1379950215c8b35dfcd4e90a5c251dde0d32",
+          "license": "DINOv3 License"
+        },
+        {
+          "repo_id": "facebook/sam2.1-hiera-tiny",
+          "revision": "de431c4043854a71d8101e17995dfe596bf101a5",
+          "license": "apache-2.0"
+        }
+      ],
+      "device": "cpu"
+    },
+    "sam2_click": {
+      "provider": "sam2.1_hiera_tiny_click",
+      "prompt_kind": "click",
+      "models": [
+        {
+          "repo_id": "facebook/sam2.1-hiera-tiny",
+          "revision": "de431c4043854a71d8101e17995dfe596bf101a5",
+          "license": "apache-2.0"
+        }
+      ],
+      "device": "cpu"
+    },
+    "sam3_click": {
+      "provider": "sam3_tracker_click",
+      "prompt_kind": "click",
+      "models": [
+        {
+          "repo_id": "facebook/sam3",
+          "revision": "3c879f39826c281e95690f02c7821c4de09afae7",
+          "license": "SAM License"
+        }
+      ],
+      "device": "cpu"
+    },
+    "sam3_text": {
+      "provider": "sam3_text",
+      "prompt_kind": "text",
+      "models": [
+        {
+          "repo_id": "facebook/sam3",
+          "revision": "3c879f39826c281e95690f02c7821c4de09afae7",
+          "license": "SAM License"
+        }
+      ],
+      "device": "cpu"
+    }
+  },
+  "rows": [
+    {
+      "row": "classical_otsu_largest:native",
+      "prior_source": "classical",
+      "prompt_kind": "none",
+      "n": 49,
+      "failures": 37,
+      "wrong_object": 24,
+      "no_object": 2,
+      "gross_error": 11,
+      "rms_mean_mm": 0.2759473743581321,
+      "rms_median_mm": 0.1264918153034719,
+      "p95_mean_mm": 0.5379520722343197,
+      "p95_max_mm": 3.064932079232719,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "wrong_object",
+          "rms_mm": 84.11636809242461,
+          "p95_mm": 140.50387465041692
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "wrong_object",
+          "rms_mm": 144.62683769787733,
+          "p95_mm": 192.4318987483174
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11259401590937437,
+          "p95_mm": 0.21882881164782875
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.25849629353293846,
+          "p95_mm": 0.4963998541604993
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "wrong_object",
+          "rms_mm": 118.32829521261401,
+          "p95_mm": 158.01257217598445
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "wrong_object",
+          "rms_mm": 151.77280404825203,
+          "p95_mm": 206.55332105760974
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "wrong_object",
+          "rms_mm": 148.85003040190674,
+          "p95_mm": 193.19491796914136
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.1789059510290461,
+          "p95_mm": 0.2603392636262267
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "gross_error",
+          "rms_mm": 146.53937168424434,
+          "p95_mm": 207.67230612641222
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.0871904682700028,
+          "p95_mm": 0.17295239450976752
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.11112093937078112,
+          "p95_mm": 0.22820353531518478
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.0698239719308237,
+          "p95_mm": 0.13580318108595207
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "wrong_object",
+          "rms_mm": 148.0777265721861,
+          "p95_mm": 188.0627638103943
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "wrong_object",
+          "rms_mm": 73.385991140256,
+          "p95_mm": 118.50667226006448
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 66.58654158397704,
+          "p95_mm": 106.62288452035041
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07365616423949493,
+          "p95_mm": 0.14283442470926389
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.10521485799337914,
+          "p95_mm": 0.20414271062357514
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.1395554455856276,
+          "p95_mm": 0.2616346517977205
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.1264918153034719,
+          "p95_mm": 0.26221512544279335
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "wrong_object",
+          "rms_mm": 152.4042213807509,
+          "p95_mm": 218.17865577997236
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "wrong_object",
+          "rms_mm": 160.05780023179406,
+          "p95_mm": 208.8578595036752
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 1.5809719767682429,
+          "p95_mm": 3.064932079232719
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.4673465923644023,
+          "p95_mm": 1.0071388346603063
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "gross_error",
+          "rms_mm": 129.6172391647168,
+          "p95_mm": 179.3763104446005
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 141.10448254365312,
+          "p95_mm": 183.01507525418796
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "gross_error",
+          "rms_mm": 112.42076249699105,
+          "p95_mm": 162.34524435737896
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "gross_error",
+          "rms_mm": 3.0364904313725334,
+          "p95_mm": 7.698173092367757
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "wrong_object",
+          "rms_mm": 84.243169785372,
+          "p95_mm": 122.93114294580793
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "gross_error",
+          "rms_mm": 3.477159664900593,
+          "p95_mm": 8.714078025398404
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "wrong_object",
+          "rms_mm": 104.48978932757589,
+          "p95_mm": 152.77276002711832
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "gross_error",
+          "rms_mm": 161.13930261858752,
+          "p95_mm": 210.36186805253323
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "wrong_object",
+          "rms_mm": 197.4188335841641,
+          "p95_mm": 250.8293916472105
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 4.6610381131660725,
+          "p95_mm": 13.358332717777149
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "wrong_object",
+          "rms_mm": 96.02862056329056,
+          "p95_mm": 141.8215028802421
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 94.60665802625341,
+          "p95_mm": 146.59088818275572
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "wrong_object",
+          "rms_mm": 116.04056867753432,
+          "p95_mm": 177.47541348326203
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "wrong_object",
+          "rms_mm": 92.30742868549542,
+          "p95_mm": 123.55174040495456
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "wrong_object",
+          "rms_mm": 87.32475529290505,
+          "p95_mm": 132.18698686340971
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 131.9169544358973,
+          "p95_mm": 166.38345102223428
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "wrong_object",
+          "rms_mm": 72.18816130437395,
+          "p95_mm": 125.88905358720444
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 44.81722768799949,
+          "p95_mm": 105.71345982237858
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.690515893466543,
+          "p95_mm": 10.961852086680821
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 9.8628632075366,
+          "p95_mm": 24.415074542885748
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "wrong_object",
+          "rms_mm": 78.9393649915999,
+          "p95_mm": 133.01244021612686
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 36.32623189903199,
+          "p95_mm": 86.70744014438006
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "wrong_object",
+          "rms_mm": 78.51317224871244,
+          "p95_mm": 126.55507677405774
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "wrong_object",
+          "rms_mm": 129.03877647896542,
+          "p95_mm": 176.7768124176415
+        }
+      ]
+    },
+    {
+      "row": "classical_flat_shape_select:alone",
+      "prior_source": "classical",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 16,
+      "wrong_object": 3,
+      "no_object": 2,
+      "gross_error": 11,
+      "rms_mean_mm": 0.31508914790157116,
+      "rms_median_mm": 0.3047851723246693,
+      "p95_mean_mm": 0.5803174765119633,
+      "p95_max_mm": 0.7364110285114758,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.27741300335682845,
+          "p95_mm": 0.4859642695562769
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.2823329907764768,
+          "p95_mm": 0.5129184639174103
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.2998223296859555,
+          "p95_mm": 0.5520135661181911
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.3047851723246693,
+          "p95_mm": 0.5547056999175091
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.29145340138288434,
+          "p95_mm": 0.5554881383991699
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.28074003513503526,
+          "p95_mm": 0.49923846620423584
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.33078496623310677,
+          "p95_mm": 0.6042445686387807
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.320915181450795,
+          "p95_mm": 0.6032219065000426
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.26841910367489275,
+          "p95_mm": 0.5081145959761413
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.29233137515819513,
+          "p95_mm": 0.535859469299325
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.28108260785559935,
+          "p95_mm": 0.4496962274329164
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.2888310393072211,
+          "p95_mm": 0.5391413004048005
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.28499451408764803,
+          "p95_mm": 0.5208928320626427
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.2832171285658802,
+          "p95_mm": 0.5159159322302251
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.265225936055872,
+          "p95_mm": 0.5059858263187351
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.28323067327497203,
+          "p95_mm": 0.5493804950452379
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.3304150755088441,
+          "p95_mm": 0.6009337813119089
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.30851478350088635,
+          "p95_mm": 0.5849529550740762
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.3699305619448646,
+          "p95_mm": 0.687582138839951
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.3413212861482482,
+          "p95_mm": 0.6555436206114571
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.356507263055476,
+          "p95_mm": 0.6606974491759843
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.3667788345506957,
+          "p95_mm": 0.6733263880458011
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.37062246811307914,
+          "p95_mm": 0.6720546543340689
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.32788833414919244,
+          "p95_mm": 0.6204404635287055
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.40690529324859975,
+          "p95_mm": 0.7364110285114758
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.2774669155215717,
+          "p95_mm": 0.5052753813462109
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.30338942827899673,
+          "p95_mm": 0.5610887288290876
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.286276400647169,
+          "p95_mm": 0.5065353095073846
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.3415304194127901,
+          "p95_mm": 0.5955531061421553
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.366777460666705,
+          "p95_mm": 0.671426711158643
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.3606369843836078,
+          "p95_mm": 0.7049886809460801
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.31219957530604386,
+          "p95_mm": 0.6008962924894653
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.33520133798904506,
+          "p95_mm": 0.6199882770206954
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 6.332935374802827,
+          "p95_mm": 19.15382359968833
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "wrong_object",
+          "rms_mm": 127.01684154111777,
+          "p95_mm": 176.77211343478112
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.8511274494366394,
+          "p95_mm": 11.319293328163592
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 4.940505545862934,
+          "p95_mm": 15.353007314593324
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "wrong_object",
+          "rms_mm": 104.1810103240415,
+          "p95_mm": 154.06985783509364
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.0486344727608983,
+          "p95_mm": 9.430287530768524
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 8.449025286318882,
+          "p95_mm": 24.475474874509434
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.565028380638866,
+          "p95_mm": 10.57223151655747
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 5.345028338927223,
+          "p95_mm": 16.368205739994206
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.2777519082057855,
+          "p95_mm": 9.363303813555264
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 5.911306228328981,
+          "p95_mm": 17.358878524623986
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.326766403961085,
+          "p95_mm": 21.546418766479192
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "gross_error",
+          "rms_mm": 2.0615111863783846,
+          "p95_mm": 5.126075076667179
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "wrong_object",
+          "rms_mm": 246.2704370423686,
+          "p95_mm": 286.76462630881497
+        }
+      ]
+    },
+    {
+      "row": "classical_flat_shape_select:refined",
+      "prior_source": "classical",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 15,
+      "wrong_object": 3,
+      "no_object": 2,
+      "gross_error": 10,
+      "rms_mean_mm": 0.1691940014709765,
+      "rms_median_mm": 0.11604652272398706,
+      "p95_mean_mm": 0.35308133640533973,
+      "p95_max_mm": 4.308486792068329,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09539366775600502,
+          "p95_mm": 0.2076657281564369
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.08000272587689698,
+          "p95_mm": 0.1691355130728347
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11046522502148648,
+          "p95_mm": 0.2222526445670295
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.0956894115429308,
+          "p95_mm": 0.1962470808318546
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.12635378814860412,
+          "p95_mm": 0.29388083697609124
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.0962801652856955,
+          "p95_mm": 0.17164763172972997
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.14030840159823882,
+          "p95_mm": 0.3237637370571629
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.1039648102665449,
+          "p95_mm": 0.21186867002109366
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.10644030357038199,
+          "p95_mm": 0.23997139436291973
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08617018923725775,
+          "p95_mm": 0.17110820186485592
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.10940754912771239,
+          "p95_mm": 0.23269672999572455
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.07254057051539449,
+          "p95_mm": 0.14043643354398228
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.11564747171887253,
+          "p95_mm": 0.24765064594572478
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08160430239557265,
+          "p95_mm": 0.1853738522333889
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.10925750949964014,
+          "p95_mm": 0.2696782219352987
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07683334657724995,
+          "p95_mm": 0.15639499272441526
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.11399203485908925,
+          "p95_mm": 0.24154468941577178
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.12028630654269187,
+          "p95_mm": 0.25203983482169123
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.11604652272398706,
+          "p95_mm": 0.21954083405486102
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.11897393534369877,
+          "p95_mm": 0.24212590463088013
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.11840690256188581,
+          "p95_mm": 0.21136207347367986
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.14474705148220834,
+          "p95_mm": 0.31201031376184984
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.13609950613433414,
+          "p95_mm": 0.2367001648903121
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.13814299115984088,
+          "p95_mm": 0.28134902780598736
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.13118001172059968,
+          "p95_mm": 0.27366299738815986
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09195139821849636,
+          "p95_mm": 0.17574831271496438
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.1666950425120152,
+          "p95_mm": 0.3036269859771643
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11503773357517272,
+          "p95_mm": 0.2350905403780228
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.14678628244277606,
+          "p95_mm": 0.20420545046038185
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.17203750094178344,
+          "p95_mm": 0.32006193351992723
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.15104044091904986,
+          "p95_mm": 0.21908602333969895
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.14312644564031862,
+          "p95_mm": 0.3011459621150756
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.14156628507356822,
+          "p95_mm": 0.22720528194624842
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 5.967818412684734,
+          "p95_mm": 18.435242559867834
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "wrong_object",
+          "rms_mm": 127.53938728865477,
+          "p95_mm": 177.7804245456557
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.5547358193249052,
+          "p95_mm": 10.390646339917893
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 4.358449163298005,
+          "p95_mm": 12.191380233820048
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "wrong_object",
+          "rms_mm": 104.8339929444444,
+          "p95_mm": 155.92498456374298
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 2.7777513773670686,
+          "p95_mm": 9.134527263663859
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 7.354507334566407,
+          "p95_mm": 23.122406360333343
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.530349048523935,
+          "p95_mm": 10.739971267239879
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 4.78021836087481,
+          "p95_mm": 15.07887656688344
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.032323667081691,
+          "p95_mm": 9.34077885895669
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 5.473430739168026,
+          "p95_mm": 16.041875324978648
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.347962635786728,
+          "p95_mm": 21.741480846545933
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 1.8801202200231992,
+          "p95_mm": 4.308486792068329
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "wrong_object",
+          "rms_mm": 246.07898137137514,
+          "p95_mm": 286.27749263066556
+        }
+      ]
+    },
+    {
+      "row": "classical_flat_click:alone",
+      "prior_source": "classical",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 16,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 16,
+      "rms_mean_mm": 0.31508914790157116,
+      "rms_median_mm": 0.3047851723246693,
+      "p95_mean_mm": 0.5803174765119633,
+      "p95_max_mm": 0.7364110285114758,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.27741300335682845,
+          "p95_mm": 0.4859642695562769
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.2823329907764768,
+          "p95_mm": 0.5129184639174103
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.2998223296859555,
+          "p95_mm": 0.5520135661181911
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.3047851723246693,
+          "p95_mm": 0.5547056999175091
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.29145340138288434,
+          "p95_mm": 0.5554881383991699
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.28074003513503526,
+          "p95_mm": 0.49923846620423584
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.33078496623310677,
+          "p95_mm": 0.6042445686387807
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.320915181450795,
+          "p95_mm": 0.6032219065000426
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.26841910367489275,
+          "p95_mm": 0.5081145959761413
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.29233137515819513,
+          "p95_mm": 0.535859469299325
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.28108260785559935,
+          "p95_mm": 0.4496962274329164
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.2888310393072211,
+          "p95_mm": 0.5391413004048005
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.28499451408764803,
+          "p95_mm": 0.5208928320626427
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.2832171285658802,
+          "p95_mm": 0.5159159322302251
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.265225936055872,
+          "p95_mm": 0.5059858263187351
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.28323067327497203,
+          "p95_mm": 0.5493804950452379
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.3304150755088441,
+          "p95_mm": 0.6009337813119089
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.30851478350088635,
+          "p95_mm": 0.5849529550740762
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.3699305619448646,
+          "p95_mm": 0.687582138839951
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.3413212861482482,
+          "p95_mm": 0.6555436206114571
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.356507263055476,
+          "p95_mm": 0.6606974491759843
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.3667788345506957,
+          "p95_mm": 0.6733263880458011
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.37062246811307914,
+          "p95_mm": 0.6720546543340689
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.32788833414919244,
+          "p95_mm": 0.6204404635287055
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.40690529324859975,
+          "p95_mm": 0.7364110285114758
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.2774669155215717,
+          "p95_mm": 0.5052753813462109
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.30338942827899673,
+          "p95_mm": 0.5610887288290876
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.286276400647169,
+          "p95_mm": 0.5065353095073846
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.3415304194127901,
+          "p95_mm": 0.5955531061421553
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.366777460666705,
+          "p95_mm": 0.671426711158643
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.3606369843836078,
+          "p95_mm": 0.7049886809460801
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.31219957530604386,
+          "p95_mm": 0.6008962924894653
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.33520133798904506,
+          "p95_mm": 0.6199882770206954
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 6.332935374802827,
+          "p95_mm": 19.15382359968833
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 4.333500417113505,
+          "p95_mm": 13.654724439184903
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.8511274494366394,
+          "p95_mm": 11.319293328163592
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 4.940505545862934,
+          "p95_mm": 15.353007314593324
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 5.518094546532395,
+          "p95_mm": 16.39785394880477
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.0486344727608983,
+          "p95_mm": 9.430287530768524
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 8.449025286318882,
+          "p95_mm": 24.475474874509434
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.565028380638866,
+          "p95_mm": 10.57223151655747
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 5.345028338927223,
+          "p95_mm": 16.368205739994206
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 44.06643572160328,
+          "p95_mm": 104.74245707559055
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.2777519082057855,
+          "p95_mm": 9.363303813555264
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 5.911306228328981,
+          "p95_mm": 17.358878524623986
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.326766403961085,
+          "p95_mm": 21.546418766479192
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 35.79245678323371,
+          "p95_mm": 86.58517876397528
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "gross_error",
+          "rms_mm": 2.0615111863783846,
+          "p95_mm": 5.126075076667179
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 6.2708513967348685,
+          "p95_mm": 18.529715515919285
+        }
+      ]
+    },
+    {
+      "row": "classical_flat_click:refined",
+      "prior_source": "classical",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 15,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 15,
+      "rms_mean_mm": 0.1691940014709765,
+      "rms_median_mm": 0.11604652272398706,
+      "p95_mean_mm": 0.35308133640533973,
+      "p95_max_mm": 4.308486792068329,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09539366775600502,
+          "p95_mm": 0.2076657281564369
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.08000272587689698,
+          "p95_mm": 0.1691355130728347
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11046522502148648,
+          "p95_mm": 0.2222526445670295
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.0956894115429308,
+          "p95_mm": 0.1962470808318546
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.12635378814860412,
+          "p95_mm": 0.29388083697609124
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.0962801652856955,
+          "p95_mm": 0.17164763172972997
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.14030840159823882,
+          "p95_mm": 0.3237637370571629
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.1039648102665449,
+          "p95_mm": 0.21186867002109366
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.10644030357038199,
+          "p95_mm": 0.23997139436291973
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08617018923725775,
+          "p95_mm": 0.17110820186485592
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.10940754912771239,
+          "p95_mm": 0.23269672999572455
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.07254057051539449,
+          "p95_mm": 0.14043643354398228
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.11564747171887253,
+          "p95_mm": 0.24765064594572478
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08160430239557265,
+          "p95_mm": 0.1853738522333889
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.10925750949964014,
+          "p95_mm": 0.2696782219352987
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07683334657724995,
+          "p95_mm": 0.15639499272441526
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.11399203485908925,
+          "p95_mm": 0.24154468941577178
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.12028630654269187,
+          "p95_mm": 0.25203983482169123
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.11604652272398706,
+          "p95_mm": 0.21954083405486102
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.11897393534369877,
+          "p95_mm": 0.24212590463088013
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.11840690256188581,
+          "p95_mm": 0.21136207347367986
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.14474705148220834,
+          "p95_mm": 0.31201031376184984
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.13609950613433414,
+          "p95_mm": 0.2367001648903121
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.13814299115984088,
+          "p95_mm": 0.28134902780598736
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.13118001172059968,
+          "p95_mm": 0.27366299738815986
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09195139821849636,
+          "p95_mm": 0.17574831271496438
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.1666950425120152,
+          "p95_mm": 0.3036269859771643
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11503773357517272,
+          "p95_mm": 0.2350905403780228
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.14678628244277606,
+          "p95_mm": 0.20420545046038185
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.17203750094178344,
+          "p95_mm": 0.32006193351992723
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.15104044091904986,
+          "p95_mm": 0.21908602333969895
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.14312644564031862,
+          "p95_mm": 0.3011459621150756
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.14156628507356822,
+          "p95_mm": 0.22720528194624842
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 5.967818412684734,
+          "p95_mm": 18.435242559867834
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 3.997745680101534,
+          "p95_mm": 12.817594332371751
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.5547358193249052,
+          "p95_mm": 10.390646339917893
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 4.358449163298005,
+          "p95_mm": 12.191380233820048
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 5.033853569651442,
+          "p95_mm": 14.93536930382815
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 2.7777513773670686,
+          "p95_mm": 9.134527263663859
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 7.354507334566407,
+          "p95_mm": 23.122406360333343
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.530349048523935,
+          "p95_mm": 10.739971267239879
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 4.78021836087481,
+          "p95_mm": 15.07887656688344
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 44.952693038762376,
+          "p95_mm": 105.68936602572238
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.032323667081691,
+          "p95_mm": 9.34077885895669
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 5.473430739168026,
+          "p95_mm": 16.041875324978648
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.347962635786728,
+          "p95_mm": 21.741480846545933
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 36.52099860145933,
+          "p95_mm": 86.8340271197228
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 1.8801202200231992,
+          "p95_mm": 4.308486792068329
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 5.725446458204723,
+          "p95_mm": 17.095247322592456
+        }
+      ]
+    },
+    {
+      "row": "truth_perturbed_sim:alone",
+      "prior_source": "simulated",
+      "prompt_kind": "none (truth-derived)",
+      "n": 49,
+      "failures": 49,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 49,
+      "rms_mean_mm": null,
+      "rms_median_mm": null,
+      "p95_mean_mm": null,
+      "p95_max_mm": null,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "gross_error",
+          "rms_mm": 2.950735921196794,
+          "p95_mm": 5.811778417628572
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "gross_error",
+          "rms_mm": 3.274858537988599,
+          "p95_mm": 5.768237065964341
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "gross_error",
+          "rms_mm": 3.203137207713382,
+          "p95_mm": 5.666123000282774
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "gross_error",
+          "rms_mm": 3.4049769897038487,
+          "p95_mm": 6.010200244390489
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "gross_error",
+          "rms_mm": 3.065793958181624,
+          "p95_mm": 5.355943841061375
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "gross_error",
+          "rms_mm": 3.2373884373283306,
+          "p95_mm": 6.11725814778708
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "gross_error",
+          "rms_mm": 3.0080556305668567,
+          "p95_mm": 5.555965351511915
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "gross_error",
+          "rms_mm": 3.1481353690411416,
+          "p95_mm": 5.7436919070717884
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "gross_error",
+          "rms_mm": 3.5362097770372944,
+          "p95_mm": 6.63751200547739
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "gross_error",
+          "rms_mm": 3.385892959718654,
+          "p95_mm": 5.802249695210243
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "gross_error",
+          "rms_mm": 3.4366375855888975,
+          "p95_mm": 6.479272770761881
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "gross_error",
+          "rms_mm": 3.197198916579409,
+          "p95_mm": 6.108780025252026
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "gross_error",
+          "rms_mm": 2.711703249471277,
+          "p95_mm": 5.212736534987272
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "gross_error",
+          "rms_mm": 3.1162728140450398,
+          "p95_mm": 5.583949556156966
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "gross_error",
+          "rms_mm": 3.106695768267701,
+          "p95_mm": 5.322814365638067
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "gross_error",
+          "rms_mm": 3.425129750095392,
+          "p95_mm": 6.29317059967862
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "gross_error",
+          "rms_mm": 3.179291740095875,
+          "p95_mm": 5.987047018704381
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "gross_error",
+          "rms_mm": 3.1728357966183065,
+          "p95_mm": 6.053851939323879
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "gross_error",
+          "rms_mm": 3.355633195225398,
+          "p95_mm": 6.035103439775789
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "gross_error",
+          "rms_mm": 3.172140774271878,
+          "p95_mm": 5.718942439543529
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "gross_error",
+          "rms_mm": 3.090088634720849,
+          "p95_mm": 5.699899073371725
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "gross_error",
+          "rms_mm": 3.2208635537536523,
+          "p95_mm": 5.754948039828385
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "gross_error",
+          "rms_mm": 3.2474194630050297,
+          "p95_mm": 5.801215411131544
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "gross_error",
+          "rms_mm": 3.2966701219653625,
+          "p95_mm": 6.151964842439254
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "gross_error",
+          "rms_mm": 3.2166676112938584,
+          "p95_mm": 5.653294002085168
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "gross_error",
+          "rms_mm": 2.999316814653594,
+          "p95_mm": 5.967344765334142
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "gross_error",
+          "rms_mm": 3.3156604935778824,
+          "p95_mm": 6.445042156734317
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "gross_error",
+          "rms_mm": 3.1833398494658676,
+          "p95_mm": 5.886769568148301
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "gross_error",
+          "rms_mm": 2.849064654481665,
+          "p95_mm": 5.437911261687255
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "gross_error",
+          "rms_mm": 2.9534728002482917,
+          "p95_mm": 5.389201486716024
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "gross_error",
+          "rms_mm": 3.3073471031717303,
+          "p95_mm": 5.636908510279234
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "gross_error",
+          "rms_mm": 3.621312049483247,
+          "p95_mm": 6.830515858969058
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "gross_error",
+          "rms_mm": 3.070469311433581,
+          "p95_mm": 5.734468058007762
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 2.90510084623455,
+          "p95_mm": 5.056966113022158
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 3.1165535123334163,
+          "p95_mm": 5.700067959740543
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.1361263764966063,
+          "p95_mm": 5.880669150785957
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 2.985808132372765,
+          "p95_mm": 5.789965379802437
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 3.4744239245354387,
+          "p95_mm": 6.335683675634472
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.3467968353218236,
+          "p95_mm": 5.837955133076488
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 3.3223982574705753,
+          "p95_mm": 5.743001373263667
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.236846489396876,
+          "p95_mm": 5.969534319741669
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 3.084300174870303,
+          "p95_mm": 5.519116563901674
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 3.0269310966567295,
+          "p95_mm": 5.403680364974377
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.0180995546526512,
+          "p95_mm": 5.604522276943699
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 3.3212045040547022,
+          "p95_mm": 6.0436537644568995
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 3.620104517798715,
+          "p95_mm": 6.45250843275293
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 3.6764666774009735,
+          "p95_mm": 6.647272571268271
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "gross_error",
+          "rms_mm": 3.2276022583218253,
+          "p95_mm": 5.9878643698891265
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 3.402160208935581,
+          "p95_mm": 6.003825382840359
+        }
+      ]
+    },
+    {
+      "row": "truth_perturbed_sim:refined",
+      "prior_source": "simulated",
+      "prompt_kind": "none (truth-derived)",
+      "n": 49,
+      "failures": 0,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 0,
+      "rms_mean_mm": 0.6961170438351759,
+      "rms_median_mm": 0.5843596416658917,
+      "p95_mean_mm": 1.52351895879484,
+      "p95_max_mm": 5.026383068411052,
+      "model_wall_ms_mean": null,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 1.6813903525076725,
+          "p95_mm": 5.026383068411052
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.20445809227530598,
+          "p95_mm": 0.3325539371940718
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.2810802415771191,
+          "p95_mm": 0.4174533123903075
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.24803339705110855,
+          "p95_mm": 0.34643375298099066
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.2178257709863382,
+          "p95_mm": 0.42812614331012844
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.4119191335091309,
+          "p95_mm": 0.5130654572060038
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.35470923817204847,
+          "p95_mm": 0.7119622885710423
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.4283429526307545,
+          "p95_mm": 0.528411432626541
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 1.400041683959315,
+          "p95_mm": 3.7594928883695307
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.5615527930134391,
+          "p95_mm": 0.9963832902500567
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.39182231215574487,
+          "p95_mm": 0.6224751562139478
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.9298647742852556,
+          "p95_mm": 1.2862697302439106
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.48790126337842704,
+          "p95_mm": 0.8238875190623887
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.8169464924810357,
+          "p95_mm": 1.2357297927022444
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.23262689863508654,
+          "p95_mm": 0.35465019531271125
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.4177735651537136,
+          "p95_mm": 0.35134921675432906
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.7733506162391357,
+          "p95_mm": 1.1547401590901742
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 1.359765613005626,
+          "p95_mm": 3.3152755196709283
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 1.4208965094709936,
+          "p95_mm": 3.765742649512724
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.8141279636962918,
+          "p95_mm": 2.223346457953602
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.7922451618986005,
+          "p95_mm": 1.6015780058764943
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.43695660982597984,
+          "p95_mm": 0.6853152452750094
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 1.6278420116720442,
+          "p95_mm": 4.068541971007882
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.7019636703073271,
+          "p95_mm": 1.4337929679454895
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.9924939004892134,
+          "p95_mm": 2.8960368177090845
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.5843596416658917,
+          "p95_mm": 1.1548577386798202
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 1.0086607101253764,
+          "p95_mm": 2.7085948756883407
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.8767200210683033,
+          "p95_mm": 2.1647799955414175
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.25456821034777133,
+          "p95_mm": 0.41803472745863957
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.6232638389682656,
+          "p95_mm": 1.1586377982211724
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.8514925409903669,
+          "p95_mm": 1.3942651822818988
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 1.124665365975967,
+          "p95_mm": 2.873562272954249
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.5245477905537094,
+          "p95_mm": 1.0539184329575502
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.12763727181434964,
+          "p95_mm": 0.2530909544531607
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.7650718972216316,
+          "p95_mm": 1.6979882516718707
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.15149655708985935,
+          "p95_mm": 0.30827834628365075
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "success",
+          "rms_mm": 0.34925827798630027,
+          "p95_mm": 0.5966877923229338
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.3698303840385883,
+          "p95_mm": 0.5550973555095026
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "success",
+          "rms_mm": 0.39422863352981724,
+          "p95_mm": 0.7769854360767763
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.9094539326402112,
+          "p95_mm": 2.363327773924139
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "success",
+          "rms_mm": 0.6406998090894853,
+          "p95_mm": 1.0924239870226486
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 0.45201157209411835,
+          "p95_mm": 0.7371916177812103
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "success",
+          "rms_mm": 1.008734401640027,
+          "p95_mm": 2.598588250995528
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 1.4758775163788707,
+          "p95_mm": 3.897034817245202
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "success",
+          "rms_mm": 1.0510553081834624,
+          "p95_mm": 2.8381484835449617
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 1.3183604936979647,
+          "p95_mm": 3.5844535180042065
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.4163471936306014,
+          "p95_mm": 0.608978314006273
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.4099219950386612,
+          "p95_mm": 0.29845535754548
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.43554076577732054,
+          "p95_mm": 0.6400507251358701
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref:alone",
+      "prior_source": "learned",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 49,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 49,
+      "rms_mean_mm": null,
+      "rms_median_mm": null,
+      "p95_mean_mm": null,
+      "p95_max_mm": null,
+      "model_wall_ms_mean": 372.0296734693877,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "gross_error",
+          "rms_mm": 32.22324932278278,
+          "p95_mm": 89.42552437941856
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "gross_error",
+          "rms_mm": 5.0980742402834975,
+          "p95_mm": 7.388971521273771
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "gross_error",
+          "rms_mm": 3.0831196859720538,
+          "p95_mm": 5.520542081545294
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "gross_error",
+          "rms_mm": 4.539820989158612,
+          "p95_mm": 6.950205240403715
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "gross_error",
+          "rms_mm": 5.089772592800098,
+          "p95_mm": 7.698205508648738
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "gross_error",
+          "rms_mm": 4.5418855609954765,
+          "p95_mm": 7.437095134566874
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "gross_error",
+          "rms_mm": 4.510879840978483,
+          "p95_mm": 7.045694734999719
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "gross_error",
+          "rms_mm": 5.561644543217716,
+          "p95_mm": 8.094689899304731
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "gross_error",
+          "rms_mm": 3.4182646702737896,
+          "p95_mm": 6.187453692157504
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "gross_error",
+          "rms_mm": 4.172650680362052,
+          "p95_mm": 6.076405468585401
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "gross_error",
+          "rms_mm": 3.7986479193987015,
+          "p95_mm": 5.857949330977028
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "gross_error",
+          "rms_mm": 4.234170261144224,
+          "p95_mm": 6.468700232682712
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "gross_error",
+          "rms_mm": 4.057870994865127,
+          "p95_mm": 6.8426093610178755
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "gross_error",
+          "rms_mm": 4.980271913072512,
+          "p95_mm": 7.254646919481251
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "gross_error",
+          "rms_mm": 136.23959003062333,
+          "p95_mm": 188.0629733294648
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "gross_error",
+          "rms_mm": 4.150822172446103,
+          "p95_mm": 6.01198790180953
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "gross_error",
+          "rms_mm": 3.3996503360821753,
+          "p95_mm": 6.177824005142394
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "gross_error",
+          "rms_mm": 4.60476913803881,
+          "p95_mm": 7.783838220905623
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "gross_error",
+          "rms_mm": 3.403536233060913,
+          "p95_mm": 5.924331223449897
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "gross_error",
+          "rms_mm": 5.181045352156852,
+          "p95_mm": 7.458359762567602
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "gross_error",
+          "rms_mm": 3.8346925668242355,
+          "p95_mm": 6.309905199012405
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "gross_error",
+          "rms_mm": 4.53958786996706,
+          "p95_mm": 6.372646673856695
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "gross_error",
+          "rms_mm": 161.01555377125294,
+          "p95_mm": 201.79794121649567
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "gross_error",
+          "rms_mm": 6.553032494793282,
+          "p95_mm": 9.289440171192885
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "gross_error",
+          "rms_mm": 90.38397716189893,
+          "p95_mm": 132.52769440350085
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "gross_error",
+          "rms_mm": 4.085505441522217,
+          "p95_mm": 6.327608658890682
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "gross_error",
+          "rms_mm": 5.490490003338078,
+          "p95_mm": 8.787498606349395
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "gross_error",
+          "rms_mm": 4.4439840377192255,
+          "p95_mm": 6.697391077146504
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "gross_error",
+          "rms_mm": 4.06182717414041,
+          "p95_mm": 6.858693606714436
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "gross_error",
+          "rms_mm": 5.189396578694594,
+          "p95_mm": 7.350851153468486
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "gross_error",
+          "rms_mm": 3.493150607762395,
+          "p95_mm": 6.2559111774124645
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "gross_error",
+          "rms_mm": 4.276290829728458,
+          "p95_mm": 7.803125457954397
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "gross_error",
+          "rms_mm": 82.49091464961853,
+          "p95_mm": 132.0527255115765
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 7.402892825792825,
+          "p95_mm": 18.1916759321009
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 6.344833055896274,
+          "p95_mm": 13.228120606958969
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 6.830598991763415,
+          "p95_mm": 10.16934538347794
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 92.13854235744996,
+          "p95_mm": 140.23798358711895
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 7.680771839906197,
+          "p95_mm": 12.407985170589985
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 5.783009778392874,
+          "p95_mm": 9.709323582395655
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 6.42874123825979,
+          "p95_mm": 12.663857466666311
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 117.4020352944061,
+          "p95_mm": 176.3448090986014
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 6.128422159544941,
+          "p95_mm": 9.497303922572542
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 42.78645053196636,
+          "p95_mm": 101.94558012465195
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 5.2139907098691545,
+          "p95_mm": 8.261548081584069
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 90.0149894997614,
+          "p95_mm": 136.16231631726745
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 6.7828032624363335,
+          "p95_mm": 15.339003103202048
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 33.84122437679837,
+          "p95_mm": 80.57387072631573
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "gross_error",
+          "rms_mm": 6.102095016884847,
+          "p95_mm": 8.828546371168471
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 5.608575284002057,
+          "p95_mm": 11.107380627464238
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref:refined",
+      "prior_source": "learned",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 23,
+      "wrong_object": 4,
+      "no_object": 6,
+      "gross_error": 13,
+      "rms_mean_mm": 0.6654696005701796,
+      "rms_median_mm": 0.5446990794558411,
+      "p95_mean_mm": 1.5880241424042962,
+      "p95_max_mm": 4.71524275632796,
+      "model_wall_ms_mean": 372.0296734693877,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "gross_error",
+          "rms_mm": 34.96950216444938,
+          "p95_mm": 96.43280107314098
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.47606515136170835,
+          "p95_mm": 0.8087428428189565
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.414699642753651,
+          "p95_mm": 0.5053111724680758
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.19463767958466036,
+          "p95_mm": 0.4496581922289433
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.8566609686080979,
+          "p95_mm": 2.3459021562804594
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.5446990794558411,
+          "p95_mm": 1.271293510289233
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.5428845852299042,
+          "p95_mm": 1.1094722780186497
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.600827009297447,
+          "p95_mm": 1.5295461814237716
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 1.5850918911663157,
+          "p95_mm": 4.354076550595995
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.1043017133523846,
+          "p95_mm": 0.2259320125027104
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.5433677111573796,
+          "p95_mm": 0.5864567597847383
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.0946233599239869,
+          "p95_mm": 0.19181384929564804
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.24863842841260664,
+          "p95_mm": 0.5251188318842139
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.24499835561762456,
+          "p95_mm": 0.3076244591015218
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 134.7781179902532,
+          "p95_mm": 185.68702700065032
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.08987435418740879,
+          "p95_mm": 0.17504045662674095
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.6474644083391163,
+          "p95_mm": 1.293685668679025
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.9466079860049464,
+          "p95_mm": 2.390072687280405
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.8529681063836779,
+          "p95_mm": 2.448542319258692
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.29622612671043225,
+          "p95_mm": 0.614932038107435
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.6337396275553967,
+          "p95_mm": 1.5575631121625788
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.19581899890360596,
+          "p95_mm": 0.4003722735905981
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 89.11382533130191,
+          "p95_mm": 128.20875022992703
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.4125095084701781,
+          "p95_mm": 0.6428607247377336
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.9974495446777836,
+          "p95_mm": 2.5697151557913713
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 1.1341040095665382,
+          "p95_mm": 3.146383751374991
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 1.662868263542885,
+          "p95_mm": 4.71524275632796
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 1.8802842664326618,
+          "p95_mm": 4.362522445923499
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 6.074458891919817,
+          "p95_mm": 17.886601546731935
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 5.067448596468277,
+          "p95_mm": 13.977153993156474
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.4486002872060104,
+          "p95_mm": 9.687750090874104
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 94.5866788974256,
+          "p95_mm": 146.4795177265364
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 5.738563122704975,
+          "p95_mm": 11.44228397730862
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.60823305684951,
+          "p95_mm": 7.886152050981421
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 4.187822579009099,
+          "p95_mm": 13.248411794571819
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 114.94281478358066,
+          "p95_mm": 171.5231835996231
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 2.8951490086646436,
+          "p95_mm": 6.181974807048979
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 45.049373565115964,
+          "p95_mm": 105.37884578175898
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 2.0924686664187266,
+          "p95_mm": 6.359476678770854
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 5.368252756211547,
+          "p95_mm": 16.360120299836225
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 36.931318570427976,
+          "p95_mm": 86.65262791978597
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 1.1007988381284286,
+          "p95_mm": 2.760745515957753
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 3.614074722667793,
+          "p95_mm": 10.065756156254892
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref+otsu_component:alone",
+      "prior_source": "learned selection + classical segmentation",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 20,
+      "wrong_object": 6,
+      "no_object": 0,
+      "gross_error": 14,
+      "rms_mean_mm": 0.31103402914983624,
+      "rms_median_mm": 0.30338942827899673,
+      "p95_mean_mm": 0.5729667909899936,
+      "p95_max_mm": 0.7049886809460801,
+      "model_wall_ms_mean": 372.0296734693877,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.27741300335682845,
+          "p95_mm": 0.4859642695562769
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.2823329907764768,
+          "p95_mm": 0.5129184639174103
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.2998223296859555,
+          "p95_mm": 0.5520135661181911
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.3047851723246693,
+          "p95_mm": 0.5547056999175091
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.29145340138288434,
+          "p95_mm": 0.5554881383991699
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.28074003513503526,
+          "p95_mm": 0.49923846620423584
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.33078496623310677,
+          "p95_mm": 0.6042445686387807
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.320915181450795,
+          "p95_mm": 0.6032219065000426
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.26841910367489275,
+          "p95_mm": 0.5081145959761413
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.29233137515819513,
+          "p95_mm": 0.535859469299325
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.28108260785559935,
+          "p95_mm": 0.4496962274329164
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.2888310393072211,
+          "p95_mm": 0.5391413004048005
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.28499451408764803,
+          "p95_mm": 0.5208928320626427
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.2832171285658802,
+          "p95_mm": 0.5159159322302251
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 135.38062250312547,
+          "p95_mm": 185.9228246734483
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.28323067327497203,
+          "p95_mm": 0.5493804950452379
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.3304150755088441,
+          "p95_mm": 0.6009337813119089
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.30851478350088635,
+          "p95_mm": 0.5849529550740762
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.3699305619448646,
+          "p95_mm": 0.687582138839951
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.3413212861482482,
+          "p95_mm": 0.6555436206114571
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.356507263055476,
+          "p95_mm": 0.6606974491759843
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.3667788345506957,
+          "p95_mm": 0.6733263880458011
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "wrong_object",
+          "rms_mm": 156.15019638993107,
+          "p95_mm": 208.2982525334551
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.32788833414919244,
+          "p95_mm": 0.6204404635287055
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 89.19597208420136,
+          "p95_mm": 128.71475824829548
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.2774669155215717,
+          "p95_mm": 0.5052753813462109
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.30338942827899673,
+          "p95_mm": 0.5610887288290876
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.286276400647169,
+          "p95_mm": 0.5065353095073846
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.3415304194127901,
+          "p95_mm": 0.5955531061421553
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.366777460666705,
+          "p95_mm": 0.671426711158643
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.3606369843836078,
+          "p95_mm": 0.7049886809460801
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.31219957530604386,
+          "p95_mm": 0.6008962924894653
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "wrong_object",
+          "rms_mm": 79.82723681326695,
+          "p95_mm": 122.49842974114793
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 6.332935374802827,
+          "p95_mm": 19.15382359968833
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 4.333500417113505,
+          "p95_mm": 13.654724439184903
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.8511274494366394,
+          "p95_mm": 11.319293328163592
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 93.7156590567921,
+          "p95_mm": 145.36079875455002
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 5.518094546532395,
+          "p95_mm": 16.39785394880477
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.0486344727608983,
+          "p95_mm": 9.430287530768524
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 8.449025286318882,
+          "p95_mm": 24.475474874509434
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 115.91790225440444,
+          "p95_mm": 171.3887660362728
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 5.345028338927223,
+          "p95_mm": 16.368205739994206
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 44.06643572160328,
+          "p95_mm": 104.74245707559055
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.2777519082057855,
+          "p95_mm": 9.363303813555264
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 84.88769367092635,
+          "p95_mm": 128.22364266723855
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.326766403961085,
+          "p95_mm": 21.546418766479192
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 35.79245678323371,
+          "p95_mm": 86.58517876397528
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "gross_error",
+          "rms_mm": 2.0615111863783846,
+          "p95_mm": 5.126075076667179
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 6.2708513967348685,
+          "p95_mm": 18.529715515919285
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref+otsu_component:refined",
+      "prior_source": "learned selection + classical segmentation",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 19,
+      "wrong_object": 6,
+      "no_object": 0,
+      "gross_error": 13,
+      "rms_mean_mm": 0.17448309125283526,
+      "rms_median_mm": 0.11564747171887253,
+      "p95_mean_mm": 0.366583959054051,
+      "p95_max_mm": 4.308486792068329,
+      "model_wall_ms_mean": 372.0296734693877,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09539366775600502,
+          "p95_mm": 0.2076657281564369
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.08000272587689698,
+          "p95_mm": 0.1691355130728347
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11046522502148648,
+          "p95_mm": 0.2222526445670295
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.0956894115429308,
+          "p95_mm": 0.1962470808318546
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.12635378814860412,
+          "p95_mm": 0.29388083697609124
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.0962801652856955,
+          "p95_mm": 0.17164763172972997
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.14030840159823882,
+          "p95_mm": 0.3237637370571629
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.1039648102665449,
+          "p95_mm": 0.21186867002109366
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.10644030357038199,
+          "p95_mm": 0.23997139436291973
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08617018923725775,
+          "p95_mm": 0.17110820186485592
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.10940754912771239,
+          "p95_mm": 0.23269672999572455
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.07254057051539449,
+          "p95_mm": 0.14043643354398228
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.11564747171887253,
+          "p95_mm": 0.24765064594572478
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08160430239557265,
+          "p95_mm": 0.1853738522333889
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 134.83673680119514,
+          "p95_mm": 185.67533545845546
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07683334657724995,
+          "p95_mm": 0.15639499272441526
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.11399203485908925,
+          "p95_mm": 0.24154468941577178
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.12028630654269187,
+          "p95_mm": 0.25203983482169123
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.11604652272398706,
+          "p95_mm": 0.21954083405486102
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.11897393534369877,
+          "p95_mm": 0.24212590463088013
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.11840690256188581,
+          "p95_mm": 0.21136207347367986
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.14474705148220834,
+          "p95_mm": 0.31201031376184984
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "wrong_object",
+          "rms_mm": 156.60465368795644,
+          "p95_mm": 209.1044414708803
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.13814299115984088,
+          "p95_mm": 0.28134902780598736
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 88.98325996664654,
+          "p95_mm": 128.22646272665523
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09195139821849636,
+          "p95_mm": 0.17574831271496438
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.1666950425120152,
+          "p95_mm": 0.3036269859771643
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11503773357517272,
+          "p95_mm": 0.2350905403780228
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.14678628244277606,
+          "p95_mm": 0.20420545046038185
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.17203750094178344,
+          "p95_mm": 0.32006193351992723
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.15104044091904986,
+          "p95_mm": 0.21908602333969895
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.14312644564031862,
+          "p95_mm": 0.3011459621150756
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "wrong_object",
+          "rms_mm": 79.85622050695504,
+          "p95_mm": 121.9983075379869
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "gross_error",
+          "rms_mm": 5.967818412684734,
+          "p95_mm": 18.435242559867834
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 3.997745680101534,
+          "p95_mm": 12.817594332371751
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "gross_error",
+          "rms_mm": 3.5547358193249052,
+          "p95_mm": 10.390646339917893
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 94.61911629356936,
+          "p95_mm": 146.59299494813186
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "gross_error",
+          "rms_mm": 5.033853569651442,
+          "p95_mm": 14.93536930382815
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 2.7777513773670686,
+          "p95_mm": 9.134527263663859
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "gross_error",
+          "rms_mm": 7.354507334566407,
+          "p95_mm": 23.122406360333343
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 115.28058821226016,
+          "p95_mm": 170.79707079314588
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 4.78021836087481,
+          "p95_mm": 15.07887656688344
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 44.952693038762376,
+          "p95_mm": 105.68936602572238
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.032323667081691,
+          "p95_mm": 9.34077885895669
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "gross_error",
+          "rms_mm": 84.28404571233297,
+          "p95_mm": 127.72108863496642
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 7.347962635786728,
+          "p95_mm": 21.741480846545933
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "gross_error",
+          "rms_mm": 36.52099860145933,
+          "p95_mm": 86.8340271197228
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 1.8801202200231992,
+          "p95_mm": 4.308486792068329
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "gross_error",
+          "rms_mm": 5.725446458204723,
+          "p95_mm": 17.095247322592456
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref_sam2:alone",
+      "prior_source": "learned",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 11,
+      "wrong_object": 8,
+      "no_object": 0,
+      "gross_error": 3,
+      "rms_mean_mm": 0.4124078540125777,
+      "rms_median_mm": 0.38951511711383663,
+      "p95_mean_mm": 0.7981173680778574,
+      "p95_max_mm": 1.5364157554621813,
+      "model_wall_ms_mean": 610.7787551020409,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.4004521445810061,
+          "p95_mm": 0.9072656256982725
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.25719405038154125,
+          "p95_mm": 0.5266382211427487
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.29114541147810247,
+          "p95_mm": 0.5735427477249004
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.24573119636476287,
+          "p95_mm": 0.4951981219114483
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.35847788922140156,
+          "p95_mm": 0.6682842044238182
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.38105054523312987,
+          "p95_mm": 0.6910694228617926
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.3335213995883052,
+          "p95_mm": 0.5766409614176808
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.31806289137319027,
+          "p95_mm": 0.6571256093865934
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.4180959544797259,
+          "p95_mm": 0.8082775321576321
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.37337772551793913,
+          "p95_mm": 0.7980738965069124
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.3665030353961253,
+          "p95_mm": 0.67577751013126
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "gross_error",
+          "rms_mm": 4.720734215686806,
+          "p95_mm": 12.121970576903385
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.5082999070828523,
+          "p95_mm": 0.8409451867257047
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.32715367289631564,
+          "p95_mm": 0.6681166916177084
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 135.49155610514012,
+          "p95_mm": 186.51557739695866
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.3180998570304545,
+          "p95_mm": 0.5979323105931547
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.405086518246266,
+          "p95_mm": 0.7852763721402809
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.47263789012894053,
+          "p95_mm": 0.9724771077636282
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.32153695363594426,
+          "p95_mm": 0.6135134174350441
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.8512599347886731,
+          "p95_mm": 1.495252953826915
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.4497277368525517,
+          "p95_mm": 0.8480365568076458
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.6039966021819252,
+          "p95_mm": 1.0145668776571053
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "wrong_object",
+          "rms_mm": 156.0000580391784,
+          "p95_mm": 208.39384479903404
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.3541073669201426,
+          "p95_mm": 0.6535005244011529
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 89.15362414671819,
+          "p95_mm": 128.65488758439358
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.30750934104903555,
+          "p95_mm": 0.6020433670801558
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.3420928236968456,
+          "p95_mm": 0.6490757260232214
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.36615004075843033,
+          "p95_mm": 0.7625292999458625
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.3464137229931644,
+          "p95_mm": 0.6684024941382205
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.387088560231066,
+          "p95_mm": 0.7395158793014235
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.44985982658201434,
+          "p95_mm": 0.8705701222111841
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.4317220868795565,
+          "p95_mm": 0.9033250285546188
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "wrong_object",
+          "rms_mm": 79.49505783001182,
+          "p95_mm": 123.58110741033697
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.400638574537667,
+          "p95_mm": 0.8052254446476722
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.5292808130799252,
+          "p95_mm": 1.0222854498195417
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.4896249518114808,
+          "p95_mm": 0.9027697444029474
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 93.2549435495559,
+          "p95_mm": 144.8819115766979
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.6561014440502556,
+          "p95_mm": 1.5364157554621813
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "success",
+          "rms_mm": 0.477772956895751,
+          "p95_mm": 0.8531136926954659
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.4974871779180163,
+          "p95_mm": 0.9640999426529431
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 115.41174249286708,
+          "p95_mm": 172.1465654443459
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 61.33422980934189,
+          "p95_mm": 108.56444728036196
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "wrong_object",
+          "rms_mm": 78.8657830341778,
+          "p95_mm": 129.2769393941743
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.4074222155126198,
+          "p95_mm": 0.8404546154751564
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "wrong_object",
+          "rms_mm": 86.69342498772751,
+          "p95_mm": 128.43809426391468
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 59.30516869694109,
+          "p95_mm": 97.2801813260661
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.513145964943346,
+          "p95_mm": 0.9470051642452301
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.38951511711383663,
+          "p95_mm": 0.7922536783045384
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.32415415104564677,
+          "p95_mm": 0.6018627296668219
+        }
+      ]
+    },
+    {
+      "row": "dinov3_ref_sam2:refined",
+      "prior_source": "learned",
+      "prompt_kind": "reference_image",
+      "n": 49,
+      "failures": 11,
+      "wrong_object": 8,
+      "no_object": 0,
+      "gross_error": 3,
+      "rms_mean_mm": 0.12955630006205826,
+      "rms_median_mm": 0.11791665328883177,
+      "p95_mean_mm": 0.24652441741466996,
+      "p95_max_mm": 0.44336081745474587,
+      "model_wall_ms_mean": 610.7787551020409,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09317900918736959,
+          "p95_mm": 0.21129092592834198
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.07688168726262423,
+          "p95_mm": 0.16606090772382132
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.10791563118865595,
+          "p95_mm": 0.23592707683032055
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.09453791574437062,
+          "p95_mm": 0.19640240746825163
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.1344798612936502,
+          "p95_mm": 0.30604165948500556
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.09565407751634492,
+          "p95_mm": 0.18344116667896415
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.1376279735935137,
+          "p95_mm": 0.3335196556367621
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.10539844353590133,
+          "p95_mm": 0.2110874691801047
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.10761195967414668,
+          "p95_mm": 0.24883637211845056
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08399242830891146,
+          "p95_mm": 0.16947487568229694
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.10600613291561693,
+          "p95_mm": 0.2416884948446108
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "gross_error",
+          "rms_mm": 3.1860573101697356,
+          "p95_mm": 8.463370892166669
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.09708460555037676,
+          "p95_mm": 0.25257265749953106
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08105301826210573,
+          "p95_mm": 0.17785320503162616
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "wrong_object",
+          "rms_mm": 134.83498848828572,
+          "p95_mm": 185.7146203156629
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.0741393291232663,
+          "p95_mm": 0.1487501751275424
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.10811116290798811,
+          "p95_mm": 0.21531838380151314
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.11627420780947811,
+          "p95_mm": 0.2396903884718602
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.12682982134909512,
+          "p95_mm": 0.2336899817415925
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.12533563260424543,
+          "p95_mm": 0.24547535592658676
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.13339180082567645,
+          "p95_mm": 0.23468098783427394
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.1504451135719253,
+          "p95_mm": 0.31390250938359926
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "wrong_object",
+          "rms_mm": 156.60256186402495,
+          "p95_mm": 208.99363090085674
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.14074802872576186,
+          "p95_mm": 0.2934101201747019
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "wrong_object",
+          "rms_mm": 88.96661962528822,
+          "p95_mm": 128.07917157402574
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09181631077227612,
+          "p95_mm": 0.162388343315261
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.1747443534017771,
+          "p95_mm": 0.28495859377664345
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11791665328883177,
+          "p95_mm": 0.22211121373300458
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.14656924330678342,
+          "p95_mm": 0.23803553352987492
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.1626608447204601,
+          "p95_mm": 0.31447352637124126
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.1527832287716262,
+          "p95_mm": 0.2230299894943064
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.14373240505642298,
+          "p95_mm": 0.30029986047695345
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "wrong_object",
+          "rms_mm": 79.8710825350449,
+          "p95_mm": 121.87684855001676
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.09963928802070632,
+          "p95_mm": 0.18055209898613028
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.17294682797562183,
+          "p95_mm": 0.2858388150197381
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.07274306394999124,
+          "p95_mm": 0.14645571110233035
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "wrong_object",
+          "rms_mm": 94.61020970541962,
+          "p95_mm": 146.6937535957405
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.11450197553546917,
+          "p95_mm": 0.23804812435213882
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "success",
+          "rms_mm": 0.13159948616060801,
+          "p95_mm": 0.3347767540243938
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.4315225899576452,
+          "p95_mm": 0.44336081745474587
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "wrong_object",
+          "rms_mm": 115.2806937972848,
+          "p95_mm": 170.79086965257136
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 59.63831674155152,
+          "p95_mm": 107.71882289549406
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "wrong_object",
+          "rms_mm": 78.83674978509175,
+          "p95_mm": 128.25041987388394
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.1452516338494334,
+          "p95_mm": 0.269401361878316
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "wrong_object",
+          "rms_mm": 86.28488419811725,
+          "p95_mm": 127.99107849974907
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "gross_error",
+          "rms_mm": 58.622372664465544,
+          "p95_mm": 97.9182132387155
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.15272221431582692,
+          "p95_mm": 0.3613772055823208
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.1009856051241784,
+          "p95_mm": 0.19844098884358274
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.21430583719953125,
+          "p95_mm": 0.3052641472467208
+        }
+      ]
+    },
+    {
+      "row": "sam2_click:alone",
+      "prior_source": "learned",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 4,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 4,
+      "rms_mean_mm": 0.40211950033068605,
+      "rms_median_mm": 0.3865954590985369,
+      "p95_mean_mm": 0.7877920206351264,
+      "p95_max_mm": 1.467264532685629,
+      "model_wall_ms_mean": 258.7119183673469,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.3947171010404102,
+          "p95_mm": 0.7910080641645328
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.2696667508372401,
+          "p95_mm": 0.5120272950344873
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.3309586622135689,
+          "p95_mm": 0.6012477184762197
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.2379775445206245,
+          "p95_mm": 0.4736582473238162
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.439446989299169,
+          "p95_mm": 0.8219517810021406
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.3926060898584025,
+          "p95_mm": 0.7008793045849
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.34225960522291893,
+          "p95_mm": 0.6128578900312256
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.2904876055752035,
+          "p95_mm": 0.5938629362078222
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.4266178654679484,
+          "p95_mm": 0.836383976856735
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.36645790068962175,
+          "p95_mm": 0.7460055111326547
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.5313356262099288,
+          "p95_mm": 1.0392144852555742
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.37999569850007486,
+          "p95_mm": 0.7966313287606042
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.37941105373432865,
+          "p95_mm": 0.687535531407498
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.32895165728076153,
+          "p95_mm": 0.6558746366343442
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.4365098409419986,
+          "p95_mm": 0.8161876319951535
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.29781808620666544,
+          "p95_mm": 0.6184589850125397
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.3042470284263287,
+          "p95_mm": 0.609912208847605
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.4367915352151429,
+          "p95_mm": 0.9476518090781205
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.3450434973196429,
+          "p95_mm": 0.6584100504771631
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.37909853475505767,
+          "p95_mm": 0.7228142449139394
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.38275774073146257,
+          "p95_mm": 0.7032265972777673
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.5666004351655592,
+          "p95_mm": 1.0935207492544774
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.3743157209376149,
+          "p95_mm": 0.7512801870748058
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.37741296526489276,
+          "p95_mm": 0.7764128652433939
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.39074083890162253,
+          "p95_mm": 0.8265820982769683
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.3053688789626855,
+          "p95_mm": 0.618301163138694
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "gross_error",
+          "rms_mm": 17.292120952251555,
+          "p95_mm": 52.84379842531483
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.4153669626123677,
+          "p95_mm": 0.907849217108318
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.41013235761985856,
+          "p95_mm": 0.886166669460051
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.4014309817886519,
+          "p95_mm": 0.7545020503596989
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.3863712988992561,
+          "p95_mm": 0.6995501899083348
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.4699366576010713,
+          "p95_mm": 1.0182672817659828
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.501801232139345,
+          "p95_mm": 0.9457209195852263
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.3916389921181104,
+          "p95_mm": 0.7621522933109502
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.5091832403111968,
+          "p95_mm": 0.9296621965395719
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.6539026100851865,
+          "p95_mm": 0.8462631381856387
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 18.562060835932773,
+          "p95_mm": 55.375761230045875
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.6296293431642768,
+          "p95_mm": 1.467264532685629
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 43.08412932206853,
+          "p95_mm": 84.02591784898904
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.5138133695424336,
+          "p95_mm": 0.9200124300845186
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.1938754203507793,
+          "p95_mm": 8.325335263091695
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 0.36384336497977227,
+          "p95_mm": 0.6800035286905377
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "success",
+          "rms_mm": 0.3783189590817731,
+          "p95_mm": 0.9080534047291653
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.42699856315583884,
+          "p95_mm": 0.871892711147046
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "success",
+          "rms_mm": 0.3400924011231968,
+          "p95_mm": 0.656370448594636
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.34515273480629716,
+          "p95_mm": 0.7200491949351691
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.3865954590985369,
+          "p95_mm": 0.7528756876697216
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.400714384166117,
+          "p95_mm": 0.8158315355886678
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.4628593493087176,
+          "p95_mm": 0.8962562007686401
+        }
+      ]
+    },
+    {
+      "row": "sam2_click:refined",
+      "prior_source": "learned",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 4,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 4,
+      "rms_mean_mm": 0.1288135183408392,
+      "rms_median_mm": 0.11847292270788197,
+      "p95_mean_mm": 0.2479165444351591,
+      "p95_max_mm": 0.5459815255172309,
+      "model_wall_ms_mean": 258.7119183673469,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09408693140774135,
+          "p95_mm": 0.21286485762935925
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.07742977027975863,
+          "p95_mm": 0.1703099813789807
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11142762302789723,
+          "p95_mm": 0.22022588355486108
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.09662609991680533,
+          "p95_mm": 0.19511765829037858
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.13631833989604003,
+          "p95_mm": 0.3032797053734124
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.09591957338681642,
+          "p95_mm": 0.17807598244170464
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.1371754435691086,
+          "p95_mm": 0.32577611515052446
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.10646939025881215,
+          "p95_mm": 0.21678348073375453
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.1060493855200856,
+          "p95_mm": 0.24538399244688547
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.0845166921164818,
+          "p95_mm": 0.17604100173104145
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.1090171511111578,
+          "p95_mm": 0.23036549713020177
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.06929574419652625,
+          "p95_mm": 0.13457049357188963
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.10338372767757563,
+          "p95_mm": 0.24252723560487288
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08210503269106273,
+          "p95_mm": 0.1793840575150405
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.11105706301852072,
+          "p95_mm": 0.25453853993193265
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.0751995681126071,
+          "p95_mm": 0.14929626603711513
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.11051141795684401,
+          "p95_mm": 0.21486387915465724
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.11645990211147245,
+          "p95_mm": 0.24542431947642687
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.12088200241106188,
+          "p95_mm": 0.222332681129231
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.12389520708995301,
+          "p95_mm": 0.24393953496758058
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.1277322233014293,
+          "p95_mm": 0.2242983242919938
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.15116289186729728,
+          "p95_mm": 0.31725206946579476
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.12972417386659052,
+          "p95_mm": 0.22853665153703664
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.14148623641813263,
+          "p95_mm": 0.29325386596286407
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.15139006645298272,
+          "p95_mm": 0.3329496188270705
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09183655498267569,
+          "p95_mm": 0.16975381427609548
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "gross_error",
+          "rms_mm": 16.80273473609787,
+          "p95_mm": 51.83205330682009
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11847292270788197,
+          "p95_mm": 0.22966009584003366
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.14826718729342975,
+          "p95_mm": 0.23487967751434838
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.1627772886663383,
+          "p95_mm": 0.31137388306343894
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.1486506430275219,
+          "p95_mm": 0.2375194850846296
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.1437010521842175,
+          "p95_mm": 0.29822779787804166
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.14669357347859732,
+          "p95_mm": 0.2677314259936523
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.09615797367224997,
+          "p95_mm": 0.17834871569998098
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.1746629948122845,
+          "p95_mm": 0.2856628626285972
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.0748173942958058,
+          "p95_mm": 0.13540568052031787
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "gross_error",
+          "rms_mm": 16.504860916814348,
+          "p95_mm": 50.88321902311899
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.11477159859657993,
+          "p95_mm": 0.22751596123078777
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 41.57351095637374,
+          "p95_mm": 82.74798455193461
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.46151655534287744,
+          "p95_mm": 0.5459815255172309
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 2.9186297430596992,
+          "p95_mm": 7.489767547186837
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 0.13683764958408465,
+          "p95_mm": 0.2543510299362847
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "success",
+          "rms_mm": 0.1238745602088811,
+          "p95_mm": 0.3072600416403972
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.14629594329686257,
+          "p95_mm": 0.26426679268792164
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "success",
+          "rms_mm": 0.16893100065730315,
+          "p95_mm": 0.33427950294167097
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.10540248737837282,
+          "p95_mm": 0.2096575297172771
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.14703273969808728,
+          "p95_mm": 0.3591797172784843
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.10046159145351022,
+          "p95_mm": 0.19975341609511865
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.21612495633744322,
+          "p95_mm": 0.3480438507032376
+        }
+      ]
+    },
+    {
+      "row": "sam3_click:alone",
+      "prior_source": "learned",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 4,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 4,
+      "rms_mean_mm": 0.41935464935991285,
+      "rms_median_mm": 0.39616679537512806,
+      "p95_mean_mm": 0.7595496144271354,
+      "p95_max_mm": 1.1427160391929867,
+      "model_wall_ms_mean": 2454.7187551020415,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.3810185820242903,
+          "p95_mm": 0.6939109124106114
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.43030127705891386,
+          "p95_mm": 0.8087279018615494
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.4259251158999283,
+          "p95_mm": 0.8135069705781568
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.356690051370377,
+          "p95_mm": 0.6422747336956629
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.4453813918749553,
+          "p95_mm": 0.8349014758398283
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.39921523308401136,
+          "p95_mm": 0.6934381225037747
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.39616679537512806,
+          "p95_mm": 0.7507815272861738
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.33719541859048635,
+          "p95_mm": 0.6794329743013137
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.4698159102068436,
+          "p95_mm": 0.8304434602111499
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.413807088360955,
+          "p95_mm": 0.7527639039718307
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.37219866939070556,
+          "p95_mm": 0.6505137416406079
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.3756115519995706,
+          "p95_mm": 0.6899947391435202
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.5145573128142977,
+          "p95_mm": 0.9315384705297731
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.34529995461322055,
+          "p95_mm": 0.6464499887273111
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.6047929496440508,
+          "p95_mm": 1.1427160391929867
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.3788682653759071,
+          "p95_mm": 0.7790080812989171
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.31919856825477644,
+          "p95_mm": 0.5417947683058667
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.35155545550062584,
+          "p95_mm": 0.6988349366135966
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.43282484549736505,
+          "p95_mm": 0.7101102775158332
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.3076815673198505,
+          "p95_mm": 0.6086748444334589
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.4512502089332832,
+          "p95_mm": 0.8710858239166797
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.37693884386242194,
+          "p95_mm": 0.749230858430435
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.33513740982362705,
+          "p95_mm": 0.5947493809726309
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.3547627268134713,
+          "p95_mm": 0.7119089124189895
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.4189220625936351,
+          "p95_mm": 0.8661015233162317
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.3143771450086184,
+          "p95_mm": 0.5832716756892461
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.4728395854382281,
+          "p95_mm": 0.8455543234764828
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.3354347490044054,
+          "p95_mm": 0.6492704760777794
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.3980899818390183,
+          "p95_mm": 0.6777909469220185
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.41176810548306847,
+          "p95_mm": 0.7785469775954077
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.4953917542207477,
+          "p95_mm": 0.8564964691465357
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.4035886756336546,
+          "p95_mm": 0.7362028709980013
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.4894783690939486,
+          "p95_mm": 0.9149127440439715
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.3322864776041789,
+          "p95_mm": 0.6711684073637475
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.4751668947901349,
+          "p95_mm": 0.8943835806159328
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.3679761202766288,
+          "p95_mm": 0.7370502007346211
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "success",
+          "rms_mm": 0.5894525177989892,
+          "p95_mm": 0.9908553703755913
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.35309576055876774,
+          "p95_mm": 0.6943384826764231
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 43.365814892298005,
+          "p95_mm": 84.4053000445781
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.4428237899265212,
+          "p95_mm": 0.8905057859293303
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 2.9692146582495322,
+          "p95_mm": 6.936711627797411
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "gross_error",
+          "rms_mm": 2.425011319728093,
+          "p95_mm": 6.222074824135335
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "success",
+          "rms_mm": 0.46105958477579523,
+          "p95_mm": 0.8577878079303453
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.6759207130047677,
+          "p95_mm": 12.616094726598952
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "success",
+          "rms_mm": 0.3311049235732269,
+          "p95_mm": 0.6418371171247799
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.3573188075918979,
+          "p95_mm": 0.7137174269300015
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.33230715663203203,
+          "p95_mm": 0.6416198310208002
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.3789358381241581,
+          "p95_mm": 0.7208877150448831
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 1.1333457275393628,
+          "p95_mm": 0.9906400704083111
+        }
+      ]
+    },
+    {
+      "row": "sam3_click:refined",
+      "prior_source": "learned",
+      "prompt_kind": "click",
+      "n": 49,
+      "failures": 3,
+      "wrong_object": 0,
+      "no_object": 0,
+      "gross_error": 3,
+      "rms_mean_mm": 0.18655520885503463,
+      "rms_median_mm": 0.12052670790834484,
+      "p95_mean_mm": 0.3265366985641391,
+      "p95_max_mm": 3.6878653594317052,
+      "model_wall_ms_mean": 2454.7187551020415,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09388758227095027,
+          "p95_mm": 0.1990311622207989
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.07788201513435043,
+          "p95_mm": 0.17335024688672895
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.10913690953085067,
+          "p95_mm": 0.22390822513996186
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.09541586859396263,
+          "p95_mm": 0.1926693142800553
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.13453124431580657,
+          "p95_mm": 0.2886415222166794
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.09709943653527968,
+          "p95_mm": 0.18034165629673993
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.13666354739293526,
+          "p95_mm": 0.28683362038449545
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.10556986346740081,
+          "p95_mm": 0.2161330069295797
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.10325322730403824,
+          "p95_mm": 0.24136862673299975
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08512067409781628,
+          "p95_mm": 0.16890853298665315
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.12289994064043756,
+          "p95_mm": 0.24510285145599248
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.06947017252388558,
+          "p95_mm": 0.13882148706124073
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.1031392489897557,
+          "p95_mm": 0.2550882153109746
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.0798127315983761,
+          "p95_mm": 0.1804302325703926
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.10151181671513462,
+          "p95_mm": 0.2235611659148058
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07594022643121258,
+          "p95_mm": 0.15351094248113561
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.10464995399859783,
+          "p95_mm": 0.21817536633525164
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.1159563005033806,
+          "p95_mm": 0.2494701538636462
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "success",
+          "rms_mm": 0.11838088149688174,
+          "p95_mm": 0.215245527101533
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.12052670790834484,
+          "p95_mm": 0.23594795514156192
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.1243790181588078,
+          "p95_mm": 0.25222421499609915
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.14704635841351138,
+          "p95_mm": 0.31095609708334315
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.13591900185561895,
+          "p95_mm": 0.2610372005288408
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.13927405249812233,
+          "p95_mm": 0.30818055161056407
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "success",
+          "rms_mm": 0.13867304007612288,
+          "p95_mm": 0.2833448064843993
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.0902742629853149,
+          "p95_mm": 0.16470542090420962
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "success",
+          "rms_mm": 0.16695187176218707,
+          "p95_mm": 0.2746087604994156
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11580052770143254,
+          "p95_mm": 0.22897690355026157
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.146721105797988,
+          "p95_mm": 0.20815505319331606
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.16999836152379302,
+          "p95_mm": 0.31582339207250315
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.15052348447194136,
+          "p95_mm": 0.20548695479683302
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.1449880460518041,
+          "p95_mm": 0.3035073459379701
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.14477827068335186,
+          "p95_mm": 0.2437541832266881
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.10066019317915319,
+          "p95_mm": 0.17725696808821745
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "success",
+          "rms_mm": 0.16829962029122103,
+          "p95_mm": 0.26774795158597325
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.07357119881706159,
+          "p95_mm": 0.1402544412973583
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "success",
+          "rms_mm": 0.40161243765340604,
+          "p95_mm": 0.4795588713158569
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.11183438212648453,
+          "p95_mm": 0.22797001653355586
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 42.895525020995024,
+          "p95_mm": 84.53185675884339
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.3944649055652085,
+          "p95_mm": 0.4229672066889698
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 2.866524496397169,
+          "p95_mm": 6.402977815672276
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 1.8739095820073057,
+          "p95_mm": 3.6878653594317052
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "success",
+          "rms_mm": 0.1257710813327534,
+          "p95_mm": 0.30491509434053876
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "gross_error",
+          "rms_mm": 3.0688620709799204,
+          "p95_mm": 8.034356488333842
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "success",
+          "rms_mm": 0.1725538378982394,
+          "p95_mm": 0.3368528562430413
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.10404281350999946,
+          "p95_mm": 0.2128924774107342
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "success",
+          "rms_mm": 0.1432002033777321,
+          "p95_mm": 0.36090949062970956
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.1008565239656801,
+          "p95_mm": 0.1915905816962929
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.9445870761779539,
+          "p95_mm": 0.5626061224927694
+        }
+      ]
+    },
+    {
+      "row": "sam3_text:alone",
+      "prior_source": "learned",
+      "prompt_kind": "text",
+      "n": 49,
+      "failures": 9,
+      "wrong_object": 0,
+      "no_object": 5,
+      "gross_error": 4,
+      "rms_mean_mm": 0.5502811561927416,
+      "rms_median_mm": 0.5047028321772036,
+      "p95_mean_mm": 0.9630587816912133,
+      "p95_max_mm": 2.4523674536561515,
+      "model_wall_ms_mean": 2837.5782244897964,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.4611246232412451,
+          "p95_mm": 0.8176493699286258
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.5499394074661385,
+          "p95_mm": 1.0533437559332146
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.482548367256717,
+          "p95_mm": 0.827309402187197
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.5338399586927634,
+          "p95_mm": 0.9657915136768516
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.5078829075507273,
+          "p95_mm": 0.9048109848611068
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.5047028321772036,
+          "p95_mm": 0.9149032716687628
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.4434694142313912,
+          "p95_mm": 0.8207611516863196
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.4735607700731931,
+          "p95_mm": 0.882847980547068
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.545025727710201,
+          "p95_mm": 0.993903200691804
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.45302107613281717,
+          "p95_mm": 0.8510664774308108
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.4136041225547871,
+          "p95_mm": 0.819400187955182
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.46095507837444055,
+          "p95_mm": 0.8687614781479425
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.5623288656438484,
+          "p95_mm": 1.0081164882211757
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.532213570881672,
+          "p95_mm": 0.9860697306723444
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.5684503798155358,
+          "p95_mm": 1.012916010511617
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.46506253655378116,
+          "p95_mm": 0.8615859969311028
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.37997476118636186,
+          "p95_mm": 0.7498027726384395
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.49495969563858755,
+          "p95_mm": 0.925737584716261
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.46439864992314545,
+          "p95_mm": 0.9107859445664939
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.4944681467890408,
+          "p95_mm": 0.894866720143669
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.5348064732715785,
+          "p95_mm": 0.9579170457187818
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.42237209497964334,
+          "p95_mm": 0.7717985963005204
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.514173669190577,
+          "p95_mm": 0.9078182504264003
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.469569109575451,
+          "p95_mm": 0.9009199346367645
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.4964905133063781,
+          "p95_mm": 0.8855798347943118
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.43255870943290864,
+          "p95_mm": 0.8518288492059317
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.4642823656306127,
+          "p95_mm": 0.8696792965595783
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.4928787498985399,
+          "p95_mm": 0.8831464415994659
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.6547036519957582,
+          "p95_mm": 1.0971999467644318
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.5248102462713772,
+          "p95_mm": 0.9430357232033291
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.5249602803337414,
+          "p95_mm": 0.9565519359121737
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 3.550814003232348,
+          "p95_mm": 11.066848434413231
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.5118755767224777,
+          "p95_mm": 0.9682778419652733
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "success",
+          "rms_mm": 0.765810487699991,
+          "p95_mm": 0.9696944957961762
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.48898236946214046,
+          "p95_mm": 0.8180570287571314
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 3.276457295697899,
+          "p95_mm": 9.111953622156795
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.549987812470114,
+          "p95_mm": 0.9657161020800817
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.6643209483213903,
+          "p95_mm": 11.519921657819442
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 1.5911226103584344,
+          "p95_mm": 1.4199402751227552
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 3.061384207376692,
+          "p95_mm": 8.373167548444506
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.5014445361858219,
+          "p95_mm": 0.8833997397809465
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.5568297110397018,
+          "p95_mm": 0.9869864705290539
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.5226243447804793,
+          "p95_mm": 0.9620059817232782
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 1.1994320432103465,
+          "p95_mm": 2.4523674536561515
+        }
+      ]
+    },
+    {
+      "row": "sam3_text:refined",
+      "prior_source": "learned",
+      "prompt_kind": "text",
+      "n": 49,
+      "failures": 9,
+      "wrong_object": 0,
+      "no_object": 5,
+      "gross_error": 4,
+      "rms_mean_mm": 0.18259107318556406,
+      "rms_median_mm": 0.1133563956157862,
+      "p95_mean_mm": 0.2930507581704056,
+      "p95_max_mm": 1.933969796750175,
+      "model_wall_ms_mean": 2837.5782244897964,
+      "scenes": [
+        {
+          "scene_id": "e2_clutter",
+          "status": "success",
+          "rms_mm": 0.09545746608504764,
+          "p95_mm": 0.20428389129527424
+        },
+        {
+          "scene_id": "l1_clutter_00",
+          "status": "success",
+          "rms_mm": 0.08017732043880178,
+          "p95_mm": 0.1683569890441622
+        },
+        {
+          "scene_id": "l1_clutter_01",
+          "status": "success",
+          "rms_mm": 0.11227263114931635,
+          "p95_mm": 0.22334562644158282
+        },
+        {
+          "scene_id": "l1_clutter_02",
+          "status": "success",
+          "rms_mm": 0.09811209805627383,
+          "p95_mm": 0.19576410807937975
+        },
+        {
+          "scene_id": "l1_clutter_03",
+          "status": "success",
+          "rms_mm": 0.1425400470654721,
+          "p95_mm": 0.31872125216724356
+        },
+        {
+          "scene_id": "l1_clutter_04",
+          "status": "success",
+          "rms_mm": 0.09770987766030674,
+          "p95_mm": 0.18605808694022993
+        },
+        {
+          "scene_id": "l1_clutter_05",
+          "status": "success",
+          "rms_mm": 0.13466257417699118,
+          "p95_mm": 0.3118804793267893
+        },
+        {
+          "scene_id": "l1_clutter_06",
+          "status": "success",
+          "rms_mm": 0.10779029598010356,
+          "p95_mm": 0.22412134673010442
+        },
+        {
+          "scene_id": "l1_clutter_07",
+          "status": "success",
+          "rms_mm": 0.1069739720874007,
+          "p95_mm": 0.2383811394340496
+        },
+        {
+          "scene_id": "l1_clutter_08",
+          "status": "success",
+          "rms_mm": 0.08832128807272359,
+          "p95_mm": 0.17953853383317053
+        },
+        {
+          "scene_id": "l1_clutter_09",
+          "status": "success",
+          "rms_mm": 0.11143320031071217,
+          "p95_mm": 0.26327509877275457
+        },
+        {
+          "scene_id": "l1_clutter_10",
+          "status": "success",
+          "rms_mm": 0.07397158296292079,
+          "p95_mm": 0.1510289655155045
+        },
+        {
+          "scene_id": "l1_clutter_11",
+          "status": "success",
+          "rms_mm": 0.10462977097907161,
+          "p95_mm": 0.2605618174772185
+        },
+        {
+          "scene_id": "l1_clutter_12",
+          "status": "success",
+          "rms_mm": 0.08393383011865446,
+          "p95_mm": 0.17698688953223768
+        },
+        {
+          "scene_id": "l1_clutter_13",
+          "status": "success",
+          "rms_mm": 0.11170223453896706,
+          "p95_mm": 0.24430272000735528
+        },
+        {
+          "scene_id": "l1_clutter_14",
+          "status": "success",
+          "rms_mm": 0.07947324146381947,
+          "p95_mm": 0.16062794217651444
+        },
+        {
+          "scene_id": "l1_clutter_15",
+          "status": "success",
+          "rms_mm": 0.0997380733764333,
+          "p95_mm": 0.21625746897729314
+        },
+        {
+          "scene_id": "l1_low_contrast_00",
+          "status": "success",
+          "rms_mm": 0.11511186772702231,
+          "p95_mm": 0.23266315984561925
+        },
+        {
+          "scene_id": "l1_low_contrast_01",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_02",
+          "status": "success",
+          "rms_mm": 0.1216037740726783,
+          "p95_mm": 0.24650654176140552
+        },
+        {
+          "scene_id": "l1_low_contrast_03",
+          "status": "success",
+          "rms_mm": 0.1228972614133905,
+          "p95_mm": 0.24630317516003686
+        },
+        {
+          "scene_id": "l1_low_contrast_04",
+          "status": "success",
+          "rms_mm": 0.1478206860946942,
+          "p95_mm": 0.30129954137641235
+        },
+        {
+          "scene_id": "l1_low_contrast_05",
+          "status": "success",
+          "rms_mm": 0.1309369462033077,
+          "p95_mm": 0.2443176147600553
+        },
+        {
+          "scene_id": "l1_low_contrast_06",
+          "status": "success",
+          "rms_mm": 0.14064717207902594,
+          "p95_mm": 0.2982648001224639
+        },
+        {
+          "scene_id": "l1_low_contrast_07",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_08",
+          "status": "success",
+          "rms_mm": 0.09132198269536988,
+          "p95_mm": 0.17859775860779692
+        },
+        {
+          "scene_id": "l1_low_contrast_09",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_low_contrast_10",
+          "status": "success",
+          "rms_mm": 0.11920012264476774,
+          "p95_mm": 0.23145180394775444
+        },
+        {
+          "scene_id": "l1_low_contrast_11",
+          "status": "success",
+          "rms_mm": 0.1390816991963062,
+          "p95_mm": 0.23595930709168478
+        },
+        {
+          "scene_id": "l1_low_contrast_12",
+          "status": "success",
+          "rms_mm": 0.17897270997533207,
+          "p95_mm": 0.3423452953714817
+        },
+        {
+          "scene_id": "l1_low_contrast_13",
+          "status": "success",
+          "rms_mm": 0.14354801294908737,
+          "p95_mm": 0.18333984065100126
+        },
+        {
+          "scene_id": "l1_low_contrast_14",
+          "status": "success",
+          "rms_mm": 0.14533253132858137,
+          "p95_mm": 0.3118440508723696
+        },
+        {
+          "scene_id": "l1_low_contrast_15",
+          "status": "success",
+          "rms_mm": 0.1405196204368711,
+          "p95_mm": 0.2518371355085094
+        },
+        {
+          "scene_id": "l1_glare_00",
+          "status": "success",
+          "rms_mm": 0.09818671592358977,
+          "p95_mm": 0.18349037905517723
+        },
+        {
+          "scene_id": "l1_glare_01",
+          "status": "gross_error",
+          "rms_mm": 3.5542494970511567,
+          "p95_mm": 11.874969710351131
+        },
+        {
+          "scene_id": "l1_glare_02",
+          "status": "success",
+          "rms_mm": 0.07542539436050631,
+          "p95_mm": 0.14910894705282196
+        },
+        {
+          "scene_id": "l1_glare_03",
+          "status": "success",
+          "rms_mm": 0.38767469504075347,
+          "p95_mm": 0.42786153835817203
+        },
+        {
+          "scene_id": "l1_glare_04",
+          "status": "success",
+          "rms_mm": 0.1133563956157862,
+          "p95_mm": 0.2314605024413421
+        },
+        {
+          "scene_id": "l1_glare_05",
+          "status": "gross_error",
+          "rms_mm": 2.8815376398638577,
+          "p95_mm": 7.814509246286779
+        },
+        {
+          "scene_id": "l1_glare_06",
+          "status": "success",
+          "rms_mm": 0.3819778810998023,
+          "p95_mm": 0.4636382699678429
+        },
+        {
+          "scene_id": "l1_glare_07",
+          "status": "gross_error",
+          "rms_mm": 3.4379180418837367,
+          "p95_mm": 10.330536717788839
+        },
+        {
+          "scene_id": "l1_glare_08",
+          "status": "success",
+          "rms_mm": 1.5311845682661027,
+          "p95_mm": 1.933969796750175
+        },
+        {
+          "scene_id": "l1_glare_09",
+          "status": "gross_error",
+          "rms_mm": 2.4794281596899777,
+          "p95_mm": 6.353322827929475
+        },
+        {
+          "scene_id": "l1_glare_10",
+          "status": "success",
+          "rms_mm": 0.14572747244205206,
+          "p95_mm": 0.2756552090856914
+        },
+        {
+          "scene_id": "l1_glare_11",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_12",
+          "status": "success",
+          "rms_mm": 0.10735097200445971,
+          "p95_mm": 0.2203401732053619
+        },
+        {
+          "scene_id": "l1_glare_13",
+          "status": "no_object",
+          "rms_mm": null,
+          "p95_mm": null
+        },
+        {
+          "scene_id": "l1_glare_14",
+          "status": "success",
+          "rms_mm": 0.10256014373121257,
+          "p95_mm": 0.194651659482885
+        },
+        {
+          "scene_id": "l1_glare_15",
+          "status": "success",
+          "rms_mm": 0.8943047975988452,
+          "p95_mm": 0.6136314705892981
+        }
+      ]
+    }
+  ],
+  "selection": [
+    {
+      "method": "dinov3_ref",
+      "n": 49,
+      "on_part": 41,
+      "on_distractor": 8,
+      "on_background": 0,
+      "none": 0
+    }
+  ]
+}

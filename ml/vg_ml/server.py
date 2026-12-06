@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 import uvicorn
 
 from .backends import get_backend
+from .learned import BackendUnavailable
 from .protocol import PriorProposal, ProposeRequest
 
 app = FastAPI(title="vision-guidance ML Prior Sidecar", version="0.1.0")
@@ -30,6 +31,8 @@ def propose(req: ProposeRequest) -> PriorProposal:
     try:
         gray = req.decode_gray_u8()
         return backend.propose(gray, req.prompt)
+    except BackendUnavailable as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

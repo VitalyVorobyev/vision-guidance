@@ -14,7 +14,7 @@ Read this before quoting any number from the repository.
 
 - **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image). The five tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
 - **Implemented and tested in simulation**: a deterministic closed-loop UR5e workcell, PBVS and IBVS setpoint control, pose reach relative to a part detected in the image with four interchangeable guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) and a Monte Carlo comparison, planar contour following with a wrist camera, a delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and the Guidance Studio.
-- **Not implemented**: no learned model has run (the "coarse prior" in the E2/E6 scenarios is ground truth plus noise, labelled `truth_perturbed_sim`); no real image has been processed; no physically based rendering; no embedded-device run; no hardware. Robot motion is kinematic, without dynamics or contact.
+- **Not implemented**: no learned model runs in any closed-loop scenario (the "coarse prior" in the E2/E6 scenarios is ground truth plus noise, labelled `truth_perturbed_sim`; real models — SAM 3, SAM 2.1, DINOv3 — have run only offline on tier B images in the L1 acquisition study, see `docs/research/learned-vision-track.md`); no real image has been processed; no physically based rendering; no embedded-device run; no hardware. Robot motion is kinematic, without dynamics or contact.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) is the plan; [docs/dev/status.md](docs/dev/status.md) holds the measured numbers and known limitations.
 
@@ -60,7 +60,7 @@ The headless Rust runner is the single source of truth. Ground-truth geometry, p
 | `vg-cli` | Headless CLI; subcommands below. |
 | `vg-server` | Axum HTTP/JSON API over `vg-eval` (and `vg-sim` for frame re-rendering): scenarios, run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames, robot mesh assets; optionally hosts the built SPA and preloads a saved log. |
 | `web/` | Guidance Studio: React + `@vitavision/*` workbench that replays runs computed by `vg-server`. Holds no simulation or perception logic. |
-| `ml/` | Optional `uv`-managed Python sidecar for region priors. Only a NumPy threshold backend is implemented; learned backends are planned (roadmap track 3). Not needed to build or test the Rust workspace. |
+| `ml/` | Optional `uv`-managed Python sidecar for region priors. Runs real models offline (SAM 3, SAM 2.1, DINOv3; optional `learned` extra) and writes frozen prior files that Rust replays (roadmap track 3, ADR 0010); the default install has only a NumPy threshold backend. Not needed to build or test the Rust workspace. |
 
 Dependency graph and invariants: [docs/dev/system-design.md](docs/dev/system-design.md).
 

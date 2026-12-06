@@ -8,16 +8,21 @@
 //!
 //! # What is and is not implemented
 //!
-//! No learned model is integrated. The providers in this module are:
+//! No learned model runs in this crate or anywhere in the Rust workspace. Real models run
+//! offline in the Python sidecar and reach Rust only as frozen files (ADR 0010). The
+//! providers in this module are:
 //!
-//! - [`ClassicalOtsuProvider`] — classical thresholding, computed from the image.
+//! - [`ClassicalOtsuProvider`] — classical thresholding, computed from the image;
+//!   [`ShapeSelectOtsuProvider`] adds component selection by a taught shape descriptor.
 //! - [`PerturbedMaskPriorProvider`] — a **simulation** of a coarse segmenter: it perturbs a
 //!   polygon handed to it by the evaluation harness, which derives that polygon from ground
 //!   truth. It never looks at the image.
-//! - [`JsonFilePriorProvider`] — replays a stored [`PriorProposal`]; the files bundled under
-//!   `assets/priors/` were written from the simulated provider above.
-//! - `HttpPriorClient` (feature `ml-bridge`) — transport to the Python sidecar, whose only
-//!   implemented backend is a NumPy threshold baseline.
+//! - [`JsonFilePriorProvider`] — replays a stored [`PriorProposal`]. The files directly
+//!   under `assets/priors/` were written from the simulated provider above; the files under
+//!   `assets/priors/learned/` were written offline by real models named in their
+//!   `provider` / `model_version` fields and in the accompanying manifest.
+//! - `HttpPriorClient` (feature `ml-bridge`) — transport to the Python sidecar. No scenario
+//!   or test uses it.
 //!
 //! Results obtained with the simulated or frozen-simulated prior measure the classical
 //! refinement stage given a coarse boundary of a chosen error level. They are not evidence
@@ -128,6 +133,136 @@ fn point_in_poly_f32(p: [f32; 2], poly: &[Point2f]) -> bool {
     inside
 }
 
+/// Classical illumination flattening applied before thresholding: a box blur that
+/// suppresses fine surface texture, and subtraction of a first-order (planar) background
+/// fitted to block-wise low percentiles of the blurred image.
+///
+/// This is the standard cheap remedy for a global threshold under an illumination tilt.
+/// It uses only the image.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlattenConfig {
+    /// Box-blur radius in pixels (window `2r + 1`); `0` disables the blur.
+    pub smooth_radius_px: usize,
+    /// Side of the square blocks whose low percentile samples the background (px).
+    pub block_px: usize,
+    /// Percentile in `[0, 1]` taken in each block as the local background level.
+    pub percentile: f64,
+}
+
+impl Default for FlattenConfig {
+    fn default() -> Self {
+        Self {
+            smooth_radius_px: 3,
+            block_px: 160,
+            percentile: 0.2,
+        }
+    }
+}
+
+/// Apply [`FlattenConfig`] to `image`: blur, fit a background plane, subtract it and
+/// re-centre on the mean background level.
+#[must_use]
+pub fn flatten_illumination(image: &Image<u8>, cfg: &FlattenConfig) -> Image<u8> {
+    let (w, h) = (image.width(), image.height());
+    if w == 0 || h == 0 {
+        return image.clone();
+    }
+    // Box blur through an integral image, clamped at the border.
+    let mut ii = vec![0.0_f64; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0.0;
+        for x in 0..w {
+            row += f64::from(image.data()[y * w + x]);
+            ii[(y + 1) * (w + 1) + x + 1] = ii[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let r = cfg.smooth_radius_px;
+    let mut blurred = vec![0.0_f64; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+            let sum = ii[y1 * (w + 1) + x1] - ii[y0 * (w + 1) + x1] - ii[y1 * (w + 1) + x0]
+                + ii[y0 * (w + 1) + x0];
+            blurred[y * w + x] = sum / ((x1 - x0) * (y1 - y0)) as f64;
+        }
+    }
+    // Background samples: a low percentile per block, at the block centre.
+    let block = cfg.block_px.max(8);
+    let mut samples: Vec<[f64; 3]> = Vec::new();
+    let mut buf = Vec::with_capacity(block * block);
+    let mut y0 = 0;
+    while y0 < h {
+        let y1 = (y0 + block).min(h);
+        let mut x0 = 0;
+        while x0 < w {
+            let x1 = (x0 + block).min(w);
+            buf.clear();
+            for y in y0..y1 {
+                buf.extend_from_slice(&blurred[y * w + x0..y * w + x1]);
+            }
+            buf.sort_by(f64::total_cmp);
+            let k =
+                ((buf.len() as f64 * cfg.percentile.clamp(0.0, 1.0)) as usize).min(buf.len() - 1);
+            samples.push([0.5 * (x0 + x1) as f64, 0.5 * (y0 + y1) as f64, buf[k]]);
+            x0 = x1;
+        }
+        y0 = y1;
+    }
+    // Least-squares plane z = a + b x + c y; one pass of outlier rejection (blocks that
+    // are mostly covered by a part sit far above the plane).
+    let fit = |pts: &[[f64; 3]]| -> Option<[f64; 3]> {
+        let n = pts.len() as f64;
+        if pts.len() < 3 {
+            return None;
+        }
+        let (mx, my, mz) = pts.iter().fold((0.0, 0.0, 0.0), |a, p| {
+            (a.0 + p[0] / n, a.1 + p[1] / n, a.2 + p[2] / n)
+        });
+        let (mut sxx, mut sxy, mut syy, mut sxz, mut syz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for p in pts {
+            let (dx, dy, dz) = (p[0] - mx, p[1] - my, p[2] - mz);
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+            sxz += dx * dz;
+            syz += dy * dz;
+        }
+        let det = sxx * syy - sxy * sxy;
+        if det.abs() < 1e-9 {
+            return Some([mz, 0.0, 0.0]);
+        }
+        let b = (sxz * syy - syz * sxy) / det;
+        let c = (syz * sxx - sxz * sxy) / det;
+        Some([mz - b * mx - c * my, b, c])
+    };
+    let plane = fit(&samples).map_or([0.0, 0.0, 0.0], |first| {
+        let mut res: Vec<f64> = samples
+            .iter()
+            .map(|p| (p[2] - (first[0] + first[1] * p[0] + first[2] * p[1])).abs())
+            .collect();
+        let mut sorted = res.clone();
+        sorted.sort_by(f64::total_cmp);
+        let mad = sorted[sorted.len() / 2].max(1.0);
+        let kept: Vec<[f64; 3]> = samples
+            .iter()
+            .zip(res.drain(..))
+            .filter(|(_, r)| *r <= 2.5 * mad)
+            .map(|(p, _)| *p)
+            .collect();
+        fit(&kept).unwrap_or(first)
+    });
+    let centre = plane[0] + plane[1] * 0.5 * w as f64 + plane[2] * 0.5 * h as f64;
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let bg = plane[0] + plane[1] * x as f64 + plane[2] * y as f64;
+            out.push((blurred[y * w + x] - bg + centre).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+    Image::from_vec(w, h, out).expect("matching buffer size")
+}
+
 /// Pure-Rust classical Otsu + connected-components prior baseline.
 #[derive(Clone, Debug)]
 pub struct ClassicalOtsuProvider {
@@ -137,6 +272,12 @@ pub struct ClassicalOtsuProvider {
     pub rdp_eps_px: f32,
     /// Optional fixed threshold instead of Otsu.
     pub threshold_override: Option<u8>,
+    /// When `true` and the prompt carries a pixel hint, fail unless a component contains
+    /// the hint. When `false` (default) the largest component is used as a fallback.
+    pub strict_hint: bool,
+    /// Optional illumination flattening applied to a copy of the image before the
+    /// threshold (`None`, the default, thresholds the image as is).
+    pub flatten: Option<FlattenConfig>,
 }
 
 impl Default for ClassicalOtsuProvider {
@@ -145,6 +286,8 @@ impl Default for ClassicalOtsuProvider {
             min_area_px: 150.0,
             rdp_eps_px: 0.9,
             threshold_override: None,
+            strict_hint: false,
+            flatten: None,
         }
     }
 }
@@ -156,6 +299,8 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
 
     fn propose(&self, image: &Image<u8>, prompt: &TaskPrompt) -> Result<PriorProposal> {
         let t0 = Instant::now();
+        let flattened = self.flatten.map(|cfg| flatten_illumination(image, &cfg));
+        let image = flattened.as_ref().unwrap_or(image);
         let thresh = self
             .threshold_override
             .unwrap_or_else(|| otsu_threshold(image));
@@ -177,17 +322,23 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
         }
 
         let selected = if let Some(hint) = prompt.reference_hint_px {
-            candidates
+            let containing = candidates
                 .iter()
                 .copied()
-                .find(|l| point_in_poly_f32(hint, &l.points))
-                .unwrap_or_else(|| {
-                    candidates
-                        .iter()
-                        .copied()
-                        .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
-                        .expect("non-empty")
-                })
+                .find(|l| point_in_poly_f32(hint, &l.points));
+            if self.strict_hint && containing.is_none() {
+                return Err(PerceptionError::NoValidFeature(format!(
+                    "ClassicalOtsuProvider: no component contains the hint [{:.1}, {:.1}]",
+                    hint[0], hint[1]
+                )));
+            }
+            containing.unwrap_or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+                    .expect("non-empty")
+            })
         } else {
             candidates
                 .iter()
@@ -210,11 +361,204 @@ impl RegionPriorProvider for ClassicalOtsuProvider {
             .collect();
         Ok(PriorProposal {
             provider: self.name().to_owned(),
-            model_version: "otsu-c8-v1".to_owned(),
+            model_version: if self.flatten.is_some() {
+                "flatten-otsu-c8-v1"
+            } else {
+                "otsu-c8-v1"
+            }
+            .to_owned(),
             license: "MIT-OR-Apache-2.0".to_owned(),
             wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
             confidence: 0.85,
             boundary_px,
+            closed: prompt.target_closed,
+        })
+    }
+}
+
+/// Rotation- and translation-invariant descriptor of a closed pixel polygon, used by
+/// [`ShapeSelectOtsuProvider`] to pick one connected component among several.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShapeDescriptor {
+    /// Enclosed area (px²).
+    pub area_px: f64,
+    /// Isoperimetric compactness `4πA / P²` of the RDP-simplified polygon (1 for a disc).
+    pub compactness: f64,
+    /// First Hu moment invariant `(μ20 + μ02) / A²` of the polygon region.
+    pub hu1: f64,
+}
+
+impl ShapeDescriptor {
+    /// Compute the descriptor of a closed polygon given as ordered vertices.
+    /// Returns `None` for a degenerate polygon.
+    #[must_use]
+    pub fn of_polygon(points: &[Point2f]) -> Option<Self> {
+        let n = points.len();
+        if n < 3 {
+            return None;
+        }
+        // Green's theorem polygon moments about the origin, then shifted to the centroid.
+        let (mut a2, mut cx6, mut cy6, mut ixx12, mut iyy12, mut perim) =
+            (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        let x0 = f64::from(points[0].x);
+        let y0 = f64::from(points[0].y);
+        for i in 0..n {
+            let (ax, ay) = (f64::from(points[i].x) - x0, f64::from(points[i].y) - y0);
+            let j = (i + 1) % n;
+            let (bx, by) = (f64::from(points[j].x) - x0, f64::from(points[j].y) - y0);
+            let cross = ax * by - bx * ay;
+            a2 += cross;
+            cx6 += (ax + bx) * cross;
+            cy6 += (ay + by) * cross;
+            ixx12 += (ay * ay + ay * by + by * by) * cross;
+            iyy12 += (ax * ax + ax * bx + bx * bx) * cross;
+            perim += (bx - ax).hypot(by - ay);
+        }
+        let area = 0.5 * a2;
+        if area.abs() < 1e-9 || perim < 1e-9 {
+            return None;
+        }
+        let cx = cx6 / (6.0 * area);
+        let cy = cy6 / (6.0 * area);
+        // Second moments about the centroid (signs follow the winding; divide by signed area).
+        let mu02 = ixx12 / 12.0 - area * cy * cy;
+        let mu20 = iyy12 / 12.0 - area * cx * cx;
+        let hu1 = (mu20 + mu02) / (area * area) * area.signum();
+        Some(Self {
+            area_px: area.abs(),
+            compactness: 4.0 * std::f64::consts::PI * area.abs() / (perim * perim),
+            hu1,
+        })
+    }
+
+    /// Dissimilarity to `reference`: sum of absolute log-ratios of area, compactness and
+    /// first Hu invariant. Zero for identical shapes at identical scale.
+    #[must_use]
+    pub fn distance(&self, reference: &Self) -> f64 {
+        (self.area_px / reference.area_px).ln().abs()
+            + (self.compactness / reference.compactness).ln().abs()
+            + (self.hu1 / reference.hu1).ln().abs()
+    }
+}
+
+/// Classical shape-prior component selection: Otsu threshold, connected components, then
+/// the unclipped outer loop whose [`ShapeDescriptor`] is closest to one taught from a single
+/// reference image of the part.
+///
+/// This is the strongest cheap classical alternative to a learned "which object is the
+/// part?" step. It uses no learned model, no CAD template and no truth: the reference
+/// descriptor is measured from a teach image by the same threshold operator.
+#[derive(Clone, Debug)]
+pub struct ShapeSelectOtsuProvider {
+    /// Descriptor taught from the reference image.
+    pub reference: ShapeDescriptor,
+    /// Minimum outer-loop area in pixels.
+    pub min_area_px: f64,
+    /// RDP simplification tolerance in pixels (also used before measuring the perimeter).
+    pub rdp_eps_px: f32,
+    /// Reject the best candidate when its descriptor distance exceeds this bound.
+    pub max_distance: f64,
+    /// Optional illumination flattening applied before the threshold, in teaching and in use.
+    pub flatten: Option<FlattenConfig>,
+}
+
+fn simplified_loop(points: &[Point2f], eps: f32) -> Result<Vec<Point2f>> {
+    let mut staircase = Curve::closed(points.to_vec())?;
+    if staircase.signed_area().unwrap_or(0.0) < 0.0 {
+        staircase = staircase.reversed();
+    }
+    let kept = simplify_polyline_rdp(staircase.points(), eps);
+    Ok(kept.iter().map(|&i| staircase.points()[i]).collect())
+}
+
+impl ShapeSelectOtsuProvider {
+    /// Default RDP tolerance (px).
+    pub const DEFAULT_RDP_EPS_PX: f32 = 0.9;
+    /// Default acceptance bound on the descriptor distance.
+    pub const DEFAULT_MAX_DISTANCE: f64 = 0.45;
+
+    /// Teach the reference descriptor from an image that shows the part alone: the largest
+    /// unclipped Otsu component is taken as the part.
+    pub fn teach(reference_image: &Image<u8>, flatten: Option<FlattenConfig>) -> Result<Self> {
+        let flattened = flatten.map(|cfg| flatten_illumination(reference_image, &cfg));
+        let reference_image = flattened.as_ref().unwrap_or(reference_image);
+        let mask = threshold_binary(reference_image, otsu_threshold(reference_image));
+        let loops = boundaries_of_mask(&mask, Connectivity::C8);
+        let best = loops
+            .iter()
+            .filter(|l| l.kind == LoopKind::Outer && !l.is_clipped())
+            .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+            .ok_or_else(|| {
+                PerceptionError::NoValidFeature(
+                    "ShapeSelectOtsuProvider::teach found no unclipped outer loop".to_owned(),
+                )
+            })?;
+        let poly = simplified_loop(&best.points, Self::DEFAULT_RDP_EPS_PX)?;
+        let reference = ShapeDescriptor::of_polygon(&poly).ok_or_else(|| {
+            PerceptionError::NoValidFeature("degenerate reference polygon".to_owned())
+        })?;
+        Ok(Self {
+            reference,
+            min_area_px: 150.0,
+            rdp_eps_px: Self::DEFAULT_RDP_EPS_PX,
+            max_distance: Self::DEFAULT_MAX_DISTANCE,
+            flatten,
+        })
+    }
+}
+
+impl RegionPriorProvider for ShapeSelectOtsuProvider {
+    fn name(&self) -> &str {
+        "classical_otsu_shape_select"
+    }
+
+    fn propose(&self, image: &Image<u8>, prompt: &TaskPrompt) -> Result<PriorProposal> {
+        let t0 = Instant::now();
+        let flattened = self.flatten.map(|cfg| flatten_illumination(image, &cfg));
+        let image = flattened.as_ref().unwrap_or(image);
+        let mask = threshold_binary(image, otsu_threshold(image));
+        let loops = boundaries_of_mask(&mask, Connectivity::C8);
+        let mut best: Option<(f64, Vec<Point2f>)> = None;
+        for l in &loops {
+            if l.kind != LoopKind::Outer
+                || l.is_clipped()
+                || l.signed_area().abs() < self.min_area_px
+            {
+                continue;
+            }
+            let poly = simplified_loop(&l.points, self.rdp_eps_px)?;
+            let Some(desc) = ShapeDescriptor::of_polygon(&poly) else {
+                continue;
+            };
+            let d = desc.distance(&self.reference);
+            if d.is_finite() && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+                best = Some((d, poly));
+            }
+        }
+        let (distance, poly) = best.ok_or_else(|| {
+            PerceptionError::NoValidFeature(
+                "ShapeSelectOtsuProvider found no unclipped outer loop".to_owned(),
+            )
+        })?;
+        if distance > self.max_distance {
+            return Err(PerceptionError::NoValidFeature(format!(
+                "ShapeSelectOtsuProvider: best component is too unlike the reference \
+                 (distance {distance:.3} > {:.3})",
+                self.max_distance
+            )));
+        }
+        Ok(PriorProposal {
+            provider: self.name().to_owned(),
+            model_version: if self.flatten.is_some() {
+                "flatten-otsu-c8-area-compactness-hu1-v1"
+            } else {
+                "otsu-c8-area-compactness-hu1-v1"
+            }
+            .to_owned(),
+            license: "MIT-OR-Apache-2.0".to_owned(),
+            wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            confidence: (1.0 - distance / self.max_distance).clamp(0.0, 1.0) as f32,
+            boundary_px: poly.iter().map(|p| [p.x, p.y]).collect(),
             closed: prompt.target_closed,
         })
     }
@@ -362,7 +706,8 @@ impl RegionPriorProvider for JsonFilePriorProvider {
 }
 
 /// Optional HTTP client communicating with the Python `uv` sidecar (`/propose`).
-/// The sidecar currently implements only a NumPy threshold backend (no learned model).
+/// The sidecar's default backend is a NumPy threshold baseline; learned backends need its
+/// `learned` extra. No scenario or test uses this client.
 #[cfg(feature = "ml-bridge")]
 #[derive(Clone, Debug)]
 pub struct HttpPriorClient {
@@ -793,6 +1138,57 @@ mod tests {
         for model in ["sam", "dino", "neural", "apache"] {
             assert!(!label.contains(model), "label `{label}` mentions `{model}`");
         }
+    }
+
+    #[test]
+    fn flattening_removes_a_linear_illumination_tilt() {
+        let (w, h) = (320usize, 240usize);
+        let mut data = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let bg = 60.0 + 0.25 * x as f64;
+                let part = (100..180).contains(&x) && (80..150).contains(&y);
+                data.push((bg + if part { 45.0 } else { 0.0 }) as u8);
+            }
+        }
+        let img = Image::from_vec(w, h, data).unwrap();
+        let flat = flatten_illumination(&img, &FlattenConfig::default());
+        let at = |x: usize, y: usize| i32::from(flat.data()[y * w + x]);
+        // Background is level across the field; the part stands 45 DN above it.
+        assert!(
+            (at(10, 20) - at(300, 220)).abs() <= 2,
+            "{} {}",
+            at(10, 20),
+            at(300, 220)
+        );
+        assert!((at(140, 115) - at(140, 200) - 45).abs() <= 2);
+    }
+
+    #[test]
+    fn shape_descriptor_is_rotation_invariant_and_separates_square_from_bar() {
+        let rect = |w: f32, h: f32, deg: f32| -> Vec<Point2f> {
+            let (s, c) = deg.to_radians().sin_cos();
+            [(-w, -h), (w, -h), (w, h), (-w, h)]
+                .iter()
+                .map(|&(x, y)| {
+                    Point2f::new(50.0 + 0.5 * (c * x - s * y), 70.0 + 0.5 * (s * x + c * y))
+                })
+                .collect()
+        };
+        let sq = ShapeDescriptor::of_polygon(&rect(40.0, 40.0, 0.0)).unwrap();
+        assert!((sq.area_px - 1600.0).abs() < 1e-2);
+        assert!((sq.compactness - std::f64::consts::PI / 4.0).abs() < 1e-4);
+        assert!((sq.hu1 - 1.0 / 6.0).abs() < 1e-4);
+        let sq_rot = ShapeDescriptor::of_polygon(&rect(40.0, 40.0, 33.0)).unwrap();
+        assert!(sq.distance(&sq_rot) < 1e-3);
+        // Reversed winding gives the same descriptor.
+        let mut rev = rect(40.0, 40.0, 33.0);
+        rev.reverse();
+        assert!(sq.distance(&ShapeDescriptor::of_polygon(&rev).unwrap()) < 1e-3);
+        // Same area, different shape.
+        let bar = ShapeDescriptor::of_polygon(&rect(160.0, 10.0, 0.0)).unwrap();
+        assert!((bar.area_px - sq.area_px).abs() < 1e-2);
+        assert!(bar.distance(&sq) > 1.0);
     }
 
     #[test]
