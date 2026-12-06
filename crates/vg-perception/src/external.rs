@@ -425,6 +425,8 @@ mod tests {
         let assumed = AssumedCalibration::new(CalibrationSet {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
             laser_plane: LaserPlaneCalibration::default(),

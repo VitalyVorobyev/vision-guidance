@@ -183,6 +183,7 @@ impl EdgeStateEstimator {
             residual_rms_px: self.last_residual_rms_px,
             covariance: cov,
             overlay: None,
+            stereo: None,
         };
 
         Some(EstimatedEdgeState {
@@ -351,6 +352,7 @@ mod tests {
                 residual_rms_px,
                 covariance: cov,
                 overlay: None,
+                stereo: None,
             }),
         }
     }

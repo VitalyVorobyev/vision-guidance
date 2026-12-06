@@ -857,6 +857,51 @@ pub fn render_surface_overhead_image(
     noise_std_dn: f64,
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
+    render_surface_mesh_image(
+        surface,
+        world_se3_cam,
+        true_cam,
+        world_se3_eih,
+        true_laser_plane,
+        false,
+        noise_std_dn,
+        rng,
+    )
+}
+
+/// Render a passive stereo grayscale view of a 3D [`Surface3D`] panel with deterministic
+/// world-anchored surface micro-texture (no laser stripe) for passive stereo matching.
+#[must_use]
+pub fn render_surface_stereo_view(
+    surface: &Surface3D,
+    world_se3_cam: &Isometry3<f64>,
+    true_cam: &CameraCalibration,
+    noise_std_dn: f64,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
+    render_surface_mesh_image(
+        surface,
+        world_se3_cam,
+        true_cam,
+        None,
+        None,
+        true,
+        noise_std_dn,
+        rng,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_surface_mesh_image(
+    surface: &Surface3D,
+    world_se3_cam: &Isometry3<f64>,
+    true_cam: &CameraCalibration,
+    world_se3_eih: Option<&Isometry3<f64>>,
+    true_laser_plane: Option<&LaserPlaneCalibration>,
+    textured_stereo: bool,
+    noise_std_dn: f64,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
     let w = true_cam.resolution[0] as usize;
     let h = true_cam.resolution[1] as usize;
     let mut fb = vec![42.0_f64; w * h];
@@ -921,10 +966,15 @@ pub fn render_surface_overhead_image(
         }
         let shade = 155.0 * (0.55 + 0.45 * tri_n.dot(&light_dir).max(0.0));
 
-        let min_x = (p0[0].min(p1[0]).min(p2[0]).floor() as isize).max(0) as usize;
-        let max_x = (p0[0].max(p1[0]).max(p2[0]).ceil() as isize).min(w as isize - 1) as usize;
-        let min_y = (p0[1].min(p1[1]).min(p2[1]).floor() as isize).max(0) as usize;
-        let max_y = (p0[1].max(p1[1]).max(p2[1]).ceil() as isize).min(h as isize - 1) as usize;
+        let min_x_i = (p0[0].min(p1[0]).min(p2[0]).floor() as isize).max(0);
+        let max_x_i = (p0[0].max(p1[0]).max(p2[0]).ceil() as isize).min(w as isize - 1);
+        let min_y_i = (p0[1].min(p1[1]).min(p2[1]).floor() as isize).max(0);
+        let max_y_i = (p0[1].max(p1[1]).max(p2[1]).ceil() as isize).min(h as isize - 1);
+        if max_x_i < min_x_i || max_y_i < min_y_i {
+            continue;
+        }
+        let (min_x, max_x) = (min_x_i as usize, max_x_i as usize);
+        let (min_y, max_y) = (min_y_i as usize, max_y_i as usize);
         let sign = area.signum();
 
         for y in min_y..=max_y {
@@ -940,7 +990,19 @@ pub fn render_surface_overhead_image(
                     let idx = y * w + x;
                     if z < zbuf[idx] {
                         zbuf[idx] = z;
-                        fb[idx] = shade;
+                        fb[idx] = if textured_stereo {
+                            let pw = (world_pts[i0] * w0 + world_pts[i1] * w1 + world_pts[i2] * w2)
+                                * inv;
+                            let xm = pw.x * 1000.0;
+                            let ym = pw.y * 1000.0;
+                            let micro = 12.0
+                                * (std::f64::consts::TAU * 0.16 * xm).sin()
+                                * (std::f64::consts::TAU * 0.13 * ym).cos()
+                                + 6.0 * (std::f64::consts::TAU * 0.08 * (xm - ym)).sin();
+                            (shade + micro).clamp(55.0, 230.0)
+                        } else {
+                            shade
+                        };
                     }
                 }
             }
@@ -1000,6 +1062,7 @@ pub fn render_surface_overhead_image(
 mod tests {
     use super::*;
     use crate::Workcell;
+    use crate::workcell::DEFAULT_INITIAL_Q;
 
     #[test]
     fn sample_mesh_captures_groove_depth_and_valid_indices() {
@@ -1149,5 +1212,49 @@ mod tests {
             );
             assert!(img.data().iter().filter(|&&v| v > 150).count() > 50);
         }
+    }
+
+    #[test]
+    fn passive_surface_stereo_view_renders_deterministically_with_parallax() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
+        let origin = cell.table_centre_world_m();
+        let surf = Surface3D::TiltedPlaneSeam {
+            origin_world_m: [origin[0], origin[1], origin[2] + 0.020],
+            tilt_x_deg: 8.0,
+            tilt_y_deg: -7.0,
+            seam_half_length_m: 0.14,
+            groove_depth_m: 0.0035,
+            groove_half_width_m: 0.0055,
+        };
+        let mut rng_a = DeterministicRng::new(33);
+        let mut rng_b = DeterministicRng::new(33);
+        let img_l = render_surface_stereo_view(
+            &surf,
+            &poses.world_se3_cam_eih_left,
+            &stereo_eih.left,
+            1.5,
+            &mut rng_a,
+        );
+        let img_l_dup = render_surface_stereo_view(
+            &surf,
+            &poses.world_se3_cam_eih_left,
+            &stereo_eih.left,
+            1.5,
+            &mut rng_b,
+        );
+        assert_eq!(img_l.data(), img_l_dup.data());
+
+        let mut rng_r = DeterministicRng::new(33);
+        let img_r = render_surface_stereo_view(
+            &surf,
+            &poses.world_se3_cam_eih_right,
+            &stereo_eih.right,
+            1.5,
+            &mut rng_r,
+        );
+        assert_ne!(img_l.data(), img_r.data());
+        assert!(img_l.data().iter().filter(|&&v| v > 70).count() > 2000);
     }
 }

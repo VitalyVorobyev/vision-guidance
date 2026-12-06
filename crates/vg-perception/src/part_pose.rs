@@ -120,15 +120,15 @@ pub struct PartPoseMeasurement {
 /// Planar similarity `p_table = scale · R(yaw) · p_part + t` in millimetres
 /// (`scale = 1` for a rigid transform).
 #[derive(Clone, Copy, Debug)]
-struct Pose2 {
-    x: f64,
-    y: f64,
-    yaw: f64,
-    scale: f64,
+pub(crate) struct Pose2 {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) yaw: f64,
+    pub(crate) scale: f64,
 }
 
 impl Pose2 {
-    fn apply(&self, p: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn apply(&self, p: [f64; 2]) -> [f64; 2] {
         let (s, c) = self.yaw.sin_cos();
         [
             self.scale * (c * p[0] - s * p[1]) + self.x,
@@ -212,22 +212,22 @@ fn icp(
 }
 
 /// Result of registering a metric contour to the nominal outline.
-struct Registration {
+pub(crate) struct Registration {
     /// Rigid pose (`scale = 1`): where the nominal-size part lies on the plane.
-    rigid: Pose2,
+    pub(crate) rigid: Pose2,
     /// Residual RMS of the rigid pose (mm).
-    rigid_rms_mm: f64,
+    pub(crate) rigid_rms_mm: f64,
     /// Similarity refined from the rigid pose: the nominal outline as it best overlays the
     /// measured contour when its size is free.
-    similarity: Pose2,
+    pub(crate) similarity: Pose2,
     /// Residual RMS of the best rejected yaw hypothesis (mm).
-    runner_up_rms_mm: f64,
+    pub(crate) runner_up_rms_mm: f64,
     /// Number of contour samples used.
-    samples: usize,
+    pub(crate) samples: usize,
 }
 
-/// Register a closed metric contour (table frame, mm) to the part's nominal outline.
-fn register_contour(
+/// Register a closed metric contour (plane frame, mm) to the part's nominal outline.
+pub(crate) fn register_contour(
     contour_table_mm: &Curve,
     model: &PartModel,
     cfg: &PartPoseConfig,
@@ -302,23 +302,18 @@ fn register_contour(
     })
 }
 
-/// Measure the planar pose of the part described by `model` in `image`.
-///
-/// `assumed_world_se3_cam` is the assumed camera pose at the exposure time of `image`.
-/// Only the assumed calibration is used.
-///
-/// # Errors
-/// - [`PerceptionError::OutOfView`] when the only part-sized blob is clipped by the image
-///   border.
-/// - [`PerceptionError::NoValidFeature`] when no part-sized blob exists, the edge refinement
-///   is rejected, or the registration residual exceeds `cfg.max_residual_rms_mm`.
-pub fn measure_part_pose(
+/// Refined closed outer pixel contour extracted via Otsu + two-pass `EdgeTracker`.
+pub(crate) struct ExtractedPixelContour {
+    pub(crate) curve: Curve,
+    pub(crate) support: f64,
+    pub(crate) contrast_dn: f64,
+}
+
+/// Extract and subpixel-refine the largest unclipped outer bright contour from `image`.
+pub(crate) fn extract_refined_pixel_contour(
     image: &Image<u8>,
-    model: &PartModel,
-    assumed: &AssumedCalibration,
-    assumed_world_se3_cam: &Isometry3<f64>,
     cfg: &PartPoseConfig,
-) -> Result<PartPoseMeasurement> {
+) -> Result<ExtractedPixelContour> {
     let thresh = otsu_threshold(image);
     let (mut lo_sum, mut lo_n, mut hi_sum, mut hi_n) = (0.0_f64, 0_u64, 0.0_f64, 0_u64);
     for &v in image.data() {
@@ -330,10 +325,12 @@ pub fn measure_part_pose(
             lo_n += 1;
         }
     }
-    if lo_n == 0
-        || hi_n == 0
-        || hi_sum / (hi_n as f64) - lo_sum / (lo_n as f64) < cfg.min_contrast_dn
-    {
+    let contrast_dn = if lo_n > 0 && hi_n > 0 {
+        hi_sum / (hi_n as f64) - lo_sum / (lo_n as f64)
+    } else {
+        0.0
+    };
+    if lo_n == 0 || hi_n == 0 || contrast_dn < cfg.min_contrast_dn {
         return Err(PerceptionError::NoValidFeature(
             "image has no bright part against the background".to_owned(),
         ));
@@ -390,6 +387,31 @@ pub fn measure_part_pose(
             pass2.summary.support, pass2.summary.reject
         )));
     }
+    Ok(ExtractedPixelContour {
+        curve: pass2.curve,
+        support: f64::from(pass2.summary.support),
+        contrast_dn,
+    })
+}
+
+/// Measure the planar pose of the part described by `model` in `image`.
+///
+/// `assumed_world_se3_cam` is the assumed camera pose at the exposure time of `image`.
+/// Only the assumed calibration is used.
+///
+/// # Errors
+/// - [`PerceptionError::OutOfView`] when the only part-sized blob is clipped by the image
+///   border.
+/// - [`PerceptionError::NoValidFeature`] when no part-sized blob exists, the edge refinement
+///   is rejected, or the registration residual exceeds `cfg.max_residual_rms_mm`.
+pub fn measure_part_pose(
+    image: &Image<u8>,
+    model: &PartModel,
+    assumed: &AssumedCalibration,
+    assumed_world_se3_cam: &Isometry3<f64>,
+    cfg: &PartPoseConfig,
+) -> Result<PartPoseMeasurement> {
+    let extracted = extract_refined_pixel_contour(image, cfg)?;
 
     let eih = &assumed.inner().eye_in_hand;
     let vm_cam = CalibrationBridge::to_vm_camera(&eih.params)?;
@@ -397,7 +419,7 @@ pub fn measure_part_pose(
         assumed_world_se3_cam,
         &assumed.inner().world_se3_table,
     );
-    let contour_table_mm = pass2.curve.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
+    let contour_table_mm = extracted.curve.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
 
     let reg = register_contour(&contour_table_mm, model, cfg)?;
     let (residual_rms_mm, runner_up_rms_mm, contour_points) =
@@ -458,7 +480,12 @@ pub fn measure_part_pose(
         polylines: vec![
             OverlayPolyline2D {
                 label: "refined_contour".to_owned(),
-                points: pass2.curve.points().iter().map(|p| [p.x, p.y]).collect(),
+                points: extracted
+                    .curve
+                    .points()
+                    .iter()
+                    .map(|p| [p.x, p.y])
+                    .collect(),
                 closed: true,
             },
             OverlayPolyline2D {
@@ -484,7 +511,7 @@ pub fn measure_part_pose(
         scale: reg.similarity.scale,
         residual_rms_mm,
         runner_up_rms_mm,
-        support: f64::from(pass2.summary.support),
+        support: extracted.support,
         contour_points,
         overlay,
     })

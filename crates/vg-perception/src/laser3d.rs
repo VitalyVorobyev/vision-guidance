@@ -1145,6 +1145,8 @@ mod tests {
         AssumedCalibration::new(CalibrationSet {
             eye_in_hand: make_cam(520.0, eih_res, Isometry3::translation(0.0, 0.0, 0.04)),
             external: make_cam(950.0, ext_res, ext_pose),
+            stereo_eih: None,
+            stereo_ext: None,
             world_se3_table: Isometry3::translation(0.45, 0.0, 0.0),
             uncertainty: CalibrationUncertainty::default(),
             laser_plane: LaserPlaneCalibration::default(),

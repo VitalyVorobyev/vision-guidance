@@ -776,3 +776,51 @@ async fn run_config_executes_valid_config_and_rejects_invalid_config() {
     let errs = err_resp["validation_errors"].as_array().unwrap();
     assert!(errs.iter().any(|e| e.as_str().unwrap().contains("dt_s")));
 }
+
+#[tokio::test]
+async fn scenarios_endpoint_supports_gzip_compression() {
+    let app = build_router(AppState::new(), None);
+
+    let plain_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/scenarios")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_resp.status(), StatusCode::OK);
+    let plain_bytes = plain_resp.into_body().collect().await.unwrap().to_bytes();
+
+    let gz_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/scenarios")
+                .header("accept-encoding", "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gz_resp.status(), StatusCode::OK);
+    assert_eq!(
+        gz_resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let gz_bytes = gz_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        gz_bytes.starts_with(&[0x1f, 0x8b]),
+        "expected gzip magic header"
+    );
+    assert!(
+        gz_bytes.len() < plain_bytes.len(),
+        "expected compressed payload ({}) < raw ({})",
+        gz_bytes.len(),
+        plain_bytes.len()
+    );
+}

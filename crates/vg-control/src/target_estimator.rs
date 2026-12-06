@@ -172,6 +172,8 @@ impl TargetPoseFilter {
                 object_points_m: payload.object_points_m.clone(),
                 observed_pixels: pixels,
                 goal_pixels: payload.goal_pixels.clone(),
+                feature_depths_m: payload.feature_depths_m.clone(),
+                surface_normal_cam: payload.surface_normal_cam,
             }),
         }))
     }

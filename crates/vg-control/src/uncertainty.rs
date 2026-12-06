@@ -235,6 +235,7 @@ mod tests {
                 saturated_station_frac: 0.0,
             }),
             overlay: None,
+            stereo: None,
         }
     }
 

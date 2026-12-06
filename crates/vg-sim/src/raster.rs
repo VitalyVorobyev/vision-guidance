@@ -318,6 +318,10 @@ fn add_texture_and_glare(
 struct LitPose {
     table_se3_cam: Isometry3<f64>,
     obj_se3_table: Isometry3<f64>,
+    obj_se3_cam: Isometry3<f64>,
+    table_se3_obj: Isometry3<f64>,
+    /// True when the workpiece sits flush on the horizontal table `z = 0` plane.
+    is_coplanar_with_table: bool,
     /// Camera position in the object frame (for the legacy glare lobes).
     origin_obj: Vector3<f64>,
     /// Object `+X` (the brush direction) in the table frame.
@@ -332,12 +336,17 @@ impl LitPose {
     ) -> Self {
         let table_se3_world = cell.world_se3_table().inverse();
         let table_se3_obj = table_se3_world * world_se3_object;
+        let obj_se3_cam = world_se3_object.inverse() * world_se3_camera;
+        let obj_z_in_table = table_se3_obj.rotation * Vector3::z();
+        let is_coplanar_with_table =
+            table_se3_obj.translation.vector.z.abs() < 1e-12 && obj_z_in_table.z > 1.0 - 1e-12;
         Self {
             table_se3_cam: table_se3_world * world_se3_camera,
             obj_se3_table: table_se3_obj.inverse(),
-            origin_obj: (world_se3_object.inverse() * world_se3_camera)
-                .translation
-                .vector,
+            obj_se3_cam,
+            table_se3_obj,
+            is_coplanar_with_table,
+            origin_obj: obj_se3_cam.translation.vector,
             brush_x_table: table_se3_obj.rotation * Vector3::x(),
         }
     }
@@ -346,6 +355,105 @@ impl LitPose {
 #[inline]
 fn coverage(sdf_mm: f64, inv_sigma_sqrt2: f64) -> f64 {
     0.5 * (1.0 + libm::erf(-sdf_mm * inv_sigma_sqrt2))
+}
+
+/// One pixel of the lit model when the part rests on an elevated or tilted 3D object plane,
+/// giving genuine 3D stereo parallax and view-dependent glare while leaving coplanar table
+/// parts on the exact legacy path.
+#[inline]
+fn sample_elevated_lit_intensity(
+    ray: [f64; 3],
+    lp: &LitPose,
+    cell: &CellRenderContext,
+    scene_shape: &SceneShapeSpec,
+    cfg: &RenderConfig,
+    inv_sigma_sqrt2: f64,
+) -> f64 {
+    let o_obj = Point3::from(lp.obj_se3_cam.translation.vector);
+    let d_obj = lp.obj_se3_cam.rotation * Vector3::new(ray[0], ray[1], ray[2]);
+    let o_tab = Point3::from(lp.table_se3_cam.translation.vector);
+    let d_tab = lp.table_se3_cam.rotation * Vector3::new(ray[0], ray[1], ray[2]);
+    if d_obj.z >= -1e-9 || o_obj.z <= 0.0 || d_tab.z >= -1e-9 {
+        return cfg.bg_dn;
+    }
+
+    let p_top_obj = o_obj + d_obj * (-o_obj.z / d_obj.z);
+    let q_top_mm = [p_top_obj.x * MM_PER_M, p_top_obj.y * MM_PER_M];
+    let s_top = scene_shape.combined_sdf_mm(q_top_mm);
+    let c_top = coverage(s_top, inv_sigma_sqrt2);
+    let p_top_tab = lp.table_se3_obj * p_top_obj;
+
+    let mut val = 0.0;
+    if c_top > 1e-9 {
+        let albedo = cell.part_albedo(q_top_mm);
+        let n_top_tab = lp.table_se3_obj.rotation * Vector3::z();
+        let tilt_cos = n_top_tab.z.clamp(0.4, 1.0);
+        let diffuse = cfg.fg_dn * cell.shade_horizontal(&p_top_tab, 1.0, 1.0) * albedo * tilt_cos;
+        let spec = cell.appearance().part.specular_peak_dn
+            * cell.specular_ratio(&p_top_tab, &o_tab, &lp.brush_x_table);
+        val += c_top * (diffuse + spec);
+    }
+
+    let c_below = 1.0 - c_top;
+    if c_below > 1e-9 {
+        let thickness = cell.thickness_m();
+        let p_bot_obj = o_obj + d_obj * ((-thickness - o_obj.z) / d_obj.z);
+        let q_bot_mm = [p_bot_obj.x * MM_PER_M, p_bot_obj.y * MM_PER_M];
+        let s_bot = scene_shape.combined_sdf_mm(q_bot_mm);
+        let a_bot = coverage(s_bot, inv_sigma_sqrt2);
+        let c_wall = (a_bot - c_top).max(0.0);
+        let c_bg = (1.0 - c_top.max(a_bot)).max(0.0);
+
+        if c_wall > 1e-9 {
+            let eps = 1e-3;
+            let gx = scene_shape.combined_sdf_mm([q_bot_mm[0] + eps, q_bot_mm[1]])
+                - scene_shape.combined_sdf_mm([q_bot_mm[0] - eps, q_bot_mm[1]]);
+            let gy = scene_shape.combined_sdf_mm([q_bot_mm[0], q_bot_mm[1] + eps])
+                - scene_shape.combined_sdf_mm([q_bot_mm[0], q_bot_mm[1] - eps]);
+            let n_obj = Vector3::new(gx, gy, 0.0);
+            let n_table = if n_obj.norm() > 1e-12 {
+                lp.table_se3_obj.rotation * n_obj.normalize()
+            } else {
+                Vector3::x()
+            };
+            let p_wall_tab =
+                lp.table_se3_obj * (p_bot_obj + Vector3::new(0.0, 0.0, 0.5 * thickness));
+            let dn_wall =
+                cfg.fg_dn * cell.shade_wall(&p_wall_tab, &n_table) * cell.part_albedo(q_bot_mm);
+            val += c_wall * dn_wall;
+        }
+
+        if c_bg > 1e-9 {
+            let p_tab = o_tab + d_tab * ((-thickness - o_tab.z) / d_tab.z);
+            if cell.on_table(&p_tab) {
+                let p_tab_obj = lp.obj_se3_table * p_tab;
+                let s_tab =
+                    scene_shape.combined_sdf_mm([p_tab_obj.x * MM_PER_M, p_tab_obj.y * MM_PER_M]);
+                let visibility = cell.panel_visibility(&p_tab, s_tab, |x, y| {
+                    let qt = lp.obj_se3_table * Point3::new(x, y, 0.0);
+                    scene_shape.combined_sdf_mm([qt.x * MM_PER_M, qt.y * MM_PER_M])
+                });
+                let occlusion = if s_tab > 0.0 {
+                    cell.contact_occlusion(s_tab)
+                } else {
+                    0.5
+                };
+                let albedo = cell
+                    .table_albedo()
+                    .sample([p_tab.x * MM_PER_M, p_tab.y * MM_PER_M]);
+                val += c_bg
+                    * cfg.bg_dn
+                    * cell.shade_horizontal(&p_tab, visibility, occlusion)
+                    * albedo;
+            } else {
+                let p_floor = o_tab + d_tab * ((cell.floor_z_table_m() - o_tab.z) / d_tab.z);
+                val += c_bg * cell.floor_dn() * cell.shade_horizontal(&p_floor, 1.0, 1.0);
+            }
+        }
+    }
+
+    val += cfg.grad_x_dn_per_m * p_top_obj.x;
+    add_texture_and_glare(val, cfg, c_top, [p_top_obj.x, p_top_obj.y], lp.origin_obj)
 }
 
 /// One pixel of the lit model (ADR 0012). Geometry in the table frame: the part's top
@@ -359,6 +467,9 @@ fn sample_lit_intensity(
     cfg: &RenderConfig,
     inv_sigma_sqrt2: f64,
 ) -> f64 {
+    if !lp.is_coplanar_with_table {
+        return sample_elevated_lit_intensity(ray, lp, cell, scene_shape, cfg, inv_sigma_sqrt2);
+    }
     let o = Point3::from(lp.table_se3_cam.translation.vector);
     let d = lp.table_se3_cam.rotation * Vector3::new(ray[0], ray[1], ray[2]);
     if d.z >= -1e-9 || o.z <= 0.0 {
@@ -914,6 +1025,90 @@ mod tests {
         assert!(
             px_back > 165,
             "z_order=-1 should leave primary on top ({px_back})"
+        );
+    }
+
+    #[test]
+    fn elevated_tilted_part_produces_stereo_parallax_matching_3d_projection() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
+        let cache_l = RayCache::build(&stereo_eih.left.params, stereo_eih.left.resolution).unwrap();
+        let cache_r =
+            RayCache::build(&stereo_eih.right.params, stereo_eih.right.resolution).unwrap();
+        let shape = SceneShapeSpec::single(PlanarShape::Plate {
+            width_mm: 40.0,
+            height_mm: 30.0,
+            corner_radius_mm: 2.0,
+        });
+        let world_se3_obj = poses.world_se3_table
+            * Isometry3::from_parts(
+                Translation3::new(0.0, 0.0, 0.030),
+                nalgebra::UnitQuaternion::from_euler_angles(
+                    8.0_f64.to_radians(),
+                    -6.0_f64.to_radians(),
+                    0.0,
+                ),
+            );
+        let cfg = RenderConfig {
+            noise_std_dn: 0.0,
+            ..RenderConfig::default()
+        };
+        let mut rng_l = DeterministicRng::new(5);
+        let mut rng_r = DeterministicRng::new(5);
+        let img_l = render_planar_image(
+            &cache_l,
+            cell.render_context(),
+            &poses.world_se3_cam_eih_left,
+            &world_se3_obj,
+            &shape,
+            &cfg,
+            &mut rng_l,
+        );
+        let img_r = render_planar_image(
+            &cache_r,
+            cell.render_context(),
+            &poses.world_se3_cam_eih_right,
+            &world_se3_obj,
+            &shape,
+            &cfg,
+            &mut rng_r,
+        );
+
+        let intensity_centroid_u = |img: &Image<u8>| -> f64 {
+            let mut sum_w = 0.0;
+            let mut sum_u = 0.0;
+            for y in 0..img.height() {
+                for x in 0..img.width() {
+                    let px = f64::from(img.data()[y * img.width() + x]);
+                    if px > 125.0 {
+                        let w = px - 125.0;
+                        sum_w += w;
+                        sum_u += w * x as f64;
+                    }
+                }
+            }
+            sum_u / sum_w
+        };
+
+        let u_l = intensity_centroid_u(&img_l);
+        let u_r = intensity_centroid_u(&img_r);
+        let cam_l = CalibrationBridge::to_calib_camera(&stereo_eih.left.params).unwrap();
+        let cam_r = CalibrationBridge::to_calib_camera(&stereo_eih.right.params).unwrap();
+        let p_obj = Point3::origin();
+        let p_l = poses.world_se3_cam_eih_left.inverse() * (world_se3_obj * p_obj);
+        let p_r = poses.world_se3_cam_eih_right.inverse() * (world_se3_obj * p_obj);
+        let proj_l = cam_l.project_point(&p_l).unwrap();
+        let proj_r = cam_r.project_point(&p_r).unwrap();
+        let measured_disp = u_l - u_r;
+        let expected_disp = proj_l.x - proj_r.x;
+        assert!(
+            measured_disp.abs() > 8.0,
+            "expected large stereo disparity for +30mm elevated plate, got {measured_disp:.2} px"
+        );
+        assert!(
+            (measured_disp - expected_disp).abs() < 0.8,
+            "measured disparity {measured_disp:.3} px vs projected {expected_disp:.3} px"
         );
     }
 }

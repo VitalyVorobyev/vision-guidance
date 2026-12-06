@@ -187,6 +187,7 @@ mod tests {
                 saturated_station_frac: sat_frac,
             }),
             overlay: None,
+            stereo: None,
         }
     }
 

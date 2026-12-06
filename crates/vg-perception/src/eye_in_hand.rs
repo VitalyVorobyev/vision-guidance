@@ -5,8 +5,9 @@ use nalgebra::{Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, LocalEdgeObservation, ObservationStatus, OverlayPoint2D,
-    OverlayPolyline2D, OverlaySnapshot2D, TaskCovariance2D,
+    AssumedCalibration, CalibrationBridge, CalibrationUncertainty, CameraCalibration,
+    LocalEdgeObservation, ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    TaskCovariance2D,
 };
 use vision_metrology::curve::Curve;
 use vision_metrology::measure::{
@@ -107,6 +108,14 @@ pub struct LocalTrackOutcome {
     pub overlay: OverlaySnapshot2D,
 }
 
+/// Intermediate per-camera subpixel edge track output (reused by stereo edge tracking).
+pub(crate) struct CameraEdgeTrack {
+    pub(crate) outcome: LocalTrackOutcome,
+    pub(crate) active_curve_px: Option<Curve>,
+    pub(crate) clean_points_px: Vec<Point2f>,
+    pub(crate) saturated_station_frac: f64,
+}
+
 /// Track the local boundary segment visible in an eye-in-hand grayscale `image`
 /// around `hint_s_mm` of `prior_table_mm`.
 ///
@@ -119,21 +128,44 @@ pub fn track_local_edge(
     hint_s_mm: f64,
     cfg: &LocalTrackerConfig,
 ) -> Result<LocalTrackOutcome> {
+    let cal = assumed.inner();
+    Ok(track_edge_on_plane(
+        image,
+        &cal.eye_in_hand,
+        assumed_world_se3_cam_at_capture,
+        &cal.world_se3_table,
+        &cal.uncertainty,
+        prior_table_mm,
+        hint_s_mm,
+        cfg,
+    )?
+    .outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn track_edge_on_plane(
+    image: &Image<u8>,
+    cam_cal: &CameraCalibration,
+    assumed_world_se3_cam_at_capture: &nalgebra::Isometry3<f64>,
+    world_se3_plane: &nalgebra::Isometry3<f64>,
+    uncertainty: &CalibrationUncertainty,
+    prior_plane_mm: &Curve,
+    hint_s_mm: f64,
+    cfg: &LocalTrackerConfig,
+) -> Result<CameraEdgeTrack> {
     let w = image.width() as u32;
     let h = image.height() as u32;
-    let eih_spec = &assumed.inner().eye_in_hand;
-    let calib_cam = CalibrationBridge::to_calib_camera(&eih_spec.params)?;
-    let vm_cam = CalibrationBridge::to_vm_camera(&eih_spec.params)?;
+    let calib_cam = CalibrationBridge::to_calib_camera(&cam_cal.params)?;
+    let vm_cam = CalibrationBridge::to_vm_camera(&cam_cal.params)?;
     let vm_pose = CalibrationBridge::world_poses_to_vm_pose3(
         assumed_world_se3_cam_at_capture,
-        &assumed.inner().world_se3_table,
+        world_se3_plane,
     );
-    let cam_se3_table =
-        assumed_world_se3_cam_at_capture.inverse() * assumed.inner().world_se3_table;
+    let cam_se3_plane = assumed_world_se3_cam_at_capture.inverse() * world_se3_plane;
 
-    let total_len = f64::from(prior_table_mm.length());
-    // In table XY coordinates, positive signed_area means +normal points inward (into the bright part).
-    let inward_sign = if prior_table_mm.signed_area().unwrap_or(0.0) >= 0.0 {
+    let total_len = f64::from(prior_plane_mm.length());
+    // In plane XY coordinates, positive signed_area means +normal points inward (into the bright part).
+    let inward_sign = if prior_plane_mm.signed_area().unwrap_or(0.0) >= 0.0 {
         1.0_f32
     } else {
         -1.0_f32
@@ -148,20 +180,20 @@ pub fn track_local_edge(
     for i in 0..=n_pts {
         let s_raw = hint_s_mm - cfg.window_half_len_mm
             + (i as f64 / n_pts as f64) * 2.0 * cfg.window_half_len_mm;
-        let s_query = if prior_table_mm.is_closed() {
+        let s_query = if prior_plane_mm.is_closed() {
             s_raw.rem_euclid(total_len)
         } else {
             s_raw.clamp(0.0, total_len)
         };
-        let Some(cp) = prior_table_mm.at(s_query as f32) else {
+        let Some(cp) = prior_plane_mm.at(s_query as f32) else {
             continue;
         };
-        let p_table_m = Point3::new(
+        let p_plane_m = Point3::new(
             mm_to_m(f64::from(cp.point.x)),
             mm_to_m(f64::from(cp.point.y)),
             0.0,
         );
-        let p_cam = cam_se3_table * p_table_m;
+        let p_cam = cam_se3_plane * p_plane_m;
         if p_cam.z <= 0.02 {
             continue;
         }
@@ -180,24 +212,29 @@ pub fn track_local_edge(
                 mm_to_m(f64::from(cp.point.y + 2.0 * inward_sign * cp.normal.y)),
                 0.0,
             );
-            if let Some(px_in) = calib_cam.project_point(&(cam_se3_table * p_in_m)) {
+            if let Some(px_in) = calib_cam.project_point(&(cam_se3_plane * p_in_m)) {
                 prior_inward_px.push(Point2f::new(px_in.x as f32, px_in.y as f32));
             }
         }
     }
 
     if prior_px.len() < 6 {
-        return Ok(LocalTrackOutcome {
-            status: ObservationStatus::OutOfView,
-            quality: 0.0,
-            observation: None,
-            updated_s_mm: hint_s_mm,
-            overlay: OverlaySnapshot2D {
-                width: w,
-                height: h,
-                polylines: vec![],
-                points: vec![],
+        return Ok(CameraEdgeTrack {
+            outcome: LocalTrackOutcome {
+                status: ObservationStatus::OutOfView,
+                quality: 0.0,
+                observation: None,
+                updated_s_mm: hint_s_mm,
+                overlay: OverlaySnapshot2D {
+                    width: w,
+                    height: h,
+                    polylines: vec![],
+                    points: vec![],
+                },
             },
+            active_curve_px: None,
+            clean_points_px: Vec::new(),
+            saturated_station_frac: 0.0,
         });
     }
 
@@ -278,6 +315,7 @@ pub fn track_local_edge(
         .collect();
 
     let saturated_station_frac = sat_count as f64 / total_stations as f64;
+    let clean_points_px = clean_pts.clone();
     let (used_pts, effective_support) = if cfg.reject_glare_stations {
         let sup = clean_pts.len() as f32 / total_stations as f32;
         (clean_pts, sup)
@@ -301,12 +339,17 @@ pub fn track_local_edge(
         || effective_support < cfg.min_support * 0.7
         || tracked.summary.residual_rms > cfg.max_residual_rms_px
     {
-        return Ok(LocalTrackOutcome {
-            status: ObservationStatus::Lost,
-            quality: f64::from(effective_support),
-            observation: None,
-            updated_s_mm: hint_s_mm,
-            overlay,
+        return Ok(CameraEdgeTrack {
+            outcome: LocalTrackOutcome {
+                status: ObservationStatus::Lost,
+                quality: f64::from(effective_support),
+                observation: None,
+                updated_s_mm: hint_s_mm,
+                overlay,
+            },
+            active_curve_px: None,
+            clean_points_px,
+            saturated_station_frac,
         });
     }
 
@@ -324,16 +367,16 @@ pub fn track_local_edge(
         closed: false,
     });
 
-    // Map tracked pixel curve onto assumed table plane (mm).
+    // Map tracked pixel curve onto assumed plane (mm).
     let metric_local = active_curve_px.to_plane(&vm_cam, &vm_pose, &Plane3::xy())?;
 
-    let cam_in_table = assumed.inner().world_se3_table.inverse() * assumed_world_se3_cam_at_capture;
-    let cam_z_in_table = cam_in_table.rotation * Vector3::z();
+    let cam_in_plane = world_se3_plane.inverse() * assumed_world_se3_cam_at_capture;
+    let cam_z_in_plane = cam_in_plane.rotation * Vector3::z();
     let fallback_cam_xy = Point2f::new(
-        m_to_mm(cam_in_table.translation.vector.x) as f32,
-        m_to_mm(cam_in_table.translation.vector.y) as f32,
+        m_to_mm(cam_in_plane.translation.vector.x) as f32,
+        m_to_mm(cam_in_plane.translation.vector.y) as f32,
     );
-    let cam_xy_mm = if cam_z_in_table.z > -0.999998 {
+    let cam_xy_mm = if cam_z_in_plane.z > -0.999998 {
         pixel_to_plane(
             &vm_cam,
             &vm_pose,
@@ -356,19 +399,19 @@ pub fn track_local_edge(
     let mid_frame_idx = frames.curvature.len() / 2;
     let curvature_inv_mm = f64::from(frames.curvature.get(mid_frame_idx).copied().unwrap_or(0.0));
 
-    let edge_world_m = assumed.inner().world_se3_table
+    let edge_world_m = world_se3_plane
         * Point3::new(
             mm_to_m(f64::from(nearest.point.x)),
             mm_to_m(f64::from(nearest.point.y)),
             0.0,
         );
-    let t_world3 = assumed.inner().world_se3_table.rotation
+    let t_world3 = world_se3_plane.rotation
         * Vector3::new(f64::from(cp.tangent.x), f64::from(cp.tangent.y), 0.0);
     let t_norm = t_world3.x.hypot(t_world3.y).max(1e-12);
     let tangent_world = [t_world3.x / t_norm, t_world3.y / t_norm];
     let normal_world = [-tangent_world[1], tangent_world[0]];
 
-    let focus_world_m = assumed.inner().world_se3_table
+    let focus_world_m = world_se3_plane
         * Point3::new(
             mm_to_m(f64::from(cam_xy_mm.x)),
             mm_to_m(f64::from(cam_xy_mm.y)),
@@ -422,7 +465,7 @@ pub fn track_local_edge(
             / local_pts.len() as f64
     };
 
-    let unc = &assumed.inner().uncertainty;
+    let unc = uncertainty;
     let sigma_px = f64::from(tracked.summary.residual_rms).max(unc.pixel_noise_floor_px);
     let n_eff = (used_pts.len() as f64).max(1.0);
     let glare_inflate = 1.0 + 4.0 * saturated_station_frac;
@@ -437,7 +480,7 @@ pub fn track_local_edge(
     let meas_var_lat_mm2 = ((sigma_px * mm_per_px).powi(2) / n_eff) * glare_inflate
         + s_bar_mm * s_bar_mm * meas_var_yaw_rad2;
 
-    let standoff_mm = m_to_mm(cam_in_table.translation.vector.z).abs();
+    let standoff_mm = m_to_mm(cam_in_plane.translation.vector.z).abs();
     let cal_var_lat_mm2 = unc.eih_pos_sigma_mm.powi(2)
         + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2)
         + (unc.table_z_sigma_mm * tan_ray).powi(2);
@@ -483,24 +526,30 @@ pub fn track_local_edge(
     }
 
     // Advance arc-length hint along the closed/open prior table curve.
-    let updated_s_mm = f64::from(prior_table_mm.nearest(nearest.point, 2.0)?.s);
+    let updated_s_mm = f64::from(prior_plane_mm.nearest(nearest.point, 2.0)?.s);
 
-    Ok(LocalTrackOutcome {
-        status: ObservationStatus::Valid,
-        quality: f64::from(effective_support) * (1.0 - 0.5 * saturated_station_frac),
-        observation: Some(LocalEdgeObservation {
-            edge_point_world_m: [edge_world_m.x, edge_world_m.y, edge_world_m.z],
-            tangent_world,
-            normal_world,
-            lateral_error_mm,
-            curvature_inv_mm,
-            support: f64::from(effective_support),
-            residual_rms_px: f64::from(tracked.summary.residual_rms),
-            covariance: Some(covariance),
-            overlay: Some(overlay.clone()),
-        }),
-        updated_s_mm,
-        overlay,
+    Ok(CameraEdgeTrack {
+        outcome: LocalTrackOutcome {
+            status: ObservationStatus::Valid,
+            quality: f64::from(effective_support) * (1.0 - 0.5 * saturated_station_frac),
+            observation: Some(LocalEdgeObservation {
+                edge_point_world_m: [edge_world_m.x, edge_world_m.y, edge_world_m.z],
+                tangent_world,
+                normal_world,
+                lateral_error_mm,
+                curvature_inv_mm,
+                support: f64::from(effective_support),
+                residual_rms_px: f64::from(tracked.summary.residual_rms),
+                covariance: Some(covariance),
+                overlay: Some(overlay.clone()),
+                stereo: None,
+            }),
+            updated_s_mm,
+            overlay,
+        },
+        active_curve_px: Some(active_curve_px),
+        clean_points_px,
+        saturated_station_frac,
     })
 }
 
@@ -533,6 +582,8 @@ mod tests {
         AssumedCalibration::new(CalibrationSet {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty {
                 table_z_sigma_mm,

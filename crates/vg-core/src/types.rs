@@ -51,10 +51,60 @@ impl FidelityTier {
 pub enum CameraId {
     /// Camera mounted on the robot flange (`ur5e/tool0`).
     EyeInHand,
+    /// Left camera of the robot-mounted stereo rig (`ur5e/tool0`).
+    EyeInHandLeft,
+    /// Right camera of the robot-mounted stereo rig (`ur5e/tool0`).
+    EyeInHandRight,
     /// Fixed overhead workcell camera in `world`.
     External,
+    /// Left camera of the fixed overhead stereo rig in `world`.
+    ExternalLeft,
+    /// Right camera of the fixed overhead stereo rig in `world`.
+    ExternalRight,
     /// Named auxiliary camera.
     Named(String),
+}
+
+/// Active calibrated stereo rig configuration across guidance tasks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoRigMode {
+    /// Legacy monocular cameras (`cam_eih`, `cam_ext`).
+    #[default]
+    Mono,
+    /// Calibrated stereo pair on the robot wrist (`rig_eih_cam0/1`), mono overhead.
+    WristStereo,
+    /// Calibrated stereo pair overhead on the workcell ceiling (`rig_ext_cam0/1`), mono wrist.
+    CeilingStereo,
+    /// Both wrist stereo (`rig_eih`) and ceiling stereo (`rig_ext`) active.
+    DualStereo,
+}
+
+impl StereoRigMode {
+    /// Whether the robot-mounted wrist stereo rig is active.
+    #[must_use]
+    pub const fn has_wrist_stereo(self) -> bool {
+        matches!(self, Self::WristStereo | Self::DualStereo)
+    }
+
+    /// Whether the overhead ceiling stereo rig is active.
+    #[must_use]
+    pub const fn has_ceiling_stereo(self) -> bool {
+        matches!(self, Self::CeilingStereo | Self::DualStereo)
+    }
+}
+
+/// Instantaneous binocular vs asymmetric single-eye operating state for stereo tracking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoEyeMode {
+    /// Both left and right eyes contribute matched 3D observations.
+    #[default]
+    Binocular,
+    /// Glare/occlusion fallback: only the left eye tracks cleanly on the last verified plane.
+    LeftOnly,
+    /// Glare/occlusion fallback: only the right eye tracks cleanly on the last verified plane.
+    RightOnly,
 }
 
 /// Explicit validity status of an observation envelope.
@@ -134,7 +184,7 @@ pub struct ObservationEnvelope<T> {
     pub payload: Option<T>,
 }
 
-/// Coplanar or 3D point-feature observation used by PBVS/IBVS baselines (E0).
+/// Coplanar or 3D point-feature observation used by PBVS/IBVS/Hybrid 2.5D guidance.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PointSetObservation {
     /// Feature coordinates in the target/object frame (metres, `z = 0`).
@@ -143,6 +193,12 @@ pub struct PointSetObservation {
     pub observed_pixels: Vec<[f64; 2]>,
     /// Desired goal pixel coordinates `[u*, v*]` for IBVS.
     pub goal_pixels: Vec<[f64; 2]>,
+    /// Optional per-feature measured depths in the active camera frame (metres), matching `observed_pixels`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_depths_m: Option<Vec<f64>>,
+    /// Optional outward unit surface normal expressed in the active camera frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_normal_cam: Option<[f64; 3]>,
 }
 
 fn default_pixel_noise_floor() -> f64 {
@@ -289,10 +345,62 @@ pub struct TaskCovariance2D {
     pub saturated_station_frac: f64,
 }
 
-/// Local planar edge observation on the assumed workplane (in **metres**, world frame).
+/// Triangulated 3D stereo point in the left camera frame with propagated covariance.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StereoPoint3D {
+    /// 3D point coordinates in the left camera frame (SI metres).
+    pub point_cam_m: [f64; 3],
+    /// Joint distorted reprojection / epipolar residual (pixels).
+    pub epipolar_err_px: f64,
+    /// Angle between the left and right viewing rays at triangulation (deg).
+    pub triangulation_angle_deg: f64,
+    /// Measurement-only 3x3 3D position covariance from pixel noise (`m^2`).
+    pub cov_meas_m2: [[f64; 3]; 3],
+    /// Total 3x3 3D position covariance combining measurement noise and stereo baseline/vergence priors (`m^2`).
+    pub cov_total_m2: [[f64; 3]; 3],
+}
+
+/// Fitted 3D local workpiece plane in the left camera frame from stereo inliers.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StereoPlaneEstimate {
+    /// Plane origin (inlier centroid) in the left camera frame (SI metres).
+    pub origin_cam_m: [f64; 3],
+    /// Outward unit surface normal in the left camera frame (oriented toward camera, `z < 0`).
+    pub normal_cam: [f64; 3],
+    /// Number of triangulated 3D contour/edge inliers supporting the plane.
+    pub inlier_count: usize,
+    /// Orthogonal inlier residual RMS from the fitted plane (mm).
+    pub rms_mm: f64,
+    /// Estimated 1-sigma centroid depth uncertainty along the optical axis (mm).
+    pub depth_sigma_mm: f64,
+    /// Estimated 1-sigma surface normal angular uncertainty (deg).
+    pub normal_sigma_deg: f64,
+}
+
+/// Per-frame stereo metrology diagnostics and glare-fallback telemetry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StereoDiagnostics {
+    /// Active fusion / fallback state (`Binocular`, `LeftOnly`, or `RightOnly`).
+    pub eye_mode: StereoEyeMode,
+    /// Count of matched 3D stereo correspondences used this frame.
+    pub valid_matches: usize,
+    /// Median epipolar residual across valid matches (pixels).
+    pub median_epipolar_err_px: f64,
+    /// Maximum epipolar residual across valid matches (pixels).
+    pub max_epipolar_err_px: f64,
+    /// Local 3D plane orthogonal RMS when plane fitting ran (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane_rms_mm: Option<f64>,
+    /// Propagated 1-sigma 3D position uncertainty `[sx, sy, sz]` (mm).
+    pub pos_sigma_mm: [f64; 3],
+    /// Whether the rolling epipolar calibration watchdog is currently faulted.
+    pub watchdog_fault: bool,
+}
+
+/// Local planar or 3D-plane edge observation (in **metres**, world frame).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalEdgeObservation {
-    /// Observed closest point on the edge in world coordinates (metres, on assumed table).
+    /// Observed closest point on the edge in world coordinates (metres).
     pub edge_point_world_m: [f64; 3],
     /// Unit travel tangent in world XY (metres/metres).
     pub tangent_world: [f64; 2],
@@ -312,6 +420,42 @@ pub struct LocalEdgeObservation {
     /// Optional 2D pixel overlay snapshot for replay/UI inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
+    /// Optional calibrated stereo metrology & glare-fallback diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo: Option<StereoDiagnostics>,
+}
+
+fn default_stereo_baseline_sigma_mm() -> f64 {
+    0.05
+}
+
+fn default_stereo_vergence_sigma_deg() -> f64 {
+    0.02
+}
+
+/// Calibrated two-camera stereo rig bundle (left/right intrinsics, mount poses, and `left_se3_right`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StereoRigCalibration {
+    /// Left camera calibration (`parent_se3_camera` in rig's parent frame: `ur5e/tool0` or `world`).
+    pub left: CameraCalibration,
+    /// Right camera calibration (`parent_se3_camera` in rig's parent frame).
+    pub right: CameraCalibration,
+    /// Calibrated relative extrinsics `left_se3_right` (maps points from right camera into left camera, SI metres).
+    pub left_se3_right: Isometry3<f64>,
+    /// Assumed 1-sigma stereo baseline calibration uncertainty (mm).
+    #[serde(default = "default_stereo_baseline_sigma_mm")]
+    pub baseline_sigma_mm: f64,
+    /// Assumed 1-sigma stereo vergence/extrinsic angular uncertainty (deg).
+    #[serde(default = "default_stereo_vergence_sigma_deg")]
+    pub vergence_sigma_deg: f64,
+}
+
+impl StereoRigCalibration {
+    /// Nominal physical stereo baseline between optical centres (SI metres).
+    #[must_use]
+    pub fn baseline_m(&self) -> f64 {
+        self.left_se3_right.translation.vector.norm()
+    }
 }
 
 /// Calibration parameters for one camera and its parent mount.
@@ -325,13 +469,19 @@ pub struct CameraCalibration {
     pub parent_se3_camera: Isometry3<f64>,
 }
 
-/// Complete calibration bundle for the two-camera planar workcell.
+/// Complete calibration bundle for the monocular and calibrated stereo workcell.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationSet {
     /// Robot-mounted eye-in-hand camera calibration.
     pub eye_in_hand: CameraCalibration,
     /// Overhead external camera calibration.
     pub external: CameraCalibration,
+    /// Optional robot-mounted wrist stereo rig calibration (`rig_eih`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_eih: Option<StereoRigCalibration>,
+    /// Optional overhead ceiling stereo rig calibration (`rig_ext`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_ext: Option<StereoRigCalibration>,
     /// Worktable plane pose in world (`world_se3_table`, metres).
     pub world_se3_table: Isometry3<f64>,
     /// Calibration uncertainty priors (noise floor, hand-eye SE(3) sigma).
@@ -770,6 +920,8 @@ mod tests {
         let cal_set = CalibrationSet {
             eye_in_hand: cam_cal.clone(),
             external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
             laser_plane: LaserPlaneCalibration::default(),
@@ -876,5 +1028,57 @@ mod tests {
         let back: ExperimentLog = serde_json::from_str(&json).unwrap();
         assert_eq!(back.steps[0].q[1].to_bits(), log.steps[0].q[1].to_bits());
         assert_eq!(back.summary, log.summary);
+    }
+
+    #[test]
+    fn stereo_rig_contracts_roundtrip_and_preserve_legacy_json() {
+        assert!(!StereoRigMode::Mono.has_wrist_stereo());
+        assert!(!StereoRigMode::Mono.has_ceiling_stereo());
+        assert!(StereoRigMode::WristStereo.has_wrist_stereo());
+        assert!(!StereoRigMode::WristStereo.has_ceiling_stereo());
+        assert!(!StereoRigMode::CeilingStereo.has_wrist_stereo());
+        assert!(StereoRigMode::CeilingStereo.has_ceiling_stereo());
+        assert!(StereoRigMode::DualStereo.has_wrist_stereo());
+        assert!(StereoRigMode::DualStereo.has_ceiling_stereo());
+
+        let cam = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 520.0,
+                    fy: 520.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let rig = StereoRigCalibration {
+            left: cam.clone(),
+            right: CameraCalibration {
+                parent_se3_camera: Isometry3::translation(0.08, 0.0, 0.0),
+                ..cam
+            },
+            left_se3_right: Isometry3::translation(0.08, 0.0, 0.0),
+            baseline_sigma_mm: 0.05,
+            vergence_sigma_deg: 0.02,
+        };
+        assert!((rig.baseline_m() - 0.08).abs() < 1e-12);
+        let json = serde_json::to_string(&rig).unwrap();
+        let back: StereoRigCalibration = serde_json::from_str(&json).unwrap();
+        assert!((back.baseline_m() - 0.08).abs() < 1e-12);
+
+        // Legacy PointSetObservation JSON without stereo depth/normal still parses.
+        let legacy_pts = serde_json::json!({
+            "object_points_m": [[0.0, 0.0, 0.0]],
+            "observed_pixels": [[160.0, 120.0]],
+            "goal_pixels": [[160.0, 120.0]]
+        });
+        let pts: PointSetObservation = serde_json::from_value(legacy_pts).unwrap();
+        assert!(pts.feature_depths_m.is_none());
+        assert!(pts.surface_normal_cam.is_none());
     }
 }
