@@ -463,6 +463,7 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
         config: serde_json::to_value(cfg)?,
         steps,
         summary,
+        planned_path_world_m: Vec::new(),
     })
 }
 

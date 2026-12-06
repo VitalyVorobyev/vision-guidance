@@ -567,3 +567,75 @@ async fn pose_reach_monte_carlo_returns_rates_records_and_wall_time() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// H27 / ADR 0012: an E1 run with the plate-with-hole preset sends the part's exact outline
+/// (one hole), the cell it was rendered in, and the planned path from the external line.
+#[tokio::test]
+async fn e1_run_sends_exact_workpiece_cell_and_planned_path() {
+    let app = build_router(AppState::new(), None);
+    let run = post_run(
+        &app,
+        serde_json::json!({
+            "scenario": "e1_external_line_open_loop",
+            "shape_preset": "plate_with_hole"
+        }),
+    )
+    .await;
+
+    let wp = &run["workpiece"]["primary"];
+    assert_eq!(wp["holes_mm"].as_array().unwrap().len(), 1);
+    let outer = wp["outer_mm"].as_array().unwrap();
+    assert!(outer.len() > 100);
+    // Every outer vertex is on the 110 x 80 mm rounded plate (none collapsed to the origin).
+    for p in outer {
+        let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+        assert!(
+            x.abs().max(y.abs() * 55.0 / 40.0) > 54.0 - 2.0,
+            "vertex ({x}, {y})"
+        );
+    }
+
+    let cell = &run["cell"];
+    let size = cell["table"]["size_m"].as_array().unwrap();
+    assert!(size[0].as_f64().unwrap() >= 0.5 && size[1].as_f64().unwrap() >= 0.4);
+    assert!(cell["part"]["thickness_m"].as_f64().unwrap() > 0.0);
+    let light_z = cell["light"]["world_se3_light"]["translation"][2]
+        .as_f64()
+        .unwrap();
+    let top_z = cell["table"]["world_se3_top"]["translation"][2]
+        .as_f64()
+        .unwrap();
+    assert!(light_z > top_z + 1.0, "light {light_z} above table {top_z}");
+
+    let path = run["log"]["planned_path_world_m"].as_array().unwrap();
+    assert!(path.len() > 10);
+    let table_z = run["table_centre_world_m"][2].as_f64().unwrap();
+    for p in path {
+        assert!(
+            (p[2].as_f64().unwrap() - table_z).abs() < 1e-6,
+            "path lies on the work plane"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cell_textures_are_served_as_png_with_mean_128() {
+    let app = build_router(AppState::new(), None);
+    for (name, w, h) in [("table.png", 1200, 1000), ("part.png", 512, 512)] {
+        let (status, body) = get_json(&app, &format!("/api/cell/textures/{name}")).await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        let decoder = png::Decoder::new(std::io::Cursor::new(body));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (w, h), "{name}");
+        let mean = buf[..info.buffer_size()]
+            .iter()
+            .map(|&v| f64::from(v))
+            .sum::<f64>()
+            / info.buffer_size() as f64;
+        assert!((mean - 128.0).abs() < 1.5, "{name} mean {mean}");
+    }
+    let (status, _) = get_json(&app, "/api/cell/textures/nope.png").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

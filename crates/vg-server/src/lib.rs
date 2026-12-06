@@ -317,6 +317,212 @@ pub struct RunResponse {
     /// for pose-reach (G1) scenarios. Truth in here is for scoring and display.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachReport>,
+    /// Exact outlines of the workpiece and its distractors (object frame, mm), for drawing
+    /// them as solid parts. Absent for the 3D laser-seam runs, whose part is a surface.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workpiece: Option<WorkpieceWire>,
+    /// The cell the camera images are rendered in: floor, table, light, part material and
+    /// robot pedestal (ADR 0012). The 3D view draws the same cell.
+    pub cell: CellWire,
+}
+
+/// One part outline: outer loop counter-clockwise, holes clockwise (object frame, mm).
+#[derive(Clone, Debug, Serialize)]
+pub struct OutlineWire {
+    /// Outer boundary, counter-clockwise, first point not repeated.
+    pub outer_mm: Vec<[f32; 2]>,
+    /// Internal holes, each clockwise.
+    pub holes_mm: Vec<Vec<[f32; 2]>>,
+}
+
+/// The workpiece and its distractors as exact outlines in the workpiece's object frame.
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkpieceWire {
+    /// The target part.
+    pub primary: OutlineWire,
+    /// Distractor parts, their offsets already applied.
+    pub distractors: Vec<OutlineWire>,
+}
+
+/// The worktable top.
+#[derive(Clone, Debug, Serialize)]
+pub struct TableWire {
+    /// Pose of the centre of the tabletop surface in the world (true table frame lowered by
+    /// the part thickness).
+    pub world_se3_top: Isometry3<f64>,
+    /// Tabletop size along its X and Y (metres).
+    pub size_m: [f64; 2],
+    /// Mean albedo (the run's table grey level over the exposure scale).
+    pub albedo: f64,
+    /// Relative-albedo texture (grayscale PNG, 128 = mean): row 0 at table `+Y`, column 0
+    /// at `-X`, covering the whole top.
+    pub texture_url: String,
+}
+
+/// The overhead panel light.
+#[derive(Clone, Debug, Serialize)]
+pub struct LightWire {
+    /// Pose of the panel centre in the world; it emits along its `-Z` axis.
+    pub world_se3_light: Isometry3<f64>,
+    /// Panel size along its X and Y (metres).
+    pub size_m: [f64; 2],
+    /// Share of the irradiance at the table centre that is room ambient.
+    pub ambient_frac: f64,
+}
+
+/// The workpiece material.
+#[derive(Clone, Debug, Serialize)]
+pub struct PartWire {
+    /// Plate thickness (metres); the top face is the object `z = 0` plane.
+    pub thickness_m: f64,
+    /// Mean albedo (the run's part grey level over the exposure scale).
+    pub albedo: f64,
+    /// GGX roughness along the brush (object X) and across it.
+    pub roughness: [f64; 2],
+    /// Relative-albedo brush texture (grayscale PNG, 128 = mean), centred on the object
+    /// origin: row 0 at object `+Y`, column 0 at `-X`.
+    pub texture_url: String,
+    /// Size of the brush texture's square (metres).
+    pub texture_size_m: f64,
+}
+
+/// The robot pedestal: its top is the robot base plane (world `z = 0`).
+#[derive(Clone, Debug, Serialize)]
+pub struct PedestalWire {
+    /// Footprint along world X and Y (metres), centred under the robot base.
+    pub size_m: [f64; 2],
+}
+
+/// The rendered cell, for the 3D view.
+#[derive(Clone, Debug, Serialize)]
+pub struct CellWire {
+    /// World height of the floor (metres).
+    pub floor_z_m: f64,
+    /// Worktable top.
+    pub table: TableWire,
+    /// Overhead panel light.
+    pub light: LightWire,
+    /// Workpiece material.
+    pub part: PartWire,
+    /// Robot pedestal.
+    pub pedestal: PedestalWire,
+}
+
+/// Brush texture served at `/api/cell/textures/part.png`: texels and texel size.
+const PART_TEXTURE_PX: usize = 512;
+const PART_TEXTURE_TEXEL_MM: f64 = 0.5;
+
+fn outline_wire(o: &vg_sim::ShapeOutline, offset_mm: [f64; 2]) -> OutlineWire {
+    let conv = |pts: &[[f64; 2]]| -> Vec<[f32; 2]> {
+        pts.iter()
+            .map(|p| [(p[0] + offset_mm[0]) as f32, (p[1] + offset_mm[1]) as f32])
+            .collect()
+    };
+    OutlineWire {
+        outer_mm: conv(&o.outer),
+        holes_mm: o.holes.iter().map(|h| conv(h)).collect(),
+    }
+}
+
+fn cell_wire(cached: &CachedRun) -> CellWire {
+    let ctx = cached.cell.render_context();
+    let app = ctx.appearance();
+    let render = vg_eval::external_render_config(&cached.cfg);
+    let k = app.exposure_dn_per_albedo;
+    let top = ctx.world_se3_table() * Isometry3::translation(0.0, 0.0, -ctx.thickness_m());
+    CellWire {
+        floor_z_m: vg_sim::FLOOR_Z_WORLD_M,
+        table: TableWire {
+            world_se3_top: top,
+            size_m: ctx.table_size_m(),
+            albedo: render.bg_dn / k,
+            texture_url: "/api/cell/textures/table.png".to_owned(),
+        },
+        light: LightWire {
+            world_se3_light: ctx.world_se3_table() * app.light.table_se3_light,
+            size_m: app.light.size_m,
+            ambient_frac: app.ambient_frac,
+        },
+        part: PartWire {
+            thickness_m: ctx.thickness_m(),
+            albedo: render.fg_dn / k,
+            roughness: app.part.roughness,
+            texture_url: "/api/cell/textures/part.png".to_owned(),
+            texture_size_m: PART_TEXTURE_PX as f64 * PART_TEXTURE_TEXEL_MM / 1000.0,
+        },
+        pedestal: PedestalWire {
+            size_m: vg_sim::PEDESTAL_SIZE_M,
+        },
+    }
+}
+
+/// Encode a relative-albedo raster (mean 1) as 8-bit grayscale PNG bytes, 128 = 1.0.
+fn encode_albedo_png(width: usize, height: usize, data: &[f32]) -> Result<Vec<u8>, ApiError> {
+    let bytes: Vec<u8> = data
+        .iter()
+        .map(|&v| (f64::from(v) * 128.0).round().clamp(0.0, 255.0) as u8)
+        .collect();
+    let mut buf = Vec::with_capacity(bytes.len() / 2 + 128);
+    {
+        let mut encoder = png::Encoder::new(&mut buf, width as u32, height as u32);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(ApiError::internal)?;
+        writer
+            .write_image_data(&bytes)
+            .map_err(ApiError::internal)?;
+    }
+    Ok(buf)
+}
+
+/// Encoded `(table, part)` texture PNGs, or why they could not be built.
+type CellTextures = Result<(Vec<u8>, Vec<u8>), String>;
+
+/// The cell textures, encoded once per process (the appearance is fixed).
+fn cell_texture_png(name: &str) -> Result<&'static [u8], ApiError> {
+    static TEXTURES: std::sync::OnceLock<CellTextures> = std::sync::OnceLock::new();
+    let textures = TEXTURES.get_or_init(|| {
+        let cell =
+            Workcell::new(&vg_sim::CalibrationMismatch::default()).map_err(|e| e.to_string())?;
+        let ctx = cell.render_context();
+        let table = ctx.table_albedo();
+        let table_png =
+            encode_albedo_png(table.width(), table.height(), table.data()).map_err(|e| e.1)?;
+        let part = ctx.part_albedo_raster(PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM);
+        let part_png =
+            encode_albedo_png(PART_TEXTURE_PX, PART_TEXTURE_PX, &part).map_err(|e| e.1)?;
+        Ok((table_png, part_png))
+    });
+    let (table, part) = textures.as_ref().map_err(ApiError::internal)?;
+    match name {
+        "table.png" => Ok(table),
+        "part.png" => Ok(part),
+        other => Err(ApiError::not_found(format!("no cell texture `{other}`"))),
+    }
+}
+
+async fn cell_texture_handler(
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let png = cell_texture_png(&name)?;
+    let etag = format!("\"cell-{}-{:x}\"", env!("CARGO_PKG_VERSION"), png.len());
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| v.as_bytes() == etag.as_bytes())
+    {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    let etag_value = HeaderValue::from_str(&etag).map_err(ApiError::internal)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            (header::ETAG, etag_value),
+        ],
+        png,
+    )
+        .into_response())
 }
 
 /// Number of values per pose in [`LinkFrames::samples`].
@@ -791,6 +997,20 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
             .collect()
     };
 
+    let workpiece = if cached.surface_3d.is_some() {
+        None
+    } else {
+        let mut outlines = cached
+            .scene_shape
+            .outlines_mm(0.5)
+            .into_iter()
+            .map(|(o, offset)| outline_wire(&o, offset));
+        outlines.next().map(|primary| WorkpieceWire {
+            primary,
+            distractors: outlines.collect(),
+        })
+    };
+
     let true_cal = cached.cell.true_calibration().inner();
     let eih_border_rays_z1 = border_rays_z1(
         &true_cal.eye_in_hand.params,
@@ -812,6 +1032,8 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
+        workpiece,
+        cell: cell_wire(cached),
     })
 }
 
@@ -1471,6 +1693,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/runs/{run_id}/frame/{step_index}", get(frame_handler))
         .route("/api/robot", get(robot_info_handler))
         .route("/api/robot/assets/{*path}", get(robot_asset_handler))
+        .route("/api/cell/textures/{name}", get(cell_texture_handler))
         .with_state(state)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http());

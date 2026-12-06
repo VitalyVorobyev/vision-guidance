@@ -905,6 +905,7 @@ pub fn run_pose_reach_with_sink(
         config: serde_json::to_value(cfg)?,
         steps,
         summary,
+        planned_path_world_m: Vec::new(),
     };
     Ok(PoseReachOutcome { log, report })
 }

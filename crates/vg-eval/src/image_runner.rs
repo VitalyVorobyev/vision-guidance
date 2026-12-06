@@ -363,6 +363,12 @@ pub fn run_image_scenario_with_sink(
         (Some(acq.prior_table_mm), wps, tans, acq.provenance)
     };
 
+    // The planned path on the work plane, for display: the waypoints without the stand-off.
+    let planned_path_world_m: Vec<[f64; 3]> = waypoints_world_m
+        .iter()
+        .map(|w| [w[0], w[1], w[2] - cfg.contour.desired_standoff_m])
+        .collect();
+
     // Place camera at start of extracted path via IK.
     let start_pos = waypoints_world_m[0];
     let start_tan = tangents_world[0];
@@ -946,5 +952,6 @@ pub fn run_image_scenario_with_sink(
         config: serde_json::to_value(cfg)?,
         steps,
         summary,
+        planned_path_world_m,
     })
 }

@@ -641,6 +641,11 @@ pub struct ExperimentLog {
     pub steps: Vec<StepRecord>,
     /// Aggregated run metrics.
     pub summary: RunSummary,
+    /// The path perception handed the controller, on the work plane (world metres, assumed
+    /// calibration): the external line's waypoints (E1) or the acquired contour or offset
+    /// path (image contour runs). Not truth. Empty for runs without an acquired path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planned_path_world_m: Vec<[f64; 3]>,
 }
 
 #[cfg(test)]
@@ -753,6 +758,7 @@ mod tests {
                 success: true,
                 failure_reasons: vec![],
             },
+            planned_path_world_m: vec![[0.1, 0.2, 0.3]],
         };
 
         let json = serde_json::to_string(&log).unwrap();
