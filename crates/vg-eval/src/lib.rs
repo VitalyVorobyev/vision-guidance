@@ -47,10 +47,13 @@ pub use pose_reach::{
 pub use replay_dataset::{
     ReplayDatasetManifest, ReplayFrameEntry, run_replay_dataset, write_synthetic_replay_dataset,
 };
-pub use runner::{UPSTREAM_PINS, run_scenario, run_scenario_with_frame_sink, run_sweep};
+pub use runner::{
+    InitialSceneState, UPSTREAM_PINS, editable_preset, resolve_initial_scene, run_scenario,
+    run_scenario_with_frame_sink, run_sweep,
+};
 pub use scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, PipelineStage,
-    PipelineStageKind, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset,
-    guidance_law_catalog, list_scenarios,
+    PipelineStageKind, ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
+    ScenarioId, ShapePreset, guidance_law_catalog, list_scenarios,
 };
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};

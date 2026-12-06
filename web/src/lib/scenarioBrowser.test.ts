@@ -84,4 +84,11 @@ describe("scenarioBucket & filterByBucket", () => {
     expect(suite.map((s) => s.slug)).toEqual(["e1_line", "e2_old"]);
     expect(filterByBucket(ALL, "all")).toHaveLength(ALL.length);
   });
+
+  it("prefers backend category over slug heuristics when provided", () => {
+    const customExp = { ...sc("e0_pbvs_converge", "E0"), category: "experiment" as const };
+    const customSuite = { ...sc("e4_eye_in_hand_contour_follow", "E4"), category: "regression_suite" as const };
+    expect(scenarioBucket(customExp)).toBe("curated");
+    expect(scenarioBucket(customSuite)).toBe("suite");
+  });
 });

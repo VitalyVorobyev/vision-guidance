@@ -21,9 +21,9 @@ use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
     LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, ScenarioConfig,
     ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy,
-    compare_logs, extract_external_overlay_for_run, list_scenarios, run_pose_reach_monte_carlo,
-    run_pose_reach_with_sink, run_scenario_with_frame_sink, run_sweep, scene_shape_for_preset,
-    surface_for_scenario,
+    compare_logs, editable_preset, extract_external_overlay_for_run, list_scenarios,
+    resolve_initial_scene, run_pose_reach_monte_carlo, run_pose_reach_with_sink,
+    run_scenario_with_frame_sink, run_sweep, scene_shape_for_preset, surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
@@ -444,9 +444,13 @@ fn outline_wire(o: &vg_sim::ShapeOutline, offset_mm: [f64; 2]) -> OutlineWire {
 }
 
 fn cell_wire(cached: &CachedRun) -> CellWire {
-    let ctx = cached.cell.render_context();
+    cell_wire_from_cell(&cached.cell, &cached.cfg)
+}
+
+fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> CellWire {
+    let ctx = cell.render_context();
     let app = ctx.appearance();
-    let render = vg_eval::external_render_config(&cached.cfg);
+    let render = vg_eval::external_render_config(cfg);
     let k = app.exposure_dn_per_albedo;
     let top = ctx.world_se3_table() * Isometry3::translation(0.0, 0.0, -ctx.thickness_m());
     CellWire {
@@ -506,10 +510,10 @@ fn cell_texture_png(name: &str) -> Result<&'static [u8], ApiError> {
         let ctx = cell.render_context();
         let table = ctx.table_albedo();
         let table_png =
-            encode_albedo_png(table.width(), table.height(), table.data()).map_err(|e| e.1)?;
+            encode_albedo_png(table.width(), table.height(), table.data()).map_err(|e| e.error)?;
         let part = ctx.part_albedo_raster(PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM);
         let part_png =
-            encode_albedo_png(PART_TEXTURE_PX, PART_TEXTURE_PX, &part).map_err(|e| e.1)?;
+            encode_albedo_png(PART_TEXTURE_PX, PART_TEXTURE_PX, &part).map_err(|e| e.error)?;
         Ok((table_png, part_png))
     });
     let (table, part) = textures.as_ref().map_err(ApiError::internal)?;
@@ -709,26 +713,112 @@ pub struct FrameResponse {
     pub overlay: OverlaySnapshot2D,
 }
 
+/// Request payload for `POST /api/run-config` and `POST /api/preview-scene`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ConfigPayloadRequest {
+    /// Complete validated simulation configuration.
+    pub config: ScenarioConfig,
+}
+
+/// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewSceneResponse {
+    /// Nominal worktable centre in world coordinates (metres).
+    pub table_centre_world_m: [f64; 3],
+    /// External overhead camera pose in world frame.
+    pub external_camera_pose: Isometry3<f64>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for eye-in-hand camera frustum.
+    pub eih_border_rays_z1: Vec<f32>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for external camera frustum.
+    pub ext_border_rays_z1: Vec<f32>,
+    /// Single-step UR5e link frames at `t = 0`.
+    pub link_frames: LinkFrames,
+    /// True object frame in world at `t = 0`.
+    pub true_world_se3_object: Isometry3<f64>,
+    /// True TCP pose in world at `t = 0`.
+    pub true_world_se3_tcp: Isometry3<f64>,
+    /// True eye-in-hand camera pose in world at `t = 0`.
+    pub true_world_se3_cam: Isometry3<f64>,
+    /// Sampled ground-truth outer contour in object frame (mm) for 3D visualization.
+    pub true_contour_obj_mm: Vec<[f32; 2]>,
+    /// Planar workpiece and distractors (absent for E5 laser runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workpiece: Option<WorkpieceWire>,
+    /// Triangulated 3D surface mesh and target seam (E5 laser runs only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_mesh: Option<SurfaceMeshWire>,
+    /// Cell layout and material properties.
+    pub cell: CellWire,
+    /// Initial `t = 0` eye-in-hand image PNG (base64, Tier B / E5 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_png_base64: Option<String>,
+    /// Initial `t = 0` external camera image PNG (base64, Tier B / E5 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_png_base64: Option<String>,
+    /// Preview camera resolution width (px).
+    pub image_width: u32,
+    /// Preview camera resolution height (px).
+    pub image_height: u32,
+    /// Non-fatal IK fallback notice if the start pose was unreachable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ik_warning: Option<String>,
+}
+
 /// Typed HTTP API error wrapper.
-pub struct ApiError(StatusCode, String);
+pub struct ApiError {
+    status: StatusCode,
+    error: String,
+    validation_errors: Option<Vec<String>>,
+}
 
 impl ApiError {
     fn bad_request(msg: impl Into<String>) -> Self {
-        Self(StatusCode::BAD_REQUEST, msg.into())
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            error: msg.into(),
+            validation_errors: None,
+        }
+    }
+
+    fn validation(errors: Vec<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            error: errors.join("; "),
+            validation_errors: Some(errors),
+        }
     }
 
     fn not_found(msg: impl Into<String>) -> Self {
-        Self(StatusCode::NOT_FOUND, msg.into())
+        Self {
+            status: StatusCode::NOT_FOUND,
+            error: msg.into(),
+            validation_errors: None,
+        }
     }
 
     fn internal(err: impl std::fmt::Display) -> Self {
-        Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            error: err.to_string(),
+            validation_errors: None,
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        match self.validation_errors {
+            Some(errs) => (
+                self.status,
+                Json(serde_json::json!({ "error": self.error, "validation_errors": errs })),
+            )
+                .into_response(),
+            None => (
+                self.status,
+                Json(serde_json::json!({ "error": self.error })),
+            )
+                .into_response(),
+        }
     }
 }
 
@@ -856,6 +946,132 @@ fn build_cached_run(
     build_cached_run_with_report(cfg, log, eih_frames, None)
 }
 
+fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
+    if let Some(pr) = cfg.pose_reach.as_ref() {
+        SceneShapeSpec::single(pr.part.shape())
+    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        scene_shape_for_preset(cfg.shape_preset)
+    } else {
+        SceneShapeSpec::single(PlanarShape::StraightEdge {
+            half_length_mm: 95.0,
+            half_width_mm: 24.0,
+        })
+    }
+}
+
+fn pack_link_frames<'a, I>(cell: &Workcell, dt: f64, joint_states: I) -> LinkFrames
+where
+    I: IntoIterator<Item = &'a [f64]>,
+{
+    let robot = cell.robot();
+    let mut frames = Vec::with_capacity(robot.links().len() + 1);
+    frames.push("world".to_owned());
+    frames.extend(
+        robot
+            .links()
+            .iter()
+            .map(|link| format!("{UR5E_ROBOT_ID}/{link}")),
+    );
+    let samples = joint_states
+        .into_iter()
+        .map(|q| {
+            let mut packed = Vec::with_capacity(frames.len() * LINK_POSE_STRIDE);
+            packed.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+            for pose in cell.link_poses_world(q) {
+                let t = pose.world_se3_link.translation.vector;
+                let r = pose.world_se3_link.rotation.coords;
+                packed.extend_from_slice(&[
+                    t.x as f32, t.y as f32, t.z as f32, r.x as f32, r.y as f32, r.z as f32,
+                    r.w as f32,
+                ]);
+            }
+            packed
+        })
+        .collect();
+    LinkFrames {
+        robot_id: UR5E_ROBOT_ID.to_owned(),
+        dt,
+        frames,
+        samples,
+    }
+}
+
+fn display_joint_positions_for_cell(cell: &Workcell, cfg: &ScenarioConfig, q: &[f64]) -> Vec<f64> {
+    let bias = &cfg.actuator.joint_bias_rad;
+    if bias.iter().all(|b| *b == 0.0) {
+        return q.to_vec();
+    }
+    let active = cell.robot().active_joints();
+    q.iter()
+        .enumerate()
+        .map(|(i, &qi)| {
+            let biased = qi + bias.get(i).copied().unwrap_or(0.0);
+            match active.get(i) {
+                Some(joint) => biased.clamp(joint.lower, joint.upper),
+                None => biased,
+            }
+        })
+        .collect()
+}
+
+fn scene_geometry_wires(
+    cfg: &ScenarioConfig,
+    scene_shape: &SceneShapeSpec,
+    surface_3d: Option<&Surface3D>,
+) -> (
+    Vec<[f32; 2]>,
+    Option<WorkpieceWire>,
+    Option<SurfaceMeshWire>,
+) {
+    let true_contour_obj_mm = if surface_3d.is_some() {
+        Vec::new()
+    } else if let Some(pr) = cfg.pose_reach.as_ref() {
+        pr.part
+            .outline_mm()
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
+    } else {
+        scene_shape
+            .primary
+            .sample_true_boundary_mm(120)
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
+    };
+
+    let workpiece = if surface_3d.is_some() {
+        None
+    } else {
+        let mut outlines = scene_shape
+            .outlines_mm(0.5)
+            .into_iter()
+            .map(|(o, offset)| outline_wire(&o, offset));
+        outlines.next().map(|primary| WorkpieceWire {
+            primary,
+            distractors: outlines.collect(),
+        })
+    };
+
+    let surface_mesh = surface_3d.map(|surf| {
+        let mesh = surf.sample_mesh(48, 65, 0.055);
+        let kind = match surf {
+            Surface3D::TiltedPlaneSeam { .. } => "tilted_plane",
+            Surface3D::CylindricalFilletSeam { .. } => "cylindrical_fillet",
+        }
+        .to_owned();
+        SurfaceMeshWire {
+            kind,
+            positions: mesh.positions_local_m,
+            normals: mesh.normals_local,
+            indices: mesh.indices,
+            seam_curve: mesh.seam_curve_local_m,
+        }
+    });
+
+    (true_contour_obj_mm, workpiece, surface_mesh)
+}
+
 fn build_cached_run_with_report(
     cfg: ScenarioConfig,
     log: ExperimentLog,
@@ -872,16 +1088,7 @@ fn build_cached_run_with_report(
     } else {
         None
     };
-    let scene_shape = if let Some(pr) = cfg.pose_reach.as_ref() {
-        SceneShapeSpec::single(pr.part.shape())
-    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        scene_shape_for_preset(cfg.shape_preset)
-    } else {
-        SceneShapeSpec::single(PlanarShape::StraightEdge {
-            half_length_mm: 95.0,
-            half_width_mm: 24.0,
-        })
-    };
+    let scene_shape = scene_shape_for_cfg(&cfg);
     let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage
         && !cfg.id.is_e5_laser()
         && cfg.pose_reach.is_none()
@@ -914,52 +1121,16 @@ fn build_cached_run_with_report(
 /// actuator does. This is the true joint state except for per-step repeatability jitter,
 /// which the log does not record.
 fn display_joint_positions(cached: &CachedRun, q: &[f64]) -> Vec<f64> {
-    let bias = &cached.cfg.actuator.joint_bias_rad;
-    if bias.iter().all(|b| *b == 0.0) {
-        return q.to_vec();
-    }
-    let active = cached.cell.robot().active_joints();
-    q.iter()
-        .enumerate()
-        .map(|(i, &qi)| {
-            let biased = qi + bias.get(i).copied().unwrap_or(0.0);
-            match active.get(i) {
-                Some(joint) => biased.clamp(joint.lower, joint.upper),
-                None => biased,
-            }
-        })
-        .collect()
+    display_joint_positions_for_cell(&cached.cell, &cached.cfg, q)
 }
 
 /// Bake the world pose of every link at every logged step (see [`LinkFrames`]).
 fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
-    let robot = cached.cell.robot();
-    let mut frames = Vec::with_capacity(robot.links().len() + 1);
-    frames.push("world".to_owned());
-    frames.extend(
-        robot
-            .links()
-            .iter()
-            .map(|link| format!("{UR5E_ROBOT_ID}/{link}")),
-    );
-    let samples = cached
+    let qs: Vec<Vec<f64>> = cached
         .log
         .steps
         .iter()
-        .map(|s| {
-            let q = display_joint_positions(cached, &s.q);
-            let mut packed = Vec::with_capacity(frames.len() * LINK_POSE_STRIDE);
-            packed.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
-            for pose in cached.cell.link_poses_world(&q) {
-                let t = pose.world_se3_link.translation.vector;
-                let r = pose.world_se3_link.rotation.coords;
-                packed.extend_from_slice(&[
-                    t.x as f32, t.y as f32, t.z as f32, r.x as f32, r.y as f32, r.z as f32,
-                    r.w as f32,
-                ]);
-            }
-            packed
-        })
+        .map(|s| display_joint_positions(cached, &s.q))
         .collect();
     let dt = match cached.log.steps.as_slice() {
         [first, second, ..] if second.sim_time_s > first.sim_time_s => {
@@ -967,12 +1138,7 @@ fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
         }
         _ => cached.cfg.dt_s,
     };
-    LinkFrames {
-        robot_id: UR5E_ROBOT_ID.to_owned(),
-        dt,
-        frames,
-        samples,
-    }
+    pack_link_frames(&cached.cell, dt, qs.iter().map(Vec::as_slice))
 }
 
 fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
@@ -998,53 +1164,8 @@ fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, Ap
         })
         .collect();
 
-    let true_contour_obj_mm = if cached.surface_3d.is_some() {
-        Vec::new()
-    } else if let Some(pr) = cached.cfg.pose_reach.as_ref() {
-        pr.part
-            .outline_mm()
-            .into_iter()
-            .map(|[x, y]| [x as f32, y as f32])
-            .collect()
-    } else {
-        cached
-            .scene_shape
-            .primary
-            .sample_true_boundary_mm(120)
-            .into_iter()
-            .map(|[x, y]| [x as f32, y as f32])
-            .collect()
-    };
-
-    let workpiece = if cached.surface_3d.is_some() {
-        None
-    } else {
-        let mut outlines = cached
-            .scene_shape
-            .outlines_mm(0.5)
-            .into_iter()
-            .map(|(o, offset)| outline_wire(&o, offset));
-        outlines.next().map(|primary| WorkpieceWire {
-            primary,
-            distractors: outlines.collect(),
-        })
-    };
-
-    let surface_mesh = cached.surface_3d.as_ref().map(|surf| {
-        let mesh = surf.sample_mesh(48, 65, 0.055);
-        let kind = match surf {
-            Surface3D::TiltedPlaneSeam { .. } => "tilted_plane",
-            Surface3D::CylindricalFilletSeam { .. } => "cylindrical_fillet",
-        }
-        .to_owned();
-        SurfaceMeshWire {
-            kind,
-            positions: mesh.positions_local_m,
-            normals: mesh.normals_local,
-            indices: mesh.indices,
-            seam_curve: mesh.seam_curve_local_m,
-        }
-    });
+    let (true_contour_obj_mm, workpiece, surface_mesh) =
+        scene_geometry_wires(&cached.cfg, &cached.scene_shape, cached.surface_3d.as_ref());
 
     let true_cal = cached.cell.true_calibration().inner();
     let eih_border_rays_z1 = border_rays_z1(
@@ -1123,12 +1244,142 @@ async fn scenarios() -> Json<Vec<ScenarioDescriptor>> {
     Json(list_scenarios())
 }
 
+async fn scenario_config_handler(
+    Path(slug): Path<String>,
+) -> Result<Json<ScenarioConfig>, ApiError> {
+    let id = ScenarioId::from_slug(&slug)
+        .ok_or_else(|| ApiError::not_found(format!("unknown scenario `{slug}`")))?;
+    let cfg = editable_preset(id).map_err(ApiError::internal)?;
+    Ok(Json(cfg))
+}
+
 async fn run_handler(
     State(state): State<AppState>,
     Json(req): Json<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
     let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+async fn run_config_handler(
+    State(state): State<AppState>,
+    Json(req): Json<ConfigPayloadRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    req.config.validate().map_err(ApiError::validation)?;
+    let cfg = req.config;
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, ApiError> {
+    let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)
+        .map_err(ApiError::internal)?;
+    let true_cal = cell.true_calibration().inner();
+    let scene_shape = scene_shape_for_cfg(cfg);
+    let initial = resolve_initial_scene(&cell, cfg);
+
+    let q_disp = display_joint_positions_for_cell(&cell, cfg, &initial.q0);
+    let poses = cell.resolve_true_poses(&q_disp);
+    let link_frames = pack_link_frames(&cell, cfg.dt_s, std::iter::once(q_disp.as_slice()));
+    let (true_contour_obj_mm, workpiece, surface_mesh) =
+        scene_geometry_wires(cfg, &scene_shape, initial.surface_3d.as_ref());
+    let eih_border_rays_z1 = border_rays_z1(
+        &true_cal.eye_in_hand.params,
+        true_cal.eye_in_hand.resolution,
+    )?;
+    let ext_border_rays_z1 =
+        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+
+    let mut eih_png_base64 = None;
+    let mut ext_png_base64 = None;
+    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
+        let mut frame_rng = DeterministicRng::new(cfg.seed);
+        if let Some(ref surf) = initial.surface_3d {
+            let noise_dn = cfg.render.noise_std_dn.min(3.5);
+            let eih_img = render_laser_stripe_image(
+                surf,
+                &poses.world_se3_cam_eih,
+                &true_cal.eye_in_hand,
+                &true_cal.laser_plane,
+                noise_dn,
+                &mut frame_rng,
+            );
+            let ext_img = render_surface_overhead_image(
+                surf,
+                &true_cal.external.parent_se3_camera,
+                &true_cal.external,
+                Some(&poses.world_se3_cam_eih),
+                Some(&true_cal.laser_plane),
+                noise_dn,
+                &mut frame_rng,
+            );
+            eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
+            ext_png_base64 = Some(encode_gray_png_base64(&ext_img)?);
+        } else {
+            let eih_cache = RayCache::build(
+                &true_cal.eye_in_hand.params,
+                true_cal.eye_in_hand.resolution,
+            )
+            .map_err(ApiError::internal)?;
+            let ext_cache =
+                RayCache::build(&true_cal.external.params, true_cal.external.resolution)
+                    .map_err(ApiError::internal)?;
+            let eih_img = render_planar_image(
+                &eih_cache,
+                cell.render_context(),
+                &poses.world_se3_cam_eih,
+                &initial.world_se3_object,
+                &scene_shape,
+                &cfg.render,
+                &mut frame_rng,
+            );
+            let ext_render = vg_eval::external_render_config(cfg);
+            let ext_img = render_planar_image(
+                &ext_cache,
+                cell.render_context(),
+                &true_cal.external.parent_se3_camera,
+                &initial.world_se3_object,
+                &scene_shape,
+                &ext_render,
+                &mut frame_rng,
+            );
+            eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
+            ext_png_base64 = Some(encode_gray_png_base64(&ext_img)?);
+        }
+    }
+
+    Ok(PreviewSceneResponse {
+        table_centre_world_m: cell.table_centre_world_m(),
+        external_camera_pose: true_cal.external.parent_se3_camera,
+        eih_border_rays_z1,
+        ext_border_rays_z1,
+        link_frames,
+        true_world_se3_object: initial.world_se3_object,
+        true_world_se3_tcp: poses.world_se3_tcp,
+        true_world_se3_cam: poses.world_se3_cam_eih,
+        true_contour_obj_mm,
+        workpiece,
+        surface_mesh,
+        cell: cell_wire_from_cell(&cell, cfg),
+        eih_png_base64,
+        ext_png_base64,
+        image_width: true_cal.eye_in_hand.resolution[0],
+        image_height: true_cal.eye_in_hand.resolution[1],
+        ik_warning: initial.ik_warning,
+    })
+}
+
+async fn preview_scene_handler(
+    Json(req): Json<ConfigPayloadRequest>,
+) -> Result<Json<PreviewSceneResponse>, ApiError> {
+    req.config.validate().map_err(ApiError::validation)?;
+    let cfg = req.config;
+    let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg))
         .await
         .map_err(ApiError::internal)??;
     Ok(Json(resp))
@@ -1747,7 +1998,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/scenarios", get(scenarios))
+        .route("/api/scenarios/{slug}/config", get(scenario_config_handler))
         .route("/api/run", post(run_handler))
+        .route("/api/run-config", post(run_config_handler))
+        .route("/api/preview-scene", post(preview_scene_handler))
         .route("/api/compare", post(compare_handler))
         .route("/api/sweep", post(sweep_handler))
         .route("/api/pose-reach/compare", post(pose_reach_compare_handler))

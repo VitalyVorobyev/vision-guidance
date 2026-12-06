@@ -667,3 +667,112 @@ async fn e5_laser_run_serves_surface_mesh_and_overhead_surface_frame() {
     assert_eq!(ext["height"], 480);
     assert!(!ext["png_base64"].as_str().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn scenario_config_endpoint_returns_editable_preset_with_surface_3d() {
+    let app = build_router(AppState::new(), None);
+
+    let (status, body) =
+        get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    assert_eq!(status, StatusCode::OK);
+    let e4_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(e4_cfg["id"], "e4_eye_in_hand_contour_follow");
+    assert_eq!(e4_cfg["shape_preset"], "kidney");
+    assert!(e4_cfg["surface_3d"].is_null());
+
+    let (status, body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
+    assert_eq!(status, StatusCode::OK);
+    let e5_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(e5_cfg["surface_3d"]["kind"], "tilted_plane_seam");
+
+    let (status, _) = get_json(&app, "/api/scenarios/nonexistent_slug/config").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn preview_scene_returns_mesh_and_frames_for_custom_e5_and_planar() {
+    let app = build_router(AppState::new(), None);
+
+    // 1. Planar preview (E4)
+    let (_, e4_body) = get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    let e4_cfg: Value = serde_json::from_slice(&e4_body).unwrap();
+    let (status, preview_planar) = post_json(
+        &app,
+        "/api/preview-scene",
+        serde_json::json!({ "config": e4_cfg }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(preview_planar["workpiece"].is_object());
+    assert!(preview_planar["surface_mesh"].is_null());
+    assert!(
+        !preview_planar["eih_png_base64"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !preview_planar["ext_png_base64"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        preview_planar["link_frames"]["samples"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 2. E5 laser preview with edited surface tilt
+    let (_, e5_body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
+    let mut e5_cfg: Value = serde_json::from_slice(&e5_body).unwrap();
+    e5_cfg["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
+    let (status, preview_laser) = post_json(
+        &app,
+        "/api/preview-scene",
+        serde_json::json!({ "config": e5_cfg }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview_laser["surface_mesh"]["kind"], "tilted_plane");
+    assert!(!preview_laser["eih_png_base64"].as_str().unwrap().is_empty());
+    assert!(!preview_laser["ext_png_base64"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn run_config_executes_valid_config_and_rejects_invalid_config() {
+    let app = build_router(AppState::new(), None);
+
+    // Valid custom config
+    let (_, e5_body) = get_json(&app, "/api/scenarios/e5_tilted_plane_laser/config").await;
+    let mut e5_cfg: Value = serde_json::from_slice(&e5_body).unwrap();
+    e5_cfg["custom_title"] = serde_json::json!("Steeper bevel test");
+    e5_cfg["duration_s"] = serde_json::json!(0.8);
+    e5_cfg["surface_3d"]["tilt_x_deg"] = serde_json::json!(12.0);
+    let (status, run_resp) = post_json(
+        &app,
+        "/api/run-config",
+        serde_json::json!({ "config": e5_cfg }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        run_resp["log"]["config"]["custom_title"],
+        "Steeper bevel test"
+    );
+    assert_eq!(run_resp["surface_mesh"]["kind"], "tilted_plane");
+
+    // Invalid config returns 400 with structured validation_errors
+    e5_cfg["dt_s"] = serde_json::json!(-1.0);
+    let (status, err_resp) = post_json(
+        &app,
+        "/api/run-config",
+        serde_json::json!({ "config": e5_cfg }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let errs = err_resp["validation_errors"].as_array().unwrap();
+    assert!(errs.iter().any(|e| e.as_str().unwrap().contains("dt_s")));
+}

@@ -8,12 +8,12 @@ use clap::{Parser, Subcommand};
 use vg_core::ExperimentLog;
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, LawVariant, ParityTolerance, PoseReachReport,
-    ScenarioConfig, ScenarioId, StudySplit, compare_desktop_vs_device, compare_logs,
-    format_benchmark_markdown, format_l1_gate_markdown, format_l1_markdown,
-    format_monte_carlo_markdown, generate_frozen_prior_assets, l1_gate, list_scenarios,
-    run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study,
-    run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_sweep,
-    write_l1_scenes,
+    ScenarioCategory, ScenarioConfig, ScenarioId, StudySplit, compare_desktop_vs_device,
+    compare_logs, editable_preset, format_benchmark_markdown, format_l1_gate_markdown,
+    format_l1_markdown, format_monte_carlo_markdown, generate_frozen_prior_assets, l1_gate,
+    list_scenarios, run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation,
+    run_l1_study, run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario,
+    run_sweep, write_l1_scenes,
 };
 
 #[derive(Parser)]
@@ -30,11 +30,14 @@ struct Cli {
 enum Command {
     /// List available built-in experiment scenarios.
     List,
-    /// Run a scenario deterministically and optionally save its ExperimentLog JSON.
+    /// Run a scenario or custom JSON config deterministically and optionally save its ExperimentLog JSON.
     Run {
-        /// Scenario slug (e.g. e0_pbvs_converge, e0_line_follow_disturbance). Legacy slugs
-        /// renamed in the roadmap clean-up are still accepted.
-        scenario: String,
+        /// Scenario slug (required unless `--config` is given). Legacy slugs are accepted.
+        #[arg(required_unless_present = "config")]
+        scenario: Option<String>,
+        /// Run an explicit ScenarioConfig JSON file exported from the Studio Editor or `export-config`.
+        #[arg(long)]
+        config: Option<PathBuf>,
         /// Override deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -54,6 +57,23 @@ enum Command {
         /// Output JSON path for ExperimentLog.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Export an editable ScenarioConfig JSON template for any built-in scenario.
+    ExportConfig {
+        /// Scenario slug.
+        scenario: String,
+        /// Optional output JSON file path (writes to stdout when omitted).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Run all regression/baseline suite scenarios (`ScenarioCategory::RegressionSuite`).
+    Suite {
+        /// Optional deterministic seed override for all suite runs.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Exit with non-zero status if any suite scenario fails its gate.
+        #[arg(long)]
+        strict: bool,
     },
     /// Seeded Monte Carlo comparison of guidance laws on a G1 pose-reach scenario:
     /// prints a Markdown table and optionally writes the full report as JSON.
@@ -276,10 +296,15 @@ fn main() -> Result<()> {
     match cli.cmd {
         Command::List => {
             for d in list_scenarios() {
+                let cat = match d.category {
+                    ScenarioCategory::Experiment => "exp",
+                    ScenarioCategory::RegressionSuite => "suite",
+                };
                 println!(
-                    "{:<36} [tier {}] {} — {}",
+                    "{:<36} [tier {} | {:<5}] {} — {}",
                     d.slug,
                     d.fidelity.code(),
+                    cat,
                     d.title,
                     d.description
                 );
@@ -287,6 +312,7 @@ fn main() -> Result<()> {
         }
         Command::Run {
             scenario,
+            config,
             seed,
             delay_ms,
             controller,
@@ -294,7 +320,20 @@ fn main() -> Result<()> {
             estimator,
             out,
         } => {
-            let mut cfg = ScenarioConfig::preset(parse_scenario(&scenario)?);
+            let mut cfg = if let Some(path) = config {
+                let raw = fs::read_to_string(&path)
+                    .with_context(|| format!("failed to read config `{}`", path.display()))?;
+                let parsed: ScenarioConfig = serde_json::from_str(&raw).with_context(|| {
+                    format!("failed to parse ScenarioConfig in `{}`", path.display())
+                })?;
+                if let Err(errs) = parsed.validate() {
+                    bail!("invalid ScenarioConfig: {}", errs.join("; "));
+                }
+                parsed
+            } else {
+                let slug = scenario.as_deref().context("missing scenario slug")?;
+                ScenarioConfig::preset(parse_scenario(slug)?)
+            };
             if let Some(s) = seed {
                 cfg.seed = s;
             }
@@ -308,7 +347,9 @@ fn main() -> Result<()> {
                 if let Some(l) = law {
                     pr.law = parse_law(&l)?;
                 }
-                pr.use_estimator = estimator;
+                if estimator {
+                    pr.use_estimator = true;
+                }
                 let outcome = run_pose_reach(&cfg)?;
                 print_summary(&outcome.log);
                 print_pose_reach(&outcome.report);
@@ -324,6 +365,71 @@ fn main() -> Result<()> {
             if let Some(path) = out {
                 fs::write(&path, serde_json::to_string_pretty(&log)?)?;
                 println!("wrote {}", path.display());
+            }
+        }
+        Command::ExportConfig { scenario, out } => {
+            let id = parse_scenario(&scenario)?;
+            let cfg = editable_preset(id)?;
+            let json = serde_json::to_string_pretty(&cfg)?;
+            if let Some(path) = out {
+                fs::write(&path, format!("{json}\n"))?;
+                println!("wrote {}", path.display());
+            } else {
+                println!("{json}");
+            }
+        }
+        Command::Suite { seed, strict } => {
+            let suite: Vec<_> = list_scenarios()
+                .into_iter()
+                .filter(|d| d.category == ScenarioCategory::RegressionSuite)
+                .collect();
+            println!("| Scenario | Tier | Seed | Gate | CT RMS (mm) | Yaw/Rot (deg) | Wall (ms) |");
+            println!("|---|---|---:|---|---:|---:|---:|");
+            let mut failures = Vec::new();
+            for d in &suite {
+                let mut cfg = ScenarioConfig::preset(d.id);
+                if let Some(s) = seed {
+                    cfg.seed = s;
+                }
+                let (passed, ct_mm, rot_deg, wall_ms) = if cfg.pose_reach.is_some() {
+                    let out = run_pose_reach(&cfg)?;
+                    let m = &out.report.metrics;
+                    (
+                        m.success,
+                        out.log.summary.cross_track_rms_mm,
+                        m.final_rot_err_deg,
+                        out.log.summary.total_wall_time_ms,
+                    )
+                } else {
+                    let log = run_scenario(&cfg)?;
+                    (
+                        log.summary.success,
+                        log.summary.cross_track_rms_mm,
+                        log.summary.yaw_rms_deg,
+                        log.summary.total_wall_time_ms,
+                    )
+                };
+                if !passed {
+                    failures.push(d.slug.clone());
+                }
+                println!(
+                    "| {} | {} | {} | {} | {:.4} | {:.4} | {:.1} |",
+                    d.slug,
+                    d.fidelity.code(),
+                    cfg.seed,
+                    if passed { "pass" } else { "fail" },
+                    ct_mm,
+                    rot_deg,
+                    wall_ms
+                );
+            }
+            println!(
+                "\nRegression suite: {}/{} passed",
+                suite.len() - failures.len(),
+                suite.len()
+            );
+            if strict && !failures.is_empty() {
+                bail!("strict suite check failed for: {}", failures.join(", "));
             }
         }
         Command::PoseReachMc {

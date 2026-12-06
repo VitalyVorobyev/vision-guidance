@@ -21,8 +21,13 @@ use vg_sim::{
 };
 
 use crate::frame_sink::EihFrameSink;
+use crate::laser_runner::surface_for_scenario;
 use crate::metrics::{SweepPoint, summarize_run};
+use crate::pose_reach::sample_draw;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
+use vg_control::{Surface3dControlConfig, desired_surface_camera_rotation};
+use vg_core::Pose2D;
+use vg_sim::Surface3D;
 
 /// Pinned upstream revisions recorded inside every [`ExperimentLog`].
 pub const UPSTREAM_PINS: &str = "etendue@c412a90,vision-metrology@74faeee";
@@ -59,6 +64,138 @@ fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> R
         .ik(&base_se3_tool0, &DEFAULT_INITIAL_Q, &IkOptions::default())
         .context("failed to solve initial IK pose for scenario")?;
     Ok(sol.q)
+}
+
+/// Initial `t = 0` workcell scene geometry and joint configuration for preview or startup.
+#[derive(Clone, Debug)]
+pub struct InitialSceneState {
+    /// Encoder-side initial joint angles `q0` (rad).
+    pub q0: Vec<f64>,
+    /// True object pose in world frame at `t = 0`.
+    pub world_se3_object: Isometry3<f64>,
+    /// Active 3D surface when `cfg.id.is_e5_laser()`.
+    pub surface_3d: Option<Surface3D>,
+    /// Non-fatal warning if the start pose IK fell back to `DEFAULT_INITIAL_Q`.
+    pub ik_warning: Option<String>,
+}
+
+/// Construct the canonical preset config for `id`, populating editable geometry fields
+/// such as `surface_3d` (E5 laser) so UI editors and CLI exports expose all tunable fields.
+pub fn editable_preset(id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
+    let mut cfg = ScenarioConfig::preset(id);
+    if id.is_e5_laser() {
+        let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
+        cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.table_centre_world_m()));
+    }
+    Ok(cfg)
+}
+
+/// Resolve the `t = 0` object pose, optional 3D surface, and IK start configuration for `cfg`.
+#[must_use]
+pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSceneState {
+    let true_cal = cell.true_calibration().inner();
+    let assumed_cal = cell.assumed_calibration().inner();
+    let mut ik_warning = None;
+
+    if cfg.id.is_e5_laser() {
+        let surf = surface_for_scenario(cfg, cell.table_centre_world_m());
+        let f0 = surf.eval_seam(-0.055);
+        let n0 = Vector3::new(f0.normal_world[0], f0.normal_world[1], f0.normal_world[2]);
+        let t0 = Vector3::new(
+            f0.tangent_world[0],
+            f0.tangent_world[1],
+            f0.tangent_world[2],
+        );
+        let p0 = Vector3::new(
+            f0.point_world_m[0],
+            f0.point_world_m[1],
+            f0.point_world_m[2],
+        );
+        let desired_cam_start = Isometry3::from_parts(
+            Translation3::from(p0 + n0 * Surface3dControlConfig::default().desired_standoff_m),
+            desired_surface_camera_rotation(t0, n0),
+        );
+        let base_se3_tool0 =
+            desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
+        let q0 = match cell
+            .robot()
+            .ik(&base_se3_tool0, &DEFAULT_INITIAL_Q, &IkOptions::default())
+        {
+            Ok(sol) => sol.q,
+            Err(err) => {
+                ik_warning = Some(format!("Start pose IK fell back to home: {err}"));
+                DEFAULT_INITIAL_Q.to_vec()
+            }
+        };
+        let origin = surf.origin_world_m();
+        let world_se3_object = Isometry3::translation(origin[0], origin[1], origin[2])
+            * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
+        return InitialSceneState {
+            q0,
+            world_se3_object,
+            surface_3d: Some(surf),
+            ik_warning,
+        };
+    }
+
+    if let Some(pr) = cfg.pose_reach.as_ref() {
+        return match sample_draw(pr, cfg.seed, cell) {
+            Ok(draw) => {
+                let part_pose = Pose2D::from_mm_deg(
+                    draw.part_pose_mm_deg[0],
+                    draw.part_pose_mm_deg[1],
+                    draw.part_pose_mm_deg[2],
+                );
+                let world_se3_object = true_cal.world_se3_table * part_pose.to_isometry();
+                InitialSceneState {
+                    q0: draw.initial_q,
+                    world_se3_object,
+                    surface_3d: None,
+                    ik_warning: None,
+                }
+            }
+            Err(err) => InitialSceneState {
+                q0: DEFAULT_INITIAL_Q.to_vec(),
+                world_se3_object: true_cal.world_se3_table * cfg.initial_object_pose.to_isometry(),
+                surface_3d: None,
+                ik_warning: Some(format!("Pose-reach draw fell back to home: {err}")),
+            },
+        };
+    }
+
+    let world_se3_object = true_cal.world_se3_table
+        * cfg
+            .object_motion
+            .table_se3_object(&cfg.initial_object_pose, 0.0);
+    let object_se3_cam_goal = Isometry3::from_parts(
+        Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+    );
+    let initial_cam_offset = Isometry3::from_parts(
+        Translation3::new(
+            mm_to_m(cfg.initial_offset_mm_deg[0]),
+            mm_to_m(cfg.initial_offset_mm_deg[1]),
+            mm_to_m(cfg.initial_offset_mm_deg[2]),
+        ),
+        UnitQuaternion::from_axis_angle(
+            &Vector3::z_axis(),
+            cfg.initial_offset_mm_deg[3].to_radians(),
+        ),
+    );
+    let desired_cam = world_se3_object * initial_cam_offset * object_se3_cam_goal;
+    let q0 = match solve_initial_q(cell, &desired_cam) {
+        Ok(q) => q,
+        Err(err) => {
+            ik_warning = Some(format!("Start pose IK fell back to home: {err}"));
+            DEFAULT_INITIAL_Q.to_vec()
+        }
+    };
+    InitialSceneState {
+        q0,
+        world_se3_object,
+        surface_3d: None,
+        ik_warning,
+    }
 }
 
 /// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].

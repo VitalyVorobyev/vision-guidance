@@ -1,11 +1,13 @@
 import type {
   CompareResponse,
+  FrameResponse,
   McResponse,
   PoseCompareResponse,
-  FrameResponse,
+  PreviewSceneResponse,
   RobotInfo,
   RunRequest,
   RunResponse,
+  ScenarioConfig,
   ScenarioDescriptor,
   SweepPoint,
 } from "../types/api";
@@ -25,12 +27,27 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
 
+  scenarioConfig: (slug: string) =>
+    requestJson<ScenarioConfig>(`/api/scenarios/${encodeURIComponent(slug)}/config`),
+
   robot: () => requestJson<RobotInfo>("/api/robot"),
 
   run: (req: RunRequest) =>
     requestJson<RunResponse>("/api/run", {
       method: "POST",
       body: JSON.stringify(req),
+    }),
+
+  runConfig: (config: ScenarioConfig) =>
+    requestJson<RunResponse>("/api/run-config", {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    }),
+
+  previewScene: (config: ScenarioConfig) =>
+    requestJson<PreviewSceneResponse>("/api/preview-scene", {
+      method: "POST",
+      body: JSON.stringify({ config }),
     }),
 
   comparePreset: (

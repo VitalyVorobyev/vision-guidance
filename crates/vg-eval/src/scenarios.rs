@@ -8,8 +8,19 @@ use vg_control::{
 use vg_core::{FidelityTier, Pose2D};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
-    ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, TimingPerturbations,
+    ObjectMotion, PipelineLatencyModel, RenderConfig, Shading, Surface3D, TimingPerturbations,
 };
+
+/// Distinguishes flagship research experiments from engineering/regression suite presets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioCategory {
+    /// Primary research / demonstration experiment.
+    #[default]
+    Experiment,
+    /// Sanity, baseline, or engineering regression suite preset.
+    RegressionSuite,
+}
 
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +288,9 @@ pub struct ScenarioDescriptor {
     pub fidelity: FidelityTier,
     /// Default controller mode.
     pub default_controller: ControllerMode,
+    /// Whether this preset belongs to primary experiments or the engineering regression suite.
+    #[serde(default)]
+    pub category: ScenarioCategory,
     /// Experiment family (`"E0"` … `"E6"`, `"G1"`).
     #[serde(default)]
     pub experiment: String,
@@ -468,6 +482,12 @@ pub struct ScenarioConfig {
     /// Pose-reach task and guidance-law selection (G1 scenarios only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachSpec>,
+    /// Optional explicit 3D surface & seam geometry override (E5 laser scenarios).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_3d: Option<Surface3D>,
+    /// Optional user-defined title authored in the Scenario Editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -502,6 +522,8 @@ impl ScenarioConfig {
             external_prior_mode: ExternalPriorMode::default(),
             laser_mismatch: LaserCalibrationMismatch::default(),
             pose_reach: None,
+            surface_3d: None,
+            custom_title: None,
             gate,
         };
         let base_g1 = |id, seed, fidelity| {
@@ -1429,6 +1451,7 @@ pub fn list_scenarios() -> Vec<ScenarioDescriptor> {
                 description: h.description,
                 fidelity: h.fidelity,
                 default_controller: h.default_controller,
+                category: h.id.category(),
             }
         })
         .collect()
@@ -1525,6 +1548,43 @@ impl ScenarioId {
             | Self::G1PoseReachWideStart => "G1",
         }
     }
+
+    /// Classify this preset into flagship research experiments vs. regression/sanity suite.
+    #[must_use]
+    pub const fn category(self) -> ScenarioCategory {
+        match self {
+            Self::E0PbvsConverge
+            | Self::E0IbvsConverge
+            | Self::E0LineFollowDisturbance
+            | Self::E0CalibrationMismatch
+            | Self::E0LostObservationStop
+            | Self::E1ExternalLineOpenLoop
+            | Self::E2UnknownContourSuite
+            | Self::E2HybridTexturedAblation
+            | Self::E4OpenLoopBaseline
+            | Self::E4OcclusionHoldStop
+            | Self::E4UncertaintyAblation
+            | Self::E5GrazingRayGuard
+            | Self::G1PoseReachReference => ScenarioCategory::RegressionSuite,
+            Self::E3DynamicConstantVelocity
+            | Self::E3DynamicSinusoidal
+            | Self::E3MultirateOcclusionRecovery
+            | Self::E3FalseProposalRejection
+            | Self::E4EyeInHandContourFollow
+            | Self::E4HarshPhotometric
+            | Self::E4ServoLagBurstLoss
+            | Self::E4ActiveGlareAvoidance
+            | Self::E5TiltedPlaneLaser
+            | Self::E5CurvedSurfaceSeam
+            | Self::E5LaserCalibMismatch
+            | Self::E6PriorGuidedAcquisitionMoved
+            | Self::E6PriorGuidedAcquisitionScaled
+            | Self::G1PoseReachNominal
+            | Self::G1PoseReachCalibMismatch
+            | Self::G1PoseReachLatency
+            | Self::G1PoseReachWideStart => ScenarioCategory::Experiment,
+        }
+    }
 }
 
 impl AcceptanceGate {
@@ -1560,6 +1620,150 @@ enum RunnerKind {
 }
 
 impl ScenarioConfig {
+    /// Validate configuration bounds and interval consistency before running or previewing.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if !self.dt_s.is_finite() || !(0.001..=0.1).contains(&self.dt_s) {
+            errors.push("dt_s must be finite and within [0.001, 0.1] s".to_owned());
+        }
+        if !self.duration_s.is_finite() || !(0.2..=30.0).contains(&self.duration_s) {
+            errors.push("duration_s must be finite and within [0.2, 30.0] s".to_owned());
+        }
+        if !self.initial_offset_mm_deg.iter().all(|v| v.is_finite()) {
+            errors.push("initial_offset_mm_deg entries must be finite".to_owned());
+        }
+        if !self.timing.camera_fps.is_finite() || !(0.5..=200.0).contains(&self.timing.camera_fps) {
+            errors.push("timing.camera_fps must be finite and within [0.5, 200.0] Hz".to_owned());
+        }
+        if !self.timing.delay_s.is_finite() || self.timing.delay_s < 0.0 {
+            errors.push("timing.delay_s must be finite and >= 0".to_owned());
+        }
+        if !self.timing.jitter_s.is_finite() || self.timing.jitter_s < 0.0 {
+            errors.push("timing.jitter_s must be finite and >= 0".to_owned());
+        }
+        if !self.timing.pixel_noise_std_px.is_finite() || self.timing.pixel_noise_std_px < 0.0 {
+            errors.push("timing.pixel_noise_std_px must be finite and >= 0".to_owned());
+        }
+        if !self.timing.random_dropout_prob.is_finite()
+            || !(0.0..=1.0).contains(&self.timing.random_dropout_prob)
+        {
+            errors.push("timing.random_dropout_prob must be within [0.0, 1.0]".to_owned());
+        }
+        if let Some((start_s, end_s)) = self.render_occlusion_window
+            && (!start_s.is_finite() || !end_s.is_finite() || start_s < 0.0 || end_s <= start_s)
+        {
+            errors.push("render_occlusion_window must satisfy 0 <= start_s < end_s".to_owned());
+        }
+        for (i, (start_s, end_s)) in self.timing.dropout_windows.iter().enumerate() {
+            if !start_s.is_finite() || !end_s.is_finite() || *start_s < 0.0 || *end_s <= *start_s {
+                errors.push(format!(
+                    "timing.dropout_windows[{i}] must satisfy 0 <= start_s < end_s"
+                ));
+            }
+        }
+        if !self.actuator.velocity_scale.is_finite()
+            || !(0.01..=2.0).contains(&self.actuator.velocity_scale)
+        {
+            errors.push("actuator.velocity_scale must be within [0.01, 2.0]".to_owned());
+        }
+        if !self.actuator.accel_scale.is_finite()
+            || !(0.01..=2.0).contains(&self.actuator.accel_scale)
+        {
+            errors.push("actuator.accel_scale must be within [0.01, 2.0]".to_owned());
+        }
+        if !self.contour.desired_standoff_m.is_finite()
+            || !(0.10..=1.0).contains(&self.contour.desired_standoff_m)
+        {
+            errors.push("contour.desired_standoff_m must be within [0.10, 1.0] m".to_owned());
+        }
+        if let Some(surf) = &self.surface_3d {
+            match surf {
+                Surface3D::TiltedPlaneSeam {
+                    origin_world_m,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    groove_depth_m,
+                    groove_half_width_m,
+                } => {
+                    if !origin_world_m.iter().all(|v| v.is_finite()) {
+                        errors.push("surface_3d.origin_world_m must be finite".to_owned());
+                    }
+                    if !tilt_x_deg.is_finite() || tilt_x_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_x_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !tilt_y_deg.is_finite() || tilt_y_deg.abs() > 45.0 {
+                        errors.push("surface_3d.tilt_y_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
+                        errors.push("surface_3d.seam_half_length_m must be > 0.01 m".to_owned());
+                    }
+                    if !groove_depth_m.is_finite() || !(0.0..=0.03).contains(groove_depth_m) {
+                        errors.push("surface_3d.groove_depth_m must be in [0, 0.03] m".to_owned());
+                    }
+                    if !groove_half_width_m.is_finite()
+                        || !(0.0005..=0.05).contains(groove_half_width_m)
+                    {
+                        errors.push(
+                            "surface_3d.groove_half_width_m must be in [0.0005, 0.05] m".to_owned(),
+                        );
+                    }
+                }
+                Surface3D::CylindricalFilletSeam {
+                    origin_world_m,
+                    radius_m,
+                    roll_deg,
+                    seam_half_length_m,
+                    groove_depth_m,
+                    groove_half_width_m,
+                } => {
+                    if !origin_world_m.iter().all(|v| v.is_finite()) {
+                        errors.push("surface_3d.origin_world_m must be finite".to_owned());
+                    }
+                    if !radius_m.is_finite() || !(0.05..=5.0).contains(radius_m) {
+                        errors.push("surface_3d.radius_m must be in [0.05, 5.0] m".to_owned());
+                    }
+                    if !roll_deg.is_finite() || roll_deg.abs() > 45.0 {
+                        errors.push("surface_3d.roll_deg must be within [-45, 45]".to_owned());
+                    }
+                    if !seam_half_length_m.is_finite() || *seam_half_length_m <= 0.01 {
+                        errors.push("surface_3d.seam_half_length_m must be > 0.01 m".to_owned());
+                    }
+                    if !groove_depth_m.is_finite() || !(0.0..=0.03).contains(groove_depth_m) {
+                        errors.push("surface_3d.groove_depth_m must be in [0, 0.03] m".to_owned());
+                    }
+                    if !groove_half_width_m.is_finite()
+                        || !(0.0005..=0.05).contains(groove_half_width_m)
+                    {
+                        errors.push(
+                            "surface_3d.groove_half_width_m must be in [0.0005, 0.05] m".to_owned(),
+                        );
+                    }
+                }
+            }
+        }
+        for (name, val) in [
+            (
+                "gate.max_cross_track_rms_mm",
+                self.gate.max_cross_track_rms_mm,
+            ),
+            ("gate.max_final_pos_mm", self.gate.max_final_pos_mm),
+            ("gate.max_yaw_rms_deg", self.gate.max_yaw_rms_deg),
+            ("gate.max_standoff_rms_mm", self.gate.max_standoff_rms_mm),
+        ] {
+            if let Some(v) = val
+                && (!v.is_finite() || v <= 0.0)
+            {
+                errors.push(format!("{name} must be finite and > 0"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     fn runner_kind(&self) -> RunnerKind {
         if self.id.is_e5_laser() {
             RunnerKind::Laser
@@ -2205,5 +2409,75 @@ mod tests {
                 .iter()
                 .any(|c| c.contains("false relocalization"))
         );
+    }
+
+    #[test]
+    fn all_presets_pass_validation_and_category_partitions() {
+        let all = list_scenarios();
+        let mut n_exp = 0usize;
+        let mut n_suite = 0usize;
+        for d in &all {
+            let cfg = ScenarioConfig::preset(d.id);
+            assert!(
+                cfg.validate().is_ok(),
+                "{}: preset failed validation",
+                d.slug
+            );
+            match d.category {
+                ScenarioCategory::Experiment => n_exp += 1,
+                ScenarioCategory::RegressionSuite => n_suite += 1,
+            }
+        }
+        assert!(n_exp > 0 && n_suite > 0);
+        assert_eq!(
+            ScenarioId::E5TiltedPlaneLaser.category(),
+            ScenarioCategory::Experiment
+        );
+        assert_eq!(
+            ScenarioId::E5GrazingRayGuard.category(),
+            ScenarioCategory::RegressionSuite
+        );
+        assert_eq!(
+            ScenarioId::E0PbvsConverge.category(),
+            ScenarioCategory::RegressionSuite
+        );
+    }
+
+    #[test]
+    fn validation_rejects_bad_intervals_bounds_and_surface() {
+        let mut bad = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+        bad.dt_s = -0.01;
+        bad.render_occlusion_window = Some((1.5, 1.0));
+        bad.surface_3d = Some(Surface3D::CylindricalFilletSeam {
+            origin_world_m: [0.5, 0.0, 0.02],
+            radius_m: 0.005,
+            roll_deg: 5.0,
+            seam_half_length_m: 0.1,
+            groove_depth_m: 0.003,
+            groove_half_width_m: 0.005,
+        });
+        let errs = bad.validate().expect_err("expected validation errors");
+        assert!(errs.iter().any(|e| e.contains("dt_s")));
+        assert!(errs.iter().any(|e| e.contains("render_occlusion_window")));
+        assert!(errs.iter().any(|e| e.contains("radius_m")));
+    }
+
+    #[test]
+    fn custom_surface_3d_round_trips_in_scenario_config() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+        cfg.custom_title = Some("Custom steep bevel".to_owned());
+        cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+            origin_world_m: [0.52, -0.02, 0.02],
+            tilt_x_deg: 14.0,
+            tilt_y_deg: -6.0,
+            seam_half_length_m: 0.12,
+            groove_depth_m: 0.004,
+            groove_half_width_m: 0.006,
+        });
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: ScenarioConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.surface_3d, cfg.surface_3d);
+        assert_eq!(back.custom_title.as_deref(), Some("Custom steep bevel"));
+        assert!(back.validate().is_ok());
     }
 }

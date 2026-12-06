@@ -104,6 +104,8 @@ const SUITE_SLUGS = new Set([
 
 /** Partition scenarios into flagship research experiments vs. regression/sanity suite presets. */
 export function scenarioBucket(sc: ScenarioDescriptor): "curated" | "suite" {
+  if (sc.category === "regression_suite") return "suite";
+  if (sc.category === "experiment") return "curated";
   if (/^e[012]_/.test(sc.slug) || SUITE_SLUGS.has(sc.slug)) return "suite";
   return "curated";
 }

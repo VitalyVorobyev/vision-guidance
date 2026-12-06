@@ -11,12 +11,13 @@ import type {
   RobotInfo,
   RunRequest,
   RunResponse,
+  ScenarioConfig,
   ScenarioDescriptor,
   ShapePreset,
   SweepPoint,
 } from "../types/api";
 
-export type WorkspaceTab = "studio" | "compare" | "mc" | "sweep";
+export type WorkspaceTab = "studio" | "editor" | "compare" | "mc" | "sweep";
 
 export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2;
 export type { CameraId } from "../lib/frameOverlay";
@@ -67,9 +68,11 @@ interface GuidanceState {
   selectScenario: (slug: string) => void;
 
   runData: RunResponse | null;
+  activeCustomConfig: ScenarioConfig | null;
   running: boolean;
   error: string | null;
   runSimulation: () => Promise<void>;
+  runCustomConfig: (config: ScenarioConfig) => Promise<void>;
   /** True when a run parameter changed since the run on screen was computed. */
   paramsDirty: boolean;
 
@@ -373,15 +376,50 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   selectScenario: (slug) => {
     applyScenario(slug);
+    set({ activeCustomConfig: null });
     void get().runSimulation();
   },
 
   runData: null,
+  activeCustomConfig: null,
   running: false,
   error: null,
 
+  runCustomConfig: async (config) => {
+    set({ running: true, error: null, playing: false });
+    try {
+      const data = await api.runConfig(config);
+      const meta = get().scenarios.find((d) => d.slug === config.id);
+      frameScheduler.reset();
+      insetScheduler.reset();
+      set({
+        activeScenario: config.id,
+        activeCustomConfig: config,
+        runData: data,
+        stepIndex: 0,
+        running: false,
+        frameData: null,
+        insetFrame: null,
+        loadingFrame: false,
+        paramsDirty: false,
+        workspaceTab: "studio",
+        activeCamera: primaryCamera(config.id, meta?.tags),
+      });
+      requestFrame();
+    } catch (err) {
+      set({
+        running: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
   runSimulation: async () => {
     const s = get();
+    if (s.activeCustomConfig) {
+      await get().runCustomConfig(s.activeCustomConfig);
+      return;
+    }
     const rev = paramsRev;
     set({ running: true, error: null, playing: false });
     const meta = s.scenarios.find((d) => d.slug === s.activeScenario);

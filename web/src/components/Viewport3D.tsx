@@ -164,7 +164,7 @@ const PLAYHEAD: PlayheadSource = { get: () => useGuidanceStore.getState().stepIn
  * The UR5e's link meshes on the link frames of the enclosing `FrameTree`. Reports a mesh that
  * does not load, and (unless `guardFrameRate` is off) a view that stays too slow with them.
  */
-function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
+export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
   const setHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
   const visuals = useMemo(() => info.visuals.map(({ link, mesh }) => ({ link, mesh })), [info]);
   const resolve = useCallback((meshPath: string) => meshUrl(info, meshPath), [info]);

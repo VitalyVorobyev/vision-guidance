@@ -40,6 +40,8 @@ export interface Isometry3Json {
   translation: [number, number, number];
 }
 
+export type ScenarioCategory = "experiment" | "regression_suite";
+
 export interface ScenarioDescriptor {
   id: string;
   slug: string;
@@ -47,6 +49,7 @@ export interface ScenarioDescriptor {
   description: string;
   fidelity: FidelityTier;
   default_controller: ControllerMode;
+  category?: ScenarioCategory;
   /** Experiment group, e.g. "E4". Absent on older servers. */
   experiment?: string;
   /** What the experiment group studies, in a few words. Absent on older servers. */
@@ -543,4 +546,193 @@ export interface FrameResponse {
   height: number;
   png_base64: string;
   overlay: OverlaySnapshot2D;
+}
+
+export type Surface3D =
+  | {
+      kind: "tilted_plane_seam";
+      origin_world_m: [number, number, number];
+      tilt_x_deg: number;
+      tilt_y_deg: number;
+      seam_half_length_m: number;
+      groove_depth_m: number;
+      groove_half_width_m: number;
+    }
+  | {
+      kind: "cylindrical_fillet_seam";
+      origin_world_m: [number, number, number];
+      radius_m: number;
+      roll_deg: number;
+      seam_half_length_m: number;
+      groove_depth_m: number;
+      groove_half_width_m: number;
+    };
+
+export type ObjectMotion =
+  | { type: "static" }
+  | {
+      type: "step_shift";
+      at_s: number;
+      delta_x_mm: number;
+      delta_y_mm: number;
+      delta_yaw_deg: number;
+    }
+  | {
+      type: "constant_velocity";
+      vx_mm_s: number;
+      vy_mm_s: number;
+      omega_deg_s: number;
+    }
+  | {
+      type: "sinusoidal";
+      amp_y_mm: number;
+      freq_hz: number;
+      start_s: number;
+    };
+
+export type ExternalPriorMode =
+  | { mode: "otsu" }
+  | { mode: "coarse_mask_only" }
+  | { mode: "hybrid_subpixel_from_prior" }
+  | { mode: "frozen_json_prior"; path: string };
+
+export interface AcceptanceGate {
+  max_cross_track_rms_mm: number | null;
+  max_final_pos_mm: number | null;
+  max_yaw_rms_deg: number | null;
+  max_standoff_rms_mm?: number | null;
+  expect_stopped: boolean;
+}
+
+export interface ScenarioConfig {
+  id: string;
+  fidelity: FidelityTier;
+  seed: number;
+  dt_s: number;
+  duration_s: number;
+  controller: ControllerMode;
+  initial_offset_mm_deg: [number, number, number, number];
+  initial_object_pose: { x_m: number; y_m: number; yaw_rad: number };
+  object_motion: ObjectMotion;
+  timing: {
+    camera_fps: number;
+    delay_s: number;
+    jitter_s: number;
+    dropout_windows: [number, number][];
+    random_dropout_prob: number;
+    pixel_noise_std_px: number;
+    pipeline_latency?: Record<string, number> | null;
+    burst_drop?: { enter_drop_prob: number; recover_prob: number } | null;
+  };
+  calibration_mismatch: {
+    eih_dx_mm: number;
+    eih_dy_mm: number;
+    eih_dz_mm: number;
+    eih_dyaw_deg: number;
+  };
+  actuator: {
+    velocity_scale: number;
+    accel_scale: number;
+    position_margin_rad: number;
+    tau_servo_s: number;
+    command_delay_steps: number;
+    repeatability_std_rad: number;
+    joint_bias_rad: number[];
+  };
+  pbvs: {
+    gain_pos: number;
+    gain_rot: number;
+    converge_pos_mm: number;
+    converge_rot_deg: number;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+  ibvs: {
+    gain: number;
+    assumed_depth_m: number;
+    interaction_damping: number;
+    converge_pixel_rms: number;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+  contour: {
+    nominal_speed_m_s: number;
+    desired_lateral_offset_mm: number;
+    desired_standoff_m: number;
+    gain_lateral: number;
+    gain_standoff: number;
+    gain_yaw: number;
+    curvature_slowdown_mm: number;
+    uncertainty_policy: string;
+    uncertainty_slowdown_per_mm: number;
+    max_sigma_lat_mm: number;
+    mahalanobis_gate_sq: number;
+    prior_sigma_lat_mm: number;
+    use_ekf_delay_comp: boolean;
+    ekf: Record<string, unknown>;
+    active_view: Record<string, unknown>;
+    safety: Record<string, number>;
+    dls: Record<string, number>;
+  };
+  shape_preset: ShapePreset;
+  contour_offset_mm: number;
+  render_occlusion_window: [number, number] | null;
+  render: {
+    bg_dn: number;
+    fg_dn: number;
+    edge_sigma_mm: number;
+    grad_x_dn_per_m: number;
+    noise_std_dn: number;
+    occlusion_rect_px: [number, number, number, number] | null;
+    fg_texture_amp_dn: number;
+    bg_texture_amp_dn: number;
+    texture_freq_per_mm: number;
+    glare_spots: { x_mm: number; y_mm: number; sigma_mm: number; amp_dn: number }[];
+    motion_blur_samples: number;
+    shading: "lit" | "flat";
+  };
+  global_reloc_fps: number;
+  global_reloc_delay_s: number;
+  inject_false_proposals: boolean;
+  external_prior_mode: ExternalPriorMode;
+  laser_mismatch: {
+    normal_tilt_deg: number;
+    offset_mm: number;
+    force_grazing_incidence: boolean;
+  };
+  pose_reach?: {
+    law: string;
+    use_estimator: boolean;
+    part: Record<string, number>;
+    goal_offset_mm: [number, number];
+    goal_standoff_m: number;
+    goal_yaw_deg: number;
+    part_box: { x_mm: number; y_mm: number; yaw_deg: number };
+    start_box: { xy_mm: number; z_mm: [number, number]; yaw_deg: number; tilt_deg: number };
+    tolerance: PoseTolerance;
+    [key: string]: unknown;
+  } | null;
+  surface_3d?: Surface3D | null;
+  custom_title?: string | null;
+  gate: AcceptanceGate;
+}
+
+export interface PreviewSceneResponse {
+  table_centre_world_m: [number, number, number];
+  external_camera_pose: Isometry3Json;
+  eih_border_rays_z1: number[];
+  ext_border_rays_z1: number[];
+  link_frames: LinkFramesWire;
+  true_world_se3_object: Isometry3Json;
+  true_world_se3_tcp: Isometry3Json;
+  true_world_se3_cam: Isometry3Json;
+  true_contour_obj_mm: [number, number][];
+  workpiece?: WorkpieceWire | null;
+  surface_mesh?: SurfaceMeshWire | null;
+  cell: CellWire;
+  eih_png_base64?: string | null;
+  ext_png_base64?: string | null;
+  image_width: number;
+  image_height: number;
+  ik_warning?: string | null;
 }

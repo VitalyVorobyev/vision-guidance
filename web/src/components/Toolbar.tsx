@@ -49,6 +49,7 @@ export function Toolbar() {
   const runData = useGuidanceStore((s) => s.runData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
+  const activeCustomConfig = useGuidanceStore((s) => s.activeCustomConfig);
   const summary = runData?.log.summary;
   // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
   const inStudio = useGuidanceStore((s) => s.workspaceTab) === "studio";
@@ -68,6 +69,15 @@ export function Toolbar() {
         </span>
         <span className="hidden text-xs text-fg-muted 2xl:inline">UR5e Visual Guidance Studio</span>
         {inStudio && <ScenarioButton />}
+        {inStudio && activeCustomConfig && (
+          <Tooltip content="Running a custom configuration authored in the Scenario Editor">
+            <span className="inline-flex">
+              <Badge tone="warning">
+                {activeCustomConfig.custom_title?.trim() || "Custom"}
+              </Badge>
+            </span>
+          </Tooltip>
+        )}
         {inStudio && (
           <Tooltip content={fidelityTip}>
             <span className="inline-flex cursor-help">
