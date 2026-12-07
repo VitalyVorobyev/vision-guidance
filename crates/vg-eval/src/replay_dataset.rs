@@ -58,6 +58,110 @@ pub struct ReplayFrameEntry {
     pub optional_true_world_se3_tcp: Option<Isometry3<f64>>,
 }
 
+/// Provenance record describing the renderer, simulator version, and parameters
+/// used to produce a [`ReplayDatasetManifest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayDatasetProvenance {
+    /// Rendering backend identifier (e.g., `"blender_cycles"`, `"vg_sim_lit"`, `"vg_sim_photometric"`).
+    pub renderer: String,
+    /// Renderer version string (e.g., `"5.2.2 LTS"` or crate version).
+    pub renderer_version: String,
+    /// Samples per pixel when path-traced (if applicable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub samples_per_pixel: Option<u32>,
+    /// Compute device used for rendering (e.g., `"METAL"`, `"CPU"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Source scenario slug that generated the trajectory (when synthetic/rendered).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_scenario: Option<String>,
+    /// Source RNG seed (if deterministic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    /// Free-form notes (lighting setup, camera alignment error, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+/// Quantitative side-by-side comparison between two replayed [`ExperimentLog`] runs
+/// on the same trajectory (for instance Tier B vs. Tier C perception accuracy).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReplayComparisonSummary {
+    pub baseline_id: String,
+    pub candidate_id: String,
+    pub baseline_fidelity: FidelityTier,
+    pub candidate_fidelity: FidelityTier,
+    pub frames: usize,
+    pub baseline_coverage_pct: f64,
+    pub candidate_coverage_pct: f64,
+    pub baseline_mean_perc_err_mm: Option<f64>,
+    pub candidate_mean_perc_err_mm: Option<f64>,
+    pub perc_err_delta_mm: Option<f64>,
+    pub baseline_max_perc_err_mm: Option<f64>,
+    pub candidate_max_perc_err_mm: Option<f64>,
+    pub baseline_mean_quality: f64,
+    pub candidate_mean_quality: f64,
+    pub baseline_ct_rms_mm: f64,
+    pub candidate_ct_rms_mm: f64,
+}
+
+/// Summarize per-frame perception accuracy, coverage, quality, and deltas across two replay logs.
+#[must_use]
+pub fn compare_replay_logs(
+    baseline: &ExperimentLog,
+    candidate: &ExperimentLog,
+) -> ReplayComparisonSummary {
+    fn stats(log: &ExperimentLog) -> (f64, Option<f64>, Option<f64>, f64) {
+        let n = log.steps.len().max(1) as f64;
+        let usable = log
+            .steps
+            .iter()
+            .filter(|s| s.observation.status.is_usable())
+            .count() as f64;
+        let cov_pct = 100.0 * usable / n;
+        let mean_q = log.steps.iter().map(|s| s.observation.quality).sum::<f64>() / n;
+        let perc_errs: Vec<f64> = log
+            .steps
+            .iter()
+            .filter(|s| s.observation.status.is_usable())
+            .filter_map(|s| s.observation.perception_lat_err_mm)
+            .collect();
+        let mean_e =
+            (!perc_errs.is_empty()).then(|| perc_errs.iter().sum::<f64>() / perc_errs.len() as f64);
+        let max_e = perc_errs
+            .iter()
+            .copied()
+            .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
+        (cov_pct, mean_e, max_e, mean_q)
+    }
+
+    let (b_cov, b_mean_e, b_max_e, b_q) = stats(baseline);
+    let (c_cov, c_mean_e, c_max_e, c_q) = stats(candidate);
+    let delta = match (b_mean_e, c_mean_e) {
+        (Some(b), Some(c)) => Some(c - b),
+        _ => None,
+    };
+
+    ReplayComparisonSummary {
+        baseline_id: baseline.scenario_id.clone(),
+        candidate_id: candidate.scenario_id.clone(),
+        baseline_fidelity: baseline.fidelity,
+        candidate_fidelity: candidate.fidelity,
+        frames: baseline.steps.len().min(candidate.steps.len()),
+        baseline_coverage_pct: b_cov,
+        candidate_coverage_pct: c_cov,
+        baseline_mean_perc_err_mm: b_mean_e,
+        candidate_mean_perc_err_mm: c_mean_e,
+        perc_err_delta_mm: delta,
+        baseline_max_perc_err_mm: b_max_e,
+        candidate_max_perc_err_mm: c_max_e,
+        baseline_mean_quality: b_q,
+        candidate_mean_quality: c_q,
+        baseline_ct_rms_mm: baseline.summary.cross_track_rms_mm,
+        candidate_ct_rms_mm: candidate.summary.cross_track_rms_mm,
+    }
+}
+
 /// Canonical manifest schema for PNG replay datasets (an ingestion format for tier B, C or R data).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplayDatasetManifest {
@@ -68,6 +172,9 @@ pub struct ReplayDatasetManifest {
     /// Evidence tier of the images, as declared by the dataset author (`SyntheticImage`,
     /// `PhysicallyRendered` or `ReplayedReal`). It is copied into the output log unverified.
     pub fidelity: FidelityTier,
+    /// Optional provenance record identifying renderer/hardware settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<ReplayDatasetProvenance>,
     /// Assumed calibration bundle used by `vg-perception` & `vg-control`.
     pub assumed_calibration: CalibrationSet,
     /// Optional shape preset for independent ground-truth SDF scoring when ground-truth pose exists.
@@ -404,6 +511,20 @@ pub fn write_synthetic_replay_dataset(
         schema_version: 1,
         dataset_id: format!("{}_replay", cfg.id.slug()),
         fidelity: FidelityTier::SyntheticImage,
+        provenance: Some(ReplayDatasetProvenance {
+            renderer: match cfg.render.shading {
+                vg_sim::Shading::Flat => "vg_sim_flat",
+                vg_sim::Shading::Lit => "vg_sim_lit",
+                vg_sim::Shading::Photometric => "vg_sim_photometric",
+            }
+            .to_owned(),
+            renderer_version: env!("CARGO_PKG_VERSION").to_owned(),
+            samples_per_pixel: None,
+            device: Some("cpu".to_owned()),
+            source_scenario: Some(cfg.id.slug().to_owned()),
+            seed: Some(cfg.seed),
+            notes: None,
+        }),
         assumed_calibration: cell.assumed_calibration().inner().clone(),
         shape_preset: Some(cfg.shape_preset),
         initial_prior_table_mm,
@@ -456,6 +577,7 @@ mod tests {
             schema_version: 1,
             dataset_id: "unlabelled_test".to_owned(),
             fidelity: FidelityTier::ReplayedReal,
+            provenance: None,
             assumed_calibration: cell.assumed_calibration().inner().clone(),
             shape_preset: None,
             initial_prior_table_mm: vec![[0.0, 0.0], [50.0, 0.0]],
