@@ -159,7 +159,7 @@ enum Command {
         /// Output directory (not committed; regenerate from seeds).
         #[arg(long, default_value = "runs/learned/l1_clutter")]
         out: PathBuf,
-        /// Tier B shading model: `flat` (default L1 baseline) or `lit` (ADR 0012 / C10).
+        /// Tier B shading model: `flat` (default L1 baseline), `lit` (ADR 0012 / C10), or `photometric`.
         #[arg(long, default_value = "flat")]
         shading: String,
         /// Append the M2 `overlap` family (16 touching/overlapping multi-part scenes, Q1b).
@@ -175,7 +175,7 @@ enum Command {
         /// Scene subset: `dev`, `heldout` or `all`.
         #[arg(long, default_value = "all")]
         split: String,
-        /// Tier B shading model: `flat` (default L1 baseline) or `lit` (ADR 0012 / C10).
+        /// Tier B shading model: `flat` (default L1 baseline), `lit` (ADR 0012 / C10), or `photometric`.
         #[arg(long, default_value = "flat")]
         shading: String,
         /// Include the M2 `overlap` family (16 touching/overlapping multi-part scenes, Q1b).
@@ -218,7 +218,7 @@ enum Command {
     },
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study {
-        /// Study kind: `active-view`, `uncertainty-ablation`, `dynamic-estimator`, `stereo-pose-reach`, or `stereo-glare`.
+        /// Study kind: `active-view`, `uncertainty-ablation`, `dynamic-estimator`, `stereo-pose-reach`, `stereo-glare`, or `photometric-polarization`.
         kind: String,
         /// Number of deterministic seeds (`N`).
         #[arg(long, default_value_t = 30)]
@@ -226,7 +226,7 @@ enum Command {
         /// Base RNG seed (defaults to the study preset's seed when omitted).
         #[arg(long)]
         base_seed: Option<u64>,
-        /// Tier B shading model: `lit` (default) or `flat`.
+        /// Tier B shading model: `lit` (default), `flat`, or `photometric`.
         #[arg(long, default_value = "lit")]
         shading: String,
         /// Optional JSON output path for the study report.
@@ -264,7 +264,8 @@ fn parse_shading(s: &str) -> Result<Shading> {
     match s {
         "lit" => Ok(Shading::Lit),
         "flat" => Ok(Shading::Flat),
-        other => bail!("unknown shading `{other}` (expected lit or flat)"),
+        "photometric" => Ok(Shading::Photometric),
+        other => bail!("unknown shading `{other}` (expected lit, flat, or photometric)"),
     }
 }
 

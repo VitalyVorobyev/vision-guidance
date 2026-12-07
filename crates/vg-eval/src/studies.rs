@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use vg_control::{GuidanceLawKind, UncertaintyPolicy};
 use vg_core::StereoRigMode;
-use vg_sim::Shading;
+use vg_sim::{PhotometricPolarization, Shading};
 
 use crate::metrics::{wilson_interval_95, wilson_lower_95_one_sided};
 use crate::pose_reach::run_pose_reach;
@@ -25,6 +25,8 @@ pub enum StudyKind {
     StereoPoseReach,
     /// Monocular fixed/active-tilt vs WristStereo passive binocular fallback on `e4_active_glare_avoidance` (`F21`).
     StereoGlare,
+    /// Unpolarized vs cross-polarized coaxial ring light on brushed steel (`E4PhotometricMetallicGlare` vs `E4PhotometricCrossPolarized`).
+    PhotometricPolarization,
 }
 
 impl StudyKind {
@@ -37,6 +39,9 @@ impl StudyKind {
             "dynamic-estimator" | "dynamic_estimator" => Some(Self::DynamicEstimator),
             "stereo-pose-reach" | "stereo_pose_reach" => Some(Self::StereoPoseReach),
             "stereo-glare" | "stereo_glare" => Some(Self::StereoGlare),
+            "photometric-polarization" | "photometric_polarization" => {
+                Some(Self::PhotometricPolarization)
+            }
             _ => None,
         }
     }
@@ -50,6 +55,7 @@ impl StudyKind {
             Self::DynamicEstimator => "dynamic-estimator",
             Self::StereoPoseReach => "stereo-pose-reach",
             Self::StereoGlare => "stereo-glare",
+            Self::PhotometricPolarization => "photometric-polarization",
         }
     }
 }
@@ -78,6 +84,7 @@ impl StudyConfig {
             StudyKind::UncertaintyAblation => 406,
             StudyKind::DynamicEstimator => 301,
             StudyKind::StereoPoseReach => 702,
+            StudyKind::PhotometricPolarization => 407,
         }
     }
 }
@@ -543,6 +550,36 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                         &wrist_trials,
                     ),
                 ],
+            })
+        }
+        StudyKind::PhotometricPolarization => {
+            let mut unpol_trials = Vec::with_capacity(n);
+            let mut cross_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |pol: PhotometricPolarization| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::E4PhotometricMetallicGlare)
+                    };
+                    c.render.shading = Shading::Photometric;
+                    c.render.photometric.polarization = pol;
+                    c
+                };
+                unpol_trials.push(eval_trial(&make(PhotometricPolarization::Unpolarized))?);
+                cross_trials.push(eval_trial(&make(PhotometricPolarization::CrossPolarized))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("unpolarized", &unpol_trials),
+                    summarize_arm("cross_polarized", &cross_trials),
+                ],
+                comparisons: vec![pair_arms(
+                    "cross_polarized vs unpolarized",
+                    &unpol_trials,
+                    &cross_trials,
+                )],
             })
         }
     }

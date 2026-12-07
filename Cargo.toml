@@ -32,6 +32,7 @@ etendue-core = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c
 etendue-kinematics = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c412a90574de95efd1d8cfc2fd1e78f7bac01d85" }
 etendue-scene = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "c412a90574de95efd1d8cfc2fd1e78f7bac01d85" }
 vision-metrology = { git = "https://github.com/VitalyVorobyev/vision-metrology.git", rev = "74faeee364c224157bedd55f5e2b4fac999c64e2" }
+calib-light-physics = { git = "https://github.com/VitalyVorobyev/calib-light.git", rev = "d9c4e32a0ae15a95e23780001ed8a190f4ceadc0" }
 
 # Math & serialization (nalgebra 0.34 is hard-pinned to match etendue & calibration-rs)
 nalgebra = { version = "0.34", features = ["serde-serialize"] }

@@ -60,3 +60,9 @@ Upstream issues #73, #89 and #90 (multi-observation fusion, adaptive measurement
   Defaults reproduce the earlier look. Released in `@vitavision/three` / `three-react` 0.3.0, which `web/` uses.
   
   Gotcha worth documenting upstream: with VSM shadows three.js also draws every shadow *receiver* into the shadow map, so a mesh with `receiveShadow` casts a shadow even with `castShadow = false`.
+
+## 5. `calib-light` / `calib-light-physics` (`d9c4e32a0ae15a95e23780001ed8a190f4ceadc0`)
+
+- **Shared extraction (`calib-light#18`, 2026-12-07):** Instead of duplicating physical radiometry, BRDF/Fresnel polarization, thin-lens DoF optics, and EMVA 1288 readout in `vg-sim`, pure-Rust physics modules were extracted into `crates/calib-light-physics` inside `VitalyVorobyev/calib-light` (depending strictly on `nalgebra = "0.34"`, `serde`, `thiserror`, and `rand` with `default-features = false` — zero `calib-targets`, `ringgrid`, `microlp`, `rayon`, `image`, or `getrandom`).
+- **Generalized occlusion hooks:** `source_irradiance_at_with_occluder_fn` and `evaluate_surface_electrons_with_occluder_fn` accept world-frame segment occlusion closures so `vg-sim::photometric` injects UR5e arm link capsules (`F16`) cleanly without upstream coupling to `etendue`.
+- **Re-exports & `wasm32` safety:** `calib-light-core` re-exports every physics module transparently, and `vg-wasm` compiles cleanly with single-threaded `convolve_separable_aniso_serial`.

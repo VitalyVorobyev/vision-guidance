@@ -420,6 +420,7 @@ fn sample_render(rng: &mut DeterministicRng, family: &str, shading: Shading) -> 
         glare_spots: Vec::new(),
         motion_blur_samples: 1,
         shading,
+        photometric: Default::default(),
     }
 }
 

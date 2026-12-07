@@ -734,6 +734,39 @@ export interface AcceptanceGate {
   expect_stopped: boolean;
 }
 
+export type PhotometricMaterialPreset =
+  | "brushed_steel"
+  | "machined_aluminum"
+  | "anodized_dark"
+  | "ceramic_matte"
+  | "glossy_glass";
+
+export type PhotometricLightRig =
+  | "overhead_panel"
+  | "coaxial_ring"
+  | "low_angle_darkfield";
+
+export type PhotometricPolarization =
+  | "unpolarized"
+  | "cross_polarized"
+  | "parallel_polarized";
+
+export interface PhotometricConfig {
+  part_material: PhotometricMaterialPreset;
+  table_material: PhotometricMaterialPreset;
+  light_rig: PhotometricLightRig;
+  polarization: PhotometricPolarization;
+  total_optical_power_w: number;
+  ambient_w_m2: number;
+  wavelength_nm: number;
+  exposure_ms: number;
+  f_number: number;
+  focus_distance_m: number;
+  enable_dof: boolean;
+  enable_emva1288_noise: boolean;
+  enable_arm_occlusion: boolean;
+}
+
 export interface ScenarioConfig {
   id: string;
   fidelity: FidelityTier;
@@ -819,7 +852,8 @@ export interface ScenarioConfig {
     texture_freq_per_mm: number;
     glare_spots: { x_mm: number; y_mm: number; sigma_mm: number; amp_dn: number }[];
     motion_blur_samples: number;
-    shading: "lit" | "flat";
+    shading: "lit" | "flat" | "photometric";
+    photometric?: PhotometricConfig | undefined;
   };
   global_reloc_fps: number;
   global_reloc_delay_s: number;

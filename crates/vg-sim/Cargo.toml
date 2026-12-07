@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+calib-light-physics = { workspace = true }
 etendue-core = { workspace = true }
 etendue-kinematics = { workspace = true }
 etendue-scene = { workspace = true }
