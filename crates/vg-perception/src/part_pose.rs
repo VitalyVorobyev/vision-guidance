@@ -25,7 +25,7 @@
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::frames::mm_to_m;
+use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
@@ -113,6 +113,8 @@ pub struct PartPoseMeasurement {
     pub support: f64,
     /// Number of contour samples used for registration.
     pub contour_points: usize,
+    /// Propagated 1-sigma diagonal covariance `[var_x_mm2, var_y_mm2, var_yaw_deg2]` in table frame (`F9`).
+    pub covariance_xy_yaw: Option<[f64; 3]>,
     /// Pixel overlay: refined contour, registered model outline and feature points.
     pub overlay: OverlaySnapshot2D,
 }
@@ -502,6 +504,37 @@ pub fn measure_part_pose(
             .collect(),
     };
 
+    // Propagate contour residual, sample count N, and ray/intrinsics/hand-eye uncertainties (`F9`).
+    let unc = &assumed.inner().uncertainty;
+    let cam_in_tbl = assumed_world_se3_cam.inverse() * assumed.inner().world_se3_table;
+    let standoff_mm = m_to_mm(cam_in_tbl.translation.vector.z).abs();
+    let fx_px = f64::from(vm_cam.intrinsics.fx).max(1.0);
+    let mm_per_px = (standoff_mm / fx_px).max(0.1);
+    let part_cam = cam_se3_table * Point3::new(mm_to_m(pose[0]), mm_to_m(pose[1]), 0.0);
+    let tan_ray = part_cam.coords.x.hypot(part_cam.coords.y) / part_cam.coords.z.abs().max(0.05);
+    let n_pts = (contour_points as f64).max(1.0);
+    let meas_sigma_mm = residual_rms_mm.max(unc.pixel_noise_floor_px * mm_per_px);
+    let meas_var_xy_mm2 = (meas_sigma_mm * meas_sigma_mm) / n_pts;
+    let cal_var_xy_mm2 = unc.eih_pos_sigma_mm.powi(2)
+        + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2)
+        + (unc.table_z_sigma_mm * tan_ray).powi(2)
+        + (tan_ray * standoff_mm * (unc.focal_sigma_px / fx_px)).powi(2)
+        + (unc.principal_sigma_px * mm_per_px).powi(2);
+    let radius_mm = (model
+        .outline_mm
+        .iter()
+        .map(|p| p[0].hypot(p[1]))
+        .fold(0.0_f64, f64::max))
+    .max(20.0);
+    let meas_var_yaw_deg2 =
+        ((meas_sigma_mm / radius_mm).powi(2) / n_pts) * (180.0 / std::f64::consts::PI).powi(2);
+    let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
+    let covariance_xy_yaw = Some([
+        meas_var_xy_mm2 + cal_var_xy_mm2,
+        meas_var_xy_mm2 + cal_var_xy_mm2,
+        meas_var_yaw_deg2 + cal_var_yaw_deg2,
+    ]);
+
     Ok(PartPoseMeasurement {
         world_se3_part,
         table_pose_mm_deg: [pose[0], pose[1], pose[2].to_degrees()],
@@ -511,6 +544,7 @@ pub fn measure_part_pose(
         runner_up_rms_mm,
         support: extracted.support,
         contour_points,
+        covariance_xy_yaw,
         overlay,
     })
 }
@@ -606,5 +640,107 @@ mod tests {
             let b = reg.similarity.apply(p);
             assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 0.02);
         }
+    }
+
+    #[test]
+    fn part_pose_covariance_propagates_intrinsics_uncertainty() {
+        use etendue_core::calibration::{
+            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+        };
+        use vg_core::{
+            CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
+        };
+
+        let w = 240u32;
+        let h = 180u32;
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 500.0,
+                    fy: 500.0,
+                    cx: 120.0,
+                    cy: 90.0,
+                },
+            ),
+            resolution: [w, h],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let make_assumed = |focal_sigma_px: f64, principal_sigma_px: f64| {
+            AssumedCalibration::new(CalibrationSet {
+                eye_in_hand: cam_cal.clone(),
+                external: cam_cal.clone(),
+                stereo_eih: None,
+                stereo_ext: None,
+                laser_plane: LaserPlaneCalibration::default(),
+                world_se3_table: Isometry3::identity(),
+                uncertainty: CalibrationUncertainty {
+                    focal_sigma_px,
+                    principal_sigma_px,
+                    ..CalibrationUncertainty::default()
+                },
+                version: "test".to_owned(),
+            })
+        };
+
+        // Camera looking down (-Z) from Z = 0.45 m, shifted off-center so tan_ray > 0.
+        let cam_rot =
+            nalgebra::UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI);
+        let world_se3_cam = Isometry3::from_parts(Translation3::new(0.05, -0.02, 0.45), cam_rot);
+
+        // Render L-shape white polygon onto dark background by backprojecting to Z = 0 plane.
+        let mut data = vec![20u8; (w * h) as usize];
+        let assumed_zero = make_assumed(0.0, 0.0);
+        let calib_cam = CalibrationBridge::to_calib_camera(&cam_cal.params).unwrap();
+        let outline = l_outline();
+        let poly_mm = &outline;
+        let point_in_poly = |px_mm: f64, py_mm: f64| {
+            let mut inside = false;
+            let n = poly_mm.len();
+            let mut j = n - 1;
+            for i in 0..n {
+                let (xi, yi) = (poly_mm[i][0], poly_mm[i][1]);
+                let (xj, yj) = (poly_mm[j][0], poly_mm[j][1]);
+                if ((yi > py_mm) != (yj > py_mm))
+                    && (px_mm < (xj - xi) * (py_mm - yi) / (yj - yi) + xi)
+                {
+                    inside = !inside;
+                }
+                j = i;
+            }
+            inside
+        };
+        for py in 0..h {
+            for px in 0..w {
+                let ray_cam = calib_cam
+                    .backproject_pixel(&nalgebra::Point2::new(px as f64 + 0.5, py as f64 + 0.5));
+                let dir_w = world_se3_cam.rotation * ray_cam.direction;
+                let t = -world_se3_cam.translation.vector.z / dir_w.z;
+                if t > 0.0 {
+                    let hit = world_se3_cam.translation.vector + dir_w * t;
+                    if point_in_poly(m_to_mm(hit.x), m_to_mm(hit.y)) {
+                        data[(py * w + px) as usize] = 220;
+                    }
+                }
+            }
+        }
+        let img = Image::from_vec(w as usize, h as usize, data).unwrap();
+        let model = PartModel {
+            outline_mm: outline,
+            feature_points_m: Vec::new(),
+        };
+        let cfg = PartPoseConfig::default();
+
+        let m_zero = measure_part_pose(&img, &model, &assumed_zero, &world_se3_cam, &cfg).unwrap();
+        let cov_zero = m_zero.covariance_xy_yaw.expect("covariance populated");
+        assert!(cov_zero.iter().all(|v| v.is_finite() && *v > 0.0));
+
+        let assumed_unc = make_assumed(15.0, 2.0);
+        let m_unc = measure_part_pose(&img, &model, &assumed_unc, &world_se3_cam, &cfg).unwrap();
+        let cov_unc = m_unc.covariance_xy_yaw.expect("covariance populated");
+        assert!(cov_unc[0] > cov_zero[0], "{cov_unc:?} vs {cov_zero:?}");
+        assert!(cov_unc[1] > cov_zero[1], "{cov_unc:?} vs {cov_zero:?}");
     }
 }

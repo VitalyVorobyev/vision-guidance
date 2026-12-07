@@ -11,6 +11,7 @@ use vg_core::{
 use crate::active_view::{ActiveViewpointConfig, GlareTiltController};
 use crate::error::Result;
 use crate::estimator::{EdgeFilterConfig, EdgeStateEstimator};
+use crate::governor::{BoundMpcConfig, BoundMpcGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
 use crate::uncertainty::{MeasurementConsistencyGate, UncertaintyDecision, UncertaintyPolicy};
@@ -74,6 +75,9 @@ pub struct ContourControlConfig {
     /// Redundant 2-DOF active optical viewpoint configuration (specular glare avoidance).
     #[serde(default)]
     pub active_view: ActiveViewpointConfig,
+    /// Corridor-bounded predictive tangential speed & anti-windup integral governor (`LIT-009`, `F7`).
+    #[serde(default)]
+    pub bound_mpc: BoundMpcConfig,
     /// Safety hold/stop thresholds.
     pub safety: SafetyConfig,
     /// DLS velocity resolution config.
@@ -98,6 +102,7 @@ impl Default for ContourControlConfig {
             use_delay_filter: false,
             delay_filter: EdgeFilterConfig::default(),
             active_view: ActiveViewpointConfig::default(),
+            bound_mpc: BoundMpcConfig::default(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
         }
@@ -126,6 +131,7 @@ pub struct ContourFollowerController {
     gate: MeasurementConsistencyGate,
     filter: EdgeStateEstimator,
     active_view: GlareTiltController,
+    bound_mpc: BoundMpcGovernor,
     last_t_sim: Option<f64>,
     last_is_predicted: bool,
 }
@@ -142,6 +148,7 @@ impl ContourFollowerController {
             gate: MeasurementConsistencyGate::new(),
             filter: EdgeStateEstimator::new(filter_cfg),
             active_view: GlareTiltController::new(cfg.active_view),
+            bound_mpc: BoundMpcGovernor::new(cfg.bound_mpc),
             last_t_sim: None,
             last_is_predicted: false,
             cfg,
@@ -167,6 +174,7 @@ impl ContourFollowerController {
     /// Reset estimator state after an externally verified Tier-3 global recovery.
     pub fn reset_after_recovery(&mut self) {
         self.filter.reinitialize();
+        self.bound_mpc.reset();
     }
 
     /// Compute joint velocity command from the latest [`LocalEdgeObservation`].
@@ -269,13 +277,6 @@ impl ContourFollowerController {
         let desired_lat_m = mm_to_m(self.cfg.desired_lateral_offset_mm);
         let surface_z_m = edge_w.z;
 
-        // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
-        let speed_scale = 1.0
-            / (1.0
-                + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs()
-                + speed_uncertainty_term);
-        let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
-
         let [tilt_roll, tilt_pitch] = if self.cfg.active_view.enabled {
             self.active_view.update(dt_s, obs)
         } else {
@@ -287,8 +288,32 @@ impl ContourFollowerController {
         } else {
             r_nom
         };
-
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
+        let lever_world = assumed_world_se3_cam_now.rotation
+            * Vector3::new(0.0, 0.0, self.cfg.desired_standoff_m);
+        let raw_lat_err_m = if self.cfg.active_view.enabled {
+            let focus_now = cam_pos_w + lever_world;
+            (focus_now - edge_w).dot(&n_w) - desired_lat_m
+        } else {
+            (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m
+        };
+
+        // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
+        let speed_scale = 1.0
+            / (1.0
+                + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs()
+                + speed_uncertainty_term);
+        let v_tangent_nom = self.cfg.nominal_speed_m_s * speed_scale;
+        let mpc_out = self.bound_mpc.govern(
+            dt_s,
+            raw_lat_err_m,
+            r_err.scaled_axis().z,
+            curvature_inv_mm,
+            v_tangent_nom,
+        );
+        let v_tangent = mpc_out.v_tangent_m_s;
+        let lat_err_m = mpc_out.effective_lat_err_m;
+
         let omega_ff_world = Vector3::new(
             0.0,
             0.0,
@@ -298,10 +323,7 @@ impl ContourFollowerController {
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
 
         let v_world = if self.cfg.active_view.enabled {
-            let lever_world = assumed_world_se3_cam_now.rotation
-                * Vector3::new(0.0, 0.0, self.cfg.desired_standoff_m);
             let focus_now = cam_pos_w + lever_world;
-            let lat_err_m = (focus_now - edge_w).dot(&n_w) - desired_lat_m;
             let z_err_m = focus_now.z - surface_z_m;
             let v_focus = t_w * v_tangent + obj_ff_vel_world
                 - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
@@ -309,8 +331,6 @@ impl ContourFollowerController {
             let w_world = assumed_world_se3_cam_now.rotation * w_cam;
             v_focus - w_world.cross(&lever_world)
         } else {
-            let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
-            let lat_err_m = signed_lat_m - desired_lat_m;
             let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
             t_w * v_tangent + obj_ff_vel_world
                 - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)

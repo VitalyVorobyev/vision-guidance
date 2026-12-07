@@ -143,6 +143,12 @@ pub struct TimingPerturbations {
     /// Optional Markov burst frame-loss model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst_drop: Option<BurstDropModel>,
+    /// Unmodeled camera-to-robot clock offset (seconds, `F10`). Default `0.0`.
+    #[serde(default)]
+    pub clock_offset_s: f64,
+    /// Unmodeled camera clock drift relative to robot clock (ppm, `F10`). Default `0.0`.
+    #[serde(default)]
+    pub clock_drift_ppm: f64,
 }
 
 impl Default for TimingPerturbations {
@@ -156,6 +162,8 @@ impl Default for TimingPerturbations {
             pixel_noise_std_px: 0.15,
             pipeline_latency: None,
             burst_drop: None,
+            clock_offset_s: 0.0,
+            clock_drift_ppm: 0.0,
         }
     }
 }

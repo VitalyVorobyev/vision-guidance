@@ -469,21 +469,31 @@ pub(crate) fn track_edge_on_plane(
     let sigma_px = f64::from(tracked.summary.residual_rms).max(unc.pixel_noise_floor_px);
     let n_eff = (used_pts.len() as f64).max(1.0);
     let glare_inflate = 1.0 + 4.0 * saturated_station_frac;
+    // Calibrated glare-bloom variance (`T1`): specular skirts systematically pull edge localization
+    // by up to ~2.8 px when stations saturate, independent of random residual RMS (zero if sat == 0).
+    let glare_bias_var_mm2 = (saturated_station_frac * 2.8 * mm_per_px).powi(2);
+    let glare_bias_var_deg2 = (saturated_station_frac * 3.5).powi(2);
     let span_mm = f64::from(metric_local.length()).max(8.0);
     // Include local polyline smoothing / discretization uncertainty on curved contours.
     let curv_tangent_sigma_deg = (curvature_inv_mm.abs() * 12.0).to_degrees().max(0.75);
     let rad2_to_deg2 = (180.0 / std::f64::consts::PI).powi(2);
     let meas_var_yaw_rad2 =
         ((sigma_px * mm_per_px) / (span_mm / 12.0_f64.sqrt())).powi(2) / n_eff * glare_inflate;
-    let meas_var_yaw_deg2 =
-        meas_var_yaw_rad2 * rad2_to_deg2 + curv_tangent_sigma_deg.powi(2) * glare_inflate;
+    let meas_var_yaw_deg2 = meas_var_yaw_rad2 * rad2_to_deg2
+        + curv_tangent_sigma_deg.powi(2) * glare_inflate
+        + glare_bias_var_deg2;
     let meas_var_lat_mm2 = ((sigma_px * mm_per_px).powi(2) / n_eff) * glare_inflate
-        + s_bar_mm * s_bar_mm * meas_var_yaw_rad2;
+        + s_bar_mm * s_bar_mm * meas_var_yaw_rad2
+        + glare_bias_var_mm2;
 
     let standoff_mm = m_to_mm(cam_in_plane.translation.vector.z).abs();
+    let fx_px = f64::from(vm_cam.intrinsics.fx).max(1.0);
+    let intr_var_lat_mm2 = (tan_ray * standoff_mm * (unc.focal_sigma_px / fx_px)).powi(2)
+        + (unc.principal_sigma_px * mm_per_px).powi(2);
     let cal_var_lat_mm2 = unc.eih_pos_sigma_mm.powi(2)
         + (standoff_mm * unc.eih_rot_sigma_deg.to_radians()).powi(2)
-        + (unc.table_z_sigma_mm * tan_ray).powi(2);
+        + (unc.table_z_sigma_mm * tan_ray).powi(2)
+        + intr_var_lat_mm2;
     let cal_var_yaw_deg2 = unc.eih_rot_sigma_deg.powi(2);
     let var_lat_mm2 = meas_var_lat_mm2 + cal_var_lat_mm2;
     let var_yaw_deg2 = meas_var_yaw_deg2 + cal_var_yaw_deg2;

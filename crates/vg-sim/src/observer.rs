@@ -426,6 +426,8 @@ mod tests {
             pixel_noise_std_px: 0.0,
             pipeline_latency: None,
             burst_drop: None,
+            clock_offset_s: 0.0,
+            clock_drift_ppm: 0.0,
         };
 
         q.push_capture(
@@ -502,6 +504,8 @@ mod tests {
                 enter_drop_prob: 0.25,
                 recover_prob: 0.4,
             }),
+            clock_offset_s: 0.0,
+            clock_drift_ppm: 0.0,
         };
 
         let run_seq = |seed| {
