@@ -26,7 +26,7 @@ use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{PlanarShape, RayCache, Workcell, render_planar_image};
 use vision_metrology::{Image, Point2f, curve::Curve};
 
-use crate::image_runner::scene_shape_for_preset;
+use crate::image_runner::{scene_shape_for_config, scene_shape_for_preset};
 use crate::metrics::summarize_run;
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset};
@@ -347,7 +347,7 @@ pub fn write_synthetic_replay_dataset(
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
-    let scene_shape = scene_shape_for_preset(cfg.shape_preset);
+    let scene_shape = scene_shape_for_config(cfg);
     let mut rng = DeterministicRng::new(cfg.seed ^ 0xBEEF);
 
     let initial_obj = cfg.initial_object_pose.to_isometry();

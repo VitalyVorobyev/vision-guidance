@@ -7,13 +7,14 @@ import {
   SplitPane,
   StatusBar,
 } from "@vitavision/workbench";
-import { Activity, ChartScatter, Eye, GitCompare, SlidersHorizontal } from "lucide-react";
+import { Activity, ChartScatter, Eye, GitCompare, ScanSearch, SlidersHorizontal } from "lucide-react";
 import { CameraStage2D } from "./components/CameraStage2D";
 import { CompareWorkspace } from "./components/CompareWorkspace";
 import { MonteCarloPanel } from "./components/MonteCarloPanel";
 import { Inspector } from "./components/Inspector";
 import { ScenarioEditor } from "./components/ScenarioEditor";
 import { SweepPanel } from "./components/SweepPanel";
+import { VisionLabPanel } from "./components/VisionLabPanel";
 import { TRANSPORT_H, TimelineDock } from "./components/TimelineDock";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
@@ -97,6 +98,8 @@ export function App() {
   const mainSurface =
     workspaceTab === "studio" ? (
       <StudioMain />
+    ) : workspaceTab === "vision" ? (
+      <VisionLabPanel />
     ) : workspaceTab === "editor" ? (
       <ScenarioEditor />
     ) : workspaceTab === "compare" ? (
@@ -163,6 +166,11 @@ export function App() {
             onValueChange={(v) => setWorkspaceTab(v as WorkspaceTab)}
           >
             <NavRailItem value="studio" label="Studio" icon={<Eye className="size-4" />} />
+            <NavRailItem
+              value="vision"
+              label="Vision Lab"
+              icon={<ScanSearch className="size-4" />}
+            />
             <NavRailItem
               value="editor"
               label="Editor"

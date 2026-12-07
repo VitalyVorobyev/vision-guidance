@@ -1,5 +1,7 @@
 //! Axum HTTP/JSON server and static SPA host for the Vision Guidance Studio workbench.
 
+pub mod ml_bridge;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,16 +25,21 @@ use vg_core::{
 };
 use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
-    LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, ScenarioConfig,
-    ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, UncertaintyPolicy,
-    compare_logs, editable_preset, extract_external_overlay_for_run, list_scenarios,
-    resolve_initial_scene, run_pose_reach_monte_carlo, run_pose_reach_with_sink,
-    run_scenario_with_frame_sink, run_sweep, scene_shape_for_preset, surface_for_scenario,
+    L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, LawVariant,
+    MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, PriorProposal,
+    ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint,
+    TaskPrompt, UncertaintyPolicy, build_closed_loop_config_for_l1_scene, compare_logs,
+    editable_preset, evaluate_live_prior_on_l1_scene, extract_external_overlay_for_run,
+    inspect_l1_scene, l1_study_catalog, list_scenarios, load_frozen_l1_proposal,
+    render_l1_scene_gray, resolve_initial_scene, run_pose_reach_monte_carlo,
+    run_pose_reach_with_sink, run_scenario_with_frame_sink, run_sweep, scene_shape_for_config,
+    surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, render_laser_stripe_image_with_hazards,
-    render_planar_image, render_surface_overhead_image, render_surface_stereo_view,
+    Shading, Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell,
+    render_laser_stripe_image_with_hazards, render_planar_image, render_surface_overhead_image,
+    render_surface_stereo_view,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -55,6 +62,14 @@ pub const ROBOT_MESH_SETUP_COMMAND: &str = "scripts/fetch-robot-meshes.sh";
 /// Directory holding `<robot id>/meshes/` in a source checkout (`assets/robots`).
 fn default_robot_assets_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/robots"))
+}
+
+/// Directory holding frozen learned-prior studies (`assets/priors/learned`).
+fn default_learned_priors_dir() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/priors/learned"
+    ))
 }
 
 /// Maximum number of evictable runs kept in memory (a preloaded replay run is not counted).
@@ -246,6 +261,10 @@ pub struct AppState {
     next_id: Arc<RwLock<u64>>,
     /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
     robot_assets_dir: Arc<PathBuf>,
+    /// Directory holding frozen learned-prior studies (`l1_clutter_lit`, `l1_clutter`).
+    learned_priors_dir: Arc<PathBuf>,
+    /// Base HTTP URL of the optional local `vg-ml-server` sidecar.
+    ml_url: Arc<String>,
 }
 
 impl Default for AppState {
@@ -258,10 +277,14 @@ impl AppState {
     /// Create empty server state.
     #[must_use]
     pub fn new() -> Self {
+        let ml_url =
+            std::env::var("VG_ML_URL").unwrap_or_else(|_| "http://127.0.0.1:8765".to_owned());
         Self {
             runs: Arc::new(Mutex::new(RunStore::default())),
             next_id: Arc::new(RwLock::new(1)),
             robot_assets_dir: Arc::new(default_robot_assets_dir()),
+            learned_priors_dir: Arc::new(default_learned_priors_dir()),
+            ml_url: Arc::new(ml_url),
         }
     }
 
@@ -270,6 +293,20 @@ impl AppState {
     #[must_use]
     pub fn with_robot_assets_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.robot_assets_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Override the directory holding frozen learned-prior studies.
+    #[must_use]
+    pub fn with_learned_priors_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.learned_priors_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Override the optional local `vg-ml-server` HTTP URL.
+    #[must_use]
+    pub fn with_ml_url(mut self, url: impl Into<String>) -> Self {
+        self.ml_url = Arc::new(url.into());
         self
     }
 
@@ -905,6 +942,14 @@ impl ApiError {
         }
     }
 
+    fn bad_gateway(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            error: msg.into(),
+            validation_errors: None,
+        }
+    }
+
     fn internal(err: impl std::fmt::Display) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -1106,10 +1151,12 @@ fn build_cached_run(
 }
 
 fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
-    if let Some(pr) = cfg.pose_reach.as_ref() {
+    if let Some(custom) = cfg.custom_scene.clone() {
+        custom
+    } else if let Some(pr) = cfg.pose_reach.as_ref() {
         SceneShapeSpec::single(pr.part.shape())
     } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        scene_shape_for_preset(cfg.shape_preset)
+        scene_shape_for_config(cfg)
     } else {
         SceneShapeSpec::single(PlanarShape::StraightEdge {
             half_length_mm: 95.0,
@@ -2403,10 +2450,220 @@ async fn robot_asset_handler(
         .into_response())
 }
 
+/// Wire payload for `GET /api/learned/studies/{study}/scenes/{scene_id}`.
+#[derive(Clone, Debug, Serialize)]
+struct L1SceneInspectionWire {
+    #[serde(flatten)]
+    inspection: L1SceneInspection,
+    png_base64: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct LiveProposeRequest {
+    study: String,
+    scene_id: String,
+    backend: String,
+    device: Option<String>,
+    label: Option<String>,
+    click_px: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct LiveProposeResponse {
+    proposal: PriorProposal,
+    inspection: L1MethodInspection,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct RunLearnedGuidanceRequest {
+    study: String,
+    scene_id: String,
+    method: Option<String>,
+    proposal: Option<PriorProposal>,
+}
+
+fn learned_study_spec(
+    study: &str,
+) -> Result<(&'static str, &'static str, L1StudyOptions), ApiError> {
+    match study {
+        "l1_clutter_lit" => Ok((
+            "l1_clutter_lit",
+            "L1 Lit + Overlap (Shading::Lit, 65 scenes)",
+            L1StudyOptions {
+                shading: Shading::Lit,
+                include_q1a: true,
+                include_overlap: true,
+            },
+        )),
+        "l1_clutter" => Ok((
+            "l1_clutter",
+            "L1 Flat Baseline (Shading::Flat, 49 scenes)",
+            L1StudyOptions {
+                shading: Shading::Flat,
+                include_q1a: true,
+                include_overlap: false,
+            },
+        )),
+        other => Err(ApiError::not_found(format!(
+            "unknown learned study `{other}`"
+        ))),
+    }
+}
+
+async fn ml_status_handler(State(state): State<AppState>) -> Json<ml_bridge::MlSidecarStatus> {
+    Json(ml_bridge::probe_ml_health(&state.ml_url).await)
+}
+
+async fn learned_studies_handler(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<L1StudyCatalog>>, ApiError> {
+    let base_dir = state.learned_priors_dir.clone();
+    let catalogs = tokio::task::spawn_blocking(move || -> Result<Vec<L1StudyCatalog>, ApiError> {
+        let mut out = Vec::new();
+        for slug in ["l1_clutter_lit", "l1_clutter"] {
+            let dir = base_dir.join(slug);
+            if dir.join("manifest.json").is_file() {
+                let (id, label, opts) = learned_study_spec(slug)?;
+                out.push(l1_study_catalog(id, label, &dir, opts).map_err(ApiError::internal)?);
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(catalogs))
+}
+
+async fn learned_scene_handler(
+    State(state): State<AppState>,
+    Path((study, scene_id)): Path<(String, String)>,
+) -> Result<Json<L1SceneInspectionWire>, ApiError> {
+    let (study_id, _label, opts) = learned_study_spec(&study)?;
+    let priors_dir = state.learned_priors_dir.join(study_id);
+    if !priors_dir.join("manifest.json").is_file() {
+        return Err(ApiError::not_found(format!(
+            "missing manifest for study `{study_id}`"
+        )));
+    }
+    let wire = tokio::task::spawn_blocking(move || -> Result<L1SceneInspectionWire, ApiError> {
+        let inspection = inspect_l1_scene(study_id, &priors_dir, opts, &scene_id)
+            .map_err(|e| ApiError::not_found(e.to_string()))?;
+        let png_base64 = encode_gray_png_base64(&inspection.image)?;
+        Ok(L1SceneInspectionWire {
+            inspection,
+            png_base64,
+        })
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(wire))
+}
+
+async fn learned_propose_handler(
+    State(state): State<AppState>,
+    Json(req): Json<LiveProposeRequest>,
+) -> Result<Json<LiveProposeResponse>, ApiError> {
+    let (_study_id, _label, opts) = learned_study_spec(&req.study)?;
+    let scene_id = req.scene_id.clone();
+    let (scene, img, default_click) =
+        tokio::task::spawn_blocking(move || render_l1_scene_gray(opts, &scene_id))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|e| ApiError::not_found(e.to_string()))?;
+
+    let use_click = req.click_px.is_some()
+        || req.backend != "sam3"
+        || req.label.as_deref().is_none_or(|s| s.trim().is_empty());
+    let prompt = TaskPrompt {
+        label: req
+            .label
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| scene.target.text_prompt().to_owned()),
+        reference_hint_px: if use_click {
+            Some(req.click_px.unwrap_or(default_click))
+        } else {
+            None
+        },
+        target_closed: true,
+    };
+
+    let proposal = ml_bridge::request_ml_proposal(
+        &state.ml_url,
+        img.width(),
+        img.height(),
+        img.data(),
+        &prompt,
+        Some(req.backend.as_str()),
+        req.device.as_deref(),
+    )
+    .await
+    .map_err(|e| ApiError::bad_gateway(e.to_string()))?;
+
+    let scene_id_eval = req.scene_id;
+    let prop_eval = proposal.clone();
+    let inspection = tokio::task::spawn_blocking(move || {
+        evaluate_live_prior_on_l1_scene(opts, &scene_id_eval, &prop_eval)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+
+    Ok(Json(LiveProposeResponse {
+        proposal,
+        inspection,
+    }))
+}
+
+async fn learned_run_guidance_handler(
+    State(state): State<AppState>,
+    Json(req): Json<RunLearnedGuidanceRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    let (study_id, _label, opts) = learned_study_spec(&req.study)?;
+    let priors_dir = state.learned_priors_dir.join(study_id);
+    let proposal = match req.proposal {
+        Some(p) => p,
+        None => {
+            let method = req.method.ok_or_else(|| {
+                ApiError::bad_request("expected either `proposal` or `method` in request body")
+            })?;
+            let scene_id = req.scene_id.clone();
+            tokio::task::spawn_blocking(move || {
+                load_frozen_l1_proposal(&priors_dir, opts, &scene_id, &method)
+            })
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|e| ApiError::bad_request(e.to_string()))?
+        }
+    };
+    let scene_id = req.scene_id;
+    let cfg = tokio::task::spawn_blocking(move || {
+        build_closed_loop_config_for_l1_scene(opts, &scene_id, proposal)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| ApiError::bad_request(e.to_string()))?;
+
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
 /// Build the Axum [`Router`] with optional static SPA directory hosting.
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health))
+        .route("/api/ml/status", get(ml_status_handler))
+        .route("/api/learned/studies", get(learned_studies_handler))
+        .route(
+            "/api/learned/studies/{study}/scenes/{scene_id}",
+            get(learned_scene_handler),
+        )
+        .route("/api/learned/propose", post(learned_propose_handler))
+        .route(
+            "/api/learned/run-guidance",
+            post(learned_run_guidance_handler),
+        )
         .route("/api/scenarios", get(scenarios))
         .route("/api/scenarios/{slug}/config", get(scenario_config_handler))
         .route("/api/run", post(run_handler))

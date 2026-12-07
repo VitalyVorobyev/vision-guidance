@@ -19,7 +19,7 @@ import type {
   SweepPoint,
 } from "../types/api";
 
-export type WorkspaceTab = "studio" | "editor" | "compare" | "mc" | "sweep";
+export type WorkspaceTab = "studio" | "vision" | "editor" | "compare" | "mc" | "sweep";
 
 export type PlaybackSpeed = 0.25 | 0.5 | 1 | 2;
 export type { CameraId } from "../lib/frameOverlay";
@@ -81,6 +81,8 @@ interface GuidanceState {
   error: string | null;
   runSimulation: () => Promise<void>;
   runCustomConfig: (config: ScenarioConfig) => Promise<void>;
+  /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
+  loadExternalRun: (data: RunResponse) => void;
   /** True when a run parameter changed since the run on screen was computed. */
   paramsDirty: boolean;
 
@@ -547,6 +549,31 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  },
+
+  loadExternalRun: (data) => {
+    const slug = data.log.scenario_id;
+    const meta = get().scenarios.find((d) => d.slug === slug);
+    frameScheduler.reset();
+    stereoScheduler.reset();
+    insetScheduler.reset();
+    set({
+      activeScenario: slug,
+      activeCustomConfig: null,
+      runData: data,
+      stepIndex: 0,
+      playing: false,
+      running: false,
+      error: null,
+      frameData: null,
+      stereoFrameData: null,
+      insetFrame: null,
+      loadingFrame: false,
+      paramsDirty: false,
+      workspaceTab: "studio",
+      activeCamera: primaryCamera(slug, meta?.tags),
+    });
+    requestFrame();
   },
 
   stepIndex: 0,

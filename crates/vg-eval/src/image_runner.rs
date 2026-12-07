@@ -109,6 +109,14 @@ pub fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
     }
 }
 
+/// Resolve the scene geometry for a [`ScenarioConfig`], preferring `custom_scene` if set.
+#[must_use]
+pub fn scene_shape_for_config(cfg: &ScenarioConfig) -> SceneShapeSpec {
+    cfg.custom_scene
+        .clone()
+        .unwrap_or_else(|| scene_shape_for_preset(cfg.shape_preset))
+}
+
 fn evaluate_curve_against_shape_mm(
     curve_table_mm: &Curve,
     table_se3_obj: &Isometry3<f64>,
@@ -329,7 +337,7 @@ pub fn run_image_scenario_with_sink(
     let initial_table_se3_obj = cfg.initial_object_pose.to_isometry();
     let initial_world_se3_obj =
         true_poses_init.world_se3_table * part_plane * initial_table_se3_obj;
-    let scene_shape = scene_shape_for_preset(cfg.shape_preset);
+    let scene_shape = scene_shape_for_config(cfg);
     let table_z_m = cell.table_centre_world_m()[2];
 
     let ext_render_cfg = external_render_config(cfg);

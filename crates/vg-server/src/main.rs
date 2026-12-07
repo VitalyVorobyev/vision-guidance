@@ -1,4 +1,4 @@
-//! Local Axum server entrypoint for Vision Guidance Studio.
+//! Local Axum HTTP/JSON server entrypoint for Vision Guidance Studio.
 
 use std::fs;
 use std::net::SocketAddr;
@@ -29,6 +29,13 @@ struct Args {
     /// fill it with `scripts/fetch-robot-meshes.sh`).
     #[arg(long)]
     robot_assets_dir: Option<PathBuf>,
+    /// Directory holding committed frozen learned-prior studies (default: `assets/priors/learned`).
+    #[arg(long)]
+    learned_priors_dir: Option<PathBuf>,
+    /// Optional local `vg-ml-server` HTTP URL for live learned proposals in Vision Lab
+    /// (defaults to `VG_ML_URL` env var or `http://127.0.0.1:8765`).
+    #[arg(long)]
+    ml_url: Option<String>,
     /// Optional saved ExperimentLog JSON to preload as `replay-0`.
     #[arg(long)]
     log: Option<PathBuf>,
@@ -45,8 +52,14 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
     let mut state = AppState::new();
+    if let Some(url) = args.ml_url {
+        state = state.with_ml_url(url);
+    }
     if let Some(dir) = args.robot_assets_dir {
         state = state.with_robot_assets_dir(dir);
+    }
+    if let Some(dir) = args.learned_priors_dir {
+        state = state.with_learned_priors_dir(dir);
     }
     if let Some(log_path) = args.log {
         let raw = fs::read_to_string(&log_path)?;

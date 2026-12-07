@@ -29,17 +29,20 @@ pub use hybrid_eval::{
 };
 pub use image_runner::{
     E2ShapeResult, E2SuiteReport, external_render_config, run_e2_contour_suite, run_image_scenario,
-    run_image_scenario_with_sink, scene_shape_for_preset,
+    run_image_scenario_with_sink, scene_shape_for_config, scene_shape_for_preset,
 };
 pub use laser_runner::{
     E5RunDiagnostics, initial_wrist_camera_pose, panel_base_delta_iso, run_laser_scenario,
     run_laser_scenario_with_diagnostics, run_laser_scenario_with_sink, surface_for_scenario,
 };
 pub use learned_study::{
-    AcquisitionStatus, L1GateOutcome, L1MethodSummary, L1ScenesIndex, L1StudyOptions,
-    L1StudyReport, LearnedPriorManifest, StudySplit, format_l1_gate_markdown, format_l1_markdown,
-    l1_gate, l1_gate_best_classical, l1_scenes_with_options, run_l1_study,
-    run_l1_study_with_options, write_l1_scenes, write_l1_scenes_with_options,
+    AcquisitionStatus, L1GateOutcome, L1MethodInspection, L1MethodSummary, L1Scene,
+    L1SceneCatalogEntry, L1SceneInspection, L1ScenesIndex, L1StudyCatalog, L1StudyOptions,
+    L1StudyReport, L1StudySummaryRow, LearnedPriorManifest, StudySplit, TargetKind,
+    build_closed_loop_config_for_l1_scene, evaluate_live_prior_on_l1_scene,
+    format_l1_gate_markdown, format_l1_markdown, inspect_l1_scene, l1_gate, l1_gate_best_classical,
+    l1_scenes_with_options, l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray,
+    run_l1_study, run_l1_study_with_options, write_l1_scenes, write_l1_scenes_with_options,
 };
 pub use metrics::{
     ComparisonReport, SweepPoint, compare_logs, summarize_run, wilson_interval_95,
@@ -70,4 +73,5 @@ pub use studies::{
 };
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};
 pub use vg_core::StereoRigMode;
+pub use vg_perception::{PriorProposal, TaskPrompt};
 pub use vg_sim::{Shading, StereoCalibrationMismatch};

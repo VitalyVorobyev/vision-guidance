@@ -723,7 +723,8 @@ export type ExternalPriorMode =
   | { mode: "otsu" }
   | { mode: "coarse_mask_only" }
   | { mode: "hybrid_subpixel_from_prior" }
-  | { mode: "frozen_json_prior"; path: string };
+  | { mode: "frozen_json_prior"; path: string }
+  | { mode: "inline_prior"; proposal: PriorProposalWire };
 
 export interface AcceptanceGate {
   max_cross_track_rms_mm: number | null;
@@ -871,4 +872,143 @@ export interface PreviewSceneResponse {
   image_height: number;
   ik_warning?: string | null;
   stereo_rig?: StereoRigWire;
+}
+
+export type StudySplit = "dev" | "heldout";
+export type AcquisitionStatus = "success" | "wrong_object" | "no_object" | "gross_error";
+
+export interface MlSidecarStatus {
+  url: string;
+  connected: boolean;
+  default_backend?: string | null;
+  default_device?: string | null;
+  learned_available: boolean;
+  available_backends: string[];
+  error?: string | null;
+}
+
+export interface PriorProposalWire {
+  provider: string;
+  model_version: string;
+  license: string;
+  wall_ms: number;
+  confidence: number;
+  boundary_px: [number, number][];
+  closed: boolean;
+}
+
+export interface L1SceneCatalogEntry {
+  id: string;
+  split: StudySplit;
+  family: string;
+  target: "kidney" | "bracket";
+  text_prompt: string;
+  operator_click_px: [number, number];
+  seed: number;
+}
+
+export interface L1StudySummaryRow {
+  row: string;
+  prior_source: string;
+  prompt_kind: string;
+  n: number;
+  failures: number;
+  wrong_object: number;
+  no_object: number;
+  gross_error: number;
+  rms_mean_mm: number | null;
+  p95_mean_mm: number | null;
+  model_wall_ms_mean: number | null;
+}
+
+export interface L1GateOutcomeWire {
+  row: string;
+  comparator: string;
+  n: number;
+  failures: number;
+  comparator_failures: number;
+  learned_only_successes: number;
+  comparator_only_successes: number;
+  common_successes: number;
+  rms_mean_common_mm: number | null;
+  comparator_rms_mean_common_mm: number | null;
+  lower_failure_rate: boolean;
+  accuracy_not_degraded: boolean;
+  pass: boolean;
+  sign_test_p_value?: number | null;
+  failure_rate_wilson_95?: [number, number] | null;
+}
+
+export interface ManifestMethodWire {
+  provider: string;
+  prompt_kind: string;
+  models: { repo_id: string; revision: string; license: string }[];
+  device: string;
+}
+
+export interface L1StudyCatalog {
+  study_id: string;
+  label: string;
+  shading: "flat" | "lit";
+  include_q1a: boolean;
+  include_overlap: boolean;
+  scene_count: number;
+  scenes: L1SceneCatalogEntry[];
+  learned_methods: Record<string, ManifestMethodWire>;
+  summary_rows: L1StudySummaryRow[];
+  gate_outcomes: L1GateOutcomeWire[];
+}
+
+export interface L1MethodInspection {
+  method: string;
+  prior_source: string;
+  is_learned: boolean;
+  operator_input: string;
+  model_version: string;
+  license: string;
+  status: AcquisitionStatus;
+  rms_mm: number | null;
+  p95_mm: number | null;
+  model_wall_ms: number | null;
+  rust_wall_ms: number;
+  selected_point_px: [number, number] | null;
+  coarse_boundary_px: [number, number][];
+  refined_boundary_px: [number, number][];
+  proposal: PriorProposalWire | null;
+}
+
+export interface L1SceneInspection {
+  study_id: string;
+  scene_id: string;
+  split: StudySplit;
+  family: string;
+  target: "kidney" | "bracket";
+  text_prompt: string;
+  operator_click_px: [number, number];
+  width: number;
+  height: number;
+  png_base64: string;
+  true_boundary_px: [number, number][];
+  methods: L1MethodInspection[];
+}
+
+export interface LiveProposeRequest {
+  study: string;
+  scene_id: string;
+  backend: string;
+  device?: string;
+  label?: string;
+  click_px?: [number, number] | null;
+}
+
+export interface LiveProposeResponse {
+  proposal: PriorProposalWire;
+  inspection: L1MethodInspection;
+}
+
+export interface RunLearnedGuidanceRequest {
+  study: string;
+  scene_id: string;
+  method?: string;
+  proposal?: PriorProposalWire;
 }
