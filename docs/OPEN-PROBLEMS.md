@@ -40,11 +40,9 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Would answer it:** A scenario family that has both a slow perception bias and a real step in geometry, and a detector that separates the two.
 - **Serves:** G2, G4, L3.
 
-### T6 — The tier C rendering pipeline
-- **Question:** Which physically based renderer, scene description and material model can produce tier C frames in the existing replay-manifest format, at an acceptable cost?
-- **Why:** L2–L5, G6 and every appearance question depend on images where a name and an appearance mean something. `etendue-synth` cannot render arbitrary contours (`upstream-gaps.md`).
-- **Would answer it:** A spike that renders one E4 trajectory in tier C and reports tier B against tier C error on the same trajectory (R2 gate).
-- **Blocked by:** a renderer choice and licence check. **Serves:** R2, M3. **issue [#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)**
+### T6 — The tier C rendering pipeline (**resolved in Phase 3c**)
+- **Resolution:** Answered by Phase 3a–3c (`F24`, `SIM-0010`, `SIM-0011`): (1) in-process `Shading::Photometric` backed by shared `calib-light-physics` (`VitalyVorobyev/calib-light#18`, ADR 0014) provides fast CI-safe physical radiometry, GGX polarization, DoF, EMVA 1288 noise, and UR5e `ArmCapsule` occlusion (`F16`), and (2) `vg-cli export-blender` + `scripts/render_tier_c_blender.py` renders path-traced Tier C datasets in **Blender 5.2.2 LTS Cycles** (`METAL` GPU, `Raw` CMOS, `0.0001 px` Brown-Conrady5 alignment, real UR5e `.glb` links) replayed through `vg-cli replay-dataset --compare`. On the 15-frame E4 trajectory (`assets/datasets/e4_tier_c_cycles/`), all three tiers achieve `100.0%` coverage with mean perception errors of `0.017 mm` (Tier C Cycles), `0.053 mm` (Tier B Photometric), and `0.072 mm` (Tier B Lit).
+- **Solved:** R2, M3. **issue [#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)**
 
 ### T7 — Real data with an independent reference
 - **Question:** How should a tier R dataset be captured so that perception error can be measured against a reference that does not come from the method being tested? That covers capture, poses, calibration and the reference itself.

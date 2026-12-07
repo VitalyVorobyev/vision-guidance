@@ -2,6 +2,7 @@
 //! and parameter sweeps for `vision-guidance`.
 
 pub mod benchmark;
+pub mod blender_export;
 pub mod embedded_contract;
 pub mod frame_sink;
 pub mod hybrid_eval;
@@ -18,6 +19,10 @@ mod wall_clock;
 
 pub use benchmark::{
     BenchmarkEntry, BenchmarkReport, BenchmarkTier, format_benchmark_markdown, run_benchmark_suite,
+};
+pub use blender_export::{
+    BlenderCameraSpec, BlenderCellSpec, BlenderDistortionSpec, BlenderExportPaths,
+    BlenderFrameSpec, BlenderSceneExport, export_blender_trajectory,
 };
 pub use embedded_contract::{EmbeddedParityReport, ParityTolerance, compare_desktop_vs_device};
 pub use frame_sink::{CapturedEihFrame, EihFrameSink};
@@ -55,7 +60,8 @@ pub use pose_reach::{
     run_pose_reach, run_pose_reach_monte_carlo, run_pose_reach_with_sink, sample_draw,
 };
 pub use replay_dataset::{
-    ReplayDatasetManifest, ReplayFrameEntry, run_replay_dataset, write_synthetic_replay_dataset,
+    ReplayComparisonSummary, ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry,
+    compare_replay_logs, run_replay_dataset, write_synthetic_replay_dataset,
 };
 pub use runner::{
     InitialSceneState, UPSTREAM_PINS, editable_preset, resolve_initial_scene, run_scenario,
