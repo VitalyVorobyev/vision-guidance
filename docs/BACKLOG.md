@@ -12,9 +12,9 @@ IDs are stable. A closed item keeps its row, with status `done` and the PR. When
 
 ## Next up (4-Phase Plan after M2 & Calibrated Stereo)
 
-Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`)**, **Phase 2 (`F23`)**, **Phase 3 (`F24`/`R2`/`T6`)**, **Phase 4a (`L4/G6` Tier C baseline)**, and **Phase 4b (Uncertainty, Timing & Adaptive/Corridor Control: `T1`, `F7`, `F9`, `F10`, `SIM-0013`)** are complete. Next up:
+Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`)**, **Phase 2 (`F23`)**, **Phase 3 (`F24`/`R2`/`T6`)**, and **Phase 4 (`F25`, `4a–4c`: `SIM-0012`–`0014`)** are complete. Next up:
 
-1. **Phase 4c (`F25` Completion + `L4` ROI follow-up):** `L3/Q3a` sequence tracking + `Q9` `FoundationStereo` vs. calibrated stereo on Tier C metal + `MEANDER MapMaker` (`LIT-003`) supervisory assistant + `L4` Stage-2 ROI zoom (`SIM-0012` follow-up) + Continual RSI harness (`scripts/rsi_loop.py`).
+1. **Later (`R3`, `T7`, `T8`, `Q8`):** Tier R real camera capture replay, remaining open calibration/robustness items (`F1–F6`, `F11–F14`, `T1` stereo uncertainty), contour-regularized sub-2 mm `L4` transfer, and embedded i.MX95 deployment/timing (`E2`→`E4`).
 
 ## Defects (H)
 
@@ -93,7 +93,7 @@ Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`
 | F22 | Guidance Studio stereo rig selector, 3D wrist/ceiling stereo frusta & baseline bar, and side-by-side `L \| R` camera viewport with epipolar overlays. | guidance stereo | server, web | M | done (Stereo PR 3) | [#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81) |
 | F23 | Studio `Vision Lab` workspace (`S7`): offline frozen ML prior explorer (`SAM 2.1`, `SAM 3`, `DINOv3`) and optional live `vg-ml-server` bridge driving closed-loop `G1`/`G2` runs. | phase 2, learned vision | server, web, ml | L | done (Phase 2) | — |
 | F24 | Shared photometric rendering with `../calib-light` (radiometry, GGX BRDF/polarization, DoF, EMVA 1288, UR5e occlusion/shadows `F16`) + Blender Cycles offline Tier C dataset pipeline (`R2`, `T6`): `vg-cli export-blender`, `scripts/render_tier_c_blender.py` (`Blender 5.2.2 LTS` Cycles, `0.0001 px` alignment), `assets/datasets/e4_tier_c_cycles/` + `tier_c_replay.rs`, and `replay-dataset --compare` (`SIM-0010`, `SIM-0011`). | phase 3, tier c | sim, calib-light, eval | L | done (Phase 3a–3c) | — |
-| F25 | Modern ML & control research tracks: `Perception Encoder` vs. `DINOv3` `L4` variant transfer (**Phase 4a done, `SIM-0012`**), uncertainty/timing & `BoundMPC`/FOV governor/Adaptive IBVS (**Phase 4b done, `SIM-0013`**), plus `L3` sequence tracking, `FoundationStereo` (`Q9`), `MEANDER MapMaker` (`LIT-003`), and Continual RSI (**Phase 4c next**). | phase 4, research | ml, perception, control | L | in progress (4a + 4b done) | — |
+| F25 | Modern ML & control research tracks: `Perception Encoder` vs. `DINOv3` `L4` Tier C transfer + Stage-2 ROI zoom (`SIM-0012`, `SIM-0014`), uncertainty/timing + `BoundMPC`/`FovGovernor`/`AdaptiveIbvs` (`SIM-0013`), `L3/Q3a` sequence tracking, `Q9` Tier C Cycles brushed-steel stereo, `MEANDER MapMaker` (`LIT-003`) supervisory UI/API, and Continual RSI harness (`scripts/rsi_loop.py`). | phase 4, research | ml, perception, control | L | done (Phase 4a–4c) | — |
 
 ## Re-baselined gates
 

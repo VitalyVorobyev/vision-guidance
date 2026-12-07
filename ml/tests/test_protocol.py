@@ -103,3 +103,34 @@ def test_propose_honors_explicit_backend_and_device_override(monkeypatch: pytest
     assert resp.status_code == 200
     parsed = PriorProposal.model_validate(resp.json())
     assert parsed.provider == "numpy_coarse_segment"
+
+
+def test_mapmaker_diagnose_endpoint_synthesizes_top_finding() -> None:
+    payload = {
+        "schema": "vg-mapmaker/1",
+        "scenario": "e4_active_glare_avoidance",
+        "text_map": "MEANDER-MAPMAKER v1 scenario=e4_active_glare_avoidance",
+        "findings": [
+            {
+                "code": "glare_or_low_quality",
+                "severity": "warning",
+                "title": "Degraded Edge Support / Specular Glare",
+                "evidence": "min_quality=0.210, max_sigma_lat=2.40 mm.",
+            }
+        ],
+        "recommended_actions": [
+            {
+                "id": "switch_wrist_stereo_or_cross_pol",
+                "label": "Switch to Wrist Stereo / Cross-Polarized Lighting",
+                "rationale": "Suppresses specular bloom.",
+                "config_patch": {"stereo_rig": "wrist_stereo"},
+            }
+        ],
+    }
+    resp = TestClient(app).post("/diagnose", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["mode"] == "deterministic_mapmaker_synthesizer"
+    assert body["finding_count"] == 1
+    assert "Degraded Edge Support" in body["headline"]
+    assert body["priority_action"]["id"] == "switch_wrist_stereo_or_cross_pol"

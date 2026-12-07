@@ -8,6 +8,7 @@ import type {
   L4StudyCatalog,
   LiveProposeRequest,
   LiveProposeResponse,
+  MapMakerReport,
   McResponse,
   MlSidecarStatus,
   PoseCompareResponse,
@@ -147,4 +148,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ scene_id, method }),
     }),
+
+  mapmaker: (runId: string) =>
+    requestJson<MapMakerReport>(`/api/runs/${encodeURIComponent(runId)}/mapmaker`),
 };

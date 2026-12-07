@@ -1,6 +1,6 @@
 {
   "schema": "vg-l4-prior-manifest/1",
-  "exported_utc": "2026-12-07T09:55:42Z",
+  "exported_utc": "2026-12-07T13:48:12Z",
   "methods": {
     "pe_core_s16_interm": {
       "provider": "pe_core_s16_timm",
@@ -66,6 +66,41 @@
         "pillow": "11.3.0"
       }
     },
+    "pe_core_s16_interm_roi": {
+      "provider": "pe_core_s16_timm_roi_stage2",
+      "layer_index": 6,
+      "repo_id": "timm/vit_pe_core_small_patch16_384.fb",
+      "revision": "255fa76e26fdf8daa47e0d607da46b7051879045",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/timm/vit_pe_core_small_patch16_384.fb",
+      "restrictions": "Model card metadata: `license: apache-2.0`; Meta Perception Encoder PE-Core-S/16.",
+      "gated": false,
+      "weights_file": "model.safetensors",
+      "weights_sha256": "b07ccd4489dcef7e1d2f3878a8232eb2457ba5b2d2086bd1512def4644cbfdda",
+      "device": "mps",
+      "dtype": "float32",
+      "angles_deg": [
+        -36.0,
+        -18.0,
+        0.0,
+        18.0,
+        36.0
+      ],
+      "upsample_grid": 72,
+      "temperature": 0.05,
+      "libraries": {
+        "python": "3.13.12",
+        "platform": "Darwin arm64",
+        "torch": "2.15.0",
+        "transformers": "5.25.1",
+        "huggingface_hub": "2.5.0",
+        "numpy": "2.5.5",
+        "pillow": "11.3.0"
+      },
+      "stage": "two_stage_roi_zoom",
+      "local_radius_px": 38.0,
+      "roi_pad_frac": 0.34
+    },
     "dinov3_vits16_interm": {
       "provider": "dinov3_vits16_hf",
       "layer_index": 8,
@@ -129,6 +164,41 @@
         "numpy": "2.5.5",
         "pillow": "11.3.0"
       }
+    },
+    "dinov3_vits16_interm_roi": {
+      "provider": "dinov3_vits16_hf_roi_stage2",
+      "layer_index": 8,
+      "repo_id": "facebook/dinov3-vits16-pretrain-lvd1689m",
+      "revision": "114c1379950215c8b35dfcd4e90a5c251dde0d32",
+      "license": "DINOv3 License",
+      "license_url": "https://ai.meta.com/resources/models-and-libraries/dinov3-license",
+      "restrictions": "Model card metadata: `license: other`, `license_name: dinov3-license`; LICENSE.md titled 'DINOv3 License', last updated August 19, 2025. Gated repository (access request, manual approval). Section 1.b.v prohibits use for activities subject to ITAR or end uses prohibited by Trade Controls, 'including those related to military or warfare purposes, nuclear industries or applications, espionage, or the development or use of guns or illegal weapons'. Redistribution must carry a copy of the agreement.",
+      "gated": true,
+      "weights_file": "model.safetensors",
+      "weights_sha256": "4610ad75edef83e75afdebf162d148dc628045ea6cbb83d67d4708c709c4f91d",
+      "device": "mps",
+      "dtype": "float32",
+      "angles_deg": [
+        -36.0,
+        -18.0,
+        0.0,
+        18.0,
+        36.0
+      ],
+      "upsample_grid": 72,
+      "temperature": 0.05,
+      "libraries": {
+        "python": "3.13.12",
+        "platform": "Darwin arm64",
+        "torch": "2.15.0",
+        "transformers": "5.25.1",
+        "huggingface_hub": "2.5.0",
+        "numpy": "2.5.5",
+        "pillow": "11.3.0"
+      },
+      "stage": "two_stage_roi_zoom",
+      "local_radius_px": 38.0,
+      "roi_pad_frac": 0.34
     }
   },
   "dev_layer_sweep": [

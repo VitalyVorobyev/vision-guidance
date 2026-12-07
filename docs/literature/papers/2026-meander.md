@@ -6,7 +6,7 @@ year: 2026
 venue: "arXiv:2612.02737 (Google DeepMind, Caltech)"
 url: "https://arxiv.org/abs/2612.02737"
 topics: [vlm, spatial-reasoning, supervisory-control, geometry]
-status: summarized
+status: integrated
 relevance: high
 maps_to: [supervisory-vlm, T3]
 ---

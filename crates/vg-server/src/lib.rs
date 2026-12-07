@@ -26,15 +26,15 @@ use vg_core::{
 use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
     L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, L4SceneInspection,
-    L4StudyCatalog, LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance,
-    PriorProposal, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset,
-    SweepPoint, TaskPrompt, UncertaintyPolicy, build_closed_loop_config_for_l1_scene,
-    build_g6_run_config_for_l4_scene, compare_logs, editable_preset,
-    evaluate_live_prior_on_l1_scene, extract_external_overlay_for_run, inspect_l1_scene,
-    inspect_l4_scene, l1_study_catalog, l4_catalog, list_scenarios, load_frozen_l1_proposal,
-    render_l1_scene_gray, resolve_initial_scene, run_pose_reach_monte_carlo,
-    run_pose_reach_with_sink, run_scenario_with_frame_sink, run_sweep, scene_shape_for_config,
-    surface_for_scenario,
+    L4StudyCatalog, LawVariant, MapMakerReport, MonteCarloReport, PoseReachMetrics,
+    PoseReachReport, PoseTolerance, PriorProposal, ScenarioConfig, ScenarioDescriptor,
+    ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, TaskPrompt, UncertaintyPolicy,
+    build_closed_loop_config_for_l1_scene, build_g6_run_config_for_l4_scene, build_mapmaker_report,
+    compare_logs, editable_preset, evaluate_live_prior_on_l1_scene,
+    extract_external_overlay_for_run, inspect_l1_scene, inspect_l4_scene, l1_study_catalog,
+    l4_catalog, list_scenarios, load_frozen_l1_proposal, render_l1_scene_gray,
+    resolve_initial_scene, run_pose_reach_monte_carlo, run_pose_reach_with_sink,
+    run_scenario_with_frame_sink, run_sweep, scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
@@ -2359,6 +2359,20 @@ async fn stereo_frame_handler(
     Ok(Json(resp))
 }
 
+async fn mapmaker_handler(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Result<Json<MapMakerReport>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let report = build_mapmaker_report(&cached.log);
+    Ok(Json(report))
+}
+
 /// One link's visual mesh in a [`RobotInfo`].
 #[derive(Clone, Debug, Serialize)]
 pub struct RobotVisualInfo {
@@ -2832,6 +2846,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/api/runs/{run_id}/stereo-frame/{step_index}",
             get(stereo_frame_handler),
         )
+        .route("/api/runs/{run_id}/mapmaker", get(mapmaker_handler))
         .route("/api/robot", get(robot_info_handler))
         .route("/api/robot/assets/{*path}", get(robot_asset_handler))
         .route("/api/cell/textures/{name}", get(cell_texture_handler))

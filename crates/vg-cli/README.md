@@ -29,6 +29,8 @@ Add `--release` for speed: the closed-loop E4 run takes about 5 s in a debug bui
 | `export-blender <scenario> [--seed N] [--frames 15] --out DIR` | Export exact workcell geometry, camera intrinsics/distortion, UR5e link poses (`blender_scene.json`), and matched `tier_b_lit/` + `tier_b_photometric/` datasets for `scripts/render_tier_c_blender.py`. |
 | `l4-export-spec --out DIR` | Export `L4` part-variant specification (`scenes.json`, `blender_spec.json`, `ground_truth.json`) for `scripts/render_l4_variants_blender.py`. |
 | `l4-eval [--dataset DIR] [--priors DIR] [--split dev\|heldout\|all] [--out report.json]` | Score `classical_similarity` vs. frozen `PE-Core` & `DINOv3` correspondence + Rust subpixel snapping on Tier C variants. |
+| `l3-export-seq --out DIR` | Export deterministic 24-frame `L3/Q3a` sequence tracking dataset (`sequence.json`, `ground_truth.json`, `frames/`). |
+| `l3-eval [--dataset DIR] [--priors DIR]` | Score `classical_template_seq` vs. frozen `vg-l3-proposals/1` sequence trackers on visible coverage, occlusion rejection, & re-acquisition. |
 | `replay-dataset --manifest manifest.json [--compare baseline_manifest.json] [--out log.json]` | Replay a PNG dataset (`SyntheticImage` Tier B, `PhysicallyRendered` Tier C, or real Tier R) and optionally compare perception accuracy & coverage against a baseline dataset. |
 | `diff-embedded --desktop a.json --device b.json` | Compare two logs against the desktop-vs-device tolerances. No device log exists yet. |
 

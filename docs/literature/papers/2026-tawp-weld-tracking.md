@@ -6,7 +6,7 @@ year: 2026
 venue: "Journal of Manufacturing Processes (doi:10.1016/j.jmapro.2025/26, PII: S152661252600530X)"
 url: "https://www.sciencedirect.com/science/article/abs/pii/S152661252600530X"
 topics: [weld-tracking, laser-seam, real-time-tracking, industrial-robotics]
-status: summarized
+status: evaluated
 relevance: high
 maps_to: [G3, L3]
 ---

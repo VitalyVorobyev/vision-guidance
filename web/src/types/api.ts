@@ -1139,3 +1139,48 @@ export interface L4SceneInspection {
   true_outer_boundary_px: [number, number][];
   methods: L4MethodInspection[];
 }
+
+export type MapMakerSeverity = "info" | "warning" | "critical";
+
+export interface MapMakerFinding {
+  code: string;
+  severity: MapMakerSeverity;
+  title: string;
+  evidence: string;
+  step_range?: [number, number] | null;
+}
+
+export interface SupervisorAction {
+  id: string;
+  label: string;
+  rationale: string;
+  config_patch: Record<string, unknown>;
+}
+
+export interface MapMakerTelemetryDigest {
+  usable_obs_pct: number;
+  lost_or_clipped_pct: number;
+  mean_quality: number;
+  min_quality: number;
+  peak_age_ms: number;
+  mean_age_ms: number;
+  max_sigma_lat_mm?: number | null;
+  min_manipulability: number;
+  saturation_pct: number;
+  hold_or_stop_pct: number;
+  max_epipolar_residual_px?: number | null;
+  recovery_events: number;
+  assumed_cam_path_span_mm: [number, number, number];
+}
+
+export interface MapMakerReport {
+  schema: string;
+  scenario: string;
+  fidelity: FidelityTier;
+  steps: number;
+  sim_duration_s: number;
+  telemetry_digest: MapMakerTelemetryDigest;
+  text_map: string;
+  findings: MapMakerFinding[];
+  recommended_actions: SupervisorAction[];
+}

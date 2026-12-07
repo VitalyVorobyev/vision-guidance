@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from typing import Any
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 import uvicorn
 
 from .backends import LEARNED_BACKENDS, get_backend
@@ -54,6 +56,40 @@ def propose(req: ProposeRequest) -> PriorProposal:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class MapMakerDiagnoseRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    scenario: str
+    text_map: str = ""
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+    recommended_actions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@app.post("/diagnose")
+def diagnose(req: MapMakerDiagnoseRequest) -> dict[str, Any]:
+    """Synthesize a deterministic supervisory diagnosis from a truth-free MEANDER MapMaker report."""
+    sev_rank = {"critical": 2, "warning": 1, "info": 0}
+    sorted_findings = sorted(
+        req.findings, key=lambda f: sev_rank.get(str(f.get("severity", "info")), 0), reverse=True
+    )
+    top = sorted_findings[0] if sorted_findings else None
+    top_action = req.recommended_actions[0] if req.recommended_actions else None
+    if top is None:
+        headline = f"{req.scenario}: nominal telemetry"
+        explanation = "No observable stress episodes detected in the MapMaker telemetry digest."
+    else:
+        headline = f"{req.scenario}: {top.get('title', top.get('code', 'finding'))}"
+        explanation = str(top.get("evidence", ""))
+    return {
+        "mode": "deterministic_mapmaker_synthesizer",
+        "scenario": req.scenario,
+        "headline": headline,
+        "explanation": explanation,
+        "priority_action": top_action,
+        "finding_count": len(req.findings),
+    }
 
 
 def main() -> None:

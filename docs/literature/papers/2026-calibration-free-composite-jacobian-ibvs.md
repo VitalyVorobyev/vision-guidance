@@ -6,7 +6,7 @@ year: 2026
 venue: "Control Engineering Practice"
 url: "https://www.sciencedirect.com/science/article/abs/pii/S0967066126003102"
 topics: [visual-servoing, ibvs, adaptive-jacobian, calibration-free]
-status: summarized
+status: evaluated
 relevance: high
 maps_to: [G1, Q5]
 ---

@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: Phase 4a `L4 / G6` Variant Transfer on Tier C (`2026-12-07`, `F25`, `Q4`, `LIT-002`, `SIM-0012`) — added parametric L-bracket Tier C Cycles dataset (`25` RGB frames, `0.0000 px` alignment), `vg-eval::variant_transfer` + `vg-cli l4-{export-spec,eval}`, `PE-Core-S/16` (`L6` vs `L12`) & `DINOv3 ViT-S/16` (`L8` vs `L12`) vs `classical_similarity`, Vision Lab `L4 Variant Transfer` workspace + one-click `G6` teach-and-repeat, and `SIM-0012`. Preceded by Phase 3c (`R2`/`T6`, PR #89) and Phase 3a/3b (`F24`/`F16`, ADR 0014).
+Last updated: Phase 4c (`F25` Completion, `2026-12-07`, `SIM-0014`) — added `L4` Stage-2 ROI zoom (`dinov3_vits16_interm_roi` `5.82/5.81 mm`, `11/5/0`; `pe_core_s16_interm_roi` `9.01/8.89 mm`), `L3/Q3a` sequence tracking (`vg-cli l3-{export-seq,eval}`, `78.9%` DINOv3 ROI+Kabsch vs `84.2%` classical), `Q9` Tier C Cycles brushed-steel stereo (`z=60.71 mm`, `0.719 mm` / `1.441°`), truth-free `MEANDER MapMaker` (`GET /api/runs/{id}/mapmaker` + Studio `MapMakerTab`), and Continual RSI harness (`scripts/rsi_loop.py`). Preceded by Phase 4b (`T1/F9/F10/F7`, `SIM-0013`) and Phase 4a (`SIM-0012`).
 
 ## Evidence Level (read this first)
 
@@ -467,14 +467,25 @@ Pre-registered in [`l4-gate-preregistration.md`](../research/l4-gate-preregistra
 | Method | Block | Success (Wilson 95%) | Raw Err (mm) | Snapped Err (mm) | Wrong (`> 3.5 mm`) | vs `classical_similarity` (W/L/T, p) | Gate |
 |---|---:|---|---:|---:|---:|---|:---:|
 | `classical_similarity` | — | **2/16** (`12.5%` `[3.5%, 36.0%]`) | 11.59 | 10.53 | 62.1% | comparator | base |
-| `dinov3_vits16_interm` | L8 | 0/16 (`0.0%` `[0.0%, 19.4%]`) | **7.38** | **6.58** | **59.0%** | **10/6/0** (`p=0.4545`) | fail |
+| `dinov3_vits16_interm` | L8 | 0/16 (`0.0%` `[0.0%, 19.4%]`) | 7.38 | 6.58 | 59.0% | 10/6/0 (`p=0.4545`) | fail |
+| `dinov3_vits16_interm_roi` (**Phase 4c**) | L8 | 0/16 (`0.0%` `[0.0%, 19.4%]`) | **5.82** | **5.81** | **55.9%** | **11/5/0** (`p=0.2101`) | fail |
 | `dinov3_vits16_final` | L12 | 0/16 (`0.0%`) | 9.59 | 8.84 | 71.5% | 8/8/0 (`p=1.0000`) | fail |
 | `pe_core_s16_interm` | L6 | 0/16 (`0.0%`) | 10.29 | 9.62 | 70.3% | 7/9/0 (`p=0.8036`) | fail |
+| `pe_core_s16_interm_roi` (**Phase 4c**) | L6 | 0/16 (`0.0%`) | 9.01 | 8.89 | 62.1% | 10/6/0 (`p=0.4545`) | fail |
 | `pe_core_s16_final` | L12 | 0/16 (`0.0%`) | 29.73 | 28.89 | 91.0% | 2/14/0 (`p=0.0042`) | fail |
 
-**Findings:** (1) Strongly confirms `LIT-002`: extracting intermediate block `L6` in `PE-Core-S/16` slashes error by `2.89×` on `heldout` (`29.73 -> 10.29 mm`) and `3.50×` on `dev` (`27.02 -> 7.73 mm`) over final block `L12`, and `DINOv3 L8` (`6.58 mm` snapped) beats `L12` (`8.84 mm`) and cuts mean error vs `classical_similarity` (`10.53 mm`). (2) Honest negative on the pre-registered `N=16` gate: uncropped whole-image `384×384` inference (`24×24` grid, `~20 mm` per patch) floors precision around `~6.6 mm`, above the `<= 2.0 mm` / `<= 12.5%` threshold; solving `L4` at gate level motivates Stage-2 ROI crop zoom or `PE-Spatial-S16-512`. Closed-loop `G6` teach-and-repeat (`POST /api/learned/l4/run-guidance`) executes cleanly in Studio (`> 50%` coverage in `l4_variant_transfer.rs`).
+**Findings:** (1) Strongly confirms `LIT-002`: extracting intermediate block `L6` in `PE-Core-S/16` slashes error by `2.89×` on `heldout` (`29.73 -> 10.29 mm`) and `3.50×` on `dev` (`27.02 -> 7.73 mm`) over final block `L12`, and `DINOv3 L8` (`6.58 mm` snapped) beats `L12` (`8.84 mm`) and cuts mean error vs `classical_similarity` (`10.53 mm`). (2) Adding **Stage-2 tight ROI zoom** (`dinov3_vits16_interm_roi`, `pe_core_s16_interm_roi`, Phase 4c) cuts raw & snapped error across both backbones (`7.38 -> 5.82 mm` and `10.29 -> 9.01 mm`; `11/5/0` vs classical), while unconstrained per-patch cosine peaks still fall short of `<= 2.0 mm` (`0/16`, `p=0.2101`), pointing next toward contour-topology regularization or spatial backbones (`PE-Spatial-S16-512`). Closed-loop `G6` teach-and-repeat (`POST /api/learned/l4/run-guidance`) executes cleanly in Studio (`> 50%` coverage in `l4_variant_transfer.rs`).
 
-Not done: Tier R real images; Stage-2 ROI zoom for `L4`; `L3` sequence tracking; embedded-device timing.
+### Phase 4c — `L3 / Q3a` Sequence Tracking, `Q9` Tier C Stereo, `MEANDER MapMaker`, & RSI (`SIM-0014`)
+
+- **`L3 / Q3a` Sequence Tracking (`assets/datasets/l3_occlusion_seq/`, 24 frames: 19 visible, 5 occluded `9..13`, 3 glare `17..19`, `vg-cli l3-eval`, `--release`):**
+  - `classical_template_seq`: **`16/19` (`84.2%` `[62.4%, 94.5%]`)**, `Mean Err 1.399 mm`, `P95 1.558 mm`, `100.0%` occlusion reject, `1`-frame re-acquisition, `5.00 ms` mean latency (cleanly drops the 3 heavy coaxial glare frames).
+  - `dinov3_vits16_l8_seq` (`L8`, Stage-2 ROI + weighted 2D Kabsch + `0.85` cosine occlusion gate, Apple MPS): **`15/19` (`78.9%` `[56.7%, 91.5%]`)**, `Mean Err 4.153 mm`, `P95 13.695 mm`, `100.0%` occlusion reject (`0.701–0.728` occluded vs `>= 0.916` visible), `1`-frame re-acquisition, `95.19 ms` mean latency (up from `4/19 = 21.1%`, `6.576 mm`, `0.0%` rejection without ROI+Kabsch+gate).
+- **`Q9` Tier C Cycles Calibrated Stereo (`assets/datasets/q9_stereo_tier_c/`, Blender 5.2.2 LTS Cycles `METAL`, `64 spp`, `3.05 s`, `+60 mm / [6°, -4°]` brushed-steel L-bracket, `crates/vg-eval/tests/q9_tier_c_stereo.rs`):** `measure_stereo_part_pose` recovers **`z_est = 60.71 mm`**, **`pos_err = 0.719 mm`**, **`rot_err = 1.441°`**, whereas monocular `z_table = 0` lift fails the scale deviation gate (`999 mm`). (`FoundationStereo` `LIT-019` CUDA-only ops remain unavailable on Apple MPS.)
+- **`MEANDER MapMaker` (`LIT-003`, `mapmaker.rs`, `GET /api/runs/{run_id}/mapmaker`, `POST /diagnose`, Studio `MapMakerTab.tsx`):** Verified strictly truth-free by byte-identical JSON invariance under arbitrary mutations to `true_world_se3_*`, `TaskError`, and `nees`.
+- **Continual RSI Harness (`LIT-001`, `scripts/rsi_loop.py`):** Verified via `status` (`13` SIM entries, `6` anti-repeat guards) and `ml/tests/test_rsi_loop.py`.
+
+Not done: Tier R real images; embedded-device timing; sub-2 mm contour-regularized L4 matching.
 
 ## Robot meshes in the Studio (roadmap R1; visual only, no effect on any result)
 

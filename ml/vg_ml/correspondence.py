@@ -68,6 +68,77 @@ def letterbox_square_rgb(
     return canvas, (scale, float(pad_x), float(pad_y))
 
 
+def compute_robust_roi_box(
+    points_xy: np.ndarray,
+    img_hw: tuple[int, int],
+    pad_frac: float = 0.30,
+    min_size_px: float = 64.0,
+) -> tuple[int, int, int, int]:
+    """Compute a padded square ROI box `(u0, v0, u1, v1)` around `points_xy` with MAD outlier trimming."""
+    h_img, w_img = int(img_hw[0]), int(img_hw[1])
+    pts = np.asarray(points_xy, dtype=np.float64)
+    if len(pts) == 0:
+        side = min(h_img, w_img)
+        u0 = max(0, (w_img - side) // 2)
+        v0 = max(0, (h_img - side) // 2)
+        return (u0, v0, u0 + side, v0 + side)
+
+    if len(pts) >= 6:
+        med = np.median(pts, axis=0)
+        q75 = np.percentile(pts, 75, axis=0)
+        q25 = np.percentile(pts, 25, axis=0)
+        iqr = np.maximum(q75 - q25, 12.0)
+        inliers = np.all(np.abs(pts - med[None, :]) <= 2.2 * iqr[None, :], axis=1)
+        if int(inliers.sum()) >= max(4, len(pts) // 2):
+            pts = pts[inliers]
+
+    min_xy = pts.min(axis=0)
+    max_xy = pts.max(axis=0)
+    span = float(max(max_xy[0] - min_xy[0], max_xy[1] - min_xy[1], min_size_px))
+    side = min(float(min(h_img, w_img)), span * (1.0 + 2.0 * pad_frac))
+    cx, cy = (min_xy + max_xy) * 0.5
+    u0 = float(np.clip(cx - 0.5 * side, 0.0, max(0.0, float(w_img) - side)))
+    v0 = float(np.clip(cy - 0.5 * side, 0.0, max(0.0, float(h_img) - side)))
+    u1 = min(w_img, int(round(u0 + side)))
+    v1 = min(h_img, int(round(v0 + side)))
+    return (int(round(u0)), int(round(v0)), max(u1, int(round(u0)) + 16), max(v1, int(round(v0)) + 16))
+
+
+def crop_square_roi_rgb(
+    rgb: np.ndarray,
+    box_uv: tuple[int, int, int, int],
+    out_size: int = 384,
+) -> tuple[np.ndarray, tuple[float, float, float, float]]:
+    """Crop `[u0:u1, v0:v1]` and resize to `(out_size, out_size, 3)`, returning `(roi, (sx, sy, u0, v0))`."""
+    u0, v0, u1, v1 = box_uv
+    arr = np.asarray(rgb, dtype=np.uint8)
+    crop = arr[v0:v1, u0:u1]
+    ch, cw = crop.shape[:2]
+    resized = np.asarray(
+        Image.fromarray(crop).resize((out_size, out_size), Image.Resampling.BICUBIC),
+        dtype=np.uint8,
+    )
+    sx = float(out_size) / float(max(cw, 1))
+    sy = float(out_size) / float(max(ch, 1))
+    return resized, (sx, sy, float(u0), float(v0))
+
+
+def map_points_to_roi(
+    pts_uv: np.ndarray, roi_xform: tuple[float, float, float, float]
+) -> np.ndarray:
+    sx, sy, u0, v0 = roi_xform
+    pts = np.asarray(pts_uv, dtype=np.float64)
+    return np.stack([(pts[:, 0] - u0) * sx, (pts[:, 1] - v0) * sy], axis=-1)
+
+
+def unmap_points_from_roi(
+    pts_roi: np.ndarray, roi_xform: tuple[float, float, float, float]
+) -> np.ndarray:
+    sx, sy, u0, v0 = roi_xform
+    pts = np.asarray(pts_roi, dtype=np.float64)
+    return np.stack([pts[:, 0] / sx + u0, pts[:, 1] / sy + v0], axis=-1)
+
+
 def rotate_rgb_and_points(
     rgb: np.ndarray, keypoints_xy: np.ndarray, angle_deg: float
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -226,6 +297,99 @@ def transfer_keypoints_from_feature_maps(
 
     assert best_out is not None
     return best_out
+
+
+def transfer_keypoints_two_stage_roi(
+    ref_rgb: np.ndarray,
+    ref_kp_uv: np.ndarray,
+    var_rgb: np.ndarray,
+    stage1_pred_uv: np.ndarray,
+    stage1_angle_deg: float,
+    extract_fn: Any,
+    roi_size: int = 384,
+    upsample_size: int = 72,
+    local_radius_px: float = 38.0,
+    angle_offsets: tuple[float, ...] = (-12.0, -6.0, 0.0, 6.0, 12.0),
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Refine coarse Stage-1 keypoints inside tight padded square ROIs around ref & predicted part."""
+    ref_box = compute_robust_roi_box(ref_kp_uv, ref_rgb.shape[:2], pad_frac=0.30, min_size_px=72.0)
+    ref_roi_rgb, ref_xform = crop_square_roi_rgb(ref_rgb, ref_box, out_size=roi_size)
+    ref_kp_roi = map_points_to_roi(ref_kp_uv, ref_xform)
+
+    var_box = compute_robust_roi_box(stage1_pred_uv, var_rgb.shape[:2], pad_frac=0.34, min_size_px=76.0)
+    var_roi_rgb, var_xform = crop_square_roi_rgb(var_rgb, var_box, out_size=roi_size)
+    var_feat_roi = extract_fn(var_roi_rgb)
+    var_up = upsample_feature_map(var_feat_roi, (upsample_size, upsample_size))
+    c, hu, wu = var_up.shape
+    var_flat = var_up.reshape(c, hu * wu)
+
+    scale_u = float(roi_size) / float(wu)
+    scale_v = float(roi_size) / float(hu)
+    stage1_roi = map_points_to_roi(stage1_pred_uv, var_xform)
+    rad_roi_u = local_radius_px * var_xform[0]
+    rad_roi_v = local_radius_px * var_xform[1]
+    yy, xx = np.meshgrid(np.arange(hu), np.arange(wu), indexing="ij")
+    uc_grid = (xx + 0.5) * scale_u - 0.5
+    vc_grid = (yy + 0.5) * scale_v - 0.5
+
+    best_score = -1e9
+    best_preds_orig: np.ndarray | None = None
+    best_confs: np.ndarray | None = None
+    best_ang = stage1_angle_deg
+
+    for d_ang in angle_offsets:
+        ang = stage1_angle_deg + d_ang
+        rot_roi, rot_kp_roi = rotate_rgb_and_points(ref_roi_rgb, ref_kp_roi, ang)
+        ref_feat = extract_fn(rot_roi)
+        ref_up = upsample_feature_map(ref_feat, (hu, wu))
+        q_desc = sample_feature_map_bilinear(ref_up, rot_kp_roi, (roi_size, roi_size))
+        sim_all = (q_desc @ var_flat).reshape(len(ref_kp_uv), hu, wu)
+
+        preds_roi = np.zeros((len(ref_kp_uv), 2), dtype=np.float64)
+        confs = np.zeros(len(ref_kp_uv), dtype=np.float64)
+        peak_sims = np.zeros(len(ref_kp_uv), dtype=np.float64)
+
+        for k in range(len(ref_kp_uv)):
+            # Constrain search locally around Stage-1 prediction to block cross-leg teleports.
+            du = (uc_grid - stage1_roi[k, 0]) / max(rad_roi_u, 1e-6)
+            dv = (vc_grid - stage1_roi[k, 1]) / max(rad_roi_v, 1e-6)
+            local_mask = (du * du + dv * dv) <= 1.0
+            smap = np.where(local_mask, sim_all[k], -2.0)
+
+            flat_idx = int(np.argmax(smap))
+            py, px = divmod(flat_idx, wu)
+            peak = float(smap[py, px])
+            peak_sims[k] = peak
+
+            y0 = max(0, py - 3)
+            y1 = min(hu, py + 4)
+            x0 = max(0, px - 3)
+            x1 = min(wu, px + 4)
+            patch = smap[y0:y1, x0:x1]
+            logits = (patch - peak) / 0.05
+            w_patch = np.exp(np.clip(logits, -40.0, 0.0))
+            w_sum = float(w_patch.sum())
+            if w_sum > 1e-9:
+                ys = np.arange(y0, y1, dtype=np.float64)[:, None]
+                xs = np.arange(x0, x1, dtype=np.float64)[None, :]
+                cy_f = float((w_patch * ys).sum() / w_sum)
+                cx_f = float((w_patch * xs).sum() / w_sum)
+            else:
+                cy_f, cx_f = float(py), float(px)
+
+            preds_roi[k, 0] = (cx_f + 0.5) * scale_u - 0.5
+            preds_roi[k, 1] = (cy_f + 0.5) * scale_v - 0.5
+            confs[k] = max(0.0, min(1.0, 0.5 * (peak + 1.0)))
+
+        score = float(peak_sims.mean())
+        if score > best_score:
+            best_score = score
+            best_preds_orig = unmap_points_from_roi(preds_roi, var_xform)
+            best_confs = confs
+            best_ang = ang
+
+    assert best_preds_orig is not None and best_confs is not None
+    return best_preds_orig, best_confs, best_ang
 
 
 class _BaseViTFeatureExtractor:
@@ -401,10 +565,12 @@ def export_l4_study(
     dev_scenes = [s for s in scenes_index["scenes"] if s["split"] == "dev"]
     all_scenes = scenes_index["scenes"]
 
-    # Load images + letterbox once.
+    # Load raw RGB + letterbox once.
+    scene_raw: dict[str, np.ndarray] = {}
     scene_sq: dict[str, tuple[np.ndarray, tuple[float, float, float], tuple[float, float, float, float]]] = {}
     for s in all_scenes:
         im = np.asarray(Image.open(dataset_dir / s["image_path"]).convert("RGB"), dtype=np.uint8)
+        scene_raw[s["id"]] = im
         sq, (sc, px, py) = letterbox_square_rgb(im, 384)
         valid_box = (px, py, px + w_img * sc - 1.0, py + h_img * sc - 1.0)
         scene_sq[s["id"]] = (sq, (sc, px, py), valid_box)
@@ -487,8 +653,19 @@ def export_l4_study(
                 export_specs.insert(0, (f"{ext.key}_interm", int(best_nonfinal["layer_index"])))
 
         export_layers = sorted({l for _, l in export_specs})
+        roi_method = f"{ext.key}_interm_roi"
         for method_name, _ in export_specs:
             (out_dir / method_name).mkdir(parents=True, exist_ok=True)
+        (out_dir / roi_method).mkdir(parents=True, exist_ok=True)
+
+        # Pre-cache Stage-2 rotated ROI reference features at the frozen intermediate block `best_layer`.
+        ref_roi_box = compute_robust_roi_box(ref_kp, ref_rgb.shape[:2], pad_frac=0.30, min_size_px=72.0)
+        ref_roi_rgb, ref_xform = crop_square_roi_rgb(ref_rgb, ref_roi_box, out_size=384)
+        ref_kp_roi = map_points_to_roi(ref_kp, ref_xform)
+        roi_ref_cache: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+
+        def _extract_best_layer(rgb_384: np.ndarray) -> np.ndarray:
+            return ext.extract_layers(rgb_384, [best_layer])[best_layer]
 
         for s in all_scenes:
             sid = s["id"]
@@ -496,13 +673,21 @@ def export_l4_study(
             t0 = time.perf_counter()
             fl = ext.extract_layers(sq, export_layers)
             feat_ms = (time.perf_counter() - t0) * 1000.0
+            stage1_best_pred_orig: np.ndarray | None = None
+            stage1_best_ang = 0.0
+            stage1_wall_ms = 0.0
             for method_name, layer_idx in export_specs:
                 t1 = time.perf_counter()
-                pred_sq, confs, _ = transfer_keypoints_from_feature_maps(
+                pred_sq, confs, best_ang = transfer_keypoints_from_feature_maps(
                     banks[layer_idx], fl[layer_idx], img_hw=(384, 384), valid_box_uv=valid_box
                 )
                 match_ms = (time.perf_counter() - t1) * 1000.0
                 pred_orig = (pred_sq - np.array([px, py])) / sc
+                wall_this = feat_ms / float(len(export_layers)) + match_ms
+                if method_name == f"{ext.key}_interm":
+                    stage1_best_pred_orig = pred_orig
+                    stage1_best_ang = best_ang
+                    stage1_wall_ms = wall_this
                 prop = {
                     "scene_id": sid,
                     "method": method_name,
@@ -511,9 +696,81 @@ def export_l4_study(
                     "layer_index": layer_idx,
                     "keypoints_px": [[round(float(u), 3), round(float(v), 3)] for u, v in pred_orig],
                     "confidences": [round(float(c), 4) for c in confs],
-                    "wall_ms": round(feat_ms / float(len(export_layers)) + match_ms, 2),
+                    "wall_ms": round(wall_this, 2),
                 }
                 (out_dir / method_name / f"{sid}.json").write_text(json.dumps(prop, indent=2) + "\n")
+
+            # Stage-2 ROI zoom refinement using frozen `best_layer` (zero heldout truth read).
+            assert stage1_best_pred_orig is not None
+            t_roi0 = time.perf_counter()
+            var_box = compute_robust_roi_box(
+                stage1_best_pred_orig, scene_raw[sid].shape[:2], pad_frac=0.34, min_size_px=76.0
+            )
+            var_roi_rgb, var_xform = crop_square_roi_rgb(scene_raw[sid], var_box, out_size=384)
+            var_feat_roi = _extract_best_layer(var_roi_rgb)
+            var_up = upsample_feature_map(var_feat_roi, (72, 72))
+            c_dim, hu, wu = var_up.shape
+            var_flat = var_up.reshape(c_dim, hu * wu)
+            scale_u, scale_v = 384.0 / float(wu), 384.0 / float(hu)
+            stage1_roi = map_points_to_roi(stage1_best_pred_orig, var_xform)
+            rad_u, rad_v = 38.0 * var_xform[0], 38.0 * var_xform[1]
+            yy, xx = np.meshgrid(np.arange(hu), np.arange(wu), indexing="ij")
+            uc_grid = (xx + 0.5) * scale_u - 0.5
+            vc_grid = (yy + 0.5) * scale_v - 0.5
+
+            best_roi_score = -1e9
+            best_roi_preds = stage1_best_pred_orig
+            best_roi_confs = np.ones(len(ref_kp), dtype=np.float64) * 0.5
+            for d_ang in (-12.0, -6.0, 0.0, 6.0, 12.0):
+                ang = round(stage1_best_ang + d_ang, 2)
+                if ang not in roi_ref_cache:
+                    rot_roi, rot_kp_roi = rotate_rgb_and_points(ref_roi_rgb, ref_kp_roi, ang)
+                    roi_ref_cache[ang] = (_extract_best_layer(rot_roi), rot_kp_roi)
+                r_feat, rot_kp_roi = roi_ref_cache[ang]
+                r_up = upsample_feature_map(r_feat, (hu, wu))
+                q_desc = sample_feature_map_bilinear(r_up, rot_kp_roi, (384, 384))
+                sim_all = (q_desc @ var_flat).reshape(len(ref_kp), hu, wu)
+                preds_roi = np.zeros((len(ref_kp), 2), dtype=np.float64)
+                confs_roi = np.zeros(len(ref_kp), dtype=np.float64)
+                peaks = np.zeros(len(ref_kp), dtype=np.float64)
+                for k_idx in range(len(ref_kp)):
+                    du = (uc_grid - stage1_roi[k_idx, 0]) / max(rad_u, 1e-6)
+                    dv = (vc_grid - stage1_roi[k_idx, 1]) / max(rad_v, 1e-6)
+                    smap = np.where((du * du + dv * dv) <= 1.0, sim_all[k_idx], -2.0)
+                    f_idx = int(np.argmax(smap))
+                    py, px_i = divmod(f_idx, wu)
+                    peak = float(smap[py, px_i])
+                    peaks[k_idx] = peak
+                    y0, y1 = max(0, py - 3), min(hu, py + 4)
+                    x0, x1 = max(0, px_i - 3), min(wu, px_i + 4)
+                    patch = smap[y0:y1, x0:x1]
+                    w_patch = np.exp(np.clip((patch - peak) / 0.05, -40.0, 0.0))
+                    w_sum = float(w_patch.sum())
+                    if w_sum > 1e-9:
+                        cy_f = float((w_patch * np.arange(y0, y1)[:, None]).sum() / w_sum)
+                        cx_f = float((w_patch * np.arange(x0, x1)[None, :]).sum() / w_sum)
+                    else:
+                        cy_f, cx_f = float(py), float(px_i)
+                    preds_roi[k_idx, 0] = (cx_f + 0.5) * scale_u - 0.5
+                    preds_roi[k_idx, 1] = (cy_f + 0.5) * scale_v - 0.5
+                    confs_roi[k_idx] = max(0.0, min(1.0, 0.5 * (peak + 1.0)))
+                sc_val = float(peaks.mean())
+                if sc_val > best_roi_score:
+                    best_roi_score = sc_val
+                    best_roi_preds = unmap_points_from_roi(preds_roi, var_xform)
+                    best_roi_confs = confs_roi
+            roi_ms = (time.perf_counter() - t_roi0) * 1000.0
+            prop_roi = {
+                "scene_id": sid,
+                "method": roi_method,
+                "provider": f"{ext.provider}_roi_stage2",
+                "model_version": ext.card.version,
+                "layer_index": best_layer,
+                "keypoints_px": [[round(float(u), 3), round(float(v), 3)] for u, v in best_roi_preds],
+                "confidences": [round(float(c), 4) for c in best_roi_confs],
+                "wall_ms": round(stage1_wall_ms + roi_ms, 2),
+            }
+            (out_dir / roi_method / f"{sid}.json").write_text(json.dumps(prop_roi, indent=2) + "\n")
 
         for method_name, layer_idx in export_specs:
             manifest_methods[method_name] = {
@@ -534,6 +791,13 @@ def export_l4_study(
                 "temperature": 0.05,
                 "libraries": lib_vers,
             }
+        manifest_methods[roi_method] = {
+            **manifest_methods[f"{ext.key}_interm"],
+            "provider": f"{ext.provider}_roi_stage2",
+            "stage": "two_stage_roi_zoom",
+            "local_radius_px": 38.0,
+            "roi_pad_frac": 0.34,
+        }
 
     manifest = {
         "schema": "vg-l4-prior-manifest/1",
