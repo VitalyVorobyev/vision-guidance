@@ -6,7 +6,7 @@ year: 2023
 venue: "Control Engineering Practice (doi:10.1016/j.conengprac.2023.105521)"
 url: "https://doi.org/10.1016/j.conengprac.2023.105521"
 topics: [visual-servoing, predictive-control, reference-governor, multirate]
-status: summarized
+status: integrated
 relevance: high
 maps_to: [G1, G2, T2]
 ---

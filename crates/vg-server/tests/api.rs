@@ -1119,14 +1119,14 @@ async fn l4_variant_transfer_catalog_scene_image_and_g6_guidance_work() {
     let cat: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(cat["study_id"], "l4_variant_tier_c");
     assert_eq!(cat["scenes"].as_array().unwrap().len(), 24);
-    assert_eq!(cat["summaries"].as_array().unwrap().len(), 5);
+    assert_eq!(cat["summaries"].as_array().unwrap().len(), 7);
     assert!(!cat["dev_layer_sweep"].as_array().unwrap().is_empty());
 
     let (s_status, s_body) = get_json(&app, "/api/learned/l4/scenes/l4_aspect_stretch_02").await;
     assert_eq!(s_status, StatusCode::OK);
     let insp: Value = serde_json::from_slice(&s_body).unwrap();
     assert_eq!(insp["scene_id"], "l4_aspect_stretch_02");
-    assert_eq!(insp["methods"].as_array().unwrap().len(), 5);
+    assert_eq!(insp["methods"].as_array().unwrap().len(), 7);
 
     let (img_status, img_bytes) = get_json(&app, "/api/learned/l4/images/ref_00.png").await;
     assert_eq!(img_status, StatusCode::OK);
@@ -1152,4 +1152,17 @@ async fn l4_variant_transfer_catalog_scene_image_and_g6_guidance_work() {
             .unwrap()
             > 50.0
     );
+
+    let run_id = run_json["run_id"].as_str().unwrap();
+    let (mm_status, mm_bytes) = get_json(&app, &format!("/api/runs/{run_id}/mapmaker")).await;
+    assert_eq!(mm_status, StatusCode::OK);
+    let mm: Value = serde_json::from_slice(&mm_bytes).unwrap();
+    assert_eq!(mm["schema"], "vg-mapmaker/1");
+    assert!(
+        mm["text_map"]
+            .as_str()
+            .unwrap()
+            .contains("MEANDER-MAPMAKER")
+    );
+    assert!(!mm["findings"].as_array().unwrap().is_empty());
 }

@@ -5,16 +5,16 @@ Compact onboarding registry (`< 150` lines). Protocol: [`README.md`](README.md).
 | ID | Year | Short Title | Area | Status | Maps To | Source / Card |
 |---|---|---|---|---|---|---|
 | `LIT-001` | 2026 | Self-Improvement Memory (SIM) | Methodology | `integrated` | `SIM` | [2026-sim-memory.md](papers/2026-sim-memory.md) |
-| `LIT-002` | 2025 | Perception Encoder (Meta FAIR) | Foundation | `summarized` | `L4, G6, L1` | [2025-perception-encoder.md](papers/2025-perception-encoder.md) |
-| `LIT-003` | 2026 | MEANDER & MapMaker (DeepMind) | VLM / Geometry | `summarized` | `supervisory-vlm, T3` | [2026-meander.md](papers/2026-meander.md) |
+| `LIT-002` | 2025 | Perception Encoder (Meta FAIR) | Foundation | `evaluated` | `L4, G6, L1` | [2025-perception-encoder.md](papers/2025-perception-encoder.md) |
+| `LIT-003` | 2026 | MEANDER & MapMaker (DeepMind) | VLM / Geometry | `integrated` | `supervisory-vlm, T3` | [2026-meander.md](papers/2026-meander.md) |
 | `LIT-004` | 2026 | The Flip Test (Video World Models) | Evaluation | `summarized` | `R2, thesis` | [2026-flip-test.md](papers/2026-flip-test.md) |
 | `LIT-005` | 2026 | ViewNeXt: Diffusion View Synthesis | View Synthesis | `summarized` | `R2` | [2026-viewnext-diffusion-nvs.md](papers/2026-viewnext-diffusion-nvs.md) |
 | `LIT-006` | 2026 | Video Models Are In-Context Learners | Foundation | `summarized` | `L3, L4` | [2026-video-models-icl.md](papers/2026-video-models-icl.md) |
 | `LIT-007` | 2025 | Neural Jacobian Fields (Nature) | Learned VS | `summarized` | `G1, Q5` | [2025-neural-jacobian-fields.md](papers/2025-neural-jacobian-fields.md) |
-| `LIT-008` | 2026 | Calibration-Free Composite Jacobian IBVS | Adaptive VS | `summarized` | `G1, Q5` | [2026-calibration-free-composite-jacobian-ibvs.md](papers/2026-calibration-free-composite-jacobian-ibvs.md) |
-| `LIT-009` | 2025 | BoundMPC: Bounded Path Following | MPC / Control | `summarized` | `G2, F7` | [2025-boundmpc.md](papers/2025-boundmpc.md) |
-| `LIT-010` | 2023 | Fast Predictive Visual Servoing | Predictive VS | `summarized` | `G1, G2, T2` | [2023-fast-predictive-visual-servoing.md](papers/2023-fast-predictive-visual-servoing.md) |
-| `LIT-011` | 2026 | TAWP: Tracking Any Welding Point | Welding / Seam | `summarized` | `G3, L3` | [2026-tawp-weld-tracking.md](papers/2026-tawp-weld-tracking.md) |
+| `LIT-008` | 2026 | Calibration-Free Composite Jacobian IBVS | Adaptive VS | `evaluated` | `G1, Q5` | [2026-calibration-free-composite-jacobian-ibvs.md](papers/2026-calibration-free-composite-jacobian-ibvs.md) |
+| `LIT-009` | 2025 | BoundMPC: Bounded Path Following | MPC / Control | `integrated` | `G2, F7` | [2025-boundmpc.md](papers/2025-boundmpc.md) |
+| `LIT-010` | 2023 | Fast Predictive Visual Servoing | Predictive VS | `integrated` | `G1, G2, T2` | [2023-fast-predictive-visual-servoing.md](papers/2023-fast-predictive-visual-servoing.md) |
+| `LIT-011` | 2026 | TAWP: Tracking Any Welding Point | Welding / Seam | `evaluated` | `G3, L3` | [2026-tawp-weld-tracking.md](papers/2026-tawp-weld-tracking.md) |
 | `LIT-012` | 2026 | Latency-Aware AI Trajectory (Laser Weld) | Latency / Seam | `summarized` | `G3, T2, Q3` | [2026-latency-aware-laser-welding.md](papers/2026-latency-aware-laser-welding.md) |
 | `LIT-013` | 2026 | Fine-Tuned VLA Feature-Following Inspection | VLA / Inspection | `summarized` | `G2, L-track` | [2026-vla-feature-following-inspection.md](papers/2026-vla-feature-following-inspection.md) |
 | `LIT-014` | 2024 | Image Quality Measure Trajectory Gen | Active Vision | `summarized` | `G5, Q6, T1` | [2024-iqm-trajectory-inspection.md](papers/2024-iqm-trajectory-inspection.md) |

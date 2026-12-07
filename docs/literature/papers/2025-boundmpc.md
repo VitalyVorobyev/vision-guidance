@@ -6,7 +6,7 @@ year: 2025
 venue: "The International Journal of Robotics Research (IJRR)"
 url: "https://doi.org/10.1177/02783649241309354"
 topics: [mpc, path-following, constraint-based-control, lie-theory]
-status: summarized
+status: integrated
 relevance: high
 maps_to: [G2, F7]
 ---

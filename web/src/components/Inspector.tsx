@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Callout, Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { MapMakerTab } from "./MapMakerTab";
 import { SetupTab } from "./SettingsTabs";
 import { TaskTab } from "./TaskTab";
 
-type InspectorTab = "live" | "setup";
+type InspectorTab = "live" | "setup" | "mapmaker";
 
 export function Inspector() {
   const [tab, setTab] = useState<InspectorTab>("live");
@@ -21,6 +22,7 @@ export function Inspector() {
           items={[
             { id: "live", label: "Live" },
             { id: "setup", label: "Setup" },
+            { id: "mapmaker", label: "MapMaker" },
           ]}
         />
       </div>
@@ -35,7 +37,7 @@ export function Inspector() {
             {error}
           </Callout>
         )}
-        {tab === "live" ? <TaskTab /> : <SetupTab />}
+        {tab === "live" ? <TaskTab /> : tab === "setup" ? <SetupTab /> : <MapMakerTab />}
       </div>
     </div>
   );

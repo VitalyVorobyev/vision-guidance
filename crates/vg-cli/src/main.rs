@@ -17,7 +17,10 @@ use vg_eval::{
     run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_study,
     run_sweep, write_l1_scenes_with_options, write_l4_variant_spec,
 };
-use vg_eval::{evaluate_l4_study, format_l4_markdown};
+use vg_eval::{
+    evaluate_l3_sequence, evaluate_l4_study, export_l3_occlusion_sequence, format_l3_markdown,
+    format_l4_markdown,
+};
 
 #[derive(Parser)]
 #[command(
@@ -253,6 +256,21 @@ enum Command {
         /// Optional JSON output path for the L4 report.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Export L3/Q3a sequence tracking dataset (`sequence.json`, `ground_truth.json`, PNG frames).
+    L3ExportSeq {
+        /// Output directory (e.g. `assets/datasets/l3_occlusion_seq`).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Evaluate classical & frozen sequence proposals on an L3/Q3a sequence.
+    L3Eval {
+        /// Dataset directory containing `sequence.json`, `ground_truth.json`, and `frames/`.
+        #[arg(long, default_value = "assets/datasets/l3_occlusion_seq")]
+        dataset: PathBuf,
+        /// Optional directory of frozen L3 proposal JSON files (`vg-l3-proposals/1`).
+        #[arg(long)]
+        priors: Option<PathBuf>,
     },
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study {
@@ -918,6 +936,17 @@ fn main() -> Result<()> {
                 fs::write(&path, serde_json::to_string_pretty(&report)?)?;
                 println!("wrote {}", path.display());
             }
+        }
+        Command::L3ExportSeq { out } => {
+            export_l3_occlusion_sequence(&out)?;
+            println!(
+                "wrote L3 sequence to {} (sequence.json, ground_truth.json, frames/)",
+                out.display()
+            );
+        }
+        Command::L3Eval { dataset, priors } => {
+            let report = evaluate_l3_sequence(&dataset, priors.as_deref())?;
+            println!("{}", format_l3_markdown(&report));
         }
         Command::Study {
             kind,

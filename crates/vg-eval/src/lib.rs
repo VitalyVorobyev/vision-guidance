@@ -9,11 +9,13 @@ pub mod hybrid_eval;
 pub mod image_runner;
 pub mod laser_runner;
 pub mod learned_study;
+pub mod mapmaker;
 pub mod metrics;
 pub mod pose_reach;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
+pub mod sequence_tracking;
 pub mod studies;
 pub mod variant_transfer;
 mod wall_clock;
@@ -50,6 +52,10 @@ pub use learned_study::{
     l1_scenes_with_options, l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray,
     run_l1_study, run_l1_study_with_options, write_l1_scenes, write_l1_scenes_with_options,
 };
+pub use mapmaker::{
+    MAPMAKER_SCHEMA, MapMakerFinding, MapMakerReport, MapMakerSeverity, MapMakerTelemetryDigest,
+    SupervisorAction, build_mapmaker_report,
+};
 pub use metrics::{
     ComparisonReport, SweepPoint, compare_logs, summarize_run, wilson_interval_95,
     wilson_lower_95_one_sided,
@@ -73,6 +79,11 @@ pub use scenarios::{
     LaserSensorMode, PipelineStage, PipelineStageKind, ScenarioCategory, ScenarioConfig,
     ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, guidance_law_catalog,
     list_scenarios,
+};
+pub use sequence_tracking::{
+    L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,
+    L3ProposalManifest, L3SequenceManifest, L3SequenceReport, evaluate_l3_sequence,
+    export_l3_occlusion_sequence, format_l3_markdown,
 };
 pub use studies::{
     PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,

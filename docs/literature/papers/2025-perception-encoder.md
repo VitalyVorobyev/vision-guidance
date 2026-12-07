@@ -6,7 +6,7 @@ year: 2025
 venue: "arXiv:2504.13181 (Meta FAIR)"
 url: "https://arxiv.org/abs/2504.13181"
 topics: [foundation-models, dense-correspondence, representation-learning]
-status: summarized
+status: evaluated
 relevance: high
 maps_to: [L4, G6, L1]
 ---

@@ -77,12 +77,12 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 
 ### Q3 — Multirate semantic/global and geometric/local feedback: does the loop stay stable with a 20–200 ms semantic delay, dropped frames and false proposals?
 - **Evidence:** Live-frame verification is now enforced (`H16`) and `1.59 s` Tier-3 `ShapeMatcher` recovery after a `21.3 mm / 12°` jump passes (`0.047 mm` post-recovery). Near-edge false-proposal sweeps (`F12`, `T4`) remain open.
-- **Q3a Sequence protocol:** Extend the offline prior protocol (ADR 0010) to image sequences, with one frozen proposal per exported frame. This is a prerequisite for L3. **issue [#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)**
+- **Q3a Sequence protocol (**done Phase 4c**):** Implemented `vg-l3-sequence/1` (`sequence_tracking.rs`, `vg-cli l3-{export-seq,eval}`, `ml/vg_ml/sequence.py`) on 24-frame `l3_occlusion_seq` (`5` occluded + `3` glare frames): `classical_template_seq` gets `16/19 = 84.2%` (`1.399 mm`, `100%` occl reject, `1f` reacquire, `5.0 ms`) vs `dinov3_vits16_l8_seq` (`78.9%`, `4.153 mm`, `100%` occl reject, `1f` reacquire, `95.2 ms`, `SIM-0014`). **issue [#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)**
 - **Serves:** P3, L3, G4.
 
 ### Q4 — Semantic-to-metric transfer between part variants: can a taught task transfer to an unseen variant and be judged by task geometry?
-- **Evidence (`Phase 4a`, Tier C `l4_variant_tier_c`, `SIM-0012`):** Defined method-independent 16-pt contour correspondence (`(segment_id, t)`) across 24 Blender 5.2.2 LTS Cycles L-bracket variants (`dev N=8`, `heldout N=16`), benchmarked `PE-Core-S/16` (`LIT-002`) & `DINOv3 ViT-S/16` against `classical_similarity`, and wired Rust subpixel snapping + `G6` teach-and-repeat in Studio. Confirmed `LIT-002`: intermediate block `L6` in `PE-Core-S/16` cuts error `2.89×` (`29.73 -> 10.29 mm`), and `DINOv3 L8` (`6.58 mm` snapped) lowers mean error vs `classical_similarity` (`10.53 mm`), while whole-image `24×24` patch stride keeps the pre-registered `<= 2.0 mm` gate unmet (`0/16`, `p=0.4545`).
-- **Next:** Add Stage-2 ROI zoom crop or higher-resolution spatial backbone (`PE-Spatial-512`) so coarse patch error enters `<= 2 mm` cleanly.
+- **Evidence (`Phase 4a + 4c`, Tier C `l4_variant_tier_c`, `SIM-0012`, `SIM-0014`):** `PE-Core-S/16` (`L6` `2.89×` gain over `L12`) and `DINOv3 L8` were upgraded with Stage-2 tight ROI zoom in Phase 4c: `dinov3_vits16_interm_roi` improves `7.38 -> 5.82 mm` raw (`5.81 mm` snapped, `11/5/0`, `p=0.2101`) vs `classical_similarity` (`10.53 mm`), and `pe_core_s16_interm_roi` improves `10.29 -> 9.01 mm` (`8.89 mm` snapped), while staying above `<= 2.0 mm` without contour-regularized fitting.
+- **Next:** Add affine/contour-topology regularization over ROI correspondence maps or high-resolution `PE-Spatial-512` so variant transfer clears `<= 2.0 mm`.
 - **Serves:** L4, G6.
 
 ### Q5 — Robust servoing under calibration and latency error: which guidance law tolerates which error?
@@ -103,8 +103,8 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Serves:** E4.
 
 ### Q9 — Local trajectory adaptation to varying surfaces, and whether stereo or learned depth adds anything
-- **Evidence:** Seam following on five synthetic 3D joint types (G3). With stereo now in-scope (`F19–F22`), wrist & ceiling stereo will benchmark passive 3D depth/normal & pose estimation directly against E5 laser triangulation and monocular baselines inside G1–G3.
-- **Sub-question:** Does calibrated passive stereo match laser triangulation accuracy or add robustness under glare/elevation, and does learned monocular depth add anything beyond calibrated triangulation at Tier C?
+- **Evidence (`Phase 4c`, Tier C `q9_stereo_tier_c`, `SIM-0014`):** Seam following on five synthetic 3D joint types (G3) plus stereo E5/G1 benchmarks (`F19–F22`). On a Blender 5.2.2 LTS Cycles `METAL` (`64 spp`) calibrated `WristStereo` pair of an elevated (`+60 mm`), tilted (`[6°, -4°]`) brushed-steel L-bracket, `measure_stereo_part_pose` recovers **`z_est = 60.71 mm`**, **`pos_err = 0.719 mm`**, **`rot_err = 1.441°`**, while monocular `z_table = 0` lift fails the scale gate (`999 mm`). `FoundationStereo` (`LIT-019`) requires CUDA-only ops unavailable on Apple MPS.
+- **Sub-question:** Remaining comparison: evaluate learned dense stereo (`LIT-019`) on CUDA/Linux hardware against calibrated sparse triangulation on textureless glossy surfaces.
 - **Serves:** G1, G2, G3, F19–F22.
 
 ## Questions from `research.md` that are not yet turned into experiments

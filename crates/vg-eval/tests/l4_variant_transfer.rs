@@ -25,8 +25,10 @@ fn l4_tier_c_variant_transfer_replays_deterministically_and_drives_g6() {
         serde_json::from_str(&manifest_raw).expect("parse L4 manifest");
     assert!(!manifest.dev_layer_sweep.is_empty());
     assert!(manifest.methods.contains_key("pe_core_s16_interm"));
+    assert!(manifest.methods.contains_key("pe_core_s16_interm_roi"));
     assert!(manifest.methods.contains_key("pe_core_s16_final"));
     assert!(manifest.methods.contains_key("dinov3_vits16_interm"));
+    assert!(manifest.methods.contains_key("dinov3_vits16_interm_roi"));
     assert!(manifest.methods.contains_key("dinov3_vits16_final"));
 
     let report_a = evaluate_l4_study(&dataset_dir, &priors_dir, Some(StudySplit::Heldout))
@@ -34,7 +36,7 @@ fn l4_tier_c_variant_transfer_replays_deterministically_and_drives_g6() {
     let report_b = evaluate_l4_study(&dataset_dir, &priors_dir, Some(StudySplit::Heldout))
         .expect("repeatability evaluate heldout L4 split");
     assert_eq!(report_a.scene_count, 16);
-    assert_eq!(report_a.summaries.len(), 5);
+    assert_eq!(report_a.summaries.len(), 7);
     assert_eq!(
         format_l4_markdown(&report_a),
         format_l4_markdown(&report_b),
@@ -57,6 +59,22 @@ fn l4_tier_c_variant_transfer_replays_deterministically_and_drives_g6() {
         "PE-Core intermediate block ({:?} mm) should strongly outperform final block ({:?} mm)",
         pe_interm.mean_raw_err_mm,
         pe_final.mean_raw_err_mm
+    );
+    let dino_interm = report_a
+        .summaries
+        .iter()
+        .find(|s| s.method == "dinov3_vits16_interm")
+        .unwrap();
+    let dino_roi = report_a
+        .summaries
+        .iter()
+        .find(|s| s.method == "dinov3_vits16_interm_roi")
+        .unwrap();
+    assert!(
+        dino_roi.mean_raw_err_mm.unwrap() < dino_interm.mean_raw_err_mm.unwrap(),
+        "Stage-2 ROI zoom ({:?} mm) should reduce raw error vs Stage-1 ({:?} mm)",
+        dino_roi.mean_raw_err_mm,
+        dino_interm.mean_raw_err_mm
     );
 
     let catalog = l4_catalog(&dataset_dir, &priors_dir).expect("l4_catalog");

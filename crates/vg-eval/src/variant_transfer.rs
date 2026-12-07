@@ -445,15 +445,33 @@ pub fn l4_reference_and_variants() -> (LBracketSpec, Vec<LBracketSpec>) {
 }
 
 /// Camera wrapper for the L4 `320x240` overhead cell camera (exact `0.5x` scale of `Workcell::external`).
-struct L4CameraContext {
+pub(crate) struct L4CameraContext {
     _assumed: AssumedCalibration,
     vm_cam: CameraModel,
     vm_pose: Pose3,
-    assumed_world_se3_cam: Isometry3<f64>,
-    world_se3_table: Isometry3<f64>,
+    pub(crate) assumed_world_se3_cam: Isometry3<f64>,
+    pub(crate) world_se3_table: Isometry3<f64>,
 }
 
 impl L4CameraContext {
+    pub(crate) fn from_camera(
+        assumed: &AssumedCalibration,
+        cam: &CameraCalibration,
+        assumed_world_se3_cam: Isometry3<f64>,
+    ) -> Result<Self> {
+        let vm_cam = CalibrationBridge::to_vm_camera(&cam.params)?;
+        let world_se3_table = assumed.inner().world_se3_table;
+        let vm_pose =
+            CalibrationBridge::world_poses_to_vm_pose3(&assumed_world_se3_cam, &world_se3_table);
+        Ok(Self {
+            _assumed: assumed.clone(),
+            vm_cam,
+            vm_pose,
+            assumed_world_se3_cam,
+            world_se3_table,
+        })
+    }
+
     fn new() -> Result<Self> {
         let cell = Workcell::new(&Default::default())?;
         let base_cal = cell.assumed_calibration().inner().clone();
@@ -490,7 +508,7 @@ impl L4CameraContext {
         Some([f64::from(px.x), f64::from(px.y)])
     }
 
-    fn pixel_to_table_mm(&self, px: [f64; 2]) -> Option<[f64; 2]> {
+    pub(crate) fn pixel_to_table_mm(&self, px: [f64; 2]) -> Option<[f64; 2]> {
         let p = pixel_to_plane(
             &self.vm_cam,
             &self.vm_pose,
@@ -809,13 +827,16 @@ pub struct L4CorrespondenceManifest {
 }
 
 #[derive(Clone, Debug)]
-struct SobelPeak {
-    px: [f64; 2],
-    table_mm: [f64; 2],
-    grad_mag: f64,
+pub(crate) struct SobelPeak {
+    pub(crate) px: [f64; 2],
+    pub(crate) table_mm: [f64; 2],
+    pub(crate) grad_mag: f64,
 }
 
-fn extract_subpixel_edge_peaks(img: &Image<u8>, ctx: &L4CameraContext) -> Vec<SobelPeak> {
+pub(crate) fn extract_subpixel_edge_peaks(
+    img: &Image<u8>,
+    ctx: &L4CameraContext,
+) -> Vec<SobelPeak> {
     let flat = flatten_illumination(img, &FlattenConfig::default());
     let w = flat.width();
     let h = flat.height();
@@ -882,7 +903,7 @@ type ProposalMap = BTreeMap<(String, String), L4SceneProposal>;
 /// Project coarse predicted pixels to the table plane and snap each onto the nearest subpixel
 /// edge within `L4_SNAP_RADIUS_MM`, returning `(coarse_mm, snapped_mm, snapped_px)`.
 #[must_use]
-fn snap_transferred_keypoints(
+pub(crate) fn snap_transferred_keypoints(
     ctx: &L4CameraContext,
     peaks: &[SobelPeak],
     predicted_px: &[[f64; 2]],

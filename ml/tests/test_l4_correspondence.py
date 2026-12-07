@@ -5,10 +5,15 @@ from __future__ import annotations
 import numpy as np
 
 from vg_ml.correspondence import (
+    compute_robust_roi_box,
+    crop_square_roi_rgb,
     letterbox_square_rgb,
+    map_points_to_roi,
     rotate_rgb_and_points,
     sample_feature_map_bilinear,
     transfer_keypoints_from_feature_maps,
+    transfer_keypoints_two_stage_roi,
+    unmap_points_from_roi,
     upsample_feature_map,
 )
 
@@ -71,6 +76,56 @@ def test_dense_correspondence_Recovers_shifted_keypoints() -> None:
     expected = ref_kp + np.array([[38.4, -19.2]])
     err = np.linalg.norm(preds - expected, axis=1)
     assert float(err.max()) < 6.0, f"expected accurate shift recovery, got max err {err.max():.2f}px"
+
+
+def test_stage2_roi_crop_round_trip_and_two_stage_refinement() -> None:
+    pts = np.array([[110.0, 75.0], [165.0, 75.0], [165.0, 140.0], [115.0, 140.0], [110.0, 110.0], [140.0, 100.0], [999.0, 999.0]])
+    box = compute_robust_roi_box(pts, (240, 320), pad_frac=0.30, min_size_px=64.0)
+    # Outlier [999, 999] must be trimmed; ROI should stay tight around [110..165, 75..140].
+    assert box[2] - box[0] < 160
+    assert box[3] - box[1] < 160
+
+    rgb = np.zeros((240, 320, 3), dtype=np.uint8)
+    roi, xform = crop_square_roi_rgb(rgb, box, out_size=384)
+    assert roi.shape == (384, 384, 3)
+    pts_in = pts[:6]
+    mapped = map_points_to_roi(pts_in, xform)
+    unmapped = unmap_points_from_roi(mapped, xform)
+    assert np.allclose(unmapped, pts_in, atol=1e-9)
+
+    # Paint spatially unique smooth RGB gradient into both ref and a (+12, -8) shifted variant.
+    yy, xx = np.meshgrid(np.linspace(0.0, 1.0, 240), np.linspace(0.0, 1.0, 320), indexing="ij")
+    def _paint(dx_norm: float, dy_norm: float) -> np.ndarray:
+        r = np.clip((0.5 + 0.45 * np.sin(2.5 * np.pi * (xx - dx_norm))) * 255.0, 0, 255).astype(np.uint8)
+        g = np.clip((0.5 + 0.45 * np.cos(2.5 * np.pi * (yy - dy_norm))) * 255.0, 0, 255).astype(np.uint8)
+        b = np.clip((0.5 + 0.45 * np.sin(2.0 * np.pi * ((xx - dx_norm) + (yy - dy_norm)))) * 255.0, 0, 255).astype(np.uint8)
+        return np.stack([r, g, b], axis=-1)
+
+    def _synth_extract(roi_u8: np.ndarray) -> np.ndarray:
+        # Downsample 384x384 ROI to 24x24 patch grid and lift RGB phase into L2-normalized descriptors.
+        patch = roi_u8.reshape(24, 16, 24, 16, 3).mean(axis=(1, 3)).astype(np.float32) / 255.0 - 0.5
+        ang = patch.transpose(2, 0, 1) * np.pi
+        desc = np.concatenate([np.sin(ang), np.cos(ang), np.sin(2.0 * ang), np.cos(2.0 * ang)], axis=0)
+        return desc / np.maximum(np.linalg.norm(desc, axis=0, keepdims=True), 1e-8)
+
+    ref_rgb = _paint(0.0, 0.0)
+    dx_px, dy_px = 12.0, -8.0
+    var_rgb = _paint(dx_px / 320.0, dy_px / 240.0)
+    ref_kp = np.array([[120.0, 95.0], [155.0, 100.0], [130.0, 135.0]])
+    expected_kp = ref_kp + np.array([[dx_px, dy_px]])
+    preds, confs, best_ang = transfer_keypoints_two_stage_roi(
+        ref_rgb,
+        ref_kp,
+        var_rgb,
+        expected_kp + np.array([[3.0, -2.0]]),
+        0.0,
+        _synth_extract,
+        angle_offsets=(0.0,),
+    )
+    assert abs(best_ang) < 1e-6
+    assert np.all(confs > 0.90)
+    err = float(np.linalg.norm(preds - expected_kp, axis=1).max())
+    assert err < 3.0, f"expected Stage-2 ROI recovery < 3.0 px, got {err:.2f} px"
 
 
 def test_l4_scenes_and_frozen_priors_match_adr0010() -> None:

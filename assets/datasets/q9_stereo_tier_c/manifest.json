@@ -1,0 +1,71 @@
+{
+  "schema": "vg-q9-stereo-tier-c/1",
+  "fidelity": "PhysicallyRendered",
+  "renderer": "blender_cycles",
+  "renderer_version": "5.2.2 LTS",
+  "device": "METAL",
+  "samples_per_pixel": 64,
+  "camera": {
+    "width": 320,
+    "height": 240,
+    "fx": 450.0,
+    "fy": 450.0,
+    "cx": 160.0,
+    "cy": 120.0
+  },
+  "baseline_m": 0.065,
+  "world_se3_table": {
+    "rotation": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "translation": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "world_se3_cam_left": {
+    "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      4.371138828673793e-08
+    ],
+    "translation": [
+      -0.032499998807907104,
+      0.0,
+      0.44999998807907104
+    ]
+  },
+  "world_se3_cam_right": {
+    "rotation": [
+      1.0,
+      0.0,
+      0.0,
+      4.371138828673793e-08
+    ],
+    "translation": [
+      0.032499998807907104,
+      0.0,
+      0.44999998807907104
+    ]
+  },
+  "expected_world_se3_part": {
+    "rotation": [
+      0.057112131267786026,
+      -0.026240427047014236,
+      0.157928928732872,
+      0.9854481816291809
+    ],
+    "translation": [
+      0.012000000104308128,
+      -0.00800000037997961,
+      0.05999999865889549
+    ]
+  },
+  "left_image": "left.png",
+  "right_image": "right.png"
+}
