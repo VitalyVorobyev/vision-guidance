@@ -232,6 +232,12 @@ pub struct CalibrationUncertainty {
     /// Assumed worktable plane Z uncertainty 1-sigma (mm).
     #[serde(default = "default_table_z_sigma")]
     pub table_z_sigma_mm: f64,
+    /// Optional focal-length calibration 1-sigma uncertainty (px, `F9`). Default `0.0`.
+    #[serde(default)]
+    pub focal_sigma_px: f64,
+    /// Optional principal-point calibration 1-sigma uncertainty (px, `F9`). Default `0.0`.
+    #[serde(default)]
+    pub principal_sigma_px: f64,
 }
 
 impl Default for CalibrationUncertainty {
@@ -241,6 +247,8 @@ impl Default for CalibrationUncertainty {
             eih_pos_sigma_mm: default_eih_pos_sigma(),
             eih_rot_sigma_deg: default_eih_rot_sigma(),
             table_z_sigma_mm: default_table_z_sigma(),
+            focal_sigma_px: 0.0,
+            principal_sigma_px: 0.0,
         }
     }
 }

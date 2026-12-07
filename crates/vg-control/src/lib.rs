@@ -2,9 +2,11 @@
 //! with adaptive damped-least-squares Jacobian velocity resolution and explicit safety states.
 
 pub mod active_view;
+pub mod adaptive_ibvs;
 pub mod contour;
 pub mod error;
 pub mod estimator;
+pub mod governor;
 pub mod guidance;
 pub mod hybrid25d;
 pub mod ibvs;
@@ -16,12 +18,16 @@ pub mod target_estimator;
 pub mod uncertainty;
 
 pub use active_view::{ActiveViewpointConfig, GlareTiltController};
+pub use adaptive_ibvs::{AdaptiveIbvsConfig, AdaptiveIbvsController};
 pub use contour::{
     ContourControlConfig, ContourFollowerController, OpenLoopPathController,
     desired_downward_camera_rotation,
 };
 pub use error::{ControlError, Result};
 pub use estimator::{EdgeFilterConfig, EdgeStateEstimator, EstimatedEdgeState};
+pub use governor::{
+    BoundMpcConfig, BoundMpcGovernor, BoundMpcOutput, FovGovernorConfig, FovReferenceGovernor,
+};
 pub use guidance::{
     GuidanceConfig, GuidanceLaw, GuidanceLawKind, LookThenMoveConfig, LookThenMoveController,
     PoseReachTask, build_guidance_law,

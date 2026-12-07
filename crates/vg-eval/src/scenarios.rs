@@ -1147,6 +1147,8 @@ impl ScenarioConfig {
                         enter_drop_prob: 0.08,
                         recover_prob: 0.50,
                     }),
+                    clock_offset_s: 0.0,
+                    clock_drift_ppm: 0.0,
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },

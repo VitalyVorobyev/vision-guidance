@@ -928,7 +928,7 @@ fn main() -> Result<()> {
         } => {
             let parsed_kind = StudyKind::parse(&kind).with_context(|| {
                 format!(
-                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator, stereo-pose-reach, stereo-glare, or photometric-polarization)"
+                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator, stereo-pose-reach, stereo-glare, photometric-polarization, adaptive-ibvs, bound-mpc, or fov-governor)"
                 )
             })?;
             let parsed_shading = parse_shading(&shading)?;
@@ -1055,6 +1055,15 @@ mod tests {
         assert_eq!(
             StudyKind::parse("stereo-glare"),
             Some(StudyKind::StereoGlare)
+        );
+        assert_eq!(
+            StudyKind::parse("adaptive-ibvs"),
+            Some(StudyKind::AdaptiveIbvs)
+        );
+        assert_eq!(StudyKind::parse("bound-mpc"), Some(StudyKind::BoundMpc));
+        assert_eq!(
+            StudyKind::parse("fov-governor"),
+            Some(StudyKind::FovGovernor)
         );
     }
 }

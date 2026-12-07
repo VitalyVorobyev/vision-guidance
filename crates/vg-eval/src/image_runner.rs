@@ -537,6 +537,8 @@ pub fn run_image_scenario_with_sink(
         pixel_noise_std_px: 0.0,
         pipeline_latency: None,
         burst_drop: None,
+        clock_offset_s: 0.0,
+        clock_drift_ppm: 0.0,
     };
     let global_period_s = if cfg.global_reloc_fps > 0.0 {
         1.0 / cfg.global_reloc_fps
@@ -571,6 +573,8 @@ pub fn run_image_scenario_with_sink(
     let mut next_capture_s = 0.0_f64;
     let mut hint_s_mm = 0.0_f64;
     let mut steps = Vec::with_capacity(n_steps);
+    let mut q_history: std::collections::VecDeque<(f64, Vec<f64>)> =
+        std::collections::VecDeque::with_capacity(256);
 
     let total_curve_len_mm = active_prior_curve
         .as_ref()
@@ -579,6 +583,10 @@ pub fn run_image_scenario_with_sink(
     for step_idx in 0..n_steps {
         let step_wall_start = Instant::now();
         let t_sim = step_idx as f64 * cfg.dt_s;
+        if q_history.len() >= 256 {
+            q_history.pop_front();
+        }
+        q_history.push_back((t_sim, q.clone()));
 
         let poses = cell.resolve_true_poses(&true_q);
         let cam_pos_now = poses.world_se3_cam_eih.translation.vector;
@@ -656,6 +664,18 @@ pub fn run_image_scenario_with_sink(
             && t_sim + 1e-12 >= next_capture_s
         {
             next_capture_s += cam_period_s;
+
+            // Unmodeled camera-to-robot clock synchronization error (`F10`).
+            let has_clock_err =
+                cfg.timing.clock_offset_s != 0.0 || cfg.timing.clock_drift_ppm != 0.0;
+            let (cap_stamp_s, assumed_cam_for_cap) = if has_clock_err {
+                let stamp_s =
+                    t_sim + cfg.timing.clock_offset_s + 1e-6 * cfg.timing.clock_drift_ppm * t_sim;
+                let q_at_stamp = interpolate_q_history(&q_history, stamp_s, &q);
+                (stamp_s, cell.assumed_world_se3_cam_eih(&q_at_stamp))
+            } else {
+                (t_sim, assumed_cam_pose_now)
+            };
 
             let occluded_now = cfg
                 .render_occlusion_window
@@ -827,7 +847,7 @@ pub fn run_image_scenario_with_sink(
                         &eih_img,
                         prev_eih_img.as_ref(),
                         cell.assumed_calibration(),
-                        &assumed_cam_pose_now,
+                        &assumed_cam_for_cap,
                         active_prior_curve.as_ref().expect("checked some"),
                         hint_s_mm,
                         &tracker_cfg,
@@ -846,7 +866,7 @@ pub fn run_image_scenario_with_sink(
                     track_local_edge(
                         &eih_img,
                         cell.assumed_calibration(),
-                        &assumed_cam_pose_now,
+                        &assumed_cam_for_cap,
                         active_prior_curve.as_ref().expect("checked some"),
                         hint_s_mm,
                         &tracker_cfg,
@@ -881,8 +901,8 @@ pub fn run_image_scenario_with_sink(
 
                 edge_queue.push_capture(
                     CameraId::EyeInHand,
-                    t_sim,
-                    assumed_cam_pose_now,
+                    cap_stamp_s,
+                    assumed_cam_for_cap,
                     &cfg.timing,
                     &mut rng,
                     outcome.status,
@@ -1231,4 +1251,43 @@ pub fn run_image_scenario_with_sink(
         summary,
         planned_path_world_m,
     })
+}
+
+fn interpolate_q_history(
+    history: &std::collections::VecDeque<(f64, Vec<f64>)>,
+    t_query: f64,
+    fallback: &[f64],
+) -> Vec<f64> {
+    if history.is_empty() {
+        return fallback.to_vec();
+    }
+    if t_query <= history.front().expect("non-empty").0 {
+        return history.front().expect("non-empty").1.clone();
+    }
+    let last = history.back().expect("non-empty");
+    if t_query >= last.0 {
+        if history.len() >= 2 {
+            let prev = &history[history.len() - 2];
+            let dt = (last.0 - prev.0).max(1e-6);
+            let extra = (t_query - last.0).min(0.15);
+            return last
+                .1
+                .iter()
+                .zip(&prev.1)
+                .map(|(ql, qp)| ql + ((ql - qp) / dt) * extra)
+                .collect();
+        }
+        return last.1.clone();
+    }
+    for ((t0, q0), (t1, q1)) in history.iter().zip(history.iter().skip(1)) {
+        if t_query >= *t0 && t_query <= *t1 {
+            let alpha = ((t_query - t0) / (t1 - t0).max(1e-9)).clamp(0.0, 1.0);
+            return q0
+                .iter()
+                .zip(q1)
+                .map(|(a, b)| a + alpha * (b - a))
+                .collect();
+        }
+    }
+    fallback.to_vec()
 }

@@ -2,9 +2,11 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use vg_control::{GuidanceLawKind, UncertaintyPolicy};
+use vg_control::{
+    AdaptiveIbvsConfig, BoundMpcConfig, FovGovernorConfig, GuidanceLawKind, UncertaintyPolicy,
+};
 use vg_core::StereoRigMode;
-use vg_sim::{PhotometricPolarization, Shading};
+use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
 use crate::metrics::{wilson_interval_95, wilson_lower_95_one_sided};
 use crate::pose_reach::run_pose_reach;
@@ -27,6 +29,12 @@ pub enum StudyKind {
     StereoGlare,
     /// Unpolarized vs cross-polarized coaxial ring light on brushed steel (`E4PhotometricMetallicGlare` vs `E4PhotometricCrossPolarized`).
     PhotometricPolarization,
+    /// Fixed-Jacobian IBVS vs Online Composite Jacobian Adaptive IBVS on calibration mismatch (`LIT-008`).
+    AdaptiveIbvs,
+    /// Standard contour follower vs BoundMPC corridor-and-integral governor on sharp L-bracket corners (`LIT-009`, `F7`).
+    BoundMpc,
+    /// Unconstrained PBVS vs FOV-safe Reference Governor on wide starts (`LIT-010`, `G1`).
+    FovGovernor,
 }
 
 impl StudyKind {
@@ -42,6 +50,9 @@ impl StudyKind {
             "photometric-polarization" | "photometric_polarization" => {
                 Some(Self::PhotometricPolarization)
             }
+            "adaptive-ibvs" | "adaptive_ibvs" => Some(Self::AdaptiveIbvs),
+            "bound-mpc" | "bound_mpc" => Some(Self::BoundMpc),
+            "fov-governor" | "fov_governor" => Some(Self::FovGovernor),
             _ => None,
         }
     }
@@ -56,6 +67,9 @@ impl StudyKind {
             Self::StereoPoseReach => "stereo-pose-reach",
             Self::StereoGlare => "stereo-glare",
             Self::PhotometricPolarization => "photometric-polarization",
+            Self::AdaptiveIbvs => "adaptive-ibvs",
+            Self::BoundMpc => "bound-mpc",
+            Self::FovGovernor => "fov-governor",
         }
     }
 }
@@ -85,6 +99,9 @@ impl StudyConfig {
             StudyKind::DynamicEstimator => 301,
             StudyKind::StereoPoseReach => 702,
             StudyKind::PhotometricPolarization => 407,
+            StudyKind::AdaptiveIbvs => 703,
+            StudyKind::BoundMpc => 401,
+            StudyKind::FovGovernor => 705,
         }
     }
 }
@@ -579,6 +596,126 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     "cross_polarized vs unpolarized",
                     &unpol_trials,
                     &cross_trials,
+                )],
+            })
+        }
+        StudyKind::AdaptiveIbvs => {
+            let mut fixed_trials = Vec::with_capacity(n);
+            let mut adapt_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |adaptive: bool| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch)
+                    };
+                    c.render.shading = cfg.shading;
+                    // Test severe hand-eye rotational mismatch where fixed-Jacobian IBVS degrades.
+                    c.calibration_mismatch.eih_dx_mm = 4.0;
+                    c.calibration_mismatch.eih_dy_mm = -3.0;
+                    c.calibration_mismatch.eih_dz_mm = 5.0;
+                    c.calibration_mismatch.eih_dyaw_deg = 65.0;
+                    if let Some(pr) = c.pose_reach.as_mut() {
+                        pr.law = GuidanceLawKind::Ibvs;
+                        if adaptive {
+                            pr.adaptive_ibvs = AdaptiveIbvsConfig {
+                                enabled: true,
+                                gain: c.ibvs.gain,
+                                interaction_damping: c.ibvs.interaction_damping,
+                                ..AdaptiveIbvsConfig::default()
+                            };
+                        }
+                    }
+                    c
+                };
+                fixed_trials.push(eval_trial(&make(false))?);
+                adapt_trials.push(eval_trial(&make(true))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("fixed_ibvs", &fixed_trials),
+                    summarize_arm("adaptive_ibvs", &adapt_trials),
+                ],
+                comparisons: vec![pair_arms(
+                    "adaptive_ibvs vs fixed_ibvs",
+                    &fixed_trials,
+                    &adapt_trials,
+                )],
+            })
+        }
+        StudyKind::BoundMpc => {
+            let mut nom_trials = Vec::with_capacity(n);
+            let mut mpc_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |bound_mpc_on: bool| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow)
+                    };
+                    c.render.shading = cfg.shading;
+                    c.object_motion = ObjectMotion::Static;
+                    c.contour.nominal_speed_m_s = 0.065;
+                    if bound_mpc_on {
+                        c.contour.bound_mpc = BoundMpcConfig {
+                            enabled: true,
+                            ..BoundMpcConfig::default()
+                        };
+                    }
+                    c
+                };
+                nom_trials.push(eval_trial(&make(false))?);
+                mpc_trials.push(eval_trial(&make(true))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("nominal_contour", &nom_trials),
+                    summarize_arm("bound_mpc", &mpc_trials),
+                ],
+                comparisons: vec![pair_arms(
+                    "bound_mpc vs nominal_contour",
+                    &nom_trials,
+                    &mpc_trials,
+                )],
+            })
+        }
+        StudyKind::FovGovernor => {
+            let mut pbvs_trials = Vec::with_capacity(n);
+            let mut gov_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                let make = |gov_on: bool| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        ..ScenarioConfig::preset(ScenarioId::G1PoseReachWideStart)
+                    };
+                    c.render.shading = cfg.shading;
+                    if let Some(pr) = c.pose_reach.as_mut() {
+                        pr.law = GuidanceLawKind::Pbvs;
+                        if gov_on {
+                            pr.fov_governor = FovGovernorConfig {
+                                enabled: true,
+                                ..FovGovernorConfig::default()
+                            };
+                        }
+                    }
+                    c
+                };
+                pbvs_trials.push(eval_trial(&make(false))?);
+                gov_trials.push(eval_trial(&make(true))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("pbvs_ungoverned", &pbvs_trials),
+                    summarize_arm("pbvs_fov_governed", &gov_trials),
+                ],
+                comparisons: vec![pair_arms(
+                    "pbvs_fov_governed vs pbvs_ungoverned",
+                    &pbvs_trials,
+                    &gov_trials,
                 )],
             })
         }
