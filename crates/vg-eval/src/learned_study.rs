@@ -34,8 +34,8 @@ use vg_perception::{
 use vg_sim::raster::GlareSpot;
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    PartRenderStyle, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell,
-    render_planar_image,
+    ObjectMotion, PartRenderStyle, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading,
+    Workcell, render_planar_image,
 };
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
@@ -43,7 +43,7 @@ use vision_metrology::curve::Curve;
 use crate::hybrid_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
 use crate::metrics::wilson_interval_95;
 use crate::replay_dataset::save_gray_png;
-use crate::scenarios::{ScenarioConfig, ScenarioId};
+use crate::scenarios::{ScenarioConfig, ScenarioId, ShapePreset};
 use crate::studies::exact_sign_test_p_value;
 
 /// Study identifier used in file names and manifests.
@@ -1866,6 +1866,653 @@ pub fn format_l1_gate_markdown(gate: &[L1GateOutcome]) -> String {
         ));
     }
     s
+}
+
+// ---------------------------------------------------------------------------------------
+// Single-scene inspection, live proposal scoring, and closed-loop handoff (Vision Lab)
+// ---------------------------------------------------------------------------------------
+
+/// Scene summary entry inside [`L1StudyCatalog`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct L1SceneCatalogEntry {
+    /// Scene identifier (`e2_clutter`, `l1_clutter_00`, ...).
+    pub id: String,
+    /// Split (`dev` or `heldout`).
+    pub split: StudySplit,
+    /// Scene family (`e2`, `clutter`, `low_contrast`, `glare`, `overlap`).
+    pub family: String,
+    /// Target workpiece class.
+    pub target: TargetKind,
+    /// Fixed operator text phrase for the target class.
+    pub text_prompt: String,
+    /// Simulated operator click `[u, v]` inside the target part.
+    pub operator_click_px: [f32; 2],
+    /// Deterministic scene seed.
+    pub seed: u64,
+}
+
+/// Compact summary row from a study's `results.json` for display in Studio Vision Lab.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct L1StudySummaryRow {
+    /// Row key `<method>:<stage>`.
+    pub row: String,
+    /// Prior source (`classical`, `simulated`, `learned`).
+    pub prior_source: String,
+    /// Operator input kind.
+    pub prompt_kind: String,
+    /// Evaluated scene count.
+    pub n: usize,
+    /// Failure count.
+    pub failures: usize,
+    /// Wrong-object failures.
+    pub wrong_object: usize,
+    /// No-object failures.
+    pub no_object: usize,
+    /// Gross-error failures.
+    pub gross_error: usize,
+    /// Mean symmetric RMS on successes (mm).
+    pub rms_mean_mm: Option<f64>,
+    /// Mean p95 distance on successes (mm).
+    pub p95_mean_mm: Option<f64>,
+    /// Mean model inference time (ms).
+    pub model_wall_ms_mean: Option<f64>,
+}
+
+/// Study catalog metadata + optional precomputed summary/gate tables for Studio Vision Lab.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct L1StudyCatalog {
+    /// Study identifier (`l1_clutter_lit` or `l1_clutter`).
+    pub study_id: String,
+    /// Human-readable title.
+    pub label: String,
+    /// Tier B shading model (`flat` or `lit`).
+    pub shading: Shading,
+    /// Whether `Q1a` glare remedies are included.
+    pub include_q1a: bool,
+    /// Whether `Q1b` touching/overlapping scenes are included.
+    pub include_overlap: bool,
+    /// Total scene count.
+    pub scene_count: usize,
+    /// Scene catalog entries.
+    pub scenes: Vec<L1SceneCatalogEntry>,
+    /// Learned method metadata from `manifest.json`.
+    pub learned_methods: BTreeMap<String, ManifestMethod>,
+    /// Optional summary rows loaded from `results.json`.
+    pub summary_rows: Vec<L1StudySummaryRow>,
+    /// Optional gate rows loaded from `gate_heldout.json`.
+    pub gate_outcomes: Vec<L1GateOutcome>,
+}
+
+/// One method's acquisition proposal, refined subpixel contour, and truth-side metrics.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct L1MethodInspection {
+    /// Method identifier (`classical_outline_match`, `sam2_click`, `sam3_text`, ...).
+    pub method: String,
+    /// Prior source (`classical`, `learned`, `learned_live`, ...).
+    pub prior_source: String,
+    /// Whether this entry came from a learned neural model.
+    pub is_learned: bool,
+    /// Operator input (`none`, `click`, `text`, `reference_image`).
+    pub operator_input: String,
+    /// Model or algorithm version string.
+    pub model_version: String,
+    /// Licence identifier.
+    pub license: String,
+    /// Acquisition outcome (`success`, `wrong_object`, `no_object`, `gross_error`).
+    pub status: AcquisitionStatus,
+    /// Symmetric boundary RMS against ground truth (mm).
+    pub rms_mm: Option<f64>,
+    /// 95th percentile boundary error (mm).
+    pub p95_mm: Option<f64>,
+    /// Model inference wall time (ms), if applicable.
+    pub model_wall_ms: Option<f64>,
+    /// Rust refinement wall time (ms).
+    pub rust_wall_ms: f64,
+    /// Optional point selected by one-shot selectors (e.g. DINOv3).
+    pub selected_point_px: Option<[f32; 2]>,
+    /// Raw coarse pixel polygon prior to classical refinement.
+    pub coarse_boundary_px: Vec<[f32; 2]>,
+    /// Subpixel refined metric contour projected back to external camera pixels.
+    pub refined_boundary_px: Vec<[f32; 2]>,
+    /// Raw proposal ready for closed-loop handoff via [`ExternalPriorMode::InlinePrior`].
+    pub proposal: Option<PriorProposal>,
+}
+
+/// Complete single-scene inspection payload (image + truth boundary + all method rows).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct L1SceneInspection {
+    /// Study identifier.
+    pub study_id: String,
+    /// Scene identifier.
+    pub scene_id: String,
+    /// Split (`dev` or `heldout`).
+    pub split: StudySplit,
+    /// Scene family.
+    pub family: String,
+    /// Target workpiece class.
+    pub target: TargetKind,
+    /// Operator text prompt.
+    pub text_prompt: String,
+    /// Simulated operator click `[u, v]` (px).
+    pub operator_click_px: [f32; 2],
+    /// Image width (px).
+    pub width: u32,
+    /// Image height (px).
+    pub height: u32,
+    /// Rendered grayscale image (encoded to PNG by `vg-server`).
+    #[serde(skip)]
+    pub image: Image<u8>,
+    /// Ground-truth part outer boundary in external camera pixels (display/eval only).
+    pub true_boundary_px: Vec<[f32; 2]>,
+    /// Evaluated classical and learned methods on this scene.
+    pub methods: Vec<L1MethodInspection>,
+}
+
+fn find_l1_scene(ctx: &Ctx, opts: L1StudyOptions, scene_id: &str) -> Result<L1Scene> {
+    build_scenes_with_options(ctx, opts)?
+        .into_iter()
+        .find(|s| s.id == scene_id)
+        .with_context(|| format!("unknown L1 scene `{scene_id}`"))
+}
+
+fn project_curve_to_assumed_px(ctx: &Ctx, curve_table_mm: &Curve) -> Result<Vec<[f32; 2]>> {
+    let assumed = ctx.cell.assumed_calibration();
+    let cam = CalibrationBridge::to_calib_camera(&assumed.inner().external.params)?;
+    let cam_se3_table = ctx.assumed_ext_cam.inverse() * assumed.inner().world_se3_table;
+    let mut out = Vec::with_capacity(curve_table_mm.points().len());
+    for p in curve_table_mm.points() {
+        let p_cam =
+            cam_se3_table * Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), 0.0);
+        if let Some(uv) = cam.project_point(&p_cam) {
+            out.push([uv.x as f32, uv.y as f32]);
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inspect_from_proposal(
+    ctx: &Ctx,
+    img: &Image<u8>,
+    truth: &Truth,
+    method: &str,
+    prior_source: &str,
+    is_learned: bool,
+    operator_input: &str,
+    default_version: &str,
+    default_license: &str,
+    model_wall_ms: Option<f64>,
+    selected_point_px: Option<[f32; 2]>,
+    propose_ms: f64,
+    proposal: Option<PriorProposal>,
+) -> Result<L1MethodInspection> {
+    let assumed = ctx.cell.assumed_calibration();
+    let hybrid_cfg = HybridPriorConfig::default();
+    match proposal {
+        Some(prior) => {
+            let (refined_res, refine_ms) = timed(|| {
+                extract_contour_from_prior(
+                    img,
+                    assumed,
+                    &ctx.assumed_ext_cam,
+                    &prior,
+                    OFFSET_MM,
+                    &hybrid_cfg,
+                )
+            });
+            let model_version = prior.model_version.clone();
+            let license = prior.license.clone();
+            let coarse_boundary_px = prior.boundary_px.clone();
+            match refined_res {
+                Ok(out) if out.refined_table_mm.points().len() >= 3 => {
+                    let (status, rms, p95) = truth.score(&out.refined_table_mm);
+                    let refined_boundary_px =
+                        project_curve_to_assumed_px(ctx, &out.refined_table_mm)?;
+                    Ok(L1MethodInspection {
+                        method: method.to_owned(),
+                        prior_source: prior_source.to_owned(),
+                        is_learned,
+                        operator_input: operator_input.to_owned(),
+                        model_version,
+                        license,
+                        status,
+                        rms_mm: Some(rms),
+                        p95_mm: Some(p95),
+                        model_wall_ms,
+                        rust_wall_ms: propose_ms + refine_ms,
+                        selected_point_px,
+                        coarse_boundary_px,
+                        refined_boundary_px,
+                        proposal: Some(prior),
+                    })
+                }
+                _ => Ok(L1MethodInspection {
+                    method: method.to_owned(),
+                    prior_source: prior_source.to_owned(),
+                    is_learned,
+                    operator_input: operator_input.to_owned(),
+                    model_version,
+                    license,
+                    status: AcquisitionStatus::NoObject,
+                    rms_mm: None,
+                    p95_mm: None,
+                    model_wall_ms,
+                    rust_wall_ms: propose_ms + refine_ms,
+                    selected_point_px,
+                    coarse_boundary_px,
+                    refined_boundary_px: Vec::new(),
+                    proposal: Some(prior),
+                }),
+            }
+        }
+        None => Ok(L1MethodInspection {
+            method: method.to_owned(),
+            prior_source: prior_source.to_owned(),
+            is_learned,
+            operator_input: operator_input.to_owned(),
+            model_version: default_version.to_owned(),
+            license: default_license.to_owned(),
+            status: AcquisitionStatus::NoObject,
+            rms_mm: None,
+            p95_mm: None,
+            model_wall_ms,
+            rust_wall_ms: propose_ms,
+            selected_point_px,
+            coarse_boundary_px: Vec::new(),
+            refined_boundary_px: Vec::new(),
+            proposal: None,
+        }),
+    }
+}
+
+/// Build the Studio Vision Lab catalog for a committed learned-prior study directory.
+pub fn l1_study_catalog(
+    study_id: &str,
+    label: &str,
+    priors_dir: &Path,
+    opts: L1StudyOptions,
+) -> Result<L1StudyCatalog> {
+    let ctx = Ctx::new()?;
+    let scenes_raw = build_scenes_with_options(&ctx, opts)?;
+    let mut scenes = Vec::with_capacity(scenes_raw.len());
+    for s in &scenes_raw {
+        let click = operator_click(&ctx, s)?;
+        scenes.push(L1SceneCatalogEntry {
+            id: s.id.clone(),
+            split: s.split,
+            family: s.family.clone(),
+            target: s.target,
+            text_prompt: s.target.text_prompt().to_owned(),
+            operator_click_px: click,
+            seed: s.seed,
+        });
+    }
+    let manifest = LearnedPriorManifest::load(priors_dir)?;
+
+    let results_path = priors_dir.join("results.json");
+    let summary_rows = if results_path.is_file() {
+        let text = std::fs::read_to_string(&results_path)?;
+        let report: L1StudyReport = serde_json::from_str(&text)?;
+        report
+            .rows
+            .into_iter()
+            .map(|r| L1StudySummaryRow {
+                row: r.row,
+                prior_source: r.prior_source,
+                prompt_kind: r.prompt_kind,
+                n: r.n,
+                failures: r.failures,
+                wrong_object: r.wrong_object,
+                no_object: r.no_object,
+                gross_error: r.gross_error,
+                rms_mean_mm: r.rms_mean_mm,
+                p95_mean_mm: r.p95_mean_mm,
+                model_wall_ms_mean: r.model_wall_ms_mean,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let gate_path = priors_dir.join("gate_heldout.json");
+    let gate_outcomes = if gate_path.is_file() {
+        let text = std::fs::read_to_string(&gate_path)?;
+        serde_json::from_str(&text)?
+    } else {
+        Vec::new()
+    };
+
+    Ok(L1StudyCatalog {
+        study_id: study_id.to_owned(),
+        label: label.to_owned(),
+        shading: opts.shading,
+        include_q1a: opts.include_q1a,
+        include_overlap: opts.include_overlap,
+        scene_count: scenes.len(),
+        scenes,
+        learned_methods: manifest.methods,
+        summary_rows,
+        gate_outcomes,
+    })
+}
+
+/// Render a single L1 scene and evaluate all classical baselines + frozen learned priors on it.
+pub fn inspect_l1_scene(
+    study_id: &str,
+    priors_dir: &Path,
+    opts: L1StudyOptions,
+    scene_id: &str,
+) -> Result<L1SceneInspection> {
+    let ctx = Ctx::new()?;
+    let scene = find_l1_scene(&ctx, opts, scene_id)?;
+    let img = ctx.render(&scene);
+    let click = operator_click(&ctx, &scene)?;
+    let truth = Truth::of(&scene);
+    let assumed = ctx.cell.assumed_calibration();
+
+    let mut true_boundary_px = Vec::new();
+    for p in ordered_true_boundary_mm(&scene.scene.primary, 1.5) {
+        if let Some(uv) = ctx.project_table_mm(obj_to_table_mm(&scene.table_pose_obj, p))? {
+            true_boundary_px.push([uv[0] as f32, uv[1] as f32]);
+        }
+    }
+
+    let mut methods = Vec::new();
+
+    // 1. Classical Otsu largest (native).
+    let (native_res, native_ms) = timed(|| {
+        extract_unknown_contour(
+            &img,
+            assumed,
+            &ctx.assumed_ext_cam,
+            None,
+            OFFSET_MM,
+            &ContourExtractConfig::default(),
+        )
+    });
+    let native_row = match native_res {
+        Ok(out) if out.refined_table_mm.points().len() >= 3 => {
+            let (status, rms, p95) = truth.score(&out.refined_table_mm);
+            let refined_boundary_px = project_curve_to_assumed_px(&ctx, &out.refined_table_mm)?;
+            L1MethodInspection {
+                method: "classical_otsu_largest".to_owned(),
+                prior_source: "classical".to_owned(),
+                is_learned: false,
+                operator_input: "none".to_owned(),
+                model_version: "otsu-largest-v1".to_owned(),
+                license: "MIT OR Apache-2.0".to_owned(),
+                status,
+                rms_mm: Some(rms),
+                p95_mm: Some(p95),
+                model_wall_ms: None,
+                rust_wall_ms: native_ms,
+                selected_point_px: None,
+                coarse_boundary_px: Vec::new(),
+                refined_boundary_px,
+                proposal: None,
+            }
+        }
+        _ => L1MethodInspection {
+            method: "classical_otsu_largest".to_owned(),
+            prior_source: "classical".to_owned(),
+            is_learned: false,
+            operator_input: "none".to_owned(),
+            model_version: "otsu-largest-v1".to_owned(),
+            license: "MIT OR Apache-2.0".to_owned(),
+            status: AcquisitionStatus::NoObject,
+            rms_mm: None,
+            p95_mm: None,
+            model_wall_ms: None,
+            rust_wall_ms: native_ms,
+            selected_point_px: None,
+            coarse_boundary_px: Vec::new(),
+            refined_boundary_px: Vec::new(),
+            proposal: None,
+        },
+    };
+    methods.push(native_row);
+
+    // 2. Classical flattened + click.
+    let strict = ClassicalOtsuProvider {
+        strict_hint: true,
+        flatten: Some(FlattenConfig::default()),
+        ..ClassicalOtsuProvider::default()
+    };
+    let click_prompt = TaskPrompt {
+        reference_hint_px: Some(click),
+        ..TaskPrompt::default()
+    };
+    let (p_click, ms_click) = timed(|| strict.propose(&img, &click_prompt));
+    methods.push(inspect_from_proposal(
+        &ctx,
+        &img,
+        &truth,
+        "classical_flat_click",
+        "classical",
+        false,
+        "click",
+        "flat-otsu-click-v1",
+        "MIT OR Apache-2.0",
+        None,
+        None,
+        ms_click,
+        p_click.ok(),
+    )?);
+
+    // 3. Classical flattened + shape select + optional Q1a outline match.
+    let teach_img = ctx.render(&reference_scene(scene.target, opts.shading));
+    let selector = ShapeSelectOtsuProvider::teach(&teach_img, Some(FlattenConfig::default()))?;
+    let (p_sel, ms_sel) = timed(|| selector.propose(&img, &TaskPrompt::default()));
+    methods.push(inspect_from_proposal(
+        &ctx,
+        &img,
+        &truth,
+        "classical_flat_shape_select",
+        "classical",
+        false,
+        "reference_image",
+        "shape-select-otsu-v1",
+        "MIT OR Apache-2.0",
+        None,
+        None,
+        ms_sel,
+        p_sel.ok(),
+    )?);
+
+    if opts.include_q1a {
+        let matcher = OutlineMatchPriorProvider::teach(
+            &teach_img,
+            Some(FlattenConfig::default()),
+            Some(225),
+        )?;
+        let (p_match, ms_match) = timed(|| matcher.propose(&img, &TaskPrompt::default()));
+        methods.push(inspect_from_proposal(
+            &ctx,
+            &img,
+            &truth,
+            "classical_outline_match",
+            "classical",
+            false,
+            "reference_image",
+            "shape-matcher-360-v1",
+            "MIT OR Apache-2.0",
+            None,
+            None,
+            ms_match,
+            p_match.ok(),
+        )?);
+    }
+
+    // 4. Frozen learned priors from manifest.
+    let manifest = LearnedPriorManifest::load(priors_dir)?;
+    for (method, info) in &manifest.methods {
+        let entry = manifest
+            .entries
+            .iter()
+            .find(|e| e.scene_id == scene.id && &e.method == method)
+            .with_context(|| format!("manifest has no entry for {method} on {}", scene.id))?;
+        let prior = match (&entry.file, entry.status.as_str()) {
+            (Some(file), "ok") => Some(
+                JsonFilePriorProvider::from_path(priors_dir.join(file))?
+                    .propose(&img, &TaskPrompt::default())?,
+            ),
+            (None, "no_detection") => None,
+            (file, status) => bail!(
+                "{method}/{}: bad status `{status}` / file {file:?}",
+                scene.id
+            ),
+        };
+        let model_ver = info
+            .models
+            .iter()
+            .map(|m| format!("{}@{}", m.repo_id, m.revision))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let license = info
+            .models
+            .iter()
+            .map(|m| m.license.as_str())
+            .collect::<Vec<_>>()
+            .join(" + ");
+        methods.push(inspect_from_proposal(
+            &ctx,
+            &img,
+            &truth,
+            method,
+            "learned",
+            true,
+            &info.prompt_kind,
+            &model_ver,
+            &license,
+            Some(entry.wall_ms),
+            entry.selection_point_px,
+            0.0,
+            prior,
+        )?);
+    }
+
+    Ok(L1SceneInspection {
+        study_id: study_id.to_owned(),
+        scene_id: scene.id,
+        split: scene.split,
+        family: scene.family,
+        target: scene.target,
+        text_prompt: scene.target.text_prompt().to_owned(),
+        operator_click_px: click,
+        width: img.width() as u32,
+        height: img.height() as u32,
+        image: img,
+        true_boundary_px,
+        methods,
+    })
+}
+
+/// Render an L1 scene image and its simulated operator click (used by the live ML proxy).
+pub fn render_l1_scene_gray(
+    opts: L1StudyOptions,
+    scene_id: &str,
+) -> Result<(L1Scene, Image<u8>, [f32; 2])> {
+    let ctx = Ctx::new()?;
+    let scene = find_l1_scene(&ctx, opts, scene_id)?;
+    let img = ctx.render(&scene);
+    let click = operator_click(&ctx, &scene)?;
+    Ok((scene, img, click))
+}
+
+/// Refine and score a live `PriorProposal` (returned by `vg-ml-server`) on an L1 scene.
+pub fn evaluate_live_prior_on_l1_scene(
+    opts: L1StudyOptions,
+    scene_id: &str,
+    proposal: &PriorProposal,
+) -> Result<L1MethodInspection> {
+    let ctx = Ctx::new()?;
+    let scene = find_l1_scene(&ctx, opts, scene_id)?;
+    let img = ctx.render(&scene);
+    let truth = Truth::of(&scene);
+    let operator_input = if proposal.provider.contains("text") {
+        "text"
+    } else {
+        "click"
+    };
+    let is_learned = proposal.provider != "numpy_coarse_segment";
+    let prior_source = if is_learned {
+        "learned_live"
+    } else {
+        "classical_live"
+    };
+    inspect_from_proposal(
+        &ctx,
+        &img,
+        &truth,
+        &format!("{}:live", proposal.provider),
+        prior_source,
+        is_learned,
+        operator_input,
+        &proposal.model_version,
+        &proposal.license,
+        Some(proposal.wall_ms),
+        None,
+        0.0,
+        Some(proposal.clone()),
+    )
+}
+
+/// Load a frozen [`PriorProposal`] from `priors_dir` for one `(scene_id, method)`.
+pub fn load_frozen_l1_proposal(
+    priors_dir: &Path,
+    opts: L1StudyOptions,
+    scene_id: &str,
+    method: &str,
+) -> Result<PriorProposal> {
+    let ctx = Ctx::new()?;
+    let scene = find_l1_scene(&ctx, opts, scene_id)?;
+    let img = ctx.render(&scene);
+    let manifest = LearnedPriorManifest::load(priors_dir)?;
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|e| e.scene_id == scene.id && e.method == method)
+        .with_context(|| format!("manifest has no entry for `{method}` on `{scene_id}`"))?;
+    let file = entry
+        .file
+        .as_deref()
+        .with_context(|| format!("method `{method}` had no detection on `{scene_id}`"))?;
+    Ok(JsonFilePriorProvider::from_path(priors_dir.join(file))?
+        .propose(&img, &TaskPrompt::default())?)
+}
+
+/// Build a closed-loop contour-following [`ScenarioConfig`] initialized from an L1 scene
+/// and an explicit [`PriorProposal`] (frozen or live).
+pub fn build_closed_loop_config_for_l1_scene(
+    opts: L1StudyOptions,
+    scene_id: &str,
+    proposal: PriorProposal,
+) -> Result<ScenarioConfig> {
+    let ctx = Ctx::new()?;
+    let scene = find_l1_scene(&ctx, opts, scene_id)?;
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionMoved);
+    cfg.seed = scene.seed;
+    cfg.duration_s = 3.5;
+    cfg.shape_preset = match scene.target {
+        TargetKind::Kidney => ShapePreset::Kidney,
+        TargetKind::Bracket => ShapePreset::BracketL,
+    };
+    cfg.initial_object_pose = scene.table_pose_obj;
+    cfg.object_motion = ObjectMotion::Static;
+    cfg.contour_offset_mm = OFFSET_MM;
+    cfg.contour.desired_lateral_offset_mm = f64::from(OFFSET_MM);
+    cfg.render = scene.render;
+    cfg.custom_scene = Some(scene.scene);
+    cfg.custom_title = Some(format!("Vision Lab · {} ({})", scene.id, proposal.provider));
+    cfg.external_prior_mode = crate::scenarios::ExternalPriorMode::InlinePrior { proposal };
+    cfg.gate = crate::scenarios::AcceptanceGate {
+        max_cross_track_rms_mm: None,
+        max_final_pos_mm: None,
+        max_yaw_rms_deg: None,
+        max_standoff_rms_mm: None,
+        expect_stopped: false,
+    };
+    Ok(cfg)
 }
 
 #[cfg(test)]

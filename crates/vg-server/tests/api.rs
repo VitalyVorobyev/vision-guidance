@@ -922,3 +922,167 @@ async fn preview_scene_honors_dual_stereo_and_part_elevation() {
     assert!(elev_prev["stereo_rig"]["eih_left_in_cam"].is_object());
     assert!(elev_prev["stereo_rig"]["ext_left_world"].is_object());
 }
+
+#[tokio::test]
+async fn vision_lab_studies_inspect_and_closed_loop_handoff_work() {
+    let app = build_router(AppState::new().with_ml_url("http://127.0.0.1:9"), None);
+
+    // 1. Offline ML status returns HTTP 200 with connected=false.
+    let (status, body) = get_json(&app, "/api/ml/status").await;
+    assert_eq!(status, StatusCode::OK);
+    let ml_status: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ml_status["connected"], false);
+
+    // 2. Learned studies catalog returns both l1_clutter_lit (65) and l1_clutter (49).
+    let (status, body) = get_json(&app, "/api/learned/studies").await;
+    assert_eq!(status, StatusCode::OK);
+    let studies: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    let lit = studies
+        .iter()
+        .find(|s| s["study_id"] == "l1_clutter_lit")
+        .expect("l1_clutter_lit study present");
+    assert_eq!(lit["scene_count"], 65);
+    let flat = studies
+        .iter()
+        .find(|s| s["study_id"] == "l1_clutter")
+        .expect("l1_clutter study present");
+    assert_eq!(flat["scene_count"], 49);
+
+    // 3. Single-scene inspection returns PNG, truth contour, classical + frozen learned rows.
+    let (status, body) = get_json(
+        &app,
+        "/api/learned/studies/l1_clutter_lit/scenes/e2_clutter",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let insp: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(insp["scene_id"], "e2_clutter");
+    assert!(!insp["png_base64"].as_str().unwrap().is_empty());
+    assert!(!insp["true_boundary_px"].as_array().unwrap().is_empty());
+    let methods = insp["methods"].as_array().unwrap();
+    let sam2 = methods
+        .iter()
+        .find(|m| m["method"] == "sam2_click")
+        .expect("sam2_click method present");
+    assert_eq!(sam2["is_learned"], true);
+    assert_eq!(sam2["status"], "success");
+    assert!(!sam2["coarse_boundary_px"].as_array().unwrap().is_empty());
+    assert!(!sam2["refined_boundary_px"].as_array().unwrap().is_empty());
+
+    // 4. Closed-loop guidance handoff from frozen SAM 2.1 proposal on cluttered L1 scene.
+    let (status, run_json) = post_json(
+        &app,
+        "/api/learned/run-guidance",
+        serde_json::json!({
+            "study": "l1_clutter_lit",
+            "scene_id": "e2_clutter",
+            "method": "sam2_click",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let prov = run_json["log"]["summary"]["prior_provenance"]
+        .as_str()
+        .unwrap();
+    assert!(
+        prov.contains("sam2.1_hiera_tiny_click"),
+        "unexpected provenance: {prov}"
+    );
+    assert!(
+        prov.contains("facebook/sam2.1-hiera-tiny"),
+        "missing model provenance: {prov}"
+    );
+    assert!(run_json["log"]["steps"].as_array().unwrap().len() > 50);
+    let coverage = run_json["log"]["summary"]["tracking_coverage_pct"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        coverage > 50.0,
+        "expected closed-loop tracking coverage > 50%, got {coverage}"
+    );
+}
+
+#[tokio::test]
+async fn vision_lab_live_ml_proxy_refines_and_scores_proposal() {
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    // Load a real frozen proposal from e2_clutter as the mock sidecar response so the
+    // proxy test validates HTTP transport + Rust refinement + truth scoring end-to-end.
+    let priors_dir = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/priors/learned/l1_clutter_lit"
+    ));
+    let proposal_json: Value = serde_json::from_str(
+        &std::fs::read_to_string(priors_dir.join("sam2_click/e2_clutter.json")).unwrap(),
+    )
+    .unwrap();
+    let proposal_clone = proposal_json.clone();
+
+    let mock_sidecar = Router::new()
+        .route(
+            "/health",
+            get(|| async {
+                Json(serde_json::json!({
+                    "status": "ok",
+                    "backend": "numpy",
+                    "device": "cpu",
+                    "learned_available": true,
+                    "available_backends": ["numpy", "sam2", "sam3"]
+                }))
+            }),
+        )
+        .route(
+            "/propose",
+            post(move |Json(req): Json<Value>| {
+                let mut out = proposal_clone.clone();
+                async move {
+                    assert_eq!(req["width"], 640);
+                    assert_eq!(req["height"], 480);
+                    assert_eq!(req["backend"], "sam2");
+                    assert!(req["prompt"]["reference_hint_px"].is_array());
+                    assert!(req.get("pose").is_none());
+                    out["provider"] = serde_json::json!("mock_sam2");
+                    Json(out)
+                }
+            }),
+        );
+    let handle = tokio::spawn(async move {
+        axum::serve(listener, mock_sidecar).await.unwrap();
+    });
+
+    let app = build_router(AppState::new().with_ml_url(format!("http://{addr}")), None);
+
+    let (status, body) = get_json(&app, "/api/ml/status").await;
+    assert_eq!(status, StatusCode::OK);
+    let ml_status: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ml_status["connected"], true);
+    assert_eq!(ml_status["learned_available"], true);
+
+    let (status, resp) = post_json(
+        &app,
+        "/api/learned/propose",
+        serde_json::json!({
+            "study": "l1_clutter_lit",
+            "scene_id": "e2_clutter",
+            "backend": "sam2",
+            "device": "cpu"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(resp["proposal"]["provider"], "mock_sam2");
+    assert_eq!(resp["inspection"]["status"], "success");
+    assert!(resp["inspection"]["rms_mm"].as_f64().unwrap() < 0.5);
+    assert!(
+        !resp["inspection"]["refined_boundary_px"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    handle.abort();
+}

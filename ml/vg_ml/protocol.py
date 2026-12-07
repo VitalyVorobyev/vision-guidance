@@ -18,12 +18,14 @@ class TaskPrompt(BaseModel):
 
 
 class ProposeRequest(BaseModel):
-    """Grayscale u8 image + prompt payload sent from `HttpPriorClient` or research notebooks."""
+    """Grayscale u8 image + prompt payload sent from `HttpPriorClient`, `vg-server`, or notebooks."""
 
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     image_u8_b64: str
     prompt: TaskPrompt = Field(default_factory=TaskPrompt)
+    backend: Optional[str] = None
+    device: Optional[str] = None
 
     def decode_gray_u8(self) -> np.ndarray:
         """Decode base64 row-major grayscale buffer into an `(H, W)` uint8 array."""

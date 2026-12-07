@@ -90,7 +90,7 @@ pub enum ShapePreset {
 }
 
 /// Strategy for acquiring the initial contour prior from external images (E2/E6).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ExternalPriorMode {
     /// Classical Otsu thresholding + connected components + EdgeTracker refinement.
@@ -108,6 +108,12 @@ pub enum ExternalPriorMode {
     FrozenJsonPrior {
         /// Path relative to workspace root or absolute path to JSON fixture.
         path: String,
+    },
+    /// Inline `PriorProposal` supplied directly (e.g. from an offline L1 asset or live ML sidecar)
+    /// and refined classically via two-pass `EdgeTracker`.
+    InlinePrior {
+        /// Coarse pixel-space boundary proposal.
+        proposal: vg_perception::PriorProposal,
     },
 }
 
@@ -593,6 +599,10 @@ pub struct ScenarioConfig {
     /// Optional user-defined title authored in the Scenario Editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
+    /// Optional explicit scene layout (primary part + distractors + per-distractor styles),
+    /// overriding `shape_preset` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_scene: Option<vg_sim::SceneShapeSpec>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -655,6 +665,7 @@ impl ScenarioConfig {
             part_tilt_deg: [0.0, 0.0],
             reject_glare_stations: true,
             custom_title: None,
+            custom_scene: None,
             gate,
         };
         let base_g1 = |id, seed, fidelity| {
@@ -2605,18 +2616,24 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
                     "Finds the dominant straight segment in the external image and lifts its endpoints onto the table plane with the assumed calibration.".to_owned(),
                 ));
             } else {
-                let acquisition = match cfg.external_prior_mode {
+                let acquisition = match &cfg.external_prior_mode {
                     ExternalPriorMode::Otsu => {
-                        "Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image"
+                        "Otsu threshold, mask boundary tracing and two-pass subpixel EdgeTracker on the external image".to_owned()
                     }
                     ExternalPriorMode::CoarseMaskOnly => {
-                        "a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement"
+                        "a simulated coarse prior polygon (perturbed ground truth) lifted to the table without refinement".to_owned()
                     }
                     ExternalPriorMode::HybridSubpixelFromPrior => {
-                        "a simulated coarse prior polygon (perturbed ground truth standing in for a coarse segmenter; no learned model) refined by two-pass subpixel EdgeTracker"
+                        "a simulated coarse prior polygon (perturbed ground truth standing in for a coarse segmenter; no learned model) refined by two-pass subpixel EdgeTracker".to_owned()
                     }
                     ExternalPriorMode::FrozenJsonPrior { .. } => {
-                        "a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker"
+                        "a frozen simulated coarse prior polygon loaded from a JSON file, refined by two-pass subpixel EdgeTracker".to_owned()
+                    }
+                    ExternalPriorMode::InlinePrior { proposal } => {
+                        format!(
+                            "an inline coarse prior from `{}` ({}) refined by two-pass subpixel EdgeTracker",
+                            proposal.provider, proposal.model_version
+                        )
                     }
                 };
                 if closed_loop {

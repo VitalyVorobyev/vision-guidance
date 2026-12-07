@@ -301,24 +301,37 @@ pub(crate) fn acquire_external_contour_for_mode(
             let resolved = resolve_prior_path(path);
             let provider = JsonFilePriorProvider::from_path(&resolved)?;
             let prior = provider.propose(ext_img, &TaskPrompt::default())?;
-            let hybrid = extract_contour_from_prior(
-                ext_img,
-                assumed,
-                assumed_ext_cam,
-                &prior,
-                offset_mm,
-                &HybridPriorConfig::default(),
-            )?;
-            let prov = hybrid.prior.provenance_label();
-            let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
-            Ok(ExternalAcquisitionBundle {
-                prior_table_mm: hybrid.refined_table_mm,
-                offset_table_mm: offset_curve,
-                overlay: hybrid.overlay,
-                provenance: Some(prov),
-            })
+            acquire_from_proposal(ext_img, assumed, assumed_ext_cam, &prior, offset_mm)
+        }
+        ExternalPriorMode::InlinePrior { proposal } => {
+            acquire_from_proposal(ext_img, assumed, assumed_ext_cam, proposal, offset_mm)
         }
     }
+}
+
+fn acquire_from_proposal(
+    ext_img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    assumed_ext_cam: &nalgebra::Isometry3<f64>,
+    prior: &vg_perception::PriorProposal,
+    offset_mm: f32,
+) -> Result<ExternalAcquisitionBundle> {
+    let hybrid = extract_contour_from_prior(
+        ext_img,
+        assumed,
+        assumed_ext_cam,
+        prior,
+        offset_mm,
+        &HybridPriorConfig::default(),
+    )?;
+    let prov = hybrid.prior.provenance_label();
+    let offset_curve = offset_curve_to_curve(&hybrid.offset_table_mm)?;
+    Ok(ExternalAcquisitionBundle {
+        prior_table_mm: hybrid.refined_table_mm,
+        offset_table_mm: offset_curve,
+        overlay: hybrid.overlay,
+        provenance: Some(prov),
+    })
 }
 
 /// One strategy row inside [`E2HybridAblationReport`].
@@ -622,7 +635,7 @@ pub fn extract_external_overlay_for_run(
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let table_se3_obj = cfg.initial_object_pose.to_isometry();
     let world_se3_obj = poses.world_se3_table * table_se3_obj;
-    let scene_shape = crate::image_runner::scene_shape_for_preset(cfg.shape_preset);
+    let scene_shape = crate::image_runner::scene_shape_for_config(cfg);
     let mut rng = vg_core::DeterministicRng::new(cfg.seed);
     let ext_render_cfg = crate::image_runner::external_render_config(cfg);
     let ext_img = render_planar_image(

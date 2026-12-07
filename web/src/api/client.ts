@@ -2,10 +2,16 @@ import type {
   CompareResponse,
   FrameCameraId,
   FrameResponse,
+  L1SceneInspection,
+  L1StudyCatalog,
+  LiveProposeRequest,
+  LiveProposeResponse,
   McResponse,
+  MlSidecarStatus,
   PoseCompareResponse,
   PreviewSceneResponse,
   RobotInfo,
+  RunLearnedGuidanceRequest,
   RunRequest,
   RunResponse,
   ScenarioConfig,
@@ -102,4 +108,25 @@ export const api = {
     requestJson<StereoFrameResponse>(
       `/api/runs/${encodeURIComponent(runId)}/stereo-frame/${stepIndex}?rig=${rig}`,
     ),
+
+  mlStatus: () => requestJson<MlSidecarStatus>("/api/ml/status"),
+
+  learnedStudies: () => requestJson<L1StudyCatalog[]>("/api/learned/studies"),
+
+  learnedScene: (study: string, sceneId: string) =>
+    requestJson<L1SceneInspection>(
+      `/api/learned/studies/${encodeURIComponent(study)}/scenes/${encodeURIComponent(sceneId)}`,
+    ),
+
+  learnedPropose: (req: LiveProposeRequest) =>
+    requestJson<LiveProposeResponse>("/api/learned/propose", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  runLearnedGuidance: (req: RunLearnedGuidanceRequest) =>
+    requestJson<RunResponse>("/api/learned/run-guidance", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
 };

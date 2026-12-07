@@ -1,29 +1,48 @@
-"""FastAPI sidecar server exposing `/health` and `/propose` for `vg-perception`."""
+"""FastAPI sidecar server exposing `/health` and `/propose` for `vg-perception` and `vg-server`."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from fastapi import FastAPI, HTTPException
 import uvicorn
 
-from .backends import get_backend
+from .backends import LEARNED_BACKENDS, get_backend
 from .learned import BackendUnavailable
 from .protocol import PriorProposal, ProposeRequest
 
-app = FastAPI(title="vision-guidance ML Prior Sidecar", version="0.1.0")
+app = FastAPI(title="vision-guidance ML Prior Sidecar", version="0.2.0")
+
+
+def _learned_packages_available() -> bool:
+    """Check without importing heavy frameworks so `/health` stays instantaneous."""
+    return (
+        importlib.util.find_spec("torch") is not None
+        and importlib.util.find_spec("transformers") is not None
+    )
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+def health() -> dict[str, object]:
     backend_name = os.environ.get("VG_ML_BACKEND", "numpy")
-    return {"status": "ok", "backend": backend_name}
+    device = os.environ.get("VG_ML_DEVICE", "cpu")
+    learned_available = _learned_packages_available()
+    available_backends = ["numpy"] + (list(LEARNED_BACKENDS) if learned_available else [])
+    return {
+        "status": "ok",
+        "backend": backend_name,
+        "device": device,
+        "learned_available": learned_available,
+        "available_backends": available_backends,
+    }
 
 
 @app.post("/propose", response_model=PriorProposal)
 def propose(req: ProposeRequest) -> PriorProposal:
-    backend_name = os.environ.get("VG_ML_BACKEND", "numpy")
+    backend_name = req.backend or os.environ.get("VG_ML_BACKEND", "numpy")
+    device = req.device or os.environ.get("VG_ML_DEVICE", "cpu")
     try:
-        backend = get_backend(backend_name)
+        backend = get_backend(backend_name, device=device)
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except ValueError as exc:

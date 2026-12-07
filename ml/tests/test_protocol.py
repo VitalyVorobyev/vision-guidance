@@ -75,3 +75,31 @@ def test_server_reports_unimplemented_backend_as_501(monkeypatch: pytest.MonkeyP
     resp = TestClient(app).post("/propose", json=req.model_dump())
     assert resp.status_code == 501
     assert "not implemented" in resp.json()["detail"]
+
+
+def test_health_reports_available_backends() -> None:
+    resp = TestClient(app).get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert isinstance(body["learned_available"], bool)
+    assert "numpy" in body["available_backends"]
+
+
+def test_propose_honors_explicit_backend_and_device_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VG_ML_BACKEND", "dino")
+    h, w = 64, 64
+    img = np.full((h, w), 25, dtype=np.uint8)
+    img[16:48, 16:48] = 210
+    req = ProposeRequest(
+        width=w,
+        height=h,
+        image_u8_b64=base64.b64encode(img.tobytes()).decode("ascii"),
+        prompt=TaskPrompt(label="square", reference_hint_px=[32.0, 32.0], target_closed=True),
+        backend="numpy",
+        device="cpu",
+    )
+    resp = TestClient(app).post("/propose", json=req.model_dump())
+    assert resp.status_code == 200
+    parsed = PriorProposal.model_validate(resp.json())
+    assert parsed.provider == "numpy_coarse_segment"
