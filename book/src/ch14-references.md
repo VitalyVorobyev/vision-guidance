@@ -190,11 +190,14 @@ Classical method used by the strengthened baseline:
   Information Theory* 8(2), 1962, pp. 179–187.
   — Moment invariants; the shape descriptor of chapter 11 uses the first.
 
-**The following were not run in this project.** They belong to model families that the
-survey assesses and defers.
+**The following were not run in this project.** They belong to model families and
+diagnostic studies that the survey assesses, defers, or uses as architectural
+context.
 
 - C. Doersch et al. "TAPIR: Tracking any point with per-frame initialization and
   temporal refinement." ICCV 2023. Code: <https://github.com/google-deepmind/tapnet>
+- C. Doersch et al. "RoboTAP: Tracking arbitrary points for few-shot visual
+  imitation." 2023. Project page: <https://robotap.github.io/>
 - N. Karaev et al. "CoTracker: It is better to track together." ECCV 2024.
   Code: <https://github.com/facebookresearch/co-tracker>
 - P. Lindenberger, P.-E. Sarlin and M. Pollefeys. "LightGlue: Local feature matching
@@ -203,13 +206,86 @@ survey assesses and defers.
   CVPR 2024. Code: <https://github.com/verlab/accelerated_features>
 - B. Wen, W. Yang, J. Kautz and S. Birchfield. "FoundationPose: Unified 6D pose
   estimation and tracking of novel objects." CVPR 2024.
+  [arXiv:2312.08344](https://arxiv.org/abs/2312.08344).
   Code: <https://github.com/NVlabs/FoundationPose>
+- B. Wen et al. "FoundationStereo: Zero-shot stereo matching." CVPR 2025.
+  [arXiv:2501.09898](https://arxiv.org/abs/2501.09898).
+- D. Bolya, P.-Y. Huang, P. Sun et al. "Perception Encoder: The best visual
+  embeddings are not at the output of the network." 2025.
+  [arXiv:2504.13181](https://arxiv.org/abs/2504.13181).
 - J. Wang et al. "VGGT: Visual geometry grounded transformer." CVPR 2025.
   Project page: <https://vgg-t.github.io/>
+- Kang et al. "MEANDER: Diagnosing and bridging the motion-geometry gap in
+  vision-language models." 2026.
+  [arXiv:2612.02737](https://arxiv.org/abs/2612.02737).
+- M. Luo, L. Yu, A. W. Yu et al. "The Flip Test: Video world models fail to learn
+  the world state." 2026. [arXiv:2611.19822](https://arxiv.org/abs/2611.19822).
+- X. Yu, F. Xia, J. Pan et al. "Self-Improvement Memory enables continual recursive
+  self-improvement." 2026. [arXiv:2611.18856](https://arxiv.org/abs/2611.18856).
+- "Assessment of a fine-tuned vision-language-action model for robotic
+  feature-following inspection." *Neural Processing Letters* / Springer, 2026.
+  [doi:10.1007/s11063-026-11860-3](https://doi.org/10.1007/s11063-026-11860-3).
 
-`docs/research.md` cites further recent work (review and predictive-servoing papers,
-newer model generations, benchmarks). Those entries were not verified independently
-for this book and are not repeated here; consult that file for them.
+## Constraint-based control, trajectory generation and predictive visual servoing
+
+Related modern work extending beyond the damped-least-squares and linear feedback
+formulations implemented in chapters 3, 5, 7 and 8 (not run in this project):
+
+- E. Aertbeliën and J. De Schutter. "eTaSL/eTC: A constraint-based task
+  specification language and robot controller using expression graphs." IROS 2014.
+  [doi:10.1109/IROS.2014.6942760](https://doi.org/10.1109/IROS.2014.6942760).
+- L. Berscheid and T. Kröger. "Jerk-limited real-time trajectory generation with
+  arbitrary target states (Ruckig)." *Robotics: Science and Systems (RSS)*, 2021.
+  [arXiv:2105.04830](https://arxiv.org/abs/2105.04830).
+- C.-A. Cheng, M. Mukadam, J. Issac, S. Birchfield, D. Fox, B. Boots and N. Ratliff.
+  "RMPflow: A computational graph for automatic motion policy generation." *IEEE
+  Transactions on Automation Science and Engineering*, 2021.
+  <https://ieeexplore.ieee.org/abstract/document/9388869>.
+- J. Haviland and P. Corke. "NEO: A novel expeditious optimisation algorithm for
+  reactive motion control of manipulators." *IEEE Robotics and Automation Letters*,
+  2021. <https://jhavl.com/research/neo>.
+- B. Sundaralingam et al. "cuRobo: Parallelized collision-free robot motion
+  generation." 2023.
+  <https://research.nvidia.com/publication/2023-05_curobo-parallelized-collision-free-robot-motion-generation>.
+- "Fast predictive visual servoing: A reference governor-based approach." *Control
+  Engineering Practice*, 2023.
+  [doi:10.1016/j.conengprac.2023.105521](https://doi.org/10.1016/j.conengprac.2023.105521).
+- "BoundMPC: Model predictive path following control with bounded path deviations."
+  *The International Journal of Robotics Research*, 2025.
+  [doi:10.1177/02783649241309354](https://doi.org/10.1177/02783649241309354).
+
+## Sensor-guided path following, active inspection and adaptive visual servoing
+
+Recent research on seam tracking, latency-aware online trajectory adaptation,
+quality-driven view planning and online Jacobian estimation (not run in this project):
+
+- R. Zeng et al. "View planning in robot active vision: A survey of systems,
+  algorithms, and applications." *Computational Visual Media*, 2020.
+  [doi:10.1007/s41095-020-0179-3](https://doi.org/10.1007/s41095-020-0179-3).
+- "Exploiting image quality measure for automatic trajectory generation in robot-aided
+  visual quality inspection." *The International Journal of Advanced Manufacturing
+  Technology*, 2024.
+  [doi:10.1007/S00170-024-13609-5](https://doi.org/10.1007/S00170-024-13609-5).
+- S. L. Li, V. Sitzmann et al. "Controlling diverse robots by inferring Jacobian fields
+  with deep networks." *Nature*, 2025.
+  <https://www.nature.com/articles/s41586-025-09170-0>.
+- Y. Huang, D. Xu and S. Fang. "A calibration-free feature-to-joint IBVS framework
+  with online composite Jacobian update for cross-manipulator deployment." *Control
+  Engineering Practice*, 2026.
+  <https://www.sciencedirect.com/science/article/abs/pii/S0967066126003102>.
+- "Tracking any welding point (TAWP): A unified framework for real-time weld point
+  tracking in robotic welding." *Journal of Manufacturing Processes*, 2026.
+  <https://www.sciencedirect.com/science/article/abs/pii/S152661252600530X>.
+- M. Moscatelli, C. Raffaldi, D. Colombo, M. Tanelli and A. G. Demir. "Latency-aware
+  AI-based online trajectory generation enabling real-time robotic laser welding on
+  industrial robot controllers." *Procedia CIRP* (LANE), 2026.
+  <https://www.sciencedirect.com/science/article/pii/S221282712601276X>.
+- "Curvature-adaptive scanning path planning of robot optical measurement for
+  large-scale freeform surfaces." *Robotics and Computer-Integrated Manufacturing*,
+  2026. <https://www.sciencedirect.com/science/article/pii/S0736584526000530>.
+
+`docs/research.md` and `docs/literature/INDEX.md` catalog further related papers
+(including newer world-model and view-synthesis preprints).
 
 ## Project documents
 
@@ -233,3 +309,7 @@ for this book and are not repeated here; consult that file for them.
 - `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md` — the pose-reach task,
   the four laws and the metric definitions of chapter 5.
 - `docs/dev/status.md` — the measured results, with the commands that produce them.
+- `docs/literature/INDEX.md` and `docs/REFERENCES.md` — curated research knowledge
+  base and structured paper summaries.
+- `docs/dev/sim-memory.md` and `docs/dev/sim-memory.jsonl` — untruncated
+  Self-Improvement Memory ledger.

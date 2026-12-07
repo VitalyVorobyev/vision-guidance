@@ -601,7 +601,11 @@ showed that it sat on the typical E4 value of about 3.0°, and it was raised to 
 The Kalman filter: Kalman (1960). Process-noise models for constant-velocity tracking,
 innovation gating and filter consistency: Bar-Shalom, Li and Kirubarajan (2001).
 Tracking a moving target in visual servoing and the feedforward of its estimated
-velocity: Chaumette and Hutchinson (2007). Full entries in [chapter 14](ch14-references.md).
+velocity: Chaumette and Hutchinson (2007). Recent work handling perception and AI
+inference latency inside real-time robotic loops includes reference-governor
+predictive visual servoing (2023) and latency-aware online trajectory generation for
+robotic laser welding (Moscatelli et al. 2026). Full entries in
+[chapter 14](ch14-references.md).
 
 ## Exercises
 

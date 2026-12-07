@@ -10,14 +10,14 @@ This file lists the concrete work that is queued. It is the source of truth; eve
 
 IDs are stable. A closed item keeps its row, with status `done` and the PR. When you close an item, update this file, `status.md` and the issue in the same PR.
 
-## Next up (after Milestone M2)
+## Next up (4-Phase Plan after M2 & Calibrated Stereo)
 
-Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: `Q1a`, `Q1b`, `C10`)**, and **Calibrated Stereo Integration across Guidance (`F19–F22`, Stereo PR 1–3, ADR 0013)** are complete. Next up:
+Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: `Q1a`, `Q1b`, `C10`)**, **Calibrated Stereo Integration across Guidance (`F19–F22`, Stereo PR 1–3, ADR 0013)**, and **Phase 1 (`C11`: Literature KB, Book Citations & SIM v2)** are complete. Next up:
 
-1. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
-2. **Milestone M3 / Learned Sequences:** **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering (prerequisite for L3/L4 per M2 no-go at Tier B) and **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
-2. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
-3. **Milestone M3 / Learned Sequences:** **T6** ([#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62)) Tier C physically based rendering (prerequisite for L3/L4 per M2 no-go at Tier B) and **Q3a** ([#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
+1. **Phase 2 — Deep Learning in Guidance Studio (`F23`, `S7`):** Add `Vision Lab` workspace in `web/` + `vg-server` APIs to inspect frozen L1/learned priors side-by-side and optionally drive closed-loop `G1`/`G2` runs via a live local `vg-ml-server` bridge.
+2. **Phase 3 — Shared Photometric Rendering & Tier C (`F24`, `T6` / `R2`, `F16`):** Share radiometric/BRDF/DoF/EMVA-1288 physics with `../calib-light` for in-process Tier C-lite rendering (including UR5e arm occlusion/shadows `F16`) plus an offline Blender Cycles path-traced Tier C pipeline (`T6` [#62](https://github.com/VitalyVorobyev/vision-guidance/issues/62), `Q3a` [#66](https://github.com/VitalyVorobyev/vision-guidance/issues/66)).
+3. **Uncertainty & Timing Robustness:** **T1** ([#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)) calibrated glare & stereo uncertainty model, **F9** ([#55](https://github.com/VitalyVorobyev/vision-guidance/issues/55)), **F10** ([#56](https://github.com/VitalyVorobyev/vision-guidance/issues/56)).
+4. **Phase 4 — Modern ML Tasks & Continual RSI (`F25`):** `L4/G6` (`Perception Encoder` vs. `DINOv3` variant transfer), `L3/Q3` sequence tracking + latency-aware / `BoundMPC` control (`F7`), `Q9` `FoundationStereo` vs. calibrated stereo, online composite Jacobian IBVS (`G1`), and `MEANDER MapMaker`-style geometric supervisory VLM.
 
 ## Defects (H)
 
@@ -66,6 +66,7 @@ Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: 
 | C8 | Book: worked answers to the exercises, and per-chapter limitation lists that cite backlog IDs instead of restating the defects. | book | M | open | [#45](https://github.com/VitalyVorobyev/vision-guidance/issues/45) |
 | C9 | Repository commands (`vg-cli study active-view \| uncertainty-ablation \| dynamic-estimator`) replacing scratch-program figures in `status.md`, with Wilson 95% bounds, Student-t 95% CIs, exact binomial sign-test p-values, and release timings (`T9`). | eval, cli | M | done (M1) | [#46](https://github.com/VitalyVorobyev/vision-guidance/issues/46) |
 | C10 | Re-run the L1 learned-prior study on the lit sensor model: generated 65 `Shading::Lit` + `overlap` scenes, exported all 5 offline models (`325` entries, Apple MPS `float32`), added deterministic Rust replay tests in `l1_learned_priors.rs`, and issued written L3/L4 Tier B no-go. | ml, eval | M | done (M2) | [#71](https://github.com/VitalyVorobyev/vision-guidance/issues/71) |
+| C11 | Clean `docs/REFERENCES.md`, build structured `docs/literature/` KB (`INDEX.md` + 15 paper cards), add modern literature citations to `book/src/`, and upgrade SIM v2 (`scripts/sim_ledger.py` + CI check in `ml/tests/test_sim_and_literature.py`). | docs, ml | M | done (Phase 1) | — |
 
 ## Capability gaps (F)
 
@@ -93,6 +94,9 @@ Milestones **M1 (Honest baselines)** (`25/25` items), **M2 (Close L1 at tier B: 
 | F20 | `vg-perception::stereo`: calibrated two-view ray triangulation, 3×3 covariance propagation, epipolar residual watchdog (`StereoCalibrationWatchdog`), height-free 6-DOF part pose/normal estimation (`measure_stereo_part_pose`), and glare-aware stereo edge tracking (`StereoEdgeTracker`). | guidance stereo | perception | L | done (Stereo PR 1) | [#79](https://github.com/VitalyVorobyev/vision-guidance/issues/79) |
 | F21 | Integrate stereo pose, depth `Z_i`, and normal `n` into `G1`, `G2`, and `G3` guidance with mono-vs-stereo statistical studies (`N >= 30`). | guidance stereo | control, eval | L | done (Stereo PR 2) | [#80](https://github.com/VitalyVorobyev/vision-guidance/issues/80) |
 | F22 | Guidance Studio stereo rig selector, 3D wrist/ceiling stereo frusta & baseline bar, and side-by-side `L \| R` camera viewport with epipolar overlays. | guidance stereo | server, web | M | done (Stereo PR 3) | [#81](https://github.com/VitalyVorobyev/vision-guidance/issues/81) |
+| F23 | Studio `Vision Lab` workspace (`S7`): offline frozen ML prior explorer (`SAM 2.1`, `SAM 3`, `DINOv3`) and optional live `vg-ml-server` bridge driving closed-loop `G1`/`G2` runs. | phase 2, learned vision | server, web, ml | L | open | — |
+| F24 | Shared photometric rendering with `../calib-light` (radiometry, GGX BRDF/polarization, DoF, EMVA 1288, UR5e occlusion/shadows `F16`) + Blender Cycles offline Tier C dataset pipeline (`R2`, `T6`). | phase 3, tier c | sim, calib-light, eval | L | open | — |
+| F25 | Modern ML & control research tracks: `Perception Encoder` vs. `DINOv3` `L4` variant transfer, `L3` sequence tracking + `BoundMPC`/latency-aware control, `FoundationStereo` (`Q9`), online composite Jacobian IBVS (`G1`), and `MEANDER MapMaker` supervisory VLM. | phase 4, research | ml, perception, control | L | open | — |
 
 ## Re-baselined gates
 
