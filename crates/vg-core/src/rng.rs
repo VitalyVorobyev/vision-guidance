@@ -21,6 +21,11 @@ impl DeterministicRng {
         }
     }
 
+    /// Mutable access to the underlying seeded `ChaCha8Rng` for shared deterministic physics crates.
+    pub fn inner_mut(&mut self) -> &mut ChaCha8Rng {
+        &mut self.inner
+    }
+
     /// Derive a sub-stream generator deterministically by mixing `salt`.
     #[must_use]
     pub fn fork(&mut self, salt: u64) -> Self {

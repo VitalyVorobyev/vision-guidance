@@ -270,6 +270,12 @@ impl CellRenderContext {
         &self.light_centre
     }
 
+    /// Stratified sample positions over the overhead panel in the table frame (metres).
+    #[must_use]
+    pub fn light_samples(&self) -> &[Point3<f64>] {
+        &self.light_samples
+    }
+
     /// Whether table-frame point `p` (metres) lies on the tabletop rectangle.
     #[must_use]
     pub fn on_table(&self, p: &Point3<f64>) -> bool {

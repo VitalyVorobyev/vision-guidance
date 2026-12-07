@@ -37,9 +37,9 @@ use vg_eval::{
 };
 use vg_sim::{
     CalibrationMismatch, ObjectMotion, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    Shading, Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell,
-    render_laser_stripe_image_with_hazards, render_planar_image, render_surface_overhead_image,
-    render_surface_stereo_view,
+    Shading, Surface3D, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, build_ur5e_arm_capsules,
+    render_laser_stripe_image_with_hazards, render_planar_image_with_occluders,
+    render_surface_overhead_image, render_surface_stereo_view,
 };
 
 const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -1587,23 +1587,43 @@ fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, Api
             let ext_cache =
                 RayCache::build(&true_cal.external.params, true_cal.external.resolution)
                     .map_err(ApiError::internal)?;
-            let eih_img = render_planar_image(
+            let arm_capsules = if cfg.render.shading == Shading::Photometric
+                && cfg.render.photometric.enable_arm_occlusion
+            {
+                build_ur5e_arm_capsules(&cell.link_poses_world(&q_disp))
+            } else {
+                Vec::new()
+            };
+            let eih_img = render_planar_image_with_occluders(
                 &eih_cache,
                 cell.render_context(),
                 &poses.world_se3_cam_eih,
                 &initial.world_se3_object,
                 &scene_shape,
                 &cfg.render,
+                [0.0; 3],
+                0.0,
+                &arm_capsules,
                 &mut frame_rng,
             );
             let ext_render = vg_eval::external_render_config(cfg);
-            let ext_img = render_planar_image(
+            let ext_capsules = if ext_render.shading == Shading::Photometric
+                && ext_render.photometric.enable_arm_occlusion
+            {
+                arm_capsules.as_slice()
+            } else {
+                &[]
+            };
+            let ext_img = render_planar_image_with_occluders(
                 &ext_cache,
                 cell.render_context(),
                 &true_cal.external.parent_se3_camera,
                 &initial.world_se3_object,
                 &scene_shape,
                 &ext_render,
+                [0.0; 3],
+                0.0,
+                ext_capsules,
                 &mut frame_rng,
             );
             eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
@@ -1719,6 +1739,10 @@ async fn compare_handler(
             cand.stereo_rig = StereoRigMode::WristStereo;
             (base, cand)
         }
+        Some("photometric_polarization") => (
+            ScenarioConfig::preset(ScenarioId::E4PhotometricMetallicGlare),
+            ScenarioConfig::preset(ScenarioId::E4PhotometricCrossPolarized),
+        ),
         _ => {
             let b = req
                 .baseline
@@ -2022,13 +2046,24 @@ fn re_render_frame(
             )
         }
     } else {
-        render_planar_image(
+        let arm_capsules = if render_cfg.shading == Shading::Photometric
+            && render_cfg.photometric.enable_arm_occlusion
+            && !step.q.is_empty()
+        {
+            build_ur5e_arm_capsules(&cached.cell.link_poses_world(&step.q))
+        } else {
+            Vec::new()
+        };
+        render_planar_image_with_occluders(
             cache,
             cached.cell.render_context(),
             &cam_pose,
             &step.true_world_se3_object,
             &cached.scene_shape,
             &render_cfg,
+            [0.0; 3],
+            0.0,
+            &arm_capsules,
             &mut frame_rng,
         )
     };

@@ -1086,3 +1086,26 @@ async fn vision_lab_live_ml_proxy_refines_and_scores_proposal() {
 
     handle.abort();
 }
+
+#[tokio::test]
+async fn photometric_scenario_run_and_frame_api_work() {
+    let app = build_router(AppState::new(), None);
+    let (status, run_json) = post_json(
+        &app,
+        "/api/run",
+        serde_json::json!({ "scenario": "e4_photometric_cross_polarized" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run_json["run_id"].as_str().unwrap();
+    assert!(
+        run_json["log"]["summary"]["success"].as_bool().unwrap(),
+        "failures: {:?}",
+        run_json["log"]["summary"]["failure_reasons"]
+    );
+    let (f_status, frame_bytes) =
+        get_json(&app, &format!("/api/runs/{run_id}/frame/0?camera=eih")).await;
+    assert_eq!(f_status, StatusCode::OK);
+    let frame: Value = serde_json::from_slice(&frame_bytes).unwrap();
+    assert!(!frame["png_base64"].as_str().unwrap().is_empty());
+}

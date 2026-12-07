@@ -210,6 +210,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "calib-light-physics"
+version = "0.2.0"
+source = "git+https://github.com/VitalyVorobyev/calib-light.git?rev=d9c4e32a0ae15a95e23780001ed8a190f4ceadc0#d9c4e32a0ae15a95e23780001ed8a190f4ceadc0"
+dependencies = [
+ "nalgebra 0.34.2",
+ "rand",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1837,6 +1848,7 @@ name = "vg-sim"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "calib-light-physics",
  "etendue-core",
  "etendue-kinematics",
  "etendue-scene",

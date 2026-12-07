@@ -10,8 +10,9 @@ use vg_core::frames::mm_to_m;
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
     ActuatorLimits, BurstDropModel, CalibrationMismatch, GlareSpot, LaserCalibrationMismatch,
-    LaserRenderHazards, ObjectMotion, PipelineLatencyModel, RenderConfig, Shading,
-    StereoCalibrationMismatch, Surface3D, TimingPerturbations,
+    LaserRenderHazards, ObjectMotion, PhotometricConfig, PhotometricLightRig,
+    PhotometricMaterialPreset, PhotometricPolarization, PipelineLatencyModel, RenderConfig,
+    Shading, StereoCalibrationMismatch, Surface3D, TimingPerturbations,
 };
 
 /// Laser triangulation sensor architecture used in E5 scenarios.
@@ -153,6 +154,12 @@ pub enum ScenarioId {
     E4OcclusionHoldStop,
     /// E4 harsh baseline: low contrast, surface texture, and saturated glare spots.
     E4HarshPhotometric,
+    /// E4: Physically rendered brushed-steel contour under unpolarized coaxial ring light,
+    /// Conductor Fresnel specular glare, thin-lens DoF, EMVA 1288 sensor noise, and UR5e arm occlusion/shadows (`F24`/`F16`).
+    E4PhotometricMetallicGlare,
+    /// E4: Same physical brushed-steel coaxial ring light cell with cross-polarized emitter/analyzer
+    /// suppressing Conductor Fresnel glare (`F24`/`F16`).
+    E4PhotometricCrossPolarized,
     /// E4 harsh baseline: servo lag, command delay, staged latency, and Markov burst loss.
     E4ServoLagBurstLoss,
     /// E4 uncertainty ablation: glare & low contrast controlled with CovarianceAware policy.
@@ -229,6 +236,8 @@ impl ScenarioId {
             Self::E4OpenLoopBaseline => "e4_open_loop_baseline",
             Self::E4OcclusionHoldStop => "e4_occlusion_hold_stop",
             Self::E4HarshPhotometric => "e4_harsh_photometric",
+            Self::E4PhotometricMetallicGlare => "e4_photometric_metallic_glare",
+            Self::E4PhotometricCrossPolarized => "e4_photometric_cross_polarized",
             Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
             Self::E4UncertaintyAblation => "e4_uncertainty_ablation",
             Self::E5TiltedPlaneLaser => "e5_tilted_plane_laser",
@@ -284,6 +293,8 @@ impl ScenarioId {
             "e4_open_loop_baseline" => Some(Self::E4OpenLoopBaseline),
             "e4_occlusion_hold_stop" => Some(Self::E4OcclusionHoldStop),
             "e4_harsh_photometric" => Some(Self::E4HarshPhotometric),
+            "e4_photometric_metallic_glare" => Some(Self::E4PhotometricMetallicGlare),
+            "e4_photometric_cross_polarized" => Some(Self::E4PhotometricCrossPolarized),
             "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
             "e4_uncertainty_ablation" => Some(Self::E4UncertaintyAblation),
             "e5_tilted_plane_laser" => Some(Self::E5TiltedPlaneLaser),
@@ -865,6 +876,7 @@ impl ScenarioConfig {
                     glare_spots: Vec::new(),
                     motion_blur_samples: 1,
                     shading: Shading::Lit,
+                    photometric: Default::default(),
                 };
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(0.55),
@@ -1055,6 +1067,55 @@ impl ScenarioConfig {
                     ],
                     motion_blur_samples: 3,
                     shading: Shading::Lit,
+                    photometric: Default::default(),
+                },
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
+            },
+            ScenarioId::E4PhotometricMetallicGlare => Self {
+                id,
+                seed: 407,
+                render: RenderConfig {
+                    shading: Shading::Photometric,
+                    photometric: PhotometricConfig {
+                        part_material: PhotometricMaterialPreset::BrushedSteel,
+                        table_material: PhotometricMaterialPreset::AnodizedDark,
+                        light_rig: PhotometricLightRig::CoaxialRing,
+                        polarization: PhotometricPolarization::Unpolarized,
+                        total_optical_power_w: 0.85,
+                        ..PhotometricConfig::default()
+                    },
+                    ..RenderConfig::default()
+                },
+                gate: AcceptanceGate {
+                    max_cross_track_rms_mm: None,
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: None,
+                    max_standoff_rms_mm: None,
+                    expect_stopped: false,
+                },
+                ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
+            },
+            ScenarioId::E4PhotometricCrossPolarized => Self {
+                id,
+                seed: 408,
+                render: RenderConfig {
+                    shading: Shading::Photometric,
+                    photometric: PhotometricConfig {
+                        part_material: PhotometricMaterialPreset::BrushedSteel,
+                        table_material: PhotometricMaterialPreset::AnodizedDark,
+                        light_rig: PhotometricLightRig::CoaxialRing,
+                        polarization: PhotometricPolarization::CrossPolarized,
+                        total_optical_power_w: 0.85,
+                        ..PhotometricConfig::default()
+                    },
+                    ..RenderConfig::default()
+                },
+                gate: AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.55),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(4.0),
+                    max_standoff_rms_mm: None,
+                    expect_stopped: false,
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
@@ -1123,6 +1184,7 @@ impl ScenarioConfig {
                     ],
                     motion_blur_samples: 3,
                     shading: Shading::Lit,
+                    photometric: Default::default(),
                 };
                 base
             }
@@ -1365,6 +1427,7 @@ impl ScenarioConfig {
                     ],
                     motion_blur_samples: 2,
                     shading: Shading::Lit,
+                    photometric: Default::default(),
                 };
                 base.gate = AcceptanceGate {
                     max_cross_track_rms_mm: Some(0.90),
@@ -1596,6 +1659,22 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             slug: ScenarioId::E4HarshPhotometric.slug().to_owned(),
             title: "E4: Harsh Photometric Stress Baseline".to_owned(),
             description: "Low-contrast textured Kidney under localized saturated glare spots and exposure motion blur.".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E4PhotometricMetallicGlare,
+            slug: ScenarioId::E4PhotometricMetallicGlare.slug().to_owned(),
+            title: "E4: Photometric Metallic Glare (Coaxial Unpolarized)".to_owned(),
+            description: "Brushed-steel workpiece under unpolarized coaxial ring LED illumination with Conductor Fresnel glare, DoF, EMVA 1288 noise, and UR5e arm shadows (calib-light-physics).".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
+            id: ScenarioId::E4PhotometricCrossPolarized,
+            slug: ScenarioId::E4PhotometricCrossPolarized.slug().to_owned(),
+            title: "E4: Photometric Cross-Polarized Recovery".to_owned(),
+            description: "Same physical brushed-steel coaxial ring cell with cross-polarized source/analyzer suppressing Conductor Fresnel specular glare.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
@@ -1885,6 +1964,8 @@ impl ScenarioId {
             | Self::E4OpenLoopBaseline
             | Self::E4OcclusionHoldStop
             | Self::E4HarshPhotometric
+            | Self::E4PhotometricMetallicGlare
+            | Self::E4PhotometricCrossPolarized
             | Self::E4ServoLagBurstLoss
             | Self::E4UncertaintyAblation
             | Self::E4ActiveGlareAvoidance => "E4",
@@ -1922,6 +2003,7 @@ impl ScenarioId {
             | Self::E2HybridTexturedAblation
             | Self::E4OpenLoopBaseline
             | Self::E4OcclusionHoldStop
+            | Self::E4PhotometricMetallicGlare
             | Self::E4UncertaintyAblation
             | Self::E5GrazingRayGuard
             | Self::E5SpatterAndMovingSeam
@@ -1932,6 +2014,7 @@ impl ScenarioId {
             | Self::E3FalseProposalRejection
             | Self::E4EyeInHandContourFollow
             | Self::E4HarshPhotometric
+            | Self::E4PhotometricCrossPolarized
             | Self::E4ServoLagBurstLoss
             | Self::E4ActiveGlareAvoidance
             | Self::E5TiltedPlaneLaser
@@ -2762,6 +2845,12 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         }
         ScenarioId::E4HarshPhotometric => {
             "Trace a contour, including a mid-run workpiece shift, under poor imaging conditions: low contrast, surface texture, saturated glare spots and motion blur. The edge is much harder to measure reliably, so tracking must stay accurate with degraded measurements."
+        }
+        ScenarioId::E4PhotometricMetallicGlare => {
+            "Trace a brushed-steel contour under unpolarized coaxial ring illumination rendered by the shared calib-light-physics SI radiometry, Conductor GGX Fresnel BRDF, DoF, EMVA 1288 sensor noise, and UR5e arm shadows/occlusion."
+        }
+        ScenarioId::E4PhotometricCrossPolarized => {
+            "Repeat the identical brushed-steel coaxial ring workcell with linear cross-polarization on the emitters and camera analyzer to suppress Conductor Fresnel glare and restore accurate contour tracking."
         }
         ScenarioId::E4ServoLagBurstLoss => {
             "Trace a contour, including a mid-run workpiece shift, with a sluggish, delayed robot and a camera pipeline that adds latency and drops frames in bursts. Commands act late and measurements arrive late or not at all, which makes the feedback loop harder to keep stable and accurate."

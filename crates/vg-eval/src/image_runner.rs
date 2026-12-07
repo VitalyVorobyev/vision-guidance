@@ -26,8 +26,9 @@ use vg_perception::{
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec,
-    TimingPerturbations, Workcell, render_planar_image, render_planar_image_with_motion,
+    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading,
+    TimingPerturbations, Workcell, build_ur5e_arm_capsules, render_planar_image,
+    render_planar_image_with_occluders,
 };
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
@@ -676,6 +677,14 @@ pub fn run_image_scenario_with_sink(
                 |p| p.exposure_s,
             );
 
+            let arm_capsules = if render_cfg.shading == Shading::Photometric
+                && render_cfg.photometric.enable_arm_occlusion
+            {
+                build_ur5e_arm_capsules(&cell.link_poses_world(&q))
+            } else {
+                Vec::new()
+            };
+
             if let (Some(st_tracker), Some((cache_l, cache_r))) =
                 (stereo_edge_tracker.as_mut(), eih_stereo_caches.as_ref())
             {
@@ -686,7 +695,7 @@ pub fn run_image_scenario_with_sink(
                     .as_ref()
                     .context("assumed calibration missing stereo_eih rig")?;
                 let (assumed_left_now, _) = cell.assumed_world_se3_cam_eih_stereo(&q);
-                let eih_l = render_planar_image_with_motion(
+                let eih_l = render_planar_image_with_occluders(
                     cache_l,
                     cell.render_context(),
                     &poses.world_se3_cam_eih_left,
@@ -695,9 +704,10 @@ pub fn run_image_scenario_with_sink(
                     &render_cfg,
                     cam_vel_world,
                     exposure_s,
+                    &arm_capsules,
                     &mut rng,
                 );
-                let eih_r = render_planar_image_with_motion(
+                let eih_r = render_planar_image_with_occluders(
                     cache_r,
                     cell.render_context(),
                     &poses.world_se3_cam_eih_right,
@@ -706,6 +716,7 @@ pub fn run_image_scenario_with_sink(
                     &render_cfg,
                     cam_vel_world,
                     exposure_s,
+                    &arm_capsules,
                     &mut rng,
                 );
                 if let Some(sink) = frame_sink.as_deref_mut() {
@@ -788,7 +799,7 @@ pub fn run_image_scenario_with_sink(
                     );
                 }
             } else {
-                let eih_img = render_planar_image_with_motion(
+                let eih_img = render_planar_image_with_occluders(
                     &eih_cache,
                     cell.render_context(),
                     &poses.world_se3_cam_eih,
@@ -797,6 +808,7 @@ pub fn run_image_scenario_with_sink(
                     &render_cfg,
                     cam_vel_world,
                     exposure_s,
+                    &arm_capsules,
                     &mut rng,
                 );
                 if let Some(sink) = frame_sink.as_deref_mut() {

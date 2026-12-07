@@ -7,6 +7,7 @@ pub mod disturbance;
 pub mod error;
 pub mod lighting;
 pub mod observer;
+pub mod photometric;
 pub mod raster;
 pub mod shapes;
 pub mod surface;
@@ -24,9 +25,14 @@ pub use observer::{
     ObservationQueue, observe_local_edge_mode_a, observe_point_set_mode_a,
     project_target_points_with_calib,
 };
+pub use photometric::{
+    ArmCapsule, PhotometricConfig, PhotometricFrameDiagnostics, PhotometricLightRig,
+    PhotometricMaterialPreset, PhotometricPolarization, build_ur5e_arm_capsules,
+    render_planar_image_photometric_with_diagnostics,
+};
 pub use raster::{
     GlareSpot, RayCache, RenderConfig, Shading, render_planar_image,
-    render_planar_image_with_motion,
+    render_planar_image_with_motion, render_planar_image_with_occluders,
 };
 pub use shapes::{PartRenderStyle, PlanarShape, SceneShapeSpec, ShapeOutline};
 pub use surface::{

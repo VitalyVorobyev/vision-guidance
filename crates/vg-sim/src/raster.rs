@@ -18,6 +18,9 @@ use vision_metrology::Image;
 
 use crate::error::Result;
 use crate::lighting::CellRenderContext;
+use crate::photometric::{
+    ArmCapsule, PhotometricConfig, render_planar_image_photometric_with_diagnostics,
+};
 use crate::shapes::{PlanarShape, SceneShapeSpec};
 
 fn default_texture_freq() -> f64 {
@@ -57,6 +60,9 @@ pub enum Shading {
     /// one infinite plane. Kept for the L1 learned-prior study, whose recorded results
     /// depend on it.
     Flat,
+    /// Shared SI radiometric + Fresnel/polarization BRDF + DoF + EMVA 1288 renderer
+    /// backed by `calib-light-physics` (`F24`) with optional UR5e arm occlusion/shadows (`F16`).
+    Photometric,
 }
 
 /// Rendering appearance and noise parameters for tier B grayscale synthesis.
@@ -92,6 +98,9 @@ pub struct RenderConfig {
     /// Shading model (default [`Shading::Lit`]).
     #[serde(default)]
     pub shading: Shading,
+    /// Physical radiometric, polarization, optics, and sensor settings for [`Shading::Photometric`].
+    #[serde(default)]
+    pub photometric: PhotometricConfig,
 }
 
 impl Default for RenderConfig {
@@ -109,6 +118,7 @@ impl Default for RenderConfig {
             glare_spots: Vec::new(),
             motion_blur_samples: default_motion_blur_samples(),
             shading: Shading::Lit,
+            photometric: PhotometricConfig::default(),
         }
     }
 }
@@ -119,6 +129,8 @@ impl Default for RenderConfig {
 pub struct RayCache {
     width: usize,
     height: usize,
+    /// `[fx, fy, cx, cy]` pinhole intrinsics matching the cached rays.
+    intrinsics: [f64; 4],
     /// `[dx/dz, dy/dz, 1.0]` per pixel in row-major order.
     rays_cam: Vec<[f64; 3]>,
 }
@@ -129,6 +141,12 @@ impl RayCache {
         let model = CalibrationBridge::to_calib_camera(params)?;
         let width = resolution[0] as usize;
         let height = resolution[1] as usize;
+        let intrinsics = [
+            params.intrinsics.fx,
+            params.intrinsics.fy,
+            params.intrinsics.cx,
+            params.intrinsics.cy,
+        ];
         let mut rays_cam = Vec::with_capacity(width * height);
         for y in 0..height {
             for x in 0..width {
@@ -145,6 +163,7 @@ impl RayCache {
         Ok(Self {
             width,
             height,
+            intrinsics,
             rays_cam,
         })
     }
@@ -159,6 +178,18 @@ impl RayCache {
     #[must_use]
     pub const fn height(&self) -> usize {
         self.height
+    }
+
+    /// Pinhole intrinsics `[fx, fy, cx, cy]` used to build this cache.
+    #[must_use]
+    pub const fn intrinsics(&self) -> [f64; 4] {
+        self.intrinsics
+    }
+
+    /// Precomputed `[dx/dz, dy/dz, 1.0]` camera rays in row-major order.
+    #[must_use]
+    pub fn rays_cam(&self) -> &[[f64; 3]] {
+        &self.rays_cam
     }
 }
 
@@ -668,13 +699,10 @@ fn sample_layered_lit_intensity(
 }
 
 /// Render a deterministic `u8` grayscale frame with optional linear camera motion blur
-/// over `exposure_s` (`motion_blur_samples > 1`).
-///
-/// `cell` supplies the table, light and materials of the lit model; the flat model
-/// ignores it.
+/// over `exposure_s` (`motion_blur_samples > 1`) and optional UR5e arm capsules (`F16`).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
-pub fn render_planar_image_with_motion(
+pub fn render_planar_image_with_occluders(
     cache: &RayCache,
     cell: &CellRenderContext,
     world_se3_camera: &Isometry3<f64>,
@@ -683,10 +711,9 @@ pub fn render_planar_image_with_motion(
     cfg: &RenderConfig,
     cam_vel_world_m_s: [f64; 3],
     exposure_s: f64,
+    arm_capsules: &[ArmCapsule],
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
-    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(0.02) * SQRT_2);
-    let contrast = cfg.fg_dn - cfg.bg_dn;
     let n_blur = cfg.motion_blur_samples.max(1);
 
     let camera_poses: Vec<Isometry3<f64>> = if n_blur > 1 && exposure_s > 1e-6 {
@@ -707,6 +734,23 @@ pub fn render_planar_image_with_motion(
     } else {
         vec![*world_se3_camera]
     };
+
+    if cfg.shading == Shading::Photometric {
+        return render_planar_image_photometric_with_diagnostics(
+            cache,
+            cell,
+            &camera_poses,
+            world_se3_object,
+            scene_shape,
+            cfg,
+            arm_capsules,
+            rng,
+        )
+        .0;
+    }
+
+    let inv_sigma_sqrt2 = 1.0 / (cfg.edge_sigma_mm.max(0.02) * SQRT_2);
+    let contrast = cfg.fg_dn - cfg.bg_dn;
     let sample_poses: Vec<Isometry3<f64>> = camera_poses
         .iter()
         .map(|cam_t| world_se3_object.inverse() * cam_t)
@@ -716,7 +760,7 @@ pub fn render_planar_image_with_motion(
             .iter()
             .map(|cam_t| LitPose::new(cell, cam_t, world_se3_object))
             .collect(),
-        Shading::Flat => Vec::new(),
+        Shading::Flat | Shading::Photometric => Vec::new(),
     };
     let inv_n_blur = 1.0 / sample_poses.len() as f64;
     let layers =
@@ -787,6 +831,7 @@ pub fn render_planar_image_with_motion(
                             );
                         }
                     }
+                    (Shading::Photometric, _) => unreachable!("handled above"),
                 }
                 accum * inv_n_blur
             };
@@ -797,6 +842,38 @@ pub fn render_planar_image_with_motion(
     }
 
     Image::from_vec(cache.width, cache.height, data).expect("matching buffer size")
+}
+
+/// Render a deterministic `u8` grayscale frame with optional linear camera motion blur
+/// over `exposure_s` (`motion_blur_samples > 1`).
+///
+/// `cell` supplies the table, light and materials of the lit and photometric models; the flat model
+/// ignores it.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn render_planar_image_with_motion(
+    cache: &RayCache,
+    cell: &CellRenderContext,
+    world_se3_camera: &Isometry3<f64>,
+    world_se3_object: &Isometry3<f64>,
+    scene_shape: &SceneShapeSpec,
+    cfg: &RenderConfig,
+    cam_vel_world_m_s: [f64; 3],
+    exposure_s: f64,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
+    render_planar_image_with_occluders(
+        cache,
+        cell,
+        world_se3_camera,
+        world_se3_object,
+        scene_shape,
+        cfg,
+        cam_vel_world_m_s,
+        exposure_s,
+        &[],
+        rng,
+    )
 }
 
 /// Render a deterministic `u8` grayscale frame of `scene_shape` at `world_se3_object`

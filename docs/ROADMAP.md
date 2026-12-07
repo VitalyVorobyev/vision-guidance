@@ -90,7 +90,7 @@ The project's thesis, from [`docs/research.md`](research.md), is **precision int
 | Item | Goal | Acceptance gate | Status | Tier |
 |---|---|---|---|---|
 | R1 Real UR5e meshes in the Studio | Draw the robot from its real link meshes. | Tests check that link poses equal `Workcell::link_poses_world` and that `tool0` sits on the true TCP (≤ 1e-6), along with the asset endpoints and the fallback. **Open:** that the meshes load and sit correctly was only looked at, with no automated browser test, and CI has no meshes (C3). | partial | — |
-| R2 Physically rendered tracker input | Feed perception with images from a physically based renderer. | A tier C dataset in the replay manifest format, replayed through `vg-cli replay-dataset`, with tier B vs C error reported on the same trajectory (T6). | open | C |
+| R2 Physically rendered tracker input | Feed perception with images from a physically based renderer. | A tier C dataset in the replay manifest format, replayed through `vg-cli replay-dataset`, with tier B vs C error reported on the same trajectory (T6). *(Note: in-process physical optics/BRDF/polarization/DoF/EMVA-1288 `Shading::Photometric` + `F16` arm capsules via `calib-light-physics` landed in Phase 3a/3b as Tier B+; offline Blender Cycles path tracing remains open for Tier C `R2`.)* | open | C |
 | R3 Real replay data | Record real images with poses and calibration and replay them. | A tier R dataset with documented capture conditions, and perception error against an independent reference (T7). | open | R |
 | R4 Robot dynamics | Go beyond kinematic integration. | Not planned until a task needs it. | open | — |
 
