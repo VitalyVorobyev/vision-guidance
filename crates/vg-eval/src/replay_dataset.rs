@@ -194,7 +194,7 @@ pub struct ReplayDatasetManifest {
     pub frames: Vec<ReplayFrameEntry>,
 }
 
-fn load_gray_png(path: &Path) -> Result<Image<u8>> {
+pub(crate) fn load_gray_png(path: &Path) -> Result<Image<u8>> {
     let file = File::open(path)
         .with_context(|| format!("failed to open replay PNG frame {}", path.display()))?;
     let decoder = png::Decoder::new(std::io::BufReader::new(file));

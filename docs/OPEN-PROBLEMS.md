@@ -81,9 +81,9 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Serves:** P3, L3, G4.
 
 ### Q4 — Semantic-to-metric transfer between part variants: can a taught task transfer to an unseen variant and be judged by task geometry?
-- **Evidence:** None. The L4 design exists, and so does a similarity-registration baseline.
-- **Open sub-problem:** a definition of "corresponding point" on a modified part that does not come from the method under test.
-- **Serves:** L4, G6. Better at tier C (T6).
+- **Evidence (`Phase 4a`, Tier C `l4_variant_tier_c`, `SIM-0012`):** Defined method-independent 16-pt contour correspondence (`(segment_id, t)`) across 24 Blender 5.2.2 LTS Cycles L-bracket variants (`dev N=8`, `heldout N=16`), benchmarked `PE-Core-S/16` (`LIT-002`) & `DINOv3 ViT-S/16` against `classical_similarity`, and wired Rust subpixel snapping + `G6` teach-and-repeat in Studio. Confirmed `LIT-002`: intermediate block `L6` in `PE-Core-S/16` cuts error `2.89×` (`29.73 -> 10.29 mm`), and `DINOv3 L8` (`6.58 mm` snapped) lowers mean error vs `classical_similarity` (`10.53 mm`), while whole-image `24×24` patch stride keeps the pre-registered `<= 2.0 mm` gate unmet (`0/16`, `p=0.4545`).
+- **Next:** Add Stage-2 ROI zoom crop or higher-resolution spatial backbone (`PE-Spatial-512`) so coarse patch error enters `<= 2 mm` cleanly.
+- **Serves:** L4, G6.
 
 ### Q5 — Robust servoing under calibration and latency error: which guidance law tolerates which error?
 - **Evidence (G1, tiers A/B):** Under a stand-off hand-eye error only unfiltered IBVS and hybrid succeed, and the pose filter removes that advantage. IBVS fails on large optical-axis rotations. Every law fails at about 240 ms delay (T2).

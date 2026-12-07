@@ -15,12 +15,13 @@ dependencies = [
 [project.optional-dependencies]
 # Heavy, optional: real learned backends (SAM 2.1, SAM 3, DINOv3) via Hugging Face
 # `transformers`. Not installed by default and never needed by CI.
-learned = ["torch>=2.6", "torchvision>=0.21", "transformers>=5.0", "huggingface-hub>=0.34"]
+learned = ["torch>=2.6", "torchvision>=0.21", "transformers>=5.0", "huggingface-hub>=0.34", "timm>=1.0.15"]
 
 [project.scripts]
 vg-ml-server = "vg_ml.server:main"
 vg-ml-export = "vg_ml.export_priors:main"
 vg-ml-export-study = "vg_ml.study:main"
+vg-ml-export-l4 = "vg_ml.correspondence:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]
