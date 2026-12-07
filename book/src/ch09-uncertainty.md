@@ -468,8 +468,11 @@ a damaged image.
 Propagation of covariance through geometric computations: Hartley and Zisserman
 (2004). Filter consistency, NEES and chi-square gating: Bar-Shalom, Li and Kirubarajan
 (2001). Robust estimation and the loss that bears his name: Huber (1964). The Kalman
-gain: Kalman (1960). Full entries in [chapter 14](ch14-references.md). Project
-documents: `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and the "Known
+gain: Kalman (1960). Active view planning and image-quality-driven inspection
+trajectory generation (Zeng et al. 2020; *Int. J. Adv. Manuf. Technol.* 2024) are
+natural extensions once task covariance is calibrated. Full entries in
+[chapter 14](ch14-references.md). Project documents:
+`docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and the "Known
 limitations" section of `docs/dev/status.md`.
 
 ## Exercises

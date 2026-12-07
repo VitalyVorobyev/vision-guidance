@@ -785,7 +785,10 @@ Chaumette and Hutchinson (2006, 2007) are the reference for all of this chapter;
 Hutchinson, Hager and Corke (1996) is the earlier tutorial. The interaction matrix
 formalism: Espiau, Chaumette and Rives (1992). The retreat and other failure modes:
 Chaumette (1998); Corke and Hutchinson (2001). Hybrid 2.5D servoing: Malis, Chaumette
-and Boudet (1999). Homography estimation: Hartley and Zisserman (2004). Full entries in
+and Boudet (1999). Homography estimation: Hartley and Zisserman (2004). Recent
+directions for constraint satisfaction and calibration-free deployment include
+reference-governor predictive visual servoing (2023), neural Jacobian fields (Li et al.
+2025) and online composite Jacobian IBVS (Huang, Xu and Fang 2026). Full entries in
 [chapter 14](ch14-references.md); the project's own design record is
 `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md`.
 

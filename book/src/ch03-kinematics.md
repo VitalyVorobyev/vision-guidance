@@ -428,7 +428,11 @@ reference line. Run a G1 scenario with the wide start box, select the IBVS law i
 Geometric Jacobian and singularities: Siciliano, Sciavicco, Villani and Oriolo (2009),
 chapter 3; Lynch and Park (2017), chapter 5. Manipulability: Yoshikawa (1985). Damped
 least squares: Nakamura and Hanafusa (1986); Wampler (1986); the tutorial by Buss (2004)
-compares the methods. Full entries in [chapter 14](ch14-references.md).
+compares the methods. Modern extensions beyond per-step velocity clipping include
+jerk-limited online trajectory generation (Berscheid and Kröger 2021, Ruckig),
+reactive QP motion control (Haviland and Corke 2021, NEO), geometric motion policies
+(Cheng et al. 2021, RMPflow) and GPU-parallelized collision-free motion generation
+(Sundaralingam et al. 2023, cuRobo). Full entries in [chapter 14](ch14-references.md).
 
 ## Exercises
 

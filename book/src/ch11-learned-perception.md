@@ -729,14 +729,18 @@ and not a result.
 
 Promptable segmentation: Kirillov et al. (2023); Ravi et al. (2024). Self-supervised
 vision transformers and their patch features: Caron et al. (2021); Oquab et al.
-(2023). Moment invariants: Hu (1962). Thresholding and polyline simplification as in
-chapter 6. For SAM 3 and DINOv3 the book cites the model repositories whose exact
-revisions are recorded in the manifest. Full entries in
+(2023). Intermediate-layer dense representations (Bolya et al. 2025, Perception
+Encoder), few-shot robotic point tracking (Doersch et al. 2023, RoboTAP), fine-tuned
+VLA evaluation on feature-following inspection (2026) and recent diagnostics of VLM and
+world-model 3D geometry gaps (Kang et al. 2026, MEANDER; Luo et al. 2026, The Flip
+Test) frame the next stage beyond L1. Moment invariants: Hu (1962). Thresholding and
+polyline simplification as in chapter 6. For SAM 3 and DINOv3 the book cites the model
+repositories whose exact revisions are recorded in the manifest. Full entries in
 [chapter 14](ch14-references.md). Project documents:
 `docs/dev/adr/0010-offline-learned-prior-protocol.md`,
 `docs/research/learned-vision-track.md` (results, critique and a survey of five further
-model families, none of which was run) and
-`docs/research/l1-gate-preregistration.md`.
+model families, none of which was run), `docs/research/l1-gate-preregistration.md` and
+`docs/literature/INDEX.md`.
 
 ## Exercises
 

@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: Stereo PR 3 (`2026-12-06`) — exposed calibrated stereo vision across Guidance Studio & Editor (`F22`, completing the 3-PR stereo roadmap `F19–F22` under [ADR 0013](adr/0013-calibrated-stereo-vision.md)). M1 baselines & M2 L1 study results remain current under [ADR 0012](adr/0012-lit-cell-sensor-model.md).
+Last updated: Phase 1 Literature KB & SIM v2 (`2026-12-07`) — added `docs/literature/` research knowledge base, expanded book citations, and SIM v2 ledger validator (`C11`). Preceded by Stereo PR 3 (`2026-12-06`) completing `F19–F22` under [ADR 0013](adr/0013-calibrated-stereo-vision.md); M1 baselines & M2 L1 study results remain current under [ADR 0012](adr/0012-lit-cell-sensor-model.md).
 
 ## Evidence Level (read this first)
 
@@ -29,7 +29,7 @@ Wall-clock figures: tier B wall times are release-build figures from this re-mea
 
 ## Documentation: the book
 
-`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–12, experiments catalogue (all 30 scenarios and the L1 study), references. Chapter 11 (learned perception) describes the L1 study below and quotes the output of `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout`; its two figures are computed from the committed `results.json` by `book/scripts/make_figures_ch11.py`. All multi-seed policy, glare-viewpoint, and estimator comparisons in this file now come from `vg-cli study` (`C9` / `T9`) rather than scratch programs. The first part added three single-run observations, all reproducible with the commands printed in the book:
+`book/` is an mdBook (roadmap S2, partial). Written: preface, chapters 1–12, experiments catalogue (all 30 scenarios and the L1 study), references (expanded in `C11` with verified 2020–2026 literature on predictive/constraint-based control, active inspection, adaptive Jacobian servoing, foundation encoders, VLM/world-model geometry diagnostics, and SIM methodology, linked via chapter reference sections and backed by `docs/literature/INDEX.md`). Chapter 11 (learned perception) describes the L1 study below and quotes the output of `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout`; its two figures are computed from the committed `results.json` by `book/scripts/make_figures_ch11.py`. All multi-seed policy, glare-viewpoint, and estimator comparisons in this file now come from `vg-cli study` (`C9` / `T9`) rather than scratch programs, and `scripts/sim_ledger.py --check` validates `docs/dev/sim-memory.jsonl` + `docs/literature/` in CI (`ml/tests/test_sim_and_literature.py`). The first part added three single-run observations, all reproducible with the commands printed in the book:
 
 - **Camera retreat (tier A, `g1_pose_reach_wide_start`, seed 1004, with the filter):** IBVS backs away to a stand-off error of 134.8 mm at 0.72 s and still succeeds (path 258.6 mm); hybrid 2.5D and PBVS do not retreat (paths 43.6 mm and 30.9 mm). Seed 1109 with IBVS and the filter: part leaves the image, singularity guard (minimum manipulability 0.00004), latched stop 552.7 mm from the goal.
 - **Success by start rotation (tier A, `g1_pose_reach_wide_start`, N = 200, base seed 1000):** every failure of IBVS with the filter (30/200) has a start rotation of at least 130°; grouped counts are in book chapter 5.

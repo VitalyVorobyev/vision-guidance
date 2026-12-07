@@ -482,9 +482,12 @@ Three reservations remain.
 Shape-based matching by gradient directions, the principle behind the upstream matcher:
 Steger (2002). Performance and robustness of visual servoing under loss of features:
 Chaumette and Hutchinson (2007). Gating and track maintenance: Bar-Shalom, Li and
-Kirubarajan (2001). Full entries in [chapter 14](ch14-references.md). Project
-documents: `docs/dev/adr/0003-visual-control-and-safety-policy.md` and
-`docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md`.
+Kirubarajan (2001). Active view planning (Zeng et al. 2020) and untruncated
+self-improvement ledgers for recording negative or confounded results (Yu et al. 2026)
+provide broader methodology context. Full entries in [chapter 14](ch14-references.md).
+Project documents: `docs/dev/adr/0003-visual-control-and-safety-policy.md`,
+`docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and
+`docs/dev/sim-memory.md`.
 
 ## Exercises
 

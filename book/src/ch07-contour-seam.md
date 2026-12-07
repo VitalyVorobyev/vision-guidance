@@ -564,7 +564,11 @@ reference motion: Siciliano, Sciavicco, Villani and Oriolo (2009); Corke (2017).
 Visual servoing on moving targets and the feedforward term for target motion:
 Chaumette and Hutchinson (2007). Ray–plane geometry and camera models: Hartley and
 Zisserman (2004). Subpixel extraction of line-shaped structures such as laser stripes:
-Steger (1998). Full entries in [chapter 14](ch14-references.md). Project documents:
+Steger (1998). Related constraint-based task specification and bounded-deviation
+path following include eTaSL/eTC (Aertbeliën and De Schutter 2014) and BoundMPC
+(2025); recent industrial seam and surface-scanning work includes TAWP (2026) and
+curvature-adaptive freeform scanning (2026). Full entries in
+[chapter 14](ch14-references.md). Project documents:
 `docs/dev/adr/0003-visual-control-and-safety-policy.md` and the E5 section of
 `docs/dev/status.md`.
 
