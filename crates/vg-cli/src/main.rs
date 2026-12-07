@@ -15,8 +15,9 @@ use vg_eval::{
     generate_frozen_prior_assets, l1_gate, l1_gate_best_classical, list_scenarios,
     run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study_with_options,
     run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_study,
-    run_sweep, write_l1_scenes_with_options,
+    run_sweep, write_l1_scenes_with_options, write_l4_variant_spec,
 };
+use vg_eval::{evaluate_l4_study, format_l4_markdown};
 
 #[derive(Parser)]
 #[command(
@@ -231,6 +232,27 @@ enum Command {
         /// Output directory for `blender_scene.json` and matched Tier B datasets.
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Export L4 Tier C variant-transfer specification (`scenes.json`, `blender_spec.json`, `ground_truth.json`).
+    L4ExportSpec {
+        /// Output directory (e.g. `assets/datasets/l4_variant_tier_c`).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Evaluate L4 part-variant correspondence (`PE-Core`, `DINOv3`, `classical_similarity`) on a dataset split.
+    L4Eval {
+        /// Dataset directory containing `scenes.json`, `ground_truth.json`, and `frames/`.
+        #[arg(long, default_value = "assets/datasets/l4_variant_tier_c")]
+        dataset: PathBuf,
+        /// Directory containing frozen L4 prior proposals (`manifest.json` + `<method>/<scene>.json`).
+        #[arg(long, default_value = "assets/priors/learned/l4_variant_tier_c")]
+        priors: PathBuf,
+        /// Subset to score (`dev`, `heldout`, or `all`).
+        #[arg(long, default_value = "heldout")]
+        split: String,
+        /// Optional JSON output path for the L4 report.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study {
@@ -868,6 +890,34 @@ fn main() -> Result<()> {
             println!("wrote {}", paths.scene_json.display());
             println!("wrote {}", paths.tier_b_lit_manifest.display());
             println!("wrote {}", paths.tier_b_photometric_manifest.display());
+        }
+        Command::L4ExportSpec { out } => {
+            write_l4_variant_spec(&out)?;
+            println!(
+                "wrote L4 spec to {} (scenes.json, blender_spec.json, ground_truth.json)",
+                out.display()
+            );
+        }
+        Command::L4Eval {
+            dataset,
+            priors,
+            split,
+            out,
+        } => {
+            let parsed_split = if split == "all" {
+                None
+            } else {
+                Some(
+                    StudySplit::from_slug(&split)
+                        .with_context(|| format!("unknown split `{split}` (dev|heldout|all)"))?,
+                )
+            };
+            let report = evaluate_l4_study(&dataset, &priors, parsed_split)?;
+            println!("{}", format_l4_markdown(&report));
+            if let Some(path) = out {
+                fs::write(&path, serde_json::to_string_pretty(&report)?)?;
+                println!("wrote {}", path.display());
+            }
         }
         Command::Study {
             kind,

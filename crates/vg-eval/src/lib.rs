@@ -15,6 +15,7 @@ pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
 pub mod studies;
+pub mod variant_transfer;
 mod wall_clock;
 
 pub use benchmark::{
@@ -76,6 +77,15 @@ pub use scenarios::{
 pub use studies::{
     PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,
     exact_sign_test_p_value, format_study_markdown, mean_ci_95, run_study,
+};
+pub use variant_transfer::{
+    CanonicalKeypointParam, L4BlenderItemSpec, L4BlenderSpec, L4CameraSpec, L4CatalogScene,
+    L4CorrespondenceManifest, L4DistractorSpec, L4GroundTruthFile, L4LayerSweepPoint,
+    L4MaterialPreset, L4MethodInspection, L4MethodSummary, L4ReferencePrompt, L4SceneInspection,
+    L4SceneMeta, L4SceneProposal, L4SceneTruth, L4ScenesIndex, L4StudyCatalog, L4StudyReport,
+    L4VariantFamily, LBracketSpec, build_g6_run_config_for_l4_scene, canonical_l_bracket_params,
+    evaluate_l4_study, format_l4_markdown, inspect_l4_scene, l4_catalog, l4_reference_and_variants,
+    write_l4_variant_spec,
 };
 pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};
 pub use vg_core::StereoRigMode;

@@ -1046,3 +1046,96 @@ export interface RunLearnedGuidanceRequest {
   method?: string;
   proposal?: PriorProposalWire;
 }
+
+export type L4VariantFamily =
+  | "aspect_stretch"
+  | "feature_mod"
+  | "appearance_shift"
+  | "clutter_variant";
+
+export interface L4LayerSweepPoint {
+  model_family: string;
+  layer_index: number;
+  is_selected: boolean;
+  dev_raw_err_mm: number;
+  dev_wrong_pct: number;
+}
+
+export interface L4ReferencePrompt {
+  id: string;
+  image_path: string;
+  width: number;
+  height: number;
+  keypoints_px: [number, number][];
+  keypoints_table_mm: [number, number][];
+  mask_polygon_px: [number, number][];
+}
+
+export interface L4CatalogScene {
+  id: string;
+  split: StudySplit;
+  family: L4VariantFamily;
+  image_path: string;
+}
+
+export interface L4MethodSummary {
+  method: string;
+  provider: string;
+  model_version: string;
+  layer_index: number | null;
+  is_learned: boolean;
+  scene_count: number;
+  success_count: number;
+  success_rate_pct: number;
+  success_wilson_95: [number, number];
+  mean_raw_err_mm: number | null;
+  mean_snapped_err_mm: number | null;
+  mean_wrong_feature_pct: number;
+  vs_classical_wins: number | null;
+  vs_classical_losses: number | null;
+  vs_classical_ties: number | null;
+  sign_test_p_value: number | null;
+  passed_l4_gate: boolean | null;
+}
+
+export interface L4StudyCatalog {
+  study_id: string;
+  split: string;
+  reference: L4ReferencePrompt;
+  scenes: L4CatalogScene[];
+  summaries: L4MethodSummary[];
+  dev_layer_sweep: L4LayerSweepPoint[];
+}
+
+export interface L4MethodInspection {
+  method: string;
+  provider: string;
+  model_version: string;
+  layer_index: number | null;
+  is_learned: boolean;
+  mean_raw_err_mm: number | null;
+  mean_snapped_err_mm: number | null;
+  max_snapped_err_mm: number | null;
+  wrong_feature_pct: number;
+  scene_success: boolean;
+  model_wall_ms: number | null;
+  rust_wall_ms: number;
+  coarse_keypoints_px: [number, number][];
+  snapped_keypoints_px: [number, number][];
+  snapped_keypoints_table_mm: [number, number][];
+  per_keypoint_err_mm: number[];
+}
+
+export interface L4SceneInspection {
+  scene_id: string;
+  split: StudySplit;
+  family: L4VariantFamily;
+  width: number;
+  height: number;
+  reference_image_path: string;
+  variant_image_path: string;
+  reference_keypoints_px: [number, number][];
+  true_keypoints_px: [number, number][];
+  true_outer_boundary_px: [number, number][];
+  methods: L4MethodInspection[];
+}

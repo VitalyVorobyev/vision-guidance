@@ -2,6 +2,8 @@ import type {
   AcquisitionStatus,
   L1MethodInspection,
   L1SceneCatalogEntry,
+  L4CatalogScene,
+  L4MethodInspection,
   StudySplit,
 } from "../types/api";
 
@@ -79,4 +81,40 @@ export function pickDefaultMethod(methods: L1MethodInspection[]): string {
     if (methods.some((m) => m.method === name)) return name;
   }
   return methods[0]?.method ?? "";
+}
+
+/** Filter L4 variant scenes by split (`dev`, `heldout`, `all`) and variant family. */
+export function filterL4Scenes(
+  scenes: L4CatalogScene[],
+  split: SplitFilter,
+  family: string,
+): L4CatalogScene[] {
+  return scenes.filter((s) => {
+    if (split !== "all" && s.split !== split) return false;
+    if (family !== "all" && s.family !== family) return false;
+    return true;
+  });
+}
+
+/** Default L4 method selection prioritizing intermediate-layer features (`LIT-002`). */
+export function pickDefaultL4Method(methods: L4MethodInspection[]): string {
+  const preferred = [
+    "dinov3_vits16_interm",
+    "pe_core_s16_interm",
+    "dinov3_vits16_final",
+    "pe_core_s16_final",
+    "classical_similarity",
+  ];
+  for (const name of preferred) {
+    if (methods.some((m) => m.method === name)) return name;
+  }
+  return methods[0]?.method ?? "";
+}
+
+/** Color code per-keypoint snapped error against the 3.5 mm wrong-feature threshold. */
+export function keypointErrorStroke(errMm: number | undefined): string {
+  if (errMm === undefined || Number.isNaN(errMm)) return "#f43f5e";
+  if (errMm <= 2.0) return "#10b981";
+  if (errMm <= 3.5) return "#f59e0b";
+  return "#f43f5e";
 }

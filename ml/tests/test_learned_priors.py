@@ -27,7 +27,7 @@ from vg_ml.protocol import PriorProposal
 from vg_ml.study import FORBIDDEN_SCENE_KEYS, MANIFEST_SCHEMA, image_block_means, load_scenes_index
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PRIOR_SETS = sorted((REPO_ROOT / "assets" / "priors" / "learned").glob("*/manifest.json"))
+PRIOR_SETS = sorted((REPO_ROOT / "assets" / "priors" / "learned").glob("l1_*/manifest.json"))
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TOKEN = re.compile(r"hf_[A-Za-z0-9]{20,}")

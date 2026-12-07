@@ -4,6 +4,8 @@ import type {
   FrameResponse,
   L1SceneInspection,
   L1StudyCatalog,
+  L4SceneInspection,
+  L4StudyCatalog,
   LiveProposeRequest,
   LiveProposeResponse,
   McResponse,
@@ -128,5 +130,21 @@ export const api = {
     requestJson<RunResponse>("/api/learned/run-guidance", {
       method: "POST",
       body: JSON.stringify(req),
+    }),
+
+  l4Catalog: () => requestJson<L4StudyCatalog>("/api/learned/l4/catalog"),
+
+  l4Scene: (sceneId: string) =>
+    requestJson<L4SceneInspection>(`/api/learned/l4/scenes/${encodeURIComponent(sceneId)}`),
+
+  l4ImageUrl: (imagePath: string) => {
+    const file = imagePath.split("/").pop() ?? imagePath;
+    return `/api/learned/l4/images/${encodeURIComponent(file)}`;
+  },
+
+  runL4Guidance: (scene_id: string, method: string) =>
+    requestJson<RunResponse>("/api/learned/l4/run-guidance", {
+      method: "POST",
+      body: JSON.stringify({ scene_id, method }),
     }),
 };

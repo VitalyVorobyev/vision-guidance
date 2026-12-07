@@ -25,12 +25,13 @@ use vg_core::{
 };
 use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
-    L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, LawVariant,
-    MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance, PriorProposal,
-    ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint,
-    TaskPrompt, UncertaintyPolicy, build_closed_loop_config_for_l1_scene, compare_logs,
-    editable_preset, evaluate_live_prior_on_l1_scene, extract_external_overlay_for_run,
-    inspect_l1_scene, l1_study_catalog, list_scenarios, load_frozen_l1_proposal,
+    L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, L4SceneInspection,
+    L4StudyCatalog, LawVariant, MonteCarloReport, PoseReachMetrics, PoseReachReport, PoseTolerance,
+    PriorProposal, ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset,
+    SweepPoint, TaskPrompt, UncertaintyPolicy, build_closed_loop_config_for_l1_scene,
+    build_g6_run_config_for_l4_scene, compare_logs, editable_preset,
+    evaluate_live_prior_on_l1_scene, extract_external_overlay_for_run, inspect_l1_scene,
+    inspect_l4_scene, l1_study_catalog, l4_catalog, list_scenarios, load_frozen_l1_proposal,
     render_l1_scene_gray, resolve_initial_scene, run_pose_reach_monte_carlo,
     run_pose_reach_with_sink, run_scenario_with_frame_sink, run_sweep, scene_shape_for_config,
     surface_for_scenario,
@@ -69,6 +70,22 @@ fn default_learned_priors_dir() -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../assets/priors/learned"
+    ))
+}
+
+/// Directory holding L4 Tier C variant-transfer images & manifests (`assets/datasets/l4_variant_tier_c`).
+fn default_l4_dataset_dir() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/datasets/l4_variant_tier_c"
+    ))
+}
+
+/// Directory holding frozen L4 correspondence proposals (`assets/priors/learned/l4_variant_tier_c`).
+fn default_l4_priors_dir() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/priors/learned/l4_variant_tier_c"
     ))
 }
 
@@ -263,6 +280,10 @@ pub struct AppState {
     robot_assets_dir: Arc<PathBuf>,
     /// Directory holding frozen learned-prior studies (`l1_clutter_lit`, `l1_clutter`).
     learned_priors_dir: Arc<PathBuf>,
+    /// Directory holding L4 Tier C variant-transfer dataset (`scenes.json`, `frames/*.png`).
+    l4_dataset_dir: Arc<PathBuf>,
+    /// Directory holding frozen L4 correspondence proposals.
+    l4_priors_dir: Arc<PathBuf>,
     /// Base HTTP URL of the optional local `vg-ml-server` sidecar.
     ml_url: Arc<String>,
 }
@@ -284,6 +305,8 @@ impl AppState {
             next_id: Arc::new(RwLock::new(1)),
             robot_assets_dir: Arc::new(default_robot_assets_dir()),
             learned_priors_dir: Arc::new(default_learned_priors_dir()),
+            l4_dataset_dir: Arc::new(default_l4_dataset_dir()),
+            l4_priors_dir: Arc::new(default_l4_priors_dir()),
             ml_url: Arc::new(ml_url),
         }
     }
@@ -300,6 +323,20 @@ impl AppState {
     #[must_use]
     pub fn with_learned_priors_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.learned_priors_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Override the directory holding the L4 Tier C dataset.
+    #[must_use]
+    pub fn with_l4_dataset_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.l4_dataset_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Override the directory holding frozen L4 correspondence proposals.
+    #[must_use]
+    pub fn with_l4_priors_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.l4_priors_dir = Arc::new(dir.into());
         self
     }
 
@@ -2684,6 +2721,78 @@ async fn learned_run_guidance_handler(
     Ok(Json(resp))
 }
 
+#[derive(Deserialize)]
+struct RunL4GuidanceRequest {
+    scene_id: String,
+    method: String,
+}
+
+async fn l4_catalog_handler(
+    State(state): State<AppState>,
+) -> Result<Json<L4StudyCatalog>, ApiError> {
+    let ds = state.l4_dataset_dir.clone();
+    let pr = state.l4_priors_dir.clone();
+    let cat = tokio::task::spawn_blocking(move || l4_catalog(&ds, &pr))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::not_found(e.to_string()))?;
+    Ok(Json(cat))
+}
+
+async fn l4_scene_handler(
+    State(state): State<AppState>,
+    Path(scene_id): Path<String>,
+) -> Result<Json<L4SceneInspection>, ApiError> {
+    let ds = state.l4_dataset_dir.clone();
+    let pr = state.l4_priors_dir.clone();
+    let insp = tokio::task::spawn_blocking(move || inspect_l4_scene(&ds, &pr, &scene_id))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::not_found(e.to_string()))?;
+    Ok(Json(insp))
+}
+
+async fn l4_image_handler(
+    State(state): State<AppState>,
+    Path(filename): Path<String>,
+) -> Result<Response, ApiError> {
+    if filename.contains("..")
+        || filename.contains('/')
+        || filename.contains('\\')
+        || !filename.ends_with(".png")
+    {
+        return Err(ApiError::bad_request("invalid L4 frame filename"));
+    }
+    let img_path = state.l4_dataset_dir.join("frames").join(&filename);
+    let bytes = std::fs::read(&img_path)
+        .map_err(|_| ApiError::not_found(format!("missing L4 image {filename}")))?;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    Ok((StatusCode::OK, headers, bytes).into_response())
+}
+
+async fn l4_run_guidance_handler(
+    State(state): State<AppState>,
+    Json(req): Json<RunL4GuidanceRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    let ds = state.l4_dataset_dir.clone();
+    let pr = state.l4_priors_dir.clone();
+    let cfg = tokio::task::spawn_blocking(move || {
+        build_g6_run_config_for_l4_scene(&ds, &pr, &req.scene_id, &req.method)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
 /// Build the Axum [`Router`] with optional static SPA directory hosting.
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
@@ -2698,6 +2807,13 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/learned/run-guidance",
             post(learned_run_guidance_handler),
+        )
+        .route("/api/learned/l4/catalog", get(l4_catalog_handler))
+        .route("/api/learned/l4/scenes/{scene_id}", get(l4_scene_handler))
+        .route("/api/learned/l4/images/{filename}", get(l4_image_handler))
+        .route(
+            "/api/learned/l4/run-guidance",
+            post(l4_run_guidance_handler),
         )
         .route("/api/scenarios", get(scenarios))
         .route("/api/scenarios/{slug}/config", get(scenario_config_handler))

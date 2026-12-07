@@ -3,7 +3,10 @@ import type { L1MethodInspection, L1SceneCatalogEntry } from "../types/api";
 import {
   collectSceneFamilies,
   filterL1Scenes,
+  filterL4Scenes,
   formatAcquisitionStatus,
+  keypointErrorStroke,
+  pickDefaultL4Method,
   pickDefaultMethod,
   shortModelVersion,
   statusBadgeTone,
@@ -91,5 +94,23 @@ describe("visionLab helpers", () => {
     expect(pickDefaultMethod([dummy("classical_otsu_largest"), dummy("sam2_click")])).toBe(
       "sam2_click",
     );
+  });
+
+  it("filters L4 scenes and maps keypoint error colors", () => {
+    const l4 = [
+      { id: "a", split: "dev" as const, family: "aspect_stretch" as const, image_path: "frames/a.png" },
+      { id: "b", split: "heldout" as const, family: "clutter_variant" as const, image_path: "frames/b.png" },
+    ];
+    expect(filterL4Scenes(l4, "heldout", "all").map((s) => s.id)).toEqual(["b"]);
+    expect(filterL4Scenes(l4, "all", "aspect_stretch").map((s) => s.id)).toEqual(["a"]);
+    expect(keypointErrorStroke(1.2)).toBe("#10b981");
+    expect(keypointErrorStroke(2.8)).toBe("#f59e0b");
+    expect(keypointErrorStroke(4.9)).toBe("#f43f5e");
+    expect(
+      pickDefaultL4Method([
+        { method: "classical_similarity" } as never,
+        { method: "pe_core_s16_interm" } as never,
+      ]),
+    ).toBe("pe_core_s16_interm");
   });
 });
