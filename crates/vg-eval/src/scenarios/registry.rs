@@ -517,4 +517,32 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         extra_criteria: &[],
         preset: g7::dome_fast_motion,
     },
+    ScenarioSpec {
+        id: ScenarioId::G7ClutterClassical,
+        slug: "g7_clutter_classical",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Which Part? Cluttered Table (Classical Search)",
+        description: "The dome fixture lies somewhere in a 160 × 90 mm region on a vibrating plate, among a dome with a brighter finish (the same geometry), a 0.85-scale dome and a bead snowflake, each on its own carrier plate. The robot surveys from 0.55 m and searches the whole survey frame for the dome model, then approaches, tracks and follows what it found. In this seed the search picks the brighter twin and follows the wrong part.",
+        goal: "Find which part on a cluttered table is the target, and where, before any metric tracking: survey the table, search the survey frame for the CAD model everywhere a part could be, verify, then approach and follow. A CAD-edge search cannot tell a part from a same-geometry variant with another finish: it either holds as ambiguous or, as here, locks onto the variant with stronger edges. The gate fails on purpose; the scene study measures how often.",
+        extra_criteria: &[
+            "Survey → understand → detect → track → follow; the understand result reaches the controller after its modelled latency",
+            "Holds at the survey pose when the understand stage is ambiguous or finds nothing",
+            "Expected to fail its follow gate: the wrong part is followed (a negative result, like `g1_pose_reach_calib_mismatch`)",
+        ],
+        preset: g7::clutter_classical,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G7ClutterProposals,
+        slug: "g7_clutter_proposals",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Which Part? Cluttered Table (Simulated Proposals)",
+        description: "The same cluttered scene. Simulated, truth-derived proposals (noisy boxes with part labels, no model) narrow the search; the classical detector still refines and verifies inside each proposal. The labelled proposal skips the brighter twin, and the search costs a tenth of the classical one.",
+        goal: "Show the plug point for learned scene understanding: a proposer names image regions and parts, the classical detector searches only there and verifies. A proposal that does not verify is rejected, never turned into a pose. The proposals here are a simulation standing in for a model; they show what a good proposer would buy.",
+        extra_criteria: &[
+            "Proposals labelled as a simulation (`truth_perturbed_sim`); every chosen proposal is verified by the classical detector",
+        ],
+        preset: g7::clutter_proposals,
+    },
 ];

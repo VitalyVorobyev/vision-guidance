@@ -38,6 +38,8 @@
     "g1_pose_reach_nominal": "228f84c9d3bfbf5f",
     "g1_pose_reach_reference": "cdb2e9a6c58ad6a4",
     "g1_pose_reach_wide_start": "fa67e43320d77bb8",
+    "g7_clutter_classical": "87e70cfd9e3ece62",
+    "g7_clutter_proposals": "2f270d70f638b0f6",
     "g7_dome_conveyor_wobble": "33fbda9c2baa10c4",
     "g7_dome_fast_motion": "b876be68d11f6c47",
     "g7_occlusion_reacquire": "5d5db36c8456c28f",

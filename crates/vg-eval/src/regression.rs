@@ -128,6 +128,12 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
         metrics.insert("lost_after_lock".into(), r.frames.lost_after_lock as f64);
         metrics.insert("symmetry_flips".into(), r.symmetry_flips as f64);
         metrics.insert("fov_exit_steps".into(), r.fov_exit_steps as f64);
+        // Cluttered scenes only (absent otherwise, so other cases keep their metrics).
+        if let Some(sc) = &r.scene {
+            let correct = sc.score == Some(crate::object_scene::SceneScore::FoundCorrect);
+            metrics.insert("scene_found_correct".into(), f64::from(u8::from(correct)));
+            metrics.insert("understand_latency_s".into(), sc.modelled_latency_s);
+        }
         (out.log.summary.success, out.log.summary.total_wall_time_ms)
     } else {
         let log = run_scenario(&cfg)?;

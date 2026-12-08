@@ -184,6 +184,10 @@ pub enum ScenarioId {
     G7OcclusionReacquire,
     /// G7: stress case, fast conveyor and turntable.
     G7DomeFastMotion,
+    /// G7: cluttered table, target anywhere in the survey region; classical region-wide search.
+    G7ClutterClassical,
+    /// G7: the same cluttered scene, simulated proposals narrow the search.
+    G7ClutterProposals,
 }
 
 impl ScenarioId {

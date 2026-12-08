@@ -127,7 +127,7 @@ fn all_presets_pass_validation_and_category_partitions() {
             ScenarioCategory::Regression => n_regression += 1,
         }
     }
-    assert_eq!((n_showcase, n_regression), (23, 19));
+    assert_eq!((n_showcase, n_regression), (25, 19));
     assert_eq!(
         ScenarioId::E5TiltedPlaneLaser.category(),
         ScenarioCategory::Showcase

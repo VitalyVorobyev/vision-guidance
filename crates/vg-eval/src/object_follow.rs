@@ -32,13 +32,19 @@ use vg_perception::{
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
-    MeshInstance, MeshRenderConfig, MeshScene, Motion6Dof, ObjectMotion, PlatformSpec, RayCache,
-    Workcell, look_at, render_mesh_scene,
+    MeshRenderConfig, Motion6Dof, ObjectMotion, PlatformSpec, RayCache, Workcell, look_at,
+    render_mesh_scene,
 };
 use vision_metrology::Image;
 
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
+use crate::object_scene::{
+    LOOP_SALT, PlacedDistractor, SceneLayout, SceneRunReport, SceneScore, SceneSpec, mesh_scene,
+    object_scene_layout, object_start_pose, placed_distractors, proposal_rng, proposals_for_frame,
+    scene_instances, score_understanding, survey_hint, survey_start_q, understand_survey_frame,
+    understand_timing, understanding_record,
+};
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
@@ -179,6 +185,10 @@ pub struct ObjectFollowSpec {
     pub steady_after_lock_s: f64,
     /// Gates.
     pub gates: ObjectFollowGates,
+    /// Cluttered scene with a survey step before detection (ADR 0017). Absent: one part at
+    /// the nominal station, detected from the start pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<SceneSpec>,
 }
 
 impl Default for ObjectFollowSpec {
@@ -198,6 +208,7 @@ impl Default for ObjectFollowSpec {
             occluder: None,
             steady_after_lock_s: 2.0,
             gates: ObjectFollowGates::default(),
+            scene: None,
         }
     }
 }
@@ -320,6 +331,9 @@ pub struct ObjectFollowReport {
     pub est_pos_mm: Vec<f64>,
     /// Estimate rotation error per step (deg; `NaN` before lock-on).
     pub est_rot_deg: Vec<f64>,
+    /// Scene understanding of a cluttered run: layout (truth) and the scored result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<SceneRunReport>,
 }
 
 /// Log plus report of an object-follow run.
@@ -373,9 +387,14 @@ pub fn run_object_follow_with(
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
     let cell = object_follow_workcell(cfg)?;
-    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion, model)?;
+    let layout = object_scene_layout(cfg)?;
+    let distractors = match &layout {
+        Some(l) => placed_distractors(cfg, &cell, workpieces, l)?,
+        None => Vec::new(),
+    };
+    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion, model, layout, distractors)?;
     let q0 = mode.initial_q(&cell, cfg)?;
-    let rng = DeterministicRng::new(cfg.seed).fork(0x6700_0001);
+    let rng = DeterministicRng::new(cfg.seed).fork(LOOP_SALT);
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
     run_loop(kernel, mode, frame_sink)
 }
@@ -435,11 +454,11 @@ pub fn render_object_follow_view(
         .as_ref()
         .context("scenario has no object-follow specification")?;
     let model = workpieces.model(&spec.asset)?;
-    let scene = MeshScene {
-        objects: vec![MeshInstance::new(&model, *world_se3_object)],
-        platforms: vec![(spec.platform, *world_se3_object)],
-        shadows: spec.shadows,
+    let distractors = match object_scene_layout(cfg)? {
+        Some(l) => placed_distractors(cfg, cell, workpieces, &l)?,
+        None => Vec::new(),
     };
+    let scene = mesh_scene(spec, &model, *world_se3_object, &distractors);
     let render_cfg = MeshRenderConfig {
         threads: spec.render_threads,
         ..MeshRenderConfig::from_render_config(&cfg.render, 0.0)?
@@ -468,12 +487,12 @@ pub fn object_follow_true_pose(
         bail!("object following needs a rigid6_dof object motion");
     };
     Ok(cell.true_calibration().inner().world_se3_table
-        * motion.table_se3_object(&cfg.initial_object_pose, t))
+        * motion.table_se3_object(&object_start_pose(cfg)?, t))
 }
 
 /// Start joints of an object-follow run: the goal camera over the object at `t = 0`, offset
 /// by the spec's start offset. The simulator chooses the start from truth; the controller
-/// never sees it.
+/// never sees it. A cluttered scene (ADR 0017) starts at its survey pose instead.
 ///
 /// # Errors
 /// `cfg` is not an object-follow scenario, its workpiece is unknown, or the start pose is
@@ -496,6 +515,9 @@ fn start_q_for_model(
         .object_follow
         .as_ref()
         .context("scenario has no object-follow specification")?;
+    if spec.scene.is_some() {
+        return survey_start_q(cfg, cell);
+    }
     let [dx, dy, dz, roll] = spec.start_offset_mm_deg;
     let offset = Isometry3::from_parts(
         Translation3::new(dx * 1e-3, dy * 1e-3, -dz * 1e-3),
@@ -523,10 +545,41 @@ struct PerceptionState {
     locked: bool,
 }
 
+/// Stage of a run with a survey step (ADR 0017). Runs without a scene start in `Following`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// The next frame is a survey frame (attempt index).
+    Survey(usize),
+    /// The understand stage of attempt `.0` is running on the frame captured at `.1`; frames
+    /// are not processed until its result arrives.
+    Understanding(usize, f64),
+    /// No survey attempt left: hold for good.
+    GaveUp,
+    /// Detect → track → follow.
+    Following,
+}
+
+/// Truth and bookkeeping of the scene stage (cluttered runs only).
+struct SceneState {
+    spec: SceneSpec,
+    layout: SceneLayout,
+    distractors: Vec<PlacedDistractor>,
+    stage: Stage,
+    attempts: usize,
+    last_est: Option<Isometry3<f64>>,
+    last_outcome: Option<vg_core::UnderstandOutcome>,
+    last_latency_s: f64,
+    capture_s: f64,
+    result_arrival_s: Option<f64>,
+    record: Option<Box<vg_core::SceneUnderstandingRecord>>,
+}
+
 struct ObjectFollowMode<'a> {
     spec: &'a ObjectFollowSpec,
     motion: Motion6Dof,
     model: Arc<ObjectModel>,
+    scene: Option<SceneState>,
+    start_pose: vg_core::Pose2D,
     symmetry: Vec<Isometry3<f64>>,
     object_se3_cam_goal: Isometry3<f64>,
     cache: RayCache,
@@ -561,6 +614,8 @@ impl<'a> ObjectFollowMode<'a> {
         cell: &Workcell,
         motion: Motion6Dof,
         model: Arc<ObjectModel>,
+        layout: Option<SceneLayout>,
+        distractors: Vec<PlacedDistractor>,
     ) -> Result<Self> {
         let symmetry = model.symmetry_transforms();
         let object_se3_cam_goal = spec.goal.object_se3_cam(&model);
@@ -588,10 +643,31 @@ impl<'a> ObjectFollowMode<'a> {
             symmetry: symmetry.clone(),
             fov_points_obj_m,
         };
+        let start_pose = layout
+            .as_ref()
+            .map_or(cfg.initial_object_pose, |l| l.target_start);
+        let scene = match (spec.scene.as_ref(), layout) {
+            (Some(s), Some(layout)) => Some(SceneState {
+                spec: s.clone(),
+                layout,
+                distractors,
+                stage: Stage::Survey(0),
+                attempts: 0,
+                last_est: None,
+                last_outcome: None,
+                last_latency_s: 0.0,
+                capture_s: 0.0,
+                result_arrival_s: None,
+                record: None,
+            }),
+            _ => None,
+        };
         Ok(Self {
             spec,
             motion,
             model,
+            scene,
+            start_pose,
             symmetry,
             object_se3_cam_goal,
             cache,
@@ -619,8 +695,9 @@ impl<'a> ObjectFollowMode<'a> {
     }
 
     fn true_object(&self, cell: &Workcell, cfg: &ScenarioConfig, t: f64) -> Isometry3<f64> {
+        let _ = cfg;
         cell.true_calibration().inner().world_se3_table
-            * self.motion.table_se3_object(&cfg.initial_object_pose, t)
+            * self.motion.table_se3_object(&self.start_pose, t)
     }
 
     fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {
@@ -628,11 +705,11 @@ impl<'a> ObjectFollowMode<'a> {
     }
 
     fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {
-        let scene = MeshScene {
-            objects: vec![MeshInstance::new(&self.model, s.true_world_se3_object)],
-            platforms: vec![(self.spec.platform, s.true_world_se3_object)],
-            shadows: self.spec.shadows,
-        };
+        let distractors = self
+            .scene
+            .as_ref()
+            .map_or(&[][..], |sc| &sc.distractors[..]);
+        let scene = mesh_scene(self.spec, &self.model, s.true_world_se3_object, distractors);
         let mut img = render_mesh_scene(
             &self.cache,
             k.cell.render_context(),
@@ -963,6 +1040,13 @@ impl LoopMode for ObjectFollowMode<'_> {
         s: &StepCtx,
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
+        match self.scene.as_ref().map(|sc| sc.stage) {
+            // The understand stage is busy, or there is nothing left to try: the frame is not
+            // processed and the robot holds.
+            Some(Stage::Understanding(..) | Stage::GaveUp) => return Ok(()),
+            Some(Stage::Survey(attempt)) => return self.survey(k, s, sink, attempt),
+            Some(Stage::Following) | None => {}
+        }
         self.frames.total += 1;
         if self.lock_time_s.is_some() {
             self.frames.after_lock += 1;
@@ -981,6 +1065,23 @@ impl LoopMode for ObjectFollowMode<'_> {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         self.channel.poll(s.t_sim);
+        // The understand result arrives like any observation; its arrival ends the stage.
+        if let Some(sc) = self.scene.as_mut()
+            && let Stage::Understanding(attempt, t_cap) = sc.stage
+            && let Some(env) = self.channel.latest()
+            && (env.capture_time_s - t_cap).abs() < 1e-9
+        {
+            sc.result_arrival_s = Some(s.t_sim);
+            if env.payload.is_some() && env.status.is_usable() {
+                sc.stage = Stage::Following;
+                self.perception.locked = true;
+                self.perception.consecutive_lost = 0;
+            } else if attempt + 1 < sc.spec.survey_attempts {
+                sc.stage = Stage::Survey(attempt + 1);
+            } else {
+                sc.stage = Stage::GaveUp;
+            }
+        }
         Ok(())
     }
 
@@ -1089,6 +1190,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 .and_then(|e| e.payload.as_ref())
                 .map(|o| o.residual_px),
             object_in_view: in_view,
+            scene: self.scene.as_mut().and_then(|sc| sc.record.take()),
             ..ObjectPoseStep::default()
         };
         if let Some(u) = info.update {
@@ -1207,7 +1309,9 @@ impl LoopMode for ObjectFollowMode<'_> {
                         .unwrap_or(f64::NAN)
                 })
                 .collect(),
+            scene: None,
         };
+        report.scene = self.scene_report(k.cell, cfg);
         report.failure_reasons = gate_failures(&report, &spec.gates);
 
         let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
@@ -1225,6 +1329,161 @@ impl LoopMode for ObjectFollowMode<'_> {
 }
 
 impl ObjectFollowMode<'_> {
+    /// Survey attempt `attempt`: render the survey frame, run the understand stage and send
+    /// its result through the pipeline latency model (ADR 0017).
+    fn survey(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+        attempt: usize,
+    ) -> Result<()> {
+        self.frames.total += 1;
+        self.frames.detections += 1;
+        self.detection_this_step = true;
+        let img = self.render(k, s);
+        if let Some(sink) = sink {
+            sink.on_eih_frame(s.step_idx, s.t_sim, &img);
+        }
+        let assumed = k.cell.assumed_calibration();
+        let hint = survey_hint(k.cfg, assumed)?;
+        let Some(sc) = self.scene.as_ref() else {
+            return Ok(());
+        };
+        let source = sc.spec.proposals.clone();
+        // Proposals: simulated ones come from the truth here, on the simulation side; only
+        // their image regions reach perception.
+        let instances = scene_instances(&self.model, s.true_world_se3_object, &sc.distractors);
+        let mut prng = proposal_rng(k.cfg.seed, attempt);
+        let (proposals, proposer_latency_s) = proposals_for_frame(
+            &source,
+            &img,
+            &instances,
+            &s.poses.world_se3_cam_eih,
+            &self.true_eih,
+            &mut prng,
+        )?;
+        let result = understand_survey_frame(
+            &img,
+            assumed,
+            &self.model,
+            &s.assumed_cam_now,
+            &hint,
+            &sc.spec,
+            proposals.as_deref(),
+            proposer_latency_s,
+            &self.spec.tracker,
+        )?;
+        let u = &result.understanding;
+        if let Some(det) = &u.detection {
+            self.record_detection(det, s);
+        }
+        let mut status = match u.outcome {
+            vg_core::UnderstandOutcome::Found => ObservationStatus::Valid,
+            vg_core::UnderstandOutcome::Ambiguous => ObservationStatus::Ambiguous,
+            vg_core::UnderstandOutcome::NotFound => ObservationStatus::Lost,
+        };
+        let (mut quality, mut payload) = (0.0, None);
+        let resolution = assumed.inner().eye_in_hand.resolution;
+        let mut overlay = OverlaySnapshot2D {
+            width: resolution[0],
+            height: resolution[1],
+            polylines: std::mem::take(&mut self.candidate_outlines),
+            points: Vec::new(),
+        };
+        if let Some(chosen) = u.chosen_camera_se3_object() {
+            // Refine to a tracked state and covariance, as the cold start does.
+            let out = track_object_pose(&img, assumed, &self.model, &chosen, &self.spec.tracker)?;
+            if out.state.is_usable() {
+                quality = out.inlier_ratio;
+                let fit = overlay_of(&out, resolution);
+                overlay.polylines.splice(0..0, fit.polylines);
+                overlay.points = fit.points;
+                payload = Some(ObjectPoseObservation {
+                    object_id: self.model.id.clone(),
+                    camera_se3_object: out.camera_se3_object,
+                    covariance: out.covariance,
+                    inlier_ratio: out.inlier_ratio,
+                    residual_px: out.residual_px,
+                    n_samples: out.n_samples,
+                    symmetry_index: 0,
+                    track_state: out.state,
+                });
+                self.frames.tracked += 1;
+            } else {
+                status = ObservationStatus::Lost;
+                self.frames.lost += 1;
+            }
+        } else {
+            if u.outcome == vg_core::UnderstandOutcome::Ambiguous {
+                self.frames.ambiguous += 1;
+            }
+            self.frames.lost += 1;
+        }
+        for r in &u.proposals {
+            let [u0, v0, u1, v1] = r.proposal.box_px;
+            overlay.polylines.push(OverlayPolyline2D {
+                label: match r.verdict {
+                    vg_core::ProposalVerdict::Chosen => "proposal_chosen",
+                    _ => "proposal_rejected",
+                }
+                .to_owned(),
+                points: vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                closed: true,
+            });
+        }
+        self.overlay = Some(overlay);
+        let timing = understand_timing(&k.cfg.timing, result.modelled_latency_s);
+        self.channel.push_with(
+            &timing,
+            &mut k.rng,
+            Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+        );
+        let record = understanding_record(
+            &source,
+            attempt,
+            s.t_sim,
+            &s.assumed_cam_now,
+            &result,
+            self.detect_evidence.clone(),
+        );
+        if let Some(sc) = self.scene.as_mut() {
+            sc.last_est = record.est_world_se3_object;
+            sc.last_outcome = Some(record.outcome);
+            sc.last_latency_s = record.modelled_latency_s;
+            sc.capture_s = s.t_sim;
+            sc.record = Some(Box::new(record));
+            sc.stage = Stage::Understanding(attempt, s.t_sim);
+            sc.attempts = attempt + 1;
+        }
+        Ok(())
+    }
+
+    /// Truth-side summary of the scene stage (cluttered runs).
+    fn scene_report(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Option<SceneRunReport> {
+        let sc = self.scene.as_ref()?;
+        let truth = self.true_object(cell, cfg, sc.capture_s);
+        let distractors: Vec<Isometry3<f64>> =
+            sc.distractors.iter().map(|d| d.world_se3_object).collect();
+        let (score, error_mm_deg) = match sc.last_outcome {
+            Some(o) => {
+                let (score, err) =
+                    score_understanding(o, sc.last_est.as_ref(), &self.model, &truth, &distractors);
+                (Some(score), err)
+            }
+            None => (None::<SceneScore>, None),
+        };
+        Some(SceneRunReport {
+            source: sc.spec.proposals.kind().to_owned(),
+            layout: sc.layout.clone(),
+            attempts: sc.attempts,
+            score,
+            error_mm_deg,
+            result_arrival_s: sc.result_arrival_s,
+            modelled_latency_s: sc.last_latency_s,
+        })
+    }
+
     fn lost_after_lock(&self, steps: &[StepRecord]) -> usize {
         let Some(t0) = self.lock_time_s else {
             return 0;

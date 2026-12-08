@@ -2,10 +2,11 @@
 //! `crate::object_follow`). Tier B: mesh renders of the simplified CAD model at 640 × 480.
 
 use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};
-use vg_sim::{Motion6Dof, ObjectMotion};
+use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
 
 use super::base;
 use crate::object_follow::{FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
+use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec, SimulatedProposals};
 use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId};
 
 /// The object-follow base: tier B, 30 fps wrist camera, no planar gate (the G7 gates are in
@@ -168,5 +169,82 @@ pub(crate) fn dome_fast_motion() -> ScenarioConfig {
             },
             ..ObjectFollowSpec::default()
         },
+    )
+}
+
+/// The cluttered scene of the G7 scene-understanding presets (ADR 0017). The dome lies
+/// somewhere in a 160 × 90 mm region (where the 0.55 m survey frame sees the whole part). The
+/// static distractors, each on a carrier plate like the target's: a dome with a brighter finish
+/// (the same geometry, so a lookalike the CAD edges cannot tell apart, and with stronger
+/// edges; drawn inside the survey view when it fits), a 0.85-scale dome (a size variant) and a
+/// bead snowflake.
+fn clutter_scene(proposals: ProposalSource) -> SceneSpec {
+    SceneSpec {
+        distractors: vec![
+            DistractorSpec {
+                asset: WorkpieceAssetId::DomeFixture.into(),
+                albedo_scale: 1.5,
+                region_half_mm: Some([150.0, 105.0]),
+                ..DistractorSpec::default()
+            },
+            DistractorSpec {
+                asset: WorkpieceAssetId::DomeFixture.into(),
+                scale: 0.85,
+                ..DistractorSpec::default()
+            },
+            DistractorSpec {
+                asset: WorkpieceAssetId::BeadSnowflake.into(),
+                ..DistractorSpec::default()
+            },
+        ],
+        proposals,
+        ..SceneSpec::default()
+    }
+}
+
+/// A fixture plate that vibrates in place (wobble and heave, no travel), so the clutter can
+/// lie close around it.
+fn clutter(id: ScenarioId, proposals: ProposalSource) -> ScenarioConfig {
+    base_g7(
+        id,
+        776,
+        5.0,
+        [0.0, 0.0, 0.0],
+        Motion6Dof {
+            wobble_roll_deg: 3.0,
+            wobble_pitch_deg: 3.0,
+            heave_amp_mm: 2.0,
+            ..Motion6Dof::default()
+        },
+        ObjectFollowSpec {
+            asset: WorkpieceAssetId::DomeFixture.into(),
+            platform: PlatformSpec {
+                half_x_mm: 64.0,
+                half_y_mm: 64.0,
+                ..PlatformSpec::default()
+            },
+            steady_after_lock_s: 3.0,
+            scene: Some(clutter_scene(proposals)),
+            gates: ObjectFollowGates {
+                max_lock_time_s: Some(1.0),
+                max_follow_rms_mm: Some(1.5),
+                max_follow_rms_deg: Some(1.0),
+                max_symmetry_flips: Some(0),
+                forbid_stop: true,
+                ..ObjectFollowGates::default()
+            },
+            ..ObjectFollowSpec::default()
+        },
+    )
+}
+
+pub(crate) fn clutter_classical() -> ScenarioConfig {
+    clutter(ScenarioId::G7ClutterClassical, ProposalSource::None)
+}
+
+pub(crate) fn clutter_proposals() -> ScenarioConfig {
+    clutter(
+        ScenarioId::G7ClutterProposals,
+        ProposalSource::Simulated(SimulatedProposals::default()),
     )
 }
