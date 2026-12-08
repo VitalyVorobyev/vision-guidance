@@ -80,7 +80,7 @@ From dev: the classical + full check is at or near the ceiling in every conditio
 
 ## Held-out result
 
-Run on 2026-12-08 after the pre-registration commit (`16112e4`, 23:01:36 +01:00; the held-out manifests' `exported_utc` starts at 22:01:41Z, i.e. five seconds later). Proposer: `vg-ml-export-g7 --split heldout --target-only` with the settings above, CPU float32, one process. Study: `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` (release). Frozen files and manifests: `assets/proposals/g7_identity/<condition>/`. Tier B, Apple M4 Pro laptop shared with other jobs (the proposer times are means over 200 frames and include that contention).
+Run on 2026-12-08 after the pre-registration commit (`16112e4`, `f88f156` after the rebase onto main; author date 23:01:36 +01:00; the held-out manifests' `exported_utc` starts at 22:01:41Z, i.e. five seconds later). Proposer: `vg-ml-export-g7 --split heldout --target-only` with the settings above, CPU float32, one process. Study: `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` (release). Frozen files and manifests: `assets/proposals/g7_identity/<condition>/`. Tier B, Apple M4 Pro laptop shared with other jobs (the proposer times are means over 200 frames and include that contention).
 
 Found correct with Wilson 95 % intervals; failures broken down as W = wrong object, P = wrong pose, A = ambiguous, N = not found; pose error = mean position error of found-correct scenes with its Student-t 95 % CI; wall = the Rust understand stage alone, single thread; latency = modelled understand latency including the proposer's measured time.
 
