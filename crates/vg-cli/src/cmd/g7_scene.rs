@@ -32,6 +32,9 @@ pub struct G7SceneStudyArgs {
     /// Worker threads (1 keeps the measured wall times free of contention).
     #[arg(long, default_value_t = 1)]
     pub threads: usize,
+    /// Control condition: drop the distractors with the target's geometry (any finish).
+    #[arg(long)]
+    pub drop_twins: bool,
     /// Local workpiece directory (default: `$VG_LOCAL_WORKPIECES_DIR`, else built-ins only).
     #[arg(long)]
     pub workpiece_dir: Option<PathBuf>,
@@ -46,6 +49,7 @@ pub fn run_study(args: G7SceneStudyArgs) -> Result<()> {
         scenes: args.scenes,
         base_seed: args.base_seed,
         threads: args.threads.max(1),
+        drop_twins: args.drop_twins,
         ..SceneStudyConfig::new(args.scenario)
     };
     if let Some(path) = args.frozen {
