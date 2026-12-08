@@ -47,8 +47,8 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
       aria-label={r.understand ? "Understand, detect, track, follow" : "Detect, track, follow"}
       data-testid="g7-status-strip"
       className={`flex items-stretch gap-px overflow-hidden rounded-control text-[11px] ${
-        present ? "bg-white/10" : "border border-line bg-line"
-      }`}
+        r.understand ? "flex-wrap" : ""
+      } ${present ? "bg-white/10" : "border border-line bg-line"}`}
     >
       {phases.map(({ id, label, hint }) => {
         const cell = (r[id] ?? r.detect) as StripCell;
@@ -58,8 +58,8 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
             key={id}
             aria-current={on ? "step" : undefined}
             title={cell.title ?? hint}
-            className={`flex items-center gap-1 px-1.5 py-1 transition-colors ${
-              id === "understand" ? "shrink-0" : "min-w-0"
+            className={`flex min-w-0 items-center gap-1 px-1.5 py-1 transition-colors ${
+              r.understand ? "grow" : ""
             } ${
               present
                 ? on
@@ -89,7 +89,7 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
         <div
           data-testid="g7-scene-score"
           title={r.score.title}
-          className="flex shrink-0 items-center px-2 py-1 font-semibold text-white"
+          className="flex shrink-0 grow items-center justify-center px-2 py-1 font-semibold text-white"
           style={{ backgroundColor: r.score.colour }}
         >
           {r.score.value}
