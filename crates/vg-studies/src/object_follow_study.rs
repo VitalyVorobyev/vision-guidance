@@ -118,7 +118,6 @@ pub fn run_cold_start_study(config: &ColdStartConfig) -> Result<ColdStartReport>
     let model = ObjectModel::builtin(spec.asset);
     let cell = object_follow_workcell(&cfg)?;
     let eih = cell.true_calibration().inner().eye_in_hand.clone();
-    let assumed_eih = cell.assumed_calibration().inner().eye_in_hand.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
 
     // The station pose at t = 0 and the start camera the run uses over it (goal pose; the
@@ -157,7 +156,14 @@ pub fn run_cold_start_study(config: &ColdStartConfig) -> Result<ColdStartReport>
             UnitQuaternion::from_axis_angle(&up, dyaw.to_radians()) * station.rotation,
         );
         let img = render_object_follow_view(&cfg, &cell, &cache, &cam, &truth, &mut rng)?;
-        let det = detect_object_pose(&img, &assumed_eih, model, &cam, &hint, &spec.tracker)?;
+        let det = detect_object_pose(
+            &img,
+            cell.assumed_calibration(),
+            model,
+            &cam,
+            &hint,
+            &spec.tracker,
+        )?;
         let truth_cam = cam.inverse() * truth;
         let error = det.best.as_ref().map(|b| {
             model

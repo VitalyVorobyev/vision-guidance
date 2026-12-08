@@ -5,7 +5,8 @@
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use vg_core::{
-    CameraCalibration, DeterministicRng, ObjectModel, ObjectTrackState, WorkpieceAssetId,
+    AssumedCalibration, CameraCalibration, DeterministicRng, ObjectModel, ObjectTrackState,
+    WorkpieceAssetId,
 };
 use vg_perception::{ObjectTrackerConfig, SupportPlaneHint, detect_object_pose, track_object_pose};
 use vg_sim::{
@@ -17,19 +18,23 @@ use vision_metrology::Image;
 struct Rig {
     wc: Workcell,
     cache: RayCache,
-    calib: CameraCalibration,
+    /// The cell's assumed calibration with a 640 × 480 eye-in-hand camera.
+    calib: AssumedCalibration,
 }
 
 fn rig() -> Rig {
     let params = default_camera_params(1040.0, [640, 480]);
+    let wc = Workcell::new(&Default::default()).unwrap();
+    let mut assumed = wc.assumed_calibration().inner().clone();
+    assumed.eye_in_hand = CameraCalibration {
+        params: params.clone(),
+        resolution: [640, 480],
+        parent_se3_camera: Isometry3::identity(),
+    };
     Rig {
-        wc: Workcell::new(&Default::default()).unwrap(),
+        wc,
         cache: RayCache::build(&params, [640, 480]).unwrap(),
-        calib: CameraCalibration {
-            params,
-            resolution: [640, 480],
-            parent_se3_camera: Isometry3::identity(),
-        },
+        calib: AssumedCalibration::new(assumed),
     }
 }
 

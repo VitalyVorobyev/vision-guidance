@@ -19,12 +19,13 @@
 use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel, ObjectPrimitive,
-    ObjectTrackState, RasterIntrinsics,
+    AssumedCalibration, BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel,
+    ObjectPrimitive, ObjectTrackState, RasterIntrinsics,
 };
 use vision_metrology::Image;
 
 use crate::error::Result;
+use crate::util::upper_median_in_place;
 
 /// Tuning of the edge tracker and detector.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -526,26 +527,19 @@ fn apply_left(t: &Isometry3<f64>, d: &Vector6<f64>) -> Isometry3<f64> {
     Isometry3::from_parts(Translation3::from(trans), rot * t.rotation)
 }
 
-fn median(v: &mut [f64]) -> f64 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 2]
-}
-
-/// Refine `prior_cam_se3_obj` against edges in `img` (see the module docs).
+/// Refine `prior_cam_se3_obj` against edges in the eye-in-hand image `img` (see the module
+/// docs). Uses only the `assumed` eye-in-hand camera calibration.
 ///
 /// # Errors
 /// Propagates camera-model construction errors.
 pub fn track_object_pose(
     img: &Image<u8>,
-    camera: &CameraCalibration,
+    assumed: &AssumedCalibration,
     model: &ObjectModel,
     prior_cam_se3_obj: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectTrackOutcome> {
-    let cam = Cam::new(camera)?;
+    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
     Ok(track_with_cam(
         img,
         &cam,
@@ -633,7 +627,12 @@ fn track_with_cam(
                 rows.push(([g[0], g[1], g[2], rot[0], rot[1], rot[2]], best, i));
             }
             let mut abs: Vec<f64> = rows.iter().map(|r| r.1.abs()).collect();
-            scale = (1.4826 * median(&mut abs)).max(cfg.min_scale_px);
+            let med = if abs.is_empty() {
+                0.0
+            } else {
+                upper_median_in_place(&mut abs)
+            };
+            scale = (1.4826 * med).max(cfg.min_scale_px);
             let mut h = Matrix6::<f64>::zeros();
             let mut b = Vector6::<f64>::zeros();
             weights.fill(0.0);
@@ -995,7 +994,8 @@ fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
     out
 }
 
-/// Cold-start pose search (see the module docs).
+/// Cold-start pose search in the eye-in-hand image `img` (see the module docs). Uses only
+/// the `assumed` eye-in-hand camera calibration.
 ///
 /// `world_se3_camera` is the *assumed* camera pose at capture; the returned pose is
 /// `camera_se3_object`.
@@ -1005,13 +1005,13 @@ fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
 #[allow(clippy::too_many_lines)]
 pub fn detect_object_pose(
     img: &Image<u8>,
-    camera: &CameraCalibration,
+    assumed: &AssumedCalibration,
     model: &ObjectModel,
     world_se3_camera: &Isometry3<f64>,
     hint: &SupportPlaneHint,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
-    let cam = Cam::new(camera)?;
+    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
     let dt = oriented_distance(img, cfg.min_gradient * 1.5);
     let samples = detection_samples(model, 3e-3);
     let cam_se3_world = world_se3_camera.inverse();

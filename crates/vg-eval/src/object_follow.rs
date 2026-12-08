@@ -486,7 +486,6 @@ struct ObjectFollowMode<'a> {
     object_se3_cam_goal: Isometry3<f64>,
     cache: RayCache,
     true_eih: CameraCalibration,
-    assumed_eih: CameraCalibration,
     render_cfg: MeshRenderConfig,
     controller: ObjectFollowController,
     channel: ObsChannel<ObjectPoseObservation>,
@@ -519,7 +518,6 @@ impl<'a> ObjectFollowMode<'a> {
         let symmetry = model.symmetry_transforms();
         let object_se3_cam_goal = spec.goal.object_se3_cam(model);
         let true_eih = cell.true_calibration().inner().eye_in_hand.clone();
-        let assumed_eih = cell.assumed_calibration().inner().eye_in_hand.clone();
         let cache = RayCache::build(&true_eih.params, true_eih.resolution)?;
         let render_cfg = MeshRenderConfig {
             threads: spec.render_threads,
@@ -551,7 +549,6 @@ impl<'a> ObjectFollowMode<'a> {
             object_se3_cam_goal,
             cache,
             true_eih,
-            assumed_eih,
             render_cfg,
             controller: ObjectFollowController::new(spec.follow, task),
             channel: ObsChannel::new(),
@@ -657,7 +654,7 @@ impl<'a> ObjectFollowMode<'a> {
         };
         let det = detect_object_pose(
             img,
-            &self.assumed_eih,
+            k.cell.assumed_calibration(),
             self.model,
             &s.assumed_cam_now,
             &hint,
@@ -673,7 +670,7 @@ impl<'a> ObjectFollowMode<'a> {
         // Refine to a tracked state and covariance.
         Ok(Some(track_object_pose(
             img,
-            &self.assumed_eih,
+            k.cell.assumed_calibration(),
             self.model,
             &best.camera_se3_object,
             &self.spec.tracker,
@@ -689,7 +686,7 @@ impl<'a> ObjectFollowMode<'a> {
         let outcome = match self.tracking_prior(s) {
             Some(prior) => Some(track_object_pose(
                 img,
-                &self.assumed_eih,
+                k.cell.assumed_calibration(),
                 self.model,
                 &prior,
                 &self.spec.tracker,
@@ -706,7 +703,10 @@ impl<'a> ObjectFollowMode<'a> {
             };
             return Ok((status, 0.0, None));
         };
-        self.overlay = Some(overlay_of(&out, self.assumed_eih.resolution));
+        self.overlay = Some(overlay_of(
+            &out,
+            k.cell.assumed_calibration().inner().eye_in_hand.resolution,
+        ));
         match out.state {
             ObjectTrackState::Tracked => self.frames.tracked += 1,
             ObjectTrackState::Degraded => self.frames.degraded += 1,
