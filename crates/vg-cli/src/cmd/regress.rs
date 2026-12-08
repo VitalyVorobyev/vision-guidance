@@ -33,7 +33,8 @@ pub struct RegressArgs {
     /// Absolute metric tolerance.
     #[arg(long, default_value_t = 0.005)]
     pub abs_tol: f64,
-    /// Fail when a case's wall time exceeds `factor * baseline + 200 ms`.
+    /// Fail when a case's wall time exceeds `factor * baseline + 200 ms` (not applied to the
+    /// cases that run on every core: Monte Carlo and the G7 renders).
     #[arg(long)]
     pub wall_factor: Option<f64>,
     /// Also write the full report as JSON.
