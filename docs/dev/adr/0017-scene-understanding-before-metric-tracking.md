@@ -169,7 +169,7 @@ confusion, box noise) states how good a proposer has to be before it pays.
   view the classical arm is ambiguous or, when the twin's edges are stronger, confidently
   wrong (`status.md`). This is a property of CAD-edge matching, not of the search budget:
   more hypotheses do not help. An appearance check (a teach-image descriptor after the
-  pose is known) would; that is `U4`, open.
+  pose is known) would; that is `U4` (added, see the addendum).
 - A simulated proposer whose labels are right is, by construction, an oracle for identity.
   Its rows say what a proposer with that miss / confusion rate would buy, nothing about
   whether any model reaches that rate on these images.
@@ -183,3 +183,29 @@ confusion, box noise) states how good a proposer has to be before it pays.
   survey poses or a fixed overview camera.
 - `UnderstandCost` is a modelled latency calibrated on one machine; it must be re-measured
   on any target (and on the device, `T8`).
+
+## Addendum (2026-12-08): appearance identity check and the first real proposer
+
+- **Appearance check (`F30`, `U4`).** `vg_perception::appearance` compares a part's
+  appearance at a refined pose with a **teach image** of the target (one image of the part
+  alone at the station, the operator's one-time input): the model is rasterised at the pose,
+  each material region is eroded by 3 px, and the image is sampled through the distorted
+  camera; per material the mean intensity, interquartile spread and mean gradient are
+  compared as log ratios. `refine_and_verify_object_pose_filtered` drops refined poses that
+  fail the check **before** the ranking and the ambiguity gap, so a twin the check rejects
+  can no longer make the target ambiguous. It is an option of the understand stage
+  (`SceneSpec.appearance`, absent = unchanged behaviour and hashes) and logs
+  `SceneUnderstandingRecord.appearance` and `ProposalRecord.appearance_rejected`. It uses
+  only the image, the model, the assumed calibration and the teach image.
+- **Comparator of §6.** The gate's comparator for a learned proposer is the **strongest
+  classical method with the same operator input**: classical search + full appearance
+  check, both taught from the same image the proposer gets. The classical search alone is
+  still reported.
+- **Teach image in the export (§5).** `g7-scene-export` writes `references/<target>.png`
+  and lists it in `scenes.json` (`references`); it carries no truth beyond what the
+  operator's teach step would.
+- **First real proposer.** `vg-ml-export-g7` (SAM 2.1 instances + DINOv3 / PE-Core
+  one-shot identity, and an intensity control) was run under the frozen protocol and
+  evaluated against a gate pre-registered in
+  [`g7-scene-identity-study.md`](../../research/g7-scene-identity-study.md). Result and
+  verdict: there and in `status.md`.

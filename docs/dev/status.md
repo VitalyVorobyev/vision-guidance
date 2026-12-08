@@ -644,7 +644,7 @@ One-sided 95 % upper bound of the confidently-wrong rate: classical 31.9 %, nomi
 
 What it shows:
 
-- **The classical search fails on identity, not on clutter.** Without a twin it is right on 196/200 (the size variant and the snowflake are rejected by verification); with a same-geometry twin of another finish in view it is right on 4/200, and confidently wrong on 53/200 because the brighter twin's edges win the chamfer score and pass the same verification. CAD-edge verification cannot reject a part with the target's geometry. In a 40-scene pilot with a **darker** twin (albedo × 0.55) the classical arm was right on 32/40 with 8 ambiguous and 0 wrong: the twin's finish decides between holding and following the wrong part. More hypotheses would not help; an appearance check after the pose would (`U4`, `F30`, not added here). That check is the baseline a learned proposer must then beat.
+- **The classical search fails on identity, not on clutter.** Without a twin it is right on 196/200 (the size variant and the snowflake are rejected by verification); with a same-geometry twin of another finish in view it is right on 4/200, and confidently wrong on 53/200 because the brighter twin's edges win the chamfer score and pass the same verification. CAD-edge verification cannot reject a part with the target's geometry. In a 40-scene pilot with a **darker** twin (albedo × 0.55) the classical arm was right on 32/40 with 8 ambiguous and 0 wrong: the twin's finish decides between holding and following the wrong part. More hypotheses would not help; an appearance check after the pose would (`U4`, `F30`; added and measured in the identity study below). That check is the baseline a learned proposer must then beat.
 - **Without a twin, proposals buy speed, not correctness**: 199 vs 196 right (p = 0.375), 64 vs 463 ms, modelled latency 0.213 vs 0.485 s (lock-on 0.22 s vs 0.49 s in the presets). An **imperfect** proposer is *worse* than the classical search there (miss 10 %: 178 vs 196, p = 0.001), because a missed or mislabelled target is never searched: the stage has no classical fallback when every proposal fails (a design choice, listed as an open question).
 - **Pose error is unchanged by proposals**: the same refinement measures (1.10 vs 1.13 mm in the control; the with-twin classical 0.58 mm is n = 4). The pose error of the survey frame (about 1 mm / 1.4° at 0.55 m) is what the approach starts from; the tracker refines it to the ADR 0016 numbers once close.
 - **Frozen replay.** `assets/proposals/g7_clutter_sim.json` (scenes 9100–9102, written by `g7-scene-export --simulated-proposals`) replays to exactly the simulated source on those frames (test `frozen_replay_matches_the_simulated_source_it_was_written_from`); a frame with no entry gets no proposals.
@@ -652,6 +652,35 @@ What it shows:
 **Showcases** (preset seed 776, release, `vg-cli regress`): `g7_clutter_proposals` — the labelled proposal skips the twin, found correct (0.75 mm / 0.76° from the survey frame), result and lock-on at 0.22 s, follow RMS at the workpiece 0.58 mm / 0.16° (p95 1.22 mm), estimate 0.21 mm / 0.16°, NEES 0.72, gate pass. `g7_clutter_classical` — the classical search picks the brighter twin (`wrong_object`), result and lock-on at 0.49 s, the robot follows the wrong part (follow RMS 173.6 mm / 35.8°), gate **fails by design**. Other seeds of the classical preset are ambiguous and hold at the survey pose.
 
 **Caveats.** Tier B: the image is drawn from the same simplified models the detector matches. The simulated proposer is truth-derived. `UnderstandCost` is calibrated on one machine. The survey covers 34 × 25 cm, not the table. One survey attempt; re-surveys (`survey_attempts`) re-render the same static scene and change only the noise.
+
+### G7 scene identity: classical appearance check vs a real learned proposer (tier B, `F29`, `F30`)
+
+Pre-registered study: [`docs/research/g7-scene-identity-study.md`](../research/g7-scene-identity-study.md) (design and gate committed before the held-out run). 400 scenes per condition from seed 9100 of `g7_clutter_classical`, dev = even, held-out = odd (200). Both remedies get the same operator input, one teach image of the target alone.
+
+- **Appearance check (`F30`)** — `vg_perception::appearance`: after the classical pose, per material the eroded region's mean intensity, interquartile spread and mean gradient against the teach image (log-ratio bounds 0.25 / 0.5 / 0.45, chosen on dev). Rejected poses are dropped before the ranking and ambiguity gap. Off by default (`SceneSpec.appearance`); modelled cost 2 ms per refined candidate (+24 ms per survey).
+- **Learned proposer (`F29`)** — `vg-ml-export-g7`: SAM 2.1 Hiera tiny instances (12 × 9 point grid), one-shot identity against the teach instance with DINOv3 ViT-S/16 or PE-Core-S/16, and an intensity-statistics control; target label for the best instance and any within 0.05; boxes; CPU float32; frozen held-out files in `assets/proposals/g7_identity/`.
+
+Held-out, found correct of 200 (`vg-cli g7-scene-study --design identity --split heldout --threads 1`, release, 2026-12-08):
+
+| Arm | brighter twin | twins dropped | marked twin (same mean, stripes) | modelled latency s |
+|---|---:|---:|---:|---:|
+| classical | 3 (57 wrong object) | 197 | 19 (29 wrong object) | 0.485 |
+| + brightness check | 188 (8 wrong) | 197 | 19 | 0.509 |
+| **+ full check** | **196** (0 wrong) | **198** | **199** | 0.509 |
+| sim oracle (truth-derived) | 197 | 200 | 197 | 0.213 |
+| SAM 2.1 + DINOv3 | 192 (5 wrong) | 199 | 197 | 1.57–1.87 |
+| SAM 2.1 + DINOv3 + full check | 197 | 199 | 197 | 1.58–1.88 |
+| SAM 2.1 + PE-Core | 190 (7 wrong) | 199 | 197 | 1.71–2.08 |
+| SAM 2.1 + PE-Core + full check | 197 | 199 | 197 | 1.72–2.09 |
+| SAM 2.1 + intensity control | 197 | 199 | 197 | 1.15–1.28 |
+
+Pose error of correct finds 0.93–0.94 mm (twin, marked) and 1.06–1.09 mm (no twin) in every arm with a check or proposals. Measured proposer time 1.09–2.02 s per frame on CPU (SAM 2.1 ≈ 1.1 s of it); the Rust understand stage 60–70 ms with proposals, about 470 ms for the survey-wide search.
+
+**Gate** (ADR 0017 §6, each learned arm against classical + full check): **all 12 fail** (smallest one-sided p = 0.50; failures 3–10 vs 1–4). **Verdict: at tier B a learned proposer is not needed once the classical appearance check exists**, in any condition; it costs 3–4× the latency. The learned identity features were no better than the intensity control (DINOv3 / PE-Core named the brighter twin first in 5 / 7 scenes, the control in none). What the proposer arms add is SAM 2.1's instance regions: a 7× cheaper Rust search, paid for by 1.1 s of segmentation. Conditions where a learned proposer could win (tier C/R appearance shifts, markings the statistics miss, table-wide survey, a sub-0.4 s proposer) are listed in the study.
+
+**Showcase `g7_clutter_learned`** (seed 776, release): the frozen file is the real proposer's output on this preset's survey frame (DINOv3 0.972 target, 0.957 brighter twin, both labelled; target tried first and verified). Found correct, result and lock-on at 1.71 s (proposer 1.6 s measured), follow RMS 0.75 mm / 0.22° (p95 1.33 mm), estimate 0.26 mm / 0.19°, NEES 1.10, gate pass. The follower's dropout limit is 2.5 s in this preset: with the default 1 s the 1.7 s-old survey result stopped the controller on arrival.
+
+**Caveats.** Tier B (the detector matches the models that drew the image). Thresholds and margin were chosen on dev; the held-out run used them unchanged. Proposer times were measured on a laptop shared with other jobs. One teach image, rendered under the survey lighting.
 
 ### G7 mesh renderer (tier B, `vg_sim::mesh_render`)
 
