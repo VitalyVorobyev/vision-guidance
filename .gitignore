@@ -9,6 +9,7 @@ web/tsconfig.tsbuildinfo
 runs/
 ml/.venv/
 ml/**/__pycache__/
+scripts/__pycache__/
 ml/*.egg-info/
 # Local, uncommitted workpieces (`--workpiece-dir`, `VG_LOCAL_WORKPIECES_DIR`).
 assets/privatepieces/
