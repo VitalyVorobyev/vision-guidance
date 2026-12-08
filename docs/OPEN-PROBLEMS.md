@@ -55,7 +55,7 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 - **Blocked by:** a device, or vendor toolchain documentation. **Serves:** E3, E4.
 
 ### T9 — A statistical protocol for claims (**resolved in M1**)
-- **Resolution:** Protocol codified in `CONTRIBUTING.md` ("Statistical Protocol (T9)") and implemented in `vg_eval::studies` / `vg-cli study` (`C9`), reporting Wilson 95% + one-sided 95% lower bounds for proportions/rates, two-sided exact binomial paired sign-test p-values, Student-t 95% CIs on paired differences, and mandatory `final_progress_frac` + `hold_fraction` alongside RMS.
+- **Resolution:** Protocol codified in `CONTRIBUTING.md` ("Statistical Protocol (T9)") and implemented in `vg_studies::studies` / `vg-cli study` (`C9`), reporting Wilson 95% + one-sided 95% lower bounds for proportions/rates, two-sided exact binomial paired sign-test p-values, Student-t 95% CIs on paired differences, and mandatory `final_progress_frac` + `hold_fraction` alongside RMS.
 - **Remaining:** Increase G1 Tier B Monte Carlo runs from N = 50 (single base seed) to multiple base seeds when extending G1 (`F14`).
 - **Served:** M1. **issue [#63](https://github.com/VitalyVorobyev/vision-guidance/issues/63) (closed)**
 

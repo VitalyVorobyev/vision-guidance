@@ -52,7 +52,7 @@ cargo run --release -p vg-cli -- learned-eval --priors assets/priors/learned/l1_
     --gate-json assets/priors/learned/l1_clutter/gate_heldout.json
 
 # 4. The same replay as a test (what CI runs)
-cargo test -p vg-eval --test l1_learned_priors
+cargo test -p vg-studies --test l1_learned_priors
 ```
 
 Step 2 on CPU is the configuration the committed files were made with. `--device mps` is about twice as fast on Apple silicon; on the machine used, it reproduced all 245 results with identical polygons (scores differ by at most 1.2e-5; see `docs/dev/status.md`). That is a measurement on one machine and one library set, not a guarantee. Re-running step 2 rewrites `wall_ms` and `exported_utc`, so the files are not byte-identical between runs even when the polygons are.

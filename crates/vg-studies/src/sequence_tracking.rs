@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::{Pose2D, m_to_mm, mm_to_m};
 use vg_core::{CameraCalibration, DeterministicRng};
 use vg_perception::{PartPoseConfig, measure_part_pose};
+use vg_perception::{extract_subpixel_edge_peaks, snap_transferred_keypoints};
 use vg_sim::{
     CalibrationMismatch, GlareSpot, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell,
     render_planar_image,
@@ -25,13 +26,10 @@ use vg_sim::{
 use vision_metrology::metric::plane_to_pixel;
 use vision_metrology::{Image, Point2f};
 
-use crate::metrics::wilson_interval_95;
-use crate::pose_reach::PartSpec;
-use crate::replay_dataset::{load_gray_png, save_gray_png};
-use crate::variant_transfer::{
-    L4CameraContext, canonical_l_bracket_params, extract_subpixel_edge_peaks,
-    snap_transferred_keypoints,
-};
+use crate::variant_transfer::{L4_SNAP_RADIUS_MM, L4CameraContext, canonical_l_bracket_params};
+use vg_eval::PartSpec;
+use vg_eval::wilson_interval_95;
+use vg_eval::{load_gray_png, save_gray_png};
 
 /// Schema version for model-facing L3 sequence manifests (`sequence.json`).
 pub const L3_SEQUENCE_SCHEMA: &str = "vg-l3-sequence/1";
@@ -382,8 +380,12 @@ fn score_method_proposals(
         let img = load_gray_png(&dataset_dir.join(&f_spec.image_path))?;
         let ctx =
             L4CameraContext::from_camera(&assumed, &seq.camera, f_spec.assumed_world_se3_camera)?;
-        let peaks = extract_subpixel_edge_peaks(&img, &ctx);
-        let (_, snapped_mm, _) = snap_transferred_keypoints(&ctx, &peaks, &p.contour_px);
+        let peaks = extract_subpixel_edge_peaks(&img, |uv| ctx.pixel_to_table_mm(uv));
+        let snapped_mm =
+            snap_transferred_keypoints(&peaks, &p.contour_px, L4_SNAP_RADIUS_MM, |uv| {
+                ctx.pixel_to_table_mm(uv)
+            })
+            .snapped_mm;
         let mean_d: f64 = snapped_mm
             .iter()
             .zip(&f_gt.true_contour_table_mm)

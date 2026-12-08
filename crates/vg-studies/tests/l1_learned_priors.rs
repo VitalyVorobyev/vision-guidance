@@ -8,10 +8,11 @@
 
 use std::path::PathBuf;
 
-use vg_eval::{
-    AcquisitionStatus, L1GateOutcome, L1StudyOptions, L1StudyReport, LearnedPriorManifest, Shading,
-    StudySplit, l1_gate, l1_gate_best_classical, resolve_prior_path, run_l1_study,
-    run_l1_study_with_options,
+use vg_eval::resolve_prior_path;
+use vg_sim::Shading;
+use vg_studies::{
+    AcquisitionStatus, L1GateOutcome, L1StudyOptions, L1StudyReport, LearnedPriorManifest,
+    StudySplit, l1_gate, l1_gate_best_classical, run_l1_study, run_l1_study_with_options,
 };
 
 const PRIORS: &str = "assets/priors/learned/l1_clutter";
@@ -128,7 +129,8 @@ fn heldout_gate_outcome_matches_the_recorded_one() {
     let gate = l1_gate(&heldout);
     let path = priors_dir().join("gate_heldout.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let recorded: Vec<vg_eval::L1GateOutcome> = serde_json::from_str(&text).expect("gate parses");
+    let recorded: Vec<vg_studies::L1GateOutcome> =
+        serde_json::from_str(&text).expect("gate parses");
     assert_eq!(gate.len(), recorded.len());
     for (got, want) in gate.iter().zip(&recorded) {
         assert_eq!(got.row, want.row);

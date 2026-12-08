@@ -430,7 +430,7 @@ Read plainly:
   0.134 mm.
 - **Against no policy at all it gains nothing.** On this seed it is 0.004 mm *worse*
   than nominal (under the flat model it was 0.015 mm better). A ten-seed study
-  (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`, seeds
+  (`cargo test --release -p vg-studies --test seed_studies -- --ignored --nocapture`, seeds
   `406 + 7919·k`) finds covariance-aware better on 5 of 10 seeds under the flat model
   (mean margin −0.010 mm) and 6 of 10 under the lit model (mean +0.003 mm): chance level.
   **No benefit is demonstrated**, and the test no longer asserts one.

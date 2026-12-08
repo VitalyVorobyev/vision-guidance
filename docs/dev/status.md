@@ -8,7 +8,7 @@ Every number in this file comes from **simulation at tier A (analytical), tier B
 
 - **Learned models have run only offline, in one study, on tier B images.** SAM 3, SAM 2.1 Hiera tiny and DINOv3 ViT-S/16 ran in the Python sidecar on rendered PNG files and wrote frozen prior files that Rust replays (section "L0 / L1" below; [ADR 0010](adr/0010-offline-learned-prior-protocol.md)). Those rows name the model, its weights revision and licence. No learned model is in any closed-loop scenario, and tier B images are far from the images those models were trained on.
 - Everywhere else, rows marked *simulated prior* use a coarse boundary that `vg-eval` projects from ground truth and perturbs (3.6 px bias, 3.0 px jitter, 2.2 px wobble; `provider = "truth_perturbed_sim"`). Rows marked *frozen simulated prior* replay that same boundary from `assets/priors/*.json`. They measure the classical refinement stage, not a model.
-- **No real (tier R) image has been processed.** Tier C (`PhysicallyRendered`) now has a committed 15-frame Blender 5.2.2 LTS Cycles E4 fixture (`assets/datasets/e4_tier_c_cycles/`, replayed deterministically in `crates/vg-eval/tests/tier_c_replay.rs` without requiring Blender in CI). Tier R (real camera data) remains unimplemented.
+- **No real (tier R) image has been processed.** Tier C (`PhysicallyRendered`) now has a committed 15-frame Blender 5.2.2 LTS Cycles E4 fixture (`assets/datasets/e4_tier_c_cycles/`, replayed deterministically in `crates/vg-studies/tests/tier_c_replay.rs` without requiring Blender in CI). Tier R (real camera data) remains unimplemented.
 - **No embedded device has run.** The row marked *contract self-test* compares a desktop log with a perturbed copy of itself.
 - Robot motion is kinematic (limits, optional first-order lag); no dynamics or contact.
 
@@ -99,7 +99,7 @@ Every preset has a `ScenarioCategory` (`vg-cli list` prints `show` or `regr`).
 
 Under the flat model (before ADR 0012) the same rows were: E1 0.044 / 0.179 mm; E2 refined boundary 0.028 / 0.042 / 0.036 / 0.039 mm; E2 run 0.543 mm, yaw 6.065°; E4 0.485 / 2.745 mm, yaw 2.938°, 3.02× better than open loop (1.466 mm). The lit images move the refined E2 boundaries by 0.01–0.02 mm (still about 1/15 of a pixel) and the E4 yaw RMS from just under to just over 3.0°.
 
-**E4 yaw gate re-baselined (3.0° → 3.5°).** The old 3.0° gate sat on the measured value: over ten seeds (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`, about 3 minutes) the E4 yaw RMS averaged 2.96° (maximum 2.98°) under the flat model and 3.05° (maximum 3.06°) under the lit one, so the single-seed pass by 0.06° was not a margin. All E4-family scenarios that inherited 3.0° now carry 3.5° ([ADR 0012](adr/0012-lit-cell-sensor-model.md); before / after values in [`docs/BACKLOG.md`](../BACKLOG.md), "Re-baselined gates").
+**E4 yaw gate re-baselined (3.0° → 3.5°).** The old 3.0° gate sat on the measured value: over ten seeds (`cargo test --release -p vg-studies --test seed_studies -- --ignored --nocapture`, about 3 minutes) the E4 yaw RMS averaged 2.96° (maximum 2.98°) under the flat model and 3.05° (maximum 3.06°) under the lit one, so the single-seed pass by 0.06° was not a margin. All E4-family scenarios that inherited 3.0° now carry 3.5° ([ADR 0012](adr/0012-lit-cell-sensor-model.md); before / after values in [`docs/BACKLOG.md`](../BACKLOG.md), "Re-baselined gates").
 
 **E4 under added delay** (`vg-cli sweep e4_eye_in_hand_contour_follow --delays-ms 0,40,80,120,160,200,240,280`; tier B, seed 401, one run per delay, no estimator; `0.93–1.00 s` wall per run, release). The scenario's own delay is 15 ms, at which it passes with a yaw RMS of 3.043° against the 3.5° gate.
 
@@ -292,7 +292,7 @@ Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye
 |---|---|---:|---:|---:|---:|---|
 | `tier_b_lit` (`SyntheticImage`) | `vg-sim` Lit | 100.0% (`15/15`) | 0.072 | −0.055 mm | 0.5008 | Crisp step edge; analytical Phong shading |
 | `tier_b_photometric` (`SyntheticImage`) | `vg-sim` + `calib-light-physics` (`CrossPolarized`) | 100.0% (`15/15`) | 0.053 | −0.036 mm | 0.5008 | Closer to Cycles (`delta = −0.036 mm`) |
-| `e4_tier_c_cycles` (`PhysicallyRendered`) | Blender `5.2.2 LTS` Cycles (`64 spp`, `METAL`) | **100.0%** (`15/15`) | **0.017** | — | **0.5008** | Linear `Raw` CMOS (`9..216 DN`, `0%` clipped); `crates/vg-eval/tests/tier_c_replay.rs` runs in CI without Blender |
+| `e4_tier_c_cycles` (`PhysicallyRendered`) | Blender `5.2.2 LTS` Cycles (`64 spp`, `METAL`) | **100.0%** (`15/15`) | **0.017** | — | **0.5008** | Linear `Raw` CMOS (`9..216 DN`, `0%` clipped); `crates/vg-studies/tests/tier_c_replay.rs` runs in CI without Blender |
 
 ### G1 Pose Reach with Guidance-Law Comparison (tiers A and B)
 
@@ -385,7 +385,7 @@ What these results do not show: one part shape; a static, planar part; no clutte
 
 ### L0 / L1 Learned-prior pipeline and clutter/texture acquisition (tier B, synthetic image; models run offline)
 
-Real pretrained models ran **offline** in the sidecar on 49 rendered scenes and wrote frozen prior files; the numbers below are produced by Rust replaying those files (`vg-cli learned-eval --priors assets/priors/learned/l1_clutter`, test `crates/vg-eval/tests/l1_learned_priors.rs`). Acquisition of one static frame only: nothing here is closed-loop. Design, prompts, gate and critique: [`docs/research/learned-vision-track.md`](../research/learned-vision-track.md).
+Real pretrained models ran **offline** in the sidecar on 49 rendered scenes and wrote frozen prior files; the numbers below are produced by Rust replaying those files (`vg-cli learned-eval --priors assets/priors/learned/l1_clutter`, test `crates/vg-studies/tests/l1_learned_priors.rs`). Acquisition of one static frame only: nothing here is closed-loop. Design, prompts, gate and critique: [`docs/research/learned-vision-track.md`](../research/learned-vision-track.md).
 
 | Prior source | Hugging Face repo @ weights revision | Licence (as on the card) | Export device | Mean model time per image |
 |---|---|---|---|---|

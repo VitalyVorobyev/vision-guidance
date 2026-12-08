@@ -2,15 +2,15 @@ use std::path::PathBuf;
 
 use vg_core::FidelityTier;
 use vg_eval::{
-    ReplayDatasetManifest, ScenarioConfig, ScenarioId, compare_replay_logs,
-    export_blender_trajectory, run_replay_dataset,
+    ReplayDatasetManifest, ScenarioConfig, ScenarioId, compare_replay_logs, run_replay_dataset,
 };
+use vg_studies::export_blender_trajectory;
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
-        .expect("vg-eval lives under <root>/crates/vg-eval")
+        .expect("vg-studies lives under <root>/crates/vg-studies")
         .to_path_buf()
 }
 

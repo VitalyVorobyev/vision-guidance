@@ -4,9 +4,8 @@
 
 use clap::ValueEnum;
 use vg_core::StereoRigMode;
-use vg_eval::{
-    BenchmarkTier, ControllerMode, GuidanceLawKind, ScenarioId, Shading, StudyKind, StudySplit,
-};
+use vg_eval::{ControllerMode, GuidanceLawKind, ScenarioId, Shading};
+use vg_studies::{BenchmarkTier, StudyKind, StudySplit};
 
 /// Controller mode (`--controller`, `--baseline-controller`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

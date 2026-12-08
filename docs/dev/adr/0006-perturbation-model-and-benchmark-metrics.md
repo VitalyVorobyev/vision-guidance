@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** `vision-guidance` core maintainers
-- **Related:** `docs/research.md`, `crates/vg-core/src/types.rs`, `crates/vg-sim/src/`, `crates/vg-eval/src/benchmark.rs`
+- **Related:** `docs/research.md`, `crates/vg-core/src/types.rs`, `crates/vg-sim/src/`, `crates/vg-studies/src/benchmark.rs`
 
 ## Context
 

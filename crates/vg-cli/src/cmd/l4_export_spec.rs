@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::write_l4_variant_spec;
+use vg_studies::write_l4_variant_spec;
 
 #[derive(Args, Debug)]
 pub struct L4ExportSpecArgs {

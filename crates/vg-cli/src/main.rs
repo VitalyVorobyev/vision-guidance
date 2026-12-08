@@ -114,7 +114,8 @@ fn main() -> Result<()> {
 mod tests {
     use clap::ValueEnum;
     use vg_core::StereoRigMode;
-    use vg_eval::{ControllerMode, GuidanceLawKind, ScenarioId, Shading, StudyKind};
+    use vg_eval::{ControllerMode, GuidanceLawKind, ScenarioId, Shading};
+    use vg_studies::StudyKind;
 
     use super::*;
     use crate::args::{

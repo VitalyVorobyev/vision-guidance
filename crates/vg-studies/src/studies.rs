@@ -6,10 +6,10 @@ use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
-use crate::metrics::{wilson_interval_95, wilson_lower_95_one_sided};
-use crate::pose_reach::run_pose_reach;
-use crate::runner::run_scenario;
-use crate::scenarios::{ScenarioConfig, ScenarioId};
+use vg_eval::run_pose_reach;
+use vg_eval::run_scenario;
+use vg_eval::{ScenarioConfig, ScenarioId};
+use vg_eval::{wilson_interval_95, wilson_lower_95_one_sided};
 
 /// Available multi-seed repository studies replacing scratch programs (`C9` / `T9`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

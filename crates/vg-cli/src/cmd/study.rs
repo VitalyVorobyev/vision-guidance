@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{StudyConfig, StudyKind, format_study_markdown, run_study};
+use vg_studies::{StudyConfig, StudyKind, format_study_markdown, run_study};
 
 use crate::args::{ShadingArg, parse_study_kind};
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{evaluate_l3_sequence, format_l3_markdown};
+use vg_studies::{evaluate_l3_sequence, format_l3_markdown};
 
 #[derive(Args, Debug)]
 pub struct L3EvalArgs {

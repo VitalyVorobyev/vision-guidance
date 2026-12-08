@@ -18,12 +18,10 @@ use vg_sim::{
     render_planar_image_with_occluders,
 };
 
-use crate::image_runner::scene_shape_for_config;
-use crate::replay_dataset::{
-    ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry, save_gray_png,
-};
-use crate::runner::run_scenario;
-use crate::scenarios::{AcceptanceGate, ScenarioConfig};
+use vg_eval::run_scenario;
+use vg_eval::scene_shape_for_config;
+use vg_eval::{AcceptanceGate, ScenarioConfig};
+use vg_eval::{ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry, save_gray_png};
 
 /// Radial & tangential Brown-Conrady 5-parameter camera distortion coefficients.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
-use vg_eval::{L3ProposalManifest, evaluate_l3_sequence, format_l3_markdown};
+use vg_studies::{L3ProposalManifest, evaluate_l3_sequence, format_l3_markdown};
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
-        .expect("vg-eval lives under <root>/crates/vg-eval")
+        .expect("vg-studies lives under <root>/crates/vg-studies")
         .to_path_buf()
 }
 

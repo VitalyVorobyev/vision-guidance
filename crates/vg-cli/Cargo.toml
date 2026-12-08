@@ -14,6 +14,7 @@ clap = { workspace = true }
 serde_json = { workspace = true }
 vg-core = { workspace = true }
 vg-eval = { workspace = true }
+vg-studies = { workspace = true }
 
 [lints]
 workspace = true

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{L1StudyOptions, write_l1_scenes_with_options};
+use vg_studies::{L1StudyOptions, write_l1_scenes_with_options};
 
 use crate::args::ShadingArg;
 

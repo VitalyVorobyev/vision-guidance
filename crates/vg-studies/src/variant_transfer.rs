@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::{Pose2D, m_to_mm, mm_to_m};
 use vg_core::{AssumedCalibration, CalibrationBridge, CameraCalibration, DeterministicRng};
 use vg_perception::prior::flatten_illumination;
-use vg_perception::{FlattenConfig, PriorProposal};
+use vg_perception::{
+    FlattenConfig, PriorProposal, SnappedKeypoints, extract_subpixel_edge_peaks,
+    snap_transferred_keypoints,
+};
 use vg_sim::workcell::default_camera_params;
 use vg_sim::{ObjectMotion, PlanarShape, SceneShapeSpec, Workcell};
 use vision_metrology::contour::Connectivity;
@@ -31,10 +34,10 @@ use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, th
 use vision_metrology::{Image, Point2f};
 
 use crate::learned_study::StudySplit;
-use crate::metrics::wilson_interval_95;
-use crate::replay_dataset::load_gray_png;
-use crate::scenarios::{AcceptanceGate, ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::studies::exact_sign_test_p_value;
+use vg_eval::load_gray_png;
+use vg_eval::wilson_interval_95;
+use vg_eval::{AcceptanceGate, ExternalPriorMode, ScenarioConfig, ScenarioId};
 
 /// Schema version for L4 model-facing `scenes.json`.
 pub const L4_SCENES_SCHEMA: &str = "vg-l4-scenes/1";
@@ -826,127 +829,7 @@ pub struct L4CorrespondenceManifest {
     pub dev_layer_sweep: Vec<L4LayerSweepPoint>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct SobelPeak {
-    pub(crate) px: [f64; 2],
-    pub(crate) table_mm: [f64; 2],
-    pub(crate) grad_mag: f64,
-}
-
-pub(crate) fn extract_subpixel_edge_peaks(
-    img: &Image<u8>,
-    ctx: &L4CameraContext,
-) -> Vec<SobelPeak> {
-    let flat = flatten_illumination(img, &FlattenConfig::default());
-    let w = flat.width();
-    let h = flat.height();
-    let mut gx = vec![0.0_f64; w * h];
-    let mut gy = vec![0.0_f64; w * h];
-    let mut gmag = vec![0.0_f64; w * h];
-
-    for y in 1..(h - 1) {
-        for x in 1..(w - 1) {
-            let at = |xx: usize, yy: usize| f64::from(flat.data()[yy * w + xx]);
-            let dx = (-at(x - 1, y - 1) + at(x + 1, y - 1))
-                + 2.0 * (-at(x - 1, y) + at(x + 1, y))
-                + (-at(x - 1, y + 1) + at(x + 1, y + 1));
-            let dy = (-at(x - 1, y - 1) - 2.0 * at(x, y - 1) - at(x + 1, y - 1))
-                + (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1));
-            let idx = y * w + x;
-            gx[idx] = dx;
-            gy[idx] = dy;
-            gmag[idx] = dx.hypot(dy);
-        }
-    }
-
-    let max_grad = gmag.iter().copied().fold(0.0_f64, f64::max);
-    let min_grad = (max_grad * 0.14).max(24.0);
-    let mut peaks = Vec::new();
-    for y in 2..(h - 2) {
-        for x in 2..(w - 2) {
-            let idx = y * w + x;
-            let m = gmag[idx];
-            if m < min_grad {
-                continue;
-            }
-            let nx = gx[idx] / m;
-            let ny = gy[idx] / m;
-            let step_u = nx.round() as isize;
-            let step_v = ny.round() as isize;
-            let m_plus = gmag[(y as isize + step_v) as usize * w + (x as isize + step_u) as usize];
-            let m_minus = gmag[(y as isize - step_v) as usize * w + (x as isize - step_u) as usize];
-            if m >= m_plus && m >= m_minus {
-                let denom = 2.0 * (m_minus - 2.0 * m + m_plus);
-                let delta = if denom.abs() > 1e-6 {
-                    ((m_minus - m_plus) / denom).clamp(-0.5, 0.5)
-                } else {
-                    0.0
-                };
-                let su = x as f64 + delta * f64::from(step_u as i32);
-                let sv = y as f64 + delta * f64::from(step_v as i32);
-                if let Some(table_mm) = ctx.pixel_to_table_mm([su, sv]) {
-                    peaks.push(SobelPeak {
-                        px: [su, sv],
-                        table_mm,
-                        grad_mag: m,
-                    });
-                }
-            }
-        }
-    }
-    peaks
-}
-
-type SnappedKeypoints = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>);
 type ProposalMap = BTreeMap<(String, String), L4SceneProposal>;
-
-/// Project coarse predicted pixels to the table plane and snap each onto the nearest subpixel
-/// edge within `L4_SNAP_RADIUS_MM`, returning `(coarse_mm, snapped_mm, snapped_px)`.
-#[must_use]
-pub(crate) fn snap_transferred_keypoints(
-    ctx: &L4CameraContext,
-    peaks: &[SobelPeak],
-    predicted_px: &[[f64; 2]],
-) -> SnappedKeypoints {
-    let mut coarse_mm = Vec::with_capacity(predicted_px.len());
-    let mut snapped_mm = Vec::with_capacity(predicted_px.len());
-    let mut snapped_px = Vec::with_capacity(predicted_px.len());
-
-    let max_grad = peaks
-        .iter()
-        .map(|p| p.grad_mag)
-        .fold(1.0_f64, f64::max)
-        .max(1.0);
-
-    for &uv in predicted_px {
-        let c_mm = ctx.pixel_to_table_mm(uv).unwrap_or([0.0, 0.0]);
-        coarse_mm.push(c_mm);
-
-        let mut best: Option<(&SobelPeak, f64)> = None;
-        for pk in peaks {
-            let d = (pk.table_mm[0] - c_mm[0]).hypot(pk.table_mm[1] - c_mm[1]);
-            if d > L4_SNAP_RADIUS_MM {
-                continue;
-            }
-            // Prefer closer edge peaks while gently discounting faint surface texture gradients.
-            let grad_penalty = 1.6 * (1.0 - (pk.grad_mag / max_grad).min(1.0));
-            let cost = d + grad_penalty;
-            if best.is_none_or(|(_, b_cost)| cost < b_cost) {
-                best = Some((pk, cost));
-            }
-        }
-
-        if let Some((pk, _)) = best {
-            snapped_mm.push(pk.table_mm);
-            snapped_px.push(pk.px);
-        } else {
-            snapped_mm.push(c_mm);
-            snapped_px.push(uv);
-        }
-    }
-
-    (coarse_mm, snapped_mm, snapped_px)
-}
 
 /// Classical similarity-registration baseline (`classical_similarity`):
 /// extracts target component by matching reference area/compactness on illuminated-flattened
@@ -1262,13 +1145,19 @@ fn inspect_l4_scene_with_loaded(
 
     let img_path = dataset_dir.join(&meta.image_path);
     let img = load_gray_png(&img_path)?;
-    let peaks = extract_subpixel_edge_peaks(&img, ctx);
+    let peaks = extract_subpixel_edge_peaks(&img, |uv| ctx.pixel_to_table_mm(uv));
     let mut rows = Vec::new();
 
     // 1. Classical similarity baseline
     if let Some((pred_px, sim_ms)) = run_classical_similarity(&img, ctx, &index.reference) {
         let t_snap = Instant::now();
-        let (coarse_mm, snapped_mm, snapped_px) = snap_transferred_keypoints(ctx, &peaks, &pred_px);
+        let SnappedKeypoints {
+            coarse_mm,
+            snapped_mm,
+            snapped_px,
+        } = snap_transferred_keypoints(&peaks, &pred_px, L4_SNAP_RADIUS_MM, |uv| {
+            ctx.pixel_to_table_mm(uv)
+        });
         let snap_ms = t_snap.elapsed().as_secs_f64() * 1000.0;
         let (raw_err, snap_err, snap_max, wrong_pct, ok, per_kp) =
             score_keypoints_against_truth(&coarse_mm, &snapped_mm, &truth.keypoints_table_mm);
@@ -1317,8 +1206,13 @@ fn inspect_l4_scene_with_loaded(
             continue;
         };
         let t_snap = Instant::now();
-        let (coarse_mm, snapped_mm, snapped_px) =
-            snap_transferred_keypoints(ctx, &peaks, &prop.keypoints_px);
+        let SnappedKeypoints {
+            coarse_mm,
+            snapped_mm,
+            snapped_px,
+        } = snap_transferred_keypoints(&peaks, &prop.keypoints_px, L4_SNAP_RADIUS_MM, |uv| {
+            ctx.pixel_to_table_mm(uv)
+        });
         let snap_ms = t_snap.elapsed().as_secs_f64() * 1000.0;
         let (raw_err, snap_err, snap_max, wrong_pct, ok, per_kp) =
             score_keypoints_against_truth(&coarse_mm, &snapped_mm, &truth.keypoints_table_mm);

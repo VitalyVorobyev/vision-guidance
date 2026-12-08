@@ -3,12 +3,13 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
-use vg_eval::{
-    L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, PriorProposal,
-    TaskPrompt, build_closed_loop_config_for_l1_scene, evaluate_live_prior_on_l1_scene,
-    inspect_l1_scene, l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray,
-};
+use vg_eval::{PriorProposal, TaskPrompt};
 use vg_sim::Shading;
+use vg_studies::{
+    L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions,
+    build_closed_loop_config_for_l1_scene, evaluate_live_prior_on_l1_scene, inspect_l1_scene,
+    l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray,
+};
 
 use crate::error::ApiError;
 use crate::ml_bridge;

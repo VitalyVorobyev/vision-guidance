@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::Args;
 use vg_core::ExperimentLog;
-use vg_eval::{ParityTolerance, compare_desktop_vs_device};
+use vg_studies::{ParityTolerance, compare_desktop_vs_device};
 
 #[derive(Args, Debug)]
 pub struct DiffEmbeddedArgs {

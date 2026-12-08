@@ -229,7 +229,7 @@ vg-cli learned-eval  ──  refinement  ──  scoring against truth   (Rust o
 - **Determinism.** The Rust evaluation reads polygons from files. It gives the same
   tables on every machine, with no Python and no model.
 - **A model-free build.** The default installation and continuous integration never
-  download `torch` or weights. The test `crates/vg-eval/tests/l1_learned_priors.rs`
+  download `torch` or weights. The test `crates/vg-studies/tests/l1_learned_priors.rs`
   replays the frozen files and compares the outcome with the committed
   `results.json`.
 - **Provenance.** Each prior file carries the model's repository, the 40-character

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{BenchmarkTier, format_benchmark_markdown, run_benchmark_suite};
+use vg_studies::{BenchmarkTier, format_benchmark_markdown, run_benchmark_suite};
 
 use crate::args::parse_tier;
 

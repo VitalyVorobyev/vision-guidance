@@ -40,11 +40,11 @@ use vg_sim::{
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
-use crate::hybrid_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
-use crate::metrics::wilson_interval_95;
-use crate::replay_dataset::save_gray_png;
-use crate::scenarios::{ScenarioConfig, ScenarioId, ShapePreset};
 use crate::studies::exact_sign_test_p_value;
+use vg_eval::save_gray_png;
+use vg_eval::wilson_interval_95;
+use vg_eval::{PerturbedMaskPriorProvider, e2_cluttered_scene_and_render};
+use vg_eval::{ScenarioConfig, ScenarioId, ShapePreset};
 
 /// Study identifier used in file names and manifests.
 pub const L1_STUDY_ID: &str = "l1_clutter";
@@ -2505,8 +2505,8 @@ pub fn build_closed_loop_config_for_l1_scene(
     cfg.render = scene.render;
     cfg.custom_scene = Some(scene.scene);
     cfg.custom_title = Some(format!("Vision Lab · {} ({})", scene.id, proposal.provider));
-    cfg.external_prior_mode = crate::scenarios::ExternalPriorMode::InlinePrior { proposal };
-    cfg.gate = crate::scenarios::AcceptanceGate {
+    cfg.external_prior_mode = vg_eval::ExternalPriorMode::InlinePrior { proposal };
+    cfg.gate = vg_eval::AcceptanceGate {
         max_cross_track_rms_mm: None,
         max_final_pos_mm: None,
         max_yaw_rms_deg: None,

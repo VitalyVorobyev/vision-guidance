@@ -36,7 +36,7 @@ FORBIDDEN_SCENE_KEYS = frozenset(
 
 
 def image_block_means(gray: np.ndarray) -> list[float]:
-    """Block-mean fingerprint, identical to `vg_eval::learned_study::image_block_means`."""
+    """Block-mean fingerprint, identical to `vg_studies::learned_study::image_block_means`."""
     nx, ny = FINGERPRINT_GRID
     h, w = gray.shape
     out = []

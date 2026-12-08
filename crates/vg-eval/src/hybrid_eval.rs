@@ -384,7 +384,7 @@ fn curve_rms_to_shape(
 /// two larger plate distractors, strong background texture, an illumination gradient and
 /// sensor noise. The L1 learned-prior study reuses the scene and these settings but renders
 /// them with the flat shading model it was recorded with.
-pub(crate) fn e2_cluttered_scene_and_render(base: &RenderConfig) -> (SceneShapeSpec, RenderConfig) {
+pub fn e2_cluttered_scene_and_render(base: &RenderConfig) -> (SceneShapeSpec, RenderConfig) {
     let scene = SceneShapeSpec {
         primary: PlanarShape::default_kidney(),
         distractors: vec![

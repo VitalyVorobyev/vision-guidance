@@ -76,7 +76,7 @@ The Rust replay checks, for every entry, that the fingerprint in the manifest ma
 ### Determinism
 
 - Models run in eval mode with fixed seeds; no sampling is involved. Frozen files are exported on **CPU** in float32. On the export machine a full re-run on Apple MPS gave identical polygons for all 245 results (scores differ by at most 1.2 × 10⁻⁵; `docs/dev/status.md`); that is not guaranteed on other hardware or library versions, so CPU remains the reference configuration and the manifest records device and library versions.
-- Committed files are frozen: CI never regenerates them. The model-free pytest suite validates them against the schema and manifest; `crates/vg-eval/tests/l1_learned_priors.rs` replays them and compares with the committed `results.json` and `gate_heldout.json`.
+- Committed files are frozen: CI never regenerates them. The model-free pytest suite validates them against the schema and manifest; `crates/vg-studies/tests/l1_learned_priors.rs` replays them and compares with the committed `results.json` and `gate_heldout.json`.
 - Tier B rendering uses the platform `sin`/`cos`, so a pixel can differ by one grey level between platforms. The replay test therefore compares outcome classes and counts exactly and RMS values within 0.02 mm.
 
 ### Evaluation discipline
