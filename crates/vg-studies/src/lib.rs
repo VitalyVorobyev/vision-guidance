@@ -19,6 +19,7 @@ pub mod blender_export;
 pub mod embedded_contract;
 pub mod learned_study;
 pub mod mapmaker;
+pub mod object_follow_study;
 pub mod sequence_tracking;
 pub mod studies;
 pub mod variant_transfer;
@@ -42,6 +43,10 @@ pub use learned_study::{
 pub use mapmaker::{
     MAPMAKER_SCHEMA, MapMakerFinding, MapMakerReport, MapMakerSeverity, MapMakerTelemetryDigest,
     SupervisorAction, build_mapmaker_report,
+};
+pub use object_follow_study::{
+    COLD_START_RIGHT_DEG, COLD_START_RIGHT_MM, ColdStartConfig, ColdStartOutcome, ColdStartReport,
+    ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
 };
 pub use sequence_tracking::{
     L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,

@@ -6,6 +6,8 @@ use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
+use vg_core::{DeterministicRng, Pose2D};
+use vg_eval::run_object_follow;
 use vg_eval::run_pose_reach;
 use vg_eval::run_scenario;
 use vg_eval::{ScenarioConfig, ScenarioId};
@@ -27,6 +29,10 @@ pub enum StudyKind {
     BoundMpc,
     /// Unconstrained PBVS vs FOV-safe Reference Governor on wide starts (`LIT-010`, `G1`).
     FovGovernor,
+    /// G7 object follower with vs without velocity feedforward on `g7_dome_conveyor_wobble`,
+    /// with a seeded placement of the moving workpiece (`F26`, ADR 0016). The error is the
+    /// steady follow RMS at the workpiece.
+    G7Feedforward,
 }
 
 impl StudyKind {
@@ -42,6 +48,7 @@ impl StudyKind {
             }
             "bound-mpc" | "bound_mpc" => Some(Self::BoundMpc),
             "fov-governor" | "fov_governor" => Some(Self::FovGovernor),
+            "g7-feedforward" | "g7_feedforward" => Some(Self::G7Feedforward),
             _ => None,
         }
     }
@@ -56,6 +63,7 @@ impl StudyKind {
             Self::PhotometricPolarization => "photometric-polarization",
             Self::BoundMpc => "bound-mpc",
             Self::FovGovernor => "fov-governor",
+            Self::G7Feedforward => "g7-feedforward",
         }
     }
 }
@@ -86,6 +94,7 @@ impl StudyConfig {
             StudyKind::PhotometricPolarization => 407,
             StudyKind::BoundMpc => 401,
             StudyKind::FovGovernor => 705,
+            StudyKind::G7Feedforward => 771,
         }
     }
 }
@@ -226,6 +235,26 @@ struct TrialAgg {
 }
 
 fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
+    if cfg.object_follow.is_some() {
+        // Error columns: steady follow RMS at the workpiece (mm, deg); NEES of the filter.
+        let out = run_object_follow(cfg)?;
+        let s = &out.log.summary;
+        let r = &out.report;
+        return Ok(TrialAgg {
+            passed: s.success,
+            ct_rms: r.follow.rms_mm,
+            yaw_rms: r.follow.rms_deg,
+            progress: s.final_progress_frac,
+            hold_frac: s.hold_fraction,
+            jerk: s.control_jerk_rms_rad_s3,
+            quality: r.frames.tracked as f64 / r.frames.total.max(1) as f64,
+            nees: r.nees_mean,
+            lat_cov_pct: r.coverage_95_pct,
+            covered_frames: 0,
+            total_frames: 0,
+            wall_ms: s.total_wall_time_ms,
+        });
+    }
     if cfg.pose_reach.is_some() {
         let out = run_pose_reach(cfg)?;
         let s = &out.log.summary;
@@ -580,6 +609,49 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     "pbvs_fov_governed vs pbvs_ungoverned",
                     &pbvs_trials,
                     &gov_trials,
+                )],
+            })
+        }
+        StudyKind::G7Feedforward => {
+            let mut fb_trials = Vec::with_capacity(n);
+            let mut ff_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                // Seeded placement of the workpiece at t = 0 (both arms identical): ±20 mm,
+                // ±30° about the preset station. Render noise also follows the seed.
+                let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
+                let base = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+                let p0 = base.initial_object_pose;
+                let placed = Pose2D {
+                    x_m: p0.x_m + rng.uniform_range(-0.020, 0.020),
+                    y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
+                    yaw_rad: p0.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
+                };
+                let make = |feedforward: bool| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        initial_object_pose: placed,
+                        ..base.clone()
+                    };
+                    c.render.shading = cfg.shading;
+                    if let Some(of) = c.object_follow.as_mut() {
+                        of.follow.feedforward = feedforward;
+                    }
+                    c
+                };
+                fb_trials.push(eval_trial(&make(false))?);
+                ff_trials.push(eval_trial(&make(true))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("feedback_only", &fb_trials),
+                    summarize_arm("feedback_plus_feedforward", &ff_trials),
+                ],
+                comparisons: vec![pair_arms(
+                    "feedback_plus_feedforward vs feedback_only",
+                    &fb_trials,
+                    &ff_trials,
                 )],
             })
         }
