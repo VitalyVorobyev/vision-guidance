@@ -1,0 +1,62 @@
+{
+  "object_id": "dome_fixture",
+  "units": "m",
+  "scale_verified": false,
+  "dimension_source": "Estimated proportions from IMG_1095.jpeg and IMG_1096.jpeg, scaled to an assumed 120 mm base width",
+  "origin": "center of the underside of the base",
+  "axes": "right-handed; X and Y parallel to the base edges, +Z toward the dome apex",
+  "glb_coordinates_from_object_xyz": [
+    "+X",
+    "+Z",
+    "-Y"
+  ],
+  "yaw_equivalence_deg": [
+    0,
+    90,
+    180,
+    270
+  ],
+  "hole_centers_object_m": {
+    "H1": [
+      -0.05,
+      -0.05,
+      0.0035
+    ],
+    "H2": [
+      0.05,
+      -0.05,
+      0.0035
+    ],
+    "H3": [
+      0.05,
+      0.05,
+      0.0035
+    ],
+    "H4": [
+      -0.05,
+      0.05,
+      0.0035
+    ]
+  },
+  "hole_rim_plane_z_m": 0.0035,
+  "nominal_bore_radius_m": 0.0033,
+  "reference_points_object_m": {
+    "Object origin": [
+      0,
+      0,
+      0
+    ],
+    "Dome seat center": [
+      0,
+      0,
+      0.007
+    ],
+    "Dome apex": [
+      0,
+      0,
+      0.044
+    ]
+  },
+  "hole_observation": "Fit the projected hole rims. A fitted image ellipse center can differ from the projection of the 3D circle center.",
+  "reference_point_observation": "The origin, seat center and apex are geometric references. Use the projected cap silhouette for image fitting."
+}

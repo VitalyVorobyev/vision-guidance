@@ -506,6 +506,14 @@ Not done: Tier R real images; embedded-device timing; sub-2 mm contour-regulariz
 - **Presentation mode and README media.** `?present=1` shows the lit cell full-bleed with the lead camera's image and a caption giving the evidence tier and seed. `web/scripts/capture-media.mjs` steps the playhead frame by frame through that mode and writes the README's hero still and three looping clips (E1, E4, G1) to `docs/media/` (WebP). They are renderings of tier B simulation runs, labelled as such, not recordings of a real cell.
 - **Checked by tests / only looked at.** Unit tests cover the overlay layering, the lead-camera rule and the cell geometry helpers; the appearance of the cell, the inset and the presentation mode were checked by eye in a browser only.
 
+## Dome fixture workpiece asset
+
+[`dome_fixture`](../../assets/workpieces/dome_fixture/README.md) provides photo-derived nominal geometry, a Blender scene, a GLB mesh, and metre-scale landmarks. It is available for offline scene authoring. The existing Tier B workpiece catalog, detector, and closed-loop guidance scenarios do not load this asset. The physical scale is unverified.
+
+## Bead snowflake workpiece asset
+
+The [bead snowflake model](../../assets/workpieces/bead_snowflake/bead_snowflake.blend) reproduces the 180-bead layout from two photographs, including the two-bead tip that can resolve the otherwise near-60° yaw ambiguity. It includes a [GLB mesh](../../assets/workpieces/bead_snowflake/bead_snowflake.glb) and [object-frame landmarks](../../assets/workpieces/bead_snowflake/landmarks.json) in metres for offline scene authoring and pose experiments. The 5 mm bead pitch, 4.5 mm thickness, and underside profile are provisional. Detection and guidance remain untested. Regenerate the asset with `blender -b --python-exit-code 1 --python assets/workpieces/bead_snowflake/build.py`.
+
 ## Known Limitations
 
 Evidence:
