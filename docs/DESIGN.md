@@ -42,7 +42,7 @@ Evidence is labelled with one of five tiers, defined in [ADR 0008](dev/adr/0008-
 |---|---|---|---|---|
 | A | analytical | Fast controller development and Monte Carlo | Project exact geometry into camera observations; inject noise, bias, delay, visibility and outliers. Only expose the observation type assumed by the algorithm. | implemented |
 | B | synthetic image | Closed-loop perception and CI | Rasterise simple parts, edges, textures, glare and laser stripes at the current pose with blur, noise and deterministic seeds (`vg-sim`). | implemented |
-| C | physically rendered | Optical robustness, model evaluation and datasets | Offline physically based rendering (for example etendue's Blender pipeline with depth/object-index/normal passes), possibly sharing calib-light's optics and noise operators. Slow rendering is acceptable in offline simulated time. | **not implemented** |
+| C | physically rendered | Optical robustness, model evaluation and datasets | Offline physically based rendering: `vg-cli export-blender` + `scripts/render_tier_c_blender.py` (Blender Cycles), replayed in CI from committed frames (`R2`, `T6`). Slow rendering is acceptable in offline simulated time. | implemented for the E4 contour task; not yet for G7 |
 | R | replayed real | Sim-to-real check of perception | Recorded real camera images with poses and calibration, replayed offline. | ingestion path exists, **no real data** |
 | L | live hardware | Physical validation | Real camera and robot in the loop, behind independent safety functions. | **not implemented**, out of CI |
 
@@ -70,7 +70,7 @@ Handle stale/lost/ambiguous observations, convergence, saturation and reachabili
 
 ## Hybrid and embedded perception
 
-**Current state: no learned component is in the runtime or in any closed-loop scenario, and nothing has run on an embedded device.** Real models have run offline on tier B images and are replayed from frozen files (roadmap track 3, [ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)). This section states the design intent; the plan is `docs/ROADMAP.md`, tracks 3 (learned perception) and 5 (embedded).
+**Current state: no learned component is in the Rust runtime, and nothing has run on an embedded device.** Real models have run offline on tier B images and are replayed from frozen files (roadmap track 3, [ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)). A learned prior has already driven a closed loop interactively: the Studio's Vision Lab sends a frame to a locally running `vg-ml-server`, refines its proposal classically and starts contour guidance from it (`F23`). G7 has a proposal plug point in a closed loop ([ADR 0017](dev/adr/0017-scene-understanding-before-metric-tracking.md)): a survey frame is understood before metric tracking, and proposals (simulated or frozen) only narrow the classical search. This section states the design intent; the plan is `docs/ROADMAP.md`, tracks 3 (scene understanding and learned perception) and 5 (embedded).
 
 The learned component may select objects, masks, point correspondences or reinitialization candidates; geometric operators refine native image edges and estimate metric state. Consider a slower semantic layer and a faster local tracking layer, with confidence-gated refresh/reacquisition. Do not put an unconstrained neural output directly into motion commands.
 
