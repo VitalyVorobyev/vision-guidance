@@ -12,13 +12,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import {
-  useEditorStore,
-  type EditorSection,
-  buildCliCommand,
-  slugifyTitle,
-  validateDraftLocal,
-} from "../store/useEditorStore";
+import { useEditorStore, type EditorSection, buildCliCommand, slugifyTitle, validateDraftLocal } from "../store/useEditorStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { ScenarioConfig } from "../types/api";
 import { EditorPreview3D } from "./EditorPreview3D";
