@@ -346,4 +346,23 @@ mod tests {
         assert!(!GuidanceLawKind::LookThenMove.supports_estimator());
         assert!(GuidanceLawKind::Ibvs.supports_estimator());
     }
+
+    #[test]
+    fn build_guidance_law_returns_the_requested_law() {
+        // E0 set-point runs and G1 pose reach both select their law through this factory.
+        let task = PoseReachTask {
+            part_se3_cam_goal: Isometry3::translation(0.01, -0.02, -0.35),
+            feature_points_m: vec![
+                [-0.05, -0.03, 0.0],
+                [0.05, -0.03, 0.0],
+                [0.05, 0.03, 0.0],
+                [-0.05, 0.03, 0.0],
+            ],
+        };
+        assert!((task.goal_depth_m() - 0.35).abs() < 1e-12);
+        for k in GuidanceLawKind::ALL {
+            let law = build_guidance_law(k, &task, &GuidanceConfig::default());
+            assert_eq!(law.kind(), k);
+        }
+    }
 }

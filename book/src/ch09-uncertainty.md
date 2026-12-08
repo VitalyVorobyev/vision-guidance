@@ -272,8 +272,8 @@ figures are historical: that controller and the scenario were removed, and
 variance to the covariance whenever stations of the edge are saturated. On the fixed-view
 `e4_specular_glare` (tier B, lit model, seed 505, one run, release) this gives NEES 0.804
 and lateral 95 % coverage 94.7 %, with a cross-track RMS of 0.726 mm. The check is the
-test `t1_glare_covariance_is_well_calibrated_without_overconfidence`
-(`crates/vg-eval/tests/phase4b_control_and_uncertainty.rs`), which requires NEES ≤ 1.2
+test `glare_covariance_is_well_calibrated_without_overconfidence`
+(`crates/vg-eval/tests/contour_covariance.rs`), which requires NEES ≤ 1.2
 and coverage ≥ 80 %. The term is a calibrated allowance for one kind of stress, not a
 model of the bias itself.
 

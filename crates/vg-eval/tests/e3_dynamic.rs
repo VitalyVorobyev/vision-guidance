@@ -152,3 +152,29 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
             .any(|r| r.contains("false_recovery_count"))
     );
 }
+
+#[test]
+fn clock_sync_error_is_deterministic_and_affects_moving_tracking() {
+    let base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
+    let log_a = run_scenario(&base).unwrap();
+    let log_b = run_scenario(&base).unwrap();
+    assert_eq!(log_a.steps.len(), log_b.steps.len());
+    assert!(
+        (log_a.summary.cross_track_rms_mm - log_b.summary.cross_track_rms_mm).abs() < 1e-12,
+        "zero clock skew must be bit-identical across deterministic runs"
+    );
+
+    let mut skewed = base.clone();
+    skewed.timing.clock_offset_s = 0.030;
+    skewed.timing.clock_drift_ppm = 2500.0;
+    let log_skew = run_scenario(&skewed).unwrap();
+    let diff = (log_skew.summary.cross_track_rms_mm - log_a.summary.cross_track_rms_mm).abs();
+    eprintln!(
+        "F10 clock skew effect on E3 CV: nominal_ct={:.4}mm skewed_ct={:.4}mm (delta={diff:.4}mm)",
+        log_a.summary.cross_track_rms_mm, log_skew.summary.cross_track_rms_mm
+    );
+    assert!(
+        diff > 1e-3,
+        "30 ms clock-sync error on a moving workpiece should measurably affect tracking"
+    );
+}

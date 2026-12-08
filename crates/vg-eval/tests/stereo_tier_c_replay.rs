@@ -7,12 +7,11 @@ use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration,
     LaserPlaneCalibration, StereoRigCalibration,
 };
-use vg_eval::PartSpec;
+use vg_eval::{PartSpec, load_gray_png};
 use vg_perception::{
     PartPoseConfig, StereoPartPoseConfig, measure_part_pose, measure_stereo_part_pose,
 };
 use vg_sim::workcell::default_camera_params;
-use vision_metrology::Image;
 
 #[derive(Deserialize)]
 struct Q9IsoWire {
@@ -60,18 +59,8 @@ struct Q9StereoManifest {
     right_image: String,
 }
 
-fn load_gray_png(path: &std::path::Path) -> Image<u8> {
-    let file = std::fs::File::open(path).expect("open PNG");
-    let decoder = png::Decoder::new(std::io::BufReader::new(file));
-    let mut reader = decoder.read_info().expect("read PNG header");
-    let mut buf = vec![0u8; reader.output_buffer_size().expect("png output buffer")];
-    let info = reader.next_frame(&mut buf).expect("decode PNG frame");
-    let data = buf[..info.buffer_size()].to_vec();
-    Image::from_vec(info.width as usize, info.height as usize, data).expect("valid Image<u8>")
-}
-
 #[test]
-fn q9_tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
+fn tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
@@ -115,8 +104,8 @@ fn q9_tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() 
         version: "q9-tier-c".to_owned(),
     });
 
-    let img_l = load_gray_png(&ds.join(&m.left_image));
-    let img_r = load_gray_png(&ds.join(&m.right_image));
+    let img_l = load_gray_png(&ds.join(&m.left_image)).expect("left image");
+    let img_r = load_gray_png(&ds.join(&m.right_image)).expect("right image");
     let model = PartSpec::default().model();
     let expected = m.expected_world_se3_part.to_iso();
 
