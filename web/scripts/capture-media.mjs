@@ -131,8 +131,7 @@ async function seek(page, step) {
       // The viewer requests `k` snapped down to the capture stride, and the server echoes that
       // request; the image is the latest capture at or before it, which can be several steps
       // earlier (30 fps on 100 Hz is not a whole stride, and frames can be dropped).
-      const stride = Math.max(1, Math.floor(s.runData?.capture_stride_steps ?? 1));
-      const want = Math.floor(k / stride) * stride;
+      const want = window.__vgFrameStep(k);
       return f && f.run_id === s.runData?.run_id && !s.loadingFrame && f.requested_step_index === want;
     },
     step,

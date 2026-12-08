@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
-import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
+import { FrameScheduler } from "../lib/frameScheduler";
+import { frameStepFor } from "../lib/g7Story";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
@@ -359,7 +360,8 @@ function requestFrame(): void {
   if (!runData) return;
   const stride = runData.capture_stride_steps;
   const last = runData.log.steps.length - 1;
-  const step = snapToCapture(stepIndex, stride);
+  // The survey frame stays up while its proposals are held (G7 cluttered scenes).
+  const step = frameStepFor(runData.log.steps, stepIndex, stride);
   // Stride 1 means every step is its own (re-rendered) frame: prefetching would only queue work.
   const next = step + Math.max(1, stride ?? 1);
   if (stereoSplit && hasStereoPairForCamera(runData, activeCamera)) {

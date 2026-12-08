@@ -7,11 +7,21 @@
  * larger than it is carries its scale factor here, so the legend can state it.
  */
 
-import type { Isometry3Json, ObjectDetectEvidence, RunResponse, StepRecord } from "../types/api";
+import type {
+  Isometry3Json,
+  ObjectDetectEvidence,
+  RunResponse,
+  SceneRunReport,
+  SceneUnderstandingRecord,
+  StepRecord,
+} from "../types/api";
+import { snapToCapture } from "./frameScheduler";
 import { TRACK_PHASE_COLOUR, finiteOrNaN, trackPhase } from "./objectFollow";
 
 /** A detection's candidates stay on screen this long after it ran (s, simulated time). */
 export const DETECT_HOLD_S = 0.6;
+/** The survey frame and its proposals stay on screen this long after the result arrived (s). */
+export const UNDERSTAND_HOLD_S = 1;
 /** The 3σ position ellipsoid is drawn this many times larger than it is. */
 export const SIGMA_SCALE = 5;
 /** The camera-to-goal error vector is drawn this many times longer than it is. */
@@ -19,17 +29,45 @@ export const ERROR_SCALE = 10;
 
 export type Vec3 = [number, number, number];
 
-export type StoryPhase = "detect" | "track" | "follow";
+export type StoryPhase = "understand" | "detect" | "track" | "follow";
 
-/** Per step, the index of the latest step at or before it that ran a detection (-1: none yet). */
-export function latestDetection(steps: readonly Pick<StepRecord, "object_pose">[]): Int32Array {
+/** Per step, the index of the latest step at or before it for which `has` holds (-1: none yet). */
+function latestWhere(steps: readonly Pick<StepRecord, "object_pose">[], has: (s: Pick<StepRecord, "object_pose">) => boolean): Int32Array {
   const out = new Int32Array(steps.length);
   let last = -1;
   steps.forEach((s, k) => {
-    if (s.object_pose?.detection) last = k;
+    if (has(s)) last = k;
     out[k] = last;
   });
   return out;
+}
+
+/** Per step, the index of the latest step at or before it that ran a detection (-1: none yet). */
+export const latestDetection = (steps: readonly Pick<StepRecord, "object_pose">[]) =>
+  latestWhere(steps, (s) => Boolean(s.object_pose?.detection));
+
+const sceneIndex = new WeakMap<object, Int32Array>();
+/** Per step, the index of the latest step at or before it that carries a scene record (-1: none). */
+export function latestScene(steps: readonly Pick<StepRecord, "object_pose">[]): Int32Array {
+  let idx = sceneIndex.get(steps);
+  if (!idx) sceneIndex.set(steps, (idx = latestWhere(steps, (s) => s.object_pose?.scene != null)));
+  return idx;
+}
+
+/**
+ * The scene step whose survey frame and proposals are on screen at step `k`: from its capture
+ * until its result arrived plus `holdS`; -1 otherwise (always, for a run without a scene).
+ */
+export function shownScene(steps: readonly Pick<StepRecord, "object_pose" | "sim_time_s">[], k: number, holdS = UNDERSTAND_HOLD_S): number {
+  const d = latestScene(steps)[k] ?? -1;
+  const rec = d >= 0 ? steps[d]!.object_pose?.scene : undefined;
+  return rec && steps[k]!.sim_time_s - steps[d]!.sim_time_s <= rec.modelled_latency_s + holdS + 1e-9 ? d : -1;
+}
+
+/** The capture step whose camera frame belongs at step `k`: the survey frame while it is held. */
+export function frameStepFor(steps: readonly Pick<StepRecord, "object_pose" | "sim_time_s">[], k: number, stride: number | undefined): number {
+  const held = shownScene(steps, k);
+  return snapToCapture(held >= 0 ? held : k, stride);
 }
 
 /** The detection step whose candidates are shown at step `k` (within `holdS`), or -1. */
@@ -45,14 +83,17 @@ export function shownDetection(
 }
 
 /**
- * The story phase of a step: `detect` while there is no estimate, a detection is on screen or
+ * The story phase of a step: `understand` while the survey result is pending (`understanding`);
+ * `detect` while there is no estimate, a detection is on screen or
  * the tracker is (re)detecting; `track` while the estimate is coasting or degraded, or the
  * controller is not following; `follow` otherwise.
  */
 export function storyPhase(
   step: Pick<StepRecord, "object_pose" | "observation" | "command"> | undefined,
   detectionShown: boolean,
+  understanding = false,
 ): StoryPhase {
+  if (understanding) return "understand";
   const phase = trackPhase(step);
   if (detectionShown || !step?.object_pose?.est_world_se3_object) return "detect";
   if (phase === "detecting" || phase === "ambiguous" || phase === "none") return "detect";
@@ -71,10 +112,18 @@ export function detectVerdict(ev: ObjectDetectEvidence): string {
 export interface StripCell {
   value: string;
   colour: string;
+  /** Hover text. */
+  title?: string;
+  /** Small outlined tag after the value (a model's licence). */
+  badge?: string;
 }
 
 export interface StripReadout {
   phase: StoryPhase;
+  /** Cluttered scenes only (ADR 0017). */
+  understand?: StripCell;
+  /** The run's verdict on which part was found, scored against truth (cluttered scenes only). */
+  score?: StripCell;
   detect: StripCell;
   track: StripCell;
   follow: StripCell;
@@ -87,7 +136,55 @@ const fmt = (v: number, d: number) => (Number.isFinite(v) ? v.toFixed(d) : "—"
 /** Two decimals below 10, one above: the strip stays narrow during a large error. */
 const fmt2 = (v: number) => fmt(v, Math.abs(v) < 10 ? 2 : 1);
 
-/** The strip's three cells at step `k`: key number per phase, the current phase. */
+/** Hypothesis count as `11.1k`. */
+export const fmtHyp = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** Who proposed the regions: the classical search, a simulation, or a model's frozen output. */
+export function sceneSourceLabel(rec: Pick<SceneUnderstandingRecord, "source" | "proposals">): string {
+  if (rec.source === "none") return "classical search";
+  if (rec.source === "simulated") return "simulated proposals";
+  const p = rec.proposals?.[0]?.proposal;
+  return p ? `${p.provider} ${p.model_version}` : "frozen proposals";
+}
+
+/** The Understand cell: source, outcome, modelled latency, hypotheses searched; provenance on hover. */
+export function understandCell(rec: SceneUnderstandingRecord): StripCell {
+  const p = rec.proposals?.[0]?.proposal;
+  const outcome = rec.outcome === "found" ? "" : `${rec.outcome.replace("_", " ")} · `;
+  return {
+    value: `${sceneSourceLabel(rec)} · ${outcome}${fmt(rec.modelled_latency_s, 2)} s · ${fmtHyp(rec.hypotheses)} hyp`,
+    colour: TRACK_PHASE_COLOUR[rec.outcome === "found" ? "tracked" : rec.outcome === "ambiguous" ? "ambiguous" : "lost"],
+    title: p
+      ? `${p.provider} · ${p.model_version} · licence ${p.license}`
+      : "Classical search of the whole survey frame: no proposer, no model.",
+    ...(rec.source === "frozen" && p ? { badge: p.license } : {}),
+  };
+}
+
+const SCORE_TEXT: Record<NonNullable<SceneRunReport["score"]>, { text: string; colour: string }> = {
+  found_correct: { text: "right part", colour: "#047857" },
+  wrong_object: { text: "wrong part", colour: "#be123c" },
+  wrong_pose: { text: "right part, wrong pose", colour: "#b45309" },
+  ambiguous: { text: "ambiguous", colour: "#7e22ce" },
+  not_found: { text: "not found", colour: "#be123c" },
+};
+
+/** The run-level verdict chip, with the error to the target when there is one. */
+export function scoreCell(rep: SceneRunReport): StripCell | undefined {
+  const t = rep.score ? SCORE_TEXT[rep.score] : undefined;
+  if (!t) return undefined;
+  const mm = rep.error_mm_deg?.[0];
+  return {
+    value: mm != null && rep.score !== "not_found" ? `${t.text} · ${fmt2(mm)} mm` : t.text,
+    colour: t.colour,
+    title: "Scored against the true target after the run (truth, not available to the robot).",
+  };
+}
+
+/** Colour factor of a distractor's finish: muted next to the target, unless it is the brighter twin. */
+export const instanceTint = (albedoScale: number) => (albedoScale > 1 ? albedoScale : 0.7 * albedoScale);
+
+/** The strip's cells at step `k`: key number per phase, the current phase. */
 export function stripReadout(run: RunResponse, latest: Int32Array, k: number): StripReadout {
   const steps = run.log.steps;
   const step = steps[k];
@@ -113,16 +210,25 @@ export function stripReadout(run: RunResponse, latest: Int32Array, k: number): S
           : sigma,
   };
 
-  const rep = run.object_follow;
-  const mm = finiteOrNaN(rep?.follow_pos_mm[k]);
-  const deg = finiteOrNaN(rep?.follow_rot_deg[k]);
+  const fol = run.object_follow;
+  const mm = finiteOrNaN(fol?.follow_pos_mm[k]);
+  const deg = finiteOrNaN(fol?.follow_rot_deg[k]);
   const status = step?.command.status;
   const follow: StripCell =
     status === "tracking"
       ? { value: `${fmt2(mm)} mm · ${fmt2(deg)}°`, colour: FOLLOW_COLOUR }
       : { value: status ?? "—", colour: HOLD_COLOUR };
 
-  return { phase: storyPhase(step, shown), detect, track, follow };
+  const out: StripReadout = { phase: storyPhase(step, shown, shownScene(steps, k, 0) >= 0), detect, track, follow };
+  const rep = fol?.scene;
+  if (rep) {
+    const sc = latestScene(steps)[k] ?? -1;
+    const rec = sc >= 0 ? steps[sc]!.object_pose?.scene : undefined;
+    out.understand = rec ? understandCell(rec) : { value: "surveying", colour: TRACK_PHASE_COLOUR.detecting };
+    const score = scoreCell(rep);
+    if (score) out.score = score;
+  }
+  return out;
 }
 
 /** `iso · p` (rotation `[x, y, z, w]`, then translation). */

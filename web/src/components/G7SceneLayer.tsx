@@ -8,6 +8,9 @@
  * - follow: the commanded goal camera, the camera-to-goal error (drawn ×`ERROR_SCALE`) and,
  *   once run, the same seed's camera path with feedforward the other way.
  *
+ * Cluttered scenes (ADR 0017) add the distractors, the true target outlined, a "survey" tag on
+ * the camera while it looks down at the table, and the other proposal source's camera path.
+ *
  * Truth is solid, estimates are wireframes or ghosts. Per-step changes are applied in
  * `useFrame` from the playhead, so playback does not re-render React (the trails and the
  * detection ghosts, which change rarely, are the exception).
@@ -18,12 +21,13 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { AtFrame } from "@vitavision/three-react";
-import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, type BakedRun } from "../lib/robotScene";
+import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, WORLD, type BakedRun } from "../lib/robotScene";
 import {
   TRACK_PHASE_COLOUR,
   feedforwardCounterpart,
   occluderWindow,
   polylineSegments,
+  sceneCounterpart,
   trackPhase,
 } from "../lib/objectFollow";
 import {
@@ -34,14 +38,16 @@ import {
   latestDetection,
   occluderCorners,
   posePath,
+  sceneSourceLabel,
   scaledEnd,
   shownDetection,
+  shownScene,
   sigmaRadii,
 } from "../lib/g7Story";
 import { CANDIDATE_COLOUR } from "../lib/frameOverlay";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { ObjectAssetWire, RunResponse } from "../types/api";
-import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, ObjectAssetMesh } from "./ObjectAssetMesh";
+import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, InstanceMesh, ObjectAssetMesh, TARGET_MARK_COLOUR } from "./ObjectAssetMesh";
 import { LegendRow, PLAYHEAD, ProgressiveLine, playheadStep } from "./SceneParts";
 import { TRAVELLED_COLOR } from "./StepMarkers";
 
@@ -52,6 +58,7 @@ const OCCLUDER_COLOUR = "#0f172a";
 /** Depth of the occluder pane in the camera's view (m): near the lens, where it blocks the view. */
 const OCCLUDER_DEPTH_M = 0.08;
 const GHOST_PATH_COLOUR = "#fb7185";
+const TWIN_PATH_COLOUR = "#fb923c";
 
 /** Where the paths are drawn on the part: above its top, so the part does not hide them. */
 function pathPoint(asset: ObjectAssetWire): Vec3 {
@@ -239,6 +246,28 @@ function DetectionGhosts({ run, asset, portal }: { run: RunResponse; asset: Obje
   );
 }
 
+/** While the survey frame is held: the camera is looking down at the table, and who proposes regions. */
+function SurveyTag({ run, portal }: { run: RunResponse; portal: TagPortal }) {
+  const steps = run.log.steps;
+  const d = useGuidanceStore((s) => shownScene(steps, Math.min(s.stepIndex, steps.length - 1)));
+  const rec = d >= 0 ? steps[d]!.object_pose?.scene : undefined;
+  if (!rec) return null;
+  const h = run.log.config?.object_follow?.scene?.survey_height_m;
+  return (
+    <Tag at={[0, 0, 0]} colour={TRACK_PHASE_COLOUR.detecting} portal={portal}>
+      {`survey${h ? ` · looking down from ${h.toFixed(2)} m` : ""} · ${sceneSourceLabel(rec)}`}
+    </Tag>
+  );
+}
+
+/** The other cluttered showcase's camera path (same seed), once that run exists. */
+function SceneTwinGhost({ run }: { run: RunResponse }) {
+  const history = useGuidanceStore((s) => s.followHistory);
+  const other = sceneCounterpart(history, run)?.record;
+  if (!other || other.camPath.length < 2) return null;
+  return <Line points={other.camPath} color={TWIN_PATH_COLOUR} lineWidth={1.4} dashed dashSize={0.006} gapSize={0.004} transparent opacity={0.85} />;
+}
+
 /** The same seed's camera path with feedforward the other way, once that run exists. */
 function FeedforwardGhost({ run }: { run: RunResponse }) {
   const history = useGuidanceStore((s) => s.followHistory);
@@ -262,12 +291,19 @@ export function G7SceneLayer({
   tagPortal: TagPortal;
 }) {
   const track = baked.objectTrack;
+  const clutter = run.object_follow?.scene != null;
   return (
     <>
       {/* Truth: the real workpiece (full mesh) on its platform */}
       <AtFrame name={OBJECT_FRAME}>
-        <ObjectAssetMesh asset={asset} />
+        <ObjectAssetMesh asset={asset} marked={clutter} />
       </AtFrame>
+      {/* Distractors of a cluttered scene: static, on plates like the target's */}
+      {clutter && (
+        <AtFrame name={WORLD}>
+          {asset.extra_instances?.map((inst) => <InstanceMesh key={inst.label} asset={asset} inst={inst} />)}
+        </AtFrame>
+      )}
       {/* Estimate: the tracker's wireframe ghost, coloured by track state */}
       {track && (
         <AtFrame name={EST_OBJECT_FRAME}>
@@ -281,12 +317,14 @@ export function G7SceneLayer({
       )}
       <AtFrame name={CAMERA_FRAME}>
         <OccluderPane run={run} borderRays={borderRays} />
+        {clutter && <SurveyTag run={run} portal={tagPortal} />}
       </AtFrame>
       <ObjectPaths run={run} asset={asset} />
       <SigmaEllipsoid run={run} asset={asset} />
       <ErrorArrow run={run} />
       <DetectionGhosts run={run} asset={asset} portal={tagPortal} />
       <FeedforwardGhost run={run} />
+      <SceneTwinGhost run={run} />
     </>
   );
 }
@@ -295,8 +333,10 @@ export function G7SceneLayer({
 export function G7LegendRows({ run }: { run: RunResponse }) {
   const history = useGuidanceStore((s) => s.followHistory);
   const other = feedforwardCounterpart(history, run);
+  const twin = sceneCounterpart(history, run);
   return (
     <>
+      {run.object_follow?.scene && <LegendRow color={TARGET_MARK_COLOUR} label="Target part (outlined) · others are distractors" />}
       <LegendRow color={TRUE_PATH_COLOUR} label="Part, true pose (solid) · its path" />
       <LegendRow color={TRACK_PHASE_COLOUR.tracked} label="Estimate (wireframe, dashed path)" />
       <LegendRow color={TRACK_PHASE_COLOUR.tracked} dot label={`Estimate 3σ position, drawn ×${SIGMA_SCALE}`} />
@@ -304,6 +344,8 @@ export function G7LegendRows({ run }: { run: RunResponse }) {
       <LegendRow color={GOAL_COLOUR} label={`Goal camera · error drawn ×${ERROR_SCALE}`} />
       <LegendRow color={TRAVELLED_COLOR} label="Camera path (so far)" />
       {occluderWindow(run) && <LegendRow color="#64748b" label="Occluder (blocks part of the view)" />}
+      {twin?.record && <LegendRow color={TWIN_PATH_COLOUR} label={`Camera path of ${twin.slug}`} />}
+      {twin && !twin.record && <LegendRow color={TWIN_PATH_COLOUR} label={`Run ${twin.slug} to compare its path`} />}
       {other && <LegendRow color={GHOST_PATH_COLOUR} label={`Camera path, feedforward ${other.feedforward ? "on" : "off"}`} />}
     </>
   );

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { Isometry3Json, ObjectDetectEvidence, ObjectPoseStep, RunResponse, StepRecord } from "../types/api";
+import type { Isometry3Json, ObjectDetectEvidence, ObjectPoseStep, RunResponse, SceneRunReport, StepRecord } from "../types/api";
+import clutter from "../types/__fixtures__/runResponse.g7Clutter";
 import {
   DETECT_HOLD_S,
+  UNDERSTAND_HOLD_S,
+  frameStepFor,
+  instanceTint,
+  scoreCell,
+  sceneSourceLabel,
+  shownScene,
+  understandCell,
   applyIso,
   detectVerdict,
   latestDetection,
@@ -151,5 +159,82 @@ describe("geometry", () => {
     const near = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 12));
     near(c[0]!, [-0.03, -0.02, 0.1]);
     near(c[2]!, [0, 0.02, 0.1]);
+  });
+});
+
+describe("scene understanding (cluttered scenes)", () => {
+  const run = clutter as unknown as RunResponse;
+  const steps = run.log.steps;
+  const rec = steps[0]!.object_pose!.scene!;
+
+  it("holds the survey frame until the result arrived plus the hold, then lets go", () => {
+    expect(shownScene(steps, 0)).toBe(0);
+    expect(shownScene(steps, steps.length - 1)).toBe(0);
+    // The result arrives at 0.22 s; with no hold the stage is over from the 0.22 s step.
+    expect(shownScene(steps, 1, 0)).toBe(0);
+    expect(shownScene(steps, 2, 0)).toBe(-1);
+    const late = steps.map((s, k) => ({ ...s, sim_time_s: k === 5 ? rec.modelled_latency_s + UNDERSTAND_HOLD_S + 0.01 : s.sim_time_s }));
+    expect(shownScene(late, 5)).toBe(-1);
+  });
+
+  it("requests the survey frame while it is held, the capture at the playhead otherwise", () => {
+    expect(frameStepFor(steps, 4, 5)).toBe(0);
+    const late = steps.map((s, k) => ({ ...s, sim_time_s: k === 4 ? 9 : s.sim_time_s }));
+    expect(frameStepFor(late, 4, 5)).toBe(0);
+    // Without a scene record the capture at the playhead is requested.
+    const plain = late.map((s) => ({ ...s, object_pose: null }));
+    expect(frameStepFor(plain, 4, 5)).toBe(0);
+    expect(frameStepFor(plain, 4, 3)).toBe(3);
+  });
+
+  it("names the source and carries a model's provenance and licence", () => {
+    expect(sceneSourceLabel({ source: "none" })).toBe("classical search");
+    expect(sceneSourceLabel(rec)).toBe("simulated proposals");
+    const frozen = {
+      ...rec,
+      source: "frozen",
+      proposals: [{ ...rec.proposals![1]!, proposal: { ...rec.proposals![1]!.proposal, provider: "owlv2", model_version: "b16", license: "Apache-2.0" } }],
+    };
+    expect(sceneSourceLabel(frozen)).toBe("owlv2 b16");
+    const cell = understandCell(frozen);
+    expect(cell.badge).toBe("Apache-2.0");
+    expect(cell.title).toContain("Apache-2.0");
+    expect(understandCell(rec).badge).toBeUndefined();
+  });
+
+  it("summarises the stage: source, latency, hypotheses; outcome only when not found", () => {
+    expect(understandCell(rec).value).toBe("simulated proposals · 0.22 s · 11.1k hyp");
+    const { proposals: _p, ...bare } = rec;
+    const none = { ...bare, source: "none", outcome: "ambiguous" as const };
+    expect(understandCell(none).value).toBe("classical search · ambiguous · 0.22 s · 11.1k hyp");
+  });
+
+  it("scores the run: right part or wrong part, with the error to the target", () => {
+    const rep = run.object_follow!.scene!;
+    expect(scoreCell(rep)?.value).toBe("right part · 0.75 mm");
+    const wrong: SceneRunReport = { ...rep, score: "wrong_object", error_mm_deg: [218.7, 19.9] };
+    expect(scoreCell(wrong)?.value).toBe("wrong part · 218.7 mm");
+    expect(scoreCell(wrong)?.colour).not.toBe(scoreCell(rep)?.colour);
+    expect(scoreCell({ ...rep, score: null })).toBeUndefined();
+  });
+
+  it("opens the strip on Understand with the verdict chip; plain runs keep three cells", () => {
+    const latest = latestDetection(steps);
+    const r0 = stripReadout(run, latest, 0);
+    expect(r0.phase).toBe("understand");
+    expect(r0.understand?.value).toContain("simulated proposals");
+    expect(r0.score?.value).toBe("right part · 0.75 mm");
+    expect(stripReadout(run, latest, 3).phase).not.toBe("understand");
+    const { scene: _s, ...fol } = run.object_follow!;
+    const plain = { ...run, object_follow: fol } as RunResponse;
+    const rp = stripReadout(plain, latest, 0);
+    expect(rp.understand).toBeUndefined();
+    expect(rp.score).toBeUndefined();
+  });
+
+  it("mutes distractors but lets the brighter twin outshine the target", () => {
+    expect(instanceTint(1)).toBeLessThan(1);
+    expect(instanceTint(1.5)).toBeGreaterThan(1);
+    expect(instanceTint(0.85)).toBeLessThan(instanceTint(1));
   });
 });

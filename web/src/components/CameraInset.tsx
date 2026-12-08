@@ -11,13 +11,16 @@ import { useViewStore } from "../store/useViewStore";
 import {
   ALL_LAYERS,
   LAYER_COLOUR,
+  frameScene,
   nextCorner,
   otherCamera,
   overlayPoints,
   overlayPolylines,
+  sceneMarks,
   type InsetCorner,
 } from "../lib/frameOverlay";
-import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo } from "../types/api";
+import { ImageText } from "./CandidateLabels";
+import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo, SceneUnderstandingRecord } from "../types/api";
 
 const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
 
@@ -39,17 +42,23 @@ function pathOf(points: number[]): string {
  * A camera frame with its full overlay, filling its (positioned) parent: an `<img>` and an SVG
  * in image pixel coordinates. No zoom or pan.
  */
-/** `detect`: G7 evidence of a detection on this frame, to draw its candidates' outlines. */
+/** `detect`: G7 evidence of a detection on this frame, to draw its candidates' outlines; `scene`: of a survey frame, its proposals. */
 export function FrameView({
   frame,
   pose,
   detect,
+  scene,
 }: {
   frame: FrameResponse;
   pose?: PoseReachInfo | undefined;
   detect?: ObjectDetectEvidence | null | undefined;
+  scene?: SceneUnderstandingRecord | undefined;
 }) {
-  const lines = useMemo(() => overlayPolylines(frame, ALL_LAYERS, pose, detect), [frame, pose, detect]);
+  const marks = useMemo(() => (scene ? sceneMarks(scene, frame) : []), [scene, frame]);
+  const lines = useMemo(
+    () => [...overlayPolylines(frame, ALL_LAYERS, pose, detect), ...marks.map((m) => m.polyline)],
+    [frame, pose, detect, marks],
+  );
   const points = useMemo(() => overlayPoints(frame, ALL_LAYERS), [frame]);
   // Dense edge matches (G7: a few hundred per frame) get smaller dots than sparse calipers.
   const r = Math.max(1.5, (frame.width / 110) * (points.length > 60 ? 0.55 : 1));
@@ -77,6 +86,11 @@ export function FrameView({
         {points.map((p) => (
           <circle key={p.id} cx={p.x} cy={p.y} r={r} fill={p.valid ? LAYER_COLOUR.stations : "#ef4444"} />
         ))}
+        {marks.map((m) => (
+          <ImageText key={m.polyline.id} x={m.x} y={m.y} size={frame.width / 45} colour={m.colour}>
+            {m.text}
+          </ImageText>
+        ))}
       </svg>
     </>
   );
@@ -85,7 +99,8 @@ export function FrameView({
 export function CameraInset() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const frame = useGuidanceStore((s) => s.insetFrame);
-  const pose = useGuidanceStore((s) => s.runData?.pose_reach);
+  const run = useGuidanceStore((s) => s.runData);
+  const pose = run?.pose_reach;
   const swapCameras = useGuidanceStore((s) => s.swapCameras);
   const folded = useViewStore((s) => s.insetFolded);
   const setFolded = useViewStore((s) => s.setInsetFolded);
@@ -143,7 +158,7 @@ export function CameraInset() {
         aria-label={`${label} camera at the playhead; click to make it the main view`}
       >
         {shown ? (
-          <FrameView frame={shown} pose={pose} />
+          <FrameView frame={shown} pose={pose} scene={frameScene(run, shown)} />
         ) : (
           <span className="absolute inset-0 grid place-items-center text-[11px] text-fg-muted">Loading…</span>
         )}
