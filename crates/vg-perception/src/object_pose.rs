@@ -169,11 +169,27 @@ pub struct SupportPlaneHint {
     pub search_half_extent_m: [f64; 2],
 }
 
+/// Most hypotheses a detection reports in [`ObjectDetectOutcome::candidates`].
+pub const DETECT_CANDIDATES: usize = 4;
+
+/// One refined detection hypothesis as the detector ranked it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetectHypothesis {
+    /// The tracker's refinement of the hypothesis.
+    pub outcome: ObjectTrackOutcome,
+    /// Dense verification samples without an image edge nearby (lower ranks first).
+    pub misses: usize,
+}
+
 /// Result of a cold-start detection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectDetectOutcome {
     /// Best refined hypothesis, if any converged.
     pub best: Option<ObjectTrackOutcome>,
+    /// Up to [`DETECT_CANDIDATES`] mutually distinct refined hypotheses (modulo the model
+    /// symmetry), best first, for diagnostics. The first is `best` before its state is set
+    /// to `Detecting`.
+    pub candidates: Vec<DetectHypothesis>,
     /// Tracker score of the best distinct runner-up (0 when none).
     pub runner_up_score: f64,
     /// Dense verification samples of the best pose without an image edge nearby.
@@ -1129,6 +1145,7 @@ pub fn detect_object_pose(
     let Some((mut best, best_misses)) = refined.first().cloned() else {
         return Ok(ObjectDetectOutcome {
             best: None,
+            candidates: Vec::new(),
             runner_up_score: 0.0,
             best_misses: 0,
             runner_up_misses: None,
@@ -1137,12 +1154,24 @@ pub fn detect_object_pose(
         });
     };
     let sym = model.symmetry_transforms();
-    let distinct = |o: &ObjectTrackOutcome| {
+    let distinct_from = |a: &ObjectTrackOutcome, o: &ObjectTrackOutcome| {
         sym.iter().all(|s| {
-            let d = (best.camera_se3_object * s).inverse() * o.camera_se3_object;
+            let d = (a.camera_se3_object * s).inverse() * o.camera_se3_object;
             d.translation.vector.norm() > 0.005 || d.rotation.angle() > 10f64.to_radians()
         })
     };
+    let distinct = |o: &ObjectTrackOutcome| distinct_from(&best, o);
+    let mut candidates: Vec<DetectHypothesis> = Vec::with_capacity(DETECT_CANDIDATES);
+    for (o, misses) in &refined {
+        if candidates.len() < DETECT_CANDIDATES
+            && candidates.iter().all(|c| distinct_from(&c.outcome, o))
+        {
+            candidates.push(DetectHypothesis {
+                outcome: o.clone(),
+                misses: *misses,
+            });
+        }
+    }
     let runner = refined.iter().skip(1).find(|(o, _)| distinct(o));
     let runner_up_score = runner.map_or(0.0, |(o, _)| o.score());
     let runner_up_misses = runner.map(|(_, m)| *m);
@@ -1155,6 +1184,7 @@ pub fn detect_object_pose(
     best.state = ObjectTrackState::Detecting;
     Ok(ObjectDetectOutcome {
         best: Some(best),
+        candidates,
         runner_up_score,
         best_misses,
         runner_up_misses,

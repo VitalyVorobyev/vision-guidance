@@ -161,7 +161,7 @@ fn detector_finds_both_workpieces_from_a_cold_start() {
             search_half_extent_m: [0.03, 0.03],
         };
         let det = detect_object_pose(&img, &rig.calib, model, &cam, &hint, &cfg).unwrap();
-        let best = det.best.expect("a hypothesis");
+        let best = det.best.as_ref().expect("a hypothesis");
         let (ep, er) = pose_error(model, &best.camera_se3_object, &(cam.inverse() * obj));
         eprintln!(
             "{id:?}: {} hypotheses, err {ep:.3} mm / {er:.3} deg, misses {} vs {:?}, ambiguous {}",
@@ -169,6 +169,15 @@ fn detector_finds_both_workpieces_from_a_cold_start() {
         );
         assert!(ep < 1.0 && er < 0.5, "{id:?}: {ep:.3} mm / {er:.3} deg");
         assert!(!det.ambiguous, "{id:?}");
+        // The reported hypotheses: best first, ranked by misses, at most DETECT_CANDIDATES.
+        let c = &det.candidates;
+        assert!(!c.is_empty() && c.len() <= vg_perception::DETECT_CANDIDATES);
+        assert_eq!(c[0].outcome.camera_se3_object, best.camera_se3_object);
+        assert_eq!(c[0].misses, det.best_misses);
+        assert!(c.windows(2).all(|w| w[0].misses <= w[1].misses), "{id:?}");
+        if let Some(rm) = det.runner_up_misses {
+            assert_eq!(c.get(1).map(|h| h.misses), Some(rm), "{id:?}");
+        }
     }
 }
 

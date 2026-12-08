@@ -19,13 +19,13 @@ use vg_control::{
 };
 use vg_core::{
     CalibrationBridge, CameraCalibration, ControllerStatus, DeterministicRng, FidelityTier,
-    ObjectModel, ObjectPoseObservation, ObjectPoseStep, ObjectTrackState, ObservationStatus,
-    OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, RobotCommand, StepRecord, TaskError,
-    WorkpieceAssetId,
+    ObjectDetectCandidate, ObjectDetectEvidence, ObjectModel, ObjectPoseObservation,
+    ObjectPoseStep, ObjectTrackState, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
+    OverlaySnapshot2D, RobotCommand, StepRecord, TaskError, WorkpieceAssetId,
 };
 use vg_perception::{
-    ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint, detect_object_pose,
-    track_object_pose,
+    ObjectDetectOutcome, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
+    detect_object_pose, track_object_pose,
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
@@ -48,6 +48,8 @@ const CHI2_6_95: f64 = 12.591_587;
 /// Most overlay segments / points stored per frame.
 const MAX_OVERLAY_SEGMENTS: usize = 400;
 const MAX_OVERLAY_POINTS: usize = 200;
+/// Most overlay segments stored per detection candidate outline.
+const MAX_CANDIDATE_SEGMENTS: usize = 120;
 /// Share of the model footprint the FOV governor keeps in view.
 const FOV_FOOTPRINT_FRACTION: f64 = 0.6;
 
@@ -494,6 +496,8 @@ struct ObjectFollowMode<'a> {
     // Per-step scratch.
     overlay: Option<OverlaySnapshot2D>,
     detection_this_step: bool,
+    detect_evidence: Option<ObjectDetectEvidence>,
+    candidate_outlines: Vec<OverlayPolyline2D>,
     // Accumulators.
     frames: FollowFrameCounts,
     lock_time_s: Option<f64>,
@@ -556,6 +560,8 @@ impl<'a> ObjectFollowMode<'a> {
             max_stale_s: spec.follow.max_coast_s,
             overlay: None,
             detection_this_step: false,
+            detect_evidence: None,
+            candidate_outlines: Vec::new(),
             frames: FollowFrameCounts::default(),
             lock_time_s: None,
             est_symmetry: None,
@@ -660,6 +666,7 @@ impl<'a> ObjectFollowMode<'a> {
             &hint,
             &self.spec.tracker,
         )?;
+        self.record_detection(&det, s);
         if det.ambiguous {
             self.frames.ambiguous += 1;
             return Ok(None);
@@ -675,6 +682,46 @@ impl<'a> ObjectFollowMode<'a> {
             &best.camera_se3_object,
             &self.spec.tracker,
         )?))
+    }
+
+    /// Keep what a detection weighed for the step record and the camera overlay: its ranked
+    /// hypotheses (assumed world), the decision margin and their projected outlines.
+    fn record_detection(&mut self, det: &ObjectDetectOutcome, s: &StepCtx) {
+        let candidates = det
+            .candidates
+            .iter()
+            .map(|c| ObjectDetectCandidate {
+                est_world_se3_object: s.assumed_cam_now * c.outcome.camera_se3_object,
+                score: c.outcome.score(),
+                inlier_ratio: c.outcome.inlier_ratio,
+                misses: c.misses,
+            })
+            .collect();
+        self.detect_evidence = Some(ObjectDetectEvidence {
+            candidates,
+            margin_misses: det
+                .runner_up_misses
+                .map(|m| m.saturating_sub(det.best_misses)),
+            min_margin_misses: self.spec.tracker.ambiguity_min_miss_gap,
+            ambiguous: det.ambiguous,
+            hypotheses: det.hypotheses,
+        });
+        self.candidate_outlines = det
+            .candidates
+            .iter()
+            .enumerate()
+            .flat_map(|(rank, c)| {
+                let segs = &c.outcome.overlay.model_segments;
+                let stride = segs.len().div_ceil(MAX_CANDIDATE_SEGMENTS).max(1);
+                segs.iter()
+                    .step_by(stride)
+                    .map(move |seg| OverlayPolyline2D {
+                        label: format!("candidate_{rank}"),
+                        points: seg.to_vec(),
+                        closed: false,
+                    })
+            })
+            .collect();
     }
 
     fn perceive(
@@ -693,7 +740,17 @@ impl<'a> ObjectFollowMode<'a> {
             )?),
             None => self.detect(k, s, img)?,
         };
+        let resolution = k.cell.assumed_calibration().inner().eye_in_hand.resolution;
+        let candidates = std::mem::take(&mut self.candidate_outlines);
         let Some(out) = outcome else {
+            if !candidates.is_empty() {
+                self.overlay = Some(OverlaySnapshot2D {
+                    width: resolution[0],
+                    height: resolution[1],
+                    polylines: candidates,
+                    points: Vec::new(),
+                });
+            }
             self.perception.consecutive_lost += 1;
             self.frames.lost += 1;
             let status = if self.detection_this_step && self.frames.ambiguous > 0 {
@@ -703,10 +760,9 @@ impl<'a> ObjectFollowMode<'a> {
             };
             return Ok((status, 0.0, None));
         };
-        self.overlay = Some(overlay_of(
-            &out,
-            k.cell.assumed_calibration().inner().eye_in_hand.resolution,
-        ));
+        let mut overlay = overlay_of(&out, resolution);
+        overlay.polylines.extend(candidates);
+        self.overlay = Some(overlay);
         match out.state {
             ObjectTrackState::Tracked => self.frames.tracked += 1,
             ObjectTrackState::Degraded => self.frames.degraded += 1,
@@ -978,6 +1034,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 .and_then(|e| e.payload.as_ref())
                 .map(|o| o.track_state),
             detection: std::mem::take(&mut self.detection_this_step),
+            detect: self.detect_evidence.take(),
             goal_world_se3_cam: info.goal_world_se3_cam,
             coast_s: info.coast_s,
             inlier_ratio: latest

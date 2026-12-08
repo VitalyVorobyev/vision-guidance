@@ -385,12 +385,39 @@ export type ObjectTrackState = "detecting" | "tracked" | "degraded" | "lost";
 /** SE(3) filter update of a G7 step (`vg_core::ObjectPoseUpdate`). */
 export type ObjectPoseUpdate = "initialized" | "accepted" | "rejected" | "reinitialized" | "out_of_order";
 
+/** One ranked cold-start detection hypothesis (`vg_core::ObjectDetectCandidate`): an estimate, not truth. */
+export interface ObjectDetectCandidate {
+  /** Refined hypothesis (assumed world). */
+  est_world_se3_object: Isometry3Json;
+  /** Tracker score: inliers discounted by the edge residual. */
+  score: number;
+  inlier_ratio: number;
+  /** Dense verification samples without an image edge nearby (the ranking key; lower wins). */
+  misses: number;
+}
+
+/** Evidence of one cold-start detection (`vg_core::ObjectDetectEvidence`). */
+export interface ObjectDetectEvidence {
+  /** Up to four mutually distinct hypotheses, best first. Overlay label of rank k: `candidate_k`. */
+  candidates: ObjectDetectCandidate[];
+  /** Runner-up misses minus best misses; absent without a distinct runner-up. */
+  margin_misses?: number | null;
+  /** Margin the detector needs to call a winner. */
+  min_margin_misses: number;
+  /** No winner: margin too small, or the best fit does not track cleanly. */
+  ambiguous: boolean;
+  /** Chamfer hypotheses searched. */
+  hypotheses: number;
+}
+
 /** Per-step record of a G7 object-follow run (`vg_core::ObjectPoseStep`). */
 export interface ObjectPoseStep {
   /** State of the latest delivered measurement; absent before the first or after an ambiguous detection. */
   track_state?: ObjectTrackState | null;
   /** A cold-start detection ran on this step's capture. */
   detection: boolean;
+  /** What that detection weighed (only on detection steps). */
+  detect?: ObjectDetectEvidence | null;
   /** Filter estimate `world_se3_object` (assumed world) at the control time. */
   est_world_se3_object?: Isometry3Json | null;
   /** 1σ of the estimate: position (mm) and rotation (deg) per world axis. */
