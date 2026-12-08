@@ -9,6 +9,7 @@ pub mod object_model;
 pub mod rng;
 pub mod stats;
 pub mod types;
+pub mod workpiece;
 
 pub use bridge::CalibrationBridge;
 pub use error::{CoreError, Result};
@@ -29,4 +30,7 @@ pub use types::{
     PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StepRecord,
     StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate, StereoPoint3D, StereoRigCalibration,
     StereoRigMode, TaskCovariance2D, TaskError, TrueCalibration,
+};
+pub use workpiece::{
+    LOCAL_WORKPIECES_DIR_ENV, LocalWorkpieceSlug, WorkpieceEntry, WorkpieceLibrary, WorkpieceRef,
 };

@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
+use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::ScenarioId;
 use vg_studies::{ColdStartConfig, format_cold_start_markdown, run_cold_start_study};
 
-use crate::args::parse_scenario;
+use crate::args::{parse_scenario, parse_workpiece};
 
 #[derive(Args, Debug)]
 pub struct G7ColdStartArgs {
@@ -24,18 +25,30 @@ pub struct G7ColdStartArgs {
     /// Half extent of the random placement around the station (mm).
     #[arg(long, default_value_t = 25.0)]
     pub placement_mm: f64,
+    /// Workpiece to use instead of the scenario's: a built-in asset or a local slug.
+    #[arg(long, value_parser = parse_workpiece)]
+    pub asset: Option<WorkpieceRef>,
+    /// Local workpiece directory holding `<slug>/model.json` (default:
+    /// `$VG_LOCAL_WORKPIECES_DIR`, else built-ins only).
+    #[arg(long)]
+    pub workpiece_dir: Option<PathBuf>,
     /// Optional JSON output path for the report.
     #[arg(long)]
     pub out: Option<PathBuf>,
 }
 
 pub fn run(args: G7ColdStartArgs) -> Result<()> {
-    let report = run_cold_start_study(&ColdStartConfig {
-        trials: args.trials,
-        base_seed: args.base_seed,
-        placement_half_mm: args.placement_mm,
-        ..ColdStartConfig::new(args.scenario)
-    })?;
+    let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
+    let report = run_cold_start_study(
+        &ColdStartConfig {
+            trials: args.trials,
+            base_seed: args.base_seed,
+            placement_half_mm: args.placement_mm,
+            asset: args.asset,
+            ..ColdStartConfig::new(args.scenario)
+        },
+        &workpieces,
+    )?;
     println!("{}", format_cold_start_markdown(&report));
     if let Some(path) = args.out {
         fs::write(&path, serde_json::to_string_pretty(&report)?)?;

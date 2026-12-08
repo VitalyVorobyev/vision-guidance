@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
+use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, extract_external_overlay_for_run, object_follow_workcell,
@@ -167,6 +167,8 @@ pub(crate) struct CachedRun {
     pub(crate) pose_reach: Option<PoseReachReport>,
     /// Object-follow report (G7 scenarios only).
     pub(crate) object_follow: Option<ObjectFollowReport>,
+    /// The library the run resolved its workpiece through (re-renders use the same model).
+    pub(crate) workpieces: Arc<WorkpieceLibrary>,
     pub(crate) frame_cache: Mutex<FrameCache>,
 }
 
@@ -227,8 +229,10 @@ pub struct AppState {
     pub(crate) next_id: Arc<RwLock<u64>>,
     /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
     pub(crate) robot_assets_dir: Arc<PathBuf>,
-    /// Directory holding `<asset>/<asset>.glb` workpiece display meshes.
+    /// Directory holding `<asset>/<asset>.glb` built-in workpiece display meshes.
     pub(crate) workpiece_assets_dir: Arc<PathBuf>,
+    /// Built-in workpieces plus the optional local workpiece directory.
+    pub(crate) workpieces: Arc<WorkpieceLibrary>,
     /// Directory holding frozen learned-prior studies (`l1_clutter_lit`, `l1_clutter`).
     pub(crate) learned_priors_dir: Arc<PathBuf>,
     /// Directory holding L4 Tier C variant-transfer dataset (`scenes.json`, `frames/*.png`).
@@ -256,6 +260,7 @@ impl AppState {
             next_id: Arc::new(RwLock::new(1)),
             robot_assets_dir: Arc::new(default_robot_assets_dir()),
             workpiece_assets_dir: Arc::new(default_workpiece_assets_dir()),
+            workpieces: Arc::new(WorkpieceLibrary::builtin_only()),
             learned_priors_dir: Arc::new(default_learned_priors_dir()),
             l4_dataset_dir: Arc::new(default_l4_dataset_dir()),
             l4_priors_dir: Arc::new(default_l4_priors_dir()),
@@ -268,6 +273,20 @@ impl AppState {
     #[must_use]
     pub fn with_robot_assets_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.robot_assets_dir = Arc::new(dir.into());
+        self
+    }
+
+    /// Offer the local workpieces under `dir` (`<dir>/<slug>/model.json`, optional
+    /// `<dir>/<slug>/<slug>.glb`) next to the built-ins. Without it only the built-ins exist.
+    #[must_use]
+    pub fn with_workpiece_dir(self, dir: impl Into<PathBuf>) -> Self {
+        self.with_workpieces(WorkpieceLibrary::with_local_dir(dir))
+    }
+
+    /// Resolve workpieces through `library`.
+    #[must_use]
+    pub fn with_workpieces(mut self, library: WorkpieceLibrary) -> Self {
+        self.workpieces = Arc::new(library);
         self
     }
 
@@ -305,7 +324,7 @@ impl AppState {
         let cfg_known = parsed_cfg.is_some();
         let cfg = parsed_cfg
             .unwrap_or_else(|| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
-        let mut cached = build_cached_run(cfg, log, Vec::new())?;
+        let mut cached = build_cached_run(cfg, log, Vec::new(), Arc::clone(&self.workpieces))?;
         if !cfg_known {
             // The fallback preset only drives re-rendering; its schedule says nothing about this log.
             cached.events.clear();
@@ -341,8 +360,9 @@ pub(crate) fn build_cached_run(
     cfg: ScenarioConfig,
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
+    workpieces: Arc<WorkpieceLibrary>,
 ) -> anyhow::Result<CachedRun> {
-    build_cached_run_with_report(cfg, log, eih_frames, RunReports::default())
+    build_cached_run_with_report(cfg, log, eih_frames, RunReports::default(), workpieces)
 }
 
 /// Family reports kept next to a cached run.
@@ -372,6 +392,7 @@ pub(crate) fn build_cached_run_with_report(
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
     reports: RunReports,
+    workpieces: Arc<WorkpieceLibrary>,
 ) -> anyhow::Result<CachedRun> {
     // Object following scales the wrist camera: draw and re-render with the run's cell.
     let cell = if cfg.object_follow.is_some() {
@@ -451,14 +472,29 @@ pub(crate) fn build_cached_run_with_report(
         events,
         pose_reach: reports.pose_reach,
         object_follow: reports.object_follow,
+        workpieces,
         frame_cache: Mutex::new(FrameCache::default()),
     })
+}
+
+/// Reject an object-follow configuration whose workpiece the server cannot resolve: a
+/// configuration error (400), not a failed run.
+pub(crate) fn check_workpiece(state: &AppState, cfg: &ScenarioConfig) -> Result<(), ApiError> {
+    if let Some(spec) = &cfg.object_follow {
+        state
+            .workpieces
+            .model(&spec.asset)
+            .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn execute_and_cache(
     state: &AppState,
     cfg: ScenarioConfig,
 ) -> Result<RunResponse, ApiError> {
+    check_workpiece(state, &cfg)?;
+    let workpieces = Arc::clone(&state.workpieces);
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let mut reports = RunReports::default();
@@ -468,8 +504,8 @@ pub(crate) fn execute_and_cache(
         reports.pose_reach = Some(outcome.report);
         outcome.log
     } else if cfg.object_follow.is_some() {
-        let outcome = run_object_follow_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
-            .map_err(ApiError::internal)?;
+        let opts = RunOptions::with_frame_sink(&mut eih_frames).with_workpieces(&workpieces);
+        let outcome = run_object_follow_with(&cfg, opts).map_err(ApiError::internal)?;
         reports.object_follow = Some(outcome.report);
         outcome.log
     } else {
@@ -477,7 +513,8 @@ pub(crate) fn execute_and_cache(
             .map_err(ApiError::internal)?
     };
     let cached = Arc::new(
-        build_cached_run_with_report(cfg, log, eih_frames, reports).map_err(ApiError::internal)?,
+        build_cached_run_with_report(cfg, log, eih_frames, reports, workpieces)
+            .map_err(ApiError::internal)?,
     );
     let run_id = state.alloc_run_id();
     state

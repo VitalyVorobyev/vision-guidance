@@ -1,10 +1,10 @@
 //! Typed command-line values shared by several subcommands: `clap` value enums for the
-//! fixed choices and value parsers for the scenario, guidance-law, tier, study and tilt
+//! fixed choices and value parsers for the scenario, guidance-law, tier, study, tilt and workpiece
 //! arguments. An unknown value is a usage error reported by `clap` with the accepted values.
 
 use clap::ValueEnum;
 use vg_control::GuidanceLawKind;
-use vg_core::StereoRigMode;
+use vg_core::{StereoRigMode, WorkpieceRef};
 use vg_eval::{ControllerMode, ScenarioId};
 use vg_sim::Shading;
 use vg_studies::{BenchmarkTier, StudyKind, StudySplit};
@@ -164,4 +164,9 @@ pub fn parse_tilt_deg(s: &str) -> Result<[f64; 2], String> {
             .map_err(|e| format!("invalid {name} angle `{}`: {e}", p.trim()))
     };
     Ok([angle(parts[0], "roll")?, angle(parts[1], "pitch")?])
+}
+
+/// Workpiece slug (`--asset`): a built-in asset or a local slug (`[a-z0-9_-]+`).
+pub fn parse_workpiece(s: &str) -> Result<WorkpieceRef, String> {
+    WorkpieceRef::parse(s.trim()).map_err(|e| e.to_string())
 }

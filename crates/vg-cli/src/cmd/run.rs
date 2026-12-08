@@ -6,9 +6,14 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use vg_control::GuidanceLawKind;
-use vg_eval::{ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario};
+use vg_core::{WorkpieceLibrary, WorkpieceRef};
+use vg_eval::{
+    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario_with,
+};
 
-use crate::args::{ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg};
+use crate::args::{
+    ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg, parse_workpiece,
+};
 use crate::print::{print_pose_reach, print_summary};
 
 #[derive(Args, Debug)]
@@ -44,6 +49,13 @@ pub struct RunArgs {
     /// Workpiece plane roll,pitch tilt in degrees (`roll,pitch`, e.g. `6,-4`).
     #[arg(long, value_parser = parse_tilt_deg, allow_hyphen_values = true)]
     pub tilt_deg: Option<[f64; 2]>,
+    /// Workpiece of a G7 object-follow scenario: a built-in asset or a local slug.
+    #[arg(long, value_parser = parse_workpiece)]
+    pub asset: Option<WorkpieceRef>,
+    /// Local workpiece directory holding `<slug>/model.json` (default:
+    /// `$VG_LOCAL_WORKPIECES_DIR`, else built-ins only).
+    #[arg(long)]
+    pub workpiece_dir: Option<PathBuf>,
     /// Output JSON path for ExperimentLog.
     #[arg(long)]
     pub out: Option<PathBuf>,
@@ -76,16 +88,18 @@ pub fn run(args: RunArgs) -> Result<()> {
         stereo_rig: args.stereo.map(Into::into),
         part_elevation_mm: args.elevation_mm,
         part_tilt_deg: args.tilt_deg,
+        asset: args.asset,
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
+    let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let log = if pose_reach {
         let outcome = run_pose_reach(&cfg)?;
         print_summary(&outcome.log);
         print_pose_reach(&outcome.report);
         outcome.log
     } else {
-        let log = run_scenario(&cfg)?;
+        let log = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&workpieces))?;
         print_summary(&log);
         log
     };

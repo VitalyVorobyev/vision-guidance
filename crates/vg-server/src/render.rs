@@ -177,6 +177,7 @@ pub(crate) fn re_render_frame(
             vg_eval::render_object_follow_view(
                 &cached.cfg,
                 &cached.cell,
+                &cached.workpieces,
                 cache,
                 &cam_pose,
                 &step.true_world_se3_object,

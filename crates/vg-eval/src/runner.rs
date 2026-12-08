@@ -98,8 +98,13 @@ pub fn editable_preset(id: crate::scenarios::ScenarioId) -> Result<ScenarioConfi
 }
 
 /// Resolve the `t = 0` object pose, optional 3D surface, and IK start configuration for `cfg`.
+/// An object-follow scenario resolves its workpiece through `workpieces`.
 #[must_use]
-pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSceneState {
+pub fn resolve_initial_scene(
+    cell: &Workcell,
+    cfg: &ScenarioConfig,
+    workpieces: &vg_core::WorkpieceLibrary,
+) -> InitialSceneState {
     let true_cal = cell.true_calibration().inner();
     let assumed_cal = cell.assumed_calibration().inner();
     let mut ik_warning = None;
@@ -137,7 +142,7 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
     if cfg.object_follow.is_some() {
         let world_se3_object = crate::object_follow::object_follow_true_pose(cfg, cell, 0.0)
             .unwrap_or(true_cal.world_se3_table);
-        return match crate::object_follow::object_follow_start_q(cfg, cell) {
+        return match crate::object_follow::object_follow_start_q(cfg, cell, workpieces) {
             Ok(q0) => InitialSceneState {
                 q0,
                 world_se3_object,

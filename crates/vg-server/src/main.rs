@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 use tracing::info;
-use vg_core::ExperimentLog;
+use vg_core::{ExperimentLog, WorkpieceLibrary};
 use vg_server::{AppState, build_router};
 
 #[derive(Parser)]
@@ -29,6 +29,11 @@ struct Args {
     /// fill it with `scripts/fetch-robot-meshes.sh`).
     #[arg(long)]
     robot_assets_dir: Option<PathBuf>,
+    /// Local, uncommitted workpiece directory holding `<slug>/model.json` (and optionally
+    /// `<slug>/<slug>.glb`), offered next to the built-ins (default:
+    /// `$VG_LOCAL_WORKPIECES_DIR`, else built-ins only).
+    #[arg(long)]
+    workpiece_dir: Option<PathBuf>,
     /// Directory holding committed frozen learned-prior studies (default: `assets/priors/learned`).
     #[arg(long)]
     learned_priors_dir: Option<PathBuf>,
@@ -64,6 +69,11 @@ async fn main() -> Result<()> {
     if let Some(dir) = args.robot_assets_dir {
         state = state.with_robot_assets_dir(dir);
     }
+    let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
+    if workpieces.local_dir().is_some() {
+        info!("local workpiece directory enabled");
+    }
+    state = state.with_workpieces(workpieces);
     if let Some(dir) = args.learned_priors_dir {
         state = state.with_learned_priors_dir(dir);
     }

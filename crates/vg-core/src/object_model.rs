@@ -10,19 +10,25 @@
 //! `scripts/build_workpiece_models.py` and committed as `assets/workpieces/<id>/model.json`
 //! (schema `vg-object-model/1`, integer micrometres). The full-resolution GLBs next to them are
 //! for display only.
+//!
+//! Besides the built-in assets, a [`crate::WorkpieceLibrary`] can load a model of the same
+//! schema at runtime from a local, uncommitted directory (`<dir>/<slug>/model.json`); see
+//! [`crate::WorkpieceRef`].
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::workpiece::WorkpieceRef;
 
 /// Model file schema identifier.
 pub const OBJECT_MODEL_SCHEMA: &str = "vg-object-model/1";
 
-/// A workpiece asset with a committed simplified model.
+/// A built-in workpiece asset with a committed simplified model. A model loaded at runtime
+/// from a local directory is named by [`WorkpieceRef::Local`] instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkpieceAssetId {
@@ -60,7 +66,7 @@ impl WorkpieceAssetId {
         Self::ALL.into_iter().find(|id| id.slug() == slug)
     }
 
-    const fn model_json(self) -> &'static str {
+    pub(crate) const fn model_json(self) -> &'static str {
         match self {
             Self::DomeFixture => include_str!("../../../assets/workpieces/dome_fixture/model.json"),
             Self::BeadSnowflake => {
@@ -185,8 +191,8 @@ impl ObjectSymmetry {
 /// `+Z` up).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectModel {
-    /// Asset identifier.
-    pub id: WorkpieceAssetId,
+    /// Asset identifier (built-in or local slug).
+    pub id: WorkpieceRef,
     /// Materials referenced by `face_material` and primitives.
     pub materials: Vec<ObjectMaterial>,
     /// Mesh vertices (object frame, metres).
@@ -227,7 +233,7 @@ struct RawEdge {
 #[derive(Deserialize)]
 struct RawModel {
     schema: String,
-    object_id: WorkpieceAssetId,
+    object_id: WorkpieceRef,
     materials: Vec<ObjectMaterial>,
     positions_um: Vec<[i64; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -324,14 +330,27 @@ impl ObjectModel {
     /// Panics only if a committed `model.json` is malformed, which the tests rule out.
     #[must_use]
     pub fn builtin(id: WorkpieceAssetId) -> &'static Self {
-        static DOME: OnceLock<ObjectModel> = OnceLock::new();
-        static SNOWFLAKE: OnceLock<ObjectModel> = OnceLock::new();
+        Self::builtin_cell(id)
+    }
+
+    /// Shared handle to the committed model of a built-in asset (parsed once).
+    ///
+    /// # Panics
+    /// As [`Self::builtin`].
+    #[must_use]
+    pub fn builtin_arc(id: WorkpieceAssetId) -> Arc<Self> {
+        Arc::clone(Self::builtin_cell(id))
+    }
+
+    fn builtin_cell(id: WorkpieceAssetId) -> &'static Arc<Self> {
+        static DOME: OnceLock<Arc<ObjectModel>> = OnceLock::new();
+        static SNOWFLAKE: OnceLock<Arc<ObjectModel>> = OnceLock::new();
         let cell = match id {
             WorkpieceAssetId::DomeFixture => &DOME,
             WorkpieceAssetId::BeadSnowflake => &SNOWFLAKE,
         };
         cell.get_or_init(|| {
-            Self::from_json(id.model_json()).expect("committed object model parses")
+            Arc::new(Self::from_json(id.model_json()).expect("committed object model parses"))
         })
     }
 

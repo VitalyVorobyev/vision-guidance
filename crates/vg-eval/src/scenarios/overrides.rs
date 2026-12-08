@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use vg_control::GuidanceLawKind;
-use vg_core::{FidelityTier, StereoRigMode};
+use vg_core::{FidelityTier, StereoRigMode, WorkpieceRef};
 use vg_sim::ObjectMotion;
 
 use super::config::{ControllerMode, ScenarioConfig, ShapePreset};
@@ -78,6 +78,11 @@ pub struct ScenarioOverrides {
     pub bound_mpc: Option<bool>,
     /// Velocity feedforward of the object follower (object-follow scenarios only).
     pub feedforward: Option<bool>,
+    /// Workpiece of an object-follow scenario: a built-in asset or a local slug (object-follow
+    /// scenarios only). Whether a local slug exists is checked when the run resolves it
+    /// through its `WorkpieceLibrary`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset: Option<WorkpieceRef>,
 }
 
 /// Why a [`ScenarioOverrides`] could not be applied.
@@ -124,9 +129,14 @@ impl ScenarioOverrides {
     pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
         if cfg.object_follow.is_some() {
             self.reject_outside_object_follow(cfg.id.slug())?;
-        } else if self.feedforward.is_some() {
+        } else if self.feedforward.is_some() || self.asset.is_some() {
+            let name = if self.feedforward.is_some() {
+                "feedforward"
+            } else {
+                "asset"
+            };
             return Err(OverrideError::NotApplicable(format!(
-                "`feedforward` applies to object-follow (g7_*) scenarios only, not `{}`",
+                "`{name}` applies to object-follow (g7_*) scenarios only, not `{}`",
                 cfg.id.slug()
             )));
         }
@@ -228,7 +238,8 @@ impl ScenarioOverrides {
     }
 
     /// Object-follow scenarios take the timing, seed, duration, dropout and hand-eye knobs,
-    /// plus their own governor and feedforward switches; every other knob is rejected.
+    /// plus their own governor and feedforward switches and workpiece; every other knob is
+    /// rejected.
     fn reject_outside_object_follow(&self, slug: &str) -> Result<(), OverrideError> {
         let foreign = [
             ("shape_preset", self.shape_preset.is_some()),
@@ -262,6 +273,9 @@ impl ScenarioOverrides {
             }
             if let Some(on) = self.feedforward {
                 of.follow.feedforward = on;
+            }
+            if let Some(asset) = &self.asset {
+                of.asset = asset.clone();
             }
             return Ok(());
         }

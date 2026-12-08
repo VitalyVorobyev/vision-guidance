@@ -34,8 +34,9 @@ pub use metrics::{
     wilson_lower_95_one_sided,
 };
 pub use object_follow::{
-    ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, object_follow_true_pose,
-    object_follow_workcell, render_object_follow_view, run_object_follow, run_object_follow_with,
+    ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, object_follow_model,
+    object_follow_true_pose, object_follow_workcell, render_object_follow_view, run_object_follow,
+    run_object_follow_with,
 };
 pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,

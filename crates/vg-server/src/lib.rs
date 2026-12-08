@@ -7,7 +7,7 @@
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
-//! | `routes::*` | handlers: `runs`, `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `robot`, `cell` |
+//! | `routes::*` | handlers: `runs`, `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `robot`, `workpieces`, `cell` |
 
 pub mod ml_bridge;
 
@@ -53,7 +53,7 @@ use routes::{
         frame_handler, health, preview_scene_handler, run_config_handler, run_handler,
         scenario_config_handler, scenarios, stereo_frame_handler,
     },
-    workpieces::workpiece_asset_handler,
+    workpieces::{workpiece_asset_handler, workpieces_handler},
 };
 
 /// URL prefix under which the robot manifest, licence and link meshes are served.
@@ -114,6 +114,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/runs/{run_id}/mapmaker", get(mapmaker_handler))
         .route("/api/robot", get(robot_info_handler))
         .route("/api/robot/assets/{*path}", get(robot_asset_handler))
+        .route("/api/workpieces", get(workpieces_handler))
         .route(
             "/api/workpieces/{asset}/{file}",
             get(workpiece_asset_handler),

@@ -16,6 +16,11 @@ pub enum CoreError {
     /// Degenerate geometric input (e.g., non-finite pose or zero-length vector).
     #[error("degenerate geometry: {0}")]
     DegenerateGeometry(String),
+
+    /// Unknown, invalid or unreadable workpiece (`WorkpieceRef` / `WorkpieceLibrary`). The
+    /// message names the slug, never a filesystem path.
+    #[error("{0}")]
+    Workpiece(String),
 }
 
 /// Result alias for `vg-core`.
