@@ -151,6 +151,38 @@ pub struct ProposalRecord {
     /// Dense verification misses of the best refined pose inside it (searched proposals).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misses: Option<usize>,
+    /// Refined poses inside it that the appearance identity check rejected (searched
+    /// proposals, when the check is on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance_rejected: Option<usize>,
+}
+
+/// How far the appearance of a found instance is from the teach image (natural-log ratios,
+/// worst material; `0` = identical). Estimate side: computed from the image, the model, the
+/// assumed calibration and the found pose only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppearanceScores {
+    /// `ln` of the mean-intensity ratio (candidate / teach): the finish's brightness.
+    pub log_gain: f64,
+    /// `ln` of the interquartile-spread ratio: a two-tone finish or a marking widens it.
+    pub log_spread: f64,
+    /// `ln` of the mean-gradient ratio inside the part: printed markings and texture.
+    pub log_texture: f64,
+}
+
+/// Appearance identity check of one understand pass (ADR 0017 addendum): every refined pose
+/// is compared with a teach image of the target before ranking.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppearanceRecord {
+    /// `full` (per material: brightness, spread, texture) or `brightness` (pooled mean only).
+    pub mode: String,
+    /// Refined poses checked.
+    pub checked: usize,
+    /// Refined poses rejected.
+    pub rejected: usize,
+    /// Scores of the chosen pose, if one was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<AppearanceScores>,
 }
 
 /// Result class of one scene-understanding pass (estimate side; no truth).
@@ -197,6 +229,9 @@ pub struct SceneUnderstandingRecord {
     pub modelled_latency_s: f64,
     /// Host wall time of the stage (ms; not deterministic).
     pub wall_time_ms: f64,
+    /// Appearance identity check, when it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<AppearanceRecord>,
 }
 
 #[cfg(test)]
