@@ -34,7 +34,8 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
             .log
             .steps
             .iter()
-            .any(|s| !s.profile_3d_world_m.is_empty() && s.estimated_normal_world.is_some()),
+            .any(|s| !s.laser.profile_3d_world_m.is_empty()
+                && s.laser.estimated_normal_world.is_some()),
         "expected 3D laser profile telemetry in StepRecord"
     );
 
@@ -207,7 +208,7 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
     let mut early_narrow_feeds = Vec::new();
     let mut mid_wide_feeds = Vec::new();
     for st in &var_gap.log.steps {
-        if let Some(feed) = st.commanded_feed_mm_s
+        if let Some(feed) = st.laser.commanded_feed_mm_s
             && feed > 1.0
         {
             min_feed = min_feed.min(feed);
@@ -239,14 +240,14 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     let sb = &blind.log.summary;
     println!(
         "E5 blind_search: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
-        sb.success, sb.lock_time_s, sb.cross_track_rms_mm, sb.standoff_rms_mm, sb.yaw_rms_deg
+        sb.success, sb.laser.lock_time_s, sb.cross_track_rms_mm, sb.standoff_rms_mm, sb.yaw_rms_deg
     );
     assert!(
         sb.success,
         "E5 blind search failed: {:?}",
         sb.failure_reasons
     );
-    let blind_lock = sb.lock_time_s.expect("blind lock time");
+    let blind_lock = sb.laser.lock_time_s.expect("blind lock time");
     assert!(
         blind_lock > 0.15,
         "expected non-trivial blind search duration, got {blind_lock:.3} s"
@@ -264,14 +265,14 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     let so = &ov.log.summary;
     println!(
         "E5 overhead_guided: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
-        so.success, so.lock_time_s, so.cross_track_rms_mm, so.standoff_rms_mm, so.yaw_rms_deg
+        so.success, so.laser.lock_time_s, so.cross_track_rms_mm, so.standoff_rms_mm, so.yaw_rms_deg
     );
     assert!(
         so.success,
         "E5 overhead guided failed: {:?}",
         so.failure_reasons
     );
-    let ov_lock = so.lock_time_s.expect("overhead lock time");
+    let ov_lock = so.laser.lock_time_s.expect("overhead lock time");
     assert!(
         ov_lock < 2.2,
         "expected overhead guided lock within 2.2 s, got {ov_lock:.3} s"
@@ -306,7 +307,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
     println!(
         "E5 watchdog fault: ok={} res_px={:?} final_status={:?}",
         fault.log.summary.success,
-        fault.log.summary.cross_sensor_residual_px,
+        fault.log.summary.laser.cross_sensor_residual_px,
         fault.log.steps.last().map(|s| s.command.status)
     );
     assert!(
@@ -326,6 +327,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
     let fault_res = fault
         .log
         .summary
+        .laser
         .cross_sensor_residual_px
         .expect("fault residual");
     assert!(
@@ -340,6 +342,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
     let nom_res = nom
         .log
         .summary
+        .laser
         .cross_sensor_residual_px
         .expect("nominal residual");
     println!(

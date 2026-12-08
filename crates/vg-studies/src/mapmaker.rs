@@ -180,7 +180,7 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
             recovery_cnt += 1;
         }
         min_manip = min_manip.min(st.manipulability);
-        if let Some(r_px) = st.cross_sensor_residual_px {
+        if let Some(r_px) = st.laser.cross_sensor_residual_px {
             max_epi_res = Some(max_epi_res.map_or(r_px, |cur| cur.max(r_px)));
         }
         if let Some(cam) = st
@@ -329,7 +329,7 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
             title: "Elevated Cross-Sensor Epipolar Residual".to_owned(),
             evidence: format!("max_epipolar_residual_px={epi:.2} px (> 2.5 px watchdog bound)."),
             step_range: contiguous_step_range(&log.steps, |s| {
-                s.cross_sensor_residual_px.is_some_and(|v| v > 2.5)
+                s.laser.cross_sensor_residual_px.is_some_and(|v| v > 2.5)
             }),
         });
     }

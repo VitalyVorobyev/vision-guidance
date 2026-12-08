@@ -761,6 +761,18 @@ pub struct StepRecord {
     /// Optional 2D pixel overlay snapshot (present on camera capture steps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<OverlaySnapshot2D>,
+    /// E5 laser-stripe fields, flattened into the step object (all omitted on other runs).
+    ///
+    /// Family-specific optional step fields live in `#[serde(flatten)]` extension structs
+    /// like this one, declared after the common fields; a new family appends its own
+    /// field or extension after this one so existing logs keep their key order.
+    #[serde(flatten)]
+    pub laser: LaserStepExt,
+}
+
+/// E5 laser-stripe fields of a [`StepRecord`], serialized flat into the step object.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaserStepExt {
     /// Optional downsampled 3D laser-profile points in world metres (E5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_3d_world_m: Vec<[f64; 3]>,
@@ -864,16 +876,25 @@ pub struct RunSummary {
     /// `truth_perturbed_sim` marks a simulated prior derived from ground truth, not a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_provenance: Option<String>,
+    /// E5 laser-stripe summary fields, flattened into the summary object (omitted on other
+    /// runs).
+    #[serde(flatten)]
+    pub laser: LaserSummaryExt,
+    /// Overall pass/fail verdict against the scenario's declared gate.
+    pub success: bool,
+    /// Explicit reasons when `success` is `false` or warnings occurred.
+    pub failure_reasons: Vec<String>,
+}
+
+/// E5 laser-stripe fields of a [`RunSummary`], serialized flat into the summary object.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaserSummaryExt {
     /// Time from run start to first verified 3D seam lock-on in acquisition runs (s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_time_s: Option<f64>,
     /// Mean overhead-vs-wrist laser stripe cross-sensor consistency residual (px).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_sensor_residual_px: Option<f64>,
-    /// Overall pass/fail verdict against the scenario's declared gate.
-    pub success: bool,
-    /// Explicit reasons when `success` is `false` or warnings occurred.
-    pub failure_reasons: Vec<String>,
 }
 
 /// Complete, replayable experiment log emitted by `vg-eval`.
@@ -983,11 +1004,13 @@ mod tests {
                 nees: None,
                 recovery_event: None,
                 overlay: None,
-                profile_3d_world_m: Vec::new(),
-                estimated_normal_world: None,
-                groove_area_mm2: None,
-                commanded_feed_mm_s: None,
-                cross_sensor_residual_px: None,
+                laser: LaserStepExt {
+                    profile_3d_world_m: vec![[0.1, 0.2, 0.3]],
+                    estimated_normal_world: Some([0.0, 0.0, 1.0]),
+                    groove_area_mm2: Some(12.5),
+                    commanded_feed_mm_s: Some(20.0),
+                    cross_sensor_residual_px: Some(0.5),
+                },
             }],
             summary: RunSummary {
                 total_steps: 1,
@@ -1024,8 +1047,10 @@ mod tests {
                 joint_coverage_95_pct: None,
                 hold_fraction: 0.0,
                 prior_provenance: None,
-                lock_time_s: None,
-                cross_sensor_residual_px: None,
+                laser: LaserSummaryExt {
+                    lock_time_s: Some(2.5),
+                    cross_sensor_residual_px: Some(0.75),
+                },
                 success: true,
                 failure_reasons: vec![],
             },
@@ -1036,6 +1061,34 @@ mod tests {
         let back: ExperimentLog = serde_json::from_str(&json).unwrap();
         assert_eq!(back.steps[0].q[1].to_bits(), log.steps[0].q[1].to_bits());
         assert_eq!(back.summary, log.summary);
+        assert_eq!(back.steps[0].laser, log.steps[0].laser);
+
+        // The flattened laser extensions serialize as flat keys, in the order the fields
+        // had before they were grouped (B10), at the end of the step and summary objects.
+        assert!(json.contains(concat!(
+            r#""profile_3d_world_m":[[0.1,0.2,0.3]],"estimated_normal_world":[0.0,0.0,1.0],"#,
+            r#""groove_area_mm2":12.5,"commanded_feed_mm_s":20.0,"cross_sensor_residual_px":0.5}],"#,
+            r#""summary""#
+        )));
+        assert!(json.contains(concat!(
+            r#""hold_fraction":0.0,"lock_time_s":2.5,"cross_sensor_residual_px":0.75,"#,
+            r#""success":true"#
+        )));
+
+        // A step without laser data omits every laser key and reads back as the default.
+        let mut plain = log.steps[0].clone();
+        plain.laser = LaserStepExt::default();
+        let plain_json = serde_json::to_string(&plain).unwrap();
+        for key in [
+            "laser",
+            "profile_3d_world_m",
+            "groove_area_mm2",
+            "cross_sensor_residual_px",
+        ] {
+            assert!(!plain_json.contains(key), "{key} in {plain_json}");
+        }
+        let plain_back: StepRecord = serde_json::from_str(&plain_json).unwrap();
+        assert_eq!(plain_back.laser, LaserStepExt::default());
     }
 
     #[test]
