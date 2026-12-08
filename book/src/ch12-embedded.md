@@ -123,7 +123,7 @@ against travel speeds of 30–45 mm/s.
 Both pieces are exercised by one test, on simulated data:
 
 ```bash
-cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture
+cargo test --release -p vg-eval --test replay -- --nocapture
 ```
 
 ```text

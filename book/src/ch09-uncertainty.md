@@ -216,13 +216,16 @@ The values are part of the `ExperimentLog` metrics (`mean_nees`,
 `uncertainty_coverage_95_pct`); `vg-cli run` does not print them. The test suite does:
 
 ```bash
-cargo test --release -p vg-eval --test uncertainty_control -- --nocapture
+cargo test --release -p vg-eval --test contour_covariance -- --nocapture
 ```
 
 ```text
 E4 nominal: nees=0.031 cov95=100.0% ct_rms=0.476mm
 E4 calibrated mismatch: nees=0.181 cov95=100.0%
 ```
+
+(Abridged: the test, called `uncertainty_control` in earlier editions, also prints the
+frame count and the yaw and joint coverage.)
 
 ![Scatter chart of the lateral measurement error of each of 90 camera frames against time. All points lie within plus or minus 0.07 mm of zero. A shaded band from minus 0.668 to plus 0.668 mm marks the reported 95 percent interval, about ten times wider than the scatter.](figures/sigma.svg)
 
@@ -248,8 +251,9 @@ bias, in the sense that the error is within the band. But the error is the same 
 every frame, which a variance cannot express, and the tracking result was worse (0.585
 mm RMS against 0.485 mm, flat model) without any change in the reported uncertainty.
 
-**Under strong glare: overconfident.** In `e4_active_glare_avoidance` (tier B, seed
-505) specular highlights lie on the edge. Under the flat model, with the camera held perpendicular, the
+**Under strong glare: overconfident (before the glare-bias term).** In the glare scene
+of the former scenario `e4_active_glare_avoidance` (tier B, seed 505; the scene is now
+the regression preset `e4_specular_glare`) specular highlights lie on the edge. Under the flat model, with the camera held perpendicular, the
 measurement error had an RMS of 0.69 mm with a mean of about −0.6 mm, while the
 reported standard deviation stayed at 0.342 mm: NEES 2.04, coverage 59 %. With the
 viewpoint adaptation of chapter 10 switched on: error RMS 0.89 mm, NEES 4.25,
@@ -260,12 +264,24 @@ mean of −0.49 mm over its 76 frames, sigma 0.340–0.351 mm, NEES 1.79 and cov
 re-measured. The glare shifts the detected edge systematically; neither the
 residual RMS nor the saturation factor captures a shift of the whole curve. (The
 fixed-view figures come from logs of single runs made for this book with the scenario's
-configuration; they are not printed by a repository command.)
+configuration; they are not printed by a repository command. The adaptive-viewpoint
+figures are historical: that controller and the scenario were removed, and
+`vg-cli run e4_active_glare_avoidance` now resolves to the fixed-view `e4_specular_glare`.)
 
-So the reported covariance is not calibrated in either direction. It is a fixed
-allowance that is generous when nothing is wrong and insufficient when the image is
-actually bad. The project's status file states the first half (NEES 0.031–0.181,
-"conservative"); the overconfident case under glare is a finding of this chapter.
+**After the glare-bias term.** Since Phase 4b the tracker adds a systematic-bias
+variance to the covariance whenever stations of the edge are saturated. On the fixed-view
+`e4_specular_glare` (tier B, lit model, seed 505, one run, release) this gives NEES 0.804
+and lateral 95 % coverage 94.7 %, with a cross-track RMS of 0.726 mm. The check is the
+test `t1_glare_covariance_is_well_calibrated_without_overconfidence`
+(`crates/vg-eval/tests/phase4b_control_and_uncertainty.rs`), which requires NEES ≤ 1.2
+and coverage ≥ 80 %. The term is a calibrated allowance for one kind of stress, not a
+model of the bias itself.
+
+So the reported covariance, as first built, was not calibrated in either direction. It
+was a fixed allowance that is generous when nothing is wrong and insufficient when the
+image is actually bad. The glare-bias term repairs the second half for saturating glare;
+the clean case is still conservative, and an error larger than the calibration prior is
+still grossly overconfident (limitations below).
 
 ## Using uncertainty in control
 
@@ -308,10 +324,14 @@ $$
 
 A noisy measurement ($\sigma_m \gg \sigma_0$) deserves a small correction.
 
-### The three policies of this project
+### The three policies this project tried (removed)
 
-`UncertaintyPolicy` in `crates/vg-control/src/uncertainty.rs` offers three behaviours
-for the contour follower.
+Until December 2026, `UncertaintyPolicy` in `crates/vg-control/src/uncertainty.rs`
+offered three behaviours for the contour follower. After the multi-seed study below
+showed no benefit, the two non-trivial policies, their gate and the scenario that
+exercised them were removed; the contour follower now always behaves as `Nominal`. The
+code is in the repository's git history. They are described here because the negative
+result, and the reason for it, is the useful part.
 
 | Policy | Rule |
 |---|---|
@@ -319,7 +339,7 @@ for the contour follower.
 | `HeuristicConfidenceGate` | `Hold` if the tracker's support is below 0.72 or its residual above 1.8 px; otherwise as `Nominal` |
 | `CovarianceAware` | gate, attenuate, and scale gain and speed from the covariance, as below |
 
-The covariance-aware policy (`MeasurementConsistencyGate::evaluate`, renamed from `InnovationGate` in M1 / `H11`) does four things.
+The covariance-aware policy (`MeasurementConsistencyGate::evaluate`, renamed from `InnovationGate` in M1 / `H11`) did four things.
 
 1. **Uncertainty limit.** If $\sqrt{\texttt{var\_lat}}$ exceeds `max_sigma_lat_mm`
    (3.5 mm), hold.
@@ -362,15 +382,20 @@ Some remarks on what this is and is not.
   millimetre on clean images. With a prior of 0.9–1.5 mm, equation (9.7) then gives a
   gain factor very close to 1, and the speed reduction is a few per cent. On most
   frames the policy changes little.
-- Note: in M1 (`H11`, `H13`, `T9`), `EdgeStateEstimator` passes real `support` and `residual_rms_px` through, `reject_glare_stations` is enabled identically for `Nominal`, and `vg-cli study uncertainty-ablation --seeds 30` confirms `CovarianceAware` (`0.204 mm`) does not beat `Nominal` (`0.203 mm`, wins `13/30`, `p=0.5847`) while `HeuristicConfidenceGate` (`0.158 mm`) holds `70.4%` of steps (`progress 0.087` vs `0.287`).
+- Note: in M1 (`H11`, `H13`, `T9`), `EdgeStateEstimator` passed real `support` and `residual_rms_px` through, `reject_glare_stations` was enabled identically for `Nominal`, and the 30-seed study `vg-cli study uncertainty-ablation --seeds 30` (since removed) confirmed that `CovarianceAware` (`0.204 mm`) does not beat `Nominal` (`0.203 mm`, wins `13/30`, `p=0.5847`) while `HeuristicConfidenceGate` (`0.158 mm`) holds `70.4%` of steps (`progress 0.087` vs `0.287`).
 
-## Showcase: do the policies help?
+## Showcase (historical): did the policies help?
 
-The scenario `e4_uncertainty_ablation` follows the static kidney outline with two
-glare spots on the path, 8.5 grey levels of image noise and motion blur.
+This section records the experiment that led to the removal. The scenario
+`e4_uncertainty_ablation`, the study `uncertainty-ablation` and the Studio compare preset
+no longer exist, so the commands below do not run on the current tree; the outputs are
+those printed before the removal.
+
+The scenario followed the static kidney outline with two glare spots on the path, 8.5
+grey levels of image noise and motion blur.
 
 ```bash
-vg-cli run e4_uncertainty_ablation
+vg-cli run e4_uncertainty_ablation    # removed
 ```
 
 ```text
@@ -379,9 +404,8 @@ scenario=e4_uncertainty_ablation fidelity=SyntheticImage seed=406 steps=450 sim=
   coverage=99.6% lost_steps=2 mean_lat=39.9ms min_manip=0.07283 sat=57.8% final_pos=0.0440mm
 ```
 
-That is the covariance-aware policy, the scenario's default. `vg-cli` has no switch for
-the policy; the three-way comparison is a test (the same command as above) and can be
-made interactively in the Studio:
+That is the covariance-aware policy, the scenario's default. `vg-cli` had no switch for
+the policy; the three-way comparison was a test and a Studio compare preset:
 
 ```text
 Glare ablation: Nominal ct=0.188/0.434mm jerk=473.7 cov=99.6% | Heur ct=0.134/0.230mm jerk=459.7 cov=99.6% | CovAware ct=0.192/0.444mm jerk=470.0 cov=99.6%
@@ -415,16 +439,21 @@ Read plainly:
   seeds, 407–410, its progress was likewise 0.093–0.098 against 0.27–0.28). A robot
   that stands still for two thirds of the run accumulates little error. Its advantage
   in RMS is bought with throughput, and the comparison does not normalise for it.
-- **The comparison has a confound.** The runner switches the tracker's glare-station
-  rejection (chapter 6) off for the `Nominal` policy and on for the other two. The
-  "nominal" row therefore differs from the others in perception as well as in control.
+- **The comparison had a confound.** The runner switched the tracker's glare-station
+  rejection (chapter 6) off for the `Nominal` policy and on for the other two, so the
+  "nominal" row differed from the others in perception as well. M1 (`H13`) removed the
+  confound; the un-confounded 30-seed study then found covariance-aware better on 13 of
+  30 seeds (`p = 0.58`, mean margin −0.001 mm) and the heuristic gate holding 70 % of
+  the steps. On that evidence both policies were removed (2026-12-08).
 
-Why the elaborate policy achieves so little follows from the previous sections. Its
-inputs barely vary: the total variance is a constant, the measurement part is tiny,
+Why the elaborate policy achieved so little follows from the previous sections. Its
+inputs barely varied: the total variance is a constant, the measurement part is tiny,
 and under glare, where it should react, the covariance does not reflect the actual
 error. A policy cannot extract information that the covariance does not contain. The
-heuristic gate uses `support` and `residual_rms_px` directly, and these do respond to
-a damaged image.
+heuristic gate used `support` and `residual_rms_px` directly, and these do respond to
+a damaged image; it responded by stopping. The question whether a controller gains from
+the covariance is worth asking again only once the covariance is calibrated on stressed
+scenes (open problems `T1` and `Q2`).
 
 ### In the Studio
 
@@ -432,17 +461,15 @@ a damaged image.
   "2σ Uncertainty", a ring of twice the reported lateral standard deviation around the
   measured edge point. It keeps the same size from frame to frame, which is the
   finding above made visible.
-- The *Control* tab has the selector "Active policy" for the three policies.
-- **Compare** workspace, preset *E4: Nominal vs Covariance-Aware*.
 
 ## Limitations and failure modes
 
 - **The covariance is a model with fixed allowances, not a propagation.** The table
   above lists the simplifications; the lateral–yaw covariance is zero by
   construction.
-- **Not calibrated.** NEES 0.031 on clean images (conservative), 1.8 under strong
-  glare with coverage 67 % (overconfident; 2–4 under the earlier flat model). All single
-  runs, tier B.
+- **Calibrated for one stress only.** NEES 0.031 on clean images (conservative); under
+  strong saturating glare NEES 0.804 and coverage 94.7 % since the glare-bias term
+  (before it: 1.8 and 67 %, 2–4 under the earlier flat model). All single runs, tier B.
 - **A calibration error larger than its prior makes it grossly overconfident.** In the
   tier A scenario `e0_calibration_mismatch` (3 mm and 1.5° hand-eye error against a
   prior of 0.34 mm) the logged summary gives a mean NEES of 102 and a coverage of 0 %
@@ -452,14 +479,14 @@ a damaged image.
 - **NEES and coverage are counted per control step**, which repeats each frame; the
   coverage is lateral only. Neither is a rigorous consistency test with confidence
   bounds.
-- **The covariance-aware policy shows no demonstrated benefit**, and the ablation that
-  tests it has a confound and no throughput normalisation.
-- **The gate is not an innovation gate.** It has no motion model and relies on fixed
-  allowances; on fast or strongly curved motion its false-alarm rate is unknown.
+- **No controller uses the covariance.** The covariance-aware policy showed no benefit
+  at 30 seeds and was removed with its gate; no control decision in the repository now
+  depends on the reported uncertainty, apart from the `max_pos_sigma_mm` observability
+  hold of the laser controller (`H25`).
 - **Uncertainty exists only for the planar edge observation.** The part pose of
   chapter 5 carries no covariance. The laser observation of chapter 7 carries three
-  position standard deviations from a similar simplified rule, and nothing uses them
-  for control.
+  position standard deviations from a similar simplified rule; the only use in control is
+  the observability hold mentioned above.
 - **Truth is available only in simulation.** None of these tests can be run on real
   data without an independent reference measurement.
 

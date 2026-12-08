@@ -160,10 +160,11 @@ window (×1.35), a wider search (×1.8) and a slightly lower support requirement
 (×0.85).
 
 Tier 2 does not fire in the two E3 recovery scenarios below: their logs contain no
-`tier2_local_recovered` event. It fires in one scenario of the repository,
-`e4_active_glare_avoidance`, 25 times in two stretches (1.65–2.00 s and 2.60–3.40 s)
-where the glare makes the first-tier track fail (tier B, seed 505, one run; count the
-events in the log written by `vg-cli run e4_active_glare_avoidance --out log.json`).
+`tier2_local_recovered` event. It fired in one scenario of the repository, the
+active-viewpoint run `e4_active_glare_avoidance`, 25 times in two stretches (1.65–2.00 s
+and 2.60–3.40 s) where the glare made the first-tier track fail (tier B, seed 505, one
+run). That scenario was removed with its controller; its ID now runs the fixed-view
+`e4_specular_glare`, whose events have not been counted for this chapter.
 No test compares a run with and without tier 2, so its benefit is not isolated by any
 measurement.
 
@@ -278,7 +279,8 @@ data, and the scenario cannot be cited as showing that it was.
 `recovery_count = 4`. The count is of transitions from unusable to usable
 observations. It is 1 in the undisturbed E4 run as well (the first frame after
 start-up), 9 in the burst-loss scenario, where every burst of dropped frames ends
-with one, and 26 in `e4_active_glare_avoidance`, where each tier 2 event counts.
+with one, and 26 in the removed active-view run `e4_active_glare_avoidance`, where each
+tier 2 event counted. (These counts predate `H17`, which now excludes start-up.)
 
 ### A false proposal, rejected
 
@@ -338,7 +340,14 @@ rate. The perturbations are also fixed by the scenario: there is no sweep that f
 the contrast or the loss rate at which tracking *does* fail, which is the number an
 integrator would need.
 
-## Moving the camera away from glare
+## Moving the camera away from glare (tried and removed)
+
+This section describes an experiment with a negative result. The controller, its
+scenario `e4_active_glare_avoidance`, the study `vg-cli study active-view` and the Studio
+compare preset were removed in December 2026; the code is in the repository's git
+history. The glare scene remains as the regression preset `e4_specular_glare`, run with
+a fixed perpendicular camera, and `vg-cli run e4_active_glare_avoidance` now resolves to
+it. The commands and outputs below are those printed before the removal.
 
 ### The idea
 
@@ -349,9 +358,9 @@ following an edge needs lateral position, height and heading, and leaves the two
 angles free within what the perception tolerates. They are a *redundancy* that can be
 used for image quality.
 
-### What is implemented
+### What was implemented
 
-`GlareTiltController` in `crates/vg-control/src/active_view.rs` (renamed from `ActiveViewpointOptimizer` in M1 / `H19`, and given `relax_rate_rad_s = 0.12` rad/s). It is a fixed-azimuth tilt rule:
+`GlareTiltController` in `crates/vg-control/src/active_view.rs` (renamed from `ActiveViewpointOptimizer` in M1 / `H19`, and given `relax_rate_rad_s = 0.12` rad/s). It was a fixed-azimuth tilt rule:
 
 ```rust
 if sat_frac >= self.cfg.glare_trigger_frac || var_lat > 0.65 {
@@ -378,19 +387,19 @@ if sat_frac >= self.cfg.glare_trigger_frac || var_lat > 0.65 {
   once per 0.35 s.
 - **Limit:** the tilt is kept within a cone of 14° (never more than 15°).
 - **Return (M1 `H19`):** relaxes back toward perpendicular at `0.12 rad/s` when glare clears.
-- **Multi-seed refutation (`vg-cli study active-view --seeds 30`):** wins `5/30` seeds (`p=0.0003`, mean margin `-0.054 mm`), confirming no benefit under `Shading::Lit` (`F17`).
+- **Multi-seed refutation (`vg-cli study active-view --seeds 30`, since removed):** won `5/30` seeds (`p=0.0003`, mean margin `-0.054 mm`), confirming no benefit under `Shading::Lit` (`F17`).
 
 When the camera tilts, the point it looks at would move. The controller therefore
-controls the *focus point*, the point on the optical axis at the stand-off distance,
-and keeps that on the contour (the branch omitted from the excerpt in chapter 7).
+controlled the *focus point*, the point on the optical axis at the stand-off distance,
+and kept that on the contour.
 
-It does not predict where the highlight will go, has no model of the lamp, and does
-not search over viewpoints. It tries one direction and reverses if things get worse.
+It did not predict where the highlight would go, had no model of the lamp, and did
+not search over viewpoints. It tried one direction and reversed if things got worse.
 
 ### The measured effect
 
 ```bash
-vg-cli run e4_active_glare_avoidance
+vg-cli run e4_active_glare_avoidance    # before the removal
 ```
 
 ```text
@@ -399,7 +408,7 @@ scenario=e4_active_glare_avoidance fidelity=SyntheticImage seed=505 steps=380 si
   coverage=99.5% lost_steps=2 mean_lat=39.9ms min_manip=0.06514 sat=72.4% final_pos=0.9768mm
 ```
 
-The comparison with a fixed, perpendicular camera is made by a test:
+The comparison with a fixed, perpendicular camera was made by a test (since removed):
 
 ```bash
 cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture
@@ -414,8 +423,8 @@ On the scenario's seed the active camera is **worse by 0.050 mm**: 0.773 mm agai
 chapter reported a gain of 0.034 mm on this seed under the flat shading model, and the
 same pair on four more seeds (506–509, run with a scratch program) gave gains of 0.005
 to 0.43 mm, all in favour of the active camera. A ten-seed study, which the repository
-runs (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`,
-seeds `505 + 7919·k`), does not confirm it:
+ran (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`,
+seeds `505 + 7919·k`; that test now runs only the stereo comparison), did not confirm it:
 
 | Shading model | Active better than fixed | Mean margin (mm) |
 |---|---:|---:|
@@ -425,17 +434,18 @@ seeds `505 + 7919·k`), does not confirm it:
 (Tier B, one run per seed and view.) Under the flat model the effect is a coin toss
 with a few large wins; under the lit model, which adds the panel's own highlight on the
 part to the scenario's glare lobes, the fixed camera is better on nine seeds of ten. Why
-the lit scene reverses the sign has not been analysed. **No advantage of the active viewpoint is demonstrated**, and the
-test no longer asserts one. The earlier five seeds happened to be favourable ones.
+the lit scene reverses the sign has not been analysed. **No advantage of the active viewpoint is demonstrated**; the
+earlier five seeds happened to be favourable ones. The thirty-seed study confirmed the
+fixed camera as significantly better (above), and the controller was removed.
 
-Three reservations remain.
+Three further reservations applied.
 
 - **Either result is poor.** 0.72–0.77 mm RMS, with a mean measurement bias of
   about −0.5 mm in the active run (chapter 9): the glare displaces the detected edge,
   and tilting does not remove it. The scenario's gate is set at 0.90 mm and 10° of yaw.
 - **The scene is built for the method.** The highlights are specular lobes whose
   position depends strongly on view direction. A diffuse over-exposure would not move.
-- **The cost is not measured.** Tilting changes the image scale across the field,
+- **The cost was not measured.** Tilting changes the image scale across the field,
   the yaw error is large (3.0° RMS, 7.5° maximum), and the stand-off error is 0.21 mm RMS
   where the other E4 runs have 0.001–0.005 mm.
 
@@ -447,8 +457,12 @@ Three reservations remain.
   resume in the first case, latched `Stopped` in the second.
 - Recovery events of the E3 scenarios are attached to their steps in the log and shown
   on the timeline.
-- **Compare** workspace, preset *E4: Active Viewpoint vs Fixed*: overlays the two runs
-  of the table's first row; the 3D scene shows the tilted camera.
+
+The glare scene of this section is a regression preset, hidden from the Studio's
+scenario list. A viewpoint that does help under the same glare is a second, fixed view:
+the `stereo-glare` study puts a calibrated stereo pair on the wrist and, over 30 seeds,
+reduces the cross-track RMS from 0.701 mm (fixed mono camera) to 0.015 mm (tier B, lit
+model, `vg-cli study stereo-glare --seeds 30`; Compare preset *G2: Passive Wrist Stereo vs Mono (Glare)*).
 
 ## Limitations and failure modes
 
@@ -461,7 +475,7 @@ Three reservations remain.
   holding position is safe depends on the process (a welding torch that stops moving
   keeps heating), which is outside this project.
 - **No hysteresis** between tracking and hold (chapter 8, figure 8.1).
-- **Tier 2 fires in one scenario only** (`e4_active_glare_avoidance`), and no
+- **Tier 2 was seen firing in one scenario only** (the removed active-view run), and no
   comparison isolates what it contributes.
 - **The tier 3 gate was verified against a stale image** in the one scenario that
   accepts proposals during an occlusion.
@@ -469,9 +483,8 @@ Three reservations remain.
 - **The shape model is built from the simulation's first overhead image.** A changed
   appearance of the part (lighting, partial occlusion in the overhead view) is not
   tested.
-- **The viewpoint rule is a heuristic** with a fixed direction, no return to the
-  perpendicular view, and a consistent but highly variable benefit on five seeds of
-  one scene.
+- **The viewpoint rule was a heuristic** with a fixed direction; at 30 seeds it made
+  tracking worse, and it was removed. No active-view method remains in the repository.
 - **Glare is detected by a threshold on saturated pixels.** A highlight below
   saturation that still shifts the edge is not detected, and the reported covariance
   does not reflect the bias (chapter 9).

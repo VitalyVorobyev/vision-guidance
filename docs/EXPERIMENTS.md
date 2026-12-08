@@ -46,7 +46,7 @@ The external camera supplies a rough contour and initial approach pose. A robot-
 
 The demonstration succeeds when the simulated robot follows a held-out shape using image-derived observations, maintains the desired offset and orientation within a declared tolerance, and safely holds/stops rather than confidently following a wrong edge. Log truth independently. Show that feedback improves on open-loop execution under at least one controlled disturbance.
 
-> **Implementation status (tier B).** Implemented: `e4_eye_in_hand_contour_follow` vs `e4_open_loop_baseline` under a step disturbance, occlusion hold/stop, photometric and timing stress baselines, uncertainty ablation, and active viewpoint under glare (`e4_active_glare_avoidance`). The milestone criterion — feedback improves on open loop under a controlled disturbance — is met in simulation (0.485 mm vs 1.466 mm RMS).
+> **Implementation status (tier B).** Implemented: `e4_eye_in_hand_contour_follow` vs `e4_open_loop_baseline` under a step disturbance, occlusion hold/stop, photometric and timing stress baselines, and a fixed-view specular-glare scene (`e4_specular_glare`). The uncertainty ablation and the active viewpoint under glare were implemented, found to give no benefit at `N = 30`, and removed on 2026-12-08 (`F17`, `F18`; numbers in `docs/dev/status.md`). The milestone criterion — feedback improves on open loop under a controlled disturbance — is met in simulation (0.485 mm vs 1.466 mm RMS).
 >
 > **Not implemented:** PBVS / IBVS / hybrid variants of contour following (one contour-following law exists), an explicit corner policy, distractor tests in the live loop. Roadmap items G2, G5, P5–P7.
 
