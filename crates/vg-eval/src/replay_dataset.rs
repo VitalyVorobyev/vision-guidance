@@ -19,7 +19,7 @@ use vg_control::{ContourControlConfig, ContourFollowerController};
 use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier,
-    ObservationEnvelope, ObservationSummary, ObservationTimings, StepRecord, TaskError,
+    ObservationEnvelope, ObservationSummary, ObservationTimings, TaskError,
 };
 use vg_perception::{LocalTrackerConfig, track_local_edge};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
@@ -28,8 +28,8 @@ use vision_metrology::{Image, Point2f, curve::Curve};
 
 use crate::image_runner::{scene_shape_for_config, scene_shape_for_preset};
 use crate::metrics::summarize_run;
-use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset};
+use crate::sim_loop::{StepCommon, StepExtras, assemble_step_record, build_experiment_log};
 
 /// Single timestamped PNG frame entry inside a [`ReplayDatasetManifest`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -372,51 +372,55 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
             * assumed.inner().eye_in_hand.parent_se3_camera.inverse();
         let has_gt_poses = frame.optional_true_world_se3_camera.is_some()
             && frame.optional_true_world_se3_tcp.is_some();
-        steps.push(StepRecord {
-            step: idx,
-            sim_time_s: frame.arrival_time_s,
-            wall_step_ms: step_start.elapsed().as_secs_f64() * 1000.0,
-            q: q.clone(),
-            q_dot: vec![0.0; robot.dof()],
-            true_world_se3_tcp: frame
-                .optional_true_world_se3_tcp
-                .unwrap_or_else(Isometry3::identity),
-            true_world_se3_cam: frame
-                .optional_true_world_se3_camera
-                .unwrap_or_else(Isometry3::identity),
-            true_world_se3_object: frame
-                .optional_true_world_se3_object
-                .unwrap_or_else(Isometry3::identity),
-            assumed_world_se3_tcp: Some(assumed_tcp),
-            assumed_world_se3_cam: Some(frame.assumed_world_se3_camera),
-            has_ground_truth_poses: has_gt_poses,
-            observation: ObservationSummary {
-                seq: Some(frame.frame_id),
-                status: outcome.status,
-                age_ms: ((frame.arrival_time_s - frame.capture_time_s) * 1000.0).max(0.0),
-                quality: outcome.quality,
-                observed_lateral_mm: outcome.observation.as_ref().map(|o| o.lateral_error_mm),
-                sigma_lat_mm,
-                sigma_yaw_deg,
-                perception_lat_err_mm: perc_err_mm,
-                perception_yaw_err_deg: None,
-                is_predicted: ctrl.last_step_was_predicted(),
+        steps.push(assemble_step_record(
+            StepCommon {
+                step: idx,
+                sim_time_s: frame.arrival_time_s,
+                wall_step_ms: step_start.elapsed().as_secs_f64() * 1000.0,
+                q: q.clone(),
+                q_dot: vec![0.0; robot.dof()],
+                true_world_se3_tcp: frame
+                    .optional_true_world_se3_tcp
+                    .unwrap_or_else(Isometry3::identity),
+                true_world_se3_cam: frame
+                    .optional_true_world_se3_camera
+                    .unwrap_or_else(Isometry3::identity),
+                true_world_se3_object: frame
+                    .optional_true_world_se3_object
+                    .unwrap_or_else(Isometry3::identity),
+                assumed_world_se3_tcp: Some(assumed_tcp),
+                assumed_world_se3_cam: Some(frame.assumed_world_se3_camera),
+                has_ground_truth_poses: has_gt_poses,
+                assumed_calibration_version: assumed.inner().version.clone(),
+                command,
+                actuator_saturated: false,
+                manipulability: robot.manipulability(&q),
+                min_joint_margin_rad: std::f64::consts::PI,
             },
-            assumed_calibration_version: assumed.inner().version.clone(),
-            command,
-            actuator_saturated: false,
-            manipulability: robot.manipulability(&q),
-            min_joint_margin_rad: std::f64::consts::PI,
-            error,
-            nees: None,
-            recovery_event: None,
-            overlay: Some(outcome.overlay),
-            profile_3d_world_m: Vec::new(),
-            estimated_normal_world: None,
-            groove_area_mm2: None,
-            commanded_feed_mm_s: None,
-            cross_sensor_residual_px: None,
-        });
+            StepExtras {
+                observation: ObservationSummary {
+                    seq: Some(frame.frame_id),
+                    status: outcome.status,
+                    age_ms: ((frame.arrival_time_s - frame.capture_time_s) * 1000.0).max(0.0),
+                    quality: outcome.quality,
+                    observed_lateral_mm: outcome.observation.as_ref().map(|o| o.lateral_error_mm),
+                    sigma_lat_mm,
+                    sigma_yaw_deg,
+                    perception_lat_err_mm: perc_err_mm,
+                    perception_yaw_err_deg: None,
+                    is_predicted: ctrl.last_step_was_predicted(),
+                },
+                error,
+                nees: None,
+                recovery_event: None,
+                overlay: Some(outcome.overlay),
+                profile_3d_world_m: Vec::new(),
+                estimated_normal_world: None,
+                groove_area_mm2: None,
+                commanded_feed_mm_s: None,
+                cross_sensor_residual_px: None,
+            },
+        ));
     }
 
     let summary = summarize_run(
@@ -424,17 +428,15 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
         run_start.elapsed().as_secs_f64() * 1000.0,
         &manifest.gate,
     );
-    Ok(ExperimentLog {
-        schema_version: 1,
-        scenario_id: manifest.dataset_id,
-        fidelity: manifest.fidelity,
-        seed: 0,
-        upstream_pins: UPSTREAM_PINS.to_owned(),
-        config: serde_json::to_value(manifest.contour_control)?,
+    Ok(build_experiment_log(
+        manifest.dataset_id,
+        manifest.fidelity,
+        0,
+        serde_json::to_value(manifest.contour_control)?,
         steps,
         summary,
-        planned_path_world_m: Vec::new(),
-    })
+        Vec::new(),
+    ))
 }
 
 /// Export a synthetic closed-loop scenario run into an on-disk PNG replay dataset
