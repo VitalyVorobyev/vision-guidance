@@ -373,6 +373,10 @@ function EventChips({ events, run }: { events: TimelineEvent[]; run: RunResponse
   );
 }
 
+/** Caption of the camera-image age chart (the laser view words its own). */
+const CAMERA_AGE_CAPTION =
+  "Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations.";
+
 function Plots({ run }: { run: RunResponse }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
@@ -495,6 +499,29 @@ function Plots({ run }: { run: RunResponse }) {
     );
   }
 
+  const ageCard = (caption: string) => (
+    <ChartCard
+      title="Observation age"
+      unit="ms"
+      caption={caption}
+      series={model.ageSeries}
+      refs={[]}
+      readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
+      {...common}
+    />
+  );
+  const manipCard = (
+    <ChartCard
+      title="Manipulability"
+      unit="unitless"
+      caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
+      series={model.manipSeries}
+      refs={manipRefs}
+      readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
+      {...common}
+    />
+  );
+
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
       <EventChips events={events} run={run} />
@@ -521,24 +548,8 @@ function Plots({ run }: { run: RunResponse }) {
               logY
               {...common}
             />
-            <ChartCard
-              title="Observation age"
-              unit="ms"
-              caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
-              series={model.ageSeries}
-              refs={[]}
-              readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
-              {...common}
-            />
-            <ChartCard
-              title="Manipulability"
-              unit="unitless"
-              caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
-              series={model.manipSeries}
-              refs={manipRefs}
-              readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
-              {...common}
-            />
+            {ageCard(CAMERA_AGE_CAPTION)}
+            {manipCard}
           </>
         ) : laser ? (
           <>
@@ -575,32 +586,6 @@ function Plots({ run }: { run: RunResponse }) {
                 mode={laserSlotMode}
                 onModeChange={setLaserSlotMode}
               />
-            ) : laserSlotMode === "age" ? (
-              <div className="flex flex-col">
-                <div className="mb-1 flex justify-end gap-1 text-[10px]">
-                  {(["profile", "age", "manip"] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setLaserSlotMode(k)}
-                      className={`rounded px-1.5 py-px capitalize ${
-                        laserSlotMode === k ? "bg-signal text-white" : "border border-line text-fg-muted hover:text-fg"
-                      }`}
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                <ChartCard
-                  title="Observation age"
-                  unit="ms"
-                  caption="Age of the laser stripe observation per frame."
-                  series={model.ageSeries}
-                  refs={[]}
-                  readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
-                  {...common}
-                />
-              </div>
             ) : (
               <div className="flex flex-col">
                 <div className="mb-1 flex justify-end gap-1 text-[10px]">
@@ -617,15 +602,7 @@ function Plots({ run }: { run: RunResponse }) {
                     </button>
                   ))}
                 </div>
-                <ChartCard
-                  title="Manipulability"
-                  unit="unitless"
-                  caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
-                  series={model.manipSeries}
-                  refs={manipRefs}
-                  readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
-                  {...common}
-                />
+                {laserSlotMode === "age" ? ageCard("Age of the laser stripe observation per frame.") : manipCard}
               </div>
             )}
           </>
@@ -654,24 +631,8 @@ function Plots({ run }: { run: RunResponse }) {
               readout={[{ label: "v", text: fmt(model.yaw[idx], 2) }]}
               {...common}
             />
-            <ChartCard
-              title="Observation age"
-              unit="ms"
-              caption="Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations."
-              series={model.ageSeries}
-              refs={[]}
-              readout={[{ label: "now", text: fmt(model.age[idx], 0) }]}
-              {...common}
-            />
-            <ChartCard
-              title="Manipulability"
-              unit="unitless"
-              caption="How far the arm is from a singular pose. Good: well above the guard; near 0 the arm cannot move in some direction."
-              series={model.manipSeries}
-              refs={manipRefs}
-              readout={[{ label: "v", text: fmt(model.manip[idx], 3) }]}
-              {...common}
-            />
+            {ageCard(CAMERA_AGE_CAPTION)}
+            {manipCard}
           </>
         )}
       </div>
