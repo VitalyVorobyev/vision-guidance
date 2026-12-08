@@ -94,19 +94,23 @@ fn render(rig: &Rig, model: &ObjectModel, obj: &Isometry3<f64>, cam: &Isometry3<
     )
 }
 
-const ASSETS: [(WorkpieceAssetId, &str); 2] = [
-    (WorkpieceAssetId::DomeFixture, "dome"),
-    (WorkpieceAssetId::BeadSnowflake, "snowflake"),
+/// Workpiece, label and tracking stand-off (m): the housing is twice the dome's size and
+/// mesh-derived (occluding contours, 24k-triangle render mesh), viewed from 0.45 m as in its
+/// preset.
+const ASSETS: [(WorkpieceAssetId, &str, f64); 3] = [
+    (WorkpieceAssetId::DomeFixture, "dome", 0.30),
+    (WorkpieceAssetId::BeadSnowflake, "snowflake", 0.30),
+    (WorkpieceAssetId::TurnedHousing, "housing", 0.45),
 ];
 
 fn bench_render(c: &mut Criterion) {
     let rig = rig();
     let mut group = c.benchmark_group("mesh_render_640x480");
     group.sample_size(20);
-    for (id, name) in ASSETS {
+    for (id, name, standoff) in ASSETS {
         let model = ObjectModel::builtin(id);
         let obj = world_se3_object(&rig, 5.0, -8.0, 23.0, 6.0);
-        let cam = camera_over(&rig, model, &obj, 0.30);
+        let cam = camera_over(&rig, model, &obj, standoff);
         let sc = scene(model, obj);
         // `threads: 1` measures the work; `threads: 0` (all cores) is what the G7 presets use.
         for (threads, label) in [(1, "t1"), (0, "all_cores")] {
@@ -136,10 +140,10 @@ fn bench_track(c: &mut Criterion) {
     let rig = rig();
     let cfg = ObjectTrackerConfig::default();
     let mut group = c.benchmark_group("track_object_pose_640x480");
-    for (id, name) in ASSETS {
+    for (id, name, standoff) in ASSETS {
         let model = ObjectModel::builtin(id);
         let obj = world_se3_object(&rig, 5.0, -8.0, 23.0, 6.0);
-        let cam = camera_over(&rig, model, &obj, 0.30);
+        let cam = camera_over(&rig, model, &obj, standoff);
         let img = render(&rig, model, &obj, &cam);
         let truth = cam.inverse() * obj;
         // A frame-to-frame prior: 1–2 mm and about a degree off.
@@ -164,11 +168,11 @@ fn bench_detect(c: &mut Criterion) {
     let cfg = ObjectTrackerConfig::default();
     let mut group = c.benchmark_group("detect_object_pose_640x480");
     group.sample_size(10);
-    for ((id, name), yaw) in ASSETS.into_iter().zip([31.0, 137.0]) {
+    for ((id, name, standoff), yaw) in ASSETS.into_iter().zip([31.0, 137.0, 250.0]) {
         let model = ObjectModel::builtin(id);
         let obj = world_se3_object(&rig, 12.0, 9.0, yaw, 0.0);
         let station = world_se3_object(&rig, 0.0, 0.0, 0.0, 0.0);
-        let cam = camera_over(&rig, model, &station, 0.34);
+        let cam = camera_over(&rig, model, &station, standoff + 0.04);
         let img = render(&rig, model, &obj, &cam);
         let centre = station.translation.vector;
         let hint = SupportPlaneHint {

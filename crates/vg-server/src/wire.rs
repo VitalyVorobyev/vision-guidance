@@ -155,7 +155,7 @@ pub struct RunResponse {
 /// A 3D workpiece for the Studio: where to load its display mesh and how to place it.
 #[derive(Clone, Debug, Serialize)]
 pub struct ObjectAssetWire {
-    /// Asset identifier: a built-in (`dome_fixture`, `bead_snowflake`) or a local slug.
+    /// Asset identifier: a built-in (`dome_fixture`, `bead_snowflake`, `turned_housing`) or a local slug.
     pub asset_id: WorkpieceRef,
     /// Human-readable name.
     pub title: String,
