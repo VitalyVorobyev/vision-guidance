@@ -7,11 +7,13 @@
 //! | `config` | [`ScenarioConfig`] and its sub-configurations |
 //! | `presets` | preset constructors, one module per experiment family |
 //! | `validate` | [`ScenarioConfig::validate`] |
+//! | `overrides` | [`ScenarioOverrides`]: the run-request knobs shared by the server, CLI and wasm |
 //! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
 
 mod catalog;
 mod config;
 mod id;
+mod overrides;
 mod presets;
 mod registry;
 mod validate;
@@ -28,6 +30,7 @@ pub use config::{
     ScenarioConfig, ShapePreset,
 };
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
+pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
 
 /// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).

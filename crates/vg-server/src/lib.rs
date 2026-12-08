@@ -26,11 +26,11 @@ use vg_core::{
 use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
     L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, L4SceneInspection,
-    L4StudyCatalog, LawVariant, MapMakerReport, MonteCarloReport, PoseReachMetrics,
+    L4StudyCatalog, LawVariant, MapMakerReport, MonteCarloReport, OverrideError, PoseReachMetrics,
     PoseReachReport, PoseTolerance, PriorProposal, ScenarioCategory, ScenarioConfig,
-    ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, TaskPrompt,
-    build_closed_loop_config_for_l1_scene, build_g6_run_config_for_l4_scene, build_mapmaker_report,
-    compare_logs, editable_preset, evaluate_live_prior_on_l1_scene,
+    ScenarioDescriptor, ScenarioEvent, ScenarioId, ScenarioOverrides, ShapePreset, SweepPoint,
+    TaskPrompt, build_closed_loop_config_for_l1_scene, build_g6_run_config_for_l4_scene,
+    build_mapmaker_report, compare_logs, editable_preset, evaluate_live_prior_on_l1_scene,
     extract_external_overlay_for_run, inspect_l1_scene, inspect_l4_scene, l1_study_catalog,
     l4_catalog, list_scenarios, load_frozen_l1_proposal, render_l1_scene_gray,
     resolve_initial_scene, run_pose_reach_monte_carlo, run_pose_reach_with_sink,
@@ -1019,115 +1019,47 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl RunRequest {
+    /// The request's knobs as [`ScenarioOverrides`] (everything but the scenario slug).
+    #[must_use]
+    pub fn overrides(&self) -> ScenarioOverrides {
+        ScenarioOverrides {
+            seed: self.seed,
+            shape_preset: self.shape_preset,
+            controller: self.controller,
+            delay_ms: self.delay_ms,
+            dropout_enabled: self.dropout_enabled,
+            disturbance_mm: self.disturbance_mm,
+            disturbance_yaw_deg: self.disturbance_yaw_deg,
+            handeye_dy_mm: self.calib_mismatch_mm,
+            handeye_dz_mm: self.calib_mismatch_z_mm,
+            handeye_dyaw_deg: self.calib_mismatch_deg,
+            contour_offset_mm: self.contour_offset_mm,
+            stereo_rig: self.stereo_rig,
+            part_elevation_mm: self.part_elevation_mm,
+            part_tilt_deg: self.part_tilt_deg,
+            guidance_law: self.guidance_law,
+            use_estimator: self.use_estimator,
+            fov_governor: self.fov_governor,
+            bound_mpc: self.bound_mpc,
+            ..ScenarioOverrides::default()
+        }
+    }
+}
+
+impl From<OverrideError> for ApiError {
+    fn from(err: OverrideError) -> Self {
+        match err {
+            OverrideError::Invalid(errors) => Self::validation(errors),
+            OverrideError::NotApplicable(msg) => Self::bad_request(msg),
+        }
+    }
+}
+
 fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiError> {
     let id = ScenarioId::from_slug(&req.scenario)
         .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
-    let mut cfg = ScenarioConfig::preset(id);
-
-    if let Some(seed) = req.seed {
-        cfg.seed = seed;
-    }
-    if let Some(shape) = req.shape_preset {
-        cfg.shape_preset = shape;
-    }
-    if let Some(ctrl) = req.controller {
-        cfg.controller = ctrl;
-    }
-    if let Some(delay_ms) = req.delay_ms {
-        cfg.timing.delay_s = (delay_ms.max(0.0)) * 1e-3;
-    }
-    if req.disturbance_mm.is_some() || req.disturbance_yaw_deg.is_some() {
-        let dy = req.disturbance_mm.unwrap_or(0.0);
-        let dyaw = req.disturbance_yaw_deg.unwrap_or(0.0);
-        if dy.abs() > 1e-6 || dyaw.abs() > 1e-6 {
-            cfg.object_motion = ObjectMotion::StepShift {
-                at_s: cfg.duration_s * 0.42,
-                delta_x_mm: 0.0,
-                delta_y_mm: dy,
-                delta_yaw_deg: dyaw,
-            };
-        } else {
-            cfg.object_motion = ObjectMotion::Static;
-        }
-    }
-    if let Some(dropout) = req.dropout_enabled {
-        if dropout {
-            if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-                cfg.render_occlusion_window = Some((0.8, 1.45));
-                cfg.timing.dropout_windows.clear();
-            } else {
-                cfg.timing.dropout_windows = vec![(0.8, 1.45)];
-            }
-        } else {
-            cfg.render_occlusion_window = None;
-            cfg.timing.dropout_windows.clear();
-        }
-    }
-    if let Some(mm) = req.calib_mismatch_mm {
-        cfg.calibration_mismatch.eih_dy_mm = mm;
-    }
-    if let Some(deg) = req.calib_mismatch_deg {
-        cfg.calibration_mismatch.eih_dyaw_deg = deg;
-    }
-    if let Some(off) = req.contour_offset_mm {
-        cfg.contour_offset_mm = off;
-        cfg.contour.desired_lateral_offset_mm = f64::from(off);
-    }
-    if let Some(mm) = req.calib_mismatch_z_mm {
-        cfg.calibration_mismatch.eih_dz_mm = mm;
-    }
-    if let Some(stereo) = req.stereo_rig {
-        cfg.stereo_rig = stereo;
-    }
-    if let Some(elev) = req.part_elevation_mm {
-        cfg.part_elevation_mm = elev;
-    }
-    if let Some(tilt) = req.part_tilt_deg {
-        cfg.part_tilt_deg = tilt;
-    }
-    cfg.validate().map_err(ApiError::validation)?;
-    match cfg.pose_reach.as_mut() {
-        Some(pr) => {
-            if let Some(law) = req.guidance_law {
-                pr.law = law;
-            }
-            if let Some(est) = req.use_estimator {
-                pr.use_estimator = est;
-            }
-            if let Some(gov) = req.fov_governor {
-                pr.fov_governor.enabled = gov;
-            }
-            if req.bound_mpc.is_some() {
-                return Err(ApiError::bad_request(
-                    "`bound_mpc` applies to planar contour scenarios only",
-                ));
-            }
-            // A scalar delay override replaces the scenario's staged latency model.
-            if req.delay_ms.is_some() {
-                cfg.timing.pipeline_latency = None;
-            }
-        }
-        None => {
-            if req.guidance_law.is_some()
-                || req.use_estimator.is_some()
-                || req.fov_governor.is_some()
-            {
-                return Err(ApiError::bad_request(format!(
-                    "`guidance_law` / `use_estimator` / `fov_governor` apply to pose-reach (g1_*) scenarios only, not `{}`",
-                    req.scenario
-                )));
-            }
-            if let Some(on) = req.bound_mpc {
-                if cfg.id.is_e5_laser() {
-                    return Err(ApiError::bad_request(
-                        "`bound_mpc` applies to planar contour scenarios only",
-                    ));
-                }
-                cfg.contour.bound_mpc.enabled = on;
-            }
-        }
-    }
-    Ok(cfg)
+    Ok(req.overrides().build(id)?)
 }
 
 fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRigWire {
@@ -2888,5 +2820,93 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         api.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)))
     } else {
         api
+    }
+}
+
+#[cfg(test)]
+mod request_compat_tests {
+    //! The request → configuration mapping is pinned by
+    //! `tests/fixtures/run_request_configs.jsonl`, generated at commit `990ea29` (before
+    //! `ScenarioOverrides`): one line per request of [`request_battery`] with the FNV-1a hash
+    //! of the resulting configuration JSON, or of the error status and message.
+
+    use super::*;
+
+    fn request_battery() -> Vec<serde_json::Value> {
+        let combos: Vec<serde_json::Value> = vec![
+            serde_json::json!({}),
+            serde_json::json!({"seed": 7, "delay_ms": 35.0}),
+            serde_json::json!({"delay_ms": -5.0}),
+            serde_json::json!({"disturbance_mm": 3.0, "disturbance_yaw_deg": 1.0}),
+            serde_json::json!({"disturbance_yaw_deg": 2.0}),
+            serde_json::json!({"disturbance_mm": 0.0}),
+            serde_json::json!({"dropout_enabled": true}),
+            serde_json::json!({"dropout_enabled": false}),
+            serde_json::json!({"calib_mismatch_mm": 1.5, "calib_mismatch_deg": 0.5, "calib_mismatch_z_mm": 2.0}),
+            serde_json::json!({"contour_offset_mm": -2.0}),
+            serde_json::json!({"controller": "open_loop_baseline"}),
+            serde_json::json!({"controller": "contour_closed_loop", "shape_preset": "plate"}),
+            serde_json::json!({"stereo_rig": "wrist_stereo", "part_elevation_mm": 40.0, "part_tilt_deg": [5.0, -3.0]}),
+            serde_json::json!({"guidance_law": "ibvs", "use_estimator": true}),
+            serde_json::json!({"use_estimator": false}),
+            serde_json::json!({"fov_governor": true}),
+            serde_json::json!({"bound_mpc": true}),
+            serde_json::json!({"bound_mpc": false}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0]}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0], "bound_mpc": true}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0], "guidance_law": "pbvs"}),
+            serde_json::json!({"part_elevation_mm": 500.0, "fov_governor": true}),
+        ];
+        let mut out = Vec::new();
+        for d in list_scenarios() {
+            for c in &combos {
+                let mut r = c.clone();
+                r["scenario"] = serde_json::Value::String(d.slug.clone());
+                out.push(r);
+            }
+        }
+        out.push(serde_json::json!({"scenario": "nope"}));
+        out.push(serde_json::json!({"scenario": "e6_teach_repeat_rigid", "seed": 3}));
+        out
+    }
+
+    fn outcome(req: &serde_json::Value) -> serde_json::Value {
+        let parsed: RunRequest = serde_json::from_value(req.clone()).unwrap();
+        match build_config_from_request(&parsed) {
+            Ok(cfg) => serde_json::json!({"req": req, "ok": cfg}),
+            Err(e) => serde_json::json!({
+                "req": req,
+                "status": e.status.as_u16(),
+                "err": e.error,
+                "validation_errors": e.validation_errors,
+            }),
+        }
+    }
+
+    fn fnv1a64(text: &str) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in text.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{h:016x}")
+    }
+
+    #[test]
+    fn run_requests_map_to_the_pinned_configurations_and_errors() {
+        let pinned = include_str!("../tests/fixtures/run_request_configs.jsonl");
+        let battery = request_battery();
+        let lines: Vec<&str> = pinned.lines().collect();
+        assert_eq!(lines.len(), battery.len(), "request battery changed");
+        for (line, req) in lines.iter().zip(&battery) {
+            let pinned: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(&pinned["req"], req, "battery order changed");
+            let got = serde_json::to_string(&outcome(req)).unwrap();
+            assert_eq!(
+                pinned["fnv"].as_str().unwrap(),
+                fnv1a64(&got),
+                "request {req} now gives {got}"
+            );
+        }
     }
 }

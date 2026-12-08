@@ -82,9 +82,9 @@ pub use runner::{
 };
 pub use scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,
-    LaserSensorMode, PipelineStage, PipelineStageKind, SCENARIOS, ScenarioCategory, ScenarioConfig,
-    ScenarioDescriptor, ScenarioEvent, ScenarioFamily, ScenarioId, ScenarioSpec, ShapePreset,
-    guidance_law_catalog, list_scenarios,
+    LaserSensorMode, OverrideError, PipelineStage, PipelineStageKind, SCENARIOS, ScenarioCategory,
+    ScenarioConfig, ScenarioDescriptor, ScenarioEvent, ScenarioFamily, ScenarioId,
+    ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog, list_scenarios,
 };
 pub use sequence_tracking::{
     L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,
