@@ -56,8 +56,7 @@ async function startServer() {
 async function runShowcase(page, slug) {
   await page.getByTitle("Browse scenarios").click();
   await page.locator(`[data-slug="${slug}"]`).click();
-  // The status bar names the scenario of the run on screen (not just the one selected).
-  await page.waitForFunction((s) => new RegExp(`Scenario\\s+${s}\\b`).test(document.body.innerText), slug, {
+  await page.waitForFunction((s) => document.body.innerText.includes(`Scenario\n${s}\n`), slug, {
     timeout: 120_000,
   });
   await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
@@ -110,6 +109,9 @@ async function main() {
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(BASE);
+    // Let the default run land first: a scenario picked while it is in flight is replaced by it.
+    await page.waitForSelector('img[src^="data:image/png"]', { timeout: 120_000 });
+    await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
     for (const { slug, plot, strip } of SHOWCASES) {
       await runShowcase(page, slug);
       const failures = await check(page, plot, strip);
