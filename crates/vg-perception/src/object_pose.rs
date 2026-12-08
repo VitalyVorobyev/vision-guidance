@@ -15,6 +15,14 @@
 //!   explicit ambiguity verdict: every refined pose is re-checked with dense edge samples, and
 //!   the result is ambiguous unless the best distinct runner-up leaves clearly more model
 //!   edges unexplained.
+//! * A model with a measured tolerance ([`ObjectModel::tolerance_m`], mesh-derived models)
+//!   is not held to an exact-model fit: projected at the object's range, the tolerance is
+//!   added in quadrature to the `Degraded` residual threshold and to the verification
+//!   tolerance, and in the covariance floor (position, and orientation over the model's
+//!   radius). A model whose edges pin its yaw only weakly ([`ObjectModel::yaw_edge_fraction`]
+//!   below [`WEAK_YAW_EDGE_FRACTION`]) gets yaw-turned copies of its best detection refined
+//!   and verified, and a 2° instead of 10° distinctness rule for the ambiguity verdict. Models
+//!   without these fields are handled exactly as before.
 
 use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
@@ -173,6 +181,17 @@ pub struct SupportPlaneHint {
 /// Most hypotheses a detection reports in [`ObjectDetectOutcome::candidates`].
 pub const DETECT_CANDIDATES: usize = 4;
 
+/// A model whose [`ObjectModel::yaw_edge_fraction`] is below this has a weakly pinned yaw:
+/// the detector tests yaw-turned copies of its best pose and counts poses more than
+/// [`WEAK_YAW_DISTINCT_DEG`] apart as distinct.
+pub const WEAK_YAW_EDGE_FRACTION: f64 = 0.35;
+/// Yaw step of the weak-yaw sweep (deg); [`WEAK_YAW_SWEEP_STEPS`] steps each way reach ±12°,
+/// beyond half the chamfer search's default yaw step (15°).
+const WEAK_YAW_SWEEP_STEP_DEG: f64 = 3.0;
+const WEAK_YAW_SWEEP_STEPS: u32 = 4;
+/// Rotation (deg) beyond which two detections of a weak-yaw model are distinct.
+const WEAK_YAW_DISTINCT_DEG: f64 = 2.0;
+
 /// One refined detection hypothesis as the detector ranked it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetectHypothesis {
@@ -231,6 +250,11 @@ impl Cam {
             cx: k.cx,
             cy: k.cy,
         })
+    }
+
+    /// Mean focal length (px).
+    fn focal_px(&self) -> f64 {
+        0.5 * (self.fx + self.fy)
     }
 
     fn project(&self, p: &Vector3<f64>) -> Option<[f64; 2]> {
@@ -736,7 +760,12 @@ fn track_with_cam(
         } else {
             scale * scale
         };
-        let floor = floor_covariance(&pose, cfg.floor_pos_m, cfg.floor_rot_rad);
+        let tol = ModelTolerance::of(model, cam.focal_px(), &pose);
+        let floor = floor_covariance(
+            &pose,
+            widen(cfg.floor_pos_m, tol.pos_m),
+            widen(cfg.floor_rot_rad, tol.rot_rad),
+        );
         let cov = info.try_inverse().map_or_else(
             || Matrix6::repeat(1.0),
             |inv| inv * (cfg.covariance_scale * sigma2) + floor,
@@ -760,7 +789,8 @@ fn track_with_cam(
         };
         let state = if n_samples < cfg.min_samples || inlier_ratio < cfg.lost_inlier_ratio {
             ObjectTrackState::Lost
-        } else if inlier_ratio < cfg.degraded_inlier_ratio || residual_px > cfg.degraded_residual_px
+        } else if inlier_ratio < cfg.degraded_inlier_ratio
+            || residual_px > widen(cfg.degraded_residual_px, tol.px)
         {
             ObjectTrackState::Degraded
         } else {
@@ -800,6 +830,8 @@ fn verify_misses(
         ..*cfg
     };
     let (samples, _) = visible_samples(model, cam, pose, &dense);
+    let tol = ModelTolerance::of(model, cam.focal_px(), pose);
+    let tolerance_px = widen(cfg.verify_tolerance_px, tol.px);
     let mut misses = 0;
     let mut n = 0;
     for smp in &samples {
@@ -815,20 +847,53 @@ fn verify_misses(
         let bright_c = smp.bright_obj.map(|b| pose.transform_vector(&b));
         let polarity = expected_polarity(cam, &xc, bright_c, u, normal);
         let cands = with_polarity(
-            search_normal(
-                img,
-                u,
-                normal,
-                cfg.verify_tolerance_px + 1.0,
-                cfg.min_gradient,
-            ),
+            search_normal(img, u, normal, tolerance_px + 1.0, cfg.min_gradient),
             polarity,
         );
-        if !cands.iter().any(|c| c.0.abs() <= cfg.verify_tolerance_px) {
+        if !cands.iter().any(|c| c.0.abs() <= tolerance_px) {
             misses += 1;
         }
     }
     (n, misses)
+}
+
+/// A model's tolerance ([`ObjectModel::tolerance_m`]) at a pose: as an image distance at the
+/// object's range (px), an object position (m) and an orientation over the model's radius
+/// (rad). Every field is `None` for a model without a tolerance.
+#[derive(Clone, Copy, Debug)]
+struct ModelTolerance {
+    px: Option<f64>,
+    pos_m: Option<f64>,
+    rot_rad: Option<f64>,
+}
+
+impl ModelTolerance {
+    fn of(model: &ObjectModel, focal_px: f64, cam_se3_obj: &Isometry3<f64>) -> Self {
+        let Some(t) = model.tolerance_m else {
+            return Self {
+                px: None,
+                pos_m: None,
+                rot_rad: None,
+            };
+        };
+        let range = cam_se3_obj.translation.vector.z.max(0.05);
+        let radius = model
+            .positions_obj_m
+            .iter()
+            .map(|p| p.norm())
+            .fold(0.0_f64, f64::max)
+            .max(0.01);
+        Self {
+            px: Some(focal_px * t / range),
+            pos_m: Some(t),
+            rot_rad: Some(t / radius),
+        }
+    }
+}
+
+/// `base` widened by a tolerance term in quadrature (`base` itself without one).
+fn widen(base: f64, term: Option<f64>) -> f64 {
+    term.map_or(base, |t| base.hypot(t))
 }
 
 /// Object-centred accuracy floor (`σ_p` per axis at the object origin, `σ_r` about it) as a
@@ -1358,6 +1423,34 @@ pub fn refine_and_verify_object_pose(
         }
         rank(&mut refined);
     }
+    // A part whose yaw only a few details pin (a near body of revolution: most edges slide
+    // along themselves when it turns) converges to a wrong yaw a few degrees off as readily
+    // as to the right one, and the tracker's search radius does not reach the details. Test
+    // yaw-turned copies of the best pose explicitly, as for the near-symmetric copies above.
+    let weak_yaw = model
+        .yaw_edge_fraction
+        .is_some_and(|f| f < WEAK_YAW_EDGE_FRACTION);
+    if weak_yaw && let Some((best, _)) = refined.first().cloned() {
+        let tight = ObjectTrackerConfig {
+            search_radius_px: cfg.refine_radius_px * 2.0,
+            ..*cfg
+        };
+        for k in 1..=WEAK_YAW_SWEEP_STEPS {
+            for sign in [1.0, -1.0] {
+                let rot = UnitQuaternion::from_axis_angle(
+                    &Vector3::z_axis(),
+                    sign * f64::from(k) * WEAK_YAW_SWEEP_STEP_DEG.to_radians(),
+                );
+                let prior =
+                    best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
+                let out = track_with_cam(img, &cam, model, &prior, &tight, 2);
+                let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
+                refined.push((out, misses));
+                n_refined += 1;
+            }
+        }
+        rank(&mut refined);
+    }
 
     let Some((mut best, best_misses)) = refined.first().cloned() else {
         return Ok(ObjectDetectOutcome {
@@ -1372,10 +1465,17 @@ pub fn refine_and_verify_object_pose(
         });
     };
     let sym = model.symmetry_transforms();
+    // Two poses a few degrees apart are the same detection, unless the yaw is weakly pinned:
+    // then a competing yaw is exactly the alternative the verdict must weigh.
+    let distinct_deg = if weak_yaw {
+        WEAK_YAW_DISTINCT_DEG
+    } else {
+        10.0
+    };
     let distinct_from = |a: &ObjectTrackOutcome, o: &ObjectTrackOutcome| {
         sym.iter().all(|s| {
             let d = (a.camera_se3_object * s).inverse() * o.camera_se3_object;
-            d.translation.vector.norm() > 0.005 || d.rotation.angle() > 10f64.to_radians()
+            d.translation.vector.norm() > 0.005 || d.rotation.angle() > distinct_deg.to_radians()
         })
     };
     let distinct = |o: &ObjectTrackOutcome| distinct_from(&best, o);
@@ -1430,6 +1530,22 @@ mod tests {
         assert!(!c.is_empty());
         assert!((18.0 + c[0].0 - 20.3).abs() < 0.3, "{c:?}");
         assert!(c[0].1 > 0.0, "dark-to-bright polarity");
+    }
+
+    #[test]
+    fn model_tolerance_widens_thresholds_in_quadrature_only_when_present() {
+        assert_eq!(widen(0.5, None).to_bits(), 0.5_f64.to_bits());
+        assert!((widen(0.5, Some(1.2)) - 1.3).abs() < 1e-12);
+        let (f, pose) = (1040.0, Isometry3::translation(0.0, 0.0, 0.45));
+        let dome = ObjectModel::builtin(vg_core::WorkpieceAssetId::DomeFixture);
+        let t = ModelTolerance::of(dome, f, &pose);
+        assert!(t.px.is_none() && t.pos_m.is_none() && t.rot_rad.is_none());
+        let housing = ObjectModel::builtin(vg_core::WorkpieceAssetId::TurnedHousing);
+        let tol = housing.tolerance_m.unwrap();
+        let t = ModelTolerance::of(housing, f, &pose);
+        assert!((t.px.unwrap() - f * tol / 0.45).abs() < 1e-12);
+        assert_eq!(t.pos_m, Some(tol));
+        assert!(t.rot_rad.unwrap() > 0.0 && t.rot_rad.unwrap() < tol / 0.05);
     }
 
     #[test]
