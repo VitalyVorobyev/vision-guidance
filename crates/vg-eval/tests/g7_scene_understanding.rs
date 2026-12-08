@@ -207,3 +207,72 @@ fn a_proposal_only_narrows_the_search_and_never_becomes_a_pose() {
     // The latency includes the proposer's and grows with the work done.
     assert!(r.modelled_latency_s >= 0.1);
 }
+
+fn json_keys(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, c) in m {
+                out.push(k.clone());
+                json_keys(c, out);
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|c| json_keys(c, out)),
+        _ => {}
+    }
+}
+
+/// ADR 0010 / 0017: the survey export carries no truth. The key set of a scene record is
+/// pinned, and none of the forbidden keys appears anywhere in the index.
+#[test]
+fn survey_export_is_truth_free() {
+    let dir = std::env::temp_dir().join(format!("vg_survey_export_{}", std::process::id()));
+    let base = ScenarioConfig::preset(ScenarioId::G7ClutterClassical);
+    let index = vg_eval::object_scene::write_survey_scenes(
+        &dir,
+        "t",
+        &base,
+        FIXTURE_BASE_SEED,
+        2,
+        &WorkpieceLibrary::builtin_only(),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let keys: Vec<&str> = json["scenes"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "block_means",
+            "height",
+            "id",
+            "image",
+            "split",
+            "target",
+            "width"
+        ]
+    );
+    let mut all = Vec::new();
+    json_keys(&json, &mut all);
+    for forbidden in [
+        "pose",
+        "table_pose_obj",
+        "scene",
+        "shape",
+        "boundary",
+        "truth",
+        "distractors",
+        "render",
+        "seed",
+    ] {
+        assert!(!all.iter().any(|k| k == forbidden), "{forbidden}");
+    }
+    assert_eq!(index.scenes.len(), 2);
+    assert_eq!(index.scenes[1].split, "heldout");
+    assert!(dir.join(&index.scenes[0].image).is_file());
+    std::fs::remove_dir_all(&dir).ok();
+}
