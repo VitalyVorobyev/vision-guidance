@@ -9,6 +9,7 @@ import type { SectionProps } from "./shared";
 const BUILTINS: WorkpieceEntry[] = [
   { id: "dome_fixture", title: "dome fixture", builtin: true },
   { id: "bead_snowflake", title: "bead snowflake", builtin: true },
+  { id: "turned_housing", title: "turned housing", builtin: true },
 ];
 
 /** The G7 workpiece: built-ins plus the server's local, uncommitted models. */

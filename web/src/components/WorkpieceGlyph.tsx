@@ -14,6 +14,7 @@ export type WorkpieceShapeKind =
   | "curved_variable_gap"
   | "dome_fixture"
   | "bead_snowflake"
+  | "turned_housing"
   | "generic_workpiece";
 
 export function ShapeThumbnail({
@@ -232,6 +233,24 @@ export function ShapeThumbnail({
           </g>
         </svg>
       );
+    case "turned_housing":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Turned housing from above: flange with a milled flat (bottom), body, cap, a boss */}
+          <path
+            d="M 15.6 28.4 A 13 13 0 1 1 32.4 28.4 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <circle cx={24} cy={18} r={9} fill="currentColor" fillOpacity={0.22} stroke="currentColor" strokeWidth={1.3} />
+          <circle cx={24} cy={18} r={4.2} fill="currentColor" fillOpacity={0.3} stroke="currentColor" strokeWidth={1.1} />
+          <circle cx={34.5} cy={12.5} r={1.6} fill="currentColor" fillOpacity={0.35} stroke="currentColor" strokeWidth={1} />
+          <line x1={15.6} y1={28.4} x2={32.4} y2={28.4} stroke="#38bdf8" strokeWidth={1.6} strokeLinecap="round" />
+        </svg>
+      );
     case "curved_variable_gap":
       return (
         <svg viewBox="0 0 48 36" className={className} aria-hidden>
@@ -281,16 +300,22 @@ export function ShapeThumbnail({
   }
 }
 
+const BUILTIN_GLYPHS: readonly WorkpieceShapeKind[] = ["dome_fixture", "bead_snowflake", "turned_housing"];
+
 /** Glyph of a G7 workpiece asset: the built-ins have their own, any other slug a neutral block. */
 export function workpieceGlyph(assetId: string): WorkpieceShapeKind {
-  return assetId === "dome_fixture" || assetId === "bead_snowflake" ? assetId : "generic_workpiece";
+  const builtin = BUILTIN_GLYPHS.find((g) => g === assetId);
+  return builtin ?? "generic_workpiece";
 }
 
-/** The workpiece thumbnail of a scenario. G7 has its own glyphs: dome fixture or bead snowflake. */
+/** The workpiece thumbnail of a scenario. G7 has its own glyphs: dome fixture, bead snowflake or turned housing. */
 export function shapeFor(sc: Pick<ScenarioDescriptor, "slug" | "experiment">): WorkpieceShapeKind {
   const slug = sc.slug;
   const family = scenarioFamily(slug, sc);
-  if (family === "object_follow") return slug.includes("snowflake") ? "bead_snowflake" : "dome_fixture";
+  if (family === "object_follow") {
+    if (slug.includes("snowflake")) return "bead_snowflake";
+    return slug.includes("housing") ? "turned_housing" : "dome_fixture";
+  }
   return slug.includes("lap_joint")
     ? "lap_joint"
     : slug.includes("fillet_corner")

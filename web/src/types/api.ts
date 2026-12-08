@@ -619,7 +619,7 @@ export interface RunResponse {
 }
 
 /**
- * A G7 workpiece slug: a built-in asset (`dome_fixture`, `bead_snowflake`) or a local one
+ * A G7 workpiece slug: a built-in asset (`dome_fixture`, `bead_snowflake`, `turned_housing`) or a local one
  * (`[a-z0-9_-]+`) from the server's `--workpiece-dir` (`vg_core::WorkpieceRef`).
  */
 export type WorkpieceAssetId = string;
