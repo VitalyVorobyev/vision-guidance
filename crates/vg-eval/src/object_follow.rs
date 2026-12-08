@@ -590,7 +590,7 @@ impl<'a> ObjectFollowMode<'a> {
             platforms: vec![(self.spec.platform, s.true_world_se3_object)],
             shadows: self.spec.shadows,
         };
-        let img = render_mesh_scene(
+        let mut img = render_mesh_scene(
             &self.cache,
             k.cell.render_context(),
             &s.poses.world_se3_cam_eih,
@@ -610,10 +610,13 @@ impl<'a> ObjectFollowMode<'a> {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 dn: k.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8,
             });
-        match full.or(self.spec.occluder) {
-            Some(o) if s.t_sim >= o.start_s && s.t_sim <= o.end_s => paint_occluder(&img, &o),
-            _ => img,
+        if let Some(o) = full.or(self.spec.occluder)
+            && s.t_sim >= o.start_s
+            && s.t_sim <= o.end_s
+        {
+            paint_occluder(&mut img, &o);
         }
+        img
     }
 
     /// Prior for frame-to-frame tracking: the follower's filter predicted to the capture time,
@@ -822,10 +825,10 @@ impl<'a> ObjectFollowMode<'a> {
     }
 }
 
-/// The image with `o.rect_frac` painted at `o.dn`.
-fn paint_occluder(img: &Image<u8>, o: &FollowOccluder) -> Image<u8> {
+/// Paint `o.rect_frac` of the image at `o.dn`.
+fn paint_occluder(img: &mut Image<u8>, o: &FollowOccluder) {
     let (w, h) = (img.width(), img.height());
-    let mut data = img.data().to_vec();
+    let data = img.data_mut();
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -841,7 +844,6 @@ fn paint_occluder(img: &Image<u8>, o: &FollowOccluder) -> Image<u8> {
     for v in v0..v1 {
         data[v * w + u0..v * w + u1].fill(o.dn);
     }
-    Image::from_vec(w, h, data).expect("same size")
 }
 
 /// Camera-inset overlay: the fitted model edges and the matched / rejected edge samples.
