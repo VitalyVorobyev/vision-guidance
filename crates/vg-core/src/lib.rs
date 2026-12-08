@@ -4,6 +4,8 @@
 pub mod bridge;
 pub mod error;
 pub mod frames;
+pub mod mesh_raster;
+pub mod object_model;
 pub mod rng;
 pub mod stats;
 pub mod types;
@@ -11,6 +13,11 @@ pub mod types;
 pub use bridge::CalibrationBridge;
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
+pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
+pub use object_model::{
+    EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
+    WorkpieceAssetId,
+};
 pub use rng::DeterministicRng;
 pub use types::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
