@@ -42,7 +42,7 @@ vg-core, vg-sim, vg-control, vg-eval ──> vg-wasm ── wasm-bindgen ──>
 | `web/` | Guidance Studio: React + `@vitavision/*` workbench (`Studio \| Vision Lab \| Editor \| Compare \| Trials \| Sweep`) that replays runs computed by `vg-server` and inspects frozen/live ML proposals. Holds no simulation or perception logic. |
 | `ml/` | Optional `uv`-managed Python sidecar for region priors. Runs real models offline (SAM 3, SAM 2.1, DINOv3; optional `learned` extra) to write frozen prior files (roadmap track 3, ADR 0010), and also serves `vg-ml-server` (`GET /health`, `POST /propose`) for interactive Vision Lab use; the default install has only a NumPy threshold backend. Not needed to build or test the Rust workspace. |
 
-`vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and maps request fields onto `ObjectMotion` / `CalibrationMismatch`. It reaches `vg-control` types only through `vg-eval` re-exports and does not depend on `vg-perception`.
+`vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and builds arm occluders with `vg_sim::arm_capsules_for`. Request fields become a `vg_eval::ScenarioOverrides` (see below); the server does not edit a `ScenarioConfig` itself. It reaches `vg-control` types only through `vg-eval` re-exports and does not depend on `vg-perception`.
 
 Notice the strict separation:
 - `vg-perception` and `vg-control` **never** depend on `vg-sim`. They consume `ObservationEnvelope<T>` and `AssumedCalibration` from `vg-core` only.
@@ -51,6 +51,35 @@ Notice the strict separation:
 - **Learned models run in the optional Python sidecar only** ([ADR 0010](adr/0010-offline-learned-prior-protocol.md)). In benchmark studies, the `uv`-managed sidecar (`ml/`, optional `learned` extra) runs real models (SAM 2.1, SAM 3, DINOv3) offline on PNG images written by `vg-cli learned-scenes` and writes frozen `PriorProposal` files plus a provenance manifest under `assets/priors/learned/`; Rust replays them (`JsonFilePriorProvider`, `vg_eval::learned_study`), refines them classically, and scores them. For interactive exploration in Guidance Studio (`Vision Lab`), `vg-server` can optionally proxy single-frame grayscale images and operator prompts (`--ml-url`, default `http://127.0.0.1:8765`) to a locally running `vg-ml-server`, refine the live proposal classically, and launch closed-loop guidance via `ExternalPriorMode::InlinePrior`. No Rust crate depends on Python, torch or ONNX, and CI loads no model. The sidecar sees an image and an operator-style prompt, never pose, shape or calibration. The older files `assets/priors/e2_textured_prior.json` and `e6_variant_prior.json` remain a truth-perturbed simulation written by `vg-eval` (`provider = "truth_perturbed_sim"`). An HTTP transport (`vg-perception --features ml-bridge`) also exists.
 - `vg-wasm` is the WebAssembly boundary of the book's live demos ([ADR 0011](adr/0011-wasm-demo-boundary.md)). It is a leaf: it exposes `run_pose_reach` (tier A) and the DLS resolver along a joint sweep through a typed JS API and implements no control, kinematics or simulation of its own. The demos in `book/src/demos/` only draw its results. A native-vs-wasm parity check (`book/check-demo-parity.sh`) runs in the `book` CI job.
 - `vg_eval::PerturbedMaskPriorProvider` lives in `vg-eval` (moved out of `vg-perception` in M1 / `H5`), so `vg-perception` contains zero truth-fed simulation components. `vg-eval` projects a truth polygon into the image and degrades it before passing the noisy prior into classical refinement; its `confidence` is derived from realized perturbation RMS (`H21`).
+
+## Module layouts: scenarios, server, CLI
+
+**`vg-eval/src/scenarios/`** holds the scenario catalog. One static registry replaces the per-scenario `match` tables.
+
+| File | Holds |
+|---|---|
+| `id.rs` | `ScenarioId` (with serde aliases and `LEGACY_SLUGS`), `ScenarioFamily` (E0–E6, G1), `ScenarioCategory`; `slug`, `family`, `category` and `from_slug` read the registry. |
+| `registry.rs` | `pub static SCENARIOS: &[ScenarioSpec]`, one entry per scenario in catalog order: `{ id, slug, family, category, title, description, goal, extra_criteria, preset: fn() -> ScenarioConfig }`. `ScenarioId::spec()` is a `const fn` lookup. |
+| `config.rs` | `ScenarioConfig` and its sub-configs (`LaserRunConfig`, `AcceptanceGate`, `ShapePreset`, `ControllerMode`, `ExternalPriorMode`). `ScenarioConfig::preset(id)` calls the registry entry's constructor. |
+| `presets/{e0,e1,e2,e3,e4,e5,e6,g1}.rs` | One constructor per scenario, plus the family helpers (`presets/mod.rs::base` is the shared E0 base). |
+| `validate.rs` | `ScenarioConfig::validate`, the only bounds check for presets, editor files, CLI configs and request overrides. |
+| `overrides.rs` | `ScenarioOverrides`: the optional run-request knobs, `apply` (set fields, validate, then reject knobs of another family) and `build(id)`. Used by `vg-server` (`RunRequest::overrides`), `vg-cli run` / `pose-reach-mc` / `compare` and `vg-wasm` (`PoseReachOptions::overrides`). |
+| `catalog.rs` | `ScenarioDescriptor`, `list_scenarios` (iterates `SCENARIOS`), success criteria, scheduled events, pipeline stages, `guidance_law_catalog`. |
+
+A new scenario is one `ScenarioId` variant, one `SCENARIOS` entry and one preset constructor (a new family gets a `presets/<family>.rs` and a `ScenarioFamily` variant). `tests/scenario_json_compat.rs` pins every preset's `ScenarioConfig` JSON and every descriptor JSON byte for byte.
+
+**`vg-server/src/`**: `lib.rs` holds the module table, the public re-exports, the public limits and `build_router`.
+
+| File | Holds |
+|---|---|
+| `wire.rs` | Request and response types (the JSON wire shape), `RunRequest::overrides`. |
+| `error.rs` | `ApiError` (`error`, optional `validation_errors`) and `From<OverrideError>`. |
+| `state.rs` | `AppState`, the LRU run store, cached runs and their frame cache. |
+| `scene.rs` | Cell, stereo rig, link frames and workpiece geometry for the Studio; run responses; the `t = 0` scene preview. |
+| `render.rs` | Per-step frame images (captured tracker input or re-render), PNG encoding, cell textures. |
+| `routes/{runs,pose_reach,compare_sweep,learned,l4,mapmaker,robot,cell}.rs` | The handlers, one module per API area. |
+
+**`vg-cli/src/`**: `main.rs` holds `Cli`, the `Command` enum and dispatch. `cmd/<subcommand>.rs` holds each subcommand's `#[derive(Args)]` struct and `run`. `args.rs` holds the typed flag values (`clap::ValueEnum`s for controller, shading, stereo rig, estimator and split; value parsers for scenario, law, tier, study kind and tilt). `print.rs` prints run summaries.
 
 ## Pose reach and guidance laws (G1)
 
