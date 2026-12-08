@@ -10,11 +10,16 @@ This file lists the concrete work that is queued. It is the source of truth; eve
 
 IDs are stable. A closed item keeps its row, with status `done` and the PR. When you close an item, update this file, `status.md` and the issue in the same PR.
 
-## Next up (4-Phase Plan after M2 & Calibrated Stereo)
+## Next up
 
-Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`)**, **Phase 2 (`F23`)**, **Phase 3 (`F24`/`R2`/`T6`)**, and **Phase 4 (`F25`, `4a–4c`: `SIM-0012`–`0014`)** are complete. Next up:
+Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`)**, **Phase 2 (`F23`)**, **Phase 3 (`F24`/`R2`/`T6`)** and **Phase 4 (`F25`, `4a–4c`: `SIM-0012`–`0014`)** are complete; G7 (`F26`) runs at tier B. Next up, in order:
 
-1. **Later (`R3`, `T7`, `T8`, `Q8`):** Tier R real camera capture replay, remaining open calibration/robustness items (`F1–F6`, `F11–F14`, `T1` stereo uncertainty), contour-regularized sub-2 mm `L4` transfer, and embedded i.MX95 deployment/timing (`E2`→`E4`).
+1. **G7 at tier C (`F26`).** Render the wrist image from the full-resolution GLB with the existing Blender tier C pipeline (`vg-cli export-blender`, `scripts/render_tier_c_blender.py`), so the tracker no longer sees the simplified model it matches. Re-measure the G7 gates on those frames.
+2. **Oblique-view cast-shadow bias in the G7 tracker (`F26`).** The tracker's cast-shadow bias grows below about 72° camera elevation (`status.md`, G7 caveats; the presets look down at 80°). Measure it over elevation and remove it or carry it in the covariance.
+3. **`F27` learned cold-start proposer** ([#96](https://github.com/VitalyVorobyev/vision-guidance/issues/96)), only if tier C shows the classical chamfer detector failing.
+4. **`F28` second tier C generator** (Isaac Sim Replicator or Cosmos Transfer, from the NVIDIA stack assessment in [`research.md`](research.md)), beside Blender Cycles.
+5. **`F16`** (arm and tool in the default tier B shading), then **`R3`** real replay data and the embedded track (`T8`: `E2` → `E3` → `E4`).
+6. **Later (`R3`, `T7`, `T8`, `Q8`):** Tier R real camera capture replay, remaining open calibration/robustness items (`F1–F6`, `F11–F14`, `T1` stereo uncertainty), contour-regularized sub-2 mm `L4` transfer, and embedded i.MX95 deployment/timing (`E2`→`E4`).
 
 ## Defects (H)
 
@@ -108,6 +113,7 @@ Milestones **M1**, **M2**, **Calibrated Stereo (`F19–F22`)**, **Phase 1 (`C11`
 | F25 | Modern ML & control research tracks: `Perception Encoder` vs. `DINOv3` `L4` Tier C transfer + Stage-2 ROI zoom (`SIM-0012`, `SIM-0014`), uncertainty/timing + `BoundMPC`/`FovGovernor`/`AdaptiveIbvs` (`SIM-0013`; `AdaptiveIbvs` removed in `C12` after `22/30` vs `23/30` for fixed IBVS), `L3/Q3a` sequence tracking, `Q9` Tier C Cycles brushed-steel stereo, `MEANDER MapMaker` (`LIT-003`) supervisory UI/API, and Continual RSI harness (`scripts/rsi_loop.py`). | phase 4, research | ml, perception, control | L | done (Phase 4a–4c) | — |
 | F26 | G7: detect, track and follow a moving CAD-known 3D workpiece (`dome_fixture`, `bead_snowflake`): simplified analytic models, 6-DoF platform motion, tier B mesh renderer, model-based edge tracker and chamfer detector with an honest 6×6 covariance, SE(3) filter, PBVS + feedforward follower, four showcases, Studio demo ([ADR 0016](dev/adr/0016-3d-object-model-tracking-and-following.md)). Feedforward study (10/10, `p = 0.002`) and N = 50 cold-start study (0/100 confidently wrong) done. Remaining: tier C renders of the GLBs, oblique-view shadow bias. | roadmap G7 | core, sim, perception, control, eval, server, web | L | in progress | — |
 | F27 | Optional learned cold-start proposer for G7 (FoundationPose or similar) behind ADR 0010's frozen-file protocol, as an `ml/` sidecar; CI never loads it. Check the licence first. | NVIDIA stack assessment, ADR 0016 | ml, perception | M | open | [#96](https://github.com/VitalyVorobyev/vision-guidance/issues/96) |
+| F28 | Optional second tier C generator: Isaac Sim Replicator or Cosmos Transfer beside Blender Cycles (`R2`, `T6`), if a GPU host becomes available, for more material, lighting and clutter variation in learned-perception studies. Output goes to the existing replay-dataset format and is replayed deterministically in Rust; Blender stays the reference generator. | NVIDIA stack assessment ([`research.md`](research.md)) | sim, ml | M | open | — |
 
 ## Re-baselined gates
 
