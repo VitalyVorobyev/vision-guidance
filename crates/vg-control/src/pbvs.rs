@@ -245,6 +245,44 @@ fn estimate_world_se3_object_3d(
     Ok(Some(Isometry3::from_parts(Translation3::from(trans), rot)))
 }
 
+/// Pose error of the assumed current camera with respect to a desired camera pose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPoseError {
+    /// Forward kinematics `base_se3_tool0` at `q`.
+    pub base_se3_tool0: Isometry3<f64>,
+    /// Assumed hand-eye transform `tool0_se3_cam`.
+    pub assumed_tool0_se3_cam: Isometry3<f64>,
+    /// Assumed current camera pose `world_se3_cam`.
+    pub assumed_world_se3_cam_now: Isometry3<f64>,
+    /// Translation of `cam_se3_cam_goal` (current camera frame, m).
+    pub p_err: Vector3<f64>,
+    /// Rotation vector of `cam_se3_cam_goal` (current camera frame, rad).
+    pub r_err: Vector3<f64>,
+}
+
+/// Error `cam_se3_cam_goal` of the assumed camera pose (forward kinematics through the assumed
+/// hand-eye transform) with respect to `desired_world_se3_cam`.
+#[must_use]
+pub fn cartesian_pose_error_cam(
+    model: &RobotModel,
+    q: &[f64],
+    assumed: &AssumedCalibration,
+    desired_world_se3_cam: &Isometry3<f64>,
+) -> CameraPoseError {
+    let base_se3_tool0 = model.tcp_pose(q);
+    let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+    let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
+
+    let cam_se3_cam_goal = assumed_world_se3_cam_now.inverse() * desired_world_se3_cam;
+    CameraPoseError {
+        base_se3_tool0,
+        assumed_tool0_se3_cam,
+        assumed_world_se3_cam_now,
+        p_err: cam_se3_cam_goal.translation.vector,
+        r_err: cam_se3_cam_goal.rotation.scaled_axis(),
+    }
+}
+
 /// Proportional Cartesian law driving the assumed camera pose (forward kinematics through
 /// the assumed hand-eye transform) toward `desired_world_se3_cam`.
 ///
@@ -259,13 +297,13 @@ pub fn cartesian_pose_twist(
     gain_pos: f64,
     gain_rot: f64,
 ) -> ([f64; 6], f64, f64) {
-    let base_se3_tool0 = model.tcp_pose(q);
-    let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-    let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
-
-    let cam_se3_cam_goal = assumed_world_se3_cam_now.inverse() * desired_world_se3_cam;
-    let p_err = cam_se3_cam_goal.translation.vector;
-    let r_err = cam_se3_cam_goal.rotation.scaled_axis();
+    let CameraPoseError {
+        base_se3_tool0,
+        assumed_tool0_se3_cam,
+        p_err,
+        r_err,
+        ..
+    } = cartesian_pose_error_cam(model, q, assumed, desired_world_se3_cam);
 
     let pos_err_mm = m_to_mm(p_err.norm());
     let rot_err_deg = r_err.norm().to_degrees();

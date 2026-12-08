@@ -184,6 +184,53 @@ pub struct ObservationEnvelope<T> {
     pub payload: Option<T>,
 }
 
+/// Lifecycle of a model-based 3D object track (G7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectTrackState {
+    /// Cold-start detection result (global search), not yet refined by tracking.
+    #[default]
+    Detecting,
+    /// Healthy edge-based tracking.
+    Tracked,
+    /// Tracking with few inliers or a high residual: usable with inflated covariance.
+    Degraded,
+    /// Track lost; the next frame goes back to detection.
+    Lost,
+}
+
+impl ObjectTrackState {
+    /// Whether the pose may drive control.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        matches!(self, Self::Detecting | Self::Tracked | Self::Degraded)
+    }
+}
+
+/// 6-DoF pose of a known 3D workpiece model measured in one camera frame (G7).
+///
+/// Covariance convention: a left perturbation in the camera frame,
+/// `p_true = p̂ + δp`, `R_true = Exp(δθ)·R̂`, with tangent order `[δp (m); δθ (rad)]`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObjectPoseObservation {
+    /// Which model was fitted.
+    pub object_id: crate::object_model::WorkpieceAssetId,
+    /// Estimated `camera_se3_object`.
+    pub camera_se3_object: Isometry3<f64>,
+    /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²).
+    pub covariance: [[f64; 6]; 6],
+    /// Share of sampled model edge points with an accepted image match.
+    pub inlier_ratio: f64,
+    /// Robust RMS of inlier residuals along the edge normals (px).
+    pub residual_px: f64,
+    /// Number of visible model edge samples searched.
+    pub n_samples: usize,
+    /// Index of the symmetry transform the estimate was resolved to (`0` without symmetry).
+    pub symmetry_index: u32,
+    /// Track state of the producing tracker.
+    pub track_state: ObjectTrackState,
+}
+
 /// Coplanar or 3D point-feature observation used by PBVS/IBVS/Hybrid 2.5D guidance.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PointSetObservation {
