@@ -1,7 +1,8 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import { gatesOf, isLaserRun, scenarioMeta } from "../lib/runModel";
+import { gatesOf, scenarioMeta } from "../lib/runModel";
+import { familyFlags, runFamily } from "../lib/runFamily";
 import {
   TRACK_PHASE_COLOUR,
   TRACK_PHASE_LABEL,
@@ -491,7 +492,7 @@ function GoalCard({ run }: { run: RunResponse }) {
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
-  const laser = isLaserRun(run);
+  const { laser } = familyFlags(runFamily(run));
   const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
   const gates = gatesOf(run);
   const lastStep = run.log.steps[run.log.steps.length - 1];
@@ -632,7 +633,7 @@ export function TaskTab() {
   }
   const step = runData.log.steps[stepIndex];
   const meta = scenarioMeta(scenarios, runData, activeScenario);
-  const laser = isLaserRun(runData);
+  const { laser } = familyFlags(runFamily(runData));
   const of = runData.object_follow;
   const follow: [number, number] | undefined = of
     ? [finiteOrNaN(of.follow_pos_mm[stepIndex]), finiteOrNaN(of.follow_rot_deg[stepIndex])]

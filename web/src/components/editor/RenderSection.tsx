@@ -1,3 +1,4 @@
+import { configFamily, familyFlags } from "../../lib/runFamily";
 import type { SectionProps } from "./shared";
 import { Badge, Field, Section, Slider, Switch } from "@vitavision/ui";
 import type { PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset, PhotometricPolarization } from "../../types/api";
@@ -20,7 +21,7 @@ const DEFAULT_PHOTOMETRIC_CONFIG: PhotometricConfig = {
 };
 
 export function RenderSection({ draft, update }: SectionProps) {
-  const isLaser = draft.id.startsWith("e5_");
+  const isLaser = familyFlags(configFamily(draft)).laser;
 
   return (
     <Section title="Render Appearance & Contrast">

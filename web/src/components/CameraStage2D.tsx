@@ -16,8 +16,8 @@ import { Badge } from "@vitavision/ui";
 import { Loader2 } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useDelayedFlag } from "../lib/useDelayedFlag";
-import { isLaserRun } from "../lib/runModel";
-import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, isObjectFollowRun, trackPhase } from "../lib/objectFollow";
+import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, trackPhase } from "../lib/objectFollow";
+import { familyFlags, runFamily } from "../lib/runFamily";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { StalePill } from "./StalePill";
 import { CameraInset } from "./CameraInset";
@@ -82,9 +82,8 @@ export function CameraStage2D() {
   const [showEpipolar, setShowEpipolar] = useState(true);
 
   const pose = runData?.pose_reach;
-  const laser = isLaserRun(runData);
+  const { laser, objectFollow: g7 } = familyFlags(runFamily(runData));
   // G7: fitted model edges and their edge matches; the other layers are empty there.
-  const g7 = isObjectFollowRun(runData);
   const seamLocked = frameData?.overlay.points.some((p) => p.valid) ?? false;
   const hasStereo = hasStereoPairForCamera(runData, activeCamera);
   const baselineMm = stereoBaselineMm(runData, activeCamera);

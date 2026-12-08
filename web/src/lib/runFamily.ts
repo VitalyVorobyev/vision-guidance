@@ -1,0 +1,50 @@
+/**
+ * Which runner family a scenario or run belongs to, and the few capabilities components branch
+ * on. One place instead of `startsWith("e5_")` / `run.object_follow != null` checks scattered
+ * over the views. Pure; the server stays the source of truth for what a run contains.
+ */
+
+import type { RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+
+/** `contour`: E0-E4/E6 contour following; `laser`: E5 triangulation; `pose_reach`: G1; `object_follow`: G7. */
+export type RunFamily = "contour" | "laser" | "pose_reach" | "object_follow";
+
+export interface FamilyFlags {
+  laser: boolean;
+  poseReach: boolean;
+  objectFollow: boolean;
+  /** The travelled path is the camera's (pose reach, object following), not the tool's. */
+  cameraPath: boolean;
+}
+
+export function familyFlags(family: RunFamily): FamilyFlags {
+  const poseReach = family === "pose_reach";
+  const objectFollow = family === "object_follow";
+  return { laser: family === "laser", poseReach, objectFollow, cameraPath: poseReach || objectFollow };
+}
+
+/** Family of a catalogue scenario: by the server's descriptor, or by slug from an older catalogue. */
+export function scenarioFamily(
+  slug: string,
+  meta?: Partial<Pick<ScenarioDescriptor, "experiment" | "guidance_laws">> | undefined,
+): RunFamily {
+  if (meta?.experiment === "G7" || slug.startsWith("g7_")) return "object_follow";
+  if ((meta?.guidance_laws?.length ?? 0) > 0 || slug.startsWith("g1_")) return "pose_reach";
+  if (slug.startsWith("e5_")) return "laser";
+  return "contour";
+}
+
+/** Family of a scenario config being edited. */
+export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach">): RunFamily {
+  if (cfg.id.startsWith("g7_")) return "object_follow";
+  if (cfg.pose_reach != null) return "pose_reach";
+  return cfg.id.startsWith("e5_") ? "laser" : "contour";
+}
+
+/** Family of a computed run, from what the server put in it. */
+export function runFamily(run: RunResponse | null | undefined): RunFamily {
+  if (run == null) return "contour";
+  if (run.object_follow != null || run.object_asset != null) return "object_follow";
+  if (run.pose_reach != null) return "pose_reach";
+  return run.surface_mesh != null || run.log.scenario_id.startsWith("e5_") ? "laser" : "contour";
+}

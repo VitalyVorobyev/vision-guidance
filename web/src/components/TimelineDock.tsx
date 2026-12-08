@@ -15,11 +15,11 @@ import { useGuidanceStore, type PlaybackSpeed } from "../store/useGuidanceStore"
 import {
   chartOverlays,
   gatesOf,
-  isLaserRun,
   stepAtTime,
   timelineEvents,
   type TimelineEvent,
 } from "../lib/runModel";
+import { familyFlags, runFamily } from "../lib/runFamily";
 import type { RunResponse, StepRecord } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ChartCard, type RefLine } from "./ChartCard";
@@ -385,7 +385,7 @@ function Plots({ run }: { run: RunResponse }) {
   const gates = useMemo(() => gatesOf(run), [run]);
   const events = useMemo(() => timelineEvents(run), [run]);
   const overlays = useMemo(() => chartOverlays(events), [events]);
-  const laser = isLaserRun(run);
+  const { laser } = familyFlags(runFamily(run));
 
   const model = useMemo(() => {
     const t = steps.map((s) => s.sim_time_s);

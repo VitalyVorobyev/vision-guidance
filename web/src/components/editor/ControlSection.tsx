@@ -1,3 +1,4 @@
+import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, NumberInput, Section, Slider, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
@@ -11,8 +12,8 @@ const CONTROLLER_CHOICES: { value: ControllerMode; label: string }[] = [
 ];
 
 export function ControlSection({ draft, update }: SectionProps) {
-  const isPoseReach = draft.pose_reach != null;
-  const isLaser = draft.id.startsWith("e5_");
+  const isPoseReach = familyFlags(configFamily(draft)).poseReach;
+  const isLaser = familyFlags(configFamily(draft)).laser;
 
   return (
     <div className="flex flex-col gap-4">
