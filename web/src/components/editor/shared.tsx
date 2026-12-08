@@ -1,6 +1,5 @@
 import { NumberInput, Switch, Tooltip } from "@vitavision/ui";
 import { Info } from "lucide-react";
-
 import type { LaserRunConfig, ScenarioConfig, StereoCalibrationMismatch } from "../../types/api";
 
 type UpdateDraft = (fn: (prev: ScenarioConfig) => ScenarioConfig) => void;
