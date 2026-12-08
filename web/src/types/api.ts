@@ -274,8 +274,11 @@ export interface PipelineStageMeta {
   detail: string;
 }
 
+/** Kind of a scheduled perturbation (`vg_eval::ScenarioEventKind`). */
+export type RunEventKind = "disturbance" | "dropout" | "motion";
+
 export interface RunEvent {
-  kind: string;
+  kind: RunEventKind;
   label: string;
   t_start_s: number;
   /** null for an instantaneous event. */
@@ -379,6 +382,9 @@ export interface StepRecord {
 /** Perception state of a G7 object measurement (`vg_core::ObjectTrackState`). */
 export type ObjectTrackState = "detecting" | "tracked" | "degraded" | "lost";
 
+/** SE(3) filter update of a G7 step (`vg_core::ObjectPoseUpdate`). */
+export type ObjectPoseUpdate = "initialized" | "accepted" | "rejected" | "reinitialized" | "out_of_order";
+
 /** Per-step record of a G7 object-follow run (`vg_core::ObjectPoseStep`). */
 export interface ObjectPoseStep {
   /** State of the latest delivered measurement; absent before the first or after an ambiguous detection. */
@@ -391,8 +397,8 @@ export interface ObjectPoseStep {
   est_sigma_mm_deg?: [number, number, number, number, number, number] | null;
   /** Commanded goal camera pose (assumed world); absent while the follower holds. */
   goal_world_se3_cam?: Isometry3Json | null;
-  /** `initialized`, `accepted`, `rejected`, `reinitialized`, `out_of_order`. */
-  update?: string | null;
+  /** Filter update of this step. */
+  update?: ObjectPoseUpdate | null;
   /** Normalised innovation squared of this step's update. */
   nis?: number | null;
   /** Time since the last fused measurement (s). */
@@ -455,7 +461,7 @@ export interface ExperimentLog {
   fidelity: FidelityTier;
   seed: number;
   upstream_pins: string;
-  config: Record<string, unknown>;
+  config: ScenarioConfig;
   steps: StepRecord[];
   summary: RunSummary;
   /**
@@ -628,6 +634,107 @@ export interface ObjectFollowGates {
   forbid_stop?: boolean;
   max_fov_exit_steps?: number | null;
   min_coverage_95_pct?: number | null;
+}
+
+/** Desired camera pose relative to a G7 object (`vg_eval::FollowGoal`). */
+export interface FollowGoal {
+  standoff_m: number;
+  elevation_deg: number;
+  azimuth_deg: number;
+}
+
+/** A dark rectangle painted over the wrist image during `[start_s, end_s)` (`vg_eval::FollowOccluder`). */
+export interface FollowOccluder {
+  start_s: number;
+  end_s: number;
+  /** `[u0, v0, u1, v1]` as fractions of the image size. */
+  rect_frac: [number, number, number, number];
+  dn: number;
+}
+
+/** Edge tracker and cold-start detector tuning (`vg_perception::ObjectTrackerConfig`). */
+export interface ObjectTrackerConfig {
+  sample_spacing_px: number;
+  max_samples: number;
+  search_radius_px: number;
+  refine_radius_px: number;
+  passes: number;
+  iterations: number;
+  min_gradient: number;
+  huber_k: number;
+  tukey_c: number;
+  min_scale_px: number;
+  covariance_scale: number;
+  floor_pos_m: number;
+  floor_rot_rad: number;
+  min_samples: number;
+  lost_inlier_ratio: number;
+  degraded_inlier_ratio: number;
+  degraded_residual_px: number;
+  detect_step_m: number;
+  detect_yaw_steps: number;
+  detect_refine_top: number;
+  verify_spacing_px: number;
+  verify_tolerance_px: number;
+  ambiguity_min_miss_gap: number;
+}
+
+/** SE(3) constant-velocity filter tuning (`vg_control::Se3FilterConfig`). */
+export interface Se3FilterConfig {
+  accel_psd: number;
+  ang_accel_psd: number;
+  init_vel_sigma_m_s: number;
+  init_ang_vel_sigma_rad_s: number;
+  extra_pos_sigma_m: number;
+  extra_rot_sigma_rad: number;
+  nis_gate: number;
+  reinit_after_rejects: number;
+}
+
+/** Field-of-view reference governor (`vg_control::FovGovernorConfig`). */
+export interface FovGovernorConfig {
+  enabled: boolean;
+  margin_px: number;
+  horizon_s: number;
+  centering_gain: number;
+  retreat_z_gain: number;
+  fallback_depth_m: number;
+  dls: DlsConfig;
+}
+
+/** Object follower tuning (`vg_control::ObjectFollowConfig`). */
+export interface ObjectFollowConfig {
+  gain_pos: number;
+  gain_rot: number;
+  feedforward: boolean;
+  lookahead_s: number;
+  max_coast_s: number;
+  max_dropout_s: number;
+  degraded_cov_inflation: number;
+  filter: Se3FilterConfig;
+  fov: FovGovernorConfig;
+  dls: DlsConfig;
+}
+
+/** Configuration of a G7 object-follow scenario (`vg_eval::ObjectFollowSpec`, `log.config.object_follow`). */
+export interface ObjectFollowSpec {
+  asset: WorkpieceAssetId;
+  platform: PlatformSpec;
+  goal: FollowGoal;
+  /** Start camera offset from the goal: camera-frame x, y, z (mm) and roll (deg). */
+  start_offset_mm_deg: [number, number, number, number];
+  /** Wrist-camera resolution scale over the cell's 320 × 240. */
+  eih_scale: number;
+  shadows: boolean;
+  /** Mesh renderer worker threads (0 = all cores); frames do not depend on it. */
+  render_threads: number;
+  detect_half_extent_mm: number;
+  redetect_after_lost: number;
+  tracker: ObjectTrackerConfig;
+  follow: ObjectFollowConfig;
+  occluder: FollowOccluder | null;
+  steady_after_lock_s: number;
+  gates: ObjectFollowGates;
 }
 
 /** Triangulated 3D workpiece surface mesh in surface-origin-local metres. */
@@ -839,7 +946,28 @@ export interface Surface3dControlConfig {
   lock_frames_required: number;
   watchdog_max_residual_px: number;
   watchdog_fault_frames: number;
-  [key: string]: unknown;
+  /** Observability hold: largest admissible 1σ seam position uncertainty (mm). */
+  max_pos_sigma_mm?: number;
+  safety: SafetyConfig;
+  dls: DlsConfig;
+}
+
+/** Observation staleness and loss limits of a controller (`vg_control::SafetyConfig`). */
+export interface SafetyConfig {
+  max_stale_s: number;
+  max_dropout_s: number;
+  stale_clear_margin_s?: number;
+  min_hold_s?: number;
+}
+
+/** Damped-least-squares velocity resolver limits (`vg_control::DlsConfig`). */
+export interface DlsConfig {
+  lambda_min: number;
+  lambda_max: number;
+  manipulability_threshold: number;
+  velocity_scale: number;
+  max_linear_speed_m_s: number;
+  max_angular_speed_rad_s: number;
 }
 
 export interface LaserRunConfig {
@@ -957,6 +1085,10 @@ export interface ScenarioConfig {
     pixel_noise_std_px: number;
     pipeline_latency?: Record<string, number> | null;
     burst_drop?: { enter_drop_prob: number; recover_prob: number } | null;
+    /** Unmodeled camera-to-robot clock offset (s, `F10`). */
+    clock_offset_s?: number;
+    /** Unmodeled camera clock drift relative to the robot clock (ppm, `F10`). */
+    clock_drift_ppm?: number;
   };
   calibration_mismatch: {
     eih_dx_mm: number;
@@ -1052,8 +1184,8 @@ export interface ScenarioConfig {
   part_elevation_mm?: number;
   part_tilt_deg?: [number, number];
   custom_title?: string | null;
-  /** G7 object-follow scenarios only (kept opaque here except for its gates). */
-  object_follow?: { gates?: ObjectFollowGates; [key: string]: unknown } | null;
+  /** G7 object-follow scenarios only. */
+  object_follow?: ObjectFollowSpec | null;
   gate: AcceptanceGate;
 }
 

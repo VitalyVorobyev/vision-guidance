@@ -99,6 +99,17 @@ export function defaultLaserConfig(cfg: ScenarioConfig): LaserRunConfig {
         lock_frames_required: 3,
         watchdog_max_residual_px: 3.0,
         watchdog_fault_frames: 3,
+        max_pos_sigma_mm: 5.0,
+        // Required by the server (`vg_control::Surface3dControlConfig` has no defaults for these).
+        safety: { max_stale_s: 0.25, max_dropout_s: 0.5, stale_clear_margin_s: 0.02, min_hold_s: 0.03 },
+        dls: {
+          lambda_min: 0.001,
+          lambda_max: 0.08,
+          manipulability_threshold: 0.015,
+          velocity_scale: 0.5,
+          max_linear_speed_m_s: 0.25,
+          max_angular_speed_rad_s: 1.6,
+        },
       },
       hazards: {
         ghost_reflection_strength: 0,

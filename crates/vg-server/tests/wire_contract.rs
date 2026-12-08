@@ -1,0 +1,322 @@
+//! Wire contract between the Rust `RunResponse` and the Studio's hand-written TypeScript types.
+//!
+//! Each case runs a scenario through the router, trims the response to a handful of steps
+//! (the first step of every distinct observation / command / track state) and short lists,
+//! and checks it against a generated TypeScript module in `web/src/types/__fixtures__/`:
+//!
+//! ```ts
+//! import type { RunResponse } from "../api";
+//! export default { …json… } satisfies RunResponse;
+//! ```
+//!
+//! `bun run typecheck` then checks the literal against `web/src/types/api.ts` with excess
+//! property and literal-union checks, so a field the Rust side sends that TypeScript does
+//! not declare (or declares with another type) fails the web typecheck.
+//!
+//! This test fails when a checked-in fixture is stale. On the platform that generated it
+//! (recorded in its header) the module must match byte for byte; elsewhere floating-point
+//! results may differ (system `libm`), so only the JSON shape (keys and value kinds) must
+//! match. Regenerate with:
+//!
+//! ```bash
+//! VG_BLESS_WIRE=1 cargo test -p vg-server --test wire_contract
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::Value;
+use tower::ServiceExt;
+use vg_server::{AppState, build_router};
+
+/// Host wall-clock fields, zeroed so the fixture is deterministic.
+const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
+/// Most steps kept in a fixture.
+const MAX_STEPS: usize = 8;
+/// Longest list of objects or arrays kept anywhere else (scalar arrays are tuples or short
+/// series and are kept whole).
+const MAX_LIST: usize = 3;
+/// Per-step series of an object-follow report, trimmed with the steps.
+const STEP_SERIES: [&str; 5] = [
+    "time_s",
+    "follow_pos_mm",
+    "follow_rot_deg",
+    "est_pos_mm",
+    "est_rot_deg",
+];
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/src/types/__fixtures__")
+}
+
+fn platform_key() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+async fn request(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> Value {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+    let resp = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "{method} {uri}");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// What makes a step worth keeping: its observation, command and object-track states.
+fn step_key(step: &Value) -> String {
+    let op = &step["object_pose"];
+    [
+        &step["observation"]["status"],
+        &step["command"]["status"],
+        &step["recovery_event"]["kind"],
+        &op["track_state"],
+        &op["update"],
+        &op["detection"],
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("|")
+}
+
+fn select<T: Clone>(items: &[T], keep: &[usize]) -> Vec<T> {
+    keep.iter().filter_map(|&i| items.get(i).cloned()).collect()
+}
+
+fn select_in(v: &mut Value, keep: &[usize]) {
+    if let Some(items) = v.as_array() {
+        *v = Value::Array(select(items, keep));
+    }
+}
+
+/// Zero the wall-clock fields and cut lists of objects or arrays to [`MAX_LIST`] entries.
+fn trim(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            for (k, child) in map.iter_mut() {
+                if WALL_KEYS.contains(&k.as_str()) {
+                    *child = Value::from(0.0);
+                } else {
+                    trim(child);
+                }
+            }
+        }
+        Value::Array(items) => {
+            if items.iter().any(|x| x.is_object() || x.is_array()) {
+                items.truncate(MAX_LIST);
+            }
+            items.iter_mut().for_each(trim);
+        }
+        _ => {}
+    }
+}
+
+/// Keep the first step of every distinct [`step_key`] (at most [`MAX_STEPS`]) and the
+/// per-step arrays aligned with them, then [`trim`] the rest.
+fn reduce(mut run: Value, run_id: &str) -> Value {
+    run["run_id"] = Value::from(run_id);
+    let steps = run["log"]["steps"].as_array().unwrap().clone();
+    let mut seen = BTreeSet::new();
+    let keep: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| seen.insert(step_key(s)))
+        .map(|(i, _)| i)
+        .take(MAX_STEPS)
+        .collect();
+
+    let mut kept_steps: Vec<Value> = select(&steps, &keep);
+    kept_steps.iter_mut().for_each(trim);
+    let mut keyframes: Vec<Value> = select(run["link_keyframes"].as_array().unwrap(), &keep);
+    keyframes.iter_mut().for_each(trim);
+    select_in(&mut run["link_frames"]["samples"], &keep);
+    if run["object_follow"].is_object() {
+        for key in STEP_SERIES {
+            select_in(&mut run["object_follow"][key], &keep);
+        }
+    }
+
+    // Trim everything else with the kept per-step lists taken out.
+    run["log"]["steps"] = Value::Array(Vec::new());
+    run["link_keyframes"] = Value::Array(Vec::new());
+    let samples = run["link_frames"]["samples"].take();
+    trim(&mut run);
+    run["log"]["steps"] = Value::Array(kept_steps);
+    run["link_keyframes"] = Value::Array(keyframes);
+    run["link_frames"]["samples"] = samples;
+    run
+}
+
+/// Values whose compact JSON is at most this long are written on one line.
+const INLINE_WIDTH: usize = 96;
+
+/// Indented JSON with short values (most tuples and scalar lists) kept on one line.
+fn pretty(v: &Value, indent: usize, out: &mut String) {
+    let compact = v.to_string();
+    if compact.len() <= INLINE_WIDTH {
+        out.push_str(&compact);
+        return;
+    }
+    let pad = "  ".repeat(indent + 1);
+    match v {
+        Value::Object(map) => {
+            out.push_str("{\n");
+            for (i, (k, x)) in map.iter().enumerate() {
+                out.push_str(&pad);
+                out.push_str(&Value::from(k.as_str()).to_string());
+                out.push_str(": ");
+                pretty(x, indent + 1, out);
+                out.push_str(if i + 1 < map.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&"  ".repeat(indent));
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push_str("[\n");
+            for (i, x) in items.iter().enumerate() {
+                out.push_str(&pad);
+                pretty(x, indent + 1, out);
+                out.push_str(if i + 1 < items.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&"  ".repeat(indent));
+            out.push(']');
+        }
+        _ => out.push_str(&compact),
+    }
+}
+
+fn render_module(json: &Value) -> String {
+    let mut body = String::new();
+    pretty(json, 0, &mut body);
+    format!(
+        "// Generated by crates/vg-server/tests/wire_contract.rs from a real run response \
+         (trimmed). Do not edit.\n\
+         // Regenerate: VG_BLESS_WIRE=1 cargo test -p vg-server --test wire_contract\n\
+         // Platform: {}\n\
+         import type {{ RunResponse }} from \"../api\";\n\
+         \n\
+         export default {body} satisfies RunResponse;\n",
+        platform_key()
+    )
+}
+
+/// The platform and JSON body of a fixture module written by [`render_module`].
+fn parse_module(text: &str) -> (String, Value) {
+    let platform = text
+        .lines()
+        .find_map(|l| l.strip_prefix("// Platform: "))
+        .unwrap_or_default()
+        .to_owned();
+    let start = text.find("export default ").expect("export default") + 15;
+    let end = text
+        .rfind(" satisfies RunResponse;")
+        .expect("satisfies RunResponse");
+    (platform, serde_json::from_str(&text[start..end]).unwrap())
+}
+
+/// Keys and value kinds of a JSON value, merged over every element of every array.
+#[derive(Debug, Default, PartialEq)]
+struct Shape {
+    kinds: BTreeSet<&'static str>,
+    fields: BTreeMap<String, Shape>,
+    items: Option<Box<Shape>>,
+}
+
+impl Shape {
+    fn of(v: &Value) -> Self {
+        let mut s = Self::default();
+        s.add(v);
+        s
+    }
+
+    fn add(&mut self, v: &Value) {
+        let kind = match v {
+            Value::Null => "null",
+            Value::Bool(_) => "bool",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(items) => {
+                let shape = self.items.get_or_insert_with(Box::default);
+                items.iter().for_each(|x| shape.add(x));
+                "array"
+            }
+            Value::Object(map) => {
+                for (k, x) in map {
+                    self.fields.entry(k.clone()).or_default().add(x);
+                }
+                "object"
+            }
+        };
+        self.kinds.insert(kind);
+    }
+}
+
+fn check_fixture(name: &str, run: Value) {
+    let path = fixture_dir().join(name);
+    let module = render_module(&run);
+    if std::env::var_os("VG_BLESS_WIRE").is_some() {
+        std::fs::create_dir_all(fixture_dir()).unwrap();
+        std::fs::write(&path, &module).unwrap();
+        return;
+    }
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; regenerate with VG_BLESS_WIRE=1", path.display()));
+    let (platform, checked_in) = parse_module(&text);
+    let stale = if platform == platform_key() {
+        text != module
+    } else {
+        Shape::of(&checked_in) != Shape::of(&run)
+    };
+    assert!(
+        !stale,
+        "{} is stale (the RunResponse wire shape changed); regenerate it with \
+         `VG_BLESS_WIRE=1 cargo test -p vg-server --test wire_contract` and run \
+         `bun run typecheck` in web/",
+        path.display()
+    );
+}
+
+#[tokio::test]
+async fn object_follow_run_response_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let slug = "g7_occlusion_reacquire";
+    let mut cfg = request(&app, "GET", &format!("/api/scenarios/{slug}/config"), None).await;
+    // A short run that still detects, tracks, loses the object behind the occluder and
+    // re-acquires it.
+    cfg["duration_s"] = Value::from(0.8);
+    cfg["object_follow"]["occluder"]["start_s"] = Value::from(0.35);
+    cfg["object_follow"]["occluder"]["end_s"] = Value::from(0.55);
+    let run = request(
+        &app,
+        "POST",
+        "/api/run-config",
+        Some(serde_json::json!({ "config": cfg })),
+    )
+    .await;
+    assert!(run["object_follow"].is_object() && run["object_asset"].is_object());
+    check_fixture("runResponse.g7.ts", reduce(run, "wire-fixture-g7"));
+}
+
+#[tokio::test]
+async fn contour_follow_run_response_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let run = request(
+        &app,
+        "POST",
+        "/api/run",
+        Some(serde_json::json!({ "scenario": "e4_eye_in_hand_contour_follow" })),
+    )
+    .await;
+    assert!(run["workpiece"].is_object() && run["object_follow"].is_null());
+    check_fixture("runResponse.e4.ts", reduce(run, "wire-fixture-e4"));
+}
