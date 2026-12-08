@@ -25,6 +25,7 @@ use vg_core::{
 use vision_metrology::Image;
 
 use crate::error::Result;
+use crate::object_contour::contour_segments;
 use crate::util::upper_median_in_place;
 
 /// Tuning of the edge tracker and detector.
@@ -474,6 +475,19 @@ fn visible_samples(
                 segs.push((q, p_obj, len, chain_id, None));
             }
             prev = Some(p_obj);
+        }
+    }
+    // Occluding contours of a mesh-derived model's smooth surfaces, for this pose (one chain:
+    // the sampling phase carries across its edges).
+    if let Some(contours) = &model.occluding_contours {
+        let chain_id = model.edges.len() + model.primitives.len();
+        let eye = obj_se3_cam.translation.vector;
+        for (a, b) in contour_segments(contours, &eye) {
+            if let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) {
+                let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
+                total_px += len;
+                segs.push((a, b, len, chain_id, None));
+            }
         }
     }
     #[allow(clippy::cast_precision_loss)]
@@ -998,21 +1012,56 @@ fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
             if a.z < 0.5e-3 && b.z < 0.5e-3 {
                 continue;
             }
-            let t = b - a;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let n = ((t.norm() / spacing_m).floor() as usize).max(1);
-            for i in 0..n {
-                #[allow(clippy::cast_precision_loss)]
-                let f = (i as f64 + 0.5) / n as f64;
-                out.push(Sample {
-                    x_obj: a + t * f,
-                    tangent_obj: t,
-                    bright_obj: None,
-                });
-            }
+            push_segment_samples(&mut out, a, b, spacing_m);
         }
     }
     out
+}
+
+/// Occluding-contour samples (object frame) of a mesh-derived model for the chamfer scoring
+/// of one yaw hypothesis: contours depend on the view, so they are those seen from the camera
+/// with the object at the centre of the search area, turned by `rot`. Empty for models
+/// without contours.
+fn detection_view_samples(
+    model: &ObjectModel,
+    hint: &SupportPlaneHint,
+    world_se3_camera: &Isometry3<f64>,
+    rot: &UnitQuaternion<f64>,
+    spacing_m: f64,
+) -> Vec<Sample> {
+    let mut out = Vec::new();
+    if let Some(contours) = &model.occluding_contours {
+        let world_se3_hypothesis = Isometry3::from_parts(
+            Translation3::new(
+                hint.search_center_m[0],
+                hint.search_center_m[1],
+                hint.world_z_m,
+            ),
+            *rot,
+        );
+        let eye_obj = world_se3_hypothesis
+            .inverse_transform_point(&Point3::from(world_se3_camera.translation.vector))
+            .coords;
+        for (a, b) in contour_segments(contours, &eye_obj) {
+            push_segment_samples(&mut out, a, b, spacing_m);
+        }
+    }
+    out
+}
+
+fn push_segment_samples(out: &mut Vec<Sample>, a: Vector3<f64>, b: Vector3<f64>, spacing_m: f64) {
+    let t = b - a;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = ((t.norm() / spacing_m).floor() as usize).max(1);
+    for i in 0..n {
+        #[allow(clippy::cast_precision_loss)]
+        let f = (i as f64 + 0.5) / n as f64;
+        out.push(Sample {
+            x_obj: a + t * f,
+            tangent_obj: t,
+            bright_obj: None,
+        });
+    }
 }
 
 /// Cold-start pose search in the eye-in-hand image `img` (see the module docs). Uses only
@@ -1130,8 +1179,10 @@ pub fn search_object_hypotheses(
         #[allow(clippy::cast_precision_loss)]
         let yaw = period * k as f64 / cfg.detect_yaw_steps as f64;
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
+        let view = detection_view_samples(model, hint, world_se3_camera, &rot, 3e-3);
         let rotated: Vec<(Vector3<f64>, Vector3<f64>)> = samples
             .iter()
+            .chain(&view)
             .map(|s| (rot * s.x_obj, rot * s.tangent_obj))
             .collect();
         let centre_rot = rot * centre_obj;

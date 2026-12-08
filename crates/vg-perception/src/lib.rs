@@ -6,6 +6,7 @@ pub mod external;
 pub mod eye_in_hand;
 pub mod keypoints;
 pub mod laser3d;
+mod object_contour;
 pub mod object_pose;
 pub mod part_pose;
 pub mod prior;
