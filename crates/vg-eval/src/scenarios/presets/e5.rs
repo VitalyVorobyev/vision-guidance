@@ -1,0 +1,193 @@
+//! E5: laser stripe following a seam. [`tilted_plane_laser`] is the family base; the 3D
+//! surface of each scenario comes from `laser_runner::surface_for_scenario`.
+
+use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
+
+use super::e4;
+use crate::scenarios::{AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId};
+
+/// A laser-seam gate on cross-track, normal (yaw) and stand-off RMS.
+const fn seam_gate(cross_track_mm: f64, normal_deg: f64, standoff_mm: f64) -> AcceptanceGate {
+    AcceptanceGate {
+        max_cross_track_rms_mm: Some(cross_track_mm),
+        max_final_pos_mm: None,
+        max_yaw_rms_deg: Some(normal_deg),
+        max_standoff_rms_mm: Some(standoff_mm),
+        expect_stopped: false,
+    }
+}
+
+/// A gate that only requires the controller to latch a safe stop.
+const STOP_GATE: AcceptanceGate = AcceptanceGate {
+    expect_stopped: true,
+    ..AcceptanceGate::NONE
+};
+
+/// `base` re-identified as `id` with its own seed and duration.
+fn derived(mut base: ScenarioConfig, id: ScenarioId, seed: u64, duration_s: f64) -> ScenarioConfig {
+    base.id = id;
+    base.seed = seed;
+    base.duration_s = duration_s;
+    base
+}
+
+pub(crate) fn tilted_plane_laser() -> ScenarioConfig {
+    let mut cfg = derived(
+        e4::eye_in_hand_contour_follow(),
+        ScenarioId::E5TiltedPlaneLaser,
+        501,
+        3.2,
+    );
+    cfg.object_motion = ObjectMotion::Static;
+    cfg.gate = seam_gate(0.60, 2.5, 0.60);
+    cfg
+}
+
+pub(crate) fn curved_surface_seam() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5CurvedSurfaceSeam,
+        502,
+        3.5,
+    );
+    cfg.gate = seam_gate(1.0, 3.5, 1.0);
+    cfg
+}
+
+pub(crate) fn laser_calib_mismatch() -> ScenarioConfig {
+    let mut cfg = tilted_plane_laser();
+    cfg.id = ScenarioId::E5LaserCalibMismatch;
+    cfg.seed = 503;
+    cfg.laser_mismatch = LaserCalibrationMismatch {
+        normal_tilt_deg: 1.5,
+        offset_mm: 2.2,
+        force_grazing_incidence: false,
+    };
+    cfg.gate = seam_gate(6.0, 6.0, 1.0);
+    cfg
+}
+
+pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5GrazingRayGuard,
+        504,
+        2.5,
+    );
+    cfg.laser_mismatch = LaserCalibrationMismatch {
+        force_grazing_incidence: true,
+        ..LaserCalibrationMismatch::default()
+    };
+    cfg.gate = STOP_GATE;
+    cfg
+}
+
+pub(crate) fn lap_joint_laser() -> ScenarioConfig {
+    let mut cfg = derived(tilted_plane_laser(), ScenarioId::E5LapJointLaser, 506, 3.4);
+    cfg.laser.control.tool_lookahead_m = 0.025;
+    cfg.gate = seam_gate(0.75, 2.5, 0.75);
+    cfg
+}
+
+pub(crate) fn fillet_corner_laser() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5FilletCornerLaser,
+        507,
+        3.4,
+    );
+    cfg.laser.control.tool_lookahead_m = 0.025;
+    cfg.gate = seam_gate(0.85, 3.0, 0.85);
+    cfg
+}
+
+pub(crate) fn variable_gap_adaptive_speed() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5VariableGapAdaptiveSpeed,
+        508,
+        4.2,
+    );
+    let c = &mut cfg.laser.control;
+    c.tool_lookahead_m = 0.018;
+    c.adaptive_speed_enabled = true;
+    c.nominal_groove_area_mm2 = 28.0;
+    c.min_speed_m_s = 0.014;
+    c.max_speed_m_s = 0.055;
+    cfg.gate = seam_gate(1.60, 4.5, 0.95);
+    cfg
+}
+
+pub(crate) fn blind_search_and_lock() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5BlindSearchAndLock,
+        509,
+        5.4,
+    );
+    cfg.laser.sensor_mode = LaserSensorMode::WristOnly;
+    cfg.laser.initial_search_offset_mm_deg = [0.0, 92.0, 10.0, 6.0];
+    let c = &mut cfg.laser.control;
+    c.search_enabled = true;
+    c.search_sweep_amp_m = 0.105;
+    c.search_sweep_speed_m_s = 0.12;
+    c.search_timeout_s = 4.2;
+    c.lock_frames_required = 3;
+    cfg.gate = seam_gate(0.80, 3.0, 0.80);
+    cfg
+}
+
+pub(crate) fn overhead_guided_laser_lock() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5OverheadGuidedLaserLock,
+        510,
+        4.5,
+    );
+    cfg.laser.sensor_mode = LaserSensorMode::OverheadGuided;
+    cfg.laser.panel_pose_offset_mm_deg = [50.0, -78.0, 8.0];
+    let c = &mut cfg.laser.control;
+    c.search_enabled = true;
+    c.search_sweep_amp_m = 0.050;
+    c.search_sweep_speed_m_s = 0.095;
+    c.search_timeout_s = 3.8;
+    c.lock_frames_required = 3;
+    cfg.gate = seam_gate(0.90, 3.5, 0.90);
+    cfg
+}
+
+pub(crate) fn cross_sensor_calib_watchdog() -> ScenarioConfig {
+    let mut cfg = derived(
+        laser_calib_mismatch(),
+        ScenarioId::E5CrossSensorCalibWatchdog,
+        511,
+        2.8,
+    );
+    cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    cfg.laser.control.watchdog_max_residual_px = 3.0;
+    cfg.laser.control.watchdog_fault_frames = 3;
+    cfg.gate = STOP_GATE;
+    cfg
+}
+
+pub(crate) fn spatter_and_moving_seam() -> ScenarioConfig {
+    let mut cfg = derived(
+        tilted_plane_laser(),
+        ScenarioId::E5SpatterAndMovingSeam,
+        512,
+        3.6,
+    );
+    cfg.object_motion = ObjectMotion::ConstantVelocity {
+        vx_mm_s: 0.0,
+        vy_mm_s: 5.0,
+        omega_deg_s: 1.2,
+    };
+    cfg.laser.hazards = LaserRenderHazards {
+        ghost_reflection_strength: 0.55,
+        ghost_offset_px: 18.0,
+        spatter_blob_count: 6,
+        spatter_peak_dn: 230.0,
+    };
+    cfg.gate = seam_gate(1.65, 3.5, 1.0);
+    cfg
+}

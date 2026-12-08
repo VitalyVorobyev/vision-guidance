@@ -1,0 +1,307 @@
+//! The serializable run configuration ([`ScenarioConfig`]) and its sub-configurations.
+//!
+//! The JSON shape of these types is a contract: the Studio, saved logs (`log.config`) and the
+//! CLI `--config` files all read it. `crates/vg-eval/tests/scenario_json_compat.rs` pins
+//! every preset's serialized form.
+
+use serde::{Deserialize, Serialize};
+use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig, Surface3dControlConfig};
+use vg_core::frames::mm_to_m;
+use vg_core::{FidelityTier, Pose2D, StereoRigMode};
+use vg_sim::{
+    ActuatorLimits, CalibrationMismatch, LaserCalibrationMismatch, LaserRenderHazards,
+    ObjectMotion, RenderConfig, StereoCalibrationMismatch, Surface3D, TimingPerturbations,
+};
+
+use super::fmt_num;
+use super::id::ScenarioId;
+use crate::pose_reach::PoseReachSpec;
+
+/// Laser triangulation sensor architecture used in E5 scenarios.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaserSensorMode {
+    /// Wrist-mounted camera + laser stripe only (local 3D sensing or blind raster search).
+    #[default]
+    WristOnly,
+    /// Overhead external camera localizes the shifted panel at startup to guide wrist lock-on.
+    OverheadGuided,
+    /// Wrist laser tracks while overhead camera cross-checks stripe reprojection for calibration faults.
+    OverheadWatchdog,
+}
+
+/// Complete E5 laser runner configuration serialized inside `ScenarioConfig::laser`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaserRunConfig {
+    /// Sensor fusion / watchdog mode.
+    #[serde(default)]
+    pub sensor_mode: LaserSensorMode,
+    /// 6-DOF surface follower, look-ahead, adaptive speed, and search parameters.
+    #[serde(default)]
+    pub control: Surface3dControlConfig,
+    /// Photometric laser hazards (ghost specular stripe and spatter sparks).
+    #[serde(default)]
+    pub hazards: LaserRenderHazards,
+    /// Initial wrist search offset in local Darboux frame `[du_mm, dv_mm, dn_mm, dyaw_deg]`.
+    #[serde(default)]
+    pub initial_search_offset_mm_deg: [f64; 4],
+    /// Rigid base panel shift relative to table nominal origin `[dx_mm, dy_mm, dyaw_deg]`.
+    #[serde(default)]
+    pub panel_pose_offset_mm_deg: [f64; 3],
+}
+
+/// Procedural workpiece shape preset for tier B (synthetic image) experiments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapePreset {
+    /// Rounded bar with long straight edges (E1).
+    StraightEdge,
+    /// Rounded rectangular plate.
+    Plate,
+    /// Non-convex kidney-shaped contour (E2 & E4 central demonstrator).
+    #[default]
+    Kidney,
+    /// Concave L-bracket.
+    BracketL,
+    /// Plate with internal circular hole.
+    PlateWithHole,
+    /// Scaled/aspect-ratio plate variant for the E6 scaled-part acquisition scenario.
+    PlateVariant,
+}
+
+/// Strategy for acquiring the initial contour prior from external images (E2/E6).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ExternalPriorMode {
+    /// Classical Otsu thresholding + connected components + EdgeTracker refinement.
+    #[default]
+    Otsu,
+    /// Unrefined simulated coarse prior (truth-perturbed polygon) lifted directly to the
+    /// table (ablation baseline).
+    CoarseMaskOnly,
+    /// Simulated coarse prior (truth-perturbed polygon generated inside the eval harness,
+    /// standing in for a coarse segmenter) refined by deterministic two-pass `EdgeTracker`.
+    /// No learned model is involved.
+    HybridSubpixelFromPrior,
+    /// Replay an offline frozen `PriorProposal` JSON file refined by two-pass `EdgeTracker`.
+    /// The bundled files under `assets/priors/` hold the same simulated prior, not model output.
+    FrozenJsonPrior {
+        /// Path relative to workspace root or absolute path to JSON fixture.
+        path: String,
+    },
+    /// Inline `PriorProposal` supplied directly (e.g. from an offline L1 asset or live ML sidecar)
+    /// and refined classically via two-pass `EdgeTracker`.
+    InlinePrior {
+        /// Coarse pixel-space boundary proposal.
+        proposal: vg_perception::PriorProposal,
+    },
+}
+
+/// Visual controller mode selected for a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerMode {
+    /// Position-based visual servoing (E0 point target).
+    Pbvs,
+    /// Image-based visual servoing (E0 point target).
+    Ibvs,
+    /// Closed-loop planar contour following.
+    ContourClosedLoop,
+    /// Open-loop path execution baseline (ignores live eye-in-hand feedback).
+    OpenLoopBaseline,
+}
+
+/// Acceptance criteria evaluated by `vg-eval` at the end of a run.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AcceptanceGate {
+    /// Maximum acceptable cross-track RMS (mm).
+    pub max_cross_track_rms_mm: Option<f64>,
+    /// Maximum acceptable final position error (mm) for setpoint tasks.
+    pub max_final_pos_mm: Option<f64>,
+    /// Maximum acceptable yaw / normal orientation RMS (deg).
+    pub max_yaw_rms_deg: Option<f64>,
+    /// Maximum acceptable stand-off RMS (mm) for 3D laser surface following.
+    #[serde(default)]
+    pub max_standoff_rms_mm: Option<f64>,
+    /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
+    pub expect_stopped: bool,
+}
+
+impl AcceptanceGate {
+    /// A gate with no threshold and no stop expectation (an ungated reference run).
+    pub const NONE: Self = Self {
+        max_cross_track_rms_mm: None,
+        max_final_pos_mm: None,
+        max_yaw_rms_deg: None,
+        max_standoff_rms_mm: None,
+        expect_stopped: false,
+    };
+
+    /// Human-readable pass criteria, one line per active threshold.
+    #[must_use]
+    pub fn describe(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(v) = self.max_cross_track_rms_mm {
+            out.push(format!("Cross-track RMS ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_standoff_rms_mm {
+            out.push(format!("Standoff RMS ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_final_pos_mm {
+            out.push(format!("Final position error ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_yaw_rms_deg {
+            out.push(format!("Orientation RMS ≤ {}°", fmt_num(v)));
+        }
+        if self.expect_stopped {
+            out.push("Controller latches a safe stop before the run ends".to_owned());
+        }
+        out
+    }
+}
+
+impl Default for AcceptanceGate {
+    fn default() -> Self {
+        Self {
+            max_cross_track_rms_mm: Some(2.5),
+            max_yaw_rms_deg: Some(3.0),
+            ..Self::NONE
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Default injection times of the E3 false-proposal scenario (s).
+pub(super) fn default_false_proposal_times_s() -> Vec<f64> {
+    vec![0.9, 1.8, 2.7]
+}
+
+/// Complete serializable configuration for one deterministic simulation run.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScenarioConfig {
+    /// Scenario preset identifier.
+    pub id: ScenarioId,
+    /// Evidence fidelity tier.
+    pub fidelity: FidelityTier,
+    /// Deterministic RNG seed.
+    pub seed: u64,
+    /// Simulation step period (seconds).
+    pub dt_s: f64,
+    /// Total simulated duration (seconds).
+    pub duration_s: f64,
+    /// Controller mode.
+    pub controller: ControllerMode,
+    /// Initial camera offset from the nominal/goal start pose in table frame `[dx_mm, dy_mm, dz_mm, dyaw_deg]`.
+    pub initial_offset_mm_deg: [f64; 4],
+    /// Initial object pose relative to the worktable frame.
+    pub initial_object_pose: Pose2D,
+    /// Workpiece motion / disturbance profile.
+    pub object_motion: ObjectMotion,
+    /// Timing / delay / dropout / noise perturbations.
+    pub timing: TimingPerturbations,
+    /// Unmodeled true hand-eye calibration offset.
+    pub calibration_mismatch: CalibrationMismatch,
+    /// Actuator limits.
+    pub actuator: ActuatorLimits,
+    /// PBVS parameters.
+    pub pbvs: PbvsConfig,
+    /// IBVS parameters.
+    pub ibvs: IbvsConfig,
+    /// Contour follower parameters.
+    pub contour: ContourControlConfig,
+    /// Procedural workpiece preset for tier B (synthetic image) runs.
+    #[serde(default)]
+    pub shape_preset: ShapePreset,
+    /// Metric offset applied to extracted contours (mm).
+    #[serde(default)]
+    pub contour_offset_mm: f32,
+    /// Optional `[start_s, end_s]` window where rendered eye-in-hand images are occluded.
+    #[serde(default)]
+    pub render_occlusion_window: Option<(f64, f64)>,
+    /// Tier B rendering appearance and photometric hazard configuration.
+    #[serde(default)]
+    pub render: RenderConfig,
+    /// Optional slow async Tier-3 global relocalization rate (Hz, `0.0` disables).
+    #[serde(default)]
+    pub global_reloc_fps: f64,
+    /// Optional slow Tier-3 relocalization transport/compute delay (s).
+    #[serde(default)]
+    pub global_reloc_delay_s: f64,
+    /// Inject synthetic adversarial false global hypotheses to test geometric gate rejection.
+    #[serde(default)]
+    pub inject_false_proposals: bool,
+    /// Simulation times (s) of the injected false proposals, in increasing order
+    /// (used when `inject_false_proposals` is set).
+    #[serde(default = "default_false_proposal_times_s")]
+    pub false_proposal_times_s: Vec<f64>,
+    /// External initial acquisition mode (classical Otsu, coarse mask, or hybrid prior->subpixel).
+    #[serde(default)]
+    pub external_prior_mode: ExternalPriorMode,
+    /// Deliberate unmodeled laser light-sheet calibration mismatch (E5).
+    #[serde(default)]
+    pub laser_mismatch: LaserCalibrationMismatch,
+    /// Pose-reach task and guidance-law selection (G1 scenarios only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_reach: Option<PoseReachSpec>,
+    /// Optional explicit 3D surface & seam geometry override (E5 laser scenarios).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_3d: Option<Surface3D>,
+    /// E5 laser sensor mode, look-ahead/search control, hazards, and panel shift config.
+    #[serde(default)]
+    pub laser: LaserRunConfig,
+    /// Calibrated stereo rig configuration across G1, G2, and G3 (`Mono` default).
+    #[serde(default)]
+    pub stereo_rig: StereoRigMode,
+    /// Deliberate unmodeled stereo extrinsic calibration mismatch (`left_se3_right`).
+    #[serde(default)]
+    pub stereo_mismatch: StereoCalibrationMismatch,
+    /// Physical elevation of the workpiece plane above the worktable `+Z` axis (mm).
+    #[serde(default)]
+    pub part_elevation_mm: f64,
+    /// Physical tilt `[roll_deg, pitch_deg]` of the workpiece plane around table X/Y axes.
+    #[serde(default)]
+    pub part_tilt_deg: [f64; 2],
+    /// When `true` (default), exclude glare-saturated edge tracker stations before refitting (H13).
+    #[serde(default = "default_true")]
+    pub reject_glare_stations: bool,
+    /// Optional user-defined title authored in the Scenario Editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
+    /// Optional explicit scene layout (primary part + distractors + per-distractor styles),
+    /// overriding `shape_preset` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_scene: Option<vg_sim::SceneShapeSpec>,
+    /// Pass/fail gate.
+    pub gate: AcceptanceGate,
+}
+
+impl ScenarioConfig {
+    /// Construct the canonical default configuration for `id` (its registry preset).
+    #[must_use]
+    pub fn preset(id: ScenarioId) -> Self {
+        (id.spec().preset)()
+    }
+
+    /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.
+    #[must_use]
+    pub fn table_se3_part_plane(&self) -> nalgebra::Isometry3<f64> {
+        if self.part_elevation_mm == 0.0
+            && self.part_tilt_deg[0] == 0.0
+            && self.part_tilt_deg[1] == 0.0
+        {
+            nalgebra::Isometry3::identity()
+        } else {
+            nalgebra::Isometry3::from_parts(
+                nalgebra::Translation3::new(0.0, 0.0, mm_to_m(self.part_elevation_mm)),
+                nalgebra::UnitQuaternion::from_euler_angles(
+                    self.part_tilt_deg[0].to_radians(),
+                    self.part_tilt_deg[1].to_radians(),
+                    0.0,
+                ),
+            )
+        }
+    }
+}
