@@ -47,6 +47,10 @@ pub struct SceneStudyConfig {
     pub arms: Vec<SceneStudyArm>,
     /// Worker threads (`1` keeps the measured wall times free of contention).
     pub threads: usize,
+    /// Drop the distractors with the target's geometry (same asset and scale, any finish):
+    /// the control condition that shows what the twin does.
+    #[serde(default)]
+    pub drop_twins: bool,
 }
 
 impl SceneStudyConfig {
@@ -61,6 +65,7 @@ impl SceneStudyConfig {
             base_seed: 9100,
             arms: default_arms(),
             threads: 1,
+            drop_twins: false,
         }
     }
 }
@@ -309,8 +314,14 @@ pub fn run_scene_study(
         .object_follow
         .as_mut()
         .with_context(|| format!("`{}` is not an object-follow scenario", base.id.slug()))?;
-    if spec.scene.is_none() {
+    let asset = spec.asset.clone();
+    let Some(scene) = spec.scene.as_mut() else {
         bail!("`{}` has no scene specification", config.scenario.slug());
+    };
+    if config.drop_twins {
+        scene
+            .distractors
+            .retain(|d| d.asset != asset || (d.scale - 1.0).abs() > 1e-9);
     }
     // Frames do not depend on the renderer's thread count; keep it off the workers' cores.
     spec.render_threads = if config.threads > 1 { 1 } else { 0 };
@@ -423,8 +434,13 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
     let c = &r.config;
     let n = c.scenes;
     let mut out = format!(
-        "Scene understanding: `{}` | tier B | N={n} scenes (seeds {}..{}), {} with a same-geometry twin in the searched area | correct = within {SCENE_RIGHT_MM} mm / {SCENE_RIGHT_DEG}° of the target\n\n",
+        "Scene understanding: `{}`{} | tier B | N={n} scenes (seeds {}..{}), {} with a same-geometry twin in the searched area | correct = within {SCENE_RIGHT_MM} mm / {SCENE_RIGHT_DEG}° of the target\n\n",
         c.scenario.slug(),
+        if c.drop_twins {
+            " (same-geometry twins dropped)"
+        } else {
+            ""
+        },
         c.base_seed,
         c.base_seed + n as u64 - 1,
         r.scenes_with_twin,
