@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+/**
+ * Browser smoke test of the Studio (backlog C3): starts `vg-server` on the built web app,
+ * runs one contour showcase (E1) and one G7 showcase, and checks that the 3D canvas, the camera
+ * image and the timeline plots render without console errors.
+ *
+ * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
+ * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
+ * 3D view shows its simplified-arm fallback, which still counts as rendered.
+ *
+ * Usage (from web/):  bun run test:e2e
+ * Environment: `VG_E2E_PORT` (default 8802), `VG_ROBOT_ASSETS_DIR`, `VG_CHROMIUM` (a Chromium
+ * binary when Playwright's own download does not match its version).
+ */
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(WEB, "..");
+const PORT = Number(process.env.VG_E2E_PORT ?? 8802);
+const BASE = `http://127.0.0.1:${PORT}`;
+
+/** What to run and what its timeline must show (a title of one of its plot cards). */
+const SHOWCASES = [
+  { slug: "e1_external_line_open_loop", plot: "Cross-track error" },
+  { slug: "g7_dome_conveyor_wobble", plot: "Follow error at the workpiece" },
+];
+
+async function startServer() {
+  const bin = join(ROOT, "target", "release", "vg-server");
+  if (!existsSync(bin)) throw new Error("build the server first: cargo build --release -p vg-server");
+  if (!existsSync(join(WEB, "dist", "index.html"))) throw new Error("build the web app first: bun run build");
+  const robots = process.env.VG_ROBOT_ASSETS_DIR;
+  const proc = spawn(
+    bin,
+    ["--port", String(PORT), "--static-dir", join(WEB, "dist"), ...(robots ? ["--robot-assets-dir", robots] : [])],
+    { stdio: "ignore", cwd: ROOT },
+  );
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${BASE}/api/health`)).ok) return proc;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  proc.kill();
+  throw new Error("vg-server did not start");
+}
+
+/** Open the scenario browser, run `slug`, and wait until that run is on screen. */
+async function runShowcase(page, slug) {
+  await page.getByTitle("Browse scenarios").click();
+  await page.locator(`[data-slug="${slug}"]`).click();
+  await page.waitForFunction((s) => document.body.innerText.includes(s), slug, { timeout: 120_000 });
+  await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
+  await page.waitForSelector('img[src^="data:image/png"]', { timeout: 120_000 });
+  await page.waitForTimeout(1500);
+}
+
+/** Collect what failed; an empty list means the showcase rendered. */
+async function check(page, plot) {
+  const failures = [];
+  const canvas = page.locator("canvas").first();
+  const box = await canvas.boundingBox();
+  if (!box || box.width < 100 || box.height < 100) failures.push(`3D canvas missing or tiny (${JSON.stringify(box)})`);
+  else if ((await canvas.screenshot()).length < 4000) failures.push("3D canvas looks blank");
+
+  const img = await page.evaluate(() => {
+    const i = document.querySelector('img[src^="data:image/png"]');
+    return i ? [i.naturalWidth, i.naturalHeight] : null;
+  });
+  if (!img || img[0] < 64 || img[1] < 64) failures.push(`camera image missing or empty (${JSON.stringify(img)})`);
+
+  if (!(await page.getByText(plot).first().isVisible())) failures.push(`plot card "${plot}" not shown`);
+  const plots = await page.evaluate(
+    () =>
+      [...document.querySelectorAll("svg")].filter(
+        (s) => s.getBoundingClientRect().width > 200 && s.querySelector("path"),
+      ).length,
+  );
+  if (plots < 3) failures.push(`expected at least 3 drawn plots, found ${plots}`);
+  return failures;
+}
+
+async function main() {
+  const server = await startServer();
+  // Metal on macOS; elsewhere software GL, which is slow but needs no GPU.
+  const args =
+    process.platform === "darwin"
+      ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"]
+      : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+  const browser = await chromium.launch({
+    ...(process.env.VG_CHROMIUM ? { executablePath: process.env.VG_CHROMIUM } : {}),
+    args,
+  });
+  let failed = false;
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(BASE);
+    for (const { slug, plot } of SHOWCASES) {
+      await runShowcase(page, slug);
+      const failures = await check(page, plot);
+      if (failures.length === 0) console.log(`ok   ${slug}`);
+      else {
+        failed = true;
+        console.error(`FAIL ${slug}\n  ${failures.join("\n  ")}`);
+      }
+    }
+    if (errors.length > 0) {
+      failed = true;
+      console.error(`FAIL console errors:\n  ${errors.join("\n  ")}`);
+    }
+  } finally {
+    await browser.close();
+    server.kill();
+  }
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e.message ?? e);
+  process.exit(1);
+});
