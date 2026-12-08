@@ -30,25 +30,27 @@ use vg_control::{
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, CameraId, ControllerStatus, DeterministicRng,
-    ExperimentLog, FidelityTier, ObservationEnvelope, ObservationStatus, ObservationSummary,
-    OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, PointSetObservation, Pose2D, StepRecord,
-    StereoRigMode, TaskError,
+    AssumedCalibration, CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog,
+    FidelityTier, ObservationEnvelope, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
+    OverlaySnapshot2D, PointSetObservation, Pose2D, RobotCommand, StepRecord, StereoRigMode,
+    TaskError,
 };
 use vg_perception::{
     PartModel, PartPoseConfig, PerceptionError, StereoCalibrationWatchdog, StereoPartPoseConfig,
     StereoPartPoseMeasurement, StereoWatchdogConfig, measure_part_pose, measure_stereo_part_pose,
 };
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
+use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
-    ActuatorState, ObservationQueue, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell,
-    observe_point_set_mode_a, project_target_points_with_calib, render_planar_image,
+    PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, observe_point_set_mode_a,
+    project_target_points_with_calib, render_planar_image,
 };
 
 use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
-use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
 use crate::scenarios::ScenarioConfig;
+use crate::sim_loop::{
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
+};
 use crate::wall_clock::WallClock;
 
 /// Nominal geometry of the L-bracket part (origin at the centre of its bounding box).
@@ -687,457 +689,485 @@ pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
 }
 
 /// Same as [`run_pose_reach`], handing every tier B image fed to perception to `frame_sink`.
-#[allow(clippy::too_many_lines)]
 pub fn run_pose_reach_with_sink(
     cfg: &ScenarioConfig,
-    mut frame_sink: Option<&mut dyn EihFrameSink>,
+    frame_sink: Option<&mut dyn EihFrameSink>,
 ) -> Result<PoseReachOutcome> {
     let spec = cfg
         .pose_reach
         .as_ref()
         .context("scenario has no pose-reach specification")?;
-    let run_start = WallClock::start();
+    let run_clock = WallClock::start();
     let cell = Workcell::new_with_calibration(
         &cfg.calibration_mismatch,
         &cfg.laser_mismatch,
         &cfg.stereo_mismatch,
     )?;
-    let part_plane = cfg.table_se3_part_plane();
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.
-    let mut rng = DeterministicRng::new(cfg.seed).fork(0x5E50_0002);
+    let rng = DeterministicRng::new(cfg.seed).fork(0x5E50_0002);
+    let mode = PoseReachMode::new(cfg, spec, &cell, draw, frame_sink.is_some())?;
+    let q0 = mode.draw.initial_q.clone();
+    let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
+    run_loop(kernel, mode, frame_sink)
+}
 
-    let assumed = cell.assumed_calibration();
-    let true_eih = &cell.true_calibration().inner().eye_in_hand;
-    let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
-    let resolution = true_eih.resolution;
-    let is_image = cfg.fidelity == FidelityTier::SyntheticImage;
-    let eih_cache = if is_image
-        && (cfg.stereo_rig == StereoRigMode::Mono
-            || (cfg.stereo_rig == StereoRigMode::CeilingStereo && frame_sink.is_some()))
-    {
-        Some(RayCache::build(&true_eih.params, resolution)?)
-    } else {
-        None
-    };
-    let wrist_caches = if is_image
-        && matches!(
-            cfg.stereo_rig,
-            StereoRigMode::WristStereo | StereoRigMode::DualStereo
-        ) {
-        let rig = cell
-            .true_calibration()
-            .inner()
-            .stereo_eih
-            .as_ref()
-            .context("true calibration missing stereo_eih rig")?;
-        Some((
-            RayCache::build(&rig.left.params, rig.left.resolution)?,
-            RayCache::build(&rig.right.params, rig.right.resolution)?,
-        ))
-    } else {
-        None
-    };
-    let ceil_caches = if is_image
-        && matches!(
-            cfg.stereo_rig,
-            StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
-        ) {
-        let rig = cell
-            .true_calibration()
-            .inner()
-            .stereo_ext
-            .as_ref()
-            .context("true calibration missing stereo_ext rig")?;
-        Some((
-            RayCache::build(&rig.left.params, rig.left.resolution)?,
-            RayCache::build(&rig.right.params, rig.right.resolution)?,
-        ))
-    } else {
-        None
-    };
-    let mut wrist_watchdog = StereoCalibrationWatchdog::new(StereoWatchdogConfig::default());
-    let mut ceil_watchdog = StereoCalibrationWatchdog::new(StereoWatchdogConfig::default());
-    let scene = SceneShapeSpec::single(spec.part.shape());
-    let part_model = spec.part.model();
+/// `true` when every model point projects into the true eye-in-hand image.
+type FovCheck = Box<dyn Fn(&Isometry3<f64>, &Isometry3<f64>) -> bool>;
 
-    let task = spec.task();
-    let goal_pixels = task
-        .goal_pixels(assumed)
-        .context("goal view does not contain all model points")?;
-    let mut law: Box<dyn GuidanceLaw> = build_guidance_law(
-        spec.law,
-        &task,
-        &GuidanceConfig {
-            look_then_move: spec.look_then_move,
-            pbvs: cfg.pbvs,
-            ibvs: cfg.ibvs,
-            hybrid: spec.hybrid,
-        },
-    );
-    let fov_governor = FovReferenceGovernor::new(spec.fov_governor);
-    let mut filter = spec
-        .estimator_applied()
-        .then(|| TargetPoseFilter::new(spec.filter));
-    let max_stale_s = cfg.pbvs.safety.max_stale_s;
+/// Measurement of one frame: status, quality and the point-set payload.
+type PartObservation = (ObservationStatus, f64, Option<PointSetObservation>);
 
-    let initial_part_pose = draw.part_pose();
-    let mut q = draw.initial_q.clone();
-    let mut true_q = apply_joint_bias(&q, &cfg.actuator);
-    let mut q_dot = vec![0.0_f64; cell.robot().dof()];
-    let mut act_state = ActuatorState::new(cell.robot().dof());
+/// The G1 pose-reach loop: measure the part (tier A projection or tier B perception,
+/// mono or stereo), feed the guidance law (optionally through the target pose filter and
+/// the FOV governor), and score the camera pose against the true part.
+struct PoseReachMode<'a> {
+    spec: &'a PoseReachSpec,
+    part_plane: Isometry3<f64>,
+    initial_part_pose: Pose2D,
+    draw: PoseReachDraw,
+    resolution: [u32; 2],
+    is_image: bool,
+    eih_cache: Option<RayCache>,
+    wrist_caches: Option<(RayCache, RayCache)>,
+    ceil_caches: Option<(RayCache, RayCache)>,
+    wrist_watchdog: StereoCalibrationWatchdog,
+    ceil_watchdog: StereoCalibrationWatchdog,
+    scene: SceneShapeSpec,
+    part_model: PartModel,
+    task: PoseReachTask,
+    goal_pixels: Vec<[f64; 2]>,
+    law: Box<dyn GuidanceLaw>,
+    fov_governor: FovReferenceGovernor,
+    filter: Option<TargetPoseFilter>,
+    max_stale_s: f64,
+    in_true_view: FovCheck,
+    channel: ObsChannel<PointSetObservation>,
+    last_scored_seq: Option<u64>,
+    detections: Vec<PartDetection>,
+    total_frames: usize,
+    lost_frames: usize,
+    fov_exit_steps: usize,
+    true_goal_at_start: Option<Isometry3<f64>>,
+    // Per-step state.
+    desired_true_cam: Isometry3<f64>,
+    overlay: Option<OverlaySnapshot2D>,
+    predicted: Option<ObservationEnvelope<PointSetObservation>>,
+}
 
-    let mut queue: ObservationQueue<PointSetObservation> = ObservationQueue::new();
-    let mut latest: Option<ObservationEnvelope<PointSetObservation>> = None;
-    let mut last_scored_seq: Option<u64> = None;
-    let mut detections: Vec<PartDetection> = Vec::new();
+fn stereo_rig_caches(
+    rig: Option<&vg_core::StereoRigCalibration>,
+    what: &'static str,
+) -> Result<(RayCache, RayCache)> {
+    let rig = rig.context(what)?;
+    Ok((
+        RayCache::build(&rig.left.params, rig.left.resolution)?,
+        RayCache::build(&rig.right.params, rig.right.resolution)?,
+    ))
+}
 
-    let n_steps = (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize;
-    let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
-    let mut next_capture_s = 0.0_f64;
-    let mut steps: Vec<StepRecord> = Vec::with_capacity(n_steps);
-    let mut total_frames = 0usize;
-    let mut lost_frames = 0usize;
-    let mut fov_exit_steps = 0usize;
-    let mut true_goal_at_start = None;
+impl<'a> PoseReachMode<'a> {
+    fn new(
+        cfg: &'a ScenarioConfig,
+        spec: &'a PoseReachSpec,
+        cell: &Workcell,
+        draw: PoseReachDraw,
+        has_sink: bool,
+    ) -> Result<Self> {
+        let assumed = cell.assumed_calibration();
+        let true_cal = cell.true_calibration().inner();
+        let true_eih = &true_cal.eye_in_hand;
+        let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
+        let resolution = true_eih.resolution;
+        let is_image = cfg.fidelity == FidelityTier::SyntheticImage;
+        let eih_cache = if is_image
+            && (cfg.stereo_rig == StereoRigMode::Mono
+                || (cfg.stereo_rig == StereoRigMode::CeilingStereo && has_sink))
+        {
+            Some(RayCache::build(&true_eih.params, resolution)?)
+        } else {
+            None
+        };
+        let wrist_caches = if is_image
+            && matches!(
+                cfg.stereo_rig,
+                StereoRigMode::WristStereo | StereoRigMode::DualStereo
+            ) {
+            Some(stereo_rig_caches(
+                true_cal.stereo_eih.as_ref(),
+                "true calibration missing stereo_eih rig",
+            )?)
+        } else {
+            None
+        };
+        let ceil_caches = if is_image
+            && matches!(
+                cfg.stereo_rig,
+                StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+            ) {
+            Some(stereo_rig_caches(
+                true_cal.stereo_ext.as_ref(),
+                "true calibration missing stereo_ext rig",
+            )?)
+        } else {
+            None
+        };
 
-    for step_idx in 0..n_steps {
-        let step_wall_start = WallClock::start();
-        let t_sim = step_idx as f64 * cfg.dt_s;
+        let task = spec.task();
+        let goal_pixels = task
+            .goal_pixels(assumed)
+            .context("goal view does not contain all model points")?;
+        let law: Box<dyn GuidanceLaw> = build_guidance_law(
+            spec.law,
+            &task,
+            &GuidanceConfig {
+                look_then_move: spec.look_then_move,
+                pbvs: cfg.pbvs,
+                ibvs: cfg.ibvs,
+                hybrid: spec.hybrid,
+            },
+        );
+        let features = task.feature_points_m.clone();
+        let in_true_view: FovCheck = Box::new(move |world_se3_cam, world_se3_part| {
+            project_target_points_with_calib(
+                &true_eih_model,
+                resolution,
+                world_se3_cam,
+                world_se3_part,
+                &features,
+                0.0,
+            )
+            .is_some()
+        });
 
-        let poses = cell.resolve_true_poses(&true_q);
-        let true_world_se3_part = poses.world_se3_table
-            * part_plane
-            * cfg
-                .object_motion
-                .table_se3_object(&initial_part_pose, t_sim);
-        let assumed_cam_now = cell.assumed_world_se3_cam_eih(&q);
-        let desired_true_cam = true_world_se3_part * task.part_se3_cam_goal;
-        true_goal_at_start.get_or_insert(desired_true_cam);
-        let mut overlay = None;
+        Ok(Self {
+            spec,
+            part_plane: cfg.table_se3_part_plane(),
+            initial_part_pose: draw.part_pose(),
+            draw,
+            resolution,
+            is_image,
+            eih_cache,
+            wrist_caches,
+            ceil_caches,
+            wrist_watchdog: StereoCalibrationWatchdog::new(StereoWatchdogConfig::default()),
+            ceil_watchdog: StereoCalibrationWatchdog::new(StereoWatchdogConfig::default()),
+            scene: SceneShapeSpec::single(spec.part.shape()),
+            part_model: spec.part.model(),
+            task,
+            goal_pixels,
+            law,
+            fov_governor: FovReferenceGovernor::new(spec.fov_governor),
+            filter: spec
+                .estimator_applied()
+                .then(|| TargetPoseFilter::new(spec.filter)),
+            max_stale_s: cfg.pbvs.safety.max_stale_s,
+            in_true_view,
+            channel: ObsChannel::new(),
+            last_scored_seq: None,
+            detections: Vec::new(),
+            total_frames: 0,
+            lost_frames: 0,
+            fov_exit_steps: 0,
+            true_goal_at_start: None,
+            desired_true_cam: Isometry3::identity(),
+            overlay: None,
+            predicted: None,
+        })
+    }
 
-        if t_sim + 1e-12 >= next_capture_s {
-            next_capture_s += cam_period_s;
-            total_frames += 1;
-            let (status, quality, payload) = if is_image {
-                let occluded = cfg
-                    .render_occlusion_window
-                    .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
-                let render_cfg = RenderConfig {
-                    occlusion_rect_px: if occluded {
-                        Some([0, 0, resolution[0], resolution[1]])
-                    } else {
-                        cfg.render.occlusion_rect_px
+    /// Render the wrist (`ceiling == false`) or ceiling stereo pair and measure the part.
+    fn sample_stereo(
+        &self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        render_cfg: &RenderConfig,
+        ceiling: bool,
+    ) -> Result<(
+        std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
+        vision_metrology::Image<u8>,
+    )> {
+        let cell = k.cell;
+        let assumed = cell.assumed_calibration().inner();
+        let (caches, rig, assumed_left, pose_left, pose_right, stereo_cfg) = if ceiling {
+            (
+                self.ceil_caches
+                    .as_ref()
+                    .context("ceiling caches missing")?,
+                assumed
+                    .stereo_ext
+                    .as_ref()
+                    .context("assumed stereo_ext missing")?,
+                cell.assumed_world_se3_cam_ext_stereo().0,
+                &s.poses.world_se3_cam_ext_left,
+                &s.poses.world_se3_cam_ext_right,
+                StereoPartPoseConfig {
+                    part_pose: PartPoseConfig {
+                        max_scale_deviation: 0.40,
+                        ..self.spec.perception
                     },
-                    ..cfg.render.clone()
-                };
-                match cfg.stereo_rig {
-                    StereoRigMode::Mono => {
-                        let cache = eih_cache.as_ref().context("mono eih cache missing")?;
-                        let image = render_planar_image(
-                            cache,
-                            cell.render_context(),
-                            &poses.world_se3_cam_eih,
-                            &true_world_se3_part,
-                            &scene,
-                            &render_cfg,
-                            &mut rng,
-                        );
-                        if let Some(sink) = frame_sink.as_deref_mut() {
-                            sink.on_eih_frame(step_idx, t_sim, &image);
-                        }
-                        match measure_part_pose(
-                            &image,
-                            &part_model,
-                            assumed,
-                            &assumed_cam_now,
-                            &spec.perception,
-                        ) {
-                            Ok(m) => {
-                                let mut ov = m.overlay;
-                                ov.polylines.push(goal_polyline(&goal_pixels));
-                                overlay = Some(ov);
-                                let quality = (m.support
-                                    * (1.0
-                                        - m.residual_rms_mm / spec.perception.max_residual_rms_mm))
-                                    .clamp(0.0, 1.0);
-                                (
-                                    ObservationStatus::Valid,
-                                    quality,
-                                    Some(PointSetObservation {
-                                        object_points_m: task.feature_points_m.clone(),
-                                        observed_pixels: m.feature_pixels,
-                                        goal_pixels: goal_pixels.to_vec(),
-                                        feature_depths_m: None,
-                                        surface_normal_cam: None,
-                                    }),
-                                )
-                            }
-                            Err(PerceptionError::OutOfView(_)) => {
-                                (ObservationStatus::OutOfView, 0.0, None)
-                            }
-                            // Any other perception failure is a lost frame, never a crash and never
-                            // a substitute measurement.
-                            Err(_) => (ObservationStatus::Lost, 0.0, None),
-                        }
-                    }
-                    StereoRigMode::WristStereo => {
-                        let caches = wrist_caches.as_ref().context("wrist caches missing")?;
-                        let rig = assumed
-                            .inner()
-                            .stereo_eih
-                            .as_ref()
-                            .context("assumed stereo_eih missing")?;
-                        let (assumed_left, _) = cell.assumed_world_se3_cam_eih_stereo(&q);
-                        let stereo_cfg = StereoPartPoseConfig {
-                            part_pose: PartPoseConfig {
-                                max_scale_deviation: 0.35,
-                                ..spec.perception
-                            },
-                            ..StereoPartPoseConfig::default()
-                        };
-                        let (meas, img_l) = sample_stereo_rig_pose(
-                            caches,
-                            rig,
-                            &poses.world_se3_cam_eih_left,
-                            &poses.world_se3_cam_eih_right,
-                            &assumed_left,
-                            cell.render_context(),
-                            &true_world_se3_part,
-                            &scene,
-                            &render_cfg,
-                            &part_model,
-                            &stereo_cfg,
-                            &mut rng,
-                        );
-                        if let Some(sink) = frame_sink.as_deref_mut() {
-                            sink.on_eih_frame(step_idx, t_sim, &img_l);
-                        }
-                        match meas {
-                            Ok(m) => {
-                                let (st, qv, obs, ov) = measure_stereo_observation(
-                                    &m,
-                                    &mut wrist_watchdog,
-                                    assumed,
-                                    &assumed_cam_now,
-                                    &task,
-                                    resolution,
-                                    &goal_pixels,
-                                    spec.perception.max_residual_rms_mm,
-                                )?;
-                                overlay = ov;
-                                (st, qv, obs)
-                            }
-                            Err(PerceptionError::OutOfView(_)) => {
-                                (ObservationStatus::OutOfView, 0.0, None)
-                            }
-                            Err(_) => (ObservationStatus::Lost, 0.0, None),
-                        }
-                    }
-                    StereoRigMode::CeilingStereo => {
-                        let caches = ceil_caches.as_ref().context("ceiling caches missing")?;
-                        let rig = assumed
-                            .inner()
-                            .stereo_ext
-                            .as_ref()
-                            .context("assumed stereo_ext missing")?;
-                        let (assumed_left, _) = cell.assumed_world_se3_cam_ext_stereo();
-                        let stereo_cfg = StereoPartPoseConfig {
-                            part_pose: PartPoseConfig {
-                                max_scale_deviation: 0.40,
-                                ..spec.perception
-                            },
-                            z_max_m: 1.80,
-                            ..StereoPartPoseConfig::default()
-                        };
-                        let (meas, _) = sample_stereo_rig_pose(
-                            caches,
-                            rig,
-                            &poses.world_se3_cam_ext_left,
-                            &poses.world_se3_cam_ext_right,
-                            &assumed_left,
-                            cell.render_context(),
-                            &true_world_se3_part,
-                            &scene,
-                            &render_cfg,
-                            &part_model,
-                            &stereo_cfg,
-                            &mut rng,
-                        );
-                        if let (Some(sink), Some(sink_cache)) =
-                            (frame_sink.as_deref_mut(), eih_cache.as_ref())
-                        {
-                            let eih_vis = render_planar_image(
-                                sink_cache,
-                                cell.render_context(),
-                                &poses.world_se3_cam_eih,
-                                &true_world_se3_part,
-                                &scene,
-                                &render_cfg,
-                                &mut rng,
-                            );
-                            sink.on_eih_frame(step_idx, t_sim, &eih_vis);
-                        }
-                        match meas {
-                            Ok(m) => {
-                                let (st, qv, obs, ov) = measure_stereo_observation(
-                                    &m,
-                                    &mut ceil_watchdog,
-                                    assumed,
-                                    &assumed_cam_now,
-                                    &task,
-                                    resolution,
-                                    &goal_pixels,
-                                    spec.perception.max_residual_rms_mm,
-                                )?;
-                                overlay = ov;
-                                (st, qv, obs)
-                            }
-                            Err(PerceptionError::OutOfView(_)) => {
-                                (ObservationStatus::OutOfView, 0.0, None)
-                            }
-                            Err(_) => (ObservationStatus::Lost, 0.0, None),
-                        }
-                    }
-                    StereoRigMode::DualStereo => {
-                        let w_caches = wrist_caches.as_ref().context("wrist caches missing")?;
-                        let w_rig = assumed
-                            .inner()
-                            .stereo_eih
-                            .as_ref()
-                            .context("assumed stereo_eih missing")?;
-                        let (assumed_w_left, _) = cell.assumed_world_se3_cam_eih_stereo(&q);
-                        let stereo_cfg_w = StereoPartPoseConfig {
-                            part_pose: PartPoseConfig {
-                                max_scale_deviation: 0.35,
-                                ..spec.perception
-                            },
-                            ..StereoPartPoseConfig::default()
-                        };
-                        let (w_meas, img_wl) = sample_stereo_rig_pose(
-                            w_caches,
-                            w_rig,
-                            &poses.world_se3_cam_eih_left,
-                            &poses.world_se3_cam_eih_right,
-                            &assumed_w_left,
-                            cell.render_context(),
-                            &true_world_se3_part,
-                            &scene,
-                            &render_cfg,
-                            &part_model,
-                            &stereo_cfg_w,
-                            &mut rng,
-                        );
-                        if let Some(sink) = frame_sink.as_deref_mut() {
-                            sink.on_eih_frame(step_idx, t_sim, &img_wl);
-                        }
-                        if let Ok(m) = w_meas {
-                            let (st, qv, obs, ov) = measure_stereo_observation(
-                                &m,
-                                &mut wrist_watchdog,
-                                assumed,
-                                &assumed_cam_now,
-                                &task,
-                                resolution,
-                                &goal_pixels,
-                                spec.perception.max_residual_rms_mm,
-                            )?;
-                            overlay = ov;
-                            (st, qv, obs)
-                        } else {
-                            let c_caches =
-                                ceil_caches.as_ref().context("ceiling caches missing")?;
-                            let c_rig = assumed
-                                .inner()
-                                .stereo_ext
-                                .as_ref()
-                                .context("assumed stereo_ext missing")?;
-                            let (assumed_c_left, _) = cell.assumed_world_se3_cam_ext_stereo();
-                            let stereo_cfg_c = StereoPartPoseConfig {
-                                part_pose: PartPoseConfig {
-                                    max_scale_deviation: 0.40,
-                                    ..spec.perception
-                                },
-                                z_max_m: 1.80,
-                                ..StereoPartPoseConfig::default()
-                            };
-                            let (c_meas, _) = sample_stereo_rig_pose(
-                                c_caches,
-                                c_rig,
-                                &poses.world_se3_cam_ext_left,
-                                &poses.world_se3_cam_ext_right,
-                                &assumed_c_left,
-                                cell.render_context(),
-                                &true_world_se3_part,
-                                &scene,
-                                &render_cfg,
-                                &part_model,
-                                &stereo_cfg_c,
-                                &mut rng,
-                            );
-                            match c_meas {
-                                Ok(m) => {
-                                    let (st, qv, obs, ov) = measure_stereo_observation(
-                                        &m,
-                                        &mut ceil_watchdog,
-                                        assumed,
-                                        &assumed_cam_now,
-                                        &task,
-                                        resolution,
-                                        &goal_pixels,
-                                        spec.perception.max_residual_rms_mm,
-                                    )?;
-                                    overlay = ov;
-                                    (st, qv, obs)
-                                }
-                                Err(PerceptionError::OutOfView(_)) => {
-                                    (ObservationStatus::OutOfView, 0.0, None)
-                                }
-                                Err(_) => (ObservationStatus::Lost, 0.0, None),
-                            }
-                        }
-                    }
-                }
-            } else {
-                let out = observe_point_set_mode_a(
-                    cell.true_calibration(),
-                    &poses.world_se3_cam_eih,
-                    &true_world_se3_part,
-                    &task.feature_points_m,
-                    &goal_pixels,
-                    cfg.timing.pixel_noise_std_px,
-                    &mut rng,
-                )?;
-                if let Some(p) = out.2.as_ref() {
-                    overlay = Some(point_overlay(resolution, &p.observed_pixels, &goal_pixels));
-                }
-                out
-            };
-            queue.push_capture(
-                CameraId::EyeInHand,
-                t_sim,
-                assumed_cam_now,
-                &cfg.timing,
-                &mut rng,
-                status,
-                quality,
-                payload,
-            );
-        }
+                    z_max_m: 1.80,
+                    ..StereoPartPoseConfig::default()
+                },
+            )
+        } else {
+            (
+                self.wrist_caches.as_ref().context("wrist caches missing")?,
+                assumed
+                    .stereo_eih
+                    .as_ref()
+                    .context("assumed stereo_eih missing")?,
+                cell.assumed_world_se3_cam_eih_stereo(&k.q).0,
+                &s.poses.world_se3_cam_eih_left,
+                &s.poses.world_se3_cam_eih_right,
+                StereoPartPoseConfig {
+                    part_pose: PartPoseConfig {
+                        max_scale_deviation: 0.35,
+                        ..self.spec.perception
+                    },
+                    ..StereoPartPoseConfig::default()
+                },
+            )
+        };
+        Ok(sample_stereo_rig_pose(
+            caches,
+            rig,
+            pose_left,
+            pose_right,
+            &assumed_left,
+            cell.render_context(),
+            &s.true_world_se3_object,
+            &self.scene,
+            render_cfg,
+            &self.part_model,
+            &stereo_cfg,
+            &mut k.rng,
+        ))
+    }
 
-        if let Some(env) = queue.poll_ready(t_sim) {
-            latest = Some(env);
+    /// Stereo measurement through the wrist or ceiling watchdog; sets the step overlay.
+    fn stereo_observation(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        meas: std::result::Result<StereoPartPoseMeasurement, PerceptionError>,
+        ceiling: bool,
+    ) -> Result<PartObservation> {
+        match meas {
+            Ok(m) => {
+                let watchdog = if ceiling {
+                    &mut self.ceil_watchdog
+                } else {
+                    &mut self.wrist_watchdog
+                };
+                let (st, qv, obs, ov) = measure_stereo_observation(
+                    &m,
+                    watchdog,
+                    k.cell.assumed_calibration(),
+                    &s.assumed_cam_now,
+                    &self.task,
+                    self.resolution,
+                    &self.goal_pixels,
+                    self.spec.perception.max_residual_rms_mm,
+                )?;
+                self.overlay = ov;
+                Ok((st, qv, obs))
+            }
+            Err(PerceptionError::OutOfView(_)) => Ok((ObservationStatus::OutOfView, 0.0, None)),
+            Err(_) => Ok((ObservationStatus::Lost, 0.0, None)),
         }
+    }
+
+    /// Tier B mono: render the eye-in-hand image and register the part outline.
+    fn observe_mono(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        render_cfg: &RenderConfig,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<PartObservation> {
+        let cell = k.cell;
+        let cache = self.eih_cache.as_ref().context("mono eih cache missing")?;
+        let image = render_planar_image(
+            cache,
+            cell.render_context(),
+            &s.poses.world_se3_cam_eih,
+            &s.true_world_se3_object,
+            &self.scene,
+            render_cfg,
+            &mut k.rng,
+        );
+        if let Some(sink) = sink {
+            sink.on_eih_frame(s.step_idx, s.t_sim, &image);
+        }
+        Ok(
+            match measure_part_pose(
+                &image,
+                &self.part_model,
+                cell.assumed_calibration(),
+                &s.assumed_cam_now,
+                &self.spec.perception,
+            ) {
+                Ok(m) => {
+                    let mut ov = m.overlay;
+                    ov.polylines.push(goal_polyline(&self.goal_pixels));
+                    self.overlay = Some(ov);
+                    let quality = (m.support
+                        * (1.0 - m.residual_rms_mm / self.spec.perception.max_residual_rms_mm))
+                        .clamp(0.0, 1.0);
+                    (
+                        ObservationStatus::Valid,
+                        quality,
+                        Some(PointSetObservation {
+                            object_points_m: self.task.feature_points_m.clone(),
+                            observed_pixels: m.feature_pixels,
+                            goal_pixels: self.goal_pixels.clone(),
+                            feature_depths_m: None,
+                            surface_normal_cam: None,
+                        }),
+                    )
+                }
+                Err(PerceptionError::OutOfView(_)) => (ObservationStatus::OutOfView, 0.0, None),
+                // Any other perception failure is a lost frame, never a crash and never a
+                // substitute measurement.
+                Err(_) => (ObservationStatus::Lost, 0.0, None),
+            },
+        )
+    }
+
+    /// Tier B: render the configured rig and measure the part pose.
+    fn observe_image(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<PartObservation> {
+        let cfg = k.cfg;
+        let t_sim = s.t_sim;
+        let occluded = cfg
+            .render_occlusion_window
+            .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
+        let render_cfg = RenderConfig {
+            occlusion_rect_px: if occluded {
+                Some([0, 0, self.resolution[0], self.resolution[1]])
+            } else {
+                cfg.render.occlusion_rect_px
+            },
+            ..cfg.render.clone()
+        };
+        match cfg.stereo_rig {
+            StereoRigMode::Mono => self.observe_mono(k, s, &render_cfg, sink),
+            StereoRigMode::WristStereo => {
+                let (meas, img_l) = self.sample_stereo(k, s, &render_cfg, false)?;
+                if let Some(sink) = sink {
+                    sink.on_eih_frame(s.step_idx, t_sim, &img_l);
+                }
+                self.stereo_observation(k, s, meas, false)
+            }
+            StereoRigMode::CeilingStereo => {
+                let (meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
+                // The sink still sees the wrist view: render it (with its own noise draws)
+                // only when a sink is attached.
+                if let (Some(sink), Some(sink_cache)) = (sink, self.eih_cache.as_ref()) {
+                    let eih_vis = render_planar_image(
+                        sink_cache,
+                        k.cell.render_context(),
+                        &s.poses.world_se3_cam_eih,
+                        &s.true_world_se3_object,
+                        &self.scene,
+                        &render_cfg,
+                        &mut k.rng,
+                    );
+                    sink.on_eih_frame(s.step_idx, t_sim, &eih_vis);
+                }
+                self.stereo_observation(k, s, meas, true)
+            }
+            StereoRigMode::DualStereo => {
+                let (w_meas, img_wl) = self.sample_stereo(k, s, &render_cfg, false)?;
+                if let Some(sink) = sink {
+                    sink.on_eih_frame(s.step_idx, t_sim, &img_wl);
+                }
+                if let Ok(m) = w_meas {
+                    self.stereo_observation(k, s, Ok(m), false)
+                } else {
+                    let (c_meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
+                    self.stereo_observation(k, s, c_meas, true)
+                }
+            }
+        }
+    }
+}
+
+impl LoopMode for PoseReachMode<'_> {
+    type Outcome = PoseReachOutcome;
+
+    fn true_world_se3_object(
+        &self,
+        k: &LoopKernel<'_>,
+        poses: &ResolvedCellPoses,
+        t_sim: f64,
+    ) -> Isometry3<f64> {
+        poses.world_se3_table
+            * self.part_plane
+            * k.cfg
+                .object_motion
+                .table_se3_object(&self.initial_part_pose, t_sim)
+    }
+
+    fn begin_step(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.desired_true_cam = s.true_world_se3_object * self.task.part_se3_cam_goal;
+        self.true_goal_at_start.get_or_insert(self.desired_true_cam);
+        Ok(())
+    }
+
+    fn capture(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<()> {
+        self.total_frames += 1;
+        let (status, quality, payload) = if self.is_image {
+            self.observe_image(k, s, sink)?
+        } else {
+            let out = observe_point_set_mode_a(
+                k.cell.true_calibration(),
+                &s.poses.world_se3_cam_eih,
+                &s.true_world_se3_object,
+                &self.task.feature_points_m,
+                &self.goal_pixels,
+                k.cfg.timing.pixel_noise_std_px,
+                &mut k.rng,
+            )?;
+            if let Some(p) = out.2.as_ref() {
+                self.overlay = Some(point_overlay(
+                    self.resolution,
+                    &p.observed_pixels,
+                    &self.goal_pixels,
+                ));
+            }
+            out
+        };
+        k.push(
+            &mut self.channel,
+            Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+        );
+        Ok(())
+    }
+
+    fn deliver(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.channel.poll(s.t_sim);
 
         // Score each delivered measurement once against the true part pose at its capture
         // time. This never reaches the law.
-        if let Some(env) = latest.as_ref()
-            && last_scored_seq != Some(env.seq)
+        let assumed = k.cell.assumed_calibration();
+        if let Some(env) = self.channel.latest()
+            && self.last_scored_seq != Some(env.seq)
         {
-            last_scored_seq = Some(env.seq);
+            self.last_scored_seq = Some(env.seq);
             // Lost to perception (part clipped or not found) or to transport (dropout).
             if !env.status.is_usable() || env.payload.is_none() {
-                lost_frames += 1;
+                self.lost_frames += 1;
             }
             if env.status.is_usable()
                 && let Some(obs) = env.payload.as_ref()
@@ -1147,12 +1177,12 @@ pub fn run_pose_reach_with_sink(
                     &(assumed.inner().world_se3_table.inverse() * world_se3_part),
                 );
                 let truth = table_pose_mm_deg(
-                    &(part_plane
-                        * cfg
+                    &(self.part_plane
+                        * k.cfg
                             .object_motion
-                            .table_se3_object(&initial_part_pose, env.capture_time_s)),
+                            .table_se3_object(&self.initial_part_pose, env.capture_time_s)),
                 );
-                detections.push(PartDetection {
+                self.detections.push(PartDetection {
                     capture_time_s: env.capture_time_s,
                     detected_mm_deg: detected,
                     true_mm_deg: truth,
@@ -1163,47 +1193,39 @@ pub fn run_pose_reach_with_sink(
                 });
             }
         }
+        Ok(())
+    }
 
-        let predicted = match filter.as_mut() {
-            Some(f) => f.step(latest.as_ref(), assumed, &assumed_cam_now)?,
+    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        let assumed = k.cell.assumed_calibration();
+        let robot = k.cell.robot();
+        self.predicted = match self.filter.as_mut() {
+            Some(f) => f.step(self.channel.latest(), assumed, &s.assumed_cam_now)?,
             None => None,
         };
-        let law_input = predicted.as_ref().or(latest.as_ref());
-        let raw_command = law.step(t_sim, cell.robot(), &q, assumed, law_input)?;
-        let command = fov_governor.govern(cell.robot(), &q, assumed, law_input, raw_command);
+        let law_input = self.predicted.as_ref().or(self.channel.latest());
+        let raw_command = self.law.step(s.t_sim, robot, &k.q, assumed, law_input)?;
+        Ok(self
+            .fov_governor
+            .govern(robot, &k.q, assumed, law_input, raw_command))
+    }
 
-        let obs_summary = match law_input {
-            Some(env) => ObservationSummary {
-                seq: Some(env.seq),
-                status: effective_obs_status(t_sim, env, max_stale_s),
-                age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
-                quality: env.quality,
-                observed_lateral_mm: None,
-                sigma_lat_mm: None,
-                sigma_yaw_deg: None,
-                perception_lat_err_mm: None,
-                perception_yaw_err_deg: None,
-                is_predicted: predicted.is_some(),
-            },
-            None => ObservationSummary {
-                seq: None,
-                status: ObservationStatus::Lost,
-                age_ms: 0.0,
-                quality: 0.0,
-                observed_lateral_mm: None,
-                sigma_lat_mm: None,
-                sigma_yaw_deg: None,
-                perception_lat_err_mm: None,
-                perception_yaw_err_deg: None,
-                is_predicted: false,
-            },
-        };
+    fn score(
+        &mut self,
+        _k: &LoopKernel<'_>,
+        s: &StepCtx,
+        _command: &RobotCommand,
+    ) -> Result<StepExtras> {
+        let law_input = self.predicted.as_ref().or(self.channel.latest());
+        let mut observation = base_summary(s.t_sim, law_input, self.max_stale_s);
+        observation.is_predicted = self.predicted.is_some();
 
         // Ground-truth scoring: achieved camera pose relative to the true part.
-        let cam_err = desired_true_cam.inverse() * poses.world_se3_cam_eih;
+        let cam_err = self.desired_true_cam.inverse() * s.poses.world_se3_cam_eih;
         let pos_mm = m_to_mm(cam_err.translation.vector.norm());
         let rot_deg = cam_err.rotation.angle().to_degrees();
         let x_axis = cam_err.rotation * Vector3::x();
+        let tol = &self.spec.tolerance;
         let error = TaskError {
             cross_track_mm: m_to_mm(cam_err.translation.vector.y),
             along_track_mm: m_to_mm(cam_err.translation.vector.x),
@@ -1211,122 +1233,64 @@ pub fn run_pose_reach_with_sink(
             yaw_deg: x_axis.y.atan2(x_axis.x).to_degrees(),
             pose_pos_mm: pos_mm,
             pose_rot_deg: rot_deg,
-            progress_frac: if pos_mm <= spec.tolerance.pos_mm && rot_deg <= spec.tolerance.rot_deg {
+            progress_frac: if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
                 1.0
             } else {
                 0.0
             },
         };
-        if project_target_points_with_calib(
-            &true_eih_model,
-            resolution,
-            &poses.world_se3_cam_eih,
-            &true_world_se3_part,
-            &task.feature_points_m,
-            0.0,
-        )
-        .is_none()
-        {
-            fov_exit_steps += 1;
+        if !(self.in_true_view)(&s.poses.world_se3_cam_eih, &s.true_world_se3_object) {
+            self.fov_exit_steps += 1;
         }
+        Ok(StepExtras {
+            overlay: self.overlay.take(),
+            ..StepExtras::new(observation, error)
+        })
+    }
 
-        let manip = cell.robot().manipulability(&q);
-        let act = act_state.step(
-            cell.robot(),
-            &cfg.actuator,
-            &q,
-            &q_dot,
-            &command.joint_vel_rad_s,
-            cfg.dt_s,
-            &mut rng,
+    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<PoseReachOutcome> {
+        let cfg = k.cfg;
+        let spec = self.spec;
+        let metrics = score_run(
+            &steps,
+            &spec.tolerance,
+            self.lost_frames,
+            self.total_frames,
+            self.fov_exit_steps,
         );
-
-        let assumed_tcp_now = cell.robot().tcp_pose(&q);
-        steps.push(StepRecord {
-            step: step_idx,
-            sim_time_s: t_sim,
-            wall_step_ms: step_wall_start.elapsed_ms(),
-            q: q.clone(),
-            q_dot: q_dot.clone(),
-            true_world_se3_tcp: poses.world_se3_tcp,
-            true_world_se3_cam: poses.world_se3_cam_eih,
-            true_world_se3_object: true_world_se3_part,
-            assumed_world_se3_tcp: Some(assumed_tcp_now),
-            assumed_world_se3_cam: Some(assumed_cam_now),
-            has_ground_truth_poses: true,
-            observation: obs_summary,
-            assumed_calibration_version: assumed.inner().version.clone(),
-            command,
-            actuator_saturated: act.saturated,
-            manipulability: manip,
-            min_joint_margin_rad: act.min_joint_margin_rad,
-            error,
-            nees: None,
-            recovery_event: None,
-            overlay,
-            profile_3d_world_m: Vec::new(),
-            estimated_normal_world: None,
-            groove_area_mm2: None,
-            commanded_feed_mm_s: None,
-            cross_sensor_residual_px: None,
-        });
-
-        q = act.q;
-        true_q = act.true_q;
-        q_dot = act.q_dot;
-    }
-
-    let metrics = score_run(
-        &steps,
-        &spec.tolerance,
-        lost_frames,
-        total_frames,
-        fov_exit_steps,
-    );
-    let total_wall_time_ms = run_start.elapsed_ms();
-    let mut summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
-    for reason in &metrics.failure_reasons {
-        if !summary.failure_reasons.contains(reason) {
-            summary.failure_reasons.push(reason.clone());
+        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        for reason in &metrics.failure_reasons {
+            if !summary.failure_reasons.contains(reason) {
+                summary.failure_reasons.push(reason.clone());
+            }
         }
+        summary.success = summary.failure_reasons.is_empty();
+        summary.settling_time_s = metrics.time_to_converge_s;
+
+        let report = PoseReachReport {
+            scenario: cfg.id.slug().to_owned(),
+            fidelity: cfg.fidelity,
+            seed: cfg.seed,
+            law: spec.law,
+            law_label: spec.law.label().to_owned(),
+            use_estimator: spec.use_estimator,
+            estimator_applied: spec.estimator_applied(),
+            part_se3_cam_goal: self.task.part_se3_cam_goal,
+            true_world_se3_cam_goal: self.true_goal_at_start.unwrap_or_else(Isometry3::identity),
+            tolerance: spec.tolerance,
+            feature_points_m: self.task.feature_points_m,
+            goal_pixels: self.goal_pixels,
+            part_outline_mm: self.part_model.outline_mm,
+            draw: self.draw,
+            detection: detection_stats(&self.detections),
+            metrics,
+            time_s: steps.iter().map(|s| s.sim_time_s).collect(),
+            pos_err_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
+            rot_err_deg: steps.iter().map(|s| s.error.pose_rot_deg).collect(),
+        };
+        let log = k.experiment_log(steps, summary, Vec::new())?;
+        Ok(PoseReachOutcome { log, report })
     }
-    summary.success = summary.failure_reasons.is_empty();
-    summary.settling_time_s = metrics.time_to_converge_s;
-
-    let report = PoseReachReport {
-        scenario: cfg.id.slug().to_owned(),
-        fidelity: cfg.fidelity,
-        seed: cfg.seed,
-        law: spec.law,
-        law_label: spec.law.label().to_owned(),
-        use_estimator: spec.use_estimator,
-        estimator_applied: spec.estimator_applied(),
-        part_se3_cam_goal: task.part_se3_cam_goal,
-        true_world_se3_cam_goal: true_goal_at_start.unwrap_or_else(Isometry3::identity),
-        tolerance: spec.tolerance,
-        feature_points_m: task.feature_points_m.clone(),
-        goal_pixels,
-        part_outline_mm: part_model.outline_mm,
-        draw,
-        detection: detection_stats(&detections),
-        metrics,
-        time_s: steps.iter().map(|s| s.sim_time_s).collect(),
-        pos_err_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
-        rot_err_deg: steps.iter().map(|s| s.error.pose_rot_deg).collect(),
-    };
-
-    let log = ExperimentLog {
-        schema_version: 1,
-        scenario_id: cfg.id.slug().to_owned(),
-        fidelity: cfg.fidelity,
-        seed: cfg.seed,
-        upstream_pins: UPSTREAM_PINS.to_owned(),
-        config: serde_json::to_value(cfg)?,
-        steps,
-        summary,
-        planned_path_world_m: Vec::new(),
-    };
-    Ok(PoseReachOutcome { log, report })
 }
 
 fn detection_stats(d: &[PartDetection]) -> DetectionStats {

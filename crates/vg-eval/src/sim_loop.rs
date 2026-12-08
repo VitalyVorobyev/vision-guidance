@@ -1,0 +1,557 @@
+//! Shared closed-loop simulation core ([ADR 0015](../../../docs/dev/adr/0015-simulation-loop-core.md)).
+//!
+//! Every runner (analytical E0, tier B image, E5 laser, G1 pose reach) is a [`LoopMode`]
+//! driven by [`run_loop`] over one [`LoopKernel`]. The kernel owns what every loop shares —
+//! the encoder/true joint state with hidden bias, the stateful actuator, the eye-in-hand
+//! camera timer, the seeded noise stream, wall-clock bookkeeping, [`StepRecord`] assembly
+//! and the [`ExperimentLog`] builder. A mode owns its observation channels (any payload
+//! type), its perception and control, and its truth-side scoring.
+//!
+//! # RNG-order contract
+//!
+//! Results are byte-identical for a seed only if the order of draws from the shared
+//! [`DeterministicRng`] never changes. Per step, [`run_loop`] calls, in this order:
+//!
+//! 1. resolve true poses, [`LoopMode::true_world_se3_object`], the assumed camera pose;
+//! 2. [`LoopMode::begin_step`] (auxiliary sensors that run on their own timers);
+//! 3. if [`LoopMode::capture_due`]: advance the camera timer, then [`LoopMode::capture`]
+//!    (render noise, then the observation-queue latency / drop draws);
+//! 4. [`LoopMode::deliver`] (poll the mode's queues, gates that may re-inject observations);
+//! 5. [`LoopMode::control`] (perception-free controller step on assumed data only);
+//! 6. [`LoopMode::score`] (ground truth, never fed back);
+//! 7. the actuator step (servo-lag / repeatability draws), then the [`StepRecord`].
+//!
+//! A mode must draw from `k.rng` only inside the hook where the runner it replaces drew.
+//! The golden-log guard (`crates/vg-eval/tests/golden_logs.rs`) checks this for every preset.
+
+use anyhow::Result;
+use nalgebra::Isometry3;
+use vg_core::{
+    CameraId, DeterministicRng, ExperimentLog, FidelityTier, ObservationEnvelope,
+    ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand,
+    RunSummary, StepRecord, TaskError,
+};
+use vg_sim::workcell::ResolvedCellPoses;
+use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
+
+use crate::frame_sink::EihFrameSink;
+use crate::runner::UPSTREAM_PINS;
+use crate::scenarios::ScenarioConfig;
+use crate::wall_clock::WallClock;
+
+/// Encoder angles plus the hidden per-joint bias of `limits`: the true joint state at start.
+pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
+    if limits.joint_bias_rad.is_empty() {
+        q.to_vec()
+    } else {
+        q.iter()
+            .enumerate()
+            .map(|(i, &qi)| qi + limits.joint_bias_rad.get(i).copied().unwrap_or(0.0))
+            .collect()
+    }
+}
+
+/// Observation status as the controller sees it at `t_sim`: a usable observation older
+/// than `max_stale_s` is reported [`ObservationStatus::Stale`].
+pub(crate) fn effective_obs_status<T>(
+    t_sim: f64,
+    env: &ObservationEnvelope<T>,
+    max_stale_s: f64,
+) -> ObservationStatus {
+    if !env.status.is_usable() {
+        env.status
+    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9 {
+        ObservationStatus::Stale
+    } else {
+        env.status
+    }
+}
+
+/// The summary logged when no observation has arrived yet.
+#[must_use]
+pub(crate) fn lost_summary() -> ObservationSummary {
+    ObservationSummary {
+        seq: None,
+        status: ObservationStatus::Lost,
+        age_ms: 0.0,
+        quality: 0.0,
+        observed_lateral_mm: None,
+        sigma_lat_mm: None,
+        sigma_yaw_deg: None,
+        perception_lat_err_mm: None,
+        perception_yaw_err_deg: None,
+        is_predicted: false,
+    }
+}
+
+/// Sequence, effective status, age and quality of `env` at `t_sim`; the payload-specific
+/// fields are left empty for the mode to fill. `None` gives [`lost_summary`].
+#[must_use]
+pub(crate) fn base_summary<T>(
+    t_sim: f64,
+    env: Option<&ObservationEnvelope<T>>,
+    max_stale_s: f64,
+) -> ObservationSummary {
+    match env {
+        Some(env) => ObservationSummary {
+            seq: Some(env.seq),
+            status: effective_obs_status(t_sim, env, max_stale_s),
+            age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
+            quality: env.quality,
+            ..lost_summary()
+        },
+        None => lost_summary(),
+    }
+}
+
+/// One captured observation on its way into an [`ObsChannel`].
+pub(crate) struct Capture<T> {
+    /// Sensor that captured it.
+    pub camera: CameraId,
+    /// Exposure time stamp (s).
+    pub capture_time_s: f64,
+    /// Assumed camera pose at capture.
+    pub assumed_world_se3_camera: Isometry3<f64>,
+    /// Status reported by perception.
+    pub status: ObservationStatus,
+    /// Quality reported by perception.
+    pub quality: f64,
+    /// Measurement, if any.
+    pub payload: Option<T>,
+}
+
+impl<T> Capture<T> {
+    /// An eye-in-hand capture.
+    pub(crate) const fn eih(
+        capture_time_s: f64,
+        assumed_world_se3_camera: Isometry3<f64>,
+        status: ObservationStatus,
+        quality: f64,
+        payload: Option<T>,
+    ) -> Self {
+        Self {
+            camera: CameraId::EyeInHand,
+            capture_time_s,
+            assumed_world_se3_camera,
+            status,
+            quality,
+            payload,
+        }
+    }
+}
+
+/// A delayed, lossy observation stream of any payload type plus the latest delivered
+/// envelope. Modes own one channel per sensor stream.
+pub(crate) struct ObsChannel<T> {
+    queue: ObservationQueue<T>,
+    latest: Option<ObservationEnvelope<T>>,
+}
+
+impl<T: Clone> ObsChannel<T> {
+    /// Empty channel.
+    pub(crate) fn new() -> Self {
+        Self {
+            queue: ObservationQueue::new(),
+            latest: None,
+        }
+    }
+
+    /// Enqueue `cap` with the staged latency / jitter / drops of `timing` (draws from `rng`).
+    pub(crate) fn push_with(
+        &mut self,
+        timing: &TimingPerturbations,
+        rng: &mut DeterministicRng,
+        cap: Capture<T>,
+    ) {
+        self.queue.push_capture(
+            cap.camera,
+            cap.capture_time_s,
+            cap.assumed_world_se3_camera,
+            timing,
+            rng,
+            cap.status,
+            cap.quality,
+            cap.payload,
+        );
+    }
+
+    /// Deliver the next observation that has arrived by `t_sim` into [`Self::latest`].
+    pub(crate) fn poll(&mut self, t_sim: f64) {
+        if let Some(env) = self.queue.poll_ready(t_sim) {
+            self.latest = Some(env);
+        }
+    }
+
+    /// The latest delivered observation.
+    pub(crate) const fn latest(&self) -> Option<&ObservationEnvelope<T>> {
+        self.latest.as_ref()
+    }
+}
+
+/// State every closed loop shares: configuration, cell, seeded noise stream, joint state,
+/// actuator and the eye-in-hand camera timer.
+pub(crate) struct LoopKernel<'a> {
+    /// Scenario configuration.
+    pub cfg: &'a ScenarioConfig,
+    /// Simulated workcell (true and assumed calibration).
+    pub cell: &'a Workcell,
+    /// Sensor/actuator noise stream (see the RNG-order contract in the module docs).
+    pub rng: DeterministicRng,
+    /// Stateful actuator (servo lag, command delay).
+    pub act_state: ActuatorState,
+    /// Encoder joint angles visible to the controller (rad).
+    pub q: Vec<f64>,
+    /// True joint angles including the hidden bias (rad).
+    pub true_q: Vec<f64>,
+    /// Joint velocities (rad/s).
+    pub q_dot: Vec<f64>,
+    /// Next eye-in-hand capture time (s).
+    pub next_capture_s: f64,
+    /// Eye-in-hand camera period (s).
+    pub cam_period_s: f64,
+    /// Number of simulation steps.
+    pub n_steps: usize,
+    run_clock: WallClock,
+}
+
+impl<'a> LoopKernel<'a> {
+    /// Start a loop at encoder angles `q0`, applying the hidden joint bias of `cfg.actuator`.
+    /// `run_clock` is the wall-clock stopwatch started when the run began.
+    pub(crate) fn new(
+        cfg: &'a ScenarioConfig,
+        cell: &'a Workcell,
+        rng: DeterministicRng,
+        q0: Vec<f64>,
+        run_clock: WallClock,
+    ) -> Self {
+        let dof = cell.robot().dof();
+        let true_q = apply_joint_bias(&q0, &cfg.actuator);
+        Self {
+            cfg,
+            cell,
+            rng,
+            act_state: ActuatorState::new(dof),
+            q: q0,
+            true_q,
+            q_dot: vec![0.0_f64; dof],
+            next_capture_s: 0.0,
+            cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
+            n_steps: (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize,
+            run_clock,
+        }
+    }
+
+    /// The eye-in-hand camera timer has elapsed at `t_sim`.
+    #[must_use]
+    pub(crate) fn camera_due(&self, t_sim: f64) -> bool {
+        t_sim + 1e-12 >= self.next_capture_s
+    }
+
+    /// Enqueue `cap` on `ch` with the scenario's eye-in-hand timing perturbations.
+    pub(crate) fn push<T: Clone>(&mut self, ch: &mut ObsChannel<T>, cap: Capture<T>) {
+        ch.push_with(&self.cfg.timing, &mut self.rng, cap);
+    }
+
+    /// Wall-clock time since the run started (ms).
+    #[must_use]
+    pub(crate) fn total_wall_ms(&self) -> f64 {
+        self.run_clock.elapsed_ms()
+    }
+
+    /// [`ExperimentLog`] of this scenario run.
+    pub(crate) fn experiment_log(
+        &self,
+        steps: Vec<StepRecord>,
+        summary: RunSummary,
+        planned_path_world_m: Vec<[f64; 3]>,
+    ) -> Result<ExperimentLog> {
+        scenario_log(self.cfg, steps, summary, planned_path_world_m)
+    }
+}
+
+/// Per-step context resolved by the kernel before any mode hook runs.
+pub(crate) struct StepCtx {
+    /// Step index.
+    pub step_idx: usize,
+    /// Simulation time (s).
+    pub t_sim: f64,
+    /// True cell poses at the true joint state.
+    pub poses: ResolvedCellPoses,
+    /// True object pose from [`LoopMode::true_world_se3_object`].
+    pub true_world_se3_object: Isometry3<f64>,
+    /// Assumed eye-in-hand camera pose from the encoder angles.
+    pub assumed_cam_now: Isometry3<f64>,
+}
+
+/// The mode-specific part of a [`StepRecord`].
+pub(crate) struct StepExtras {
+    /// Observation summary.
+    pub observation: ObservationSummary,
+    /// Ground-truth task error.
+    pub error: TaskError,
+    /// Normalised estimation error squared, if scored.
+    pub nees: Option<f64>,
+    /// Recovery event of this step.
+    pub recovery_event: Option<RecoveryEvent>,
+    /// Image overlay of this step.
+    pub overlay: Option<OverlaySnapshot2D>,
+    /// Laser profile points (world, m).
+    pub profile_3d_world_m: Vec<[f64; 3]>,
+    /// Estimated surface normal (world).
+    pub estimated_normal_world: Option<[f64; 3]>,
+    /// Groove cross-section area (mm²).
+    pub groove_area_mm2: Option<f64>,
+    /// Commanded feed speed (mm/s).
+    pub commanded_feed_mm_s: Option<f64>,
+    /// Cross-sensor watchdog residual (px).
+    pub cross_sensor_residual_px: Option<f64>,
+}
+
+impl StepExtras {
+    /// Extras with only the observation summary and task error set.
+    pub(crate) const fn new(observation: ObservationSummary, error: TaskError) -> Self {
+        Self {
+            observation,
+            error,
+            nees: None,
+            recovery_event: None,
+            overlay: None,
+            profile_3d_world_m: Vec::new(),
+            estimated_normal_world: None,
+            groove_area_mm2: None,
+            commanded_feed_mm_s: None,
+            cross_sensor_residual_px: None,
+        }
+    }
+}
+
+/// The kernel-owned part of a [`StepRecord`].
+pub(crate) struct StepCommon {
+    /// Step index.
+    pub step: usize,
+    /// Simulation time (s).
+    pub sim_time_s: f64,
+    /// Host wall time of the step (ms).
+    pub wall_step_ms: f64,
+    /// Encoder joint angles (rad).
+    pub q: Vec<f64>,
+    /// Joint velocities (rad/s).
+    pub q_dot: Vec<f64>,
+    /// True TCP pose.
+    pub true_world_se3_tcp: Isometry3<f64>,
+    /// True camera pose.
+    pub true_world_se3_cam: Isometry3<f64>,
+    /// True object pose.
+    pub true_world_se3_object: Isometry3<f64>,
+    /// Assumed TCP pose.
+    pub assumed_world_se3_tcp: Option<Isometry3<f64>>,
+    /// Assumed camera pose.
+    pub assumed_world_se3_cam: Option<Isometry3<f64>>,
+    /// Whether the true poses are ground truth.
+    pub has_ground_truth_poses: bool,
+    /// Assumed calibration version.
+    pub assumed_calibration_version: String,
+    /// Controller command.
+    pub command: RobotCommand,
+    /// Actuator saturated this step.
+    pub actuator_saturated: bool,
+    /// Manipulability at the encoder angles.
+    pub manipulability: f64,
+    /// Smallest joint-limit margin (rad).
+    pub min_joint_margin_rad: f64,
+}
+
+/// The one place a [`StepRecord`] is put together.
+#[must_use]
+pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
+    StepRecord {
+        step: c.step,
+        sim_time_s: c.sim_time_s,
+        wall_step_ms: c.wall_step_ms,
+        q: c.q,
+        q_dot: c.q_dot,
+        true_world_se3_tcp: c.true_world_se3_tcp,
+        true_world_se3_cam: c.true_world_se3_cam,
+        true_world_se3_object: c.true_world_se3_object,
+        assumed_world_se3_tcp: c.assumed_world_se3_tcp,
+        assumed_world_se3_cam: c.assumed_world_se3_cam,
+        has_ground_truth_poses: c.has_ground_truth_poses,
+        observation: e.observation,
+        assumed_calibration_version: c.assumed_calibration_version,
+        command: c.command,
+        actuator_saturated: c.actuator_saturated,
+        manipulability: c.manipulability,
+        min_joint_margin_rad: c.min_joint_margin_rad,
+        error: e.error,
+        nees: e.nees,
+        recovery_event: e.recovery_event,
+        overlay: e.overlay,
+        profile_3d_world_m: e.profile_3d_world_m,
+        estimated_normal_world: e.estimated_normal_world,
+        groove_area_mm2: e.groove_area_mm2,
+        commanded_feed_mm_s: e.commanded_feed_mm_s,
+        cross_sensor_residual_px: e.cross_sensor_residual_px,
+    }
+}
+
+/// The one place an [`ExperimentLog`] is put together.
+#[must_use]
+pub(crate) fn build_experiment_log(
+    scenario_id: String,
+    fidelity: FidelityTier,
+    seed: u64,
+    config: serde_json::Value,
+    steps: Vec<StepRecord>,
+    summary: RunSummary,
+    planned_path_world_m: Vec<[f64; 3]>,
+) -> ExperimentLog {
+    ExperimentLog {
+        schema_version: 1,
+        scenario_id,
+        fidelity,
+        seed,
+        upstream_pins: UPSTREAM_PINS.to_owned(),
+        config,
+        steps,
+        summary,
+        planned_path_world_m,
+    }
+}
+
+/// [`ExperimentLog`] of a scenario run, echoing `cfg`.
+pub(crate) fn scenario_log(
+    cfg: &ScenarioConfig,
+    steps: Vec<StepRecord>,
+    summary: RunSummary,
+    planned_path_world_m: Vec<[f64; 3]>,
+) -> Result<ExperimentLog> {
+    Ok(build_experiment_log(
+        cfg.id.slug().to_owned(),
+        cfg.fidelity,
+        cfg.seed,
+        serde_json::to_value(cfg)?,
+        steps,
+        summary,
+        planned_path_world_m,
+    ))
+}
+
+/// One runner's part of the closed loop. See the module docs for the call order.
+pub(crate) trait LoopMode {
+    /// What the run returns.
+    type Outcome;
+
+    /// True object pose at `t_sim` (truth; used for rendering and scoring only).
+    fn true_world_se3_object(
+        &self,
+        k: &LoopKernel<'_>,
+        poses: &ResolvedCellPoses,
+        t_sim: f64,
+    ) -> Isometry3<f64>;
+
+    /// Called every step before the eye-in-hand capture check (auxiliary sensors on their
+    /// own timers, per-step histories).
+    fn begin_step(&mut self, _k: &mut LoopKernel<'_>, _s: &StepCtx) -> Result<()> {
+        Ok(())
+    }
+
+    /// Whether the eye-in-hand camera captures this step. The kernel advances its camera
+    /// timer whenever this returns `true`. Default: the camera timer.
+    fn capture_due(&self, k: &LoopKernel<'_>, s: &StepCtx) -> bool {
+        k.camera_due(s.t_sim)
+    }
+
+    /// Capture, perceive and enqueue an eye-in-hand observation.
+    fn capture(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<()>;
+
+    /// Deliver arrived observations from the mode's channels.
+    fn deliver(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()>;
+
+    /// Controller step on assumed data only.
+    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand>;
+
+    /// Observation summary and ground-truth scoring of this step (never fed back).
+    fn score(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        command: &RobotCommand,
+    ) -> Result<StepExtras>;
+
+    /// Build the outcome from the recorded steps.
+    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<Self::Outcome>;
+}
+
+/// Run `mode` over `k` for `k.n_steps` steps, handing captured eye-in-hand frames to `sink`.
+pub(crate) fn run_loop<M: LoopMode>(
+    mut k: LoopKernel<'_>,
+    mut mode: M,
+    mut sink: Option<&mut dyn EihFrameSink>,
+) -> Result<M::Outcome> {
+    let cell = k.cell;
+    let robot = cell.robot();
+    let mut steps = Vec::with_capacity(k.n_steps);
+    for step_idx in 0..k.n_steps {
+        let step_wall_start = WallClock::start();
+        let t_sim = step_idx as f64 * k.cfg.dt_s;
+
+        let poses = cell.resolve_true_poses(&k.true_q);
+        let true_world_se3_object = mode.true_world_se3_object(&k, &poses, t_sim);
+        let assumed_cam_now = cell.assumed_world_se3_cam_eih(&k.q);
+        let s = StepCtx {
+            step_idx,
+            t_sim,
+            poses,
+            true_world_se3_object,
+            assumed_cam_now,
+        };
+
+        mode.begin_step(&mut k, &s)?;
+        if mode.capture_due(&k, &s) {
+            k.next_capture_s += k.cam_period_s;
+            let step_sink = sink.as_mut().map(|x| &mut **x as &mut dyn EihFrameSink);
+            mode.capture(&mut k, &s, step_sink)?;
+        }
+        mode.deliver(&mut k, &s)?;
+        let command = mode.control(&mut k, &s)?;
+        let extras = mode.score(&k, &s, &command)?;
+
+        let manipulability = robot.manipulability(&k.q);
+        let act = k.act_state.step(
+            robot,
+            &k.cfg.actuator,
+            &k.q,
+            &k.q_dot,
+            &command.joint_vel_rad_s,
+            k.cfg.dt_s,
+            &mut k.rng,
+        );
+        let assumed_tcp_now = robot.tcp_pose(&k.q);
+        let common = StepCommon {
+            step: step_idx,
+            sim_time_s: t_sim,
+            wall_step_ms: step_wall_start.elapsed_ms(),
+            q: std::mem::replace(&mut k.q, act.q),
+            q_dot: std::mem::replace(&mut k.q_dot, act.q_dot),
+            true_world_se3_tcp: s.poses.world_se3_tcp,
+            true_world_se3_cam: s.poses.world_se3_cam_eih,
+            true_world_se3_object: s.true_world_se3_object,
+            assumed_world_se3_tcp: Some(assumed_tcp_now),
+            assumed_world_se3_cam: Some(s.assumed_cam_now),
+            has_ground_truth_poses: true,
+            assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
+            command,
+            actuator_saturated: act.saturated,
+            manipulability,
+            min_joint_margin_rad: act.min_joint_margin_rad,
+        };
+        k.true_q = act.true_q;
+        steps.push(assemble_step_record(common, extras));
+    }
+    mode.finish(k, steps)
+}
