@@ -1,35 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
-import * as THREE from "three";
+import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { useThree } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import {
   AtFrame,
   CameraFrustum,
   FrameAxes,
   FrameTree,
-  type PlayheadSource,
-  Robot,
   SceneCanvas,
   SceneColorsProvider,
 } from "@vitavision/three-react";
-import { SlowFrameDetector } from "../lib/frameRateGuard";
-import { cachedMeshLoader } from "../lib/meshCache";
-import {
-  CAMERA_FRAME,
-  EST_OBJECT_FRAME,
-  GOAL_FRAME,
-  OBJECT_FRAME,
-  TCP_FRAME,
-  bakeRunFrames,
-  fallbackHint,
-  meshUrl,
-  robotDrawing,
-} from "../lib/robotScene";
+import { CAMERA_FRAME, OBJECT_FRAME, TCP_FRAME, bakeRunFrames, fallbackHint, robotDrawing } from "../lib/robotScene";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { familyFlags, runFamily } from "../lib/runFamily";
-import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, finiteOrNaN, objectTravelCentre, trackPhase } from "../lib/objectFollow";
-import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, ObjectAssetMesh } from "./ObjectAssetMesh";
+import { objectTravelCentre } from "../lib/objectFollow";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
@@ -38,107 +22,18 @@ import {
   WristCameraBody,
   Workpiece,
 } from "./cell/CellScene";
-import type { ControllerStatus, Isometry3Json, RobotInfo, RunResponse } from "../types/api";
+import type { ControllerStatus, RunResponse } from "../types/api";
 import { StalePill } from "./StalePill";
+import { PrimitiveArm, RobotMeshes } from "./RobotArm";
+import { LegendRow, PLAYHEAD } from "./SceneParts";
+import { StepMarkers, TARGET_POINT_COLOR, TRAVELLED_COLOR } from "./StepMarkers";
+import { G7LegendRows, G7SceneLayer } from "./G7SceneLayer";
+import { G7StatusStrip } from "./G7StatusStrip";
 
 const TARGET_COLOR = "#38bdf8"; // target / planned path
-const TRAVELLED_COLOR = "#f59e0b"; // path the tool has actually travelled
-const TARGET_POINT_COLOR = "#a3e635"; // where on the target the tool should be
 /** Paths float this far above the work plane (the part's top face). */
 const PATH_LIFT_M = 0.0005;
 const START_COLOR = "#f43f5e"; // G1 start pose
-
-function transformObjMmToWorld(
-  iso: Isometry3Json,
-  ptMm: [number, number],
-  zOffsetM = 0.002,
-): [number, number, number] {
-  const v = new THREE.Vector3(ptMm[0] / 1000, ptMm[1] / 1000, zOffsetM);
-  const q = new THREE.Quaternion(...iso.rotation);
-  v.applyQuaternion(q);
-  v.add(new THREE.Vector3(...iso.translation));
-  return [v.x, v.y, v.z];
-}
-
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** A link between two joints. Unit-height cylinder scaled to length, so no geometry is rebuilt per step. */
-function SegmentCylinder({
-  a,
-  b,
-  radius,
-  color,
-}: {
-  a: [number, number, number];
-  b: [number, number, number];
-  radius: number;
-  color: string;
-}) {
-  const diff = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  const len = diff.length();
-  if (len < 1e-4) return null;
-  const quat = new THREE.Quaternion().setFromUnitVectors(UP, diff.divideScalar(len));
-  return (
-    <mesh
-      position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]}
-      quaternion={quat}
-      scale={[1, len, 1]}
-    >
-      <cylinderGeometry args={[radius, radius, 1, 14]} />
-      <meshStandardMaterial color={color} metalness={0.45} roughness={0.35} />
-    </mesh>
-  );
-}
-
-/**
- * The travelled path. The whole run's polyline is uploaded once; playback only moves the
- * draw range, instead of rebuilding a growing line geometry on every step.
- */
-function TravelledTrail({ points, upTo }: { points: [number, number, number][]; upTo: number }) {
-  const ref = useRef<{ geometry: { instanceCount: number } } | null>(null);
-  const invalidate = useThree((s) => s.invalidate);
-  useLayoutEffect(() => {
-    if (ref.current) ref.current.geometry.instanceCount = Math.max(0, upTo);
-    invalidate();
-  }, [upTo, points, invalidate]);
-  if (points.length < 2) return null;
-  return <Line ref={ref as never} points={points} color={TRAVELLED_COLOR} lineWidth={1.8} />;
-}
-
-function LaserSheetFan({
-  origin,
-  profile,
-}: {
-  origin: [number, number, number];
-  profile: [number, number, number][];
-}) {
-  const geometry = useMemo(() => {
-    const geom = new THREE.BufferGeometry();
-    if (profile.length < 2) return geom;
-    const verts: number[] = [];
-    for (let i = 0; i < profile.length - 1; i++) {
-      const a = profile[i]!;
-      const b = profile[i + 1]!;
-      verts.push(origin[0], origin[1], origin[2], a[0], a[1], a[2], b[0], b[1], b[2]);
-    }
-    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-    geom.computeVertexNormals();
-    return geom;
-  }, [origin, profile]);
-
-  if (profile.length < 2) return null;
-  return (
-    <mesh geometry={geometry}>
-      <meshBasicMaterial
-        color="#ef4444"
-        transparent
-        opacity={0.18}
-        side={THREE.DoubleSide}
-        depthWrite={false}
-      />
-    </mesh>
-  );
-}
 
 function statusHex(status: ControllerStatus): string {
   if (status === "stopped") return "#f43f5e";
@@ -147,216 +42,6 @@ function statusHex(status: ControllerStatus): string {
   if (status === "approaching") return "#6366f1";
   if (status === "limit_saturated" || status === "singularity_guard") return "#fb923c";
   return "#10b981";
-}
-
-function LegendRow({ color, label, dot }: { color: string; label: string; dot?: boolean }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span
-        className={`inline-block shrink-0 ${dot ? "size-2 rounded-full" : "h-0.5 w-3 rounded"}`}
-        style={{ backgroundColor: color }}
-      />
-      <span>{label}</span>
-    </div>
-  );
-}
-
-/**
- * The playback position, read by `FrameTree` once per rendered frame. The frames it poses
- * (robot links, true TCP, camera, workpiece) therefore move without a React render.
- */
-const PLAYHEAD: PlayheadSource = { get: () => useGuidanceStore.getState().stepIndex };
-
-/**
- * The UR5e's link meshes on the link frames of the enclosing `FrameTree`. Reports a mesh that
- * does not load, and (unless `guardFrameRate` is off) a view that stays too slow with them.
- */
-export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
-  const setHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
-  const visuals = useMemo(() => info.visuals.map(({ link, mesh }) => ({ link, mesh })), [info]);
-  const resolve = useCallback((meshPath: string) => meshUrl(info, meshPath), [info]);
-  const loaded = useRef(false);
-  const detector = useRef(new SlowFrameDetector());
-  const onLoaded = useCallback(
-    (failed: { link: string; error: string }[]) => {
-      if (failed.length > 0) {
-        setHealth({ loadError: failed.map((f) => `${f.link}: ${f.error}`).join("; ") });
-      } else {
-        loaded.current = true;
-      }
-    },
-    [setHealth],
-  );
-  useFrame((_, deltaS) => {
-    if (!guardFrameRate || !loaded.current) return;
-    const slowMs = detector.current.push(deltaS * 1000);
-    if (slowMs !== null) setHealth({ slowFrameMs: slowMs });
-  });
-  // Lit: the UR5e in its own colours, casting no shadow: the tier B camera images contain no
-  // robot (ADR 0012), so an arm shadow on the table would be in the 3D view and not in the
-  // image. It receives none either: with soft (VSM) shadows three also draws every receiver
-  // into the shadow map, so a receiving arm would cast after all.
-  return (
-    <Robot
-      id={info.id}
-      visuals={visuals}
-      resolve={resolve}
-      loader={cachedMeshLoader}
-      onLoaded={onLoaded}
-      materials={lit ? "source" : "theme"}
-      castShadow={false}
-      receiveShadow={false}
-    />
-  );
-}
-
-/** Fallback arm from spheres and cylinders through the joint positions (re-rendered per step). */
-function PrimitiveArm({ run }: { run: RunResponse }) {
-  const stepIndex = useGuidanceStore((s) => s.stepIndex);
-  const joints = run.link_keyframes[stepIndex];
-  if (!joints || joints.length < 2) return null;
-  return (
-    <group>
-      <mesh position={[0, 0, 0.025]}>
-        <cylinderGeometry args={[0.065, 0.075, 0.05, 20]} />
-        <meshStandardMaterial color="#334155" metalness={0.5} roughness={0.4} />
-      </mesh>
-      {joints.slice(0, -1).map((p, idx) => {
-        const next = joints[idx + 1]!;
-        const radius = idx <= 2 ? 0.036 : 0.024;
-        const color = idx % 2 === 0 ? "#64748b" : "#94a3b8";
-        return (
-          <group key={idx}>
-            <SegmentCylinder a={p} b={next} radius={radius} color={color} />
-            <mesh position={p}>
-              <sphereGeometry args={[radius * 1.28, 16, 16]} />
-              <meshStandardMaterial color="#0ea5e9" metalness={0.55} roughness={0.3} />
-            </mesh>
-          </group>
-        );
-      })}
-    </group>
-  );
-}
-
-/**
- * The few things that are a function of the step and not of a frame: the nearest target
- * point, the laser profile and the travelled trail. Only this component (and the status
- * line) re-renders during playback.
- */
-function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [number, number, number][] }) {
-  const stepIndex = useGuidanceStore((s) => s.stepIndex);
-  const step = run.log.steps[stepIndex];
-  const pose = run.pose_reach;
-
-  // The point on the target path closest to the tool's footprint on the table.
-  const targetPoint = useMemo<[number, number, number] | null>(() => {
-    if (!step || pose || run.true_contour_obj_mm.length === 0) return null;
-    const [tx, ty] = step.true_world_se3_tcp.translation;
-    let best: [number, number, number] | null = null;
-    let bestD = Infinity;
-    for (const p of run.true_contour_obj_mm) {
-      const w = transformObjMmToWorld(step.true_world_se3_object, p, 0.002);
-      const d = (w[0] - tx) ** 2 + (w[1] - ty) ** 2;
-      if (d < bestD) {
-        bestD = d;
-        best = w;
-      }
-    }
-    return best;
-  }, [run, step, pose]);
-
-  const laserProfile = step?.profile_3d_world_m ?? [];
-  const normalArrow = useMemo<[number, number, number][]>(() => {
-    if (!step?.estimated_normal_world || laserProfile.length === 0) return [];
-    const mid = laserProfile[Math.floor(laserProfile.length / 2)]!;
-    const n = step.estimated_normal_world;
-    return [mid, [mid[0] + n[0] * 0.06, mid[1] + n[1] * 0.06, mid[2] + n[2] * 0.06]];
-  }, [step, laserProfile]);
-
-  const lookaheadM = useMemo(() => {
-    const cfg = run.log.config as { laser?: { control?: { tool_lookahead_m?: number } } } | undefined;
-    const v = cfg?.laser?.control?.tool_lookahead_m;
-    return typeof v === "number" && Number.isFinite(v) && v > 0.001 ? v : 0;
-  }, [run.log.config]);
-
-  const trailingTorch = useMemo<{
-    torchPos: [number, number, number];
-    laserMid: [number, number, number];
-  } | null>(() => {
-    if (!step || lookaheadM <= 0 || laserProfile.length === 0) return null;
-    const mid = laserProfile[Math.floor(laserProfile.length / 2)]!;
-    const q = new THREE.Quaternion(...step.true_world_se3_cam.rotation);
-    const camX = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
-    const torchPos: [number, number, number] = [
-      mid[0] - camX.x * lookaheadM,
-      mid[1] - camX.y * lookaheadM,
-      mid[2] - camX.z * lookaheadM,
-    ];
-    return { torchPos, laserMid: mid };
-  }, [step, lookaheadM, laserProfile]);
-
-  if (!step) return null;
-  return (
-    <>
-      {/* Where the tool should be right now: the closest point on the target path */}
-      {targetPoint && (
-        <mesh position={targetPoint}>
-          <sphereGeometry args={[0.004, 16, 16]} />
-          <meshBasicMaterial color={TARGET_POINT_COLOR} />
-        </mesh>
-      )}
-
-      {/* E5 3D Laser profile, sheet fan, and Darboux surface normal */}
-      {laserProfile.length >= 2 && (
-        <group>
-          <Line points={laserProfile} color="#ef4444" lineWidth={3.0} />
-          <LaserSheetFan origin={step.true_world_se3_cam.translation} profile={laserProfile} />
-        </group>
-      )}
-      {normalArrow.length === 2 && <Line points={normalArrow} color="#a855f7" lineWidth={2.6} />}
-      {trailingTorch && (
-        <group>
-          <mesh position={trailingTorch.torchPos}>
-            <sphereGeometry args={[0.0042, 14, 14]} />
-            <meshBasicMaterial color="#f59e0b" />
-          </mesh>
-          <Line
-            points={[trailingTorch.torchPos, trailingTorch.laserMid]}
-            color="#f59e0b"
-            lineWidth={1.6}
-            dashed
-            dashSize={0.004}
-            gapSize={0.003}
-          />
-        </group>
-      )}
-
-      {/* Path the tool has actually travelled so far */}
-      <TravelledTrail points={tcpPath} upTo={stepIndex} />
-    </>
-  );
-}
-
-/** G7: follow error at the workpiece (from the report) and the track state at the playhead. */
-function ObjectFollowStatus({ run, stepIndex }: { run: RunResponse; stepIndex: number }) {
-  const step = run.log.steps[stepIndex];
-  const rep = run.object_follow!;
-  const mm = finiteOrNaN(rep.follow_pos_mm[stepIndex]);
-  const deg = finiteOrNaN(rep.follow_rot_deg[stepIndex]);
-  const phase = trackPhase(step);
-  return (
-    <span className="flex items-center gap-1.5">
-      <span>
-        follow {Number.isFinite(mm) ? mm.toFixed(2) : "—"} mm · {Number.isFinite(deg) ? deg.toFixed(2) : "—"}° ·{" "}
-        {step?.command.status}
-      </span>
-      <span className="inline-flex items-center gap-1">
-        <span className="inline-block h-0.5 w-2.5 rounded" style={{ backgroundColor: TRACK_PHASE_COLOUR[phase] }} />
-        {TRACK_PHASE_LABEL[phase]}
-      </span>
-    </span>
-  );
 }
 
 /** Controller status and error of the current step (DOM only). */
@@ -370,9 +55,7 @@ function StepStatus({ run }: { run: RunResponse }) {
         className="inline-block size-2 shrink-0 rounded-full"
         style={{ backgroundColor: statusHex(step.command.status) }}
       />
-      {run.object_follow ? (
-        <ObjectFollowStatus run={run} stepIndex={stepIndex} />
-      ) : run.pose_reach ? (
+      {run.pose_reach ? (
         <span>
           to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
           {step.command.status}
@@ -432,6 +115,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const setShowGuides = useViewStore((s) => s.setShowGuides);
   const viewpoint = useViewStore((s) => s.viewpoint);
   const setViewpoint = useViewStore((s) => s.setViewpoint);
+  const tagPortal = useRef<HTMLDivElement>(null);
 
   // Every pose over the run, from the Rust runner; a new run builds a new frame tree.
   const baked = useMemo(() => (runData ? bakeRunFrames(runData) : null), [runData]);
@@ -461,7 +145,6 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
 
   const pose = runData?.pose_reach;
   const asset = runData?.object_asset;
-  const follow = runData?.object_follow;
   // Pose reach and object following are about the camera's pose, so their travelled path is
   // the camera's; contour following travels with the tool.
   const { laser, cameraPath } = familyFlags(runFamily(runData));
@@ -472,7 +155,8 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
       ) ?? [],
     [runData, cameraPath],
   );
-  // G7: frame the object's travel and the camera above it rather than the whole cell.
+  // G7: the part and the wrist camera are the subject: frame the object's travel and the
+  // camera above it, close, rather than the whole cell.
   const objectFocus = useMemo(() => {
     if (!runData?.object_asset) return null;
     const c = objectTravelCentre(runData.log.steps);
@@ -511,7 +195,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
     : f
       ? bare
         ? [f[0] + 0.37, f[1] - 0.58, f[2] + 0.3]
-        : [f[0] + 0.62, f[1] - 0.78, f[2] + 0.3]
+        : [f[0] + 0.36, f[1] - 0.8, f[2] + 0.3]
       : bare
         ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
         : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
@@ -521,7 +205,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
       ? bare
         ? // A little higher, and right of the part so it sits left of the camera-image inset.
           [f[0] + 0.07, f[1] + 0.035, f[2] + 0.05]
-        : f
+        : [f[0] + 0.09, f[1] + 0.02, f[2] + 0.02]
       : bare
         ? [tc[0] * 0.62, tc[1] * 0.62, tc[2] + 0.2]
         : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
@@ -567,7 +251,8 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
         <div className="relative min-h-0 flex-1 bg-ground">
         <SceneCanvas
           // A new viewpoint is a new opening view (the orbit eye is read once).
-          key={extView ? "external" : "orbit"}
+          // G7 frames each scenario's part, so a new G7 scenario is a new opening view too.
+          key={extView ? "external" : asset ? `g7:${runData.log.scenario_id}` : "orbit"}
           className="h-full w-full"
           up={[0, 0, 1]}
           // Frame the whole cell: robot base (origin), the arm, the table and the workpiece.
@@ -576,6 +261,8 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           {...(extView ? { fov: extFovDeg } : {})}
           label="UR5e visual guidance cell"
           {...(cell ? CELL_CANVAS_PROPS : { grid: 1.4 })}
+          // G7: a brighter exposure, so the part reads at its closer framing.
+          {...(cell && asset ? { exposure: 1.6 } : {})}
         >
           {guides && <FrameAxes size={0.08} />}
           {bare && !extView && <PresentOrbit eye={eye} target={target} />}
@@ -605,24 +292,17 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
                 <SurfaceWorkpiece mesh={runData.surface_mesh} cell={cell} />
               )}
               {contourLocal.length >= 2 && <Line points={contourLocal} color={TARGET_COLOR} lineWidth={2.8} />}
-              {/* G7: the real workpiece (full mesh) on its platform, at the true pose */}
-              {asset && <ObjectAssetMesh asset={asset} />}
             </AtFrame>
 
-            {/* G7: the tracker's estimate (wireframe ghost) and the commanded goal camera */}
-            {asset && baked.objectTrack && (
-              <AtFrame name={EST_OBJECT_FRAME}>
-                <EstimateGhost run={runData} asset={asset} visible={baked.objectTrack.est} playhead={PLAYHEAD} />
-              </AtFrame>
-            )}
-            {asset && baked.objectTrack && guides && (
-              <AtFrame name={GOAL_FRAME}>
-                <GoalCameraMarker
-                  visible={baked.objectTrack.goal}
-                  playhead={PLAYHEAD}
-                  borderRays={runData.eih_border_rays_z1}
-                />
-              </AtFrame>
+            {/* G7: the part, the estimate, detection, uncertainty and the goal camera */}
+            {asset && (
+              <G7SceneLayer
+                run={runData}
+                asset={asset}
+                baked={baked}
+                borderRays={runData.eih_border_rays_z1}
+                tagPortal={tagPortal as RefObject<HTMLElement>}
+              />
             )}
 
             {/* True TCP frame */}
@@ -730,11 +410,16 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             </group>
           )}
         </SceneCanvas>
+        {/* Labels of 3D points (G7) are placed in here by the scene; React renders nothing into it. */}
+        <div ref={tagPortal} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
         {!bare && <StalePill />}
-        {hint && !bare && (
+        {!bare && (asset || hint) && (
+          <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-col items-start gap-1">
+        {asset && <G7StatusStrip run={runData} />}
+        {hint && (
           <div
-            className="absolute top-2 left-2 max-w-[calc(100%-1rem)] rounded-control border border-line bg-surface/85 px-2 py-1 text-[10px] leading-snug text-fg-muted backdrop-blur-xs"
+            className="rounded-control border border-line bg-surface/85 px-2 py-1 text-[10px] leading-snug text-fg-muted backdrop-blur-xs"
             role="note"
             data-testid="robot-fallback-hint"
           >
@@ -753,6 +438,16 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             )}
           </div>
         )}
+          </div>
+        )}
+        {asset ? (
+          // G7: two compact columns; the strip at the top carries the status.
+          <div
+            className={`pointer-events-none absolute bottom-2 left-2 ${bare ? "hidden" : "grid"} max-w-[calc(100%-1rem)] grid-cols-2 gap-x-3 gap-y-0.5 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[10px] text-fg backdrop-blur-xs`}
+          >
+            <G7LegendRows run={runData} />
+          </div>
+        ) : (
         <div
           className={`pointer-events-none absolute bottom-2 left-2 ${bare ? "hidden" : "flex"} max-w-[calc(100%-1rem)] flex-col gap-1 rounded-control border border-line bg-surface/85 px-2 py-1.5 text-[11px] text-fg backdrop-blur-xs`}
         >
@@ -766,18 +461,11 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               <LegendRow color={TARGET_COLOR} label={pose ? "Part outline" : "Target path (to follow)"} />
             )
           )}
-          {follow && (
-            <>
-              <LegendRow color="#d6d3d1" label="Workpiece, true pose (full mesh)" />
-              <LegendRow color={TRACK_PHASE_COLOUR.tracked} label="Estimated pose (tracking edges; colour = track state)" />
-              {guides && <LegendRow color={GOAL_COLOUR} label="Goal camera pose (commanded)" />}
-            </>
-          )}
           <LegendRow
             color={TRAVELLED_COLOR}
             label={cameraPath ? "Camera path (so far)" : "Travelled path (so far)"}
           />
-          {follow ? null : pose ? (
+          {pose ? (
             <>
               <LegendRow color={TARGET_POINT_COLOR} label="Goal camera pose (ghost frustum + axes)" />
               <LegendRow color={START_COLOR} dot label="Start pose" />
@@ -800,6 +488,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           )}
           <StepStatus run={runData} />
         </div>
+        )}
         </div>
       </div>
     </SceneColorsProvider>

@@ -10,7 +10,10 @@ import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { FrameView } from "./CameraInset";
+import { ERROR_SCALE, SIGMA_SCALE } from "../lib/g7Story";
+import { occluderWindow } from "../lib/objectFollow";
 import { Viewport3D } from "./Viewport3D";
+import { G7StatusStrip } from "./G7StatusStrip";
 
 declare global {
   interface Window {
@@ -60,11 +63,18 @@ export function PresentView() {
             {tierB && " (rendered, not a real camera)"} · seed {runData.log.seed}
           </div>
           {runData.object_follow && (
-            <div className="mt-0.5 text-[11px] text-white/80">
-              Solid part: true pose · cyan edges: the tracker's estimate
-              {runData.object_follow.follow.n > 0 &&
-                ` · steady follow error ${runData.object_follow.follow.rms_mm.toFixed(2)} mm RMS at the part`}
-            </div>
+            <>
+              <div className="mt-0.5 text-[11px] text-white/80">
+                Solid part: true pose · cyan wireframe: the tracker's estimate, its 3σ drawn ×{SIGMA_SCALE} · lime
+                arrow: camera-to-goal error ×{ERROR_SCALE}
+                {occluderWindow(runData) && " · dark pane: the occluder"}
+                {runData.object_follow.follow.n > 0 &&
+                  ` · steady follow error ${runData.object_follow.follow.rms_mm.toFixed(2)} mm RMS at the part`}
+              </div>
+              <div className="mt-1.5">
+                <G7StatusStrip run={runData} variant="present" />
+              </div>
+            </>
           )}
         </div>
       )}
@@ -75,7 +85,11 @@ export function PresentView() {
           aria-label="Camera image"
         >
           <div className="relative w-full" style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
-            <FrameView frame={frame} pose={runData?.pose_reach} />
+            <FrameView
+              frame={frame}
+              pose={runData?.pose_reach}
+              detect={frame.camera === "eih" ? runData?.log.steps[frame.step_index]?.object_pose?.detect : null}
+            />
           </div>
           <figcaption className="flex items-center justify-between bg-black/80 px-2 py-1 text-[11px] text-white/85">
             <span>{CAMERA_CAPTION[frame.camera]} · what perception sees</span>

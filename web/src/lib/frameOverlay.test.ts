@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { FrameResponse } from "../types/api";
+import type { FrameResponse, ObjectDetectEvidence } from "../types/api";
 import {
   ALL_LAYERS,
+  CANDIDATE_COLOUR,
+  candidateAnchors,
+  spreadLabels,
   LAYER_COLOUR,
   MODEL_FIT_LABEL,
   hasStereoPairForCamera,
@@ -77,6 +80,67 @@ describe("overlay", () => {
   it("keeps invalid stations as points", () => {
     expect(overlayPoints(frame("eih"), ALL_LAYERS).map((p) => p.valid)).toEqual([true, false]);
     expect(overlayPoints(frame("eih"), { ...ALL_LAYERS, stations: false })).toEqual([]);
+  });
+});
+
+describe("G7 detection candidates", () => {
+  const g7 = {
+    camera: "eih",
+    overlay: {
+      polylines: [
+        { label: MODEL_FIT_LABEL, points: [[0, 0], [1, 1]], closed: false },
+        { label: "candidate_0", points: [[10, 20], [12, 18]], closed: false },
+        { label: "candidate_1", points: [[30, 40], [31, 35]], closed: false },
+        { label: "candidate_1", points: [[33, 30], [34, 41]], closed: false },
+      ],
+      points: [],
+    },
+  } as unknown as FrameResponse;
+  const ev = (ambiguous: boolean): ObjectDetectEvidence => ({
+    candidates: [],
+    margin_misses: 3,
+    min_margin_misses: 6,
+    ambiguous,
+    hypotheses: 100,
+  });
+
+  it("draws losers faint and dashed and leaves the winner to the model fit", () => {
+    const items = overlayPolylines(g7, ALL_LAYERS, undefined, ev(false));
+    expect(items.map((i) => i.id)).toEqual(["model_fit", "candidate_1", "candidate_1#1"]);
+    expect(items[1]!.stroke).toBe(CANDIDATE_COLOUR);
+    expect(items[1]!.dash).toEqual([3, 3]);
+  });
+
+  it("draws every candidate in violet when ambiguous, none without evidence or with priors off", () => {
+    const amb = overlayPolylines(g7, ALL_LAYERS, undefined, ev(true));
+    expect(amb.filter((i) => i.id.startsWith("candidate_")).map((i) => i.stroke)).toEqual([
+      "#a855f7",
+      "#a855f7",
+      "#a855f7",
+    ]);
+    expect(overlayPolylines(g7, ALL_LAYERS).map((i) => i.id)).toEqual(["model_fit"]);
+    expect(overlayPolylines(g7, { ...ALL_LAYERS, prior: false }, undefined, ev(true)).length).toBe(1);
+  });
+
+  it("moves overlapping labels apart, upwards", () => {
+    const placed = spreadLabels(
+      [
+        { x: 0, y: 100 },
+        { x: 5, y: 102 },
+        { x: 300, y: 100 },
+        { x: 2, y: 99 },
+      ],
+      50,
+      10,
+    );
+    expect(placed.map((p) => p.y)).toEqual([100, 82, 100, 69]);
+  });
+
+  it("anchors each candidate's label at the top of its outline", () => {
+    expect(candidateAnchors(g7)).toEqual([
+      { rank: 0, x: 12, y: 18 },
+      { rank: 1, x: 33, y: 30 },
+    ]);
   });
 });
 

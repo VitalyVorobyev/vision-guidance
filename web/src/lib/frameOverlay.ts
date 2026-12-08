@@ -3,7 +3,8 @@
  * main camera stage and the picture-in-picture inset.
  */
 
-import type { FrameResponse, PoseReachInfo, PreviewSceneResponse, RunResponse } from "../types/api";
+import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo, PreviewSceneResponse, RunResponse } from "../types/api";
+import { TRACK_PHASE_COLOUR } from "./objectFollow";
 
 export type CameraId = "eih" | "ext";
 export type InsetCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -33,6 +34,18 @@ const PRIOR_LABELS = new Set(["semantic_prior", "prior_arc", "raw_mask", "regist
  * polyline. In the "refined" layer: the same cyan as the estimated-pose ghost in the 3D view.
  */
 export const MODEL_FIT_LABEL = "model_fit";
+/**
+ * G7: a cold-start detection's hypotheses, `candidate_<rank>` (rank 0 best), in the "prior"
+ * layer. Faint and dashed; violet when the detection was ambiguous. A winner (rank 0 of an
+ * unambiguous detection) is not drawn: the solid `model_fit` is its refined pose.
+ */
+export const CANDIDATE_COLOUR = "#94a3b8";
+
+/** Rank of a `candidate_<rank>` label, else null. */
+export function candidateRank(label: string): number | null {
+  const m = /^candidate_(\d+)$/.exec(label);
+  return m ? Number(m[1]) : null;
+}
 const OFFSET_LABELS = new Set(["offset_contour", "target", "goal_features"]);
 
 /** Which overlay family a server polyline label belongs to. */
@@ -40,6 +53,7 @@ export function layerOf(label: string): OverlayLayer {
   if (PRIOR_LABELS.has(label)) return "prior";
   if (OFFSET_LABELS.has(label)) return "offset";
   if (label === "uncertainty_2sigma") return "uncertainty";
+  if (candidateRank(label) != null) return "prior";
   return "refined";
 }
 
@@ -60,12 +74,14 @@ export interface OverlayPoint {
 
 /**
  * Polylines to draw over `frame`: the server's overlay filtered by `visible`, plus (pose reach)
- * a short error line from each current feature to its goal pixel.
+ * a short error line from each current feature to its goal pixel. G7 detection candidates are
+ * drawn only with the frame step's `detect` evidence.
  */
 export function overlayPolylines(
   frame: FrameResponse,
   visible: OverlayVisibility,
   pose?: PoseReachInfo | undefined,
+  detect?: ObjectDetectEvidence | null,
 ): OverlayPolyline[] {
   const items: OverlayPolyline[] = [];
   // Ids are React keys: a label repeated over many polylines (G7's model segments) gets a suffix.
@@ -73,6 +89,8 @@ export function overlayPolylines(
   for (const pl of frame.overlay.polylines) {
     const layer = layerOf(pl.label);
     if (!visible[layer]) continue;
+    const rank = candidateRank(pl.label);
+    if (rank != null && (!detect || (!detect.ambiguous && rank === 0))) continue;
     const flat: number[] = [];
     for (const [u, v] of pl.points) flat.push(u, v);
     if (pl.closed && pl.points.length > 0) flat.push(pl.points[0]![0], pl.points[0]![1]);
@@ -81,8 +99,8 @@ export function overlayPolylines(
     items.push({
       id: n === 0 ? pl.label : `${pl.label}#${n}`,
       points: flat,
-      stroke: LAYER_COLOUR[layer],
-      ...(layer === "prior" ? { dash: [5, 4] } : {}),
+      stroke: rank == null ? LAYER_COLOUR[layer] : detect?.ambiguous ? TRACK_PHASE_COLOUR.ambiguous : CANDIDATE_COLOUR,
+      ...(layer === "prior" ? { dash: rank == null ? [5, 4] : [3, 3] } : {}),
     });
   }
   // Pose-reach goal pixels belong to the eye-in-hand camera (including its left stereo channel).
@@ -97,6 +115,34 @@ export function overlayPolylines(
     }
   }
   return items;
+}
+
+/** G7: where to label each detection candidate in the image: the top of its outline. */
+export function candidateAnchors(frame: FrameResponse): { rank: number; x: number; y: number }[] {
+  const top = new Map<number, { x: number; y: number }>();
+  for (const pl of frame.overlay.polylines) {
+    const rank = candidateRank(pl.label);
+    if (rank == null) continue;
+    for (const [x, y] of pl.points) {
+      const t = top.get(rank);
+      if (!t || y < t.y) top.set(rank, { x, y });
+    }
+  }
+  return [...top].sort((a, b) => a[0] - b[0]).map(([rank, p]) => ({ rank, ...p }));
+}
+
+/**
+ * Labels moved apart: each, in order, goes up by `dy` while it is within `dx` × `dy` of one
+ * already placed (near-symmetric hypotheses share an outline top).
+ */
+export function spreadLabels<T extends { x: number; y: number }>(items: readonly T[], dx: number, dy: number): T[] {
+  const placed: T[] = [];
+  for (const it of items) {
+    let y = it.y;
+    while (placed.some((p) => Math.abs(p.x - it.x) < dx && Math.abs(p.y - y) < dy)) y -= dy;
+    placed.push({ ...it, y });
+  }
+  return placed;
 }
 
 export function overlayPoints(frame: FrameResponse, visible: OverlayVisibility): OverlayPoint[] {

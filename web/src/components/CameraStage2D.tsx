@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { CandidateLabels } from "./CandidateLabels";
 import {
   ImageLayer,
   ImageStage,
@@ -16,12 +17,12 @@ import { Badge } from "@vitavision/ui";
 import { Loader2 } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useDelayedFlag } from "../lib/useDelayedFlag";
-import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, trackPhase } from "../lib/objectFollow";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { StalePill } from "./StalePill";
 import { CameraInset } from "./CameraInset";
 import {
+  CANDIDATE_COLOUR,
   LAYER_COLOUR,
   hasStereoPairForCamera,
   overlayPoints,
@@ -36,26 +37,6 @@ const CAMERA_OPTIONS: ChoiceOption<"eih" | "ext">[] = [
 ];
 
 const CAMERA_NAME = { eih: "eye-in-hand", ext: "external" } as const;
-
-/** G7: the tracker's state for the frame on screen and its edge-match count. */
-function ObjectTrackBadge({
-  step,
-  inliers,
-  total,
-}: {
-  step: Parameters<typeof trackPhase>[0];
-  inliers: number;
-  total: number;
-}) {
-  const phase = trackPhase(step);
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-control border border-line bg-ground/60 px-1.5 py-0.5 font-mono text-[11px] text-fg">
-      <span className="inline-block size-2 rounded-full" style={{ backgroundColor: TRACK_PHASE_COLOUR[phase] }} />
-      {TRACK_PHASE_LABEL[phase]}
-      {total > 0 && <span className="text-fg-muted">· {inliers}/{total} edge matches</span>}
-    </span>
-  );
-}
 
 export function CameraStage2D() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
@@ -114,9 +95,11 @@ export function CameraStage2D() {
     }),
     [showPrior, showRefined, showOffset, showUncertainty, showStations],
   );
+  // G7: the evidence of a detection that ran on the frame on screen (its candidates' outlines).
+  const detect = g7 && frameData?.camera === "eih" ? runData?.log.steps[frameData.step_index]?.object_pose?.detect : null;
   const polylines: PolylineSetItem[] = useMemo(
-    () => (frameData ? overlayPolylines(frameData, visible, pose) : []),
-    [frameData, visible, pose],
+    () => (frameData ? overlayPolylines(frameData, visible, pose, detect) : []),
+    [frameData, visible, pose, detect],
   );
   const stationPoints: PointSetItem[] = useMemo(
     () =>
@@ -183,15 +166,10 @@ export function CameraStage2D() {
               <Badge tone="info">Prior: {provenance.split("·")[0]?.trim() ?? provenance}</Badge>
             </span>
           )}
-          {frameData && (
+          {/* G7: the 3D view's Detect · Track · Follow strip carries the tracker's state. */}
+          {frameData && !(g7 && frameData.camera === "eih") && (
             <span className="shrink-0">
-              {g7 && frameData.camera === "eih" ? (
-                <ObjectTrackBadge
-                  step={runData?.log.steps[frameData.step_index]}
-                  inliers={frameData.overlay.points.filter((p) => p.valid).length}
-                  total={frameData.overlay.points.length}
-                />
-              ) : laser && frameData.camera === "eih" ? (
+              {laser && frameData.camera === "eih" ? (
                 <Badge tone={seamLocked ? "normal" : "defect"}>
                   {seamLocked ? "Seam locked" : "Stripe lost"}
                 </Badge>
@@ -331,6 +309,12 @@ export function CameraStage2D() {
                     g7
                       ? [
                           {
+                            id: "prior",
+                            label: "Detection candidates (on detection frames)",
+                            swatch: CANDIDATE_COLOUR,
+                            visible: showPrior,
+                          },
+                          {
                             id: "refined",
                             label: "Fitted model edges (estimated pose)",
                             swatch: LAYER_COLOUR.refined,
@@ -407,6 +391,7 @@ export function CameraStage2D() {
             />
             {polylines.length > 0 && <PolylineSet items={polylines} />}
             {stationPoints.length > 0 && <PointSet items={stationPoints} />}
+            {detect && showPrior && <CandidateLabels frame={frameData} detect={detect} />}
           </ImageStage>
         ) : (
           <div className="grid h-full place-items-center text-xs text-fg-muted">

@@ -185,7 +185,12 @@ export interface FollowRecord {
   feedforward: boolean;
   fovGovernor: boolean;
   follow: PoseErrorStats;
+  /** The true camera path, every `CAM_PATH_STRIDE`-th step (world, m), for a ghost in 3D. */
+  camPath: [number, number, number][];
 }
+
+/** Steps between kept points of a recorded camera path. */
+export const CAM_PATH_STRIDE = 4;
 
 /** The run's switches as its own config recorded them. */
 export function followSwitches(run: RunResponse): { feedforward: boolean; fovGovernor: boolean } {
@@ -208,7 +213,13 @@ export function recordFollow(history: Readonly<Record<string, FollowRecord>>, ru
   const sw = followSwitches(run);
   return {
     ...history,
-    [followKey(run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: { ...sw, follow: rep.follow },
+    [followKey(run.log.scenario_id, run.log.seed, sw.feedforward, sw.fovGovernor)]: {
+      ...sw,
+      follow: rep.follow,
+      camPath: run.log.steps
+        .filter((_, k) => k % CAM_PATH_STRIDE === 0)
+        .map((s) => [...s.true_world_se3_cam.translation] as [number, number, number]),
+    },
   };
 }
 

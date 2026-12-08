@@ -27,7 +27,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 /** What to run and what its timeline must show (a title of one of its plot cards). */
 const SHOWCASES = [
   { slug: "e1_external_line_open_loop", plot: "Cross-track error" },
-  { slug: "g7_dome_conveyor_wobble", plot: "Follow error at the workpiece" },
+  { slug: "g7_dome_conveyor_wobble", plot: "Follow error at the workpiece", strip: true },
 ];
 
 async function startServer() {
@@ -56,14 +56,17 @@ async function startServer() {
 async function runShowcase(page, slug) {
   await page.getByTitle("Browse scenarios").click();
   await page.locator(`[data-slug="${slug}"]`).click();
-  await page.waitForFunction((s) => document.body.innerText.includes(s), slug, { timeout: 120_000 });
+  // The status bar names the scenario of the run on screen (not just the one selected).
+  await page.waitForFunction((s) => new RegExp(`Scenario\\s+${s}\\b`).test(document.body.innerText), slug, {
+    timeout: 120_000,
+  });
   await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
   await page.waitForSelector('img[src^="data:image/png"]', { timeout: 120_000 });
   await page.waitForTimeout(1500);
 }
 
 /** Collect what failed; an empty list means the showcase rendered. */
-async function check(page, plot) {
+async function check(page, plot, strip) {
   const failures = [];
   const canvas = page.locator("canvas").first();
   const box = await canvas.boundingBox();
@@ -77,6 +80,8 @@ async function check(page, plot) {
   if (!img || img[0] < 64 || img[1] < 64) failures.push(`camera image missing or empty (${JSON.stringify(img)})`);
 
   if (!(await page.getByText(plot).first().isVisible())) failures.push(`plot card "${plot}" not shown`);
+  const hasStrip = await page.getByTestId("g7-status-strip").isVisible();
+  if (hasStrip !== Boolean(strip)) failures.push(`Detect · Track · Follow strip ${strip ? "missing" : "shown"}`);
   const plots = await page.evaluate(
     () =>
       [...document.querySelectorAll("svg")].filter(
@@ -105,9 +110,9 @@ async function main() {
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(BASE);
-    for (const { slug, plot } of SHOWCASES) {
+    for (const { slug, plot, strip } of SHOWCASES) {
       await runShowcase(page, slug);
-      const failures = await check(page, plot);
+      const failures = await check(page, plot, strip);
       if (failures.length === 0) console.log(`ok   ${slug}`);
       else {
         failed = true;

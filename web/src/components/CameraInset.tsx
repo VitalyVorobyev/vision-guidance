@@ -17,7 +17,7 @@ import {
   overlayPolylines,
   type InsetCorner,
 } from "../lib/frameOverlay";
-import type { FrameResponse, PoseReachInfo } from "../types/api";
+import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo } from "../types/api";
 
 const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
 
@@ -39,8 +39,17 @@ function pathOf(points: number[]): string {
  * A camera frame with its full overlay, filling its (positioned) parent: an `<img>` and an SVG
  * in image pixel coordinates. No zoom or pan.
  */
-export function FrameView({ frame, pose }: { frame: FrameResponse; pose?: PoseReachInfo | undefined }) {
-  const lines = useMemo(() => overlayPolylines(frame, ALL_LAYERS, pose), [frame, pose]);
+/** `detect`: G7 evidence of a detection on this frame, to draw its candidates' outlines. */
+export function FrameView({
+  frame,
+  pose,
+  detect,
+}: {
+  frame: FrameResponse;
+  pose?: PoseReachInfo | undefined;
+  detect?: ObjectDetectEvidence | null | undefined;
+}) {
+  const lines = useMemo(() => overlayPolylines(frame, ALL_LAYERS, pose, detect), [frame, pose, detect]);
   const points = useMemo(() => overlayPoints(frame, ALL_LAYERS), [frame]);
   // Dense edge matches (G7: a few hundred per frame) get smaller dots than sparse calipers.
   const r = Math.max(1.5, (frame.width / 110) * (points.length > 60 ? 0.55 : 1));
