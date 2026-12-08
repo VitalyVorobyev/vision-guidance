@@ -1,0 +1,470 @@
+//! Scene geometry the Studio draws: cell, stereo rig, link frames, workpiece outlines,
+//! run responses and the `t = 0` scene preview.
+
+use nalgebra::{Isometry3, Point2};
+use vg_core::frames::m_to_mm;
+use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode};
+use vg_eval::{ScenarioConfig, resolve_initial_scene};
+use vg_sim::{
+    RayCache, SceneShapeSpec, Shading, Surface3D, UR5E_ROBOT_ID, Workcell, arm_capsules_for,
+    render_laser_stripe_image_with_hazards, render_planar_image_with_occluders,
+    render_surface_overhead_image,
+};
+
+use crate::error::ApiError;
+use crate::render::encode_gray_png_base64;
+use crate::state::{CachedRun, scene_shape_for_cfg};
+use crate::wire::{
+    CellWire, LINK_POSE_STRIDE, LightWire, LinkFrames, OutlineWire, PartWire, PedestalWire,
+    PreviewSceneResponse, RunResponse, StereoRigWire, SurfaceMeshWire, TableWire, WorkpieceWire,
+};
+
+pub(crate) const UR5E_CHAIN_LINKS: [&str; 8] = [
+    "base_link_inertia",
+    "shoulder_link",
+    "upper_arm_link",
+    "forearm_link",
+    "wrist_1_link",
+    "wrist_2_link",
+    "wrist_3_link",
+    "tool0",
+];
+
+/// Brush texture served at `/api/cell/textures/part.png`: texels and texel size.
+pub(crate) const PART_TEXTURE_PX: usize = 512;
+
+pub(crate) const PART_TEXTURE_TEXEL_MM: f64 = 0.5;
+
+pub(crate) fn outline_wire(o: &vg_sim::ShapeOutline, offset_mm: [f64; 2]) -> OutlineWire {
+    let conv = |pts: &[[f64; 2]]| -> Vec<[f32; 2]> {
+        pts.iter()
+            .map(|p| [(p[0] + offset_mm[0]) as f32, (p[1] + offset_mm[1]) as f32])
+            .collect()
+    };
+    OutlineWire {
+        outer_mm: conv(&o.outer),
+        holes_mm: o.holes.iter().map(|h| conv(h)).collect(),
+    }
+}
+
+pub(crate) fn cell_wire(cached: &CachedRun) -> CellWire {
+    cell_wire_from_cell(&cached.cell, &cached.cfg)
+}
+
+pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> CellWire {
+    let ctx = cell.render_context();
+    let app = ctx.appearance();
+    let render = vg_eval::external_render_config(cfg);
+    let k = app.exposure_dn_per_albedo;
+    let top = ctx.world_se3_table() * Isometry3::translation(0.0, 0.0, -ctx.thickness_m());
+    CellWire {
+        floor_z_m: vg_sim::FLOOR_Z_WORLD_M,
+        table: TableWire {
+            world_se3_top: top,
+            size_m: ctx.table_size_m(),
+            albedo: render.bg_dn / k,
+            texture_url: "/api/cell/textures/table.png".to_owned(),
+        },
+        light: LightWire {
+            world_se3_light: ctx.world_se3_table() * app.light.table_se3_light,
+            size_m: app.light.size_m,
+            ambient_frac: app.ambient_frac,
+        },
+        part: PartWire {
+            thickness_m: ctx.thickness_m(),
+            albedo: render.fg_dn / k,
+            roughness: app.part.roughness,
+            texture_url: "/api/cell/textures/part.png".to_owned(),
+            texture_size_m: PART_TEXTURE_PX as f64 * PART_TEXTURE_TEXEL_MM / 1000.0,
+        },
+        pedestal: PedestalWire {
+            size_m: vg_sim::PEDESTAL_SIZE_M,
+        },
+    }
+}
+
+pub(crate) fn stereo_rig_wire(cell: &Workcell, mode: StereoRigMode) -> StereoRigWire {
+    let cal = cell.true_calibration().inner();
+    let eih_rig = cal.stereo_eih.as_ref();
+    let ext_rig = cal.stereo_ext.as_ref();
+    let eih_baseline_mm =
+        eih_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
+    let ext_baseline_mm =
+        ext_rig.map_or(0.0, |r| m_to_mm(r.left_se3_right.translation.vector.norm()));
+    let (eih_left_in_cam, eih_right_in_cam) =
+        if matches!(mode, StereoRigMode::WristStereo | StereoRigMode::DualStereo) {
+            let inv = cal.eye_in_hand.parent_se3_camera.inverse();
+            (
+                eih_rig.map(|r| inv * r.left.parent_se3_camera),
+                eih_rig.map(|r| inv * r.right.parent_se3_camera),
+            )
+        } else {
+            (None, None)
+        };
+    let (ext_left_world, ext_right_world) = if matches!(
+        mode,
+        StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+    ) {
+        (
+            ext_rig.map(|r| r.left.parent_se3_camera),
+            ext_rig.map(|r| r.right.parent_se3_camera),
+        )
+    } else {
+        (None, None)
+    };
+    StereoRigWire {
+        mode,
+        eih_left_in_cam,
+        eih_right_in_cam,
+        eih_baseline_mm,
+        ext_left_world,
+        ext_right_world,
+        ext_baseline_mm,
+    }
+}
+
+pub(crate) fn border_rays_z1(
+    params: &etendue_core::calibration::CameraParams,
+    res: [u32; 2],
+) -> Result<Vec<f32>, ApiError> {
+    let model = CalibrationBridge::to_calib_camera(params).map_err(ApiError::internal)?;
+    let w = f64::from(res[0]);
+    let h = f64::from(res[1]);
+    let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+    let mut out = Vec::with_capacity(12);
+    for [u, v] in corners {
+        let ray = model.backproject_pixel(&Point2::new(u, v));
+        let dz = if ray.direction.z.abs() > 1e-9 {
+            ray.direction.z
+        } else {
+            1.0
+        };
+        out.push((ray.direction.x / dz) as f32);
+        out.push((ray.direction.y / dz) as f32);
+        out.push(1.0_f32);
+    }
+    Ok(out)
+}
+
+pub(crate) fn pack_link_frames<'a, I>(cell: &Workcell, dt: f64, joint_states: I) -> LinkFrames
+where
+    I: IntoIterator<Item = &'a [f64]>,
+{
+    let robot = cell.robot();
+    let mut frames = Vec::with_capacity(robot.links().len() + 1);
+    frames.push("world".to_owned());
+    frames.extend(
+        robot
+            .links()
+            .iter()
+            .map(|link| format!("{UR5E_ROBOT_ID}/{link}")),
+    );
+    let samples = joint_states
+        .into_iter()
+        .map(|q| {
+            let mut packed = Vec::with_capacity(frames.len() * LINK_POSE_STRIDE);
+            packed.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+            for pose in cell.link_poses_world(q) {
+                let t = pose.world_se3_link.translation.vector;
+                let r = pose.world_se3_link.rotation.coords;
+                packed.extend_from_slice(&[
+                    t.x as f32, t.y as f32, t.z as f32, r.x as f32, r.y as f32, r.z as f32,
+                    r.w as f32,
+                ]);
+            }
+            packed
+        })
+        .collect();
+    LinkFrames {
+        robot_id: UR5E_ROBOT_ID.to_owned(),
+        dt,
+        frames,
+        samples,
+    }
+}
+
+pub(crate) fn display_joint_positions_for_cell(
+    cell: &Workcell,
+    cfg: &ScenarioConfig,
+    q: &[f64],
+) -> Vec<f64> {
+    let bias = &cfg.actuator.joint_bias_rad;
+    if bias.iter().all(|b| *b == 0.0) {
+        return q.to_vec();
+    }
+    let active = cell.robot().active_joints();
+    q.iter()
+        .enumerate()
+        .map(|(i, &qi)| {
+            let biased = qi + bias.get(i).copied().unwrap_or(0.0);
+            match active.get(i) {
+                Some(joint) => biased.clamp(joint.lower, joint.upper),
+                None => biased,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn scene_geometry_wires(
+    cfg: &ScenarioConfig,
+    scene_shape: &SceneShapeSpec,
+    surface_3d: Option<&Surface3D>,
+) -> (
+    Vec<[f32; 2]>,
+    Option<WorkpieceWire>,
+    Option<SurfaceMeshWire>,
+) {
+    let true_contour_obj_mm = if surface_3d.is_some() {
+        Vec::new()
+    } else if let Some(pr) = cfg.pose_reach.as_ref() {
+        pr.part
+            .outline_mm()
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
+    } else {
+        scene_shape
+            .primary
+            .sample_true_boundary_mm(120)
+            .into_iter()
+            .map(|[x, y]| [x as f32, y as f32])
+            .collect()
+    };
+
+    let workpiece = if surface_3d.is_some() {
+        None
+    } else {
+        let mut outlines = scene_shape
+            .outlines_mm(0.5)
+            .into_iter()
+            .map(|(o, offset)| outline_wire(&o, offset));
+        outlines.next().map(|primary| WorkpieceWire {
+            primary,
+            distractors: outlines.collect(),
+        })
+    };
+
+    let surface_mesh = surface_3d.map(|surf| {
+        let mesh = surf.sample_mesh(48, 65, surf.panel_half_width_m());
+        let kind = match surf {
+            Surface3D::TiltedPlaneSeam { .. } => "tilted_plane",
+            Surface3D::CylindricalFilletSeam { .. } => "cylindrical_fillet",
+            Surface3D::LapJointSeam { .. } => "lap_joint",
+            Surface3D::FilletCornerSeam { .. } => "fillet_corner",
+            Surface3D::CurvedVariableGapSeam { .. } => "curved_variable_gap",
+        }
+        .to_owned();
+        SurfaceMeshWire {
+            kind,
+            positions: mesh.positions_local_m,
+            normals: mesh.normals_local,
+            indices: mesh.indices,
+            seam_curve: mesh.seam_curve_local_m,
+        }
+    });
+
+    (true_contour_obj_mm, workpiece, surface_mesh)
+}
+
+/// Joint state the robot is drawn at for a logged step: the logged (encoder-side) joint
+/// positions plus the scenario's hidden joint bias, clamped to the joint limits as the
+/// actuator does. This is the true joint state except for per-step repeatability jitter,
+/// which the log does not record.
+pub(crate) fn display_joint_positions(cached: &CachedRun, q: &[f64]) -> Vec<f64> {
+    display_joint_positions_for_cell(&cached.cell, &cached.cfg, q)
+}
+
+/// Bake the world pose of every link at every logged step (see [`LinkFrames`]).
+pub(crate) fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
+    let qs: Vec<Vec<f64>> = cached
+        .log
+        .steps
+        .iter()
+        .map(|s| display_joint_positions(cached, &s.q))
+        .collect();
+    let dt = match cached.log.steps.as_slice() {
+        [first, second, ..] if second.sim_time_s > first.sim_time_s => {
+            second.sim_time_s - first.sim_time_s
+        }
+        _ => cached.cfg.dt_s,
+    };
+    pack_link_frames(&cached.cell, dt, qs.iter().map(Vec::as_slice))
+}
+
+pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
+    let link_indices: Vec<usize> = UR5E_CHAIN_LINKS
+        .iter()
+        .filter_map(|name| cached.cell.robot().link_index(name))
+        .collect();
+
+    let link_keyframes: Vec<Vec<[f32; 3]>> = cached
+        .log
+        .steps
+        .iter()
+        .map(|s| {
+            let q = display_joint_positions(cached, &s.q);
+            let poses = cached.cell.robot().link_poses(&q);
+            link_indices
+                .iter()
+                .map(|&idx| {
+                    let t = poses[idx].translation.vector;
+                    [t.x as f32, t.y as f32, t.z as f32]
+                })
+                .collect()
+        })
+        .collect();
+
+    let (true_contour_obj_mm, workpiece, surface_mesh) =
+        scene_geometry_wires(&cached.cfg, &cached.scene_shape, cached.surface_3d.as_ref());
+
+    let true_cal = cached.cell.true_calibration().inner();
+    let eih_border_rays_z1 = border_rays_z1(
+        &true_cal.eye_in_hand.params,
+        true_cal.eye_in_hand.resolution,
+    )?;
+    let ext_border_rays_z1 =
+        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+
+    let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
+
+    Ok(RunResponse {
+        run_id,
+        log: cached.log.clone(),
+        table_centre_world_m: cached.cell.table_centre_world_m(),
+        external_camera_pose: true_cal.external.parent_se3_camera,
+        eih_border_rays_z1,
+        ext_border_rays_z1,
+        true_contour_obj_mm,
+        link_keyframes,
+        link_frames: bake_link_frames(cached),
+        capture_stride_steps: cached.capture_stride_steps,
+        events: cached.events.clone(),
+        pose_reach: cached.pose_reach.clone(),
+        workpiece,
+        surface_mesh,
+        cell: cell_wire(cached),
+        stereo_rig,
+    })
+}
+
+pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, ApiError> {
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )
+    .map_err(ApiError::internal)?;
+    let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
+    let true_cal = cell.true_calibration().inner();
+    let scene_shape = scene_shape_for_cfg(cfg);
+    let initial = resolve_initial_scene(&cell, cfg);
+
+    let q_disp = display_joint_positions_for_cell(&cell, cfg, &initial.q0);
+    let poses = cell.resolve_true_poses(&q_disp);
+    let link_frames = pack_link_frames(&cell, cfg.dt_s, std::iter::once(q_disp.as_slice()));
+    let (true_contour_obj_mm, workpiece, surface_mesh) =
+        scene_geometry_wires(cfg, &scene_shape, initial.surface_3d.as_ref());
+    let eih_border_rays_z1 = border_rays_z1(
+        &true_cal.eye_in_hand.params,
+        true_cal.eye_in_hand.resolution,
+    )?;
+    let ext_border_rays_z1 =
+        border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
+
+    let mut eih_png_base64 = None;
+    let mut ext_png_base64 = None;
+    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
+        let mut frame_rng = DeterministicRng::new(cfg.seed);
+        if let Some(ref surf) = initial.surface_3d {
+            let origin = surf.origin_world_m();
+            let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+            let delta_inv = (initial.world_se3_object * world_se3_origin.inverse()).inverse();
+            let noise_dn = cfg.render.noise_std_dn.min(3.5);
+            let eih_img = render_laser_stripe_image_with_hazards(
+                surf,
+                &(delta_inv * poses.world_se3_cam_eih),
+                &true_cal.eye_in_hand,
+                &true_cal.laser_plane,
+                noise_dn,
+                &cfg.laser.hazards,
+                &mut frame_rng,
+            );
+            let ext_img = render_surface_overhead_image(
+                surf,
+                &(delta_inv * true_cal.external.parent_se3_camera),
+                &true_cal.external,
+                Some(&(delta_inv * poses.world_se3_cam_eih)),
+                Some(&true_cal.laser_plane),
+                noise_dn,
+                &mut frame_rng,
+            );
+            eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
+            ext_png_base64 = Some(encode_gray_png_base64(&ext_img)?);
+        } else {
+            let eih_cache = RayCache::build(
+                &true_cal.eye_in_hand.params,
+                true_cal.eye_in_hand.resolution,
+            )
+            .map_err(ApiError::internal)?;
+            let ext_cache =
+                RayCache::build(&true_cal.external.params, true_cal.external.resolution)
+                    .map_err(ApiError::internal)?;
+            let arm_capsules = arm_capsules_for(&cell, &cfg.render, &q_disp);
+            let eih_img = render_planar_image_with_occluders(
+                &eih_cache,
+                cell.render_context(),
+                &poses.world_se3_cam_eih,
+                &initial.world_se3_object,
+                &scene_shape,
+                &cfg.render,
+                [0.0; 3],
+                0.0,
+                &arm_capsules,
+                &mut frame_rng,
+            );
+            let ext_render = vg_eval::external_render_config(cfg);
+            let ext_capsules = if ext_render.shading == Shading::Photometric
+                && ext_render.photometric.enable_arm_occlusion
+            {
+                arm_capsules.as_slice()
+            } else {
+                &[]
+            };
+            let ext_img = render_planar_image_with_occluders(
+                &ext_cache,
+                cell.render_context(),
+                &true_cal.external.parent_se3_camera,
+                &initial.world_se3_object,
+                &scene_shape,
+                &ext_render,
+                [0.0; 3],
+                0.0,
+                ext_capsules,
+                &mut frame_rng,
+            );
+            eih_png_base64 = Some(encode_gray_png_base64(&eih_img)?);
+            ext_png_base64 = Some(encode_gray_png_base64(&ext_img)?);
+        }
+    }
+
+    Ok(PreviewSceneResponse {
+        table_centre_world_m: cell.table_centre_world_m(),
+        external_camera_pose: true_cal.external.parent_se3_camera,
+        eih_border_rays_z1,
+        ext_border_rays_z1,
+        link_frames,
+        true_world_se3_object: initial.world_se3_object,
+        true_world_se3_tcp: poses.world_se3_tcp,
+        true_world_se3_cam: poses.world_se3_cam_eih,
+        true_contour_obj_mm,
+        workpiece,
+        surface_mesh,
+        cell: cell_wire_from_cell(&cell, cfg),
+        eih_png_base64,
+        ext_png_base64,
+        image_width: true_cal.eye_in_hand.resolution[0],
+        image_height: true_cal.eye_in_hand.resolution[1],
+        ik_warning: initial.ik_warning,
+        stereo_rig,
+    })
+}

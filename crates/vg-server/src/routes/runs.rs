@@ -1,0 +1,223 @@
+//! Scenarios, runs, scene preview and per-step frames.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use serde::Deserialize;
+use vg_eval::{
+    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset,
+    list_scenarios,
+};
+
+use crate::error::ApiError;
+use crate::render::{build_frame_response, build_stereo_frame_response};
+use crate::scene::build_preview_scene;
+use crate::state::{AppState, FrameCamera, execute_and_cache};
+use crate::wire::{
+    ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest, RunResponse,
+    StereoFrameQuery, StereoFrameResponse,
+};
+
+pub(crate) fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiError> {
+    let id = ScenarioId::from_slug(&req.scenario)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
+    Ok(req.overrides().build(id)?)
+}
+
+pub(crate) async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "ok",
+        "service": "vg-server",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Query of `GET /api/scenarios`.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ScenarioListQuery {
+    /// `regression` also lists the regression-set presets hidden from the Studio.
+    include: Option<String>,
+}
+
+pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<ScenarioDescriptor>> {
+    let with_regression = q.include.as_deref() == Some("regression");
+    Json(
+        list_scenarios()
+            .into_iter()
+            .filter(|d| with_regression || d.category == ScenarioCategory::Showcase)
+            .collect(),
+    )
+}
+
+pub(crate) async fn scenario_config_handler(
+    Path(slug): Path<String>,
+) -> Result<Json<ScenarioConfig>, ApiError> {
+    let id = ScenarioId::from_slug(&slug)
+        .ok_or_else(|| ApiError::not_found(format!("unknown scenario `{slug}`")))?;
+    let cfg = editable_preset(id).map_err(ApiError::internal)?;
+    Ok(Json(cfg))
+}
+
+pub(crate) async fn run_handler(
+    State(state): State<AppState>,
+    Json(req): Json<RunRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    let cfg = build_config_from_request(&req)?;
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn run_config_handler(
+    State(state): State<AppState>,
+    Json(req): Json<ConfigPayloadRequest>,
+) -> Result<Json<RunResponse>, ApiError> {
+    req.config.validate().map_err(ApiError::validation)?;
+    let cfg = req.config;
+    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn preview_scene_handler(
+    Json(req): Json<ConfigPayloadRequest>,
+) -> Result<Json<PreviewSceneResponse>, ApiError> {
+    req.config.validate().map_err(ApiError::validation)?;
+    let cfg = req.config;
+    let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn frame_handler(
+    State(state): State<AppState>,
+    Path((run_id, step_index)): Path<(String, usize)>,
+    Query(query): Query<FrameQuery>,
+) -> Result<Json<FrameResponse>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let camera = FrameCamera::parse(query.camera.as_deref())?;
+
+    // Rendering and PNG encoding are CPU-bound: keep them off the async workers.
+    let resp = tokio::task::spawn_blocking(move || {
+        build_frame_response(&cached, run_id, step_index, step_index, camera, true)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn stereo_frame_handler(
+    State(state): State<AppState>,
+    Path((run_id, step_index)): Path<(String, usize)>,
+    Query(query): Query<StereoFrameQuery>,
+) -> Result<Json<StereoFrameResponse>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let rig = query.rig.unwrap_or_else(|| "eih".to_owned());
+
+    let resp = tokio::task::spawn_blocking(move || {
+        build_stereo_frame_response(&cached, run_id, step_index, &rig)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+#[cfg(test)]
+mod request_compat_tests {
+    //! The request → configuration mapping is pinned by
+    //! `tests/fixtures/run_request_configs.jsonl`, generated at commit `990ea29` (before
+    //! `ScenarioOverrides`): one line per request of [`request_battery`] with the FNV-1a hash
+    //! of the resulting configuration JSON, or of the error status and message.
+
+    use super::*;
+
+    fn request_battery() -> Vec<serde_json::Value> {
+        let combos: Vec<serde_json::Value> = vec![
+            serde_json::json!({}),
+            serde_json::json!({"seed": 7, "delay_ms": 35.0}),
+            serde_json::json!({"delay_ms": -5.0}),
+            serde_json::json!({"disturbance_mm": 3.0, "disturbance_yaw_deg": 1.0}),
+            serde_json::json!({"disturbance_yaw_deg": 2.0}),
+            serde_json::json!({"disturbance_mm": 0.0}),
+            serde_json::json!({"dropout_enabled": true}),
+            serde_json::json!({"dropout_enabled": false}),
+            serde_json::json!({"calib_mismatch_mm": 1.5, "calib_mismatch_deg": 0.5, "calib_mismatch_z_mm": 2.0}),
+            serde_json::json!({"contour_offset_mm": -2.0}),
+            serde_json::json!({"controller": "open_loop_baseline"}),
+            serde_json::json!({"controller": "contour_closed_loop", "shape_preset": "plate"}),
+            serde_json::json!({"stereo_rig": "wrist_stereo", "part_elevation_mm": 40.0, "part_tilt_deg": [5.0, -3.0]}),
+            serde_json::json!({"guidance_law": "ibvs", "use_estimator": true}),
+            serde_json::json!({"use_estimator": false}),
+            serde_json::json!({"fov_governor": true}),
+            serde_json::json!({"bound_mpc": true}),
+            serde_json::json!({"bound_mpc": false}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0]}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0], "bound_mpc": true}),
+            serde_json::json!({"part_tilt_deg": [50.0, 0.0], "guidance_law": "pbvs"}),
+            serde_json::json!({"part_elevation_mm": 500.0, "fov_governor": true}),
+        ];
+        let mut out = Vec::new();
+        for d in list_scenarios() {
+            for c in &combos {
+                let mut r = c.clone();
+                r["scenario"] = serde_json::Value::String(d.slug.clone());
+                out.push(r);
+            }
+        }
+        out.push(serde_json::json!({"scenario": "nope"}));
+        out.push(serde_json::json!({"scenario": "e6_teach_repeat_rigid", "seed": 3}));
+        out
+    }
+
+    fn outcome(req: &serde_json::Value) -> serde_json::Value {
+        let parsed: RunRequest = serde_json::from_value(req.clone()).unwrap();
+        match build_config_from_request(&parsed) {
+            Ok(cfg) => serde_json::json!({"req": req, "ok": cfg}),
+            Err(e) => serde_json::json!({
+                "req": req,
+                "status": e.status.as_u16(),
+                "err": e.error,
+                "validation_errors": e.validation_errors,
+            }),
+        }
+    }
+
+    fn fnv1a64(text: &str) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in text.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{h:016x}")
+    }
+
+    #[test]
+    fn run_requests_map_to_the_pinned_configurations_and_errors() {
+        let pinned = include_str!("../../tests/fixtures/run_request_configs.jsonl");
+        let battery = request_battery();
+        let lines: Vec<&str> = pinned.lines().collect();
+        assert_eq!(lines.len(), battery.len(), "request battery changed");
+        for (line, req) in lines.iter().zip(&battery) {
+            let pinned: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(&pinned["req"], req, "battery order changed");
+            let got = serde_json::to_string(&outcome(req)).unwrap();
+            assert_eq!(
+                pinned["fnv"].as_str().unwrap(),
+                fnv1a64(&got),
+                "request {req} now gives {got}"
+            );
+        }
+    }
+}

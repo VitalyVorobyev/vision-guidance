@@ -27,7 +27,7 @@ pub use observer::{
 };
 pub use photometric::{
     ArmCapsule, PhotometricConfig, PhotometricFrameDiagnostics, PhotometricLightRig,
-    PhotometricMaterialPreset, PhotometricPolarization, build_ur5e_arm_capsules,
+    PhotometricMaterialPreset, PhotometricPolarization, arm_capsules_for, build_ur5e_arm_capsules,
     render_planar_image_photometric_with_diagnostics,
 };
 pub use raster::{

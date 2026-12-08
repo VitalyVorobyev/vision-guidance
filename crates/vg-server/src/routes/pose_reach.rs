@@ -1,0 +1,133 @@
+//! Pose-reach (G1) law comparison and Monte Carlo.
+
+use axum::Json;
+use axum::extract::State;
+use vg_eval::{GuidanceLawKind, LawVariant, MonteCarloReport, run_pose_reach_monte_carlo};
+
+use crate::error::ApiError;
+use crate::routes::runs::build_config_from_request;
+use crate::state::{AppState, execute_and_cache};
+use crate::wire::{
+    EstimatorMode, PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
+    PoseReachMonteCarloRequest,
+};
+use crate::{MAX_MC_TRIALS_TIER_A, MAX_MC_TRIALS_TIER_B};
+
+pub(crate) async fn pose_reach_compare_handler(
+    State(state): State<AppState>,
+    Json(req): Json<PoseReachCompareRequest>,
+) -> Result<Json<PoseReachCompareResponse>, ApiError> {
+    let base_cfg = build_config_from_request(&req.run)?;
+    let Some(spec) = base_cfg.pose_reach.as_ref() else {
+        return Err(ApiError::bad_request(format!(
+            "`{}` is not a pose-reach (g1_*) scenario",
+            req.run.scenario
+        )));
+    };
+    let tolerance = spec.tolerance;
+    let laws = req.laws.clone();
+    let distinct = laws.iter().enumerate().all(|(i, l)| !laws[..i].contains(l));
+    if !(2..=4).contains(&laws.len()) || !distinct {
+        return Err(ApiError::bad_request(
+            "`laws` must list 2 to 4 distinct guidance laws",
+        ));
+    }
+
+    let resp =
+        tokio::task::spawn_blocking(move || -> Result<PoseReachCompareResponse, ApiError> {
+            let start = std::time::Instant::now();
+            let mut rows = Vec::with_capacity(laws.len());
+            let mut runs = Vec::with_capacity(laws.len());
+            for law in laws {
+                let mut cfg = base_cfg.clone();
+                if let Some(pr) = cfg.pose_reach.as_mut() {
+                    pr.law = law;
+                }
+                let run = execute_and_cache(&state, cfg)?;
+                let report = run
+                    .pose_reach
+                    .as_ref()
+                    .ok_or_else(|| ApiError::internal("pose-reach run produced no report"))?;
+                rows.push(PoseReachCompareRow {
+                    law,
+                    law_label: report.law_label.clone(),
+                    estimator_applied: report.estimator_applied,
+                    run_id: run.run_id.clone(),
+                    metrics: report.metrics.clone(),
+                });
+                runs.push(run);
+            }
+            Ok(PoseReachCompareResponse {
+                scenario: base_cfg.id.slug().to_owned(),
+                seed: base_cfg.seed,
+                tolerance,
+                rows,
+                runs,
+                wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+            })
+        })
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn pose_reach_monte_carlo_handler(
+    Json(req): Json<PoseReachMonteCarloRequest>,
+) -> Result<Json<MonteCarloReport>, ApiError> {
+    let cfg = build_config_from_request(&req.run)?;
+    if cfg.pose_reach.is_none() {
+        return Err(ApiError::bad_request(format!(
+            "`{}` is not a pose-reach (g1_*) scenario",
+            req.run.scenario
+        )));
+    }
+    let max_trials = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        MAX_MC_TRIALS_TIER_B
+    } else {
+        MAX_MC_TRIALS_TIER_A
+    };
+    if req.trials == 0 || req.trials > max_trials {
+        return Err(ApiError::bad_request(format!(
+            "`trials` must be between 1 and {max_trials} for a tier {} scenario",
+            cfg.fidelity.code()
+        )));
+    }
+    let laws = req
+        .laws
+        .clone()
+        .unwrap_or_else(|| GuidanceLawKind::ALL.to_vec());
+    let mut variants: Vec<LawVariant> = Vec::new();
+    for law in laws {
+        let mut push = |use_estimator: bool| {
+            let v = LawVariant { law, use_estimator };
+            if !variants.contains(&v) {
+                variants.push(v);
+            }
+        };
+        if !law.supports_estimator() {
+            push(false);
+            continue;
+        }
+        match req.estimator {
+            EstimatorMode::Off => push(false),
+            EstimatorMode::On => push(true),
+            EstimatorMode::Both => {
+                push(false);
+                push(true);
+            }
+        }
+    }
+    if variants.is_empty() {
+        return Err(ApiError::bad_request("`laws` must not be empty"));
+    }
+    let base_seed = req.base_seed.unwrap_or(1000);
+    let trials = req.trials;
+    // CPU-bound batch: keep it off the async workers.
+    let report = tokio::task::spawn_blocking(move || {
+        run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+    Ok(Json(report))
+}
