@@ -21,9 +21,10 @@ use vg_core::frames::MM_PER_M;
 use vision_metrology::Image;
 
 use crate::lighting::CellRenderContext;
+use crate::raster::Shading;
 use crate::raster::{RayCache, RenderConfig};
 use crate::shapes::{PlanarShape, SceneShapeSpec};
-use crate::workcell::LinkPose;
+use crate::workcell::{LinkPose, Workcell};
 
 /// Physical material presets shared via `calib-light-physics`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +230,21 @@ pub struct ArmCapsule {
     pub a_world: Point3<f64>,
     pub b_world: Point3<f64>,
     pub radius_m: f64,
+}
+
+/// Arm occluder capsules for rendering `cell` at joint state `q` with `render_cfg`: the UR5e
+/// capsules when the render is photometric with arm occlusion on, empty otherwise (and for an
+/// empty `q`, a log step without a joint state).
+#[must_use]
+pub fn arm_capsules_for(cell: &Workcell, render_cfg: &RenderConfig, q: &[f64]) -> Vec<ArmCapsule> {
+    if render_cfg.shading == Shading::Photometric
+        && render_cfg.photometric.enable_arm_occlusion
+        && !q.is_empty()
+    {
+        build_ur5e_arm_capsules(&cell.link_poses_world(q))
+    } else {
+        Vec::new()
+    }
 }
 
 /// Build physical UR5e arm capsules from world-frame link poses (`Workcell::link_poses_world`).
@@ -1096,6 +1112,26 @@ mod tests {
     use crate::raster::Shading;
     use crate::shapes::PlanarShape;
     use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};
+
+    #[test]
+    fn arm_capsules_only_for_photometric_renders_with_arm_occlusion_and_a_joint_state() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let mut cfg = RenderConfig {
+            shading: Shading::Photometric,
+            ..RenderConfig::default()
+        };
+        assert_eq!(
+            arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q),
+            build_ur5e_arm_capsules(&cell.link_poses_world(&DEFAULT_INITIAL_Q))
+        );
+        assert!(!arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+        assert!(arm_capsules_for(&cell, &cfg, &[]).is_empty());
+        cfg.photometric.enable_arm_occlusion = false;
+        assert!(arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+        cfg.photometric.enable_arm_occlusion = true;
+        cfg.shading = Shading::Lit;
+        assert!(arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+    }
 
     #[test]
     fn photometric_render_is_deterministic() {

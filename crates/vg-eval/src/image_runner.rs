@@ -26,8 +26,8 @@ use vg_perception::{
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
-    ArmCapsule, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading, TimingPerturbations,
-    Workcell, build_ur5e_arm_capsules, render_planar_image, render_planar_image_with_occluders,
+    ArmCapsule, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations, Workcell,
+    arm_capsules_for, render_planar_image, render_planar_image_with_occluders,
 };
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
@@ -1279,13 +1279,7 @@ impl LoopMode for ImageMode {
             },
             |p| p.exposure_s,
         );
-        let arm_capsules = if render_cfg.shading == Shading::Photometric
-            && render_cfg.photometric.enable_arm_occlusion
-        {
-            build_ur5e_arm_capsules(&cell.link_poses_world(&k.q))
-        } else {
-            Vec::new()
-        };
+        let arm_capsules = arm_capsules_for(cell, &render_cfg, &k.q);
         let scene_shape = Rc::clone(&self.scene_shape);
         let render = EihRender {
             cell,

@@ -14,7 +14,7 @@ use vg_core::{CalibrationBridge, DeterministicRng, FidelityTier};
 use vg_sim::workcell::{FLOOR_Z_WORLD_M, PEDESTAL_SIZE_M};
 use vg_sim::{
     CellAppearance, LinkPose, PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset,
-    PhotometricPolarization, RayCache, Shading, ShapeOutline, Workcell, build_ur5e_arm_capsules,
+    PhotometricPolarization, RayCache, Shading, ShapeOutline, Workcell, arm_capsules_for,
     render_planar_image_with_occluders,
 };
 
@@ -211,11 +211,7 @@ pub fn export_blender_trajectory(
         .enumerate()
     {
         let rel_path = format!("frames/frame_{frame_idx:04}.png");
-        let capsules = if cfg_photo.photometric.enable_arm_occlusion {
-            build_ur5e_arm_capsules(&cell.link_poses_world(&step.q))
-        } else {
-            Vec::new()
-        };
+        let capsules = arm_capsules_for(&cell, &cfg_photo, &step.q);
 
         let img_lit = render_planar_image_with_occluders(
             &eih_cache,

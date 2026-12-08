@@ -1,0 +1,130 @@
+//! Paired comparisons and the latency sweep.
+
+use axum::Json;
+use axum::extract::State;
+use vg_core::StereoRigMode;
+use vg_eval::{
+    ExternalPriorMode, GuidanceLawKind, ScenarioConfig, ScenarioId, SweepPoint, compare_logs,
+    run_sweep,
+};
+use vg_sim::{CalibrationMismatch, ObjectMotion};
+
+use crate::error::ApiError;
+use crate::routes::runs::build_config_from_request;
+use crate::state::{AppState, execute_and_cache};
+use crate::wire::{CompareRequest, CompareResponse, SweepRequest};
+
+pub(crate) async fn compare_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CompareRequest>,
+) -> Result<Json<CompareResponse>, ApiError> {
+    let (base_cfg, cand_cfg) = match req.preset.as_deref() {
+        Some("e4_feedback_vs_open") => (
+            ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline),
+            ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow),
+        ),
+        Some("e0_pbvs_vs_ibvs") => (
+            ScenarioConfig::preset(ScenarioId::E0IbvsConverge),
+            ScenarioConfig::preset(ScenarioId::E0PbvsConverge),
+        ),
+        Some("e0_calib_mismatch") => (
+            ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch),
+            ScenarioConfig {
+                calibration_mismatch: CalibrationMismatch::default(),
+                ..ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)
+            },
+        ),
+        Some("e3_ekf_vs_no_ekf") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
+            base.contour.use_delay_filter = false;
+            (
+                base,
+                ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity),
+            )
+        }
+        Some("e2_coarse_vs_hybrid") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
+            base.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
+            (
+                base,
+                ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation),
+            )
+        }
+        Some("e5_nominal_vs_calib_mismatch") => (
+            ScenarioConfig::preset(ScenarioId::E5LaserCalibMismatch),
+            ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser),
+        ),
+        Some("contour_bound_mpc") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+            base.object_motion = ObjectMotion::Static;
+            base.contour.nominal_speed_m_s = 0.065;
+            let mut cand = base.clone();
+            cand.contour.bound_mpc.enabled = true;
+            (base, cand)
+        }
+        Some("stereo_vs_mono_pose_reach") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+            base.part_elevation_mm = 60.0;
+            base.part_tilt_deg = [6.0, -4.0];
+            if let Some(pr) = base.pose_reach.as_mut() {
+                pr.law = GuidanceLawKind::Pbvs;
+            }
+            let mut cand = base.clone();
+            cand.stereo_rig = StereoRigMode::WristStereo;
+            (base, cand)
+        }
+        Some("stereo_vs_mono_glare") => {
+            let base = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
+            let mut cand = base.clone();
+            cand.stereo_rig = StereoRigMode::WristStereo;
+            (base, cand)
+        }
+        Some("photometric_polarization") => (
+            ScenarioConfig::preset(ScenarioId::E4PhotometricMetallicGlare),
+            ScenarioConfig::preset(ScenarioId::E4PhotometricCrossPolarized),
+        ),
+        _ => {
+            let b = req
+                .baseline
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("missing baseline config or preset"))?;
+            let c = req
+                .candidate
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("missing candidate config or preset"))?;
+            (build_config_from_request(b)?, build_config_from_request(c)?)
+        }
+    };
+
+    let resp = tokio::task::spawn_blocking(move || -> Result<CompareResponse, ApiError> {
+        let baseline = execute_and_cache(&state, base_cfg)?;
+        let candidate = execute_and_cache(&state, cand_cfg)?;
+        let comparison = compare_logs(&baseline.log, &candidate.log);
+        Ok(CompareResponse {
+            baseline,
+            candidate,
+            comparison,
+        })
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
+pub(crate) async fn sweep_handler(
+    Json(req): Json<SweepRequest>,
+) -> Result<Json<Vec<SweepPoint>>, ApiError> {
+    let id = ScenarioId::from_slug(&req.scenario)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
+    let mut cfg = ScenarioConfig::preset(id);
+    if let Some(seed) = req.seed {
+        cfg.seed = seed;
+    }
+    let delays = if req.delays_ms.is_empty() {
+        vec![0.0, 20.0, 40.0, 80.0, 120.0]
+    } else {
+        req.delays_ms
+    };
+    let points = run_sweep(&cfg, &delays).map_err(ApiError::internal)?;
+    Ok(Json(points))
+}

@@ -1,0 +1,543 @@
+//! Request and response types of the HTTP API (the JSON wire shape the Studio reads).
+
+use nalgebra::Isometry3;
+use serde::{Deserialize, Serialize};
+use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
+use vg_eval::{
+    ComparisonReport, ControllerMode, GuidanceLawKind, PoseReachMetrics, PoseReachReport,
+    PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
+};
+
+/// Where a served camera image came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameSource {
+    /// The exact image the tracker processed, captured during the run.
+    TrackerInput,
+    /// An illustrative image re-rendered on demand from the logged true poses.
+    ReRender,
+}
+
+/// Request payload for `POST /api/run`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RunRequest {
+    /// Scenario slug (`e4_eye_in_hand_contour_follow`, etc.).
+    pub scenario: String,
+    /// Optional RNG seed override.
+    pub seed: Option<u64>,
+    /// Optional shape preset override (`kidney`, `bracket_l`, etc.).
+    pub shape_preset: Option<ShapePreset>,
+    /// Optional controller mode override.
+    pub controller: Option<ControllerMode>,
+    /// Optional mid-run lateral step shift (mm).
+    pub disturbance_mm: Option<f64>,
+    /// Optional mid-run yaw step shift (deg).
+    pub disturbance_yaw_deg: Option<f64>,
+    /// Optional observation delay override (ms).
+    pub delay_ms: Option<f64>,
+    /// Optional dropout window toggle.
+    pub dropout_enabled: Option<bool>,
+    /// Optional hand-eye calibration Y mismatch (mm).
+    pub calib_mismatch_mm: Option<f64>,
+    /// Optional hand-eye calibration yaw mismatch (deg).
+    pub calib_mismatch_deg: Option<f64>,
+    /// Optional contour offset (mm).
+    pub contour_offset_mm: Option<f32>,
+    /// Guidance law (`look_then_move`, `pbvs`, `ibvs`, `hybrid_2_5d`); pose-reach (G1)
+    /// scenarios only.
+    pub guidance_law: Option<GuidanceLawKind>,
+    /// Put the target pose filter / delay compensation in the loop; pose-reach (G1)
+    /// scenarios only. Has no effect on look-then-move.
+    pub use_estimator: Option<bool>,
+    /// Optional hand-eye calibration mismatch along the optical axis (mm).
+    pub calib_mismatch_z_mm: Option<f64>,
+    /// Optional stereo sensor architecture override.
+    pub stereo_rig: Option<StereoRigMode>,
+    /// Optional workpiece plane elevation above nominal table (mm).
+    pub part_elevation_mm: Option<f64>,
+    /// Optional workpiece plane roll,pitch tilt `[roll_deg, pitch_deg]`.
+    pub part_tilt_deg: Option<[f64; 2]>,
+    /// Enable the BoundMPC corridor speed governor; planar contour scenarios only.
+    #[serde(default)]
+    pub bound_mpc: Option<bool>,
+    /// Enable the FOV-safe reference governor; pose-reach (G1) scenarios only.
+    #[serde(default)]
+    pub fov_governor: Option<bool>,
+}
+
+/// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
+#[derive(Clone, Debug, Serialize)]
+pub struct StereoRigWire {
+    /// Active stereo rig configuration.
+    pub mode: StereoRigMode,
+    /// Left wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_left_in_cam: Option<Isometry3<f64>>,
+    /// Right wrist eye pose expressed in the primary `eye_in_hand` camera frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_right_in_cam: Option<Isometry3<f64>>,
+    /// Wrist stereo baseline (mm).
+    pub eih_baseline_mm: f64,
+    /// Left ceiling eye pose in world coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_left_world: Option<Isometry3<f64>>,
+    /// Right ceiling eye pose in world coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_right_world: Option<Isometry3<f64>>,
+    /// Ceiling stereo baseline (mm).
+    pub ext_baseline_mm: f64,
+}
+
+/// Complete run response consumed by the Guidance Studio.
+#[derive(Clone, Debug, Serialize)]
+pub struct RunResponse {
+    /// Server-side cached run identifier (used by `/api/runs/:id/frame/:step`).
+    pub run_id: String,
+    /// Full deterministic experiment log.
+    pub log: ExperimentLog,
+    /// Nominal worktable centre in world coordinates (metres).
+    pub table_centre_world_m: [f64; 3],
+    /// External overhead camera pose in world frame.
+    pub external_camera_pose: Isometry3<f64>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for eye-in-hand camera frustum.
+    pub eih_border_rays_z1: Vec<f32>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for external camera frustum.
+    pub ext_border_rays_z1: Vec<f32>,
+    /// Sampled ground-truth outer contour in object frame (mm) for 3D visualization.
+    pub true_contour_obj_mm: Vec<[f32; 2]>,
+    /// Per-step UR5e kinematic joint positions `[[x, y, z]; 8]` in world metres.
+    pub link_keyframes: Vec<Vec<[f32; 3]>>,
+    /// Per-step world pose of every UR5e link, for drawing the robot from its link meshes.
+    pub link_frames: LinkFrames,
+    /// Sim steps between eye-in-hand camera captures fed to the tracker
+    /// (1 when the run has no image capture cadence, e.g. analytical or open-loop runs).
+    pub capture_stride_steps: usize,
+    /// Scheduled perturbations of this run on the simulation time axis.
+    pub events: Vec<ScenarioEvent>,
+    /// Pose-reach task, seeded draw, detected-vs-true part pose and metrics. Present only
+    /// for pose-reach (G1) scenarios. Truth in here is for scoring and display.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pose_reach: Option<PoseReachReport>,
+    /// Exact outlines of the workpiece and its distractors (object frame, mm), for drawing
+    /// them as solid parts. Absent for the 3D laser-seam runs, whose part is a surface.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workpiece: Option<WorkpieceWire>,
+    /// Triangulated 3D surface mesh and target seam curve in surface-origin-local metres.
+    /// Present only for E5 3D laser-seam runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_mesh: Option<SurfaceMeshWire>,
+    /// The cell the camera images are rendered in: floor, table, light, part material and
+    /// robot pedestal (ADR 0012). The 3D view draws the same cell.
+    pub cell: CellWire,
+    /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
+    pub stereo_rig: StereoRigWire,
+}
+
+/// Triangulated 3D workpiece surface mesh in surface-origin-local metres.
+#[derive(Clone, Debug, Serialize)]
+pub struct SurfaceMeshWire {
+    /// `"tilted_plane"` or `"cylindrical_fillet"`.
+    pub kind: String,
+    /// Vertex positions in surface-origin-local metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit vertex normals.
+    pub normals: Vec<[f32; 3]>,
+    /// Counter-clockwise triangle indices.
+    pub indices: Vec<u32>,
+    /// Target seam centerline in surface-origin-local metres.
+    pub seam_curve: Vec<[f32; 3]>,
+}
+
+/// One part outline: outer loop counter-clockwise, holes clockwise (object frame, mm).
+#[derive(Clone, Debug, Serialize)]
+pub struct OutlineWire {
+    /// Outer boundary, counter-clockwise, first point not repeated.
+    pub outer_mm: Vec<[f32; 2]>,
+    /// Internal holes, each clockwise.
+    pub holes_mm: Vec<Vec<[f32; 2]>>,
+}
+
+/// The workpiece and its distractors as exact outlines in the workpiece's object frame.
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkpieceWire {
+    /// The target part.
+    pub primary: OutlineWire,
+    /// Distractor parts, their offsets already applied.
+    pub distractors: Vec<OutlineWire>,
+}
+
+/// The worktable top.
+#[derive(Clone, Debug, Serialize)]
+pub struct TableWire {
+    /// Pose of the centre of the tabletop surface in the world (true table frame lowered by
+    /// the part thickness).
+    pub world_se3_top: Isometry3<f64>,
+    /// Tabletop size along its X and Y (metres).
+    pub size_m: [f64; 2],
+    /// Mean albedo (the run's table grey level over the exposure scale).
+    pub albedo: f64,
+    /// Relative-albedo texture (grayscale PNG, 128 = mean): row 0 at table `+Y`, column 0
+    /// at `-X`, covering the whole top.
+    pub texture_url: String,
+}
+
+/// The overhead panel light.
+#[derive(Clone, Debug, Serialize)]
+pub struct LightWire {
+    /// Pose of the panel centre in the world; it emits along its `-Z` axis.
+    pub world_se3_light: Isometry3<f64>,
+    /// Panel size along its X and Y (metres).
+    pub size_m: [f64; 2],
+    /// Share of the irradiance at the table centre that is room ambient.
+    pub ambient_frac: f64,
+}
+
+/// The workpiece material.
+#[derive(Clone, Debug, Serialize)]
+pub struct PartWire {
+    /// Plate thickness (metres); the top face is the object `z = 0` plane.
+    pub thickness_m: f64,
+    /// Mean albedo (the run's part grey level over the exposure scale).
+    pub albedo: f64,
+    /// GGX roughness along the brush (object X) and across it.
+    pub roughness: [f64; 2],
+    /// Relative-albedo brush texture (grayscale PNG, 128 = mean), centred on the object
+    /// origin: row 0 at object `+Y`, column 0 at `-X`.
+    pub texture_url: String,
+    /// Size of the brush texture's square (metres).
+    pub texture_size_m: f64,
+}
+
+/// The robot pedestal: its top is the robot base plane (world `z = 0`).
+#[derive(Clone, Debug, Serialize)]
+pub struct PedestalWire {
+    /// Footprint along world X and Y (metres), centred under the robot base.
+    pub size_m: [f64; 2],
+}
+
+/// The rendered cell, for the 3D view.
+#[derive(Clone, Debug, Serialize)]
+pub struct CellWire {
+    /// World height of the floor (metres).
+    pub floor_z_m: f64,
+    /// Worktable top.
+    pub table: TableWire,
+    /// Overhead panel light.
+    pub light: LightWire,
+    /// Workpiece material.
+    pub part: PartWire,
+    /// Robot pedestal.
+    pub pedestal: PedestalWire,
+}
+
+/// Number of values per pose in [`LinkFrames::samples`].
+pub const LINK_POSE_STRIDE: usize = 7;
+
+/// Per-step world poses of the robot's links: a baked scenario in the sense of
+/// `@vitavision/three`'s `FrameTree` (`dt`, `frames`, one sample per step), with each
+/// sample's poses packed as `f32` to keep the response small.
+///
+/// Visualisation only. The poses are forward kinematics
+/// ([`Workcell::link_poses_world`]) of the true joint state as far as the log holds it:
+/// the logged joint positions plus the scenario's hidden joint bias. Per-step
+/// repeatability jitter is not logged and is therefore not included.
+#[derive(Clone, Debug, Serialize)]
+pub struct LinkFrames {
+    /// Scene id of the robot; link frames are named `"<robot_id>/<link>"`.
+    pub robot_id: String,
+    /// Sample period (s): the simulation step.
+    pub dt: f64,
+    /// Frame names: `"world"` first, then every URDF link as `"<robot_id>/<link>"`.
+    pub frames: Vec<String>,
+    /// One entry per log step: `frames.len()` poses, each
+    /// `[tx, ty, tz, qx, qy, qz, qw]` (`world_se3_frame`, metres, scalar-last quaternion).
+    pub samples: Vec<Vec<f32>>,
+}
+
+/// Request payload for `POST /api/pose-reach/compare`: the fields of [`RunRequest`]
+/// (scenario, seed and perturbation overrides; `guidance_law` is ignored) plus the laws.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PoseReachCompareRequest {
+    /// Scenario, seed and perturbation overrides shared by every law.
+    #[serde(flatten)]
+    pub run: RunRequest,
+    /// Two to four distinct guidance laws.
+    pub laws: Vec<GuidanceLawKind>,
+}
+
+/// One law's row in a [`PoseReachCompareResponse`].
+#[derive(Clone, Debug, Serialize)]
+pub struct PoseReachCompareRow {
+    /// Guidance law.
+    pub law: GuidanceLawKind,
+    /// Display name.
+    pub law_label: String,
+    /// Estimator actually in the loop.
+    pub estimator_applied: bool,
+    /// Run identifier of the corresponding entry in `runs`.
+    pub run_id: String,
+    /// Metrics of the run.
+    pub metrics: PoseReachMetrics,
+}
+
+/// Response of `POST /api/pose-reach/compare`.
+#[derive(Clone, Debug, Serialize)]
+pub struct PoseReachCompareResponse {
+    /// Scenario slug.
+    pub scenario: String,
+    /// Seed shared by all runs.
+    pub seed: u64,
+    /// Declared final-pose tolerance.
+    pub tolerance: PoseTolerance,
+    /// One metrics row per law, in request order.
+    pub rows: Vec<PoseReachCompareRow>,
+    /// One full run per law, in request order.
+    pub runs: Vec<RunResponse>,
+    /// Wall-clock time of the whole comparison (ms).
+    pub wall_time_ms: f64,
+}
+
+/// Which estimator variants a Monte Carlo batch runs for the closed-loop laws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstimatorMode {
+    /// Without the estimator only.
+    #[default]
+    Off,
+    /// With the estimator only (look-then-move still runs without it).
+    On,
+    /// Both variants of every closed-loop law.
+    Both,
+}
+
+/// Request payload for `POST /api/pose-reach/monte-carlo`: the fields of [`RunRequest`]
+/// (scenario and perturbation overrides; `seed`, `guidance_law` and `use_estimator` are
+/// ignored) plus the batch parameters.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PoseReachMonteCarloRequest {
+    /// Scenario and perturbation overrides shared by every trial.
+    #[serde(flatten)]
+    pub run: RunRequest,
+    /// Trials per law variant (1 ..= [`MAX_MC_TRIALS_TIER_A`] / [`MAX_MC_TRIALS_TIER_B`]).
+    pub trials: usize,
+    /// Seed of trial 0 (default 1000); trial `k` uses `base_seed + k`.
+    pub base_seed: Option<u64>,
+    /// Laws to run (default: all four).
+    pub laws: Option<Vec<GuidanceLawKind>>,
+    /// Estimator variants (default `off`).
+    #[serde(default)]
+    pub estimator: EstimatorMode,
+}
+
+/// Request payload for `POST /api/compare`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompareRequest {
+    /// Named comparison preset (`"e4_feedback_vs_open"`, `"e0_pbvs_vs_ibvs"`, `"e0_calib_mismatch"`).
+    pub preset: Option<String>,
+    /// Explicit baseline config (when `preset` is omitted).
+    pub baseline: Option<RunRequest>,
+    /// Explicit candidate config (when `preset` is omitted).
+    pub candidate: Option<RunRequest>,
+}
+
+/// Paired comparison response.
+#[derive(Clone, Debug, Serialize)]
+pub struct CompareResponse {
+    /// Baseline run response.
+    pub baseline: RunResponse,
+    /// Candidate run response.
+    pub candidate: RunResponse,
+    /// Quantitative metric deltas.
+    pub comparison: ComparisonReport,
+}
+
+/// Request payload for `POST /api/sweep`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SweepRequest {
+    /// Scenario slug.
+    pub scenario: String,
+    /// Delays in milliseconds to sweep.
+    pub delays_ms: Vec<f64>,
+    /// Optional RNG seed override.
+    pub seed: Option<u64>,
+}
+
+/// Query params for `GET /api/runs/:run_id/frame/:step_index`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct FrameQuery {
+    /// `"eih"` (default), `"ext"`, `"eih_left"`, `"eih_right"`, `"ext_left"`, or `"ext_right"`.
+    pub camera: Option<String>,
+}
+
+/// Query params for `GET /api/runs/:run_id/stereo-frame/:step_index`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct StereoFrameQuery {
+    /// `"eih"` (default) or `"ext"`.
+    pub rig: Option<String>,
+}
+
+/// Synchronized left/right stereo pair response for the `L | R` viewport.
+#[derive(Clone, Debug, Serialize)]
+pub struct StereoFrameResponse {
+    /// Run identifier.
+    pub run_id: String,
+    /// Synchronized capture/render step index shared by `left` and `right`.
+    pub step_index: usize,
+    /// Originally requested playhead step index.
+    pub requested_step_index: usize,
+    /// Simulation time of `step_index` (s).
+    pub sim_time_s: f64,
+    /// Which stereo rig produced this pair (`"eih"` or `"ext"`).
+    pub rig: String,
+    /// Physical baseline between left and right cameras (mm).
+    pub baseline_mm: f64,
+    /// Left camera image + overlays.
+    pub left: FrameResponse,
+    /// Right camera image + overlays.
+    pub right: FrameResponse,
+}
+
+/// Rendered camera frame PNG + pixel overlays for a scrubbed simulation step.
+#[derive(Clone, Debug, Serialize)]
+pub struct FrameResponse {
+    /// Run identifier.
+    pub run_id: String,
+    /// Step the returned image actually corresponds to: the capture step for
+    /// `tracker_input` frames, the requested step for `re_render` frames.
+    pub step_index: usize,
+    /// Step index that was requested (overlays are carried forward up to this step).
+    pub requested_step_index: usize,
+    /// Simulation time of `step_index` (s).
+    pub sim_time_s: f64,
+    /// Whether the image is the tracker's actual input or an on-demand re-render.
+    pub source: FrameSource,
+    /// Camera selector (`"eih"` or `"ext"`).
+    pub camera: String,
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Base64-encoded 8-bit grayscale PNG image.
+    pub png_base64: String,
+    /// Pixel-space overlays at this step.
+    pub overlay: OverlaySnapshot2D,
+}
+
+/// Request payload for `POST /api/run-config` and `POST /api/preview-scene`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ConfigPayloadRequest {
+    /// Complete validated simulation configuration.
+    pub config: ScenarioConfig,
+}
+
+/// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewSceneResponse {
+    /// Nominal worktable centre in world coordinates (metres).
+    pub table_centre_world_m: [f64; 3],
+    /// External overhead camera pose in world frame.
+    pub external_camera_pose: Isometry3<f64>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for eye-in-hand camera frustum.
+    pub eih_border_rays_z1: Vec<f32>,
+    /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for external camera frustum.
+    pub ext_border_rays_z1: Vec<f32>,
+    /// Single-step UR5e link frames at `t = 0`.
+    pub link_frames: LinkFrames,
+    /// True object frame in world at `t = 0`.
+    pub true_world_se3_object: Isometry3<f64>,
+    /// True TCP pose in world at `t = 0`.
+    pub true_world_se3_tcp: Isometry3<f64>,
+    /// True eye-in-hand camera pose in world at `t = 0`.
+    pub true_world_se3_cam: Isometry3<f64>,
+    /// Sampled ground-truth outer contour in object frame (mm) for 3D visualization.
+    pub true_contour_obj_mm: Vec<[f32; 2]>,
+    /// Planar workpiece and distractors (absent for E5 laser runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workpiece: Option<WorkpieceWire>,
+    /// Triangulated 3D surface mesh and target seam (E5 laser runs only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_mesh: Option<SurfaceMeshWire>,
+    /// Cell layout and material properties.
+    pub cell: CellWire,
+    /// Initial `t = 0` eye-in-hand image PNG (base64, Tier B / E5 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eih_png_base64: Option<String>,
+    /// Initial `t = 0` external camera image PNG (base64, Tier B / E5 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext_png_base64: Option<String>,
+    /// Preview camera resolution width (px).
+    pub image_width: u32,
+    /// Preview camera resolution height (px).
+    pub image_height: u32,
+    /// Non-fatal IK fallback notice if the start pose was unreachable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ik_warning: Option<String>,
+    /// Active stereo rig extrinsics and baseline geometry (`F22`).
+    pub stereo_rig: StereoRigWire,
+}
+
+impl RunRequest {
+    /// The request's knobs as [`ScenarioOverrides`] (everything but the scenario slug).
+    #[must_use]
+    pub fn overrides(&self) -> ScenarioOverrides {
+        ScenarioOverrides {
+            seed: self.seed,
+            shape_preset: self.shape_preset,
+            controller: self.controller,
+            delay_ms: self.delay_ms,
+            dropout_enabled: self.dropout_enabled,
+            disturbance_mm: self.disturbance_mm,
+            disturbance_yaw_deg: self.disturbance_yaw_deg,
+            handeye_dy_mm: self.calib_mismatch_mm,
+            handeye_dz_mm: self.calib_mismatch_z_mm,
+            handeye_dyaw_deg: self.calib_mismatch_deg,
+            contour_offset_mm: self.contour_offset_mm,
+            stereo_rig: self.stereo_rig,
+            part_elevation_mm: self.part_elevation_mm,
+            part_tilt_deg: self.part_tilt_deg,
+            guidance_law: self.guidance_law,
+            use_estimator: self.use_estimator,
+            fov_governor: self.fov_governor,
+            bound_mpc: self.bound_mpc,
+            ..ScenarioOverrides::default()
+        }
+    }
+}
+
+/// One link's visual mesh in a [`RobotInfo`].
+#[derive(Clone, Debug, Serialize)]
+pub struct RobotVisualInfo {
+    /// URDF link name; the mesh is expressed in that link's frame.
+    pub link: String,
+    /// Mesh path relative to [`RobotInfo::assets_url`].
+    pub mesh: String,
+    /// Whether the mesh file exists on the server.
+    pub available: bool,
+    /// File size in bytes (0 when missing).
+    pub bytes: u64,
+}
+
+/// Response of `GET /api/robot`: what a viewer needs to draw the robot from link meshes.
+#[derive(Clone, Debug, Serialize)]
+pub struct RobotInfo {
+    /// Scene id; link frames are named `"<id>/<link>"`.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Base link.
+    pub base_link: String,
+    /// TCP link.
+    pub tcp_link: String,
+    /// URL prefix of the manifest-relative files (`robot.json`, `LICENSE`, `meshes/*.glb`).
+    pub assets_url: String,
+    /// The manifest's `visuals`, each with whether its mesh file is present.
+    pub visuals: Vec<RobotVisualInfo>,
+    /// True when every mesh of `visuals` is present.
+    pub meshes_available: bool,
+    /// Command that provisions missing meshes (relative to the repository root).
+    pub setup_command: String,
+    /// The manifest's `license` block (SPDX ids and evidence).
+    pub license: serde_json::Value,
+    /// The manifest's `source` block (upstream repository and pinned revision).
+    pub source: serde_json::Value,
+}
