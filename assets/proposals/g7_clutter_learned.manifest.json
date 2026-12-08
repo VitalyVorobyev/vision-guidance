@@ -1,0 +1,100 @@
+{
+ "schema": "vg-scene-proposal-manifest/1",
+ "study": "g7_clutter_learned",
+ "fidelity": "synthetic_image",
+ "note": "Frozen scene proposals produced offline by real pretrained models on tier B survey frames. The models saw only the PNG frames and one teach image per target (`references`). Regenerate the frames with `vg-cli g7-scene-export`.",
+ "split": "all",
+ "device": "cpu",
+ "dtype": "float32",
+ "seed": 0,
+ "libraries": {
+  "python": "3.13.12",
+  "platform": "Darwin arm64",
+  "torch": "2.15.0",
+  "transformers": "5.25.1",
+  "huggingface_hub": "2.5.0",
+  "numpy": "2.5.5",
+  "pillow": "11.3.0"
+ },
+ "exported_utc": "2026-12-08T22:44:16Z",
+ "references": [
+  {
+   "target": "dome_fixture",
+   "image": "references/dome_fixture.png",
+   "image_sha256": "81723b3ef8363fc4d5a2c2f69955f32a81d7451ba3ae6d217df329f2c7deee44"
+  }
+ ],
+ "methods": {
+  "sam2_dinov3": {
+   "provider": "sam2.1_hiera_tiny_grid+dinov3_vits16_teach_match",
+   "model_version": "facebook/sam2.1-hiera-tiny@de431c4043854a71d8101e17995dfe596bf101a5 + facebook/dinov3-vits16-pretrain-lvd1689m@114c1379950215c8b35dfcd4e90a5c251dde0d32",
+   "license": "apache-2.0 + DINOv3 License",
+   "models": [
+    {
+     "repo_id": "facebook/sam2.1-hiera-tiny",
+     "revision": "de431c4043854a71d8101e17995dfe596bf101a5",
+     "license": "apache-2.0",
+     "license_url": "https://huggingface.co/facebook/sam2.1-hiera-tiny",
+     "restrictions": "Model card metadata: `license: apache-2.0`. Not gated.",
+     "gated": false,
+     "weights_file": "model.safetensors",
+     "weights_sha256": "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7"
+    },
+    {
+     "repo_id": "facebook/dinov3-vits16-pretrain-lvd1689m",
+     "revision": "114c1379950215c8b35dfcd4e90a5c251dde0d32",
+     "license": "DINOv3 License",
+     "license_url": "https://ai.meta.com/resources/models-and-libraries/dinov3-license",
+     "restrictions": "Model card metadata: `license: other`, `license_name: dinov3-license`; LICENSE.md titled 'DINOv3 License', last updated August 19, 2025. Gated repository (access request, manual approval). Section 1.b.v prohibits use for activities subject to ITAR or end uses prohibited by Trade Controls, 'including those related to military or warfare purposes, nuclear industries or applications, espionage, or the development or use of guns or illegal weapons'. Redistribution must carry a copy of the agreement.",
+     "gated": true,
+     "weights_file": "model.safetensors",
+     "weights_sha256": "4610ad75edef83e75afdebf162d148dc628045ea6cbb83d67d4708c709c4f91d"
+    }
+   ],
+   "params": {
+    "segmenter": {
+     "grid": [
+      12,
+      9
+     ],
+     "multimask": "largest of the 3 outputs with predicted IoU >= min_iou",
+     "min_iou": 0.8,
+     "min_area_frac": 0.006,
+     "max_area_frac": 0.4,
+     "nms_overlap": 0.6,
+     "mask_threshold": 0.0
+    },
+    "identity": {
+     "input_px": 224,
+     "pool": "mean of L2-normalised patch tokens with >= 50 % mask cover, then L2"
+    },
+    "labelling": {
+     "margin": 0.05,
+     "floor": 0.0,
+     "other_label": "other",
+     "polygons": false,
+     "target_only": false
+    },
+    "teach": "SAM 2.1 instance containing the teach image centre; 4 quarter-turn rotations, best match"
+   }
+  }
+ },
+ "entries": [
+  {
+   "scene_id": "g7_clutter_learned_000",
+   "split": "dev",
+   "method": "sam2_dinov3",
+   "image_sha256": "35ce51cb4a8c45139edf15ff2d227378d93e9ef38bc90140862516edcc3dbfba",
+   "instances": 6,
+   "similarities": [
+    0.9717,
+    0.9572,
+    0.6327,
+    0.5932,
+    0.6421,
+    0.589
+   ],
+   "wall_ms": 1634.0
+  }
+ ]
+}
