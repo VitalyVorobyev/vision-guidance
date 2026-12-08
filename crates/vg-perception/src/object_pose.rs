@@ -227,7 +227,7 @@ pub struct ObjectDetectOutcome {
 // ------------------------------------------------------------------------------------------
 // Camera helpers
 
-struct Cam {
+pub(crate) struct Cam {
     model: etendue_core::calibration::CameraModel,
     width: f64,
     height: f64,
@@ -238,7 +238,7 @@ struct Cam {
 }
 
 impl Cam {
-    fn new(cal: &CameraCalibration) -> Result<Self> {
+    pub(crate) fn new(cal: &CameraCalibration) -> Result<Self> {
         let model = CalibrationBridge::to_calib_camera(&cal.params)?;
         let k = cal.params.intrinsics;
         Ok(Self {
@@ -257,7 +257,7 @@ impl Cam {
         0.5 * (self.fx + self.fy)
     }
 
-    fn project(&self, p: &Vector3<f64>) -> Option<[f64; 2]> {
+    pub(crate) fn project(&self, p: &Vector3<f64>) -> Option<[f64; 2]> {
         if p.z <= 1e-4 {
             return None;
         }
@@ -288,7 +288,7 @@ impl Cam {
             && u[1] <= self.height - 1.0 - margin
     }
 
-    fn raster(&self, scale: f64) -> RasterIntrinsics {
+    pub(crate) fn raster(&self, scale: f64) -> RasterIntrinsics {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         RasterIntrinsics {
             width: self.width as usize,
@@ -1377,6 +1377,34 @@ pub fn refine_and_verify_object_pose(
     search: &ObjectSearchResult,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
+    refine_and_verify_object_pose_filtered(
+        img,
+        assumed,
+        model,
+        world_se3_camera,
+        search,
+        cfg,
+        &mut |_| true,
+    )
+}
+
+/// [`refine_and_verify_object_pose`] with an extra acceptance test on every refined pose
+/// (for example an appearance identity check): refined hypotheses that `accept` rejects are
+/// dropped *before* ranking, the runner-up and the ambiguity verdict, so a rejected
+/// lookalike neither wins nor makes the accepted best ambiguous. With an `accept` that
+/// returns `true` for everything it is exactly [`refine_and_verify_object_pose`].
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn refine_and_verify_object_pose_filtered(
+    img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    search: &ObjectSearchResult,
+    cfg: &ObjectTrackerConfig,
+    accept: &mut dyn FnMut(&ObjectTrackOutcome) -> bool,
+) -> Result<ObjectDetectOutcome> {
     let cam = Cam::new(&assumed.inner().eye_in_hand)?;
     let cam_se3_world = world_se3_camera.inverse();
     let hypotheses = search.hypotheses;
@@ -1451,6 +1479,7 @@ pub fn refine_and_verify_object_pose(
         }
         rank(&mut refined);
     }
+    refined.retain(|(o, _)| accept(o));
 
     let Some((mut best, best_misses)) = refined.first().cloned() else {
         return Ok(ObjectDetectOutcome {

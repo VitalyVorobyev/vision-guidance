@@ -1,6 +1,7 @@
 //! Image-driven perception pipelines composed over `vision-metrology` and
 //! `AssumedCalibration`. Ground truth never enters this crate.
 
+pub mod appearance;
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;
@@ -16,6 +17,10 @@ mod segment;
 pub mod stereo;
 mod util;
 
+pub use appearance::{
+    AppearanceCheckConfig, AppearanceGate, AppearanceMode, AppearanceSignature, AppearanceVerdict,
+    MaterialAppearance, appearance_signature, compare_appearance,
+};
 pub use error::{PerceptionError, Result};
 pub use external::{
     ContourDiagnostics, ContourExtractConfig, ExtractedContour, ExtractedLine, extract_line_lsd,
@@ -33,7 +38,7 @@ pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
     ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
     detect_object_pose, detect_object_pose_in_proposal, refine_and_verify_object_pose,
-    search_object_hypotheses, track_object_pose,
+    refine_and_verify_object_pose_filtered, search_object_hypotheses, track_object_pose,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{

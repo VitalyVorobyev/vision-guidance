@@ -23,7 +23,8 @@ pub use object_model::{
     RenderMesh, WorkpieceAssetId,
 };
 pub use proposal::{
-    ObjectProposal, ProposalRecord, ProposalVerdict, SceneUnderstandingRecord, UnderstandOutcome,
+    AppearanceRecord, AppearanceScores, ObjectProposal, ProposalRecord, ProposalVerdict,
+    SceneUnderstandingRecord, UnderstandOutcome,
 };
 pub use rng::DeterministicRng;
 pub use types::{
