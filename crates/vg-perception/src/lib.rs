@@ -6,6 +6,7 @@ pub mod external;
 pub mod eye_in_hand;
 pub mod keypoints;
 pub mod laser3d;
+pub mod object_pose;
 pub mod part_pose;
 pub mod prior;
 pub mod reacquire;
@@ -25,6 +26,10 @@ pub use keypoints::{
 pub use laser3d::{
     CrossSensorWatchdogReading, LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome,
     OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
+};
+pub use object_pose::{
+    ObjectDetectOutcome, ObjectPoseOverlay, ObjectTrackOutcome, ObjectTrackerConfig,
+    SupportPlaneHint, detect_object_pose, track_object_pose,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{
