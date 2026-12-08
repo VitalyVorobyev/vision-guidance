@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::export_l3_occlusion_sequence;
+use vg_studies::export_l3_occlusion_sequence;
 
 #[derive(Args, Debug)]
 pub struct L3ExportSeqArgs {

@@ -6,7 +6,7 @@
 Both figures are computed from the committed evaluation report
 `assets/priors/learned/l1_clutter/results.json`, which
 `vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split all --json ...`
-writes and the test `crates/vg-eval/tests/l1_learned_priors.rs` checks. Only held-out
+writes and the test `crates/vg-studies/tests/l1_learned_priors.rs` checks. Only held-out
 scenes (indices 04-15 of each family) are used. Tier B, N = 36.
 """
 import json

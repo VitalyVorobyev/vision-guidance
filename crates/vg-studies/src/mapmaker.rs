@@ -399,8 +399,8 @@ pub fn build_mapmaker_report(log: &ExperimentLog) -> MapMakerReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::run_scenario;
-    use crate::scenarios::{ScenarioConfig, ScenarioId};
+    use vg_eval::run_scenario;
+    use vg_eval::{ScenarioConfig, ScenarioId};
 
     #[test]
     fn mapmaker_uses_zero_ground_truth_fields() {

@@ -423,7 +423,7 @@ On the scenario's seed the active camera is **worse by 0.050 mm**: 0.773 mm agai
 chapter reported a gain of 0.034 mm on this seed under the flat shading model, and the
 same pair on four more seeds (506–509, run with a scratch program) gave gains of 0.005
 to 0.43 mm, all in favour of the active camera. A ten-seed study, which the repository
-ran (`cargo test --release -p vg-eval --test seed_studies -- --ignored --nocapture`,
+ran (`cargo test --release -p vg-studies --test seed_studies -- --ignored --nocapture`,
 seeds `505 + 7919·k`; that test now runs only the stereo comparison), did not confirm it:
 
 | Shading model | Active better than fixed | Mean margin (mm) |

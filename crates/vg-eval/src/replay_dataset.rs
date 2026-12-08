@@ -194,7 +194,12 @@ pub struct ReplayDatasetManifest {
     pub frames: Vec<ReplayFrameEntry>,
 }
 
-pub(crate) fn load_gray_png(path: &Path) -> Result<Image<u8>> {
+/// Load an 8-bit PNG (grayscale, RGB or RGBA; colour is converted with the
+/// `(77 R + 150 G + 29 B) >> 8` luma rule) as a grayscale image.
+///
+/// # Errors
+/// Fails when the file cannot be read or decoded, or has another colour type.
+pub fn load_gray_png(path: &Path) -> Result<Image<u8>> {
     let file = File::open(path)
         .with_context(|| format!("failed to open replay PNG frame {}", path.display()))?;
     let decoder = png::Decoder::new(std::io::BufReader::new(file));
@@ -226,7 +231,11 @@ pub(crate) fn load_gray_png(path: &Path) -> Result<Image<u8>> {
     Ok(Image::from_vec(w, h, gray)?)
 }
 
-pub(crate) fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
+/// Write a grayscale image as an 8-bit grayscale PNG.
+///
+/// # Errors
+/// Fails when the file cannot be created or encoded.
+pub fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
     let file = File::create(path)?;
     let w = BufWriter::new(file);
     let mut encoder = png::Encoder::new(w, img.width() as u32, img.height() as u32);

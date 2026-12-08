@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use vg_eval::{MapMakerReport, build_mapmaker_report};
+use vg_studies::{MapMakerReport, build_mapmaker_report};
 
 use crate::error::ApiError;
 use crate::state::AppState;

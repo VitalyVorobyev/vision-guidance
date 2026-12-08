@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{
+use vg_studies::{
     L1StudyOptions, format_l1_gate_markdown, format_l1_markdown, l1_gate, l1_gate_best_classical,
     run_l1_study_with_options,
 };

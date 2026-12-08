@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{ScenarioConfig, ScenarioId, export_blender_trajectory};
+use vg_eval::{ScenarioConfig, ScenarioId};
+use vg_studies::export_blender_trajectory;
 
 use crate::args::parse_scenario;
 

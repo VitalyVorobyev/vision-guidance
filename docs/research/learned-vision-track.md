@@ -161,7 +161,7 @@ Candidates (ii) dense correspondence for teach-and-repeat (L4) and (iii) pose in
 
 ## Milestone M2 update (`Q1a`, `Q1b`, `C10`) — closing L1 at tier B
 
-Milestone M2 directly tested the three remaining tier B caveats on L1 (`vg-cli learned-eval --q1a`, `--shading lit`, `--include-overlap`, stored under `assets/priors/learned/l1_clutter_lit/`, verified without Python by `crates/vg-eval/tests/l1_learned_priors.rs`):
+Milestone M2 directly tested the three remaining tier B caveats on L1 (`vg-cli learned-eval --q1a`, `--shading lit`, `--include-overlap`, stored under `assets/priors/learned/l1_clutter_lit/`, verified without Python by `crates/vg-studies/tests/l1_learned_priors.rs`):
 
 1. **`Q1a` Classical glare remedies (Flat held-out, N = 36):**
    - **Intensity-only glare suppression (`GlareSuppressConfig`, `classical_glare_mask_{click,shape_select}`)** — computes Otsu strictly below `225` DN, trims bright halos above `median + 4.5 * MAD`, fills enclosed interior holes, and closes notches (`radius = 2` px) — **fails to close the glare gap (`12/36` failures, vs `11/36` without it)**. A Gaussian glare skirt centred near the boundary raises adjacent background intensity to part grey levels (~150–180 DN), so any intensity threshold merges the skirt into the foreground blob.

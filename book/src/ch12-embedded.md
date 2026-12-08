@@ -85,7 +85,7 @@ What replay is and is not:
 
 ## The parity contract
 
-`compare_desktop_vs_device` in `crates/vg-eval/src/embedded_contract.rs` compares two
+`compare_desktop_vs_device` in `crates/vg-studies/src/embedded_contract.rs` compares two
 `ExperimentLog`s step by step:
 
 ```rust

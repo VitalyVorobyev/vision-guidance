@@ -1,15 +1,16 @@
 use std::path::PathBuf;
 
-use vg_eval::{
+use vg_eval::run_scenario;
+use vg_studies::{
     L4CorrespondenceManifest, StudySplit, build_g6_run_config_for_l4_scene, evaluate_l4_study,
-    format_l4_markdown, l4_catalog, run_scenario,
+    format_l4_markdown, l4_catalog,
 };
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
-        .expect("vg-eval lives under <root>/crates/vg-eval")
+        .expect("vg-studies lives under <root>/crates/vg-studies")
         .to_path_buf()
 }
 

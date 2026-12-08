@@ -1751,6 +1751,7 @@ dependencies = [
  "serde_json",
  "vg-core",
  "vg-eval",
+ "vg-studies",
 ]
 
 [[package]]
@@ -1840,6 +1841,7 @@ dependencies = [
  "vg-core",
  "vg-eval",
  "vg-sim",
+ "vg-studies",
  "vision-metrology",
 ]
 
@@ -1858,6 +1860,23 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "vg-core",
+ "vision-metrology",
+]
+
+[[package]]
+name = "vg-studies"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "approx",
+ "nalgebra 0.34.2",
+ "serde",
+ "serde_json",
+ "vg-control",
+ "vg-core",
+ "vg-eval",
+ "vg-perception",
+ "vg-sim",
  "vision-metrology",
 ]
 

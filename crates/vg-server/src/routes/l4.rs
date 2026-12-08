@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use vg_eval::{
+use vg_studies::{
     L4SceneInspection, L4StudyCatalog, build_g6_run_config_for_l4_scene, inspect_l4_scene,
     l4_catalog,
 };

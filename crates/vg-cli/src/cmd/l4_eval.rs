@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_eval::{evaluate_l4_study, format_l4_markdown};
+use vg_studies::{evaluate_l4_study, format_l4_markdown};
 
 use crate::args::SplitArg;
 

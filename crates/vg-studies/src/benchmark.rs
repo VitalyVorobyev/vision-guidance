@@ -4,8 +4,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use vg_core::FidelityTier;
 
-use crate::runner::run_scenario;
-use crate::scenarios::{ScenarioConfig, ScenarioId};
+use vg_eval::run_scenario;
+use vg_eval::{ScenarioConfig, ScenarioId};
 
 /// Standard perturbation tier filter for headless benchmarks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

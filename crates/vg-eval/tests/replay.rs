@@ -1,8 +1,5 @@
 use vg_core::FidelityTier;
-use vg_eval::{
-    EmbeddedParityReport, ParityTolerance, ScenarioConfig, ScenarioId, compare_desktop_vs_device,
-    run_replay_dataset, write_synthetic_replay_dataset,
-};
+use vg_eval::{ScenarioConfig, ScenarioId, run_replay_dataset, write_synthetic_replay_dataset};
 
 /// Write a short tier B (synthetic image) run as a PNG replay dataset and replay it.
 ///
@@ -43,39 +40,4 @@ fn replay_manifest_ingestion_path_works_on_synthetic_frames() {
         "synthetic replay RMS too high: {:.3} mm",
         log.summary.cross_track_rms_mm
     );
-}
-
-/// Self-test of the log comparison contract (`compare_desktop_vs_device`).
-///
-/// Both logs are the same desktop run; the "device" log is a hand-perturbed copy. This
-/// checks that the comparison accepts small differences and rejects large ones. It is
-/// not evidence of desktop-vs-i.MX95 parity: no device has produced a log.
-#[test]
-fn parity_comparison_contract_self_test_on_perturbed_copy_of_desktop_log() {
-    let desktop_log = replay_synthetic_dataset("parity_self_test");
-
-    // 1) Within-tolerance differences pass.
-    let mut device_ok = desktop_log.clone();
-    for s in &mut device_ok.steps {
-        if let Some(ref mut v) = s.observation.observed_lateral_mm {
-            *v += 0.012;
-        }
-        s.command.tcp_twist_base[0] += 0.001;
-    }
-    let ok_report: EmbeddedParityReport =
-        compare_desktop_vs_device(&desktop_log, &device_ok, &ParityTolerance::default());
-    assert!(
-        ok_report.passed,
-        "expected comparison to pass: {:?}",
-        ok_report.failure_reasons
-    );
-
-    // 2) Out-of-tolerance observation drift or a status mismatch fails.
-    let mut device_bad = desktop_log.clone();
-    device_bad.steps[3].observation.observed_lateral_mm = Some(0.95);
-    device_bad.steps[4].command.status = vg_core::ControllerStatus::Hold;
-    let bad_report =
-        compare_desktop_vs_device(&desktop_log, &device_bad, &ParityTolerance::default());
-    assert!(!bad_report.passed, "expected comparison to fail");
-    assert_eq!(bad_report.mode_mismatches, 1);
 }

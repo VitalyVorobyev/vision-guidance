@@ -4,6 +4,7 @@
 pub mod error;
 pub mod external;
 pub mod eye_in_hand;
+pub mod keypoints;
 pub mod laser3d;
 pub mod part_pose;
 pub mod prior;
@@ -16,6 +17,9 @@ pub use external::{
     extract_unknown_contour,
 };
 pub use eye_in_hand::{LocalTrackOutcome, LocalTrackerConfig, track_local_edge};
+pub use keypoints::{
+    EdgePeak, SnappedKeypoints, extract_subpixel_edge_peaks, snap_transferred_keypoints,
+};
 pub use laser3d::{
     CrossSensorWatchdogReading, LaserSeamTracker, LaserSeamTrackerConfig, LaserTrackOutcome,
     OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
