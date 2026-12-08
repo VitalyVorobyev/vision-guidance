@@ -11,7 +11,7 @@ use vg_eval::{
 use crate::error::ApiError;
 use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::scene::build_preview_scene;
-use crate::state::{AppState, FrameCamera, execute_and_cache};
+use crate::state::{AppState, FrameCamera, check_workpiece, execute_and_cache};
 use crate::wire::{
     ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest, RunResponse,
     StereoFrameQuery, StereoFrameResponse,
@@ -81,11 +81,13 @@ pub(crate) async fn run_config_handler(
 }
 
 pub(crate) async fn preview_scene_handler(
+    State(state): State<AppState>,
     Json(req): Json<ConfigPayloadRequest>,
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
-    let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg))
+    check_workpiece(&state, &cfg)?;
+    let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg, &state.workpieces))
         .await
         .map_err(ApiError::internal)??;
     Ok(Json(resp))

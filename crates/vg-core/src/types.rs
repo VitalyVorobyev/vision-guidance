@@ -214,7 +214,7 @@ impl ObjectTrackState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ObjectPoseObservation {
     /// Which model was fitted.
-    pub object_id: crate::object_model::WorkpieceAssetId,
+    pub object_id: crate::workpiece::WorkpieceRef,
     /// Estimated `camera_se3_object`.
     pub camera_se3_object: Isometry3<f64>,
     /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²). Serialized as six rows.
@@ -1310,7 +1310,7 @@ mod tests {
     fn object_pose_covariance_serializes_as_six_rows() {
         let cov = Matrix6::from_fn(|r, c| (10 * r + c) as f64);
         let obs = ObjectPoseObservation {
-            object_id: crate::object_model::WorkpieceAssetId::DomeFixture,
+            object_id: crate::object_model::WorkpieceAssetId::DomeFixture.into(),
             camera_se3_object: Isometry3::identity(),
             covariance: cov,
             inlier_ratio: 0.5,

@@ -4,7 +4,7 @@ use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
 use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
-use vg_core::{ObjectModel, WorkpieceAssetId};
+use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics, PoseReachReport,
     PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
@@ -70,6 +70,10 @@ pub struct RunRequest {
     /// Velocity feedforward of the object follower; object-follow (G7) scenarios only.
     #[serde(default)]
     pub feedforward: Option<bool>,
+    /// Workpiece (built-in asset or local slug, see `GET /api/workpieces`); object-follow
+    /// (G7) scenarios only.
+    #[serde(default)]
+    pub asset: Option<WorkpieceRef>,
 }
 
 /// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
@@ -151,8 +155,8 @@ pub struct RunResponse {
 /// A 3D workpiece for the Studio: where to load its display mesh and how to place it.
 #[derive(Clone, Debug, Serialize)]
 pub struct ObjectAssetWire {
-    /// Asset identifier (`dome_fixture`, `bead_snowflake`).
-    pub asset_id: WorkpieceAssetId,
+    /// Asset identifier: a built-in (`dome_fixture`, `bead_snowflake`) or a local slug.
+    pub asset_id: WorkpieceRef,
     /// Human-readable name.
     pub title: String,
     /// URL of the full-resolution display GLB (Y-up glTF).
@@ -175,15 +179,15 @@ pub struct ObjectAssetWire {
 }
 
 impl ObjectAssetWire {
-    /// The wire form of `asset` with its platform and goal.
+    /// The wire form of `model` with its platform and goal.
     #[must_use]
     pub fn new(
-        asset: WorkpieceAssetId,
+        model: &ObjectModel,
         platform: PlatformSpec,
         stand_mm: f64,
         object_se3_cam_goal: Isometry3<f64>,
     ) -> Self {
-        let model = ObjectModel::builtin(asset);
+        let asset = &model.id;
         let tracking_edges_obj_m = model
             .edges
             .iter()
@@ -203,8 +207,8 @@ impl ObjectAssetWire {
             .collect();
         let c = model.center_obj_m();
         Self {
-            asset_id: asset,
-            title: asset.title().to_owned(),
+            asset_id: asset.clone(),
+            title: asset.title(),
             glb_url: format!("{WORKPIECE_ASSETS_URL}{}/model.glb", asset.slug()),
             object_se3_glb: ObjectModel::object_se3_glb(),
             tracking_edges_obj_m,
@@ -589,6 +593,7 @@ impl RunRequest {
             fov_governor: self.fov_governor,
             bound_mpc: self.bound_mpc,
             feedforward: self.feedforward,
+            asset: self.asset.clone(),
             ..ScenarioOverrides::default()
         }
     }

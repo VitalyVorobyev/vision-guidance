@@ -1803,7 +1803,7 @@ mod tests {
         let a = Vector3::new(0.072, -0.10, 0.002);
         let b = Vector3::new(0.082, 0.10, 0.002);
         let model = ObjectModel {
-            id: WorkpieceAssetId::DomeFixture,
+            id: WorkpieceAssetId::DomeFixture.into(),
             materials: vec![ObjectMaterial {
                 name: "white".into(),
                 albedo: 0.7,

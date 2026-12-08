@@ -1,5 +1,6 @@
 //! G7 cold-start study: a short deterministic run (the N = 50 study is `vg-cli g7-cold-start`).
 
+use vg_core::WorkpieceLibrary;
 use vg_eval::ScenarioId;
 use vg_studies::{ColdStartConfig, ColdStartOutcome, run_cold_start_study};
 
@@ -9,7 +10,7 @@ fn cold_start_study_classifies_and_is_deterministic() {
         trials: 2,
         ..ColdStartConfig::new(ScenarioId::G7DomeConveyorWobble)
     };
-    let a = run_cold_start_study(&cfg).expect("study");
+    let a = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
     assert_eq!(a.right + a.ambiguous + a.wrong, 2);
     assert_eq!(a.wrong, 0, "{:?}", a.trials);
     assert!(
@@ -17,12 +18,12 @@ fn cold_start_study_classifies_and_is_deterministic() {
             .iter()
             .all(|t| t.outcome != ColdStartOutcome::Wrong)
     );
-    let b = run_cold_start_study(&cfg).expect("study");
+    let b = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
     assert_eq!(a, b);
 }
 
 #[test]
 fn cold_start_study_rejects_other_families() {
     let cfg = ColdStartConfig::new(ScenarioId::G1PoseReachNominal);
-    assert!(run_cold_start_study(&cfg).is_err());
+    assert!(run_cold_start_study(&cfg, &WorkpieceLibrary::default()).is_err());
 }

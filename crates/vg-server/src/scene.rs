@@ -3,7 +3,7 @@
 
 use nalgebra::{Isometry3, Point2};
 use vg_core::frames::m_to_mm;
-use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, StereoRigMode};
+use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
     RayCache, SceneShapeSpec, Shading, Surface3D, UR5E_ROBOT_ID, Workcell, arm_capsules_for,
@@ -345,7 +345,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
-        object_asset: object_asset_wire(&cached.cfg),
+        object_asset: object_asset_wire(&cached.cfg, &cached.workpieces),
         object_follow: cached.object_follow.clone(),
         workpiece,
         surface_mesh,
@@ -354,23 +354,31 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
     })
 }
 
-/// The 3D workpiece of an object-follow scenario, for the Studio.
-pub(crate) fn object_asset_wire(cfg: &ScenarioConfig) -> Option<ObjectAssetWire> {
-    cfg.object_follow.as_ref().map(|spec| {
-        let base_mm = match cfg.object_motion {
-            vg_sim::ObjectMotion::Rigid6Dof(m) => m.base_height_mm,
-            _ => 0.0,
-        };
-        ObjectAssetWire::new(
-            spec.asset,
-            spec.platform,
-            (base_mm - spec.platform.thickness_mm).max(0.0),
-            spec.goal.object_se3_cam(ObjectModel::builtin(spec.asset)),
-        )
-    })
+/// The 3D workpiece of an object-follow scenario, for the Studio. `None` for other
+/// scenarios, or when `workpieces` no longer resolves the asset (a replayed log naming a
+/// local workpiece this server does not have).
+pub(crate) fn object_asset_wire(
+    cfg: &ScenarioConfig,
+    workpieces: &WorkpieceLibrary,
+) -> Option<ObjectAssetWire> {
+    let spec = cfg.object_follow.as_ref()?;
+    let model = workpieces.model(&spec.asset).ok()?;
+    let base_mm = match cfg.object_motion {
+        vg_sim::ObjectMotion::Rigid6Dof(m) => m.base_height_mm,
+        _ => 0.0,
+    };
+    Some(ObjectAssetWire::new(
+        &model,
+        spec.platform,
+        (base_mm - spec.platform.thickness_mm).max(0.0),
+        spec.goal.object_se3_cam(&model),
+    ))
 }
 
-pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, ApiError> {
+pub(crate) fn build_preview_scene(
+    cfg: &ScenarioConfig,
+    workpieces: &WorkpieceLibrary,
+) -> Result<PreviewSceneResponse, ApiError> {
     let cell = if cfg.object_follow.is_some() {
         vg_eval::object_follow_workcell(cfg).map_err(ApiError::internal)?
     } else {
@@ -384,7 +392,7 @@ pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneRe
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
     let scene_shape = scene_shape_for_cfg(cfg);
-    let initial = resolve_initial_scene(&cell, cfg);
+    let initial = resolve_initial_scene(&cell, cfg, workpieces);
 
     let q_disp = display_joint_positions_for_cell(&cell, cfg, &initial.q0);
     let poses = cell.resolve_true_poses(&q_disp);
@@ -409,6 +417,7 @@ pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneRe
                     let img = vg_eval::render_object_follow_view(
                         cfg,
                         &cell,
+                        workpieces,
                         &cache,
                         pose,
                         &initial.world_se3_object,
@@ -510,7 +519,7 @@ pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneRe
         true_world_se3_cam: poses.world_se3_cam_eih,
         true_contour_obj_mm,
         workpiece,
-        object_asset: object_asset_wire(cfg),
+        object_asset: object_asset_wire(cfg, workpieces),
         surface_mesh,
         cell: cell_wire_from_cell(&cell, cfg),
         eih_png_base64,

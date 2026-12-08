@@ -11,6 +11,8 @@
 //!
 //! [ADR 0016]: ../../../docs/dev/adr/0016-3d-object-model-tracking-and-following.md
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
@@ -21,7 +23,8 @@ use vg_core::{
     CalibrationBridge, CameraCalibration, ControllerStatus, DeterministicRng, FidelityTier,
     ObjectDetectCandidate, ObjectDetectEvidence, ObjectModel, ObjectPoseObservation,
     ObjectPoseStep, ObjectTrackState, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, RobotCommand, StepRecord, TaskError, WorkpieceAssetId,
+    OverlaySnapshot2D, RobotCommand, StepRecord, TaskError, WorkpieceAssetId, WorkpieceLibrary,
+    WorkpieceRef,
 };
 use vg_perception::{
     ObjectDetectOutcome, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
@@ -146,8 +149,9 @@ pub struct ObjectFollowGates {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ObjectFollowSpec {
-    /// Workpiece.
-    pub asset: WorkpieceAssetId,
+    /// Workpiece: a built-in asset or a local slug, resolved through the run's
+    /// [`WorkpieceLibrary`] ([`RunOptions::workpieces`]).
+    pub asset: WorkpieceRef,
     /// Carrier platform under the workpiece.
     pub platform: PlatformSpec,
     /// Desired camera pose relative to the object.
@@ -180,7 +184,7 @@ pub struct ObjectFollowSpec {
 impl Default for ObjectFollowSpec {
     fn default() -> Self {
         Self {
-            asset: WorkpieceAssetId::DomeFixture,
+            asset: WorkpieceAssetId::DomeFixture.into(),
             platform: PlatformSpec::default(),
             goal: FollowGoal::default(),
             start_offset_mm_deg: [12.0, -8.0, 25.0, 6.0],
@@ -270,7 +274,7 @@ pub struct ObjectFollowReport {
     /// Seed.
     pub seed: u64,
     /// Workpiece.
-    pub asset: WorkpieceAssetId,
+    pub asset: WorkpieceRef,
     /// Velocity feedforward on.
     pub feedforward: bool,
     /// Desired camera pose in the object frame.
@@ -336,19 +340,28 @@ pub fn run_object_follow(cfg: &ScenarioConfig) -> Result<ObjectFollowOutcome> {
 }
 
 /// Same as [`run_object_follow`] with [`RunOptions`] (e.g. a passive frame sink for every
-/// wrist image the tracker processes).
+/// wrist image the tracker processes, or a [`WorkpieceLibrary`] with local workpieces).
 ///
 /// # Errors
-/// As [`run_object_follow`].
+/// As [`run_object_follow`], plus an unknown or unreadable workpiece.
 pub fn run_object_follow_with(
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<ObjectFollowOutcome> {
     let frame_sink = opts.frame_sink;
+    let builtins;
+    let workpieces = match opts.workpieces {
+        Some(library) => library,
+        None => {
+            builtins = WorkpieceLibrary::builtin_only();
+            &builtins
+        }
+    };
     let spec = cfg
         .object_follow
         .as_ref()
         .context("scenario has no object-follow specification")?;
+    let model = workpieces.model(&spec.asset)?;
     if cfg.fidelity != FidelityTier::SyntheticImage {
         bail!("object following renders Tier B images only");
     }
@@ -360,7 +373,7 @@ pub fn run_object_follow_with(
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
     let cell = object_follow_workcell(cfg)?;
-    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion)?;
+    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion, model)?;
     let q0 = mode.initial_q(&cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed).fork(0x6700_0001);
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
@@ -386,14 +399,32 @@ pub fn object_follow_workcell(cfg: &ScenarioConfig) -> Result<Workcell> {
     .with_eye_in_hand_scale(spec.eih_scale)?)
 }
 
-/// Render one view of an object-follow scene (workpiece on its platform, lit, no occluder)
-/// for display: frames the run did not capture, the external camera, or a preview.
+/// The workpiece model of an object-follow scenario, resolved through `workpieces`.
 ///
 /// # Errors
-/// `cfg.object_follow` is unset, or the render settings are not supported by the mesh renderer.
+/// `cfg.object_follow` is unset, or its workpiece is unknown or unreadable.
+pub fn object_follow_model(
+    cfg: &ScenarioConfig,
+    workpieces: &WorkpieceLibrary,
+) -> Result<Arc<ObjectModel>> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    Ok(workpieces.model(&spec.asset)?)
+}
+
+/// Render one view of an object-follow scene (workpiece on its platform, lit, no occluder)
+/// for display: frames the run did not capture, the external camera, or a preview. The
+/// workpiece is resolved through `workpieces`.
+///
+/// # Errors
+/// `cfg.object_follow` is unset, its workpiece is unknown, or the render settings are not
+/// supported by the mesh renderer.
 pub fn render_object_follow_view(
     cfg: &ScenarioConfig,
     cell: &Workcell,
+    workpieces: &WorkpieceLibrary,
     cache: &RayCache,
     world_se3_cam: &Isometry3<f64>,
     world_se3_object: &Isometry3<f64>,
@@ -403,11 +434,9 @@ pub fn render_object_follow_view(
         .object_follow
         .as_ref()
         .context("scenario has no object-follow specification")?;
+    let model = workpieces.model(&spec.asset)?;
     let scene = MeshScene {
-        objects: vec![MeshInstance::new(
-            ObjectModel::builtin(spec.asset),
-            *world_se3_object,
-        )],
+        objects: vec![MeshInstance::new(&model, *world_se3_object)],
         platforms: vec![(spec.platform, *world_se3_object)],
         shadows: spec.shadows,
     };
@@ -447,8 +476,22 @@ pub fn object_follow_true_pose(
 /// never sees it.
 ///
 /// # Errors
-/// `cfg` is not an object-follow scenario, or the start pose is out of reach.
-pub fn object_follow_start_q(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Vec<f64>> {
+/// `cfg` is not an object-follow scenario, its workpiece is unknown, or the start pose is
+/// out of reach.
+pub fn object_follow_start_q(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    workpieces: &WorkpieceLibrary,
+) -> Result<Vec<f64>> {
+    let model = object_follow_model(cfg, workpieces)?;
+    start_q_for_model(cfg, cell, &model)
+}
+
+fn start_q_for_model(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    model: &ObjectModel,
+) -> Result<Vec<f64>> {
     let spec = cfg
         .object_follow
         .as_ref()
@@ -458,7 +501,7 @@ pub fn object_follow_start_q(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Ve
         Translation3::new(dx * 1e-3, dy * 1e-3, -dz * 1e-3),
         UnitQuaternion::from_axis_angle(&Vector3::z_axis(), roll.to_radians()),
     );
-    let goal = spec.goal.object_se3_cam(ObjectModel::builtin(spec.asset));
+    let goal = spec.goal.object_se3_cam(model);
     let start_cam = object_follow_true_pose(cfg, cell, 0.0)? * goal * offset;
     solve_camera_ik(
         cell,
@@ -483,7 +526,7 @@ struct PerceptionState {
 struct ObjectFollowMode<'a> {
     spec: &'a ObjectFollowSpec,
     motion: Motion6Dof,
-    model: &'static ObjectModel,
+    model: Arc<ObjectModel>,
     symmetry: Vec<Isometry3<f64>>,
     object_se3_cam_goal: Isometry3<f64>,
     cache: RayCache,
@@ -517,10 +560,10 @@ impl<'a> ObjectFollowMode<'a> {
         spec: &'a ObjectFollowSpec,
         cell: &Workcell,
         motion: Motion6Dof,
+        model: Arc<ObjectModel>,
     ) -> Result<Self> {
-        let model = ObjectModel::builtin(spec.asset);
         let symmetry = model.symmetry_transforms();
-        let object_se3_cam_goal = spec.goal.object_se3_cam(model);
+        let object_se3_cam_goal = spec.goal.object_se3_cam(&model);
         let true_eih = cell.true_calibration().inner().eye_in_hand.clone();
         let cache = RayCache::build(&true_eih.params, true_eih.resolution)?;
         let render_cfg = MeshRenderConfig {
@@ -581,12 +624,12 @@ impl<'a> ObjectFollowMode<'a> {
     }
 
     fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {
-        object_follow_start_q(cfg, cell)
+        start_q_for_model(cfg, cell, &self.model)
     }
 
     fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {
         let scene = MeshScene {
-            objects: vec![MeshInstance::new(self.model, s.true_world_se3_object)],
+            objects: vec![MeshInstance::new(&self.model, s.true_world_se3_object)],
             platforms: vec![(self.spec.platform, s.true_world_se3_object)],
             shadows: self.spec.shadows,
         };
@@ -664,7 +707,7 @@ impl<'a> ObjectFollowMode<'a> {
         let det = detect_object_pose(
             img,
             k.cell.assumed_calibration(),
-            self.model,
+            &self.model,
             &s.assumed_cam_now,
             &hint,
             &self.spec.tracker,
@@ -681,7 +724,7 @@ impl<'a> ObjectFollowMode<'a> {
         Ok(Some(track_object_pose(
             img,
             k.cell.assumed_calibration(),
-            self.model,
+            &self.model,
             &best.camera_se3_object,
             &self.spec.tracker,
         )?))
@@ -737,7 +780,7 @@ impl<'a> ObjectFollowMode<'a> {
             Some(prior) => Some(track_object_pose(
                 img,
                 k.cell.assumed_calibration(),
-                self.model,
+                &self.model,
                 &prior,
                 &self.spec.tracker,
             )?),
@@ -787,7 +830,7 @@ impl<'a> ObjectFollowMode<'a> {
             self.perception.locked = false;
         }
         let obs = ObjectPoseObservation {
-            object_id: self.spec.asset,
+            object_id: self.model.id.clone(),
             camera_se3_object: out.camera_se3_object,
             covariance: out.covariance,
             inlier_ratio: out.inlier_ratio,
@@ -1025,7 +1068,7 @@ impl LoopMode for ObjectFollowMode<'_> {
         let in_view = object_in_view(
             &self.true_eih,
             &(true_cam.inverse() * s.true_world_se3_object),
-            self.model,
+            &self.model,
         );
         if !in_view && command.status == ControllerStatus::Tracking {
             self.fov_exit_steps += 1;
@@ -1125,7 +1168,7 @@ impl LoopMode for ObjectFollowMode<'_> {
         let mut report = ObjectFollowReport {
             scenario: cfg.id.slug().to_owned(),
             seed: cfg.seed,
-            asset: spec.asset,
+            asset: spec.asset.clone(),
             feedforward: spec.follow.feedforward,
             object_se3_cam_goal: self.object_se3_cam_goal,
             platform: spec.platform,

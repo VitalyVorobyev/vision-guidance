@@ -56,7 +56,7 @@ pub(crate) fn dome_conveyor_wobble() -> ScenarioConfig {
             ..Motion6Dof::default()
         },
         ObjectFollowSpec {
-            asset: WorkpieceAssetId::DomeFixture,
+            asset: WorkpieceAssetId::DomeFixture.into(),
             gates: ObjectFollowGates {
                 max_lock_time_s: Some(0.5),
                 max_follow_rms_mm: Some(1.0),
@@ -89,7 +89,7 @@ pub(crate) fn snowflake_turntable_tilt() -> ScenarioConfig {
             ..Motion6Dof::default()
         },
         ObjectFollowSpec {
-            asset: WorkpieceAssetId::BeadSnowflake,
+            asset: WorkpieceAssetId::BeadSnowflake.into(),
             gates: ObjectFollowGates {
                 max_lock_time_s: Some(0.5),
                 max_follow_rms_mm: Some(1.5),
@@ -121,7 +121,7 @@ pub(crate) fn occlusion_reacquire() -> ScenarioConfig {
             ..Motion6Dof::default()
         },
         ObjectFollowSpec {
-            asset: WorkpieceAssetId::DomeFixture,
+            asset: WorkpieceAssetId::DomeFixture.into(),
             occluder: Some(FollowOccluder {
                 start_s: 4.0,
                 end_s: 4.6,
@@ -156,7 +156,7 @@ pub(crate) fn dome_fast_motion() -> ScenarioConfig {
             ..Motion6Dof::default()
         },
         ObjectFollowSpec {
-            asset: WorkpieceAssetId::DomeFixture,
+            asset: WorkpieceAssetId::DomeFixture.into(),
             steady_after_lock_s: 2.0,
             gates: ObjectFollowGates {
                 max_lock_time_s: Some(0.5),

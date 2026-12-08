@@ -10,7 +10,7 @@
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{DeterministicRng, ObjectModel, WorkpieceAssetId};
+use vg_core::{DeterministicRng, WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
     ScenarioConfig, ScenarioId, object_follow_true_pose, object_follow_workcell,
     render_object_follow_view, wilson_interval_95, wilson_lower_95_one_sided,
@@ -24,7 +24,7 @@ pub const COLD_START_RIGHT_MM: f64 = 1.5;
 pub const COLD_START_RIGHT_DEG: f64 = 1.0;
 
 /// Configuration of [`run_cold_start_study`].
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColdStartConfig {
     /// Object-follow scenario whose workpiece, camera, render and tracker settings are used.
     pub scenario: ScenarioId,
@@ -34,10 +34,14 @@ pub struct ColdStartConfig {
     pub base_seed: u64,
     /// Half extent of the random placement around the station (mm, both axes).
     pub placement_half_mm: f64,
+    /// Another workpiece than the scenario's (built-in or local slug).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<WorkpieceRef>,
 }
 
 impl ColdStartConfig {
-    /// Defaults for `scenario`: 50 trials from seed 6700, ±25 mm placement.
+    /// Defaults for `scenario`: 50 trials from seed 6700, ±25 mm placement, the scenario's
+    /// workpiece.
     #[must_use]
     pub const fn new(scenario: ScenarioId) -> Self {
         Self {
@@ -45,6 +49,7 @@ impl ColdStartConfig {
             trials: 50,
             base_seed: 6700,
             placement_half_mm: 25.0,
+            asset: None,
         }
     }
 }
@@ -84,7 +89,7 @@ pub struct ColdStartReport {
     /// Configuration used.
     pub config: ColdStartConfig,
     /// Workpiece.
-    pub asset: WorkpieceAssetId,
+    pub asset: WorkpieceRef,
     /// Right, ambiguous and wrong counts.
     pub right: usize,
     /// See `right`.
@@ -99,23 +104,31 @@ pub struct ColdStartReport {
     pub trials: Vec<ColdStartTrial>,
 }
 
-/// Run the cold-start detection study.
+/// Run the cold-start detection study, resolving the workpiece through `workpieces`.
 ///
 /// # Errors
-/// `config.scenario` is not an object-follow scenario, or rendering / detection fails.
-pub fn run_cold_start_study(config: &ColdStartConfig) -> Result<ColdStartReport> {
+/// `config.scenario` is not an object-follow scenario, the workpiece is unknown, or
+/// rendering / detection fails.
+pub fn run_cold_start_study(
+    config: &ColdStartConfig,
+    workpieces: &WorkpieceLibrary,
+) -> Result<ColdStartReport> {
     if config.trials == 0 {
         bail!("the cold-start study needs at least one trial");
     }
-    let cfg = ScenarioConfig::preset(config.scenario);
+    let mut cfg = ScenarioConfig::preset(config.scenario);
     let spec = cfg
         .object_follow
-        .clone()
+        .as_mut()
         .with_context(|| format!("`{}` is not an object-follow scenario", cfg.id.slug()))?;
+    if let Some(asset) = &config.asset {
+        spec.asset = asset.clone();
+    }
+    let spec = spec.clone();
     let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
         bail!("object following needs a rigid6_dof object motion");
     };
-    let model = ObjectModel::builtin(spec.asset);
+    let model = &*workpieces.model(&spec.asset)?;
     let cell = object_follow_workcell(&cfg)?;
     let eih = cell.true_calibration().inner().eye_in_hand.clone();
     let cache = RayCache::build(&eih.params, eih.resolution)?;
@@ -155,7 +168,8 @@ pub fn run_cold_start_study(config: &ColdStartConfig) -> Result<ColdStartReport>
             Translation3::from(station.translation.vector + shift),
             UnitQuaternion::from_axis_angle(&up, dyaw.to_radians()) * station.rotation,
         );
-        let img = render_object_follow_view(&cfg, &cell, &cache, &cam, &truth, &mut rng)?;
+        let img =
+            render_object_follow_view(&cfg, &cell, workpieces, &cache, &cam, &truth, &mut rng)?;
         let det = detect_object_pose(
             &img,
             cell.assumed_calibration(),
@@ -204,8 +218,8 @@ pub fn run_cold_start_study(config: &ColdStartConfig) -> Result<ColdStartReport>
     let n = trials.len();
     let ci = wilson_interval_95(right, n);
     Ok(ColdStartReport {
-        config: *config,
-        asset: spec.asset,
+        config: config.clone(),
+        asset: spec.asset.clone(),
         right,
         ambiguous,
         wrong,

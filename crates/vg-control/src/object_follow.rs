@@ -436,7 +436,7 @@ mod tests {
                     status: ObservationStatus::Valid,
                     timings: ObservationTimings::default(),
                     payload: Some(ObjectPoseObservation {
-                        object_id: WorkpieceAssetId::DomeFixture,
+                        object_id: WorkpieceAssetId::DomeFixture.into(),
                         camera_se3_object: cam.inverse() * object_motion(t, &start),
                         covariance: cov,
                         inlier_ratio: 1.0,
@@ -501,7 +501,7 @@ mod tests {
             status: ObservationStatus::Valid,
             timings: ObservationTimings::default(),
             payload: Some(ObjectPoseObservation {
-                object_id: WorkpieceAssetId::DomeFixture,
+                object_id: WorkpieceAssetId::DomeFixture.into(),
                 camera_se3_object: goal().inverse(),
                 covariance: nalgebra::Matrix6::zeros(),
                 inlier_ratio: 1.0,
