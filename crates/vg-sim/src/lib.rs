@@ -24,7 +24,7 @@ pub use disturbance::{
 pub use error::{Result, SimError};
 pub use lighting::{AlbedoRaster, CellRenderContext, TABLE_TEXEL_MM};
 pub use mesh_render::{
-    MeshInstance, MeshRenderConfig, MeshScene, look_at, render_mesh_scene,
+    MeshInstance, MeshRenderConfig, MeshScene, StripeMarking, look_at, render_mesh_scene,
     render_mesh_scene_blurred,
 };
 pub use observer::{
