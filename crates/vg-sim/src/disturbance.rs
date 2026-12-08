@@ -41,6 +41,249 @@ pub enum ObjectMotion {
         /// Start time (s).
         start_s: f64,
     },
+    /// Full 6-DoF rigid motion of an object carried on a platform (G7): conveyor drift,
+    /// turntable yaw, a wobble about a pivot above the underside and a vertical heave.
+    Rigid6Dof(Motion6Dof),
+}
+
+/// Closed-form 6-DoF platform motion (G7).
+///
+/// With `τ = max(0, t − start_s)`:
+/// `table_se3_object(t) = Trans(x0 + vx·τ, y0 + vy·τ, base + heave(τ)) · Rz(yaw0 + ω·τ) ·
+/// Trans(0, 0, pivot) · Rx(roll(τ)) · Ry(pitch(τ)) · Trans(0, 0, −pivot)`, where
+/// `roll = e(τ)·A_r·sin(2πfτ)`, `pitch = e(τ)·A_p·sin(2πfτ + φ)` and
+/// `heave = A_h·sin(2πf_hτ)`, with a smoothstep envelope `e` that ramps the wobble in over
+/// `ramp_s` so the object starts level. Equal roll and pitch amplitudes with `φ = 90°` give a
+/// conical wobble.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Motion6Dof {
+    /// Time when the motion starts (s); the object rests at its initial pose before.
+    pub start_s: f64,
+    /// Height of the object underside above the work plane at rest (mm).
+    pub base_height_mm: f64,
+    /// Conveyor velocity along table X (mm/s).
+    pub conveyor_vx_mm_s: f64,
+    /// Conveyor velocity along table Y (mm/s).
+    pub conveyor_vy_mm_s: f64,
+    /// Turntable yaw rate about `+Z` (deg/s).
+    pub turntable_deg_s: f64,
+    /// Roll amplitude about the object X axis (deg).
+    pub wobble_roll_deg: f64,
+    /// Pitch amplitude about the object Y axis (deg).
+    pub wobble_pitch_deg: f64,
+    /// Wobble frequency (Hz).
+    pub wobble_freq_hz: f64,
+    /// Phase of the pitch oscillation relative to roll (deg).
+    pub wobble_pitch_phase_deg: f64,
+    /// Height of the wobble pivot above the object underside (mm).
+    pub pivot_height_mm: f64,
+    /// Duration of the smooth wobble ramp-in after `start_s` (s, `0` = none).
+    pub ramp_s: f64,
+    /// Vertical heave amplitude (mm).
+    pub heave_amp_mm: f64,
+    /// Heave frequency (Hz).
+    pub heave_freq_hz: f64,
+}
+
+impl Default for Motion6Dof {
+    fn default() -> Self {
+        Self {
+            start_s: 0.0,
+            base_height_mm: 40.0,
+            conveyor_vx_mm_s: 0.0,
+            conveyor_vy_mm_s: 0.0,
+            turntable_deg_s: 0.0,
+            wobble_roll_deg: 0.0,
+            wobble_pitch_deg: 0.0,
+            wobble_freq_hz: 0.25,
+            wobble_pitch_phase_deg: 90.0,
+            pivot_height_mm: 20.0,
+            ramp_s: 1.0,
+            heave_amp_mm: 0.0,
+            heave_freq_hz: 0.2,
+        }
+    }
+}
+
+/// The carrier slab under a 6-DoF object: it moves with the object and its top face is the
+/// object underside (object frame `z = 0`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlatformSpec {
+    /// Half extent along object X (mm).
+    pub half_x_mm: f64,
+    /// Half extent along object Y (mm).
+    pub half_y_mm: f64,
+    /// Slab thickness below the object underside (mm).
+    pub thickness_mm: f64,
+    /// Albedo of the slab top (relative, `[0, 1]`).
+    pub albedo: f64,
+}
+
+impl Default for PlatformSpec {
+    fn default() -> Self {
+        Self {
+            half_x_mm: 90.0,
+            half_y_mm: 90.0,
+            thickness_mm: 12.0,
+            albedo: 0.55,
+        }
+    }
+}
+
+impl PlatformSpec {
+    /// The eight slab corners in the object frame (metres).
+    #[must_use]
+    pub fn corners_obj_m(&self) -> [Vector3<f64>; 8] {
+        let (x, y, z) = (
+            mm_to_m(self.half_x_mm),
+            mm_to_m(self.half_y_mm),
+            -mm_to_m(self.thickness_mm),
+        );
+        [
+            Vector3::new(-x, -y, 0.0),
+            Vector3::new(x, -y, 0.0),
+            Vector3::new(x, y, 0.0),
+            Vector3::new(-x, y, 0.0),
+            Vector3::new(-x, -y, z),
+            Vector3::new(x, -y, z),
+            Vector3::new(x, y, z),
+            Vector3::new(-x, y, z),
+        ]
+    }
+}
+
+/// Why a 6-DoF motion setting is rejected.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MotionValidationError {
+    /// A parameter is non-finite or out of range.
+    InvalidParameter(&'static str),
+    /// The platform can reach the work plane: lowest slab point (mm) below the clearance.
+    PlatformPenetration {
+        /// Worst-case height of the lowest slab corner above the work plane (mm).
+        lowest_mm: f64,
+    },
+}
+
+impl std::fmt::Display for MotionValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::InvalidParameter(name) => write!(f, "invalid 6-DoF motion parameter `{name}`"),
+            Self::PlatformPenetration { lowest_mm } => write!(
+                f,
+                "6-DoF motion drives the platform into the work plane (lowest corner {lowest_mm:.1} mm)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MotionValidationError {}
+
+impl Motion6Dof {
+    /// Minimum clearance between the platform and the work plane (mm).
+    pub const MIN_CLEARANCE_MM: f64 = 2.0;
+
+    /// Upper bound of the tilt angle between the object `+Z` axis and the table `+Z` (rad).
+    #[must_use]
+    pub fn max_tilt_rad(&self) -> f64 {
+        self.wobble_roll_deg
+            .to_radians()
+            .hypot(self.wobble_pitch_deg.to_radians())
+    }
+
+    /// Reject settings that are non-finite or would drive the platform through the work plane.
+    ///
+    /// The check is a worst case over all times: every slab corner is tilted by the largest
+    /// tilt angle about the pivot towards the table, and the heave is at its lowest.
+    ///
+    /// # Errors
+    /// [`MotionValidationError`] naming the offending parameter or the penetration depth.
+    pub fn validate(&self, platform: &PlatformSpec) -> Result<(), MotionValidationError> {
+        let fields = [
+            ("start_s", self.start_s),
+            ("base_height_mm", self.base_height_mm),
+            ("conveyor_vx_mm_s", self.conveyor_vx_mm_s),
+            ("conveyor_vy_mm_s", self.conveyor_vy_mm_s),
+            ("turntable_deg_s", self.turntable_deg_s),
+            ("wobble_roll_deg", self.wobble_roll_deg),
+            ("wobble_pitch_deg", self.wobble_pitch_deg),
+            ("wobble_freq_hz", self.wobble_freq_hz),
+            ("wobble_pitch_phase_deg", self.wobble_pitch_phase_deg),
+            ("pivot_height_mm", self.pivot_height_mm),
+            ("ramp_s", self.ramp_s),
+            ("heave_amp_mm", self.heave_amp_mm),
+            ("heave_freq_hz", self.heave_freq_hz),
+        ];
+        if let Some((name, _)) = fields.iter().find(|(_, v)| !v.is_finite()) {
+            return Err(MotionValidationError::InvalidParameter(name));
+        }
+        if self.start_s < 0.0 || self.ramp_s < 0.0 {
+            return Err(MotionValidationError::InvalidParameter("start_s"));
+        }
+        if self.wobble_freq_hz < 0.0 || self.heave_freq_hz < 0.0 {
+            return Err(MotionValidationError::InvalidParameter("frequency"));
+        }
+        if self.wobble_roll_deg.abs() > 30.0 || self.wobble_pitch_deg.abs() > 30.0 {
+            return Err(MotionValidationError::InvalidParameter("wobble amplitude"));
+        }
+        if !(platform.half_x_mm > 0.0 && platform.half_y_mm > 0.0 && platform.thickness_mm >= 0.0) {
+            return Err(MotionValidationError::InvalidParameter("platform"));
+        }
+        let theta = self.max_tilt_rad();
+        let pivot = Vector3::new(0.0, 0.0, self.pivot_height_mm);
+        let pivot_z = self.base_height_mm - self.heave_amp_mm.abs() + self.pivot_height_mm;
+        let lowest = platform
+            .corners_obj_m()
+            .iter()
+            .map(|c| {
+                let r = c * 1e3 - pivot;
+                let n = r.norm();
+                if n < 1e-12 {
+                    return 0.0;
+                }
+                let phi = (r.z / n).clamp(-1.0, 1.0).acos();
+                n * (phi + theta).min(std::f64::consts::PI).cos()
+            })
+            .fold(f64::INFINITY, f64::min)
+            + pivot_z;
+        if lowest < Self::MIN_CLEARANCE_MM {
+            return Err(MotionValidationError::PlatformPenetration { lowest_mm: lowest });
+        }
+        Ok(())
+    }
+
+    /// `table_se3_object(t)` for an object resting at `initial_pose` (table plane) at `t = 0`.
+    #[must_use]
+    pub fn table_se3_object(&self, initial_pose: &Pose2D, t_s: f64) -> Isometry3<f64> {
+        let tau = (t_s - self.start_s).max(0.0);
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let w = two_pi * self.wobble_freq_hz * tau;
+        let envelope = if self.ramp_s > 0.0 {
+            let x = (tau / self.ramp_s).min(1.0);
+            x * x * (3.0 - 2.0 * x)
+        } else {
+            1.0
+        };
+        let roll = envelope * self.wobble_roll_deg.to_radians() * w.sin();
+        let pitch = envelope
+            * self.wobble_pitch_deg.to_radians()
+            * (w + self.wobble_pitch_phase_deg.to_radians()).sin();
+        let heave = self.heave_amp_mm * (two_pi * self.heave_freq_hz * tau).sin();
+        let translation = Translation3::new(
+            initial_pose.x_m + mm_to_m(self.conveyor_vx_mm_s * tau),
+            initial_pose.y_m + mm_to_m(self.conveyor_vy_mm_s * tau),
+            mm_to_m(self.base_height_mm + heave),
+        );
+        let yaw = UnitQuaternion::from_axis_angle(
+            &Vector3::z_axis(),
+            initial_pose.yaw_rad + self.turntable_deg_s.to_radians() * tau,
+        );
+        let pivot = Vector3::new(0.0, 0.0, mm_to_m(self.pivot_height_mm));
+        let tilt = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), roll)
+            * UnitQuaternion::from_axis_angle(&Vector3::y_axis(), pitch);
+        let about_pivot = Isometry3::from_parts(Translation3::from(pivot - tilt * pivot), tilt);
+        Isometry3::from_parts(translation, yaw) * about_pivot
+    }
 }
 
 impl ObjectMotion {
@@ -79,6 +322,7 @@ impl ObjectMotion {
                 p.y_m += mm_to_m(amp_y_mm * phase.sin());
             }
             Self::Sinusoidal { .. } => {}
+            Self::Rigid6Dof(m) => return m.table_se3_object(initial_pose, t_s),
         }
         p.to_isometry()
     }
@@ -325,5 +569,102 @@ impl LaserCalibrationMismatch {
             offset_m: (base.laser_plane.offset_m + mm_to_m(self.offset_mm)).max(0.02),
         };
         out
+    }
+}
+
+#[cfg(test)]
+mod motion6dof_tests {
+    use super::*;
+
+    fn wobble() -> Motion6Dof {
+        Motion6Dof {
+            conveyor_vx_mm_s: 15.0,
+            turntable_deg_s: 6.0,
+            wobble_roll_deg: 4.0,
+            wobble_pitch_deg: 4.0,
+            heave_amp_mm: 3.0,
+            ..Motion6Dof::default()
+        }
+    }
+
+    #[test]
+    fn rests_at_the_initial_pose_until_start_and_moves_after() {
+        let m = Motion6Dof {
+            start_s: 0.5,
+            ..wobble()
+        };
+        let p0 = Pose2D {
+            x_m: 0.6,
+            y_m: -0.1,
+            yaw_rad: 0.3,
+        };
+        let a = m.table_se3_object(&p0, 0.0);
+        let b = m.table_se3_object(&p0, 0.5);
+        assert!((a.translation.vector - b.translation.vector).norm() < 1e-15);
+        assert!((a.translation.z - 0.040).abs() < 1e-12, "{a:?}");
+        assert!(
+            (a.rotation
+                .angle_to(&UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.3)))
+            .abs()
+                < 1e-12
+        );
+        let c = m.table_se3_object(&p0, 2.5);
+        assert!((c.translation.x - a.translation.x - 0.030).abs() < 2e-3);
+        // Wrapped in the enum, evaluation is the same function.
+        let e = ObjectMotion::Rigid6Dof(m).table_se3_object(&p0, 2.5);
+        assert_eq!(e, c);
+    }
+
+    #[test]
+    fn tilt_stays_within_the_bound_and_the_platform_never_reaches_the_work_plane() {
+        let m = wobble();
+        let platform = PlatformSpec::default();
+        m.validate(&platform).expect("nominal wobble is valid");
+        let bound = m.max_tilt_rad();
+        let p0 = Pose2D::from_mm_deg(500.0, 0.0, 0.0);
+        for i in 0..4000 {
+            let t = f64::from(i) * 0.005;
+            let pose = m.table_se3_object(&p0, t);
+            let z_axis = pose.rotation * Vector3::z();
+            assert!(z_axis.z.clamp(-1.0, 1.0).acos() <= bound + 1e-9);
+            for c in platform.corners_obj_m() {
+                let w = pose * nalgebra::Point3::from(c);
+                assert!(
+                    w.z * 1e3 >= Motion6Dof::MIN_CLEARANCE_MM - 1e-9,
+                    "t={t} z={}",
+                    w.z
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn penetrating_or_invalid_settings_are_rejected() {
+        let platform = PlatformSpec::default();
+        let low = Motion6Dof {
+            base_height_mm: 14.0,
+            ..wobble()
+        };
+        assert!(matches!(
+            low.validate(&platform),
+            Err(MotionValidationError::PlatformPenetration { .. })
+        ));
+        let nan = Motion6Dof {
+            turntable_deg_s: f64::NAN,
+            ..wobble()
+        };
+        assert_eq!(
+            nan.validate(&platform),
+            Err(MotionValidationError::InvalidParameter("turntable_deg_s"))
+        );
+    }
+
+    #[test]
+    fn rigid_variant_round_trips_through_serde() {
+        let m = ObjectMotion::Rigid6Dof(wobble());
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(text.contains("\"type\":\"rigid6_dof\"") || text.contains("rigid"));
+        let back: ObjectMotion = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, m);
     }
 }
