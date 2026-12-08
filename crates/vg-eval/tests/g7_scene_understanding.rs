@@ -176,6 +176,7 @@ fn a_proposal_only_narrows_the_search_and_never_becomes_a_pose() {
             Some(p),
             0.1,
             &spec.tracker,
+            None,
         )
         .unwrap()
     };

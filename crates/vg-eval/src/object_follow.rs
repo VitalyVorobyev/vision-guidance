@@ -564,6 +564,8 @@ struct SceneState {
     spec: SceneSpec,
     layout: SceneLayout,
     distractors: Vec<PlacedDistractor>,
+    /// Taught appearance signature, when the appearance check is on (estimate side).
+    teach: Option<vg_perception::AppearanceGate>,
     stage: Stage,
     attempts: usize,
     last_est: Option<Isometry3<f64>>,
@@ -651,6 +653,11 @@ impl<'a> ObjectFollowMode<'a> {
                 spec: s.clone(),
                 layout,
                 distractors,
+                teach: s
+                    .appearance
+                    .as_ref()
+                    .map(|a| crate::object_scene::teach_appearance(cfg, cell, &model, a))
+                    .transpose()?,
                 stage: Stage::Survey(0),
                 attempts: 0,
                 last_est: None,
@@ -1351,6 +1358,7 @@ impl ObjectFollowMode<'_> {
             return Ok(());
         };
         let source = sc.spec.proposals.clone();
+        let teach = sc.teach.clone();
         // Proposals: simulated ones come from the truth here, on the simulation side; only
         // their image regions reach perception.
         let instances = scene_instances(&self.model, s.true_world_se3_object, &sc.distractors);
@@ -1373,6 +1381,7 @@ impl ObjectFollowMode<'_> {
             proposals.as_deref(),
             proposer_latency_s,
             &self.spec.tracker,
+            teach.as_ref(),
         )?;
         let u = &result.understanding;
         if let Some(det) = &u.detection {

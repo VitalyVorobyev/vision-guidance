@@ -5,7 +5,13 @@
 //! Every scene is one survey frame of a cluttered object-follow scenario
 //! (`vg_eval::render_survey_frame`, the run's own first frame). Each source sees the same
 //! frame (paired design): the classical region-wide search (`none`), simulated proposals at a
-//! sweep of defect levels, and optionally a frozen proposal file. Truth only scores.
+//! sweep of defect levels, and optionally a frozen proposal file. Any arm can add the
+//! appearance identity check (taught from the same teach image the sidecar gets). Truth only
+//! scores.
+//!
+//! Conditions: the preset's twin (a same-geometry dome with a brighter finish), the control
+//! without it (`drop_twins`), and a **marked twin** (`marked_twin`): the same geometry and
+//! the same mean brightness as the target, with printed stripes on the dome.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,24 +20,97 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use vg_core::WorkpieceLibrary;
 use vg_eval::object_scene::{
-    ProposalSource, SCENE_RIGHT_DEG, SCENE_RIGHT_MM, SceneScore, SimulatedProposals,
-    render_survey_frame, scene_set_config, score_understanding, survey_frame_proposals,
-    survey_hint, understand_survey_frame,
+    AppearanceCheckSpec, ProposalSource, SCENE_RIGHT_DEG, SCENE_RIGHT_MM, SceneScore,
+    SimulatedProposals, render_survey_frame, scene_set_config, score_understanding,
+    survey_frame_proposals, survey_hint, teach_appearance, understand_survey_frame,
 };
 use vg_eval::{
     ScenarioConfig, ScenarioId, object_follow_workcell, wilson_interval_95,
     wilson_lower_95_one_sided,
 };
+use vg_perception::AppearanceGate;
+use vg_sim::StripeMarking;
 
 use crate::studies::{exact_sign_test_p_value, mean_ci_95};
 
-/// One arm of the study: a proposal source with a name.
+/// One arm of the study: a proposal source with a name, optionally with the appearance check.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneStudyArm {
     /// Row label.
     pub label: String,
     /// Source.
     pub source: ProposalSource,
+    /// Appearance identity check after the classical pose (`None` = off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<AppearanceCheckSpec>,
+}
+
+impl SceneStudyArm {
+    /// An arm without the appearance check.
+    #[must_use]
+    pub fn new(label: impl Into<String>, source: ProposalSource) -> Self {
+        Self {
+            label: label.into(),
+            source,
+            appearance: None,
+        }
+    }
+
+    /// The same arm with the appearance check on (label suffixed).
+    #[must_use]
+    pub fn with_appearance(&self, check: AppearanceCheckSpec) -> Self {
+        Self {
+            label: format!(
+                "{} + appearance check ({})",
+                self.label,
+                check.check.mode.as_str()
+            ),
+            source: self.source.clone(),
+            appearance: Some(check),
+        }
+    }
+}
+
+/// The stripe marking of the marked-twin condition: printed on the dome cap (material 1 of
+/// `dome_fixture`), 12 mm period, albedo × (1 ± 0.4). The mean albedo of the cap is that of
+/// the target.
+pub const MARKED_TWIN_STRIPES: StripeMarking = StripeMarking {
+    material: 1,
+    period_m: 0.012,
+    amplitude: 0.4,
+};
+
+/// Apply a study condition to a scene: drop the same-geometry twins of `target`, or give them
+/// the target's finish plus [`MARKED_TWIN_STRIPES`]. `g7-scene-export` uses the same function,
+/// so exported frames are the study's frames.
+pub fn apply_twin_condition(
+    scene: &mut vg_eval::object_scene::SceneSpec,
+    target: &vg_core::WorkpieceRef,
+    drop_twins: bool,
+    marked_twin: bool,
+) {
+    if drop_twins {
+        scene.distractors.retain(|d| !d.is_twin_of(target));
+    }
+    if marked_twin {
+        for d in scene
+            .distractors
+            .iter_mut()
+            .filter(|d| d.is_twin_of(target))
+        {
+            d.albedo_scale = 1.0;
+            d.marking = Some(MARKED_TWIN_STRIPES);
+        }
+    }
+}
+
+/// A pre-registered comparison of two arms (ADR 0017 §6 gate; see the study doc).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SceneGateSpec {
+    /// Index of the arm under test.
+    pub arm: usize,
+    /// Index of the comparator arm.
+    pub comparator: usize,
 }
 
 /// Configuration of [`run_scene_study`].
@@ -51,6 +130,16 @@ pub struct SceneStudyConfig {
     /// the control condition that shows what the twin does.
     #[serde(default)]
     pub drop_twins: bool,
+    /// Give the twins the target's finish plus [`MARKED_TWIN_STRIPES`] instead of their own
+    /// finish: the same mean brightness, a different appearance.
+    #[serde(default)]
+    pub marked_twin: bool,
+    /// Run only the scenes of this split (`dev`: even index, `heldout`: odd index).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<String>,
+    /// Pre-registered gates evaluated on the result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<SceneGateSpec>,
 }
 
 impl SceneStudyConfig {
@@ -66,6 +155,9 @@ impl SceneStudyConfig {
             arms: default_arms(),
             threads: 1,
             drop_twins: false,
+            marked_twin: false,
+            split: None,
+            gates: Vec::new(),
         }
     }
 }
@@ -74,15 +166,12 @@ impl SceneStudyConfig {
 #[must_use]
 pub fn default_arms() -> Vec<SceneStudyArm> {
     let nominal = SimulatedProposals::default();
-    let mut arms = vec![SceneStudyArm {
-        label: "classical (no proposals)".to_owned(),
-        source: ProposalSource::None,
-    }];
+    let mut arms = vec![SceneStudyArm::new(
+        "classical (no proposals)",
+        ProposalSource::None,
+    )];
     let mut sim = |label: String, p: SimulatedProposals| {
-        arms.push(SceneStudyArm {
-            label,
-            source: ProposalSource::Simulated(p),
-        });
+        arms.push(SceneStudyArm::new(label, ProposalSource::Simulated(p)));
     };
     sim(
         "sim nominal (6 px, 0 % miss, 0 % confusion)".into(),
@@ -118,6 +207,64 @@ pub fn default_arms() -> Vec<SceneStudyArm> {
     arms
 }
 
+/// The identity design (ADR 0017 addendum, study doc `g7-scene-identity-study.md`):
+///
+/// 0. classical survey-wide search;
+/// 1. classical + appearance check, brightness only (pooled mean intensity);
+/// 2. classical + appearance check, full (per material: brightness, spread, texture) — the
+///    strongest classical arm with the same operator input as a one-shot learned matcher (one
+///    teach image of the target);
+/// 3. simulated oracle proposals (nominal: 6 px, no miss, no confusion) — the upper bound;
+/// 4. … for each frozen file: learned proposals + classical refinement, then the same with
+///    the full appearance check.
+///
+/// Gates: every frozen arm (with and without the check) against arm 2.
+#[must_use]
+pub fn identity_design(frozen: &[String]) -> (Vec<SceneStudyArm>, Vec<SceneGateSpec>) {
+    let full = AppearanceCheckSpec::default();
+    let brightness = AppearanceCheckSpec {
+        check: vg_perception::AppearanceCheckConfig {
+            mode: vg_perception::AppearanceMode::Brightness,
+            ..full.check
+        },
+        ..full
+    };
+    let classical = SceneStudyArm::new("classical (no proposals)", ProposalSource::None);
+    let mut arms = vec![
+        classical.clone(),
+        classical.with_appearance(brightness),
+        classical.with_appearance(full),
+        SceneStudyArm::new(
+            "sim oracle (6 px, 0 % miss, 0 % confusion)",
+            ProposalSource::Simulated(SimulatedProposals::default()),
+        ),
+    ];
+    let mut gates = Vec::new();
+    for path in frozen {
+        let name = std::path::Path::new(path)
+            .file_stem()
+            .map_or_else(|| path.clone(), |s| s.to_string_lossy().into_owned());
+        let arm = SceneStudyArm::new(
+            format!("learned `{name}` + classical refinement"),
+            ProposalSource::Frozen {
+                path: path.clone(),
+                latency_s: None,
+            },
+        );
+        gates.push(SceneGateSpec {
+            arm: arms.len(),
+            comparator: 2,
+        });
+        gates.push(SceneGateSpec {
+            arm: arms.len() + 1,
+            comparator: 2,
+        });
+        arms.push(arm.clone());
+        arms.push(arm.with_appearance(full));
+    }
+    (arms, gates)
+}
+
 /// One (scene, arm) result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneStudyTrial {
@@ -140,6 +287,9 @@ pub struct SceneStudyTrial {
     /// A geometry-identical lookalike (same model and scale, other finish) is fully inside
     /// the searched area of the survey frame (truth; a property of the scene).
     pub twin_in_view: bool,
+    /// Refined poses the appearance check rejected (arms with the check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance_rejected: Option<usize>,
 }
 
 /// A rate with its Wilson intervals.
@@ -210,6 +360,38 @@ pub struct SceneStudyArmSummary {
     /// Paired against the first arm on "found correct": scenes this arm got right and the
     /// first did not, the reverse, and the exact two-sided sign-test p-value.
     pub vs_first: (usize, usize, f64),
+    /// Mean measured proposer inference time (ms) recorded in the frozen file (frozen arms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposer_ms_mean: Option<f64>,
+}
+
+/// Result of one pre-registered gate.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SceneGateResult {
+    /// Arm under test.
+    pub arm: String,
+    /// Comparator arm.
+    pub comparator: String,
+    /// Failures (anything but found-correct) of the arm and of the comparator.
+    pub failures: (usize, usize),
+    /// Scenes the arm got right and the comparator did not, and the reverse.
+    pub discordant: (usize, usize),
+    /// One-sided exact sign-test p-value (the arm fails less often).
+    pub p_one_sided: f64,
+    /// (a) fewer failures, p < 0.05.
+    pub fewer_failures: bool,
+    /// Upper end of the arm's Student-t 95 % CI of the position error of correct finds and
+    /// the comparator's mean (mm).
+    pub err_upper_vs_comparator_mean_mm: (f64, f64),
+    /// (b) the upper end is at most 0.1 mm above the comparator's mean.
+    pub pose_not_worse: bool,
+    /// Confidently wrong (wrong object or pose) of the arm, and the comparator's one-sided
+    /// 95 % upper bound as a count.
+    pub wrong_vs_comparator_upper: (usize, f64),
+    /// (c) not more confidently wrong than that bound.
+    pub not_more_wrong: bool,
+    /// All three.
+    pub pass: bool,
 }
 
 /// Report of [`run_scene_study`].
@@ -221,6 +403,9 @@ pub struct SceneStudyReport {
     pub scenes_with_twin: usize,
     /// One summary per arm.
     pub arms: Vec<SceneStudyArmSummary>,
+    /// Pre-registered gates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<SceneGateResult>,
     /// Every trial.
     pub trials: Vec<SceneStudyTrial>,
 }
@@ -230,6 +415,7 @@ fn run_scene(
     cfg: &SceneStudyConfig,
     k: usize,
     workpieces: &WorkpieceLibrary,
+    gates: &[Option<AppearanceGate>],
 ) -> Result<Vec<SceneStudyTrial>> {
     let scfg = scene_set_config(base, cfg.base_seed, k);
     let spec = scfg.object_follow.as_ref().context("object-follow spec")?;
@@ -270,6 +456,7 @@ fn run_scene(
             proposals.as_deref(),
             latency,
             &spec.tracker,
+            gates[a].as_ref(),
         )?;
         let est = r
             .understanding
@@ -292,6 +479,7 @@ fn run_scene(
             modelled_latency_s: r.modelled_latency_s,
             wall_time_ms: r.wall_time_ms,
             twin_in_view,
+            appearance_rejected: r.understanding.appearance.as_ref().map(|a| a.rejected),
         });
     }
     Ok(out)
@@ -318,24 +506,43 @@ pub fn run_scene_study(
     let Some(scene) = spec.scene.as_mut() else {
         bail!("`{}` has no scene specification", config.scenario.slug());
     };
-    if config.drop_twins {
-        scene
-            .distractors
-            .retain(|d| d.asset != asset || (d.scale - 1.0).abs() > 1e-9);
+    apply_twin_condition(scene, &asset, config.drop_twins, config.marked_twin);
+    let indices: Vec<usize> = (0..config.scenes)
+        .filter(|k| match config.split.as_deref() {
+            Some("dev") => k % 2 == 0,
+            Some("heldout") => k % 2 == 1,
+            _ => true,
+        })
+        .collect();
+    if indices.is_empty() {
+        bail!("no scene in the selected split");
     }
     // Frames do not depend on the renderer's thread count; keep it off the workers' cores.
     spec.render_threads = if config.threads > 1 { 1 } else { 0 };
+    // Teach every arm's appearance check once (the teach image does not depend on the scene).
+    let model = workpieces.model(&asset)?;
+    let cell = object_follow_workcell(&base)?;
+    let gates: Vec<Option<AppearanceGate>> = config
+        .arms
+        .iter()
+        .map(|a| {
+            a.appearance
+                .as_ref()
+                .map(|t| teach_appearance(&base, &cell, &model, t))
+                .transpose()
+        })
+        .collect::<Result<_>>()?;
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Result<Vec<SceneStudyTrial>>>> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..config.threads.clamp(1, config.scenes) {
+        for _ in 0..config.threads.clamp(1, indices.len()) {
             scope.spawn(|| {
                 loop {
-                    let k = next.fetch_add(1, Ordering::Relaxed);
-                    if k >= config.scenes {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= indices.len() {
                         break;
                     }
-                    let r = run_scene(&base, config, k, workpieces);
+                    let r = run_scene(&base, config, indices[i], workpieces, &gates);
                     results.lock().expect("results lock").push(r);
                 }
             });
@@ -350,14 +557,16 @@ pub fn run_scene_study(
         .iter()
         .filter(|t| t.arm == 0 && t.twin_in_view)
         .count();
-    let n = config.scenes;
-    let first_ok: Vec<bool> = (0..n)
-        .map(|k| {
-            trials
-                .iter()
-                .any(|t| t.scene == k && t.arm == 0 && t.score == SceneScore::FoundCorrect)
-        })
-        .collect();
+    let ok_of = |arm: usize| -> Vec<bool> {
+        (0..config.scenes)
+            .map(|k| {
+                trials
+                    .iter()
+                    .any(|t| t.scene == k && t.arm == arm && t.score == SceneScore::FoundCorrect)
+            })
+            .collect()
+    };
+    let first_ok = ok_of(0);
     let arms = config
         .arms
         .iter()
@@ -417,32 +626,145 @@ pub fn run_scene_study(
                 latency_s_mean: mean(&|t| t.modelled_latency_s),
                 hypotheses_mean: mean(&|t| t.hypotheses as f64),
                 vs_first: (wins, losses, exact_sign_test_p_value(wins, wins + losses)),
+                proposer_ms_mean: frozen_wall_ms_mean(&arm.source),
             }
         })
-        .collect();
+        .collect::<Vec<SceneStudyArmSummary>>();
+    let gates = config
+        .gates
+        .iter()
+        .map(|g| {
+            if g.arm >= arms.len() || g.comparator >= arms.len() {
+                bail!("gate names an arm that does not exist");
+            }
+            Ok(evaluate_gate(
+                &arms[g.arm],
+                &arms[g.comparator],
+                &ok_of(g.arm),
+                &ok_of(g.comparator),
+                &trials,
+                g,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(SceneStudyReport {
         config: config.clone(),
         scenes_with_twin,
         arms,
+        gates,
         trials,
     })
+}
+
+/// Mean `wall_ms` of the entries of a frozen proposal file (`None` for other sources or an
+/// unreadable file).
+fn frozen_wall_ms_mean(source: &ProposalSource) -> Option<f64> {
+    let ProposalSource::Frozen { path, .. } = source else {
+        return None;
+    };
+    let f = vg_eval::object_scene::SceneProposalFile::load(
+        &vg_eval::object_scene::resolve_proposal_path(path),
+    )
+    .ok()?;
+    #[allow(clippy::cast_precision_loss)]
+    let n = f.scenes.len().max(1) as f64;
+    Some(f.scenes.iter().map(|e| e.wall_ms).sum::<f64>() / n)
+}
+
+/// One-sided exact sign test: `P(X ≥ wins)` for `X ~ Binomial(non_ties, 1/2)`.
+#[must_use]
+pub fn sign_test_one_sided(wins: usize, non_ties: usize) -> f64 {
+    if non_ties == 0 || wins == 0 {
+        return 1.0;
+    }
+    // log C(n, k) by summing logs; fine for n in the hundreds.
+    let ln_choose = |n: usize, k: usize| -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        (0..k)
+            .map(|i| ((n - i) as f64).ln() - ((i + 1) as f64).ln())
+            .sum()
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let ln_half_n = non_ties as f64 * 0.5_f64.ln();
+    (wins..=non_ties)
+        .map(|k| (ln_choose(non_ties, k) + ln_half_n).exp())
+        .sum::<f64>()
+        .min(1.0)
+}
+
+fn evaluate_gate(
+    arm: &SceneStudyArmSummary,
+    comp: &SceneStudyArmSummary,
+    arm_ok: &[bool],
+    comp_ok: &[bool],
+    trials: &[SceneStudyTrial],
+    g: &SceneGateSpec,
+) -> SceneGateResult {
+    let scenes: Vec<usize> = {
+        let mut v: Vec<usize> = trials
+            .iter()
+            .filter(|t| t.arm == g.arm)
+            .map(|t| t.scene)
+            .collect();
+        v.dedup();
+        v
+    };
+    let (mut b, mut c) = (0, 0);
+    for &k in &scenes {
+        match (arm_ok[k], comp_ok[k]) {
+            (true, false) => b += 1,
+            (false, true) => c += 1,
+            _ => {}
+        }
+    }
+    let n = scenes.len();
+    let failures = (n - arm.found_correct.k, n - comp.found_correct.k);
+    let p = sign_test_one_sided(b, b + c);
+    let fewer_failures = failures.0 < failures.1 && p < 0.05;
+    let err_upper = arm.err_mm_mean_ci.1[1];
+    let comp_mean = comp.err_mm_mean_ci.0;
+    // No correct finds in the comparator: nothing to degrade.
+    let pose_not_worse = comp.found_correct.k == 0 || err_upper <= comp_mean + 0.1;
+    let wrong = arm.wrong_object.k + arm.wrong_pose.k;
+    #[allow(clippy::cast_precision_loss)]
+    let comp_upper = comp.wrong_upper_95_pct / 100.0 * n as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let not_more_wrong = wrong as f64 <= comp_upper;
+    SceneGateResult {
+        arm: arm.label.clone(),
+        comparator: comp.label.clone(),
+        failures,
+        discordant: (b, c),
+        p_one_sided: p,
+        fewer_failures,
+        err_upper_vs_comparator_mean_mm: (err_upper, comp_mean),
+        pose_not_worse,
+        wrong_vs_comparator_upper: (wrong, comp_upper),
+        not_more_wrong,
+        pass: fewer_failures && pose_not_worse && not_more_wrong,
+    }
 }
 
 /// Markdown table of a [`SceneStudyReport`].
 #[must_use]
 pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
     let c = &r.config;
-    let n = c.scenes;
+    let n = r.trials.iter().filter(|t| t.arm == 0).count();
+    let condition = if c.drop_twins {
+        " (same-geometry twins dropped)"
+    } else if c.marked_twin {
+        " (twin: target finish + printed stripes)"
+    } else {
+        ""
+    };
     let mut out = format!(
-        "Scene understanding: `{}`{} | tier B | N={n} scenes (seeds {}..{}), {} with a same-geometry twin in the searched area | correct = within {SCENE_RIGHT_MM} mm / {SCENE_RIGHT_DEG}° of the target\n\n",
+        "Scene understanding: `{}`{condition} | tier B | N={n} scenes (seeds {}..{}{}), {} with a same-geometry twin in the searched area | correct = within {SCENE_RIGHT_MM} mm / {SCENE_RIGHT_DEG}° of the target\n\n",
         c.scenario.slug(),
-        if c.drop_twins {
-            " (same-geometry twins dropped)"
-        } else {
-            ""
-        },
         c.base_seed,
-        c.base_seed + n as u64 - 1,
+        c.base_seed + c.scenes as u64 - 1,
+        c.split
+            .as_deref()
+            .map_or(String::new(), |s| format!(", split `{s}`")),
         r.scenes_with_twin,
     );
     out.push_str("| Arm | Found correct (95 % CI) | Wrong object | Wrong pose | Ambiguous | Not found | Correct with twin | Pose error of correct, mm / ° (95 % CI) | Wall ms (95 % CI) | Modelled latency s | Hypotheses | vs classical (wins/losses, p) |\n");
@@ -480,5 +802,55 @@ pub fn format_scene_study_markdown(r: &SceneStudyReport) -> String {
             a.vs_first.2,
         ));
     }
+    let proposer: Vec<String> = r
+        .arms
+        .iter()
+        .filter_map(|a| {
+            a.proposer_ms_mean
+                .map(|ms| format!("{}: {ms:.0} ms", a.label))
+        })
+        .collect();
+    if !proposer.is_empty() {
+        out.push_str(&format!(
+            "\nMeasured proposer inference time per frame (mean, from the frozen file; part of the modelled latency): {}\n",
+            proposer.join("; ")
+        ));
+    }
+    if !r.gates.is_empty() {
+        out.push_str("\n| Gate: arm vs comparator | Failures | Discordant (arm right / comparator right) | p (one-sided sign test) | (a) fewer failures | Error upper 95 % vs comparator mean, mm | (b) pose | Confidently wrong vs comparator upper 95 % | (c) wrong | Pass |\n|---|---|---|---:|---|---|---|---|---|---|\n");
+        for g in &r.gates {
+            out.push_str(&format!(
+                "| {} vs {} | {} vs {} | {} / {} | {:.2e} | {} | {:.2} vs {:.2} | {} | {} vs {:.1} | {} | **{}** |\n",
+                g.arm,
+                g.comparator,
+                g.failures.0,
+                g.failures.1,
+                g.discordant.0,
+                g.discordant.1,
+                g.p_one_sided,
+                g.fewer_failures,
+                g.err_upper_vs_comparator_mean_mm.0,
+                g.err_upper_vs_comparator_mean_mm.1,
+                g.pose_not_worse,
+                g.wrong_vs_comparator_upper.0,
+                g.wrong_vs_comparator_upper.1,
+                g.not_more_wrong,
+                if g.pass { "pass" } else { "fail" },
+            ));
+        }
+    }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_sided_sign_test_matches_the_binomial_tail() {
+        assert!((sign_test_one_sided(5, 5) - 1.0 / 32.0).abs() < 1e-12);
+        assert!((sign_test_one_sided(4, 5) - 6.0 / 32.0).abs() < 1e-12);
+        assert!((sign_test_one_sided(0, 5) - 1.0).abs() < 1e-12);
+        assert!(sign_test_one_sided(150, 160) < 1e-30);
+    }
 }
