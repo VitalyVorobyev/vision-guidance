@@ -67,6 +67,9 @@ pub struct RegressionTolerance {
     /// Absolute tolerance.
     pub abs: f64,
     /// Optional wall-time budget factor: fail when `wall > factor * baseline_wall + 200 ms`.
+    /// Applies to single-run cases only: Monte Carlo cases (id prefix [`MC_CASE_PREFIX`])
+    /// run their trials on every core, so their wall time measures the machine's core count
+    /// rather than the code.
     pub wall_factor: Option<f64>,
 }
 
@@ -141,6 +144,9 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
     })
 }
 
+/// Id prefix of the Monte Carlo cases (`mc:<scenario>`).
+pub const MC_CASE_PREFIX: &str = "mc:";
+
 fn monte_carlo_case(id: ScenarioId) -> Result<RegressionCase> {
     let cfg = ScenarioConfig::preset(id);
     let report = run_pose_reach_monte_carlo(
@@ -162,7 +168,7 @@ fn monte_carlo_case(id: ScenarioId) -> Result<RegressionCase> {
         );
     }
     Ok(RegressionCase {
-        id: format!("mc:{}", id.slug()),
+        id: format!("{MC_CASE_PREFIX}{}", id.slug()),
         category: id.category(),
         seed: REGRESSION_MC_BASE_SEED,
         passed: true,
@@ -251,6 +257,7 @@ pub fn compare_regression(
             }
         }
         if let Some(f) = tol.wall_factor
+            && !base.id.starts_with(MC_CASE_PREFIX)
             && cur.wall_ms > f * base.wall_ms + 200.0
         {
             diffs.push(diff(
@@ -344,5 +351,16 @@ mod tests {
             ["passed", "cross_track_rms_mm", "wall_ms", "missing"]
         );
         assert!(compare_regression(&base, &worse, &tol, false).len() == 3);
+    }
+
+    #[test]
+    fn wall_budget_skips_the_parallel_monte_carlo_cases() {
+        let tol = RegressionTolerance {
+            wall_factor: Some(2.0),
+            ..RegressionTolerance::default()
+        };
+        let base = report(vec![case("mc:g1_x", true, 0.4, 1000.0)]);
+        let slow = report(vec![case("mc:g1_x", true, 0.4, 9000.0)]);
+        assert!(compare_regression(&base, &slow, &tol, true).is_empty());
     }
 }
