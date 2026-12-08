@@ -6,6 +6,7 @@ pub mod hybrid_eval;
 pub mod image_runner;
 pub mod laser_runner;
 pub mod metrics;
+pub mod object_follow;
 pub mod pose_reach;
 pub mod regression;
 pub mod replay_dataset;

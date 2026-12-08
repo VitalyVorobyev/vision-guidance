@@ -23,7 +23,7 @@ use crate::appearance::CellAppearance;
 use crate::disturbance::{
     CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch,
 };
-use crate::error::Result;
+use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
 
 const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
@@ -417,6 +417,46 @@ impl Workcell {
     #[must_use]
     pub const fn appearance(&self) -> &CellAppearance {
         &self.appearance
+    }
+
+    /// Scale the eye-in-hand camera's resolution and intrinsics by `factor` in both the true
+    /// and the assumed calibration, keeping its field of view, distortion and mount. Used by
+    /// scenarios that need a finer wrist camera (G7 object tracking runs at 640×480).
+    ///
+    /// # Errors
+    /// Returns an error unless `factor` is positive and the scaled resolution is whole.
+    pub fn with_eye_in_hand_scale(mut self, factor: f64) -> Result<Self> {
+        if (factor - 1.0).abs() < 1e-12 {
+            return Ok(self);
+        }
+        let scale = |cal: &mut CameraCalibration| -> Result<()> {
+            let res = cal.resolution.map(|r| f64::from(r) * factor);
+            if factor.is_nan()
+                || factor <= 0.0
+                || res.iter().any(|r| (r - r.round()).abs() > 1e-9 || *r < 1.0)
+            {
+                return Err(SimError::InvalidConfig(format!(
+                    "eye-in-hand scale {factor} gives resolution {res:?}"
+                )));
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                cal.resolution = res.map(|r| r.round() as u32);
+            }
+            let k = &mut cal.params.intrinsics;
+            k.fx *= factor;
+            k.fy *= factor;
+            k.cx *= factor;
+            k.cy *= factor;
+            Ok(())
+        };
+        let mut true_set = self.true_cal.inner().clone();
+        let mut assumed_set = self.assumed_cal.inner().clone();
+        scale(&mut true_set.eye_in_hand)?;
+        scale(&mut assumed_set.eye_in_hand)?;
+        self.true_cal = TrueCalibration::new(true_set);
+        self.assumed_cal = AssumedCalibration::new(assumed_set);
+        Ok(self)
     }
 
     /// Light geometry and surface textures for the lit renderer, built on first use from

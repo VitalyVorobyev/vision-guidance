@@ -328,6 +328,8 @@ pub(crate) struct StepExtras {
     pub commanded_feed_mm_s: Option<f64>,
     /// Cross-sensor watchdog residual (px).
     pub cross_sensor_residual_px: Option<f64>,
+    /// G7 object-follow record.
+    pub object_pose: Option<vg_core::ObjectPoseStep>,
 }
 
 impl StepExtras {
@@ -344,6 +346,7 @@ impl StepExtras {
             groove_area_mm2: None,
             commanded_feed_mm_s: None,
             cross_sensor_residual_px: None,
+            object_pose: None,
         }
     }
 }
@@ -416,6 +419,7 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
             commanded_feed_mm_s: e.commanded_feed_mm_s,
             cross_sensor_residual_px: e.cross_sensor_residual_px,
         },
+        object_pose: e.object_pose,
     }
 }
 

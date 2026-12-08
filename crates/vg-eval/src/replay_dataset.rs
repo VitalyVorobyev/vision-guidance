@@ -428,6 +428,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 groove_area_mm2: None,
                 commanded_feed_mm_s: None,
                 cross_sensor_residual_px: None,
+                object_pose: None,
             },
         ));
     }

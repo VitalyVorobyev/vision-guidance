@@ -756,6 +756,51 @@ const fn default_true() -> bool {
     true
 }
 
+/// Per-step record of a G7 object-follow run (estimate side plus truth scoring).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ObjectPoseStep {
+    /// Perception state of the latest delivered measurement (`None` before the first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_state: Option<ObjectTrackState>,
+    /// A cold-start detection ran on this step's capture.
+    #[serde(default)]
+    pub detection: bool,
+    /// Filter estimate `world_se3_object` (assumed world) at the control time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_world_se3_object: Option<Isometry3<f64>>,
+    /// 1σ of the estimate: position (mm) and rotation (deg) per world axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_sigma_mm_deg: Option<[f64; 6]>,
+    /// Commanded goal camera pose (assumed world).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_world_se3_cam: Option<Isometry3<f64>>,
+    /// Filter update of this step: `initialized`, `accepted`, `rejected`, `reinitialized`,
+    /// `out_of_order`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
+    /// Normalised innovation squared of this step's update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nis: Option<f64>,
+    /// Time since the last fused measurement (s).
+    #[serde(default)]
+    pub coast_s: f64,
+    /// Inlier ratio of the latest measurement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inlier_ratio: Option<f64>,
+    /// Edge residual of the latest measurement (px).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual_px: Option<f64>,
+    /// Truth: estimate position error, modulo the model symmetry (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_pos_err_mm: Option<f64>,
+    /// Truth: estimate rotation error, modulo the model symmetry (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_rot_err_deg: Option<f64>,
+    /// Truth: the camera can see the object's tracking edges.
+    #[serde(default = "default_true")]
+    pub object_in_view: bool,
+}
+
 /// Complete record of a single simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepRecord {
@@ -815,6 +860,9 @@ pub struct StepRecord {
     /// field or extension after this one so existing logs keep their key order.
     #[serde(flatten)]
     pub laser: LaserStepExt,
+    /// G7 object-follow record (estimate side plus truth scoring); omitted on other runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_pose: Option<ObjectPoseStep>,
 }
 
 /// E5 laser-stripe fields of a [`StepRecord`], serialized flat into the step object.
@@ -1058,6 +1106,7 @@ mod tests {
                     commanded_feed_mm_s: Some(20.0),
                     cross_sensor_residual_px: Some(0.5),
                 },
+                object_pose: None,
             }],
             summary: RunSummary {
                 total_steps: 1,

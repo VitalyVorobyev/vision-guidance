@@ -100,7 +100,7 @@ impl Default for ObjectTrackerConfig {
             floor_pos_m: 0.25e-3,
             floor_rot_rad: 0.1_f64.to_radians(),
             degraded_inlier_ratio: 0.6,
-            degraded_residual_px: 1.5,
+            degraded_residual_px: 0.5,
             lost_inlier_ratio: 0.35,
             min_samples: 40,
             detect_step_m: 0.004,
@@ -396,6 +396,7 @@ fn visible_samples(
     let to_cam =
         |p: &Vector3<f64>| cam_se3_obj.transform_vector(p) + cam_se3_obj.translation.vector;
     let tol = |z: f64| 1.0e-3 + 0.002 * z;
+    let visible = |xc: &Vector3<f64>| raster.is_unoccluded(xc, tol(xc.z));
 
     // Total projected length, to spread the sample budget.
     type Seg = (Vector3<f64>, Vector3<f64>, f64, usize, Option<BrightSide>);
@@ -476,7 +477,7 @@ fn visible_samples(
             let x = a + tangent * (next_at / len);
             next_at += spacing;
             let xc = to_cam(&x);
-            if !raster.is_unoccluded(&xc, tol(xc.z)) {
+            if !visible(&xc) {
                 continue;
             }
             if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
@@ -1094,8 +1095,7 @@ pub fn detect_object_pose(
                 UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
             );
             let prior = cam_se3_world * world_se3_obj;
-            let mut out = track_with_cam(img, &cam, model, &prior, cfg, cfg.passes);
-            out.state = ObjectTrackState::Detecting;
+            let out = track_with_cam(img, &cam, model, &prior, cfg, cfg.passes);
             let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
             (out, misses)
         })
@@ -1125,15 +1125,14 @@ pub fn detect_object_pose(
             );
             let prior =
                 best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
-            let mut out = track_with_cam(img, &cam, model, &prior, &tight, 2);
-            out.state = ObjectTrackState::Detecting;
+            let out = track_with_cam(img, &cam, model, &prior, &tight, 2);
             let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
             refined.push((out, misses));
         }
         rank(&mut refined);
     }
 
-    let Some((best, best_misses)) = refined.first().cloned() else {
+    let Some((mut best, best_misses)) = refined.first().cloned() else {
         return Ok(ObjectDetectOutcome {
             best: None,
             runner_up_score: 0.0,
@@ -1155,8 +1154,11 @@ pub fn detect_object_pose(
     let runner_up_misses = runner.map(|(_, m)| *m);
     // Paired evidence: the hypotheses share most samples (and their misses), so the gap in
     // unexplained edges is what separates them.
-    let ambiguous =
-        runner_up_misses.is_some_and(|rm| rm < best_misses + cfg.ambiguity_min_miss_gap);
+    // A best fit that does not track cleanly (few inliers, high residual) sits in a local
+    // minimum near the object: not a confident detection either.
+    let ambiguous = best.state != ObjectTrackState::Tracked
+        || runner_up_misses.is_some_and(|rm| rm < best_misses + cfg.ambiguity_min_miss_gap);
+    best.state = ObjectTrackState::Detecting;
     Ok(ObjectDetectOutcome {
         best: Some(best),
         runner_up_score,
