@@ -180,9 +180,17 @@ impl DepthRaster {
             if u0 > u1 || v0 > v1 {
                 continue;
             }
+            let x_range = [(u0 - cx) / fx, (u1 - cx) / fx];
+            let y_range = [(v0 - cy) / fy, (v1 - cy) / fy];
+            let Some(spans) = RowSpans::new(&a, &b, &c, x_range, y_range, fx) else {
+                continue;
+            };
             for v in (v0 as usize)..=(v1 as usize) {
                 let yn = (v as f64 - cy) / fy;
-                for u in (u0 as usize)..=(u1 as usize) {
+                let Some((ua, ub)) = spans.row(yn, u0, u1, cx) else {
+                    continue;
+                };
+                for u in ua..=ub {
                     let xn = (u as f64 - cx) / fx;
                     if let Some((z, _, _)) = ray_triangle_normalized(&a, &b, &c, xn, yn) {
                         let k = v * width + u;
@@ -279,6 +287,91 @@ impl DepthRaster {
     }
 }
 
+/// Slack (pixels) of [`RowSpans`] bounds against rounding in the pixel ↔ ray conversion.
+const SPAN_SLACK_PX: f64 = 1e-6;
+
+/// Conservative per-row pixel spans of one triangle for [`DepthRaster::rasterize`].
+///
+/// [`ray_triangle_normalized`] accepts the ray `d = (x, y, 1)` only where (with `σ` the sign
+/// of its depth numerator `e2·q`, which is the same for every ray) the three linear forms
+/// `σ·d·g1`, `σ·d·q` and `σ·d·(m − g1 − q)` are non-negative and `σ·det > 0`, with
+/// `g1 = a × e2`, `q = e1 × a`, `m = e2 × e1` (its `w1·det`, `w2·det` and `det`). Rounding
+/// moves the computed forms by at most about `1e-15·S`, with
+/// `S = (‖a‖₁ + ‖e1‖₁ + ‖e2‖₁)² · max ‖d‖₁` over the box. A span keeps every pixel where
+/// each form is at least `−2·1e-9·S` (plus [`SPAN_SLACK_PX`]), so the pixels it leaves out
+/// are pixels the exact test rejects: the raster is bit-for-bit the one of
+/// testing every pixel of the bounding box, only faster for thin or diagonal triangles.
+struct RowSpans {
+    /// `σ·(g1, q, m − g1 − q)`.
+    forms: [[f64; 3]; 3],
+    margin: f64,
+    fx: f64,
+    /// Whether spans are computed (otherwise every row is kept whole).
+    exact: bool,
+}
+
+impl RowSpans {
+    /// `None` when the triangle can hit no ray (zero or undefined depth numerator).
+    fn new(
+        a: &Vector3<f64>,
+        b: &Vector3<f64>,
+        c: &Vector3<f64>,
+        x_range: [f64; 2],
+        y_range: [f64; 2],
+        fx: f64,
+    ) -> Option<Self> {
+        // The same operations as `ray_triangle_normalized`, so `tn` is its exact value.
+        let e1 = b - a;
+        let e2 = c - a;
+        let s = -a;
+        let tn = e2.dot(&s.cross(&e1));
+        if tn == 0.0 || tn.is_nan() {
+            return None;
+        }
+        let sigma = tn.signum();
+        let g1 = a.cross(&e2) * sigma;
+        let q = e1.cross(a) * sigma;
+        let third = e2.cross(&e1) * sigma - g1 - q;
+        let l1 = |v: &Vector3<f64>| v.x.abs() + v.y.abs() + v.z.abs();
+        let d_max =
+            1.0 + x_range[0].abs().max(x_range[1].abs()) + y_range[0].abs().max(y_range[1].abs());
+        let scale = (l1(a) + l1(&e1) + l1(&e2)).powi(2) * d_max;
+        let forms: [[f64; 3]; 3] = [g1.into(), q.into(), third.into()];
+        // Non-finite input (or a mirrored grid) keeps whole rows.
+        let exact = fx > 0.0 && scale.is_finite() && forms.iter().flatten().all(|v| v.is_finite());
+        Some(Self {
+            forms,
+            margin: 2e-9 * scale,
+            fx,
+            exact,
+        })
+    }
+
+    /// Inclusive pixel columns of row `yn` that may hit, within `[u0, u1]`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn row(&self, yn: f64, u0: f64, u1: f64, cx: f64) -> Option<(usize, usize)> {
+        if !self.exact {
+            return Some((u0 as usize, u1 as usize));
+        }
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for f in &self.forms {
+            let rest = f[1] * yn + f[2];
+            if f[0] > 0.0 {
+                lo = lo.max((-self.margin - rest) / f[0]);
+            } else if f[0] < 0.0 {
+                hi = hi.min((-self.margin - rest) / f[0]);
+            } else if rest < -self.margin {
+                return None;
+            }
+        }
+        // `f64::max` / `min` ignore a NaN bound, which keeps the whole side of the row. The
+        // 1e-6 px slack covers the rounding of `x = (u − cx) / fx` against the bounds.
+        let ua = (self.fx * lo + cx - SPAN_SLACK_PX).ceil().max(u0);
+        let ub = (self.fx * hi + cx + SPAN_SLACK_PX).floor().min(u1);
+        (ua <= ub).then_some((ua as usize, ub as usize))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +430,132 @@ mod tests {
         assert!(r.is_unoccluded(&Vector3::new(0.1, 0.0, 0.6), 1e-3));
         let q = intr.scaled(0.25);
         assert_eq!((q.width, q.height), (50, 50));
+    }
+
+    /// The plain bounding-box loop `rasterize` had before row spans: the reference.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn rasterize_full_box(r: &mut DepthRaster, cam: &[Vector3<f64>], triangles: &[[u32; 3]]) {
+        let RasterIntrinsics {
+            width,
+            height,
+            fx,
+            fy,
+            cx,
+            cy,
+        } = r.intr;
+        for (id, t) in triangles.iter().enumerate() {
+            let [a, b, c] = t.map(|i| cam[i as usize]);
+            if a.z < 0.01 || b.z < 0.01 || c.z < 0.01 {
+                continue;
+            }
+            let us = [a, b, c].map(|p| fx * p.x / p.z + cx);
+            let vs = [a, b, c].map(|p| fy * p.y / p.z + cy);
+            let fold = |v: [f64; 3], f: fn(f64, f64) -> f64, init: f64| v.into_iter().fold(init, f);
+            let u0 = fold(us, f64::min, f64::INFINITY).ceil().max(0.0);
+            let u1 = fold(us, f64::max, f64::NEG_INFINITY)
+                .floor()
+                .min(width as f64 - 1.0);
+            let v0 = fold(vs, f64::min, f64::INFINITY).ceil().max(0.0);
+            let v1 = fold(vs, f64::max, f64::NEG_INFINITY)
+                .floor()
+                .min(height as f64 - 1.0);
+            if u0 > u1 || v0 > v1 {
+                continue;
+            }
+            for v in (v0 as usize)..=(v1 as usize) {
+                let yn = (v as f64 - cy) / fy;
+                for u in (u0 as usize)..=(u1 as usize) {
+                    let xn = (u as f64 - cx) / fx;
+                    if let Some((z, _, _)) = ray_triangle_normalized(&a, &b, &c, xn, yn) {
+                        let k = v * width + u;
+                        if z < r.depth[k] {
+                            r.depth[k] = z;
+                            r.tri[k] = id as u32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn row_spans_rasterise_bit_for_bit_like_the_full_box() {
+        let intr = RasterIntrinsics {
+            width: 160,
+            height: 120,
+            fx: 260.0,
+            fy: 255.0,
+            cx: 79.3,
+            cy: 60.1,
+        };
+        let mut rng = crate::DeterministicRng::new(77);
+        let mut pts = Vec::new();
+        let mut tris = Vec::new();
+        for i in 0..3000_u32 {
+            let z = rng.uniform_range(0.05, 1.0);
+            let mut p = || {
+                Vector3::new(
+                    rng.uniform_range(-0.4, 0.4) * z,
+                    rng.uniform_range(-0.3, 0.3) * z,
+                    z + rng.uniform_range(-0.03, 0.03),
+                )
+            };
+            let (a, b, c0) = (p(), p(), p());
+            let size = [1.0, 0.05, 0.003][(i % 3) as usize];
+            let (b, c0) = (a + (b - a) * size, a + (c0 - a) * size);
+            // Vertices on pixel centres, so edges pass exactly through sample rays.
+            let mut on_centre = |z: f64| {
+                let (u, v) = (
+                    rng.uniform_range(0.0, 160.0).floor(),
+                    rng.uniform_range(0.0, 120.0).floor(),
+                );
+                Vector3::new((u - intr.cx) / intr.fx * z, (v - intr.cy) / intr.fy * z, z)
+            };
+            if i % 7 == 6 {
+                let base = u32::try_from(pts.len()).unwrap();
+                pts.extend([on_centre(z), on_centre(z), on_centre(z * 1.1)]);
+                tris.push([base, base + 1, base + 2]);
+                continue;
+            }
+            let c = match i % 5 {
+                // Edge-on: the plane of the triangle contains the camera centre.
+                0 => a * rng.uniform_range(0.7, 1.4) + b * rng.uniform_range(0.0, 0.5),
+                // Collinear vertices.
+                1 => a + (b - a) * rng.uniform_range(-0.5, 1.5),
+                // Nearly collinear sliver.
+                2 => a + (b - a) * 0.4 + (c0 - a) * 1e-6,
+                _ => c0,
+            };
+            let base = u32::try_from(pts.len()).unwrap();
+            pts.extend([a, b, c]);
+            tris.push([base, base + 1, base + 2]);
+        }
+        let mut fast = DepthRaster::new(intr);
+        fast.rasterize(&Isometry3::identity(), &pts, &tris, 0.01);
+        let mut reference = DepthRaster::new(intr);
+        rasterize_full_box(&mut reference, &pts, &tris);
+        assert!(reference.depth.iter().filter(|d| d.is_finite()).count() > 5000);
+        for (k, (f, r)) in fast.depth.iter().zip(&reference.depth).enumerate() {
+            assert_eq!(f.to_bits(), r.to_bits(), "depth at {k}");
+        }
+        assert_eq!(fast.tri, reference.tri);
+        // Triangle by triangle too: later triangles must not hide a missed pixel.
+        for (id, t) in tris.iter().enumerate() {
+            let mut one = DepthRaster::new(intr);
+            one.rasterize(&Isometry3::identity(), &pts, &[*t], 0.01);
+            let mut one_ref = DepthRaster::new(intr);
+            rasterize_full_box(&mut one_ref, &pts, &[*t]);
+            assert!(
+                one.depth
+                    .iter()
+                    .zip(&one_ref.depth)
+                    .all(|(f, r)| f.to_bits() == r.to_bits()),
+                "triangle {id}"
+            );
+        }
     }
 }
