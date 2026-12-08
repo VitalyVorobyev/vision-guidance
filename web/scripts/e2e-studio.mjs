@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
  * Browser smoke test of the Studio (backlog C3): starts `vg-server` on the built web app,
- * runs one contour showcase (E1), one G7 showcase and both cluttered G7 showcases (the
- * Understand stage: strip cell, verdict chip, survey proposals on the image), and checks that the 3D canvas, the camera
- * image and the timeline plots render without console errors.
+ * runs one contour showcase (E1), one G7 showcase and the three cluttered G7 showcases (the
+ * Understand stage: strip cell, verdict chip, survey proposals on the image; for the frozen
+ * real-model proposals of `g7_clutter_learned` also the model's provenance and licence badge),
+ * and checks that the 3D canvas, the camera image and the timeline plots render without console
+ * errors.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
  * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
@@ -11,7 +13,8 @@
  *
  * Usage (from web/):  bun run test:e2e
  * Environment: `VG_E2E_PORT` (default 8802), `VG_ROBOT_ASSETS_DIR`, `VG_CHROMIUM` (a Chromium
- * binary when Playwright's own download does not match its version).
+ * binary when Playwright's own download does not match its version), `VG_E2E_SHOTS` (a
+ * directory: screenshots of the survey frame and the strip of the learned-proposal run).
  */
 
 import { spawn } from "node:child_process";
@@ -32,6 +35,18 @@ const SHOWCASES = [
   // Cluttered scenes: the strip gains Understand and the run's verdict (this seed: classical picks the twin).
   { slug: "g7_clutter_classical", plot: "Follow error at the workpiece", strip: true, verdict: "wrong part" },
   { slug: "g7_clutter_proposals", plot: "Follow error at the workpiece", strip: true, verdict: "right part" },
+  // Frozen proposals of a real model: the Understand cell names the model and shows its licence.
+  {
+    slug: "g7_clutter_learned",
+    plot: "Follow error at the workpiece",
+    strip: true,
+    verdict: "right part",
+    provenance: {
+      provider: "sam2.1_hiera_tiny_grid+dinov3_vits16_teach_match",
+      version: "sam2.1-hiera-tiny@de431c4",
+      licence: "DINOv3 License",
+    },
+  },
 ];
 
 async function startServer() {
@@ -66,6 +81,33 @@ async function runShowcase(page, slug) {
   await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
   await page.waitForSelector('img[src^="data:image/png"]', { timeout: 120_000 });
   await page.waitForTimeout(1500);
+}
+
+/**
+ * At the survey frame (step 0), the Understand cell must name the frozen proposals' model and
+ * version and carry the licence badge; optionally screenshot the survey frame and the strip.
+ */
+async function checkProvenance(page, slug, provenance) {
+  const failures = [];
+  await page.getByLabel("Back to start").click();
+  await page.waitForTimeout(800);
+  const strip = page.getByTestId("g7-status-strip");
+  const text = (await strip.textContent()) ?? "";
+  if (!text.includes(provenance.provider)) failures.push(`Understand cell lacks the provider (${text})`);
+  if (!text.includes(provenance.version)) failures.push(`Understand cell lacks the model version (${text})`);
+  if (!text.includes(provenance.licence)) failures.push(`Understand cell lacks the licence badge (${text})`);
+  const shots = process.env.VG_E2E_SHOTS;
+  if (shots) {
+    // Fold the camera inset so it covers neither the survey frame nor the strip.
+    const fold = page.getByLabel("Fold the inset");
+    if ((await fold.count()) > 0) await fold.first().click();
+    await page.waitForTimeout(300);
+    await page.locator('img[src^="data:image/png"]').first().locator("..").screenshot({
+      path: join(shots, `${slug}_survey.png`),
+    });
+    await strip.screenshot({ path: join(shots, `${slug}_strip.png`) });
+  }
+  return failures;
 }
 
 /** Collect what failed; an empty list means the showcase rendered. */
@@ -123,9 +165,10 @@ async function main() {
     // The first showcase is picked right after load, while the default run is still in flight:
     // its late response must not replace the picked run (checked via the status bar).
     await page.goto(BASE);
-    for (const { slug, plot, strip, verdict } of SHOWCASES) {
+    for (const { slug, plot, strip, verdict, provenance } of SHOWCASES) {
       await runShowcase(page, slug);
       const failures = await check(page, slug, plot, strip, verdict);
+      if (provenance) failures.push(...(await checkProvenance(page, slug, provenance)));
       if (failures.length === 0) console.log(`ok   ${slug}`);
       else {
         failed = true;

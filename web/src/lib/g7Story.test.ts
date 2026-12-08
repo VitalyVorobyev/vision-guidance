@@ -8,6 +8,7 @@ import {
   instanceTint,
   scoreCell,
   sceneSourceLabel,
+  shortModelVersion,
   shownScene,
   understandCell,
   applyIso,
@@ -196,6 +197,11 @@ describe("scene understanding (cluttered scenes)", () => {
       proposals: [{ ...rec.proposals![1]!, proposal: { ...rec.proposals![1]!.proposal, provider: "owlv2", model_version: "b16", license: "Apache-2.0" } }],
     };
     expect(sceneSourceLabel(frozen)).toBe("owlv2 b16");
+    expect(
+      shortModelVersion(
+        "facebook/sam2.1-hiera-tiny@de431c4043854a71d8101e17995dfe596bf101a5 + facebook/dinov3-vits16-pretrain-lvd1689m@114c1379950215c8b35dfcd4e90a5c251dde0d32",
+      ),
+    ).toBe("sam2.1-hiera-tiny@de431c4 + dinov3-vits16-pretrain-lvd1689m@114c137");
     const cell = understandCell(frozen);
     expect(cell.badge).toBe("Apache-2.0");
     expect(cell.title).toContain("Apache-2.0");

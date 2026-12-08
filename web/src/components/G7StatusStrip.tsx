@@ -76,12 +76,17 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
               style={{ backgroundColor: cell.colour }}
             />
             <span className="font-semibold">{label}</span>
-            <span className="truncate font-mono text-[10px] tabular-nums">{cell.value}</span>
             {cell.badge && (
               <span className="shrink-0 rounded-sm border border-current px-1 text-[9px] leading-tight opacity-80">
                 {cell.badge}
               </span>
             )}
+            {/* The Understand value (source, model and version) wraps rather than being cut off. */}
+            <span
+              className={`${id === "understand" ? "break-all" : "truncate"} font-mono text-[10px] tabular-nums`}
+            >
+              {cell.value}
+            </span>
           </div>
         );
       })}

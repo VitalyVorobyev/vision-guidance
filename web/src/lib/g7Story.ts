@@ -139,12 +139,24 @@ const fmt2 = (v: number) => fmt(v, Math.abs(v) < 10 ? 2 : 1);
 /** Hypothesis count as `11.1k`. */
 export const fmtHyp = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+/**
+ * A model version for one line: each `org/name@revision` part (joined by ` + ` when several
+ * models were used) becomes `name@rev7`; anything else is kept. The full string stays in the
+ * cell's title.
+ */
+export function shortModelVersion(version: string): string {
+  return version
+    .split(" + ")
+    .map((v) => v.replace(/^(?:[^/@\s]+\/)?([^@\s]+)@([0-9a-f]{7})[0-9a-f]*$/, "$1@$2"))
+    .join(" + ");
+}
+
 /** Who proposed the regions: the classical search, a simulation, or a model's frozen output. */
 export function sceneSourceLabel(rec: Pick<SceneUnderstandingRecord, "source" | "proposals">): string {
   if (rec.source === "none") return "classical search";
   if (rec.source === "simulated") return "simulated proposals";
   const p = rec.proposals?.[0]?.proposal;
-  return p ? `${p.provider} ${p.model_version}` : "frozen proposals";
+  return p ? `${p.provider} ${shortModelVersion(p.model_version)}` : "frozen proposals";
 }
 
 /** The Understand cell: source, outcome, modelled latency, hypotheses searched; provenance on hover. */
