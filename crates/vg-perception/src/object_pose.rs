@@ -20,7 +20,7 @@ use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel,
-    ObjectPrimitive, ObjectTrackState, RasterIntrinsics,
+    ObjectPrimitive, ObjectProposal, ObjectTrackState, RasterIntrinsics,
 };
 use vision_metrology::Image;
 
@@ -200,6 +200,8 @@ pub struct ObjectDetectOutcome {
     pub ambiguous: bool,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
+    /// Hypotheses refined by the tracker (search seeds plus near-symmetric copies).
+    pub refined: usize,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1017,11 +1019,11 @@ fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
 /// the `assumed` eye-in-hand camera calibration.
 ///
 /// `world_se3_camera` is the *assumed* camera pose at capture; the returned pose is
-/// `camera_se3_object`.
+/// `camera_se3_object`. Equivalent to [`search_object_hypotheses`] over the whole hint area
+/// followed by [`refine_and_verify_object_pose`].
 ///
 /// # Errors
 /// Propagates camera-model construction errors.
-#[allow(clippy::too_many_lines)]
 pub fn detect_object_pose(
     img: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -1030,9 +1032,70 @@ pub fn detect_object_pose(
     hint: &SupportPlaneHint,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
+    let search = search_object_hypotheses(img, assumed, model, world_se3_camera, hint, None, cfg)?;
+    refine_and_verify_object_pose(img, assumed, model, world_se3_camera, &search, cfg)
+}
+
+/// Cold start restricted to an externally supplied image region (ADR 0017): the chamfer
+/// search runs only over support-plane positions whose projected model centre lies inside
+/// `proposal` (and inside the hint area), then goes through the same refinement, dense
+/// verification and ambiguity verdict as [`detect_object_pose`]. A proposal never yields a
+/// pose by itself: if nothing in it verifies, the outcome has no winner.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn detect_object_pose_in_proposal(
+    img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    proposal: &ObjectProposal,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectDetectOutcome> {
+    let search = search_object_hypotheses(
+        img,
+        assumed,
+        model,
+        world_se3_camera,
+        hint,
+        Some(proposal),
+        cfg,
+    )?;
+    refine_and_verify_object_pose(img, assumed, model, world_se3_camera, &search, cfg)
+}
+
+/// Pose hypotheses of the oriented chamfer search on the support plane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectSearchResult {
+    /// Hypotheses kept after non-maximum suppression (`world_se3_object` on the support
+    /// plane, assumed world), best chamfer score first, at most
+    /// [`ObjectTrackerConfig::detect_refine_top`].
+    pub seeds_world_se3_object: Vec<Isometry3<f64>>,
+    /// Chamfer hypotheses evaluated.
+    pub hypotheses: usize,
+}
+
+/// The search half of [`detect_object_pose`]: an oriented chamfer search over `(x, y, yaw)` on
+/// the support plane of `hint`, optionally restricted to an image-space `region`.
+///
+/// With a region, the hint area is first clipped to the back-projection of the region's
+/// outline onto the support plane, and only positions whose projected model centre lies
+/// inside the region are scored. Without one, the search is exactly the one
+/// [`detect_object_pose`] has always run.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn search_object_hypotheses(
+    img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    region: Option<&ObjectProposal>,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectSearchResult> {
     let cam = Cam::new(&assumed.inner().eye_in_hand)?;
-    let dt = oriented_distance(img, cfg.min_gradient * 1.5);
-    let samples = detection_samples(model, 3e-3);
     let cam_se3_world = world_se3_camera.inverse();
     let period = std::f64::consts::TAU / f64::from(model.symmetry.order());
 
@@ -1040,10 +1103,28 @@ pub fn detect_object_pose(
         (p.z > 1e-3).then(|| [cam.fx * p.x / p.z + cam.cx, cam.fy * p.y / p.z + cam.cy])
     };
 
+    // The search box on the support plane: the hint area, clipped to the region's footprint.
+    let (center, half) = match region {
+        None => (hint.search_center_m, hint.search_half_extent_m),
+        Some(r) => match region_footprint(&cam, world_se3_camera, hint, r) {
+            Some(b) => b,
+            // The region does not meet the support plane inside the hint area.
+            None => {
+                return Ok(ObjectSearchResult {
+                    seeds_world_se3_object: Vec::new(),
+                    hypotheses: 0,
+                });
+            }
+        },
+    };
+    let dt = oriented_distance(img, cfg.min_gradient * 1.5);
+    let samples = detection_samples(model, 3e-3);
+    let centre_obj = model.center_obj_m().coords;
+
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let nx = ((2.0 * hint.search_half_extent_m[0] / cfg.detect_step_m).floor() as usize) + 1;
+    let nx = ((2.0 * half[0] / cfg.detect_step_m).floor() as usize) + 1;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ny = ((2.0 * hint.search_half_extent_m[1] / cfg.detect_step_m).floor() as usize) + 1;
+    let ny = ((2.0 * half[1] / cfg.detect_step_m).floor() as usize) + 1;
     let mut scored: Vec<(f32, f64, f64, f64)> = Vec::with_capacity(nx * ny * cfg.detect_yaw_steps);
     for k in 0..cfg.detect_yaw_steps {
         #[allow(clippy::cast_precision_loss)]
@@ -1053,15 +1134,23 @@ pub fn detect_object_pose(
             .iter()
             .map(|s| (rot * s.x_obj, rot * s.tangent_obj))
             .collect();
+        let centre_rot = rot * centre_obj;
         for iy in 0..ny {
             #[allow(clippy::cast_precision_loss)]
-            let y = hint.search_center_m[1] - hint.search_half_extent_m[1]
-                + iy as f64 * cfg.detect_step_m;
+            let y = center[1] - half[1] + iy as f64 * cfg.detect_step_m;
             for ix in 0..nx {
                 #[allow(clippy::cast_precision_loss)]
-                let x = hint.search_center_m[0] - hint.search_half_extent_m[0]
-                    + ix as f64 * cfg.detect_step_m;
+                let x = center[0] - half[0] + ix as f64 * cfg.detect_step_m;
                 let origin = Vector3::new(x, y, hint.world_z_m);
+                if let Some(r) = region {
+                    let pc = cam_se3_world * Point3::from(origin + centre_rot);
+                    if !cam
+                        .project(&pc.coords)
+                        .is_some_and(|u| r.contains(u[0], u[1]))
+                    {
+                        continue;
+                    }
+                }
                 let mut cost = 0.0_f32;
                 for (p, t) in &rotated {
                     let pw = origin + p;
@@ -1099,20 +1188,93 @@ pub fn detect_object_pose(
             }
         }
     }
+    Ok(ObjectSearchResult {
+        seeds_world_se3_object: picked
+            .iter()
+            .map(|&(x, y, yaw)| {
+                Isometry3::from_parts(
+                    Translation3::new(x, y, hint.world_z_m),
+                    UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
+                )
+            })
+            .collect(),
+        hypotheses,
+    })
+}
 
-    let mut refined: Vec<(ObjectTrackOutcome, usize)> = picked
+/// Axis-aligned support-plane box (centre, half extents) of `region`'s outline back-projected
+/// through the assumed camera onto the plane `z = hint.world_z_m`, clipped to the hint area.
+/// `None` when the outline misses the plane or the hint area.
+fn region_footprint(
+    cam: &Cam,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    region: &ObjectProposal,
+) -> Option<([f64; 2], [f64; 2])> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for [u, v] in region.outline_px() {
+        let ray = cam
+            .model
+            .backproject_pixel(&nalgebra::Point2::new(u, v))
+            .direction;
+        let d = world_se3_camera.rotation * ray;
+        let o = world_se3_camera.translation.vector;
+        if d.z.abs() < 1e-9 {
+            return None;
+        }
+        let t = (hint.world_z_m - o.z) / d.z;
+        if t <= 0.0 {
+            return None;
+        }
+        let p = o + d * t;
+        for i in 0..2 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    let mut center = [0.0; 2];
+    let mut half = [0.0; 2];
+    for i in 0..2 {
+        let a = lo[i].max(hint.search_center_m[i] - hint.search_half_extent_m[i]);
+        let b = hi[i].min(hint.search_center_m[i] + hint.search_half_extent_m[i]);
+        if b < a || a.is_nan() || b.is_nan() {
+            return None;
+        }
+        center[i] = 0.5 * (a + b);
+        half[i] = 0.5 * (b - a);
+    }
+    Some((center, half))
+}
+
+/// The verification half of [`detect_object_pose`]: refine every seed with the tracker,
+/// re-check each refined pose against dense model-edge samples, test the near-symmetric
+/// copies of the best pose of a near-cyclic model, rank, and decide whether the best is a
+/// clear winner (see the module docs).
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn refine_and_verify_object_pose(
+    img: &Image<u8>,
+    assumed: &AssumedCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    search: &ObjectSearchResult,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectDetectOutcome> {
+    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
+    let cam_se3_world = world_se3_camera.inverse();
+    let hypotheses = search.hypotheses;
+    let mut refined: Vec<(ObjectTrackOutcome, usize)> = search
+        .seeds_world_se3_object
         .iter()
-        .map(|&(x, y, yaw)| {
-            let world_se3_obj = Isometry3::from_parts(
-                Translation3::new(x, y, hint.world_z_m),
-                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
-            );
+        .map(|world_se3_obj| {
             let prior = cam_se3_world * world_se3_obj;
             let out = track_with_cam(img, &cam, model, &prior, cfg, cfg.passes);
             let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
             (out, misses)
         })
         .collect();
+    let mut n_refined = refined.len();
     // Rank by unexplained model edges (dense), then by the tracker score.
     let rank = |v: &mut Vec<(ObjectTrackOutcome, usize)>| {
         v.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.score().total_cmp(&a.0.score())));
@@ -1141,6 +1303,7 @@ pub fn detect_object_pose(
             let out = track_with_cam(img, &cam, model, &prior, &tight, 2);
             let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
             refined.push((out, misses));
+            n_refined += 1;
         }
         rank(&mut refined);
     }
@@ -1154,6 +1317,7 @@ pub fn detect_object_pose(
             runner_up_misses: None,
             ambiguous: false,
             hypotheses,
+            refined: n_refined,
         });
     };
     let sym = model.symmetry_transforms();
@@ -1193,6 +1357,7 @@ pub fn detect_object_pose(
         runner_up_misses,
         ambiguous,
         hypotheses,
+        refined: n_refined,
     })
 }
 

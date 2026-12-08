@@ -10,6 +10,7 @@ pub mod object_pose;
 pub mod part_pose;
 pub mod prior;
 pub mod reacquire;
+pub mod scene_understanding;
 mod segment;
 pub mod stereo;
 mod util;
@@ -29,8 +30,9 @@ pub use laser3d::{
 };
 pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
-    ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint, detect_object_pose,
-    track_object_pose,
+    ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
+    detect_object_pose, detect_object_pose_in_proposal, refine_and_verify_object_pose,
+    search_object_hypotheses, track_object_pose,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{
@@ -43,6 +45,9 @@ pub use reacquire::{
     GlobalContourModel, GlobalPoseProposal, GlobalVerifyOutcome, HierarchicalTrackOutcome,
     ReacquireConfig, build_global_contour_model, find_global_proposal, shift_curve_table_mm,
     track_hierarchical_edge, verify_global_proposal,
+};
+pub use scene_understanding::{
+    SceneUnderstanding, understand_with_proposals, understand_without_proposals,
 };
 pub use stereo::{
     CalibratedStereoPair, StereoCalibrationWatchdog, StereoContourAcquisition, StereoEdgeConfig,
