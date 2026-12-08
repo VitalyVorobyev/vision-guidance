@@ -42,3 +42,26 @@ fn contour_covariance_is_calibrated_on_nominal_and_small_mismatch() {
         "mismatch NEES={cal_nees:.3} should be well-calibrated in [0.05, 2.5]"
     );
 }
+
+#[test]
+fn glare_covariance_is_well_calibrated_without_overconfidence() {
+    let glare_cfg = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
+    let glare_log = run_scenario(&glare_cfg).unwrap();
+    let glare_nees = glare_log.summary.nees_mean.expect("NEES populated");
+    let glare_cov95 = glare_log
+        .summary
+        .uncertainty_coverage_95_pct
+        .expect("Lat Cov95 populated");
+    eprintln!(
+        "E4 specular_glare T1: nees={glare_nees:.3} lat_cov95={glare_cov95:.1}% ct_rms={:.3}mm",
+        glare_log.summary.cross_track_rms_mm
+    );
+    assert!(
+        glare_nees <= 1.2,
+        "expected calibrated glare NEES <= 1.2, got {glare_nees:.3}"
+    );
+    assert!(
+        glare_cov95 >= 80.0,
+        "expected glare Lat Cov95 >= 80%, got {glare_cov95:.1}%"
+    );
+}
