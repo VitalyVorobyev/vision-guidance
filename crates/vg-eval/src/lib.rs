@@ -48,8 +48,8 @@ pub use replay_dataset::{
     write_synthetic_replay_dataset,
 };
 pub use runner::{
-    InitialSceneState, RunnerKind, UPSTREAM_PINS, editable_preset, resolve_initial_scene,
-    run_scenario, run_scenario_with, run_sweep, runner_kind,
+    InitialSceneState, RunnerKind, UPSTREAM_GIT_PINS, UPSTREAM_PINS, editable_preset,
+    resolve_initial_scene, run_scenario, run_scenario_with, run_sweep, runner_kind,
 };
 pub use scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,

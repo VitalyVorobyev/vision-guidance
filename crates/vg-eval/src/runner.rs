@@ -30,8 +30,25 @@ use crate::wall_clock::WallClock;
 use vg_core::Pose2D;
 use vg_sim::Surface3D;
 
-/// Pinned upstream revisions recorded inside every [`ExperimentLog`].
+/// Pinned upstream revisions recorded inside every [`ExperimentLog`] (`upstream_pins`).
+///
+/// Short forms of the `etendue` and `vision-metrology` entries of [`UPSTREAM_GIT_PINS`].
+/// `calib-light-physics` is pinned too but is not in this string: adding it changes the
+/// `upstream_pins` value of every log and therefore every golden log hash, so it waits
+/// for a deliberate re-bless.
 pub const UPSTREAM_PINS: &str = "etendue@c412a90,vision-metrology@74faeee";
+
+/// Every Git dependency pinned in the root `Cargo.toml`, as `(repository, full revision)`.
+///
+/// `tests/upstream_pins.rs` checks this list, and [`UPSTREAM_PINS`], against `Cargo.lock`.
+pub const UPSTREAM_GIT_PINS: [(&str, &str); 3] = [
+    ("etendue", "c412a90574de95efd1d8cfc2fd1e78f7bac01d85"),
+    (
+        "vision-metrology",
+        "74faeee364c224157bedd55f5e2b4fac999c64e2",
+    ),
+    ("calib-light", "d9c4e32a0ae15a95e23780001ed8a190f4ceadc0"),
+];
 
 fn setpoint_target_points_m() -> Vec<[f64; 3]> {
     vec![
