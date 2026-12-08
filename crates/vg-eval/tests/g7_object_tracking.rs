@@ -212,50 +212,6 @@ fn tracker_covariance_is_calibrated_over_noise_seeds() {
     }
 }
 
-#[test]
-#[ignore = "debug probe"]
-fn probe_track_from_truth() {
-    let rig = rig();
-    for id in [
-        WorkpieceAssetId::DomeFixture,
-        WorkpieceAssetId::BeadSnowflake,
-    ] {
-        let model = ObjectModel::builtin(id);
-        let obj = world_se3_object(&rig, 0.0, 0.0, 17.0, 5.0);
-        let cam = camera_over(&rig, model, &obj, 0.30);
-        let truth = cam.inverse() * obj;
-        let img = render(&rig, model, &obj, &cam, 5);
-        for iters in [0usize, 1, 6] {
-            let cfg = ObjectTrackerConfig {
-                iterations: iters,
-                ..ObjectTrackerConfig::default()
-            };
-            let out = track_object_pose(&img, &rig.calib, model, &truth, &cfg).unwrap();
-            let (ep, er) = pose_error(model, &out.camera_se3_object, &truth);
-            let d = out.camera_se3_object.translation.vector - truth.translation.vector;
-            let sig: Vec<String> = (0..6)
-                .map(|i| {
-                    format!(
-                        "{:.3}",
-                        out.covariance[i][i].sqrt() * if i < 3 { 1e3 } else { 57.2958 }
-                    )
-                })
-                .collect();
-            eprintln!(
-                "   dp cam [mm] {:.3} {:.3} {:.3}; sigma [mm,deg] {}",
-                d.x * 1e3,
-                d.y * 1e3,
-                d.z * 1e3,
-                sig.join(" ")
-            );
-            eprintln!(
-                "{id:?} iters {iters}: err {ep:.3} mm / {er:.3} deg, inl {:.2} res {:.2} n {} in-view {:.2}",
-                out.inlier_ratio, out.residual_px, out.n_samples, out.in_view_ratio
-            );
-        }
-    }
-}
-
 /// Cold-start detection over seeded random placements: the snowflake's yaw must come out right
 /// (the two-bead short tip breaks the near-60° symmetry) or be reported ambiguous, never wrong
 /// and confident.
