@@ -87,6 +87,17 @@ pub enum EdgeKind {
     Albedo,
 }
 
+/// Which side of an albedo edge carries the brighter material, relative to the chain direction
+/// seen from the object's `+Z`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrightSide {
+    /// Brighter material on the left of the chain direction.
+    Left,
+    /// Brighter material on the right.
+    Right,
+}
+
 /// A polyline of model edges in the object frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EdgeChain {
@@ -94,6 +105,9 @@ pub struct EdgeChain {
     pub kind: EdgeKind,
     /// Whether the last point connects back to the first.
     pub closed: bool,
+    /// Polarity of an albedo edge (`None` for geometric edges, whose contrast depends on
+    /// lighting and background).
+    pub bright_side: Option<BrightSide>,
     /// Chain vertices in the object frame (metres).
     pub points_obj_m: Vec<Vector3<f64>>,
 }
@@ -196,6 +210,8 @@ struct RawPrimitive {
 struct RawEdge {
     kind: EdgeKind,
     closed: bool,
+    #[serde(default)]
+    bright_side: Option<BrightSide>,
     points_um: Vec<[i64; 3]>,
 }
 
@@ -279,6 +295,7 @@ impl ObjectModel {
                 .map(|e| EdgeChain {
                     kind: e.kind,
                     closed: e.closed,
+                    bright_side: e.bright_side,
                     points_obj_m: e.points_um.into_iter().map(um).collect(),
                 })
                 .collect(),
@@ -409,6 +426,13 @@ mod tests {
         let snow = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
         assert_eq!(snow.symmetry.order(), 1);
         assert!(snow.edge_length_m(EdgeKind::Albedo) > 0.05);
+        assert!(
+            snow.edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Albedo)
+                .all(|e| e.bright_side.is_some()),
+            "every albedo edge has a polarity"
+        );
     }
 
     #[test]

@@ -214,6 +214,29 @@ impl DepthRaster {
         }
     }
 
+    /// Whether a camera-frame point is not hidden at its own pixel: the nearest pixel is empty
+    /// or its surface is no closer than `tol_m` in front of the point. Use on a full-resolution
+    /// raster; points on silhouette edges land on either the object or the background, both
+    /// of which count as visible.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    pub fn is_unoccluded(&self, p_cam: &Vector3<f64>, tol_m: f64) -> bool {
+        if p_cam.z <= 0.0 {
+            return false;
+        }
+        let u = (self.intr.fx * p_cam.x / p_cam.z + self.intr.cx).round();
+        let v = (self.intr.fy * p_cam.y / p_cam.z + self.intr.cy).round();
+        if u < 0.0 || v < 0.0 {
+            return true;
+        }
+        self.depth_at(u as usize, v as usize)
+            .is_none_or(|d| p_cam.z <= d + tol_m)
+    }
+
     /// Whether a camera-frame point is not hidden behind the rasterised surface. A point is
     /// visible when it is in front of the camera and no surface in the 3×3 pixel
     /// neighbourhood is closer by more than `tol_m` (edges lie exactly on faces, so a pure
@@ -309,6 +332,9 @@ mod tests {
         assert!(!r.is_visible(&Vector3::new(0.0, 0.0, 0.45), 1e-3));
         // Off the square: nothing occludes it.
         assert!(r.is_visible(&Vector3::new(0.1, 0.0, 0.6), 1e-3));
+        assert!(r.is_unoccluded(&Vector3::new(0.0, 0.0, 0.4005), 1e-3));
+        assert!(!r.is_unoccluded(&Vector3::new(0.0, 0.0, 0.45), 1e-3));
+        assert!(r.is_unoccluded(&Vector3::new(0.1, 0.0, 0.6), 1e-3));
         let q = intr.scaled(0.25);
         assert_eq!((q.width, q.height), (50, 50));
     }

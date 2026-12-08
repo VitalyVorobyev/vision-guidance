@@ -12,12 +12,14 @@
 //!   perturbation, as [`vg_core::ObjectPoseObservation`] documents).
 //! * [`detect_object_pose`] is the cold start: an oriented chamfer search over `(x, y, yaw)`
 //!   on the task-known support plane, the best few hypotheses refined by the tracker, and an
-//!   explicit ambiguity verdict when the two best distinct poses score alike.
+//!   explicit ambiguity verdict: every refined pose is re-checked with dense edge samples, and
+//!   the result is ambiguous unless the best distinct runner-up leaves clearly more model
+//!   edges unexplained.
 
 use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel, ObjectPrimitive,
+    BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel, ObjectPrimitive,
     ObjectTrackState, RasterIntrinsics,
 };
 use vision_metrology::Image;
@@ -34,8 +36,11 @@ pub struct ObjectTrackerConfig {
     pub max_samples: usize,
     /// Half length of the first normal search (px).
     pub search_radius_px: f64,
-    /// Half length of the second (re-sampled) normal search (px).
+    /// Half length of the last (re-sampled) normal search (px); passes in between halve the
+    /// radius from `search_radius_px` down to this.
     pub refine_radius_px: f64,
+    /// Search passes (each re-samples the visible edges at the current pose).
+    pub passes: usize,
     /// Minimum gradient magnitude of an edge candidate (DN/px).
     pub min_gradient: f64,
     /// Gauss–Newton iterations per search pass.
@@ -48,6 +53,12 @@ pub struct ObjectTrackerConfig {
     pub min_scale_px: f64,
     /// Covariance calibration factor `κ` (accounts for correlated edge samples).
     pub covariance_scale: f64,
+    /// Model-and-scene accuracy floor on the object position (m, per axis), added to the
+    /// covariance: CAD dimensions, cast shadows and blur bias edge positions by amounts
+    /// image noise does not reveal.
+    pub floor_pos_m: f64,
+    /// Accuracy floor on the object orientation about its own origin (rad, per axis).
+    pub floor_rot_rad: f64,
     /// Below this inlier ratio the track is `Degraded`.
     pub degraded_inlier_ratio: f64,
     /// Above this residual RMS the track is `Degraded` (px).
@@ -62,8 +73,14 @@ pub struct ObjectTrackerConfig {
     pub detect_yaw_steps: usize,
     /// Detection: hypotheses refined by the tracker.
     pub detect_refine_top: usize,
-    /// Detection: best/runner-up score ratio below which the result is ambiguous.
-    pub ambiguity_ratio: f64,
+    /// Detection: image spacing of the dense verification samples (px).
+    pub verify_spacing_px: f64,
+    /// Detection: a model edge sample is explained when an image edge lies within this
+    /// distance of it (px).
+    pub verify_tolerance_px: f64,
+    /// Detection: the runner-up must miss at least this many more verification samples than
+    /// the best hypothesis, or the result is ambiguous.
+    pub ambiguity_min_miss_gap: usize,
 }
 
 impl Default for ObjectTrackerConfig {
@@ -71,14 +88,17 @@ impl Default for ObjectTrackerConfig {
         Self {
             sample_spacing_px: 6.0,
             max_samples: 400,
-            search_radius_px: 12.0,
-            refine_radius_px: 5.0,
+            search_radius_px: 20.0,
+            refine_radius_px: 4.0,
+            passes: 3,
             min_gradient: 6.0,
             iterations: 6,
             huber_k: 1.5,
             tukey_c: 4.685,
             min_scale_px: 0.35,
             covariance_scale: 4.0,
+            floor_pos_m: 0.25e-3,
+            floor_rot_rad: 0.1_f64.to_radians(),
             degraded_inlier_ratio: 0.6,
             degraded_residual_px: 1.5,
             lost_inlier_ratio: 0.35,
@@ -86,7 +106,9 @@ impl Default for ObjectTrackerConfig {
             detect_step_m: 0.004,
             detect_yaw_steps: 24,
             detect_refine_top: 5,
-            ambiguity_ratio: 1.15,
+            verify_spacing_px: 2.0,
+            verify_tolerance_px: 1.5,
+            ambiguity_min_miss_gap: 6,
         }
     }
 }
@@ -151,8 +173,12 @@ pub struct SupportPlaneHint {
 pub struct ObjectDetectOutcome {
     /// Best refined hypothesis, if any converged.
     pub best: Option<ObjectTrackOutcome>,
-    /// Score of the best distinct runner-up (0 when none).
+    /// Tracker score of the best distinct runner-up (0 when none).
     pub runner_up_score: f64,
+    /// Dense verification samples of the best pose without an image edge nearby.
+    pub best_misses: usize,
+    /// The same count for the best distinct runner-up.
+    pub runner_up_misses: Option<usize>,
     /// Best and runner-up are too close to call.
     pub ambiguous: bool,
     /// Chamfer hypotheses evaluated.
@@ -315,6 +341,40 @@ fn search_normal(
 struct Sample {
     x_obj: Vector3<f64>,
     tangent_obj: Vector3<f64>,
+    /// Object-frame direction towards the brighter material of an albedo edge.
+    bright_obj: Option<Vector3<f64>>,
+}
+
+/// Object-frame direction towards the bright side of a chain segment (seen from `+Z`).
+fn bright_direction(side: Option<BrightSide>, tangent: &Vector3<f64>) -> Option<Vector3<f64>> {
+    let left = Vector3::new(-tangent.y, tangent.x, 0.0).try_normalize(1e-12)?;
+    side.map(|s| match s {
+        BrightSide::Left => left,
+        BrightSide::Right => -left,
+    })
+}
+
+/// Expected sign of the intensity derivative along the image normal `n` at `xc` (`+1` when
+/// the bright side lies along `+n`), or `None` for edges without a known polarity.
+fn expected_polarity(
+    cam: &Cam,
+    xc: &Vector3<f64>,
+    bright_c: Option<Vector3<f64>>,
+    u: [f64; 2],
+    n: [f64; 2],
+) -> Option<f64> {
+    let b = bright_c?;
+    let v = cam.project(&(xc + b * 0.5e-3))?;
+    let d = n[0] * (v[0] - u[0]) + n[1] * (v[1] - u[1]);
+    (d.abs() > 1e-6).then_some(d.signum())
+}
+
+/// Keep only candidates whose gradient sign matches the expected polarity.
+fn with_polarity(cands: Vec<(f64, f64)>, polarity: Option<f64>) -> Vec<(f64, f64)> {
+    match polarity {
+        Some(sign) => cands.into_iter().filter(|c| c.1 * sign > 0.0).collect(),
+        None => cands,
+    }
 }
 
 fn skew_mul(v: &Vector3<f64>, row: &[f64; 3]) -> [f64; 3] {
@@ -331,14 +391,15 @@ fn visible_samples(
     cam_se3_obj: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
 ) -> (Vec<Sample>, usize) {
-    let mut raster = DepthRaster::new(cam.raster(0.25));
+    let mut raster = DepthRaster::new(cam.raster(1.0));
     raster.rasterize(cam_se3_obj, &model.positions_obj_m, &model.triangles, 0.02);
     let to_cam =
         |p: &Vector3<f64>| cam_se3_obj.transform_vector(p) + cam_se3_obj.translation.vector;
-    let tol = |z: f64| 1.5e-3 + 0.004 * z;
+    let tol = |z: f64| 1.0e-3 + 0.002 * z;
 
     // Total projected length, to spread the sample budget.
-    let mut segs: Vec<(Vector3<f64>, Vector3<f64>, f64, usize)> = Vec::new();
+    type Seg = (Vector3<f64>, Vector3<f64>, f64, usize, Option<BrightSide>);
+    let mut segs: Vec<Seg> = Vec::new();
     let mut total_px = 0.0;
     for (chain_id, chain) in model.edges.iter().enumerate() {
         for (a, b) in chain.segments() {
@@ -347,7 +408,7 @@ fn visible_samples(
             };
             let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
             total_px += len;
-            segs.push((a, b, len, chain_id));
+            segs.push((a, b, len, chain_id, chain.bright_side));
         }
     }
     // Silhouette of spherical caps: a circle on the sphere, recomputed for this pose.
@@ -390,7 +451,7 @@ fn visible_samples(
             {
                 let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
                 total_px += len;
-                segs.push((q, p_obj, len, chain_id));
+                segs.push((q, p_obj, len, chain_id, None));
             }
             prev = Some(p_obj);
         }
@@ -405,7 +466,7 @@ fn visible_samples(
     let mut in_image = 0;
     let mut current_chain = usize::MAX;
     let mut next_at = 0.0;
-    for (a, b, len, chain) in segs {
+    for (a, b, len, chain, side) in segs {
         if chain != current_chain {
             current_chain = chain;
             next_at = 0.5 * spacing;
@@ -415,7 +476,7 @@ fn visible_samples(
             let x = a + tangent * (next_at / len);
             next_at += spacing;
             let xc = to_cam(&x);
-            if !raster.is_visible(&xc, tol(xc.z)) {
+            if !raster.is_unoccluded(&xc, tol(xc.z)) {
                 continue;
             }
             if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
@@ -424,6 +485,7 @@ fn visible_samples(
             out.push(Sample {
                 x_obj: x,
                 tangent_obj: tangent,
+                bright_obj: bright_direction(side, &tangent),
             });
         }
         next_at -= len;
@@ -483,7 +545,14 @@ pub fn track_object_pose(
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectTrackOutcome> {
     let cam = Cam::new(camera)?;
-    Ok(track_with_cam(img, &cam, model, prior_cam_se3_obj, cfg, 2))
+    Ok(track_with_cam(
+        img,
+        &cam,
+        model,
+        prior_cam_se3_obj,
+        cfg,
+        cfg.passes,
+    ))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -498,11 +567,8 @@ fn track_with_cam(
     let mut pose = *prior;
     let mut last = None;
     for pass in 0..passes {
-        let radius = if pass == 0 {
-            cfg.search_radius_px
-        } else {
-            cfg.refine_radius_px
-        };
+        #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+        let radius = (cfg.search_radius_px * 0.5_f64.powi(pass as i32)).max(cfg.refine_radius_px);
         let (samples, in_image) = visible_samples(model, cam, &pose, cfg);
         let to_cam =
             |t: &Isometry3<f64>, p: &Vector3<f64>| t.transform_vector(p) + t.translation.vector;
@@ -515,7 +581,12 @@ fn track_with_cam(
                 if !cam.inside(u0, 2.0) {
                     return None;
                 }
-                let cands = search_normal(img, u0, normal, radius, cfg.min_gradient);
+                let bright_c = s.bright_obj.map(|b| pose.transform_vector(&b));
+                let polarity = expected_polarity(cam, &xc, bright_c, u0, normal);
+                let cands = with_polarity(
+                    search_normal(img, u0, normal, radius, cfg.min_gradient),
+                    polarity,
+                );
                 Some(Measured {
                     sample: *s,
                     u0,
@@ -633,8 +704,9 @@ fn track_with_cam(
         } else {
             scale * scale
         };
+        let floor = floor_covariance(&pose, cfg.floor_pos_m, cfg.floor_rot_rad);
         let cov = info.try_inverse().map_or([[1.0; 6]; 6], |inv| {
-            let c = inv * (cfg.covariance_scale * sigma2);
+            let c = inv * (cfg.covariance_scale * sigma2) + floor;
             let mut out = [[0.0; 6]; 6];
             for (r, row) in out.iter_mut().enumerate() {
                 for (k, v) in row.iter_mut().enumerate() {
@@ -684,9 +756,66 @@ fn track_with_cam(
     last.expect("at least one pass")
 }
 
+/// Dense check of a solved pose: `(visible samples, samples without an image edge within
+/// `verify_tolerance_px`)`.
+fn verify_misses(
+    img: &Image<u8>,
+    cam: &Cam,
+    model: &ObjectModel,
+    pose: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+) -> (usize, usize) {
+    let dense = ObjectTrackerConfig {
+        sample_spacing_px: cfg.verify_spacing_px,
+        max_samples: 4000,
+        ..*cfg
+    };
+    let (samples, _) = visible_samples(model, cam, pose, &dense);
+    let mut misses = 0;
+    let mut n = 0;
+    for smp in &samples {
+        let xc = pose.transform_vector(&smp.x_obj) + pose.translation.vector;
+        let tc = pose.transform_vector(&smp.tangent_obj);
+        let Some((u, normal)) = image_normal(cam, &xc, &tc) else {
+            continue;
+        };
+        if !cam.inside(u, 3.0) {
+            continue;
+        }
+        n += 1;
+        let bright_c = smp.bright_obj.map(|b| pose.transform_vector(&b));
+        let polarity = expected_polarity(cam, &xc, bright_c, u, normal);
+        let cands = with_polarity(
+            search_normal(
+                img,
+                u,
+                normal,
+                cfg.verify_tolerance_px + 1.0,
+                cfg.min_gradient,
+            ),
+            polarity,
+        );
+        if !cands.iter().any(|c| c.0.abs() <= cfg.verify_tolerance_px) {
+            misses += 1;
+        }
+    }
+    (n, misses)
+}
+
+/// Object-centred accuracy floor (`σ_p` per axis at the object origin, `σ_r` about it) as a
+/// camera-frame left-perturbation covariance: `δθ = b`, `δp = a + [t]×·b`.
+fn floor_covariance(cam_se3_obj: &Isometry3<f64>, sigma_p: f64, sigma_r: f64) -> Matrix6<f64> {
+    let t = cam_se3_obj.translation.vector;
+    let mut m = Matrix6::<f64>::identity();
+    m.fixed_view_mut::<3, 3>(0, 3).copy_from(&t.cross_matrix());
+    let (vp, vr) = (sigma_p * sigma_p, sigma_r * sigma_r);
+    let d = Matrix6::from_diagonal(&Vector6::new(vp, vp, vp, vr, vr, vr));
+    m * d * m.transpose()
+}
+
 fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<[[f32; 2]; 2]> {
     let to_cam = |p: &Vector3<f64>| pose.transform_vector(p) + pose.translation.vector;
-    let mut raster = DepthRaster::new(cam.raster(0.25));
+    let mut raster = DepthRaster::new(cam.raster(0.5));
     raster.rasterize(pose, &model.positions_obj_m, &model.triangles, 0.02);
     let mut out = Vec::new();
     for chain in &model.edges {
@@ -863,6 +992,7 @@ fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
                 out.push(Sample {
                     x_obj: a + t * f,
                     tangent_obj: t,
+                    bright_obj: None,
                 });
             }
         }
@@ -956,7 +1086,7 @@ pub fn detect_object_pose(
         }
     }
 
-    let mut refined: Vec<ObjectTrackOutcome> = picked
+    let mut refined: Vec<(ObjectTrackOutcome, usize)> = picked
         .iter()
         .map(|&(x, y, yaw)| {
             let world_se3_obj = Isometry3::from_parts(
@@ -964,17 +1094,51 @@ pub fn detect_object_pose(
                 UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
             );
             let prior = cam_se3_world * world_se3_obj;
-            let mut out = track_with_cam(img, &cam, model, &prior, cfg, 2);
+            let mut out = track_with_cam(img, &cam, model, &prior, cfg, cfg.passes);
             out.state = ObjectTrackState::Detecting;
-            out
+            let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
+            (out, misses)
         })
         .collect();
-    refined.sort_by(|a, b| b.score().total_cmp(&a.score()));
+    // Rank by unexplained model edges (dense), then by the tracker score.
+    let rank = |v: &mut Vec<(ObjectTrackOutcome, usize)>| {
+        v.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.score().total_cmp(&a.0.score())));
+    };
+    rank(&mut refined);
+    // A near-symmetric model (the snowflake's six arms) must have every near-symmetric copy of
+    // the best pose tested explicitly: only the small symmetry-breaking feature tells them
+    // apart, and the chamfer top-k need not contain the right one.
+    if let vg_core::ObjectSymmetry::None {
+        near_cyclic: Some(n),
+    } = model.symmetry
+        && n > 1
+        && let Some((best, _)) = refined.first().cloned()
+    {
+        let tight = ObjectTrackerConfig {
+            search_radius_px: cfg.refine_radius_px * 2.0,
+            ..*cfg
+        };
+        for k in 1..n {
+            let rot = UnitQuaternion::from_axis_angle(
+                &Vector3::z_axis(),
+                std::f64::consts::TAU * f64::from(k) / f64::from(n),
+            );
+            let prior =
+                best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
+            let mut out = track_with_cam(img, &cam, model, &prior, &tight, 2);
+            out.state = ObjectTrackState::Detecting;
+            let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
+            refined.push((out, misses));
+        }
+        rank(&mut refined);
+    }
 
-    let Some(best) = refined.first().cloned() else {
+    let Some((best, best_misses)) = refined.first().cloned() else {
         return Ok(ObjectDetectOutcome {
             best: None,
             runner_up_score: 0.0,
+            best_misses: 0,
+            runner_up_misses: None,
             ambiguous: false,
             hypotheses,
         });
@@ -986,16 +1150,18 @@ pub fn detect_object_pose(
             d.translation.vector.norm() > 0.005 || d.rotation.angle() > 10f64.to_radians()
         })
     };
-    let runner_up_score = refined
-        .iter()
-        .skip(1)
-        .filter(|o| distinct(o))
-        .map(ObjectTrackOutcome::score)
-        .fold(0.0, f64::max);
-    let ambiguous = runner_up_score > 0.0 && best.score() < cfg.ambiguity_ratio * runner_up_score;
+    let runner = refined.iter().skip(1).find(|(o, _)| distinct(o));
+    let runner_up_score = runner.map_or(0.0, |(o, _)| o.score());
+    let runner_up_misses = runner.map(|(_, m)| *m);
+    // Paired evidence: the hypotheses share most samples (and their misses), so the gap in
+    // unexplained edges is what separates them.
+    let ambiguous =
+        runner_up_misses.is_some_and(|rm| rm < best_misses + cfg.ambiguity_min_miss_gap);
     Ok(ObjectDetectOutcome {
         best: Some(best),
         runner_up_score,
+        best_misses,
+        runner_up_misses,
         ambiguous,
         hypotheses,
     })

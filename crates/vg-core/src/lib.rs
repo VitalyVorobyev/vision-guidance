@@ -15,7 +15,7 @@ pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
 pub use object_model::{
-    EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
+    BrightSide, EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
     WorkpieceAssetId,
 };
 pub use rng::DeterministicRng;
