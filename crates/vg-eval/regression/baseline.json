@@ -762,6 +762,48 @@
       }
     },
     {
+      "id": "g7_clutter_classical",
+      "category": "showcase",
+      "seed": 776,
+      "passed": false,
+      "wall_ms": 2102.6953750000002,
+      "metrics": {
+        "estimate_rms_deg": 35.8727951397118,
+        "estimate_rms_mm": 174.510756149587,
+        "follow_p95_mm": 173.80614698124526,
+        "follow_rms_deg": 35.84841963818785,
+        "follow_rms_mm": 173.64836948645086,
+        "fov_exit_steps": 376.0,
+        "lock_time_s": 0.49,
+        "lost_after_lock": 0.0,
+        "nees_mean": 87411.16985046337,
+        "scene_found_correct": 0.0,
+        "symmetry_flips": 0.0,
+        "understand_latency_s": 0.48539999999999994
+      }
+    },
+    {
+      "id": "g7_clutter_proposals",
+      "category": "showcase",
+      "seed": 776,
+      "passed": true,
+      "wall_ms": 1614.294375,
+      "metrics": {
+        "estimate_rms_deg": 0.1567571312252772,
+        "estimate_rms_mm": 0.20649808690152022,
+        "follow_p95_mm": 1.2179119664567146,
+        "follow_rms_deg": 0.16418027758715303,
+        "follow_rms_mm": 0.577075451800886,
+        "fov_exit_steps": 0.0,
+        "lock_time_s": 0.22,
+        "lost_after_lock": 0.0,
+        "nees_mean": 0.7220379256329368,
+        "scene_found_correct": 1.0,
+        "symmetry_flips": 0.0,
+        "understand_latency_s": 0.21989599999999998
+      }
+    },
+    {
       "id": "mc:g1_pose_reach_nominal",
       "category": "showcase",
       "seed": 1000,
