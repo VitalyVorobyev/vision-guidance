@@ -11,6 +11,13 @@ no decimation), so crease edges, albedo boundaries and analytic primitives stay 
   aperture discs (about 5k triangles); no exact symmetry (the two-bead short tip breaks the
   near-60° symmetry).
 
+``turned_housing`` is mesh-derived instead: ``scripts/make_turned_housing_stl.py`` writes its
+STL and ``scripts/import_workpiece_mesh.py`` (headless Blender for the decimation) imports it.
+Without ``--check`` this script runs both. ``--check`` needs no Blender, so it verifies only
+the Blender-free part: the crease chains, symmetry, material and contour settings are
+recomputed from the generated STL and compared; the decimated tracker and render meshes are
+only checked for well-formedness (indices, normals, the 5,000-triangle budget).
+
 Output: ``assets/workpieces/<id>/model.json`` (schema ``vg-object-model/1``), positions in
 integer micrometres in the object frame (origin at the underside, +Z up; see landmarks.json).
 
@@ -427,6 +434,74 @@ def dump_rows(doc: dict) -> str:
 
 BUILDERS = {"dome_fixture": build_dome, "bead_snowflake": build_snowflake}
 
+# Mesh-derived built-ins: object id -> generator module (``stl_bytes(housing())``).
+IMPORTED = ("turned_housing",)
+
+
+def imported_args(object_id: str, out_dir: Path, stl: Path):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import import_workpiece_mesh as importer  # noqa: PLC0415
+
+    return importer, importer.parser().parse_args([str(stl), "--slug", object_id, "--out-dir", str(out_dir)])
+
+
+def generated_stl() -> bytes:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import make_turned_housing_stl as gen  # noqa: PLC0415
+
+    return gen.stl_bytes(gen.housing())
+
+
+def check_imported(object_id: str) -> list[str]:
+    """Problems with a committed mesh-derived model (Blender-free checks, see the docs)."""
+    importer, args = imported_args(object_id, ASSETS, Path(f"{object_id}.stl"))
+    core = importer.core
+    doc = json.loads((ASSETS / object_id / "model.json").read_text())
+    problems = []
+    corners = core.to_object_frame(core.read_stl(generated_stl()), 1.0, args.up, args.origin)
+    full, chains, _ = importer.blender_free_part(corners, args)
+    expected = {
+        "schema": SCHEMA,
+        "object_id": object_id,
+        "edges": core.edge_rows(chains),
+        "symmetry": importer.choose_symmetry(full, args),
+        "materials": [{"name": "default", "albedo": args.albedo, "roughness": args.roughness,
+                       "specular": args.specular}],
+        "occluding_contours": {"smooth_max_deg": args.crease_deg, "open_edges": False},
+        "primitives": [],
+        "landmarks_um": {},
+    }
+    for key, value in expected.items():
+        if doc.get(key) != value:
+            problems.append(f"{key} differs from the importer's")
+    for name, mesh in (("tracker", doc), ("render_mesh", doc.get("render_mesh", {}))):
+        pos, tris = mesh.get("positions_um", []), mesh.get("triangles", [])
+        if not tris or any(not 0 <= i < len(pos) for t in tris for i in t):
+            problems.append(f"{name}: empty or out-of-range triangles")
+        if len(mesh.get("face_material", [])) != len(tris):
+            problems.append(f"{name}: face_material length")
+    if not len(doc["triangles"]) < importer.TRIANGLE_BUDGET:
+        problems.append("tracker mesh over the triangle budget")
+    rm = doc.get("render_mesh", {})
+    if len(rm.get("normals_e4", [])) != len(rm.get("positions_um", [])):
+        problems.append("render_mesh: one normal per vertex expected")
+    if not (ASSETS / object_id / f"{object_id}.glb").exists():
+        problems.append("missing GLB")
+    return problems
+
+
+def import_builtin(object_id: str) -> None:
+    """Regenerate a mesh-derived built-in (needs Blender)."""
+    import subprocess  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stl = Path(tmp) / f"{object_id}.stl"
+        stl.write_bytes(generated_stl())
+        cmd = [sys.executable, str(ROOT / "scripts" / "import_workpiece_mesh.py"), str(stl),
+               "--slug", object_id, "--out-dir", str(ASSETS)]
+        subprocess.run(cmd, check=True)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -448,6 +523,13 @@ def main() -> int:
             out.write_text(text)
             print(f"{object_id}: {len(mesh.positions)} vertices, {len(mesh.triangles)} triangles, "
                   f"{len(mesh.edges)} edge chains -> {out.relative_to(ROOT)}")
+    for object_id in IMPORTED:
+        if args.check:
+            problems = check_imported(object_id)
+            if problems:
+                stale.append(f"{object_id} ({'; '.join(problems)})")
+        else:
+            import_builtin(object_id)
     if stale:
         print("stale models (run scripts/build_workpiece_models.py):", ", ".join(stale), file=sys.stderr)
         return 1
