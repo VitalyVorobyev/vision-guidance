@@ -394,7 +394,7 @@ pose-based path ends 3.0 mm away.
 Otsu fails as soon as the background contains something as bright as the part. The
 general remedy is to separate *where the object is* from *where exactly its edge is*: a
 coarse *prior* from any source, followed by the same subpixel refinement.
-`crates/vg-perception/src/prior.rs` defines the interface (`RegionPriorProvider`
+`crates/vg-perception/src/prior/` defines the interface (`RegionPriorProvider`
 returns a `PriorProposal`, a polygon in pixels with provenance) and the refinement
 `extract_contour_from_prior`:
 

@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod error;
 pub mod frames;
 pub mod rng;
+pub mod stats;
 pub mod types;
 
 pub use bridge::CalibrationBridge;

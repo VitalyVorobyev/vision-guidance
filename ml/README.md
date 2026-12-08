@@ -79,7 +79,7 @@ uv run --project ml --extra learned vg-ml-export path/to/frame.png --out prior.j
 uv run --project ml vg-ml-server
 ```
 
-`POST /propose` is the transport behind `vg-perception --features ml-bridge` (`HttpPriorClient`). No Rust scenario or test uses it; the supported path for learned models is the frozen file. Backend `dino` is reserved and answers 501: the DINOv3 method needs a teach image, which the single-image protocol does not carry.
+`POST /propose` is called by `vg-server` (`ml_bridge`, `--ml-url`) for interactive Vision Lab use. No Rust scenario or test uses it; the supported path for learned models in studies is the frozen file. Backend `dino` is reserved and answers 501: the DINOv3 method needs a teach image, which the single-image protocol does not carry.
 
 ## What is still not here
 

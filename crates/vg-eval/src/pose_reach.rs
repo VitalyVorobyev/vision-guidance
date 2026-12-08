@@ -29,6 +29,7 @@ use vg_control::{
     build_guidance_law, estimate_world_se3_object,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
+use vg_core::stats::percentile_nearest_rank;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog,
     FidelityTier, ObservationEnvelope, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
@@ -1498,10 +1499,9 @@ fn quantiles(values: &[f64]) -> Option<Quantiles> {
     }
     let mut v = values.to_vec();
     v.sort_by(f64::total_cmp);
-    let rank = |p: f64| v[(((v.len() as f64) * p).ceil() as usize).clamp(1, v.len()) - 1];
     Some(Quantiles {
-        p50: rank(0.5),
-        p95: rank(0.95),
+        p50: percentile_nearest_rank(&v, 0.5),
+        p95: percentile_nearest_rank(&v, 0.95),
         max: v[v.len() - 1],
     })
 }

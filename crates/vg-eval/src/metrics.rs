@@ -78,8 +78,7 @@ fn percentile_abs(values: &[f64], p: f64) -> f64 {
     }
     let mut sorted: Vec<f64> = values.iter().map(|v| v.abs()).collect();
     sorted.sort_by(f64::total_cmp);
-    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
-    sorted[idx.min(sorted.len() - 1)]
+    vg_core::stats::percentile_rounded_index(&sorted, p)
 }
 
 fn max_abs(values: &[f64]) -> f64 {

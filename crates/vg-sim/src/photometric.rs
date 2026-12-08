@@ -1065,8 +1065,7 @@ pub fn render_planar_image_photometric_with_diagnostics(
         0.0
     } else {
         glare_fracs.sort_by(|a, b| a.total_cmp(b));
-        let idx95 = ((glare_fracs.len() - 1) as f64 * 0.95).round() as usize;
-        glare_fracs[idx95]
+        vg_core::stats::percentile_rounded_index(&glare_fracs, 0.95)
     };
 
     let diag = PhotometricFrameDiagnostics {

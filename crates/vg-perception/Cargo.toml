@@ -8,12 +8,7 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[features]
-default = []
-ml-bridge = ["dep:base64"]
-
 [dependencies]
-base64 = { workspace = true, optional = true }
 etendue-core = { workspace = true }
 nalgebra = { workspace = true }
 serde = { workspace = true }

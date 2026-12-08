@@ -1809,7 +1809,6 @@ name = "vg-perception"
 version = "0.1.0"
 dependencies = [
  "approx",
- "base64",
  "etendue-core",
  "nalgebra 0.34.2",
  "serde",

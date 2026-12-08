@@ -315,7 +315,7 @@ region. On the cluttered frame of experiment E2 it returns a distractor (boundar
 prove nothing: the baseline has no selection rule and no correction for uneven
 lighting, and both are standard, cheap and decades old. A fair comparison first makes
 the classical side as good as a competent engineer would. Two pieces were added to
-`crates/vg-perception/src/prior.rs` for this purpose.
+`crates/vg-perception/src/prior/` for this purpose.
 
 ### Illumination flattening
 
