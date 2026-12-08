@@ -129,3 +129,18 @@ that say what was simulated.
   profiled there.
 - An optional learned cold-start proposer (FoundationPose, `F27`) can later replace the
   chamfer search behind ADR 0010's frozen-file protocol, without changing the contract.
+
+## Addendum (2026-12-08): workpiece identity and local models
+
+The asset set is open. A workpiece is named by `vg_core::WorkpieceRef`: a built-in
+`WorkpieceAssetId` (compiled in with `include_str!`) or a local slug (`[a-z0-9_-]+`, at most
+64 characters, never a built-in name, so never a path). It serializes as the plain slug, the
+same string `WorkpieceAssetId` wrote, so configurations, logs, reports and the regression
+baseline did not change. A local model is a `vg-object-model/1` file at
+`<dir>/<slug>/model.json` whose `object_id` equals the slug; it is loaded by a
+`vg_core::WorkpieceLibrary` (built-ins plus at most one local directory, models cached as
+`Arc<ObjectModel>`). The library is passed explicitly (`vg_eval::RunOptions::workpieces`,
+default built-ins only; the server and CLI build it from `--workpiece-dir` or
+`VG_LOCAL_WORKPIECES_DIR`). There is no global registry, and the wasm build has no local
+directory. An unknown slug is a configuration error, and no error names a filesystem path.
+Local models are kept out of git (`assets/privatepieces/` is ignored and checked in CI).
