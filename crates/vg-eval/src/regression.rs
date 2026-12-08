@@ -67,9 +67,9 @@ pub struct RegressionTolerance {
     /// Absolute tolerance.
     pub abs: f64,
     /// Optional wall-time budget factor: fail when `wall > factor * baseline_wall + 200 ms`.
-    /// Applies to single-run cases only: Monte Carlo cases (id prefix [`MC_CASE_PREFIX`])
-    /// run their trials on every core, so their wall time measures the machine's core count
-    /// rather than the code.
+    /// Applies to single-threaded cases only ([`wall_time_scales_with_cores`]): Monte Carlo
+    /// cases run their trials on every core and the G7 object-follow presets render on every
+    /// core, so their wall time measures the machine's core count rather than the code.
     pub wall_factor: Option<f64>,
 }
 
@@ -161,6 +161,19 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
 
 /// Id prefix of the Monte Carlo cases (`mc:<scenario>`).
 pub const MC_CASE_PREFIX: &str = "mc:";
+
+/// Whether the wall time of the case `id` depends on the host's core count: Monte Carlo
+/// cases (trials on every core) and presets whose mesh renderer uses every core
+/// (`ObjectFollowSpec::render_threads == 0`). [`compare_regression`] does not budget them.
+#[must_use]
+pub fn wall_time_scales_with_cores(id: &str) -> bool {
+    id.starts_with(MC_CASE_PREFIX)
+        || ScenarioId::from_slug(id).is_some_and(|sid| {
+            ScenarioConfig::preset(sid)
+                .object_follow
+                .is_some_and(|spec| spec.render_threads == 0)
+        })
+}
 
 fn monte_carlo_case(id: ScenarioId) -> Result<RegressionCase> {
     let cfg = ScenarioConfig::preset(id);
@@ -272,7 +285,7 @@ pub fn compare_regression(
             }
         }
         if let Some(f) = tol.wall_factor
-            && !base.id.starts_with(MC_CASE_PREFIX)
+            && !wall_time_scales_with_cores(&base.id)
             && cur.wall_ms > f * base.wall_ms + 200.0
         {
             diffs.push(diff(
@@ -377,5 +390,24 @@ mod tests {
         let base = report(vec![case("mc:g1_x", true, 0.4, 1000.0)]);
         let slow = report(vec![case("mc:g1_x", true, 0.4, 9000.0)]);
         assert!(compare_regression(&base, &slow, &tol, true).is_empty());
+    }
+
+    #[test]
+    fn wall_budget_skips_the_all_core_g7_renders_only() {
+        let tol = RegressionTolerance {
+            wall_factor: Some(2.0),
+            ..RegressionTolerance::default()
+        };
+        for id in list_scenarios().iter().map(|d| d.slug.as_str()) {
+            let g7 = id.starts_with("g7_");
+            assert_eq!(wall_time_scales_with_cores(id), g7, "{id}");
+            let base = report(vec![case(id, true, 0.4, 1000.0)]);
+            let slow = report(vec![case(id, true, 0.4, 9000.0)]);
+            assert_eq!(
+                compare_regression(&base, &slow, &tol, true).is_empty(),
+                g7,
+                "{id}"
+            );
+        }
     }
 }
