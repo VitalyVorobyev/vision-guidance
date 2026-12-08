@@ -21,6 +21,7 @@ import type {
   ScenarioDescriptor,
   StereoFrameResponse,
   SweepPoint,
+  WorkpieceEntry,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -42,6 +43,8 @@ export const api = {
     requestJson<ScenarioConfig>(`/api/scenarios/${encodeURIComponent(slug)}/config`),
 
   robot: () => requestJson<RobotInfo>("/api/robot"),
+
+  workpieces: () => requestJson<WorkpieceEntry[]>("/api/workpieces"),
 
   run: (req: RunRequest) =>
     requestJson<RunResponse>("/api/run", {
