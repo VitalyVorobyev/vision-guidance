@@ -19,6 +19,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: No local workpieces are committed
+        run: |
+          tracked="$(git ls-files assets/privatepieces)"
+          if [ -n "$tracked" ]; then
+            echo "::error::assets/privatepieces/ holds local, uncommitted workpieces; remove them from git"
+            exit 1
+          fi
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy

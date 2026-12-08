@@ -10,6 +10,8 @@ runs/
 ml/.venv/
 ml/**/__pycache__/
 ml/*.egg-info/
+# Local, uncommitted workpieces (`--workpiece-dir`, `VG_LOCAL_WORKPIECES_DIR`).
+assets/privatepieces/
 # UR5e link meshes: provisioned by scripts/fetch-robot-meshes.sh, not committed (~10 MB).
 assets/robots/*/meshes/
 book/book/
