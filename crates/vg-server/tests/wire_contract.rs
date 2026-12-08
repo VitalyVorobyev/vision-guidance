@@ -82,6 +82,7 @@ fn step_key(step: &Value) -> String {
         &op["track_state"],
         &op["update"],
         &op["detection"],
+        &Value::Bool(op["scene"].is_object()),
     ]
     .iter()
     .map(|v| v.to_string())
@@ -305,6 +306,28 @@ async fn object_follow_run_response_matches_the_typescript_fixture() {
     .await;
     assert!(run["object_follow"].is_object() && run["object_asset"].is_object());
     check_fixture("runResponse.g7.ts", reduce(run, "wire-fixture-g7"));
+}
+
+#[tokio::test]
+async fn cluttered_object_follow_run_response_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let slug = "g7_clutter_proposals";
+    let mut cfg = request(&app, "GET", &format!("/api/scenarios/{slug}/config"), None).await;
+    // Survey, the understand result after its modelled latency, approach.
+    cfg["duration_s"] = Value::from(0.6);
+    let run = request(
+        &app,
+        "POST",
+        "/api/run-config",
+        Some(serde_json::json!({ "config": cfg })),
+    )
+    .await;
+    assert!(run["object_follow"]["scene"].is_object());
+    assert!(run["object_asset"]["extra_instances"].is_array());
+    check_fixture(
+        "runResponse.g7Clutter.ts",
+        reduce(run, "wire-fixture-g7-clutter"),
+    );
 }
 
 #[tokio::test]

@@ -410,6 +410,65 @@ export interface ObjectDetectEvidence {
   hypotheses: number;
 }
 
+/**
+ * A region proposal for one part instance (`vg_core::ObjectProposal`, ADR 0017). It only
+ * narrows the classical search; it is never a pose. Pixel boxes are `[u0, v0, u1, v1]`.
+ */
+export interface ObjectProposal {
+  box_px: [number, number, number, number];
+  /** Optional instance outline (image pixels); absent when the proposer gives only a box. */
+  polygon_px?: [number, number][];
+  /** Part label; absent for a class-agnostic proposer. */
+  label?: string;
+  confidence: number;
+  /** Who made it: `truth_perturbed_sim` for the simulated source. */
+  provider: string;
+  /** `n/a` for simulated proposals. */
+  model_version: string;
+  license: string;
+  /** Host wall time of the proposer (ms); 0 when simulated or replayed. */
+  wall_ms: number;
+}
+
+/** What the understand stage did with a proposal (`vg_core::ProposalVerdict`). */
+export type ProposalVerdict = "chosen" | "rejected_label" | "rejected_verification" | "not_tried";
+
+export interface ProposalRecord {
+  proposal: ObjectProposal;
+  verdict: ProposalVerdict;
+  /** Dense-verification misses of the best fit inside the proposal (when searched). */
+  misses?: number | null;
+}
+
+/** Outcome of the understand stage (`vg_core::UnderstandOutcome`). */
+export type UnderstandOutcome = "found" | "ambiguous" | "not_found";
+
+/**
+ * Scene-understanding record of a survey step (`vg_core::SceneUnderstandingRecord`): which
+ * part and where, from the survey frame, before metric tracking. Estimates only.
+ */
+export interface SceneUnderstandingRecord {
+  /** Proposal source: `none`, `simulated` or `frozen`. */
+  source: string;
+  /** Survey pass (0-based). */
+  attempt: number;
+  capture_time_s: number;
+  outcome: UnderstandOutcome;
+  /** Proposals in the order tried; absent for the classical source. */
+  proposals?: ProposalRecord[];
+  /** Chosen pose (assumed world) when found. */
+  est_world_se3_object?: Isometry3Json | null;
+  detect?: ObjectDetectEvidence | null;
+  /** Chamfer hypotheses searched (all proposals together). */
+  hypotheses: number;
+  /** Hypotheses refined by the tracker. */
+  refined: number;
+  /** Modelled latency of the stage (s): proposer + search + refinement. */
+  modelled_latency_s: number;
+  /** Host wall time of the stage (ms). */
+  wall_time_ms: number;
+}
+
 /** Per-step record of a G7 object-follow run (`vg_core::ObjectPoseStep`). */
 export interface ObjectPoseStep {
   /** State of the latest delivered measurement; absent before the first or after an ambiguous detection. */
@@ -439,6 +498,8 @@ export interface ObjectPoseStep {
   est_rot_err_deg?: number | null;
   /** Truth: the camera can see the object's tracking edges. */
   object_in_view: boolean;
+  /** Scene understanding of a survey step (cluttered scenes only, ADR 0017). */
+  scene?: SceneUnderstandingRecord;
 }
 
 export interface RunSummary {
@@ -597,6 +658,23 @@ export interface ObjectAssetWire {
   stand_mm: number;
   /** Desired camera pose in the object frame. */
   object_se3_cam_goal: Isometry3Json;
+  /** Static distractor instances of a cluttered scene, each on a plate like `platform`. */
+  extra_instances?: ObjectInstanceWire[];
+}
+
+/** A static workpiece instance for display (`vg_server::wire::ObjectInstanceWire`). */
+export interface ObjectInstanceWire {
+  asset_id: WorkpieceAssetId;
+  title: string;
+  glb_url: string;
+  /** `<asset>`, plus `_x<scale>` / `_a<albedo>` for variants. */
+  label: string;
+  /** Uniform scale applied to the GLB. */
+  scale: number;
+  /** Albedo multiplier of the finish (1 = as modelled). */
+  albedo_scale: number;
+  /** Pose of the object frame in the world (plate top face); static. */
+  world_se3_object: Isometry3Json;
 }
 
 /** RMS, p95 and max of position (mm) and rotation (deg) errors. */
@@ -658,6 +736,39 @@ export interface ObjectFollowReport {
   follow_rot_deg: (number | null)[];
   est_pos_mm: (number | null)[];
   est_rot_deg: (number | null)[];
+  /** Scene-understanding result (cluttered scenes only). */
+  scene?: SceneRunReport;
+}
+
+/** Score of a scene-understanding result against truth (`vg_eval::object_scene::SceneScore`). */
+export type SceneScore = "found_correct" | "wrong_object" | "wrong_pose" | "ambiguous" | "not_found";
+
+/** A seeded instance of a cluttered scene (truth). */
+export interface SceneInstance {
+  asset: WorkpieceAssetId;
+  scale: number;
+  albedo_scale: number;
+  label: string;
+  table_pose: { x_m: number; y_m: number; yaw_rad: number };
+}
+
+/** Seeded layout of a cluttered scene (truth). */
+export interface SceneLayout {
+  target_start: { x_m: number; y_m: number; yaw_rad: number };
+  distractors: SceneInstance[];
+}
+
+/** Scene-understanding part of an object-follow report (`vg_eval::object_scene::SceneRunReport`). */
+export interface SceneRunReport {
+  source: string;
+  layout: SceneLayout;
+  attempts: number;
+  score: SceneScore | null;
+  /** Error of the found pose to the target `[mm, deg]`. */
+  error_mm_deg?: [number, number];
+  /** When the result reached the controller (s). */
+  result_arrival_s?: number;
+  modelled_latency_s: number;
 }
 
 /** Pre-registered gates of an object-follow run (`log.config.object_follow.gates`). */
@@ -776,6 +887,47 @@ export interface ObjectFollowSpec {
   occluder: FollowOccluder | null;
   steady_after_lock_s: number;
   gates: ObjectFollowGates;
+  /** Cluttered scene with a survey step (ADR 0017); absent for a single part. */
+  scene?: SceneSpec;
+}
+
+/** A distractor kind of a cluttered scene (`vg_eval::object_scene::DistractorSpec`). */
+export interface DistractorSpec {
+  asset: WorkpieceAssetId;
+  count: number;
+  scale: number;
+  albedo_scale: number;
+  region_half_mm?: [number, number];
+}
+
+/** Truth-derived simulated proposer (no model). */
+export interface SimulatedProposals {
+  centre_noise_px: number;
+  box_inflation: number;
+  miss_rate: number;
+  confusion_rate: number;
+  latency_s: number;
+}
+
+/** Where the survey frame's proposals come from (`vg_eval::object_scene::ProposalSource`). */
+export type ProposalSource =
+  | { source: "none" }
+  | ({ source: "simulated" } & SimulatedProposals)
+  | { source: "frozen"; path: string; latency_s?: number | null };
+
+/** Cluttered scene of an object-follow scenario (`vg_eval::object_scene::SceneSpec`). */
+export interface SceneSpec {
+  target_region_half_mm: [number, number];
+  clutter_region_half_mm: [number, number];
+  distractors: DistractorSpec[];
+  min_gap_mm: number;
+  survey_height_m: number;
+  proposals: ProposalSource;
+  search_margin_mm: number;
+  search_refine_top: number;
+  proposal_centre_fraction: number;
+  cost: { per_khyp_s: number; per_refine_s: number };
+  survey_attempts: number;
 }
 
 /** Triangulated 3D workpiece surface mesh in surface-origin-local metres. */
