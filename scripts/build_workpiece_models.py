@@ -57,8 +57,12 @@ class Mesh:
         self.tri(a, b, c, material)
         self.tri(a, c, d, material)
 
-    def edge(self, kind: str, pts: list[tuple[float, float, float]], closed: bool) -> None:
-        self.edges.append({"kind": kind, "closed": closed, "points": pts})
+    def edge(
+        self, kind: str, pts: list[tuple[float, float, float]], closed: bool, bright_side: str | None = None
+    ) -> None:
+        """Add an edge chain. ``bright_side`` (``"left"``/``"right"`` of the chain direction seen
+        from +Z) marks which side of an albedo edge has the brighter material."""
+        self.edges.append({"kind": kind, "closed": closed, "points": pts, "bright_side": bright_side})
 
     def wall(self, ring_lo: list[int], ring_hi: list[int], material: int, outward: bool) -> None:
         """Quads between two CCW rings (outward-facing when ``outward``)."""
@@ -236,11 +240,13 @@ def build_dome(geom: dict, landmarks: dict) -> dict:
     for k in range(seg):
         m.tri(prev[k], prev[(k + 1) % seg], apex, DOME)
 
-    m.edge("crease", lift(base_oct, 0.0), True)
+    # The support-contact outline (z = 0) is not a tracking edge: the object's own cast
+    # shadow on its support moves the image gradient off it.
     m.edge("crease", lift(base_oct, z_base), True)
-    m.edge("crease", lift(step_oct, z_base), True)
-    m.edge("crease", lift(step_oct, z_step), True)
-    m.edge("albedo", lift(rim_pts, z_step), True)
+    # The step plate's creases separate faces of the same dark satin material and show almost
+    # no image contrast, so they are not tracking edges.
+    # CCW rim: the grey-green dome (inside, left) is brighter than the dark plate.
+    m.edge("albedo", lift(rim_pts, z_step), True, bright_side="left")
 
     lm = {name: p for name, p in landmarks["hole_centers_object_m"].items()}
     lm.update({name.lower().replace(" ", "_"): p for name, p in landmarks["reference_points_object_m"].items()})
@@ -328,9 +334,14 @@ def build_snowflake(geom: dict, landmarks: dict) -> dict:
                 ta, tb = m.vert(p0[0], p0[1], h), m.vert(p1[0], p1[1], h)
                 m.quad(a, b, tb, ta, mat)
                 m.edge("crease", [(p0[0], p0[1], h), (p1[0], p1[1], h)], False)
-                m.edge("crease", [(p0[0], p0[1], 0.0), (p1[0], p1[1], 0.0)], False)
             elif beads[nb][0] != color and cell < nb:
-                m.edge("albedo", [(p0[0], p0[1], h), (p1[0], p1[1], h)], False)
+                # (p0, p1) runs CCW around this cell, so the cell is on the left.
+                m.edge(
+                    "albedo",
+                    [(p0[0], p0[1], h), (p1[0], p1[1], h)],
+                    False,
+                    bright_side="left" if color == "W" else "right",
+                )
 
     # Outward wall winding check is done in check_mesh (signed volume).
     lm = dict(landmarks["outer_tip_hole_centers_object_m"])
@@ -379,7 +390,12 @@ def serialize(object_id: str, spec: dict, source: dict) -> str:
         "triangles": [list(t) for t in mesh.triangles],
         "face_material": mesh.face_material,
         "edges": [
-            {"kind": e["kind"], "closed": e["closed"], "points_um": [[um(x), um(y), um(z)] for x, y, z in e["points"]]}
+            {
+                "kind": e["kind"],
+                "closed": e["closed"],
+                **({"bright_side": e["bright_side"]} if e["bright_side"] else {}),
+                "points_um": [[um(x), um(y), um(z)] for x, y, z in e["points"]],
+            }
             for e in mesh.edges
         ],
         "primitives": [
