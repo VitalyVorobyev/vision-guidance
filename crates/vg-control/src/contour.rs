@@ -8,29 +8,11 @@ use vg_core::{
     AssumedCalibration, ControllerStatus, LocalEdgeObservation, ObservationEnvelope, RobotCommand,
 };
 
-use crate::active_view::{ActiveViewpointConfig, GlareTiltController};
 use crate::error::Result;
 use crate::estimator::{EdgeFilterConfig, EdgeStateEstimator};
 use crate::governor::{BoundMpcConfig, BoundMpcGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
-use crate::uncertainty::{MeasurementConsistencyGate, UncertaintyDecision, UncertaintyPolicy};
-
-fn default_uncertainty_slowdown() -> f64 {
-    1.2
-}
-
-fn default_max_sigma_lat() -> f64 {
-    3.5
-}
-
-fn default_mahalanobis_gate_sq() -> f64 {
-    11.34
-}
-
-fn default_prior_sigma_lat() -> f64 {
-    1.5
-}
 
 /// Tuning parameters for [`ContourFollowerController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,32 +31,12 @@ pub struct ContourControlConfig {
     pub gain_yaw: f64,
     /// Curvature-based tangential speed reduction factor (mm).
     pub curvature_slowdown_mm: f64,
-    /// How propagated observation covariance modulates speed, gain, and gating.
-    #[serde(default)]
-    pub uncertainty_policy: UncertaintyPolicy,
-    /// Tangential speed slowdown factor per mm of measurement 1-sigma uncertainty.
-    #[serde(default = "default_uncertainty_slowdown")]
-    pub uncertainty_slowdown_per_mm: f64,
-    /// Maximum allowable total 1-sigma lateral uncertainty before holding (mm).
-    #[serde(default = "default_max_sigma_lat")]
-    pub max_sigma_lat_mm: f64,
-    /// Squared Mahalanobis gate threshold on the frame-to-frame measurement change.
-    /// The default 11.34 is the 99 % point of chi-square with 3 degrees of freedom
-    /// (the 2-DOF value would be 9.21). See backlog item H11.
-    #[serde(default = "default_mahalanobis_gate_sq")]
-    pub mahalanobis_gate_sq: f64,
-    /// Prior expected lateral disturbance 1-sigma for Kalman gain scaling (mm).
-    #[serde(default = "default_prior_sigma_lat")]
-    pub prior_sigma_lat_mm: f64,
     /// Enable timestamp-aware linear edge Kalman filter delay compensation and velocity feedforward.
     #[serde(default, alias = "use_ekf_delay_comp")]
     pub use_delay_filter: bool,
     /// Timestamp-aware linear edge filter parameters (used when `use_delay_filter` is `true`).
     #[serde(default, alias = "ekf")]
     pub delay_filter: EdgeFilterConfig,
-    /// Redundant 2-DOF active optical viewpoint configuration (specular glare avoidance).
-    #[serde(default)]
-    pub active_view: ActiveViewpointConfig,
     /// Corridor-bounded predictive tangential speed & anti-windup integral governor (`LIT-009`, `F7`).
     #[serde(default)]
     pub bound_mpc: BoundMpcConfig,
@@ -94,14 +56,8 @@ impl Default for ContourControlConfig {
             gain_standoff: 3.0,
             gain_yaw: 3.5,
             curvature_slowdown_mm: 20.0,
-            uncertainty_policy: UncertaintyPolicy::Nominal,
-            uncertainty_slowdown_per_mm: default_uncertainty_slowdown(),
-            max_sigma_lat_mm: default_max_sigma_lat(),
-            mahalanobis_gate_sq: default_mahalanobis_gate_sq(),
-            prior_sigma_lat_mm: default_prior_sigma_lat(),
             use_delay_filter: false,
             delay_filter: EdgeFilterConfig::default(),
-            active_view: ActiveViewpointConfig::default(),
             bound_mpc: BoundMpcConfig::default(),
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
@@ -128,9 +84,7 @@ pub struct ContourFollowerController {
     cfg: ContourControlConfig,
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
-    gate: MeasurementConsistencyGate,
     filter: EdgeStateEstimator,
-    active_view: GlareTiltController,
     bound_mpc: BoundMpcGovernor,
     last_t_sim: Option<f64>,
     last_is_predicted: bool,
@@ -145,9 +99,7 @@ impl ContourFollowerController {
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             safety: SafetyMonitor::new(cfg.safety),
-            gate: MeasurementConsistencyGate::new(),
             filter: EdgeStateEstimator::new(filter_cfg),
-            active_view: GlareTiltController::new(cfg.active_view),
             bound_mpc: BoundMpcGovernor::new(cfg.bound_mpc),
             last_t_sim: None,
             last_is_predicted: false,
@@ -198,7 +150,6 @@ impl ContourFollowerController {
 
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
-        let obs_seq: u64;
 
         let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
             if let Some(est) = self
@@ -219,14 +170,12 @@ impl ContourFollowerController {
                     0.0,
                 );
                 obj_omega_z = est.object_omega_rad_s;
-                obs_seq = latest_obs.map_or(0, |e| e.seq);
                 est.observation
             } else {
                 if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
                     return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
                 }
                 let env = latest_obs.expect("safety verified payload exists");
-                obs_seq = env.seq;
                 env.payload
                     .as_ref()
                     .expect("safety verified payload")
@@ -237,7 +186,6 @@ impl ContourFollowerController {
                 return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
             }
             let env = latest_obs.expect("safety verified payload exists");
-            obs_seq = env.seq;
             env.payload
                 .as_ref()
                 .expect("safety verified payload")
@@ -245,25 +193,7 @@ impl ContourFollowerController {
         };
         let obs = &active_obs;
 
-        let (curvature_inv_mm, speed_uncertainty_term, gain_scale) = match self.gate.evaluate(
-            t_sim,
-            obs_seq,
-            obs,
-            self.cfg.uncertainty_policy,
-            self.cfg.uncertainty_slowdown_per_mm,
-            self.cfg.max_sigma_lat_mm,
-            self.cfg.mahalanobis_gate_sq,
-            self.cfg.prior_sigma_lat_mm,
-        ) {
-            UncertaintyDecision::Accept {
-                curvature_inv_mm,
-                speed_uncertainty_term,
-                gain_scale,
-            } => (curvature_inv_mm, speed_uncertainty_term, gain_scale),
-            UncertaintyDecision::Hold { status, reason } => {
-                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
-            }
-        };
+        let curvature_inv_mm = obs.curvature_inv_mm;
 
         let t_w = Vector3::new(obs.tangent_world[0], obs.tangent_world[1], 0.0);
         let n_w = Vector3::new(obs.normal_world[0], obs.normal_world[1], 0.0);
@@ -277,32 +207,12 @@ impl ContourFollowerController {
         let desired_lat_m = mm_to_m(self.cfg.desired_lateral_offset_mm);
         let surface_z_m = edge_w.z;
 
-        let [tilt_roll, tilt_pitch] = if self.cfg.active_view.enabled {
-            self.active_view.update(dt_s, obs)
-        } else {
-            [0.0, 0.0]
-        };
-        let r_nom = desired_downward_camera_rotation(obs.tangent_world);
-        let r_desired = if tilt_roll != 0.0 || tilt_pitch != 0.0 {
-            r_nom * UnitQuaternion::from_euler_angles(tilt_roll, tilt_pitch, 0.0)
-        } else {
-            r_nom
-        };
+        let r_desired = desired_downward_camera_rotation(obs.tangent_world);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let lever_world = assumed_world_se3_cam_now.rotation
-            * Vector3::new(0.0, 0.0, self.cfg.desired_standoff_m);
-        let raw_lat_err_m = if self.cfg.active_view.enabled {
-            let focus_now = cam_pos_w + lever_world;
-            (focus_now - edge_w).dot(&n_w) - desired_lat_m
-        } else {
-            (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m
-        };
+        let raw_lat_err_m = (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m;
 
         // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
-        let speed_scale = 1.0
-            / (1.0
-                + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs()
-                + speed_uncertainty_term);
+        let speed_scale = 1.0 / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs());
         let v_tangent_nom = self.cfg.nominal_speed_m_s * speed_scale;
         let mpc_out = self.bound_mpc.govern(
             dt_s,
@@ -322,20 +232,10 @@ impl ContourFollowerController {
         let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
 
-        let v_world = if self.cfg.active_view.enabled {
-            let focus_now = cam_pos_w + lever_world;
-            let z_err_m = focus_now.z - surface_z_m;
-            let v_focus = t_w * v_tangent + obj_ff_vel_world
-                - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
-                - Vector3::z() * (self.cfg.gain_standoff * z_err_m);
-            let w_world = assumed_world_se3_cam_now.rotation * w_cam;
-            v_focus - w_world.cross(&lever_world)
-        } else {
-            let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
-            t_w * v_tangent + obj_ff_vel_world
-                - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
-                - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m)
-        };
+        let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
+        let v_world = t_w * v_tangent + obj_ff_vel_world
+            - n_w * (self.cfg.gain_lateral * lat_err_m)
+            - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
 
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
@@ -525,44 +425,5 @@ mod tests {
         let cmd = ctrl.step(0.20, &robot, &q, &assumed, Some(&lost)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
         assert!(ctrl.last_step_was_predicted());
-    }
-
-    #[test]
-    fn heuristic_confidence_gate_fires_through_delay_filter() {
-        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
-            use_delay_filter: true,
-            uncertainty_policy: UncertaintyPolicy::HeuristicConfidenceGate,
-            ..ContourControlConfig::default()
-        });
-        let robot = ur5e_model();
-        let assumed = test_assumed();
-        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let low_support = ObservationEnvelope {
-            seq: 1,
-            camera_id: CameraId::EyeInHand,
-            capture_time_s: 0.0,
-            arrival_time_s: 0.01,
-            frame_id: "world".to_owned(),
-            assumed_world_se3_camera_at_capture: Isometry3::identity(),
-            quality: 0.55,
-            status: ObservationStatus::Valid,
-            timings: Default::default(),
-            payload: Some(LocalEdgeObservation {
-                edge_point_world_m: [0.4, 0.0, 0.0],
-                tangent_world: [1.0, 0.0],
-                normal_world: [0.0, 1.0],
-                lateral_error_mm: 0.0,
-                curvature_inv_mm: 0.0,
-                support: 0.55,
-                residual_rms_px: 0.4,
-                covariance: None,
-                overlay: None,
-                stereo: None,
-            }),
-        };
-        let cmd = ctrl
-            .step(0.01, &robot, &q, &assumed, Some(&low_support))
-            .unwrap();
-        assert_eq!(cmd.status, ControllerStatus::Hold);
     }
 }

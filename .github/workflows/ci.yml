@@ -26,6 +26,25 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  regress:
+    name: Performance-regression set (release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      # Every preset gate (Studio showcases and regression presets) plus fixed-seed pose-reach
+      # Monte Carlo summaries, compared with crates/vg-eval/regression/baseline.json.
+      # Re-bless with `cargo run --release -p vg-cli -- regress --bless` when a change is intended.
+      - name: Regression check
+        run: cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+      # Whole-study tests kept out of the debug `cargo test` run; the multi-seed print-only
+      # study (`seed_studies`) stays on demand.
+      - name: Ignored whole-study tests
+        run: cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates
+
   web:
     name: Web Studio typecheck, test and build
     runs-on: ubuntu-latest

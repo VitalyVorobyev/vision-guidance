@@ -1,7 +1,7 @@
 //! Log-to-log comparison contract intended for desktop-vs-embedded (i.MX95) parity checks.
 //!
 //! This module only compares two [`ExperimentLog`]s. No embedded device has produced a log
-//! yet: the single test (`tests/active_view_and_replay.rs`) compares a desktop log with a
+//! yet: the single test (`tests/replay.rs`) compares a desktop log with a
 //! perturbed copy of itself, which is a self-test of this comparison, not device parity.
 //!
 //! What is compared, per aligned step: observed lateral error, propagated lateral sigma,

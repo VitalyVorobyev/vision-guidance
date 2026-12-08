@@ -129,6 +129,7 @@ function GuidanceLawCompact() {
   const { laws } = useScenarioContext();
   const guidanceLaw = useGuidanceStore((s) => s.guidanceLaw);
   const useEstimator = useGuidanceStore((s) => s.useEstimator);
+  const fovGovernor = useGuidanceStore((s) => s.fovGovernor);
   const setParams = useGuidanceStore((s) => s.setParams);
   const current = laws.find((l) => l.id === guidanceLaw);
   const canFilter = current?.supports_estimator ?? false;
@@ -189,6 +190,37 @@ function GuidanceLawCompact() {
           </button>
         </Tooltip>
       </div>
+      <ToggleRow
+        checked={fovGovernor}
+        onChange={(v) => setParams({ fovGovernor: v })}
+        label="FOV governor"
+        about="Scales the commanded twist so the model points stay inside the image margin (LIT-010)."
+      />
+    </div>
+  );
+}
+
+function ToggleRow({
+  checked,
+  onChange,
+  label,
+  about,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  about: string;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} label={label} />
+      <Tooltip content={about}>
+        <button type="button" className="text-fg-muted hover:text-fg" aria-label={`About ${label}`}>
+          <Info className="size-3.5" />
+        </button>
+      </Tooltip>
     </div>
   );
 }
@@ -201,6 +233,7 @@ export function SetupTab() {
   const seed = useGuidanceStore((s) => s.seed);
   const shapePreset = useGuidanceStore((s) => s.shapePreset);
   const controllerOverride = useGuidanceStore((s) => s.controllerOverride);
+  const boundMpc = useGuidanceStore((s) => s.boundMpc);
   const disturbanceMm = useGuidanceStore((s) => s.disturbanceMm);
   const disturbanceYawDeg = useGuidanceStore((s) => s.disturbanceYawDeg);
   const delayMs = useGuidanceStore((s) => s.delayMs);
@@ -282,13 +315,22 @@ export function SetupTab() {
             <Badge tone="info">6-DOF Surface / Seam</Badge>
           </div>
         ) : (
-          <ChoiceGroup
-            ariaLabel="Controller mode"
-            value={controllerOverride}
-            options={CONTROLLER_CHOICES}
-            onValueChange={(v) => setParams({ controllerOverride: v })}
-            columns={2}
-          />
+          <div className="flex flex-col gap-2.5">
+            <ChoiceGroup
+              ariaLabel="Controller mode"
+              value={controllerOverride}
+              options={CONTROLLER_CHOICES}
+              onValueChange={(v) => setParams({ controllerOverride: v })}
+              columns={2}
+            />
+            <ToggleRow
+              checked={boundMpc && controllerOverride === "contour_closed_loop"}
+              disabled={controllerOverride !== "contour_closed_loop"}
+              onChange={(v) => setParams({ boundMpc: v })}
+              label="BoundMPC speed governor"
+              about="Slows down before corners so the cross-track error stays inside a corridor, with anti-windup integral action (LIT-009; 30/30 wins, −51 % cross-track RMS at 65 mm/s)."
+            />
+          </div>
         )}
         <div className="mt-2.5 flex flex-col gap-1.5">
           <Field label="Stereo camera rig">

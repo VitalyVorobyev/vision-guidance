@@ -36,11 +36,10 @@ export function stepDtS(run: RunResponse | null): number {
 
 export type ComparePresetId =
   | "e4_feedback_vs_open"
-  | "e4_uncertainty_ablation"
   | "e3_ekf_vs_no_ekf"
   | "e2_coarse_vs_hybrid"
   | "e5_nominal_vs_calib_mismatch"
-  | "active_view_vs_fixed"
+  | "contour_bound_mpc"
   | "stereo_vs_mono_pose_reach"
   | "stereo_vs_mono_glare"
   | "e0_pbvs_vs_ibvs"
@@ -64,6 +63,10 @@ interface GuidanceState {
   /** G1 pose-reach only. */
   guidanceLaw: string;
   useEstimator: boolean;
+  /** G1 pose-reach only: FOV-safe reference governor. */
+  fovGovernor: boolean;
+  /** Planar contour follower only: BoundMPC corridor speed governor. */
+  boundMpc: boolean;
   calibMismatchZMm: number;
   stereoRig: StereoRigMode;
   partElevationMm: number;
@@ -143,6 +146,10 @@ export interface InitOptions {
 export interface GuidanceParamsPatch {
   guidanceLaw: string;
   useEstimator: boolean;
+  /** G1 pose-reach only: FOV-safe reference governor. */
+  fovGovernor: boolean;
+  /** Planar contour follower only: BoundMPC corridor speed governor. */
+  boundMpc: boolean;
   calibMismatchZMm: number;
   stereoRig: StereoRigMode;
   partElevationMm: number;
@@ -378,6 +385,8 @@ function applyScenario(slug: string): void {
     // G1: start from the scenario's own default law, no estimator, scenario seed.
     guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
     useEstimator: false,
+    fovGovernor: false,
+    boundMpc: false,
     calibMismatchZMm: 0,
     stereoRig: "mono",
     partElevationMm: 0,
@@ -406,6 +415,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   calibMismatchDeg: 0,
   guidanceLaw: "pbvs",
   useEstimator: false,
+  fovGovernor: false,
+  boundMpc: false,
   calibMismatchZMm: 0,
   stereoRig: "mono",
   partElevationMm: 0,
@@ -498,6 +509,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
           scenario: s.activeScenario,
           guidance_law: s.guidanceLaw,
           use_estimator: s.useEstimator,
+          ...(s.fovGovernor ? { fov_governor: true } : {}),
           ...(s.seedTouched ? { seed: s.seed } : {}),
           ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
           ...stereoPatch,
@@ -525,6 +537,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
             dropout_enabled: s.dropoutEnabled,
             calib_mismatch_mm: s.calibMismatchMm,
             calib_mismatch_deg: s.calibMismatchDeg,
+            ...(s.boundMpc && s.controllerOverride === "contour_closed_loop" ? { bound_mpc: true } : {}),
             ...stereoPatch,
           };
     try {

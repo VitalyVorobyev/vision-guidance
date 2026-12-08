@@ -91,29 +91,3 @@ export function moveHighlight(order: readonly string[], current: string | null, 
   if (i < 0) return order[0]!;
   return order[Math.max(0, Math.min(order.length - 1, i + delta))]!;
 }
-
-export type ScenarioBucket = "curated" | "suite" | "all";
-
-const SUITE_SLUGS = new Set([
-  "e4_open_loop_baseline",
-  "e4_occlusion_hold_stop",
-  "e4_uncertainty_ablation",
-  "e5_grazing_ray_guard",
-  "g1_pose_reach_reference",
-]);
-
-/** Partition scenarios into flagship research experiments vs. regression/sanity suite presets. */
-export function scenarioBucket(sc: ScenarioDescriptor): "curated" | "suite" {
-  if (sc.category === "regression_suite") return "suite";
-  if (sc.category === "experiment") return "curated";
-  if (/^e[012]_/.test(sc.slug) || SUITE_SLUGS.has(sc.slug)) return "suite";
-  return "curated";
-}
-
-export function filterByBucket(
-  scenarios: readonly ScenarioDescriptor[],
-  bucket: ScenarioBucket,
-): ScenarioDescriptor[] {
-  if (bucket === "all") return [...scenarios];
-  return scenarios.filter((sc) => scenarioBucket(sc) === bucket);
-}

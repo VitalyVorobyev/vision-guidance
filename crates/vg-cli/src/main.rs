@@ -8,14 +8,16 @@ use clap::{Parser, Subcommand};
 use vg_core::{ExperimentLog, StereoRigMode};
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, L1StudyOptions, LawVariant, ParityTolerance,
-    PoseReachReport, ScenarioCategory, ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind,
-    StudySplit, compare_desktop_vs_device, compare_logs, compare_replay_logs, editable_preset,
-    export_blender_trajectory, format_benchmark_markdown, format_l1_gate_markdown,
-    format_l1_markdown, format_monte_carlo_markdown, format_study_markdown,
-    generate_frozen_prior_assets, l1_gate, l1_gate_best_classical, list_scenarios,
-    run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation, run_l1_study_with_options,
-    run_pose_reach, run_pose_reach_monte_carlo, run_replay_dataset, run_scenario, run_study,
-    run_sweep, write_l1_scenes_with_options, write_l4_variant_spec,
+    PoseReachReport, RegressionOptions, RegressionReport, RegressionTolerance, ScenarioCategory,
+    ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind, StudySplit,
+    compare_desktop_vs_device, compare_logs, compare_regression, compare_replay_logs,
+    editable_preset, export_blender_trajectory, format_benchmark_markdown, format_l1_gate_markdown,
+    format_l1_markdown, format_monte_carlo_markdown, format_regression_markdown,
+    format_study_markdown, generate_frozen_prior_assets, l1_gate, l1_gate_best_classical,
+    list_scenarios, run_benchmark_suite, run_e2_contour_suite, run_e2_hybrid_ablation,
+    run_l1_study_with_options, run_pose_reach, run_pose_reach_monte_carlo, run_regression,
+    run_replay_dataset, run_scenario, run_study, run_sweep, write_l1_scenes_with_options,
+    write_l4_variant_spec,
 };
 use vg_eval::{
     evaluate_l3_sequence, evaluate_l4_study, export_l3_occlusion_sequence, format_l3_markdown,
@@ -81,14 +83,36 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Run all regression/baseline suite scenarios (`ScenarioCategory::RegressionSuite`).
-    Suite {
-        /// Optional deterministic seed override for all suite runs.
+    /// Performance-regression set: every preset gate (showcase and regression) plus fixed-seed
+    /// pose-reach Monte Carlo summaries, optionally compared against the committed baseline.
+    Regress {
+        /// Compare against the baseline and exit non-zero on any difference.
+        #[arg(long, conflicts_with = "bless")]
+        check: bool,
+        /// Overwrite the baseline with this run (full runs only, release build expected).
         #[arg(long)]
-        seed: Option<u64>,
-        /// Exit with non-zero status if any suite scenario fails its gate.
+        bless: bool,
+        /// Only run cases whose id contains this substring.
         #[arg(long)]
-        strict: bool,
+        filter: Option<String>,
+        /// Skip the Monte Carlo cases.
+        #[arg(long)]
+        skip_mc: bool,
+        /// Baseline file.
+        #[arg(long, default_value = "crates/vg-eval/regression/baseline.json")]
+        baseline: PathBuf,
+        /// Relative metric tolerance.
+        #[arg(long, default_value_t = 0.02)]
+        rel_tol: f64,
+        /// Absolute metric tolerance.
+        #[arg(long, default_value_t = 0.005)]
+        abs_tol: f64,
+        /// Fail when a case's wall time exceeds `factor * baseline + 200 ms`.
+        #[arg(long)]
+        wall_factor: Option<f64>,
+        /// Also write the full report as JSON.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Seeded Monte Carlo comparison of guidance laws on a G1 pose-reach scenario:
     /// prints a Markdown table and optionally writes the full report as JSON.
@@ -274,7 +298,7 @@ enum Command {
     },
     /// Run a reproducible multi-seed statistical study (T9 / C9).
     Study {
-        /// Study kind: `active-view`, `uncertainty-ablation`, `dynamic-estimator`, `stereo-pose-reach`, `stereo-glare`, or `photometric-polarization`.
+        /// Study kind: `dynamic-estimator`, `stereo-pose-reach`, `stereo-glare`, `photometric-polarization`, `bound-mpc`, or `fov-governor`.
         kind: String,
         /// Number of deterministic seeds (`N`).
         #[arg(long, default_value_t = 30)]
@@ -475,8 +499,8 @@ fn main() -> Result<()> {
         Command::List => {
             for d in list_scenarios() {
                 let cat = match d.category {
-                    ScenarioCategory::Experiment => "exp",
-                    ScenarioCategory::RegressionSuite => "suite",
+                    ScenarioCategory::Showcase => "show",
+                    ScenarioCategory::Regression => "regr",
                 };
                 println!(
                     "{:<36} [tier {} | {:<5}] {} — {}",
@@ -579,58 +603,63 @@ fn main() -> Result<()> {
                 println!("{json}");
             }
         }
-        Command::Suite { seed, strict } => {
-            let suite: Vec<_> = list_scenarios()
-                .into_iter()
-                .filter(|d| d.category == ScenarioCategory::RegressionSuite)
-                .collect();
-            println!("| Scenario | Tier | Seed | Gate | CT RMS (mm) | Yaw/Rot (deg) | Wall (ms) |");
-            println!("|---|---|---:|---|---:|---:|---:|");
-            let mut failures = Vec::new();
-            for d in &suite {
-                let mut cfg = ScenarioConfig::preset(d.id);
-                if let Some(s) = seed {
-                    cfg.seed = s;
-                }
-                let (passed, ct_mm, rot_deg, wall_ms) = if cfg.pose_reach.is_some() {
-                    let out = run_pose_reach(&cfg)?;
-                    let m = &out.report.metrics;
-                    (
-                        m.success,
-                        out.log.summary.cross_track_rms_mm,
-                        m.final_rot_err_deg,
-                        out.log.summary.total_wall_time_ms,
-                    )
-                } else {
-                    let log = run_scenario(&cfg)?;
-                    (
-                        log.summary.success,
-                        log.summary.cross_track_rms_mm,
-                        log.summary.yaw_rms_deg,
-                        log.summary.total_wall_time_ms,
-                    )
-                };
-                if !passed {
-                    failures.push(d.slug.clone());
-                }
-                println!(
-                    "| {} | {} | {} | {} | {:.4} | {:.4} | {:.1} |",
-                    d.slug,
-                    d.fidelity.code(),
-                    cfg.seed,
-                    if passed { "pass" } else { "fail" },
-                    ct_mm,
-                    rot_deg,
-                    wall_ms
-                );
+        Command::Regress {
+            check,
+            bless,
+            filter,
+            skip_mc,
+            baseline,
+            rel_tol,
+            abs_tol,
+            wall_factor,
+            out,
+        } => {
+            if bless && (filter.is_some() || skip_mc) {
+                bail!("--bless needs a full run (no --filter / --skip-mc)");
             }
-            println!(
-                "\nRegression suite: {}/{} passed",
-                suite.len() - failures.len(),
-                suite.len()
-            );
-            if strict && !failures.is_empty() {
-                bail!("strict suite check failed for: {}", failures.join(", "));
+            let report = run_regression(&RegressionOptions {
+                filter: filter.clone(),
+                skip_monte_carlo: skip_mc,
+            })?;
+            print!("{}", format_regression_markdown(&report));
+            let json = serde_json::to_string_pretty(&report)?;
+            if let Some(path) = out {
+                fs::write(&path, format!("{json}\n"))?;
+                println!("wrote {}", path.display());
+            }
+            if bless {
+                if let Some(dir) = baseline.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                fs::write(&baseline, format!("{json}\n"))?;
+                println!("blessed {}", baseline.display());
+            } else if check {
+                let base: RegressionReport = serde_json::from_str(
+                    &fs::read_to_string(&baseline)
+                        .with_context(|| format!("read baseline {}", baseline.display()))?,
+                )?;
+                let tol = RegressionTolerance {
+                    rel: rel_tol,
+                    abs: abs_tol,
+                    wall_factor,
+                };
+                let full = filter.is_none() && !skip_mc;
+                let diffs = compare_regression(&base, &report, &tol, full);
+                if diffs.is_empty() {
+                    println!(
+                        "\nregression check: {} cases match the baseline",
+                        report.cases.len()
+                    );
+                } else {
+                    println!("\n| Case | Field | Baseline | Current |\n|---|---|---:|---:|");
+                    for d in &diffs {
+                        println!(
+                            "| {} | {} | {} | {} |",
+                            d.id, d.field, d.baseline, d.current
+                        );
+                    }
+                    bail!("regression check failed: {} difference(s)", diffs.len());
+                }
             }
         }
         Command::PoseReachMc {
@@ -957,7 +986,7 @@ fn main() -> Result<()> {
         } => {
             let parsed_kind = StudyKind::parse(&kind).with_context(|| {
                 format!(
-                    "unknown study kind `{kind}` (expected active-view, uncertainty-ablation, dynamic-estimator, stereo-pose-reach, stereo-glare, photometric-polarization, adaptive-ibvs, bound-mpc, or fov-governor)"
+                    "unknown study kind `{kind}` (expected dynamic-estimator, stereo-pose-reach, stereo-glare, photometric-polarization, bound-mpc, or fov-governor)"
                 )
             })?;
             let parsed_shading = parse_shading(&shading)?;
@@ -1026,7 +1055,7 @@ mod tests {
         let st = Cli::try_parse_from([
             "vg-cli",
             "study",
-            "active-view",
+            "bound-mpc",
             "--seeds",
             "10",
             "--shading",
@@ -1040,7 +1069,7 @@ mod tests {
                 shading,
                 ..
             } => {
-                assert_eq!(kind, "active-view");
+                assert_eq!(kind, "bound-mpc");
                 assert_eq!(seeds, 10);
                 assert_eq!(shading, "lit");
             }
@@ -1085,10 +1114,7 @@ mod tests {
             StudyKind::parse("stereo-glare"),
             Some(StudyKind::StereoGlare)
         );
-        assert_eq!(
-            StudyKind::parse("adaptive-ibvs"),
-            Some(StudyKind::AdaptiveIbvs)
-        );
+        assert_eq!(StudyKind::parse("adaptive-ibvs"), None);
         assert_eq!(StudyKind::parse("bound-mpc"), Some(StudyKind::BoundMpc));
         assert_eq!(
             StudyKind::parse("fov-governor"),

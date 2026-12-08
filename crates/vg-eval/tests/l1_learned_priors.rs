@@ -120,6 +120,7 @@ fn every_frozen_prior_names_a_real_model_pinned_to_a_revision() {
 }
 
 #[test]
+#[ignore = "regression set: run in release by the CI `regress` job (`cargo test --release -- --ignored`)"]
 fn heldout_gate_outcome_matches_the_recorded_one() {
     let heldout =
         run_l1_study(Some(&priors_dir()), Some(StudySplit::Heldout)).expect("held-out split runs");
@@ -161,6 +162,7 @@ fn heldout_gate_outcome_matches_the_recorded_one() {
 }
 
 #[test]
+#[ignore = "regression set: run in release by the CI `regress` job (`cargo test --release -- --ignored`)"]
 fn classical_and_simulated_rows_need_no_prior_files() {
     let report = run_l1_study(None, Some(StudySplit::Dev)).expect("runs without priors");
     assert_eq!(report.scene_ids.len(), 13);

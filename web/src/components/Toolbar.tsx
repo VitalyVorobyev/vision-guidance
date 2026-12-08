@@ -4,7 +4,7 @@ import { scenarioMeta } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
-/** Evidence tier labels (ADR 0008). Only tiers A and B are produced today. */
+/** Evidence tier labels (ADR 0008). Runs are tier A or B; tier C appears in replayed Cycles datasets. */
 const FIDELITY_LABEL: Record<string, string> = {
   analytical: "Tier A · analytical",
   synthetic_image: "Tier B · synthetic image",
