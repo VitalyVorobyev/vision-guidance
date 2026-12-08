@@ -10,7 +10,7 @@
  * (`scripts/fetch-robot-meshes.sh`), Playwright's Chromium (`bunx playwright install chromium`),
  * ffmpeg and libwebp's `img2webp` / `cwebp` on PATH.
  *
- * Usage (from web/):  node scripts/capture-media.mjs [--only hero,e1,e4,g1,g7] [--mp4]
+ * Usage (from web/):  node scripts/capture-media.mjs [--only hero,e1,e4,g1,g7,g7_clutter] [--mp4]
  * MP4 copies (for a release asset; not committed) go to ../target/media/.
  *
  * Optional environment: `VG_ROBOT_ASSETS_DIR` (robot meshes elsewhere, e.g. a git worktree
@@ -60,6 +60,20 @@ const SHOTS = [
     fps: 16,
     orbitDeg: 30,
     slow: [[0, 0.08], [0.49, 0.66]],
+  },
+  // G7 cluttered table: survey frame with the classical search over the whole image, the
+  // brighter twin gets locked on and followed (the verdict chip says "wrong part"). Built-in
+  // parts only. Slowed over the survey and its hold.
+  {
+    id: "g7_clutter",
+    kind: "clip",
+    query: "scenario=g7_clutter_classical",
+    from: 0,
+    to: 1,
+    frames: 112,
+    fps: 16,
+    orbitDeg: 20,
+    slow: [[0, 0.12]],
   },
 ];
 const SLOW = 4;
