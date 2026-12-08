@@ -1,0 +1,2138 @@
+//! Tier B renderer for posed 3D workpiece meshes on carrier platforms (G7).
+//!
+//! The cell — tabletop, floor, overhead panel light, room ambient, sensor noise — is the lit
+//! cell of ADR 0012 ([`crate::raster::Shading::Lit`]); this module adds real 3D geometry to
+//! it: [`vg_core::ObjectModel`] meshes in full 6-DoF poses and the box-shaped
+//! [`PlatformSpec`] slabs that carry them.
+//!
+//! # Passes
+//!
+//! 1. **Geometry.** Every triangle is projected through the distorted camera model to find
+//!    its pixel bounding box (edges sampled every few pixels, plus a margin for the bulge of
+//!    a straight edge under distortion). Inside it, each sub-sample's exact undistorted
+//!    normalised ray ([`RayCache::subpixel_rays`]) is tested against the triangle with the
+//!    Möller–Trumbore test of [`vg_core::ray_triangle_normalized`] (per-triangle terms
+//!    hoisted; 8 × 8-pixel tiles entirely outside or inside the triangle are skipped or
+//!    filled without per-ray edge tests): the nearest hit wins, ties go to the earlier
+//!    primitive (objects in order, then platforms). Silhouettes are therefore exact under
+//!    lens distortion, up to the sub-sample pattern ([`crate::raster::subpixel_offset`]:
+//!    with 2 × 2 sub-samples an edge is placed to ±⅛ px per row). A model's analytic
+//!    [`ObjectPrimitive::SphereCap`] replaces the mesh faces that approximate it (faces of the
+//!    cap's material whose vertices lie on the sphere): the dome is ray-traced as a true
+//!    sphere, so its silhouette and rim are the analytic curves a model-based tracker uses.
+//! 2. **Shading.** Lambertian diffuse from the panel ([`CellRenderContext::irradiance_oriented`],
+//!    exact and normal-aware) plus room ambient weighted by the hemisphere a face sees, times
+//!    the material albedo; plus the panel's specular reflection
+//!    ([`CellRenderContext::specular_shade_n`]). Flat faces use their face normal with the
+//!    direct irradiance interpolated from the face's vertices; the sphere cap uses the
+//!    analytic sphere normal. Within one pixel, sub-samples that hit the same primitive are
+//!    shaded once at their mean ray.
+//! 3. **Background.** Pixels and sub-samples that hit no primitive are shaded exactly as the
+//!    lit planar renderer shades the bare tabletop and floor (shared
+//!    `CellRenderContext::table_or_floor_dn`), at the pixel-centre ray when the whole pixel
+//!    is background. An empty scene therefore renders bit-for-bit like a lit planar frame
+//!    whose part is out of view.
+//! 4. **Shadows** (optional). Objects and platforms cast shadows of the panel onto the
+//!    tabletop, and objects onto their platform's top: for each of the cell's stratified panel
+//!    samples the occluding faces are projected from the sample onto the receiving plane and
+//!    rasterised into a 2 mm mask; the visibility is the bilinear lit fraction. Objects do
+//!    not shadow themselves or the floor.
+//! 5. **Output.** Sub-samples are box-averaged; optional motion blur averages renders at
+//!    sub-exposure times ([`render_mesh_scene_blurred`]); then seeded Gaussian noise is added
+//!    in row-major order exactly like the planar renderer, and the value is quantised to `u8`.
+//!
+//! The geometry, shadow and shading passes can split each frame over worker threads
+//! ([`MeshRenderConfig::threads`]); the image is the same for every thread count.
+//!
+//! Only the lit model exists here: `Shading::Flat` and `Shading::Photometric` are rejected by
+//! [`MeshRenderConfig::from_render_config`]. The legacy planar knobs (illumination ramp,
+//! procedural textures, glare spots, pixel occluder) are not applied.
+//!
+//! # Materials
+//!
+//! [`ObjectMaterial`](vg_core::ObjectMaterial) values follow the convention of the Blender
+//! scenes the assets come from (Principled BSDF): the GGX roughness is `α = roughness²` and
+//! the normal-incidence Fresnel reflectance is `F0 = 0.08 · specular` (`0.5` ↔ 4 %). An
+//! albedo `ρ` renders at `ρ · exposure_dn_per_albedo` DN under the nominal irradiance of the
+//! table centre, the same scale as the table (`bg_dn`) and the floor. Platforms are matte.
+
+use std::ops::Range;
+
+use etendue_core::calibration::CameraModel;
+use nalgebra::{Isometry3, Matrix3, Point3, UnitQuaternion, Vector3};
+use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, ObjectPrimitive};
+use vision_metrology::Image;
+
+use crate::disturbance::PlatformSpec;
+use crate::error::{Result, SimError};
+use crate::lighting::CellRenderContext;
+use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, SUBPIXEL_TILE_PX, Shading};
+
+/// Sub-sample owner marker: no primitive.
+const NO_HIT: u32 = u32::MAX;
+/// Platforms lose depth ties against objects resting on them by this margin (metres).
+const PLATFORM_DEPTH_BIAS_M: f64 = 1e-6;
+/// Fresnel reflectance at normal incidence per unit of the material's `specular` value.
+const SPECULAR_F0_PER_UNIT: f64 = 0.08;
+/// Primitives with a vertex nearer than this (camera z, metres) are tested over the whole image.
+const NEAR_M: f64 = 1e-3;
+/// Pixel bounding boxes are grown by this margin (pixels): sub-sample offsets and the bulge of
+/// a straight edge between two edge samples under distortion.
+const BBOX_MARGIN_PX: f64 = 2.0;
+/// Edges are sampled through the distorted projection about every this many pixels.
+const EDGE_SAMPLE_PX: f64 = 8.0;
+/// Shadow mask texel (metres).
+const SHADOW_TEXEL_M: f64 = 2e-3;
+/// Largest shadow mask side (texels).
+const SHADOW_MAX_TEXELS: usize = 2048;
+/// Mesh vertices within this distance of a sphere-cap primitive belong to it (metres).
+const SPHERE_TOL_M: f64 = 5e-6;
+/// Side of the octahedral lookup table of the direct irradiance on a sphere cap.
+const CAP_LUT_N: usize = 65;
+
+/// One posed workpiece.
+#[derive(Clone, Debug)]
+pub struct MeshInstance<'a> {
+    /// The model to draw (the simulator's copy, possibly perturbed from the nominal one).
+    pub model: &'a ObjectModel,
+    /// Pose of the object frame in the world.
+    pub world_se3_object: Isometry3<f64>,
+    /// Multiplier on every material albedo (`1.0` = as modelled).
+    pub albedo_scale: f64,
+}
+
+impl<'a> MeshInstance<'a> {
+    /// `model` at `world_se3_object` with its modelled albedo.
+    #[must_use]
+    pub const fn new(model: &'a ObjectModel, world_se3_object: Isometry3<f64>) -> Self {
+        Self {
+            model,
+            world_se3_object,
+            albedo_scale: 1.0,
+        }
+    }
+}
+
+/// What [`render_mesh_scene`] draws on top of the lit cell.
+#[derive(Clone, Debug, Default)]
+pub struct MeshScene<'a> {
+    /// Workpieces, in tie-break order.
+    pub objects: Vec<MeshInstance<'a>>,
+    /// Carrier slabs: the spec and the `world_se3_object` of the object each carries (the
+    /// slab's top face is that object's `z = 0`).
+    pub platforms: Vec<(PlatformSpec, Isometry3<f64>)>,
+    /// Cast shadows of the panel light onto the tabletop and the platform tops.
+    pub shadows: bool,
+}
+
+/// Sampling, exposure and noise of [`render_mesh_scene`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshRenderConfig {
+    /// Grey level of the tabletop at the nominal irradiance (DN), as `RenderConfig::bg_dn`.
+    pub bg_dn: f64,
+    /// Sub-samples per pixel along each axis (`2` → 4 per pixel), clamped to `1..=4`.
+    pub supersample: u8,
+    /// Seeded additive Gaussian readout noise standard deviation (DN).
+    pub noise_std_dn: f64,
+    /// Exposure time (s) spanned by the motion-blur samples of [`render_mesh_scene_blurred`];
+    /// `0` turns motion blur off.
+    pub exposure_s: f64,
+    /// Number of motion-blur renders averaged over the exposure (`1` = none).
+    pub blur_samples: u8,
+    /// Worker threads that split each frame into row bands (`1` = render on the calling
+    /// thread, `0` = one per available core). The image does not depend on it. Keep `1`
+    /// when frames are already rendered in parallel (Monte Carlo workers). Ignored on wasm.
+    pub threads: usize,
+}
+
+impl Default for MeshRenderConfig {
+    fn default() -> Self {
+        Self {
+            bg_dn: 42.0,
+            supersample: 2,
+            noise_std_dn: 2.0,
+            exposure_s: 0.0,
+            blur_samples: 1,
+            threads: 1,
+        }
+    }
+}
+
+impl MeshRenderConfig {
+    /// The mesh-renderer settings matching a planar [`RenderConfig`]: its `bg_dn`, noise and
+    /// motion-blur sample count, with 2 × 2 supersampling and the given exposure.
+    ///
+    /// # Errors
+    /// [`SimError::Unsupported`] unless `cfg.shading` is [`Shading::Lit`], the only model the
+    /// mesh renderer implements.
+    pub fn from_render_config(cfg: &RenderConfig, exposure_s: f64) -> Result<Self> {
+        if cfg.shading != Shading::Lit {
+            return Err(SimError::Unsupported(format!(
+                "the mesh renderer implements only Shading::Lit, not {:?}",
+                cfg.shading
+            )));
+        }
+        Ok(Self {
+            bg_dn: cfg.bg_dn,
+            noise_std_dn: cfg.noise_std_dn,
+            exposure_s,
+            blur_samples: u8::try_from(cfg.motion_blur_samples.clamp(1, 255)).unwrap_or(u8::MAX),
+            ..Self::default()
+        })
+    }
+
+    fn supersample_n(&self) -> usize {
+        usize::from(self.supersample).clamp(1, MAX_SUPERSAMPLE)
+    }
+
+    fn worker_threads(&self) -> usize {
+        if cfg!(target_arch = "wasm32") {
+            1
+        } else if self.threads == 0 {
+            std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+        } else {
+            self.threads
+        }
+    }
+}
+
+/// Render `scene` in the lit cell `cell` from a camera at `world_se3_cam` (one exposure
+/// instant: `exposure_s` and `blur_samples` are ignored, see [`render_mesh_scene_blurred`]).
+#[must_use]
+pub fn render_mesh_scene(
+    cache: &RayCache,
+    cell: &CellRenderContext,
+    world_se3_cam: &Isometry3<f64>,
+    scene: &MeshScene<'_>,
+    cfg: &MeshRenderConfig,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
+    let renderer = Renderer::new(cache, cfg);
+    let linear = renderer.render_linear(cell, world_se3_cam, scene);
+    quantise(cache, &linear, cfg.noise_std_dn, rng)
+}
+
+/// Render with motion blur: `scene_at(Δt)` gives the camera pose and the posed scene at the
+/// offset `Δt` (s) from the middle of the exposure. With `exposure_s > 0` and
+/// `blur_samples > 1`, the frame averages `blur_samples` renders at evenly spaced offsets
+/// over `[−exposure_s/2, +exposure_s/2]` (the planar renderer's spacing); otherwise it is the
+/// single render at `Δt = 0`. Noise is added once, after averaging.
+#[must_use]
+pub fn render_mesh_scene_blurred<'a, F>(
+    cache: &RayCache,
+    cell: &CellRenderContext,
+    cfg: &MeshRenderConfig,
+    rng: &mut DeterministicRng,
+    scene_at: F,
+) -> Image<u8>
+where
+    F: Fn(f64) -> (Isometry3<f64>, MeshScene<'a>),
+{
+    let n = usize::from(cfg.blur_samples.max(1));
+    let offsets: Vec<f64> = if n > 1 && cfg.exposure_s > 1e-6 {
+        (0..n)
+            .map(|k| cfg.exposure_s * (k as f64 / (n - 1) as f64 - 0.5))
+            .collect()
+    } else {
+        vec![0.0]
+    };
+    let renderer = Renderer::new(cache, cfg);
+    let mut accum = vec![0.0; cache.width() * cache.height()];
+    for dt in &offsets {
+        let (cam, scene) = scene_at(*dt);
+        for (a, v) in accum
+            .iter_mut()
+            .zip(renderer.render_linear(cell, &cam, &scene))
+        {
+            *a += v;
+        }
+    }
+    let inv = 1.0 / offsets.len() as f64;
+    for a in &mut accum {
+        *a *= inv;
+    }
+    quantise(cache, &accum, cfg.noise_std_dn, rng)
+}
+
+/// Add seeded noise in row-major order and quantise, exactly like the planar renderer.
+fn quantise(
+    cache: &RayCache,
+    linear: &[f64],
+    noise_std_dn: f64,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
+    let data = linear
+        .iter()
+        .map(|&v| {
+            let noisy = v + rng.normal(0.0, noise_std_dn);
+            noisy.round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    Image::from_vec(cache.width(), cache.height(), data).expect("matching buffer size")
+}
+
+/// Per-call state shared by all blur samples: the camera and its sub-pixel rays.
+struct Renderer<'c> {
+    cache: &'c RayCache,
+    camera: CameraModel,
+    sub_rays: &'c [[f64; 2]],
+    /// Normalised bounds of the sub-sample rays of each pixel tile.
+    tiles: &'c [[f64; 4]],
+    ss2: usize,
+    bg_dn: f64,
+    /// Largest normalised radius projected exactly (larger radii are clamped to it).
+    r_lim: f64,
+    /// Worker threads per pass (`≥ 1`).
+    threads: usize,
+}
+
+/// Material of a group of faces in one frame.
+#[derive(Clone, Copy, Debug)]
+struct Surface {
+    /// `exposure_dn_per_albedo · albedo · albedo_scale`.
+    albedo_dn: f64,
+    /// GGX roughness `α`.
+    alpha: f64,
+    /// Fresnel reflectance at normal incidence (`0` = matte).
+    f0: f64,
+    /// Index of the shadow mask this surface receives, if any.
+    receiver: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+enum Geom {
+    /// Camera-frame triangle with its face normal in the table frame, turned towards the
+    /// camera.
+    Tri {
+        a: Vector3<f64>,
+        b: Vector3<f64>,
+        c: Vector3<f64>,
+        n_tab: Vector3<f64>,
+        fast: FastTri,
+    },
+    /// Analytic sphere cap: the part of the sphere with object `z ≥ z_min`.
+    Cap {
+        centre_cam: Vector3<f64>,
+        radius: f64,
+        /// Object `+Z` in the camera frame.
+        up_cam: Vector3<f64>,
+        /// Object origin in the camera frame.
+        origin_cam: Vector3<f64>,
+        z_min: f64,
+        /// Direct irradiance over normals (octahedral table).
+        lut: Vec<f64>,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct Prim {
+    geom: Geom,
+    surface: usize,
+    bias: f64,
+    /// Bounds of the primitive in normalised coordinates `[x0, x1, y0, y1]`.
+    nbox: [f64; 4],
+    /// Inclusive pixel bounds `[u0, u1, v0, v1]`, `None` when off-image.
+    pbox: Option<[usize; 4]>,
+}
+
+/// Everything about one exposure instant.
+struct Frame<'r> {
+    cell: &'r CellRenderContext,
+    table_se3_cam: Isometry3<f64>,
+    /// Rotation of `table_se3_cam` as a matrix (faster per pixel than the quaternion).
+    tab_rot_cam: Matrix3<f64>,
+    eye_tab: Point3<f64>,
+    exposure_dn: f64,
+    surfaces: Vec<Surface>,
+    prims: Vec<Prim>,
+    masks: Vec<ShadowMask>,
+    /// Mask of the tabletop, if shadows are on.
+    table_mask: Option<usize>,
+    /// Direct irradiance at the three vertices of every visible triangle.
+    vertex_e: Vec<[f64; 3]>,
+}
+
+impl<'c> Renderer<'c> {
+    fn new(cache: &'c RayCache, cfg: &MeshRenderConfig) -> Self {
+        let n = cfg.supersample_n();
+        let camera = CalibrationBridge::to_calib_camera(cache.camera_params())
+            .expect("camera model was built by RayCache::build");
+        let (w, h) = (cache.width(), cache.height());
+        let rays = cache.rays_cam();
+        let border = (0..w)
+            .flat_map(|x| [x, (h - 1) * w + x])
+            .chain((0..h).flat_map(|y| [y * w, y * w + w - 1]));
+        let r_max = border
+            .map(|i| rays[i][0].hypot(rays[i][1]))
+            .fold(0.0, f64::max);
+        Self {
+            cache,
+            camera,
+            sub_rays: cache.subpixel_rays(n),
+            tiles: cache.subpixel_tile_bounds(n),
+            ss2: n * n,
+            bg_dn: cfg.bg_dn,
+            r_lim: 1.25 * r_max,
+            threads: cfg.worker_threads(),
+        }
+    }
+
+    /// Noise-free grey levels (DN, not clamped) in row-major order.
+    fn render_linear(
+        &self,
+        cell: &CellRenderContext,
+        world_se3_cam: &Isometry3<f64>,
+        scene: &MeshScene<'_>,
+    ) -> Vec<f64> {
+        let mut frame = self.build_frame(cell, world_se3_cam, scene);
+        let (depth_ids, used) = self.rasterise(&frame);
+        frame.vertex_e = self.vertex_irradiance(&frame, &used);
+        self.shade(&frame, &depth_ids)
+    }
+
+    /// Direct irradiance at the vertices of every visible triangle (zeros elsewhere).
+    fn vertex_irradiance(&self, frame: &Frame<'_>, used: &[bool]) -> Vec<[f64; 3]> {
+        frame
+            .prims
+            .iter()
+            .zip(used)
+            .map(|(prim, &u)| match (&prim.geom, u) {
+                (Geom::Tri { a, b, c, n_tab, .. }, true) => [a, b, c].map(|v| {
+                    let p = frame.table_se3_cam * Point3::from(*v);
+                    frame.cell.irradiance_oriented(&p, n_tab)
+                }),
+                _ => [0.0; 3],
+            })
+            .collect()
+    }
+
+    /// Pose the scene, build its primitives and shadow masks.
+    fn build_frame<'r>(
+        &self,
+        cell: &'r CellRenderContext,
+        world_se3_cam: &Isometry3<f64>,
+        scene: &MeshScene<'_>,
+    ) -> Frame<'r> {
+        let table_se3_world = cell.world_se3_table().inverse();
+        let table_se3_cam = table_se3_world * world_se3_cam;
+        let cam_se3_world = world_se3_cam.inverse();
+        let eye_tab = Point3::from(table_se3_cam.translation.vector);
+        let exposure_dn = cell.appearance().exposure_dn_per_albedo;
+        let mut surfaces = Vec::new();
+        let mut prims = Vec::new();
+        // Shadow casters in the table frame, wound outwards, and whether each belongs to an
+        // object (or a platform).
+        let mut occluders: Vec<([Point3<f64>; 3], bool)> = Vec::new();
+
+        for inst in &scene.objects {
+            let model = inst.model;
+            let cam_se3_obj = cam_se3_world * inst.world_se3_object;
+            let table_se3_obj = table_se3_world * inst.world_se3_object;
+            let first_surface = surfaces.len();
+            surfaces.extend(model.materials.iter().map(|m| Surface {
+                albedo_dn: exposure_dn * m.albedo * inst.albedo_scale,
+                alpha: m.roughness * m.roughness,
+                f0: SPECULAR_F0_PER_UNIT * m.specular,
+                receiver: None,
+            }));
+            let verts_cam: Vec<Vector3<f64>> = model
+                .positions_obj_m
+                .iter()
+                .map(|p| (cam_se3_obj * Point3::from(*p)).coords)
+                .collect();
+            let on_cap = cap_faces(model);
+            for (ti, tri) in model.triangles.iter().enumerate() {
+                let [ia, ib, ic] = tri.map(|i| i as usize);
+                let [pa, pb, pc] = [ia, ib, ic].map(|i| model.positions_obj_m[i]);
+                if scene.shadows {
+                    occluders.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), true));
+                }
+                if on_cap[ti] {
+                    continue;
+                }
+                let n_obj = (pb - pa).cross(&(pc - pa));
+                let Some(n_obj) = n_obj.try_normalize(1e-18) else {
+                    continue;
+                };
+                let (a, b, c) = (verts_cam[ia], verts_cam[ib], verts_cam[ic]);
+                let mut n_tab = table_se3_obj.rotation * n_obj;
+                let a_tab = table_se3_cam * Point3::from(a);
+                if n_tab.dot(&(eye_tab - a_tab)) < 0.0 {
+                    n_tab = -n_tab;
+                }
+                let surface = first_surface + usize::from(model.face_material[ti]);
+                prims.push(self.tri_prim(a, b, c, n_tab, surface, 0.0));
+            }
+            for prim in &model.primitives {
+                let ObjectPrimitive::SphereCap {
+                    center_obj_m,
+                    radius_m,
+                    z_min_m,
+                    material,
+                } = prim;
+                prims.push(self.cap_prim(
+                    cell,
+                    &cam_se3_obj,
+                    &table_se3_cam,
+                    center_obj_m,
+                    *radius_m,
+                    *z_min_m,
+                    first_surface + material,
+                ));
+            }
+        }
+
+        let mut platform_frames = Vec::new();
+        for (spec, world_se3_object) in &scene.platforms {
+            let cam_se3_obj = cam_se3_world * world_se3_object;
+            let table_se3_obj = table_se3_world * world_se3_object;
+            let corners = spec.corners_obj_m();
+            let receiver = scene.shadows.then_some(platform_frames.len());
+            platform_frames.push(table_se3_obj.inverse());
+            let top = surfaces.len();
+            let matte = |receiver| Surface {
+                albedo_dn: exposure_dn * spec.albedo,
+                alpha: 1.0,
+                f0: 0.0,
+                receiver,
+            };
+            surfaces.push(matte(receiver));
+            surfaces.push(matte(None));
+            let centre = corners.iter().sum::<Vector3<f64>>() / 8.0;
+            for (fi, face) in platform_faces().iter().enumerate() {
+                let [pa, mut pb, mut pc] = face.map(|i| corners[i]);
+                // Wind every face outwards.
+                if (pb - pa)
+                    .cross(&(pc - pa))
+                    .dot(&((pa + pb + pc) / 3.0 - centre))
+                    < 0.0
+                {
+                    std::mem::swap(&mut pb, &mut pc);
+                }
+                let Some(n_obj) = (pb - pa).cross(&(pc - pa)).try_normalize(1e-18) else {
+                    continue;
+                };
+                if scene.shadows {
+                    occluders.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), false));
+                }
+                let [a, b, c] = [pa, pb, pc].map(|p| (cam_se3_obj * Point3::from(p)).coords);
+                let mut n_tab = table_se3_obj.rotation * n_obj;
+                let a_tab = table_se3_cam * Point3::from(a);
+                if n_tab.dot(&(eye_tab - a_tab)) < 0.0 {
+                    n_tab = -n_tab;
+                }
+                let surface = if fi < 2 { top } else { top + 1 };
+                prims.push(self.tri_prim(a, b, c, n_tab, surface, PLATFORM_DEPTH_BIAS_M));
+            }
+        }
+
+        let mut masks = Vec::new();
+        let mut table_mask = None;
+        if scene.shadows && !occluders.is_empty() {
+            let lights = shadow_lights(cell);
+            let objects: Vec<[Point3<f64>; 3]> = occluders
+                .iter()
+                .filter(|(_, is_object)| *is_object)
+                .map(|(t, _)| *t)
+                .collect();
+            let all: Vec<[Point3<f64>; 3]> = occluders.iter().map(|(t, _)| *t).collect();
+            masks.extend(platform_frames.iter().map(|recv_se3_table| {
+                ShadowMask::build(recv_se3_table, 0.0, &lights, &objects, self.threads)
+            }));
+            table_mask = Some(masks.len());
+            masks.push(ShadowMask::build(
+                &Isometry3::identity(),
+                -cell.thickness_m(),
+                &lights,
+                &all,
+                self.threads,
+            ));
+        }
+
+        Frame {
+            cell,
+            table_se3_cam,
+            tab_rot_cam: table_se3_cam.rotation.to_rotation_matrix().into_inner(),
+            eye_tab,
+            exposure_dn,
+            surfaces,
+            prims,
+            masks,
+            table_mask,
+            vertex_e: Vec::new(),
+        }
+    }
+
+    fn tri_prim(
+        &self,
+        a: Vector3<f64>,
+        b: Vector3<f64>,
+        c: Vector3<f64>,
+        n_tab: Vector3<f64>,
+        surface: usize,
+        bias: f64,
+    ) -> Prim {
+        let pts = [a, b, c];
+        let fast = FastTri::new(&a, &b, &c);
+        Prim {
+            nbox: normalised_box(&pts),
+            pbox: fast.and_then(|_| self.pixel_box(&pts, &[(0, 1), (1, 2), (2, 0)])),
+            geom: Geom::Tri {
+                a,
+                b,
+                c,
+                n_tab,
+                fast: fast.unwrap_or(FastTri::EMPTY),
+            },
+            surface,
+            bias,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cap_prim(
+        &self,
+        cell: &CellRenderContext,
+        cam_se3_obj: &Isometry3<f64>,
+        table_se3_cam: &Isometry3<f64>,
+        centre_obj: &Vector3<f64>,
+        radius: f64,
+        z_min: f64,
+        surface: usize,
+    ) -> Prim {
+        // Bounding box of the cap in the object frame.
+        let half = if centre_obj.z >= z_min {
+            radius
+        } else {
+            (radius * radius - (z_min - centre_obj.z).powi(2))
+                .max(0.0)
+                .sqrt()
+        };
+        let z_top = centre_obj.z + radius;
+        let corners: Vec<Vector3<f64>> = (0..8)
+            .map(|k| {
+                let p = Point3::new(
+                    centre_obj.x + if k & 1 == 0 { -half } else { half },
+                    centre_obj.y + if k & 2 == 0 { -half } else { half },
+                    if k & 4 == 0 { z_min } else { z_top },
+                );
+                (cam_se3_obj * p).coords
+            })
+            .collect();
+        let edges = [
+            (0, 1),
+            (1, 3),
+            (3, 2),
+            (2, 0),
+            (4, 5),
+            (5, 7),
+            (7, 6),
+            (6, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let centre_cam = (cam_se3_obj * Point3::from(*centre_obj)).coords;
+        let up_cam = cam_se3_obj.rotation * Vector3::z();
+        let origin_cam = cam_se3_obj.translation.vector;
+        // Irradiance table at the middle of the cap.
+        let mid_obj = Point3::new(centre_obj.x, centre_obj.y, 0.5 * (z_min + z_top));
+        let mid_tab = table_se3_cam * (cam_se3_obj * mid_obj);
+        let step = 2.0 / (CAP_LUT_N - 1) as f64;
+        let mut lut = Vec::with_capacity(CAP_LUT_N * CAP_LUT_N);
+        for j in 0..CAP_LUT_N {
+            for i in 0..CAP_LUT_N {
+                let n = octa_decode(-1.0 + i as f64 * step, -1.0 + j as f64 * step);
+                lut.push(cell.irradiance_oriented(&mid_tab, &n));
+            }
+        }
+        Prim {
+            nbox: normalised_box(&corners),
+            pbox: self.pixel_box(&corners, &edges),
+            geom: Geom::Cap {
+                centre_cam,
+                radius,
+                up_cam,
+                origin_cam,
+                z_min,
+                lut,
+            },
+            surface,
+            bias: 0.0,
+        }
+    }
+
+    /// Pixel bounds of the image of a convex polytope given by camera-frame points and the
+    /// edges of its outline candidates: edges are sampled in normalised coordinates (where
+    /// they are straight), projected through the distortion model, and the box is grown by
+    /// [`BBOX_MARGIN_PX`]. A point too close to the camera makes the whole image the box.
+    fn pixel_box(&self, pts: &[Vector3<f64>], edges: &[(usize, usize)]) -> Option<[usize; 4]> {
+        let (w, h) = (self.cache.width(), self.cache.height());
+        let full = Some([0, w - 1, 0, h - 1]);
+        if pts.iter().any(|p| p.z < NEAR_M) {
+            return full;
+        }
+        let fx = self.cache.intrinsics()[0];
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        let mut add = |xn: f64, yn: f64| -> bool {
+            let r = xn.hypot(yn);
+            let s = if r > self.r_lim { self.r_lim / r } else { 1.0 };
+            match self.camera.project_point(&Point3::new(xn * s, yn * s, 1.0)) {
+                Some(px) => {
+                    lo = [lo[0].min(px.x), lo[1].min(px.y)];
+                    hi = [hi[0].max(px.x), hi[1].max(px.y)];
+                    true
+                }
+                None => false,
+            }
+        };
+        let norm: Vec<[f64; 2]> = pts.iter().map(|p| [p.x / p.z, p.y / p.z]).collect();
+        for n in &norm {
+            if !add(n[0], n[1]) {
+                return full;
+            }
+        }
+        for &(i, j) in edges {
+            let (a, b) = (norm[i], norm[j]);
+            let len_px = (b[0] - a[0]).hypot(b[1] - a[1]) * fx;
+            let segs = (len_px / EDGE_SAMPLE_PX).ceil().clamp(1.0, 64.0) as usize;
+            for s in 1..segs {
+                let t = s as f64 / segs as f64;
+                if !add(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])) {
+                    return full;
+                }
+            }
+        }
+        let u0 = (lo[0] - BBOX_MARGIN_PX).floor().max(0.0);
+        let v0 = (lo[1] - BBOX_MARGIN_PX).floor().max(0.0);
+        let u1 = (hi[0] + BBOX_MARGIN_PX).ceil().min(w as f64 - 1.0);
+        let v1 = (hi[1] + BBOX_MARGIN_PX).ceil().min(h as f64 - 1.0);
+        (u0 <= u1 && v0 <= v1).then_some([u0 as usize, u1 as usize, v0 as usize, v1 as usize])
+    }
+
+    /// Contiguous row bands, one per worker thread.
+    fn bands(&self) -> Vec<Range<usize>> {
+        let h = self.cache.height();
+        let n = self.threads.clamp(1, h.max(1));
+        let per = h.div_ceil(n);
+        (0..n)
+            .map(|i| (i * per).min(h)..((i + 1) * per).min(h))
+            .filter(|r| !r.is_empty())
+            .collect()
+    }
+
+    /// Nearest primitive per sub-sample, and which primitives own at least one sub-sample.
+    fn rasterise(&self, frame: &Frame<'_>) -> (Vec<u32>, Vec<bool>) {
+        let n_sub = self.sub_rays.len();
+        let row_len = self.cache.width() * self.ss2;
+        let mut depth = vec![f64::INFINITY; n_sub];
+        let mut ids = vec![NO_HIT; n_sub];
+        let bands = self.bands();
+        if bands.len() == 1 {
+            self.rasterise_band(frame, bands[0].clone(), &mut depth, &mut ids);
+        } else {
+            std::thread::scope(|scope| {
+                let (mut d_rest, mut i_rest) = (&mut depth[..], &mut ids[..]);
+                for band in &bands {
+                    let (d, d_tail) =
+                        std::mem::take(&mut d_rest).split_at_mut(band.len() * row_len);
+                    let (i, i_tail) =
+                        std::mem::take(&mut i_rest).split_at_mut(band.len() * row_len);
+                    (d_rest, i_rest) = (d_tail, i_tail);
+                    let band = band.clone();
+                    scope.spawn(move || self.rasterise_band(frame, band, d, i));
+                }
+            });
+        }
+        let mut used = vec![false; frame.prims.len()];
+        for &id in &ids {
+            if id != NO_HIT {
+                used[id as usize] = true;
+            }
+        }
+        (ids, used)
+    }
+
+    /// Rasterise every primitive into the image rows `rows`, whose sub-samples `depth` and
+    /// `ids` hold.
+    fn rasterise_band(
+        &self,
+        frame: &Frame<'_>,
+        rows: Range<usize>,
+        depth: &mut [f64],
+        ids: &mut [u32],
+    ) {
+        let offset = rows.start * self.cache.width() * self.ss2;
+        for (pid, prim) in frame.prims.iter().enumerate() {
+            let Some(mut pbox) = prim.pbox else {
+                continue;
+            };
+            pbox[2] = pbox[2].max(rows.start);
+            pbox[3] = pbox[3].min(rows.end - 1);
+            if pbox[2] > pbox[3] {
+                continue;
+            }
+            let target = (&mut depth[..], &mut ids[..]);
+            match &prim.geom {
+                Geom::Tri { fast, .. } => {
+                    self.raster_tri(fast, prim.bias, pbox, pid, offset, target);
+                }
+                Geom::Cap {
+                    centre_cam,
+                    radius,
+                    up_cam,
+                    origin_cam,
+                    z_min,
+                    ..
+                } => self.raster_prim(prim, pbox, pid, offset, target, |xn, yn| {
+                    ray_cap(centre_cam, *radius, up_cam, origin_cam, *z_min, xn, yn)
+                }),
+            }
+        }
+    }
+
+    /// Rasterise one triangle tile by tile: tiles whose sub-sample rays all lie outside an
+    /// edge are skipped, tiles entirely inside need only the depth. `offset` is the index of
+    /// the first sub-sample held by `depth` and `ids`.
+    fn raster_tri(
+        &self,
+        tri: &FastTri,
+        bias: f64,
+        pbox: [usize; 4],
+        pid: usize,
+        offset: usize,
+        (depth, ids): (&mut [f64], &mut [u32]),
+    ) {
+        let w = self.cache.width();
+        let tiles_x = w.div_ceil(SUBPIXEL_TILE_PX);
+        for ty in pbox[2] / SUBPIXEL_TILE_PX..=pbox[3] / SUBPIXEL_TILE_PX {
+            let v0 = (ty * SUBPIXEL_TILE_PX).max(pbox[2]);
+            let v1 = (ty * SUBPIXEL_TILE_PX + SUBPIXEL_TILE_PX - 1).min(pbox[3]);
+            for tx in pbox[0] / SUBPIXEL_TILE_PX..=pbox[1] / SUBPIXEL_TILE_PX {
+                let full = match tri.classify(&self.tiles[ty * tiles_x + tx]) {
+                    TileCover::Outside => continue,
+                    TileCover::Inside => true,
+                    TileCover::Partial => false,
+                };
+                let u0 = (tx * SUBPIXEL_TILE_PX).max(pbox[0]);
+                let u1 = (tx * SUBPIXEL_TILE_PX + SUBPIXEL_TILE_PX - 1).min(pbox[1]);
+                for v in v0..=v1 {
+                    let start = (v * w + u0) * self.ss2;
+                    let end = (v * w + u1 + 1) * self.ss2;
+                    for (i, &[xn, yn]) in self.sub_rays[start..end].iter().enumerate() {
+                        let det = tri.det(xn, yn);
+                        if !full && !tri.inside(xn, yn, det) {
+                            continue;
+                        }
+                        // `tn/det + bias < depth` without the division (`det > 0`).
+                        let j = start + i - offset;
+                        if tri.tn + bias * det < depth[j] * det {
+                            depth[j] = tri.tn / det + bias;
+                            ids[j] = pid as u32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Test the sub-samples in `pbox` against one primitive and keep the nearest hits.
+    fn raster_prim(
+        &self,
+        prim: &Prim,
+        pbox: [usize; 4],
+        pid: usize,
+        offset: usize,
+        (depth, ids): (&mut [f64], &mut [u32]),
+        hit: impl Fn(f64, f64) -> Option<f64>,
+    ) {
+        let w = self.cache.width();
+        let [x0, x1, y0, y1] = prim.nbox;
+        for v in pbox[2]..=pbox[3] {
+            for u in pbox[0]..=pbox[1] {
+                let base = (v * w + u) * self.ss2;
+                for (i, &[xn, yn]) in self.sub_rays[base..base + self.ss2].iter().enumerate() {
+                    if xn < x0 || xn > x1 || yn < y0 || yn > y1 {
+                        continue;
+                    }
+                    if let Some(t) = hit(xn, yn) {
+                        let t = t + prim.bias;
+                        let j = base + i - offset;
+                        if t < depth[j] {
+                            depth[j] = t;
+                            ids[j] = pid as u32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Box-average the sub-samples of every pixel.
+    fn shade(&self, frame: &Frame<'_>, ids: &[u32]) -> Vec<f64> {
+        let bands = self.bands();
+        if bands.len() == 1 {
+            return self.shade_rows(frame, ids, bands[0].clone());
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = bands
+                .into_iter()
+                .map(|band| scope.spawn(move || self.shade_rows(frame, ids, band)))
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("shading worker"))
+                .collect()
+        })
+    }
+
+    /// Box-averaged grey levels of the image rows `rows`.
+    fn shade_rows(&self, frame: &Frame<'_>, ids: &[u32], rows: Range<usize>) -> Vec<f64> {
+        let w = self.cache.width();
+        let rays = &self.cache.rays_cam()[rows.start * w..rows.end * w];
+        let inv_ss2 = 1.0 / self.ss2 as f64;
+        let mut out = Vec::with_capacity(rays.len());
+        let mut done = [false; MAX_SUPERSAMPLE * MAX_SUPERSAMPLE];
+        for (i, ray) in rays.iter().enumerate() {
+            let base = (rows.start * w + i) * self.ss2;
+            let owners = &ids[base..base + self.ss2];
+            let first = owners[0];
+            if owners.iter().all(|&id| id == first) {
+                // One owner: shade once along the pixel-centre ray (the sub-sample pattern
+                // is centred on it).
+                out.push(if first == NO_HIT {
+                    self.background(frame, ray[0], ray[1])
+                } else {
+                    shade_prim(frame, first as usize, ray[0], ray[1])
+                });
+                continue;
+            }
+            done[..self.ss2].fill(false);
+            let mut acc = 0.0;
+            for k in 0..self.ss2 {
+                if done[k] {
+                    continue;
+                }
+                let id = owners[k];
+                let (mut sx, mut sy, mut count) = (0.0, 0.0, 0usize);
+                for k2 in k..self.ss2 {
+                    if owners[k2] == id {
+                        done[k2] = true;
+                        let [xn, yn] = self.sub_rays[base + k2];
+                        sx += xn;
+                        sy += yn;
+                        count += 1;
+                    }
+                }
+                let (xn, yn) = (sx / count as f64, sy / count as f64);
+                let val = if id == NO_HIT {
+                    self.background(frame, xn, yn)
+                } else {
+                    shade_prim(frame, id as usize, xn, yn)
+                };
+                acc += val * count as f64;
+            }
+            out.push(acc * inv_ss2);
+        }
+        out
+    }
+
+    /// The lit planar renderer's tabletop / floor along the normalised ray `(xn, yn)`.
+    fn background(&self, frame: &Frame<'_>, xn: f64, yn: f64) -> f64 {
+        let o = frame.eye_tab;
+        let d = frame.table_se3_cam.rotation * Vector3::new(xn, yn, 1.0);
+        if d.z >= -1e-9 || o.z <= 0.0 {
+            return self.bg_dn;
+        }
+        frame.cell.table_or_floor_dn(&o, &d, self.bg_dn, |p_tab| {
+            let visibility = frame
+                .table_mask
+                .map_or(1.0, |m| frame.masks[m].visibility(p_tab));
+            (visibility, 1.0)
+        })
+    }
+}
+
+/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`.
+fn shade_prim(frame: &Frame<'_>, pid: usize, xn: f64, yn: f64) -> f64 {
+    let prim = &frame.prims[pid];
+    let surface = &frame.surfaces[prim.surface];
+    let d = Vector3::new(xn, yn, 1.0);
+    let (p_cam, n_tab, e_direct) = match &prim.geom {
+        Geom::Tri { a, b, c, n_tab, .. } => {
+            let (t, w1, w2) = ray_plane_barycentric(a, b, c, &d);
+            let (w1, w2) = (w1.clamp(0.0, 1.0), w2.clamp(0.0, 1.0));
+            let w0 = (1.0 - w1 - w2).max(0.0);
+            let e = frame.vertex_e[pid];
+            (d * t, *n_tab, w0 * e[0] + w1 * e[1] + w2 * e[2])
+        }
+        Geom::Cap {
+            centre_cam,
+            radius,
+            lut,
+            ..
+        } => {
+            let a = d.norm_squared();
+            let b = d.dot(centre_cam);
+            let disc = b * b - a * (centre_cam.norm_squared() - radius * radius);
+            let p = if disc >= 0.0 {
+                d * ((b - disc.sqrt()) / a)
+            } else {
+                // Numerically just outside the silhouette: the nearest sphere point.
+                let q = d * (b / a);
+                centre_cam + (q - centre_cam).normalize() * *radius
+            };
+            let n_tab = frame.tab_rot_cam * ((p - centre_cam) / *radius);
+            (p, n_tab, octa_lookup(lut, &n_tab))
+        }
+    };
+    let p_tab = Point3::from(frame.tab_rot_cam * p_cam + frame.eye_tab.coords);
+    let visibility = surface
+        .receiver
+        .map_or(1.0, |m| frame.masks[m].visibility(&p_tab));
+    let mut dn = surface.albedo_dn * frame.cell.shade_from_direct(e_direct, &n_tab, visibility);
+    if surface.f0 > 0.0 {
+        dn += frame.exposure_dn
+            * surface.f0
+            * visibility
+            * frame
+                .cell
+                .specular_shade_n(&p_tab, &frame.eye_tab, &n_tab, surface.alpha);
+    }
+    dn
+}
+
+/// How a pixel tile's sub-sample rays relate to a triangle.
+enum TileCover {
+    Outside,
+    Inside,
+    Partial,
+}
+
+/// [`vg_core::ray_triangle_normalized`] with the per-triangle work hoisted out.
+///
+/// With the ray origin at the camera centre, every quantity of the Möller–Trumbore test is
+/// linear in the ray `d = (x, y, 1)`: `det = d·m`, `w1·det = d·g1`, `w2·det = d·q` with
+/// `m = e2 × e1`, `g1 = a × e2`, `q = e1 × a`, and the depth `t = (e2·q) / det`. The sign is
+/// normalised so that a hit has `det > 0`; the triangle is then hit exactly where the three
+/// edge functions `d·g1`, `d·q` and `d·(m − g1 − q)` are non-negative — the same inclusive
+/// test as `ray_triangle_normalized`, so silhouettes are exact under distortion and shared
+/// edges leave no cracks.
+#[derive(Clone, Copy, Debug)]
+struct FastTri {
+    m: [f64; 3],
+    g1: [f64; 3],
+    q: [f64; 3],
+    tn: f64,
+}
+
+impl FastTri {
+    /// A triangle that is never hit.
+    const EMPTY: Self = Self {
+        m: [0.0; 3],
+        g1: [0.0; 3],
+        q: [0.0; 3],
+        tn: 0.0,
+    };
+
+    /// `None` for a degenerate triangle or one whose plane contains the camera centre.
+    fn new(a: &Vector3<f64>, b: &Vector3<f64>, c: &Vector3<f64>) -> Option<Self> {
+        let (e1, e2) = (b - a, c - a);
+        let m = e2.cross(&e1);
+        let g1 = a.cross(&e2);
+        let q = e1.cross(a);
+        let tn = e2.dot(&q);
+        if tn.abs() <= 1e-30 || tn.is_nan() || m.norm_squared() < 1e-36 {
+            return None;
+        }
+        let s = tn.signum();
+        Some(Self {
+            m: (m * s).into(),
+            g1: (g1 * s).into(),
+            q: (q * s).into(),
+            tn: tn * s,
+        })
+    }
+
+    #[inline]
+    fn det(&self, x: f64, y: f64) -> f64 {
+        self.m[0] * x + self.m[1] * y + self.m[2]
+    }
+
+    /// Whether the ray `(x, y)` with determinant `det` hits the triangle.
+    #[inline]
+    fn inside(&self, x: f64, y: f64, det: f64) -> bool {
+        let n1 = self.g1[0] * x + self.g1[1] * y + self.g1[2];
+        let n2 = self.q[0] * x + self.q[1] * y + self.q[2];
+        n1 >= 0.0 && n2 >= 0.0 && n1 + n2 <= det && det > 0.0
+    }
+
+    /// Depth of the hit of the ray `(x, y)`, if it hits.
+    #[cfg(test)]
+    fn hit(&self, x: f64, y: f64) -> Option<f64> {
+        let det = self.det(x, y);
+        self.inside(x, y, det).then(|| self.tn / det)
+    }
+
+    /// Classify a box `[x0, x1, y0, y1]` of normalised rays from the extremes of the three
+    /// (linear) edge functions over it.
+    fn classify(&self, b: &[f64; 4]) -> TileCover {
+        let third = [
+            self.m[0] - self.g1[0] - self.q[0],
+            self.m[1] - self.g1[1] - self.q[1],
+            self.m[2] - self.g1[2] - self.q[2],
+        ];
+        let mut inside = true;
+        for f in [&self.g1, &self.q, &third] {
+            let (lo_x, hi_x) = if f[0] >= 0.0 {
+                (f[0] * b[0], f[0] * b[1])
+            } else {
+                (f[0] * b[1], f[0] * b[0])
+            };
+            let (lo_y, hi_y) = if f[1] >= 0.0 {
+                (f[1] * b[2], f[1] * b[3])
+            } else {
+                (f[1] * b[3], f[1] * b[2])
+            };
+            let (lo, hi) = (lo_x + lo_y + f[2], hi_x + hi_y + f[2]);
+            // Margins keep rounding at the box corners from deciding a sub-sample.
+            let tol = 1e-12 * (f[0].abs() + f[1].abs() + f[2].abs());
+            if hi < -tol {
+                return TileCover::Outside;
+            }
+            inside &= lo > tol;
+        }
+        if inside {
+            TileCover::Inside
+        } else {
+            TileCover::Partial
+        }
+    }
+}
+
+/// Möller–Trumbore without the inside tests: `(t, w1, w2)` of the ray `t·d` on the plane of
+/// the triangle (used to shade a pixel at the mean ray of the sub-samples that hit it).
+fn ray_plane_barycentric(
+    a: &Vector3<f64>,
+    b: &Vector3<f64>,
+    c: &Vector3<f64>,
+    d: &Vector3<f64>,
+) -> (f64, f64, f64) {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = d.cross(&e2);
+    let det = e1.dot(&p);
+    if det.abs() < 1e-18 {
+        return (a.z, 0.0, 0.0);
+    }
+    let inv = 1.0 / det;
+    let s = -a;
+    let w1 = s.dot(&p) * inv;
+    let q = s.cross(&e1);
+    let w2 = d.dot(&q) * inv;
+    (e2.dot(&q) * inv, w1, w2)
+}
+
+/// Nearest hit depth of the normalised ray `(xn, yn)` with the sphere cap.
+#[inline]
+fn ray_cap(
+    centre: &Vector3<f64>,
+    radius: f64,
+    up: &Vector3<f64>,
+    origin: &Vector3<f64>,
+    z_min: f64,
+    xn: f64,
+    yn: f64,
+) -> Option<f64> {
+    let d = Vector3::new(xn, yn, 1.0);
+    let a = d.norm_squared();
+    let b = d.dot(centre);
+    let disc = b * b - a * (centre.norm_squared() - radius * radius);
+    if disc < 0.0 {
+        return None;
+    }
+    let t = (b - disc.sqrt()) / a;
+    (t > 0.0 && up.dot(&(d * t - origin)) >= z_min).then_some(t)
+}
+
+/// Which triangles of `model` its sphere-cap primitives replace.
+fn cap_faces(model: &ObjectModel) -> Vec<bool> {
+    let mut on_cap = vec![false; model.triangles.len()];
+    for prim in &model.primitives {
+        let ObjectPrimitive::SphereCap {
+            center_obj_m,
+            radius_m,
+            material,
+            ..
+        } = prim;
+        for (ti, tri) in model.triangles.iter().enumerate() {
+            if usize::from(model.face_material[ti]) == *material
+                && tri.iter().all(|&i| {
+                    ((model.positions_obj_m[i as usize] - center_obj_m).norm() - radius_m).abs()
+                        < SPHERE_TOL_M
+                })
+            {
+                on_cap[ti] = true;
+            }
+        }
+    }
+    on_cap
+}
+
+/// Bounds of camera-frame points in normalised coordinates (unbounded if one is near or
+/// behind the camera).
+fn normalised_box(pts: &[Vector3<f64>]) -> [f64; 4] {
+    if pts.iter().any(|p| p.z < NEAR_M) {
+        return [
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        ];
+    }
+    pts.iter().fold(
+        [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            let (x, y) = (p.x / p.z, p.y / p.z);
+            [b[0].min(x), b[1].max(x), b[2].min(y), b[3].max(y)]
+        },
+    )
+}
+
+/// The five visible faces of a platform slab as triangles over
+/// [`PlatformSpec::corners_obj_m`]: the top first, then the four sides (no bottom).
+fn platform_faces() -> [[usize; 3]; 10] {
+    let mut faces = [[0; 3]; 10];
+    faces[0] = [0, 1, 2];
+    faces[1] = [0, 2, 3];
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        faces[2 + 2 * i] = [4 + i, 4 + j, j];
+        faces[3 + 2 * i] = [4 + i, j, i];
+    }
+    faces
+}
+
+/// Panel samples used for shadows (the cell's stratified samples, at most 32).
+fn shadow_lights(cell: &CellRenderContext) -> Vec<Point3<f64>> {
+    let all = cell.light_samples();
+    let step = all.len().div_ceil(32).max(1);
+    all.iter().step_by(step).copied().collect()
+}
+
+/// Octahedral map of a unit vector to `[-1, 1]²`.
+fn octa_encode(n: &Vector3<f64>) -> [f64; 2] {
+    let s = n.x.abs() + n.y.abs() + n.z.abs();
+    let (x, y) = (n.x / s, n.y / s);
+    if n.z >= 0.0 {
+        [x, y]
+    } else {
+        let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
+        [(1.0 - y.abs()) * sign(x), (1.0 - x.abs()) * sign(y)]
+    }
+}
+
+/// Inverse of [`octa_encode`].
+fn octa_decode(u: f64, v: f64) -> Vector3<f64> {
+    let z = 1.0 - u.abs() - v.abs();
+    let sign = |a: f64| if a >= 0.0 { 1.0 } else { -1.0 };
+    let (x, y) = if z >= 0.0 {
+        (u, v)
+    } else {
+        ((1.0 - v.abs()) * sign(u), (1.0 - u.abs()) * sign(v))
+    };
+    Vector3::new(x, y, z).normalize()
+}
+
+/// Bilinear lookup of an octahedral table at unit vector `n`.
+fn octa_lookup(lut: &[f64], n: &Vector3<f64>) -> f64 {
+    let [u, v] = octa_encode(n);
+    let scale = 0.5 * (CAP_LUT_N - 1) as f64;
+    let fx = ((u + 1.0) * scale).clamp(0.0, (CAP_LUT_N - 1) as f64);
+    let fy = ((v + 1.0) * scale).clamp(0.0, (CAP_LUT_N - 1) as f64);
+    let (i0, j0) = (
+        (fx as usize).min(CAP_LUT_N - 2),
+        (fy as usize).min(CAP_LUT_N - 2),
+    );
+    let (tx, ty) = (fx - i0 as f64, fy - j0 as f64);
+    let at = |i: usize, j: usize| lut[j * CAP_LUT_N + i];
+    let top = at(i0, j0) * (1.0 - tx) + at(i0 + 1, j0) * tx;
+    let bottom = at(i0, j0 + 1) * (1.0 - tx) + at(i0 + 1, j0 + 1) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+/// Lit fraction of the panel over a receiving plane, from the shadows of occluding triangles
+/// projected from each panel sample.
+#[derive(Clone, Debug)]
+struct ShadowMask {
+    /// Receiver frame from the table frame; the plane is `z = const` in it.
+    recv_se3_table: Isometry3<f64>,
+    /// Rotation of `recv_se3_table` as a matrix.
+    rot: Matrix3<f64>,
+    origin: [f64; 2],
+    nx: usize,
+    ny: usize,
+    texel: f64,
+    /// Lit fraction per texel (row-major, `y` rows).
+    lit: Vec<f32>,
+}
+
+impl ShadowMask {
+    /// Project `occluders` (table frame, wound outwards) from every light onto the plane
+    /// `z = z0` of the frame `recv_se3_table` and rasterise their shadows (lights split over
+    /// `threads` workers).
+    fn build(
+        recv_se3_table: &Isometry3<f64>,
+        z0: f64,
+        lights_tab: &[Point3<f64>],
+        occluders: &[[Point3<f64>; 3]],
+        threads: usize,
+    ) -> Self {
+        let lights: Vec<Point3<f64>> = lights_tab.iter().map(|s| recv_se3_table * s).collect();
+        let mut shadows: Vec<(usize, [[f64; 2]; 3])> = Vec::new();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for tri in occluders {
+            let v = tri.map(|p| recv_se3_table * p);
+            let heights = v.map(|p| p.z - z0);
+            let h_max = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let h_min = heights.iter().copied().fold(f64::INFINITY, f64::min);
+            if h_max <= 1e-9 || h_min < -1e-6 {
+                continue;
+            }
+            let n = (v[1] - v[0]).cross(&(v[2] - v[0]));
+            let centroid = Point3::from((v[0].coords + v[1].coords + v[2].coords) / 3.0);
+            for (li, s) in lights.iter().enumerate() {
+                let hs = s.z - z0;
+                if hs <= h_max + 1e-9 || n.dot(&(s - centroid)) <= 0.0 {
+                    continue;
+                }
+                let q = v.map(|p| {
+                    let lambda = hs / (s.z - p.z);
+                    [s.x + lambda * (p.x - s.x), s.y + lambda * (p.y - s.y)]
+                });
+                for p in &q {
+                    lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                    hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+                }
+                shadows.push((li, q));
+            }
+        }
+        let n_lights = lights.len().max(1);
+        if shadows.is_empty() {
+            return Self {
+                recv_se3_table: *recv_se3_table,
+                rot: Matrix3::identity(),
+                origin: [0.0; 2],
+                nx: 0,
+                ny: 0,
+                texel: SHADOW_TEXEL_M,
+                lit: Vec::new(),
+            };
+        }
+        let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 4.0 * SHADOW_TEXEL_M;
+        let texel = SHADOW_TEXEL_M.max(extent / SHADOW_MAX_TEXELS as f64);
+        let origin = [lo[0] - 2.0 * texel, lo[1] - 2.0 * texel];
+        let nx = ((hi[0] - origin[0]) / texel).ceil() as usize + 2;
+        let ny = ((hi[1] - origin[1]) / texel).ceil() as usize + 2;
+        let raster = |lights: Range<usize>| {
+            let mut bits = vec![0u32; nx * ny];
+            for (li, q) in shadows.iter().filter(|(li, _)| lights.contains(li)) {
+                raster_triangle_2d(&mut bits, nx, ny, origin, texel, q, 1 << li);
+            }
+            bits
+        };
+        let workers = threads.clamp(1, n_lights);
+        let bits = if workers == 1 {
+            raster(0..n_lights)
+        } else {
+            let per = n_lights.div_ceil(workers);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|i| {
+                        let raster = &raster;
+                        scope.spawn(move || raster(i * per..((i + 1) * per).min(n_lights)))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("shadow worker"))
+                    .reduce(|mut a, b| {
+                        a.iter_mut().zip(b).for_each(|(x, y)| *x |= y);
+                        a
+                    })
+                    .unwrap_or_default()
+            })
+        };
+        let inv = 1.0 / n_lights as f32;
+        let lit = bits
+            .iter()
+            .map(|b| 1.0 - b.count_ones() as f32 * inv)
+            .collect();
+        Self {
+            recv_se3_table: *recv_se3_table,
+            rot: recv_se3_table.rotation.to_rotation_matrix().into_inner(),
+            origin,
+            nx,
+            ny,
+            texel,
+            lit,
+        }
+    }
+
+    /// Bilinear lit fraction at a table-frame point on (or projected onto) the plane.
+    fn visibility(&self, p_tab: &Point3<f64>) -> f64 {
+        if self.lit.is_empty() {
+            return 1.0;
+        }
+        let q = self.rot * p_tab.coords + self.recv_se3_table.translation.vector;
+        let fx = (q.x - self.origin[0]) / self.texel - 0.5;
+        let fy = (q.y - self.origin[1]) / self.texel - 0.5;
+        if !(fx >= 0.0 && fy >= 0.0) {
+            return 1.0;
+        }
+        let (i0, j0) = (fx as usize, fy as usize);
+        if i0 + 1 >= self.nx || j0 + 1 >= self.ny {
+            return 1.0;
+        }
+        let (tx, ty) = (fx - i0 as f64, fy - j0 as f64);
+        let at = |i: usize, j: usize| f64::from(self.lit[j * self.nx + i]);
+        let top = at(i0, j0) * (1.0 - tx) + at(i0 + 1, j0) * tx;
+        let bottom = at(i0, j0 + 1) * (1.0 - tx) + at(i0 + 1, j0 + 1) * tx;
+        top * (1.0 - ty) + bottom * ty
+    }
+}
+
+/// Set `bit` in every texel whose centre lies in the 2D triangle `q` (either winding).
+fn raster_triangle_2d(
+    bits: &mut [u32],
+    nx: usize,
+    ny: usize,
+    origin: [f64; 2],
+    texel: f64,
+    q: &[[f64; 2]; 3],
+    bit: u32,
+) {
+    let edge = |a: [f64; 2], b: [f64; 2], x: f64, y: f64| {
+        (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    };
+    let area = edge(q[0], q[1], q[2][0], q[2][1]);
+    if area.abs() < 1e-18 {
+        return;
+    }
+    let sign = area.signum();
+    let xs = [q[0][0], q[1][0], q[2][0]];
+    let ys = [q[0][1], q[1][1], q[2][1]];
+    let to_i = |x: f64| (x - origin[0]) / texel - 0.5;
+    let to_j = |y: f64| (y - origin[1]) / texel - 0.5;
+    let i0 = to_i(xs.iter().copied().fold(f64::INFINITY, f64::min))
+        .ceil()
+        .max(0.0) as usize;
+    let i1 = to_i(xs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+        .floor()
+        .min(nx as f64 - 1.0);
+    let j0 = to_j(ys.iter().copied().fold(f64::INFINITY, f64::min))
+        .ceil()
+        .max(0.0) as usize;
+    let j1 = to_j(ys.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+        .floor()
+        .min(ny as f64 - 1.0);
+    if i1 < 0.0 || j1 < 0.0 {
+        return;
+    }
+    let (i1, j1) = (i1 as usize, j1 as usize);
+    for j in j0..=j1 {
+        let y = origin[1] + (j as f64 + 0.5) * texel;
+        for i in i0..=i1 {
+            let x = origin[0] + (i as f64 + 0.5) * texel;
+            if sign * edge(q[0], q[1], x, y) >= 0.0
+                && sign * edge(q[1], q[2], x, y) >= 0.0
+                && sign * edge(q[2], q[0], x, y) >= 0.0
+            {
+                bits[j * nx + i] |= bit;
+            }
+        }
+    }
+}
+
+/// A camera pose at `eye` looking at `target` (OpenCV axes: `+Z` forward, `+Y` down in the
+/// image), with image `+X` as close as possible to the world direction `right`.
+#[must_use]
+pub fn look_at(eye: &Point3<f64>, target: &Point3<f64>, right: &Vector3<f64>) -> Isometry3<f64> {
+    let z = (target - eye).normalize();
+    let y = z
+        .cross(right)
+        .try_normalize(1e-12)
+        .unwrap_or_else(|| z.cross(&Vector3::y()).normalize());
+    let x = y.cross(&z);
+    let rot = nalgebra::Rotation3::from_basis_unchecked(&[x, y, z]);
+    Isometry3::from_parts(
+        nalgebra::Translation3::from(eye.coords),
+        UnitQuaternion::from_rotation_matrix(&rot),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raster::render_planar_image;
+    use crate::shapes::{PlanarShape, SceneShapeSpec};
+    use crate::workcell::{Workcell, default_camera_params};
+    use etendue_core::calibration::{BrownConrady5, CameraParams, DistortionParams};
+    use nalgebra::Translation3;
+    use std::collections::BTreeMap;
+    use vg_core::{ObjectMaterial, ObjectSymmetry, WorkpieceAssetId};
+
+    /// The G7 wrist camera: the workcell's eye-in-hand lens at 640 × 480.
+    fn g7_camera() -> CameraParams {
+        default_camera_params(1040.0, [640, 480])
+    }
+
+    fn cell() -> Workcell {
+        Workcell::new(&Default::default()).unwrap()
+    }
+
+    /// `table_se3_object` of an object resting on a platform 40 mm above the work plane,
+    /// tilted by `tilt_deg` about object X and yawed by `yaw_deg`.
+    fn object_pose(wc: &Workcell, tilt_deg: f64, yaw_deg: f64) -> Isometry3<f64> {
+        let table = *wc.render_context().world_se3_table();
+        table
+            * Isometry3::from_parts(
+                Translation3::new(0.01, -0.02, 0.040),
+                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw_deg.to_radians())
+                    * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), tilt_deg.to_radians()),
+            )
+    }
+
+    /// A camera `dist_m` from `target` (world), looking down with a small oblique tilt.
+    fn camera_over(target: &Point3<f64>, dist_m: f64) -> Isometry3<f64> {
+        let dir = Vector3::new(0.08, -0.12, 1.0).normalize();
+        look_at(&(target + dir * dist_m), target, &Vector3::x())
+    }
+
+    fn scene_for<'a>(
+        model: &'a ObjectModel,
+        world_se3_object: Isometry3<f64>,
+        shadows: bool,
+    ) -> MeshScene<'a> {
+        MeshScene {
+            objects: vec![MeshInstance::new(model, world_se3_object)],
+            platforms: vec![(PlatformSpec::default(), world_se3_object)],
+            shadows,
+        }
+    }
+
+    fn noise_free() -> MeshRenderConfig {
+        MeshRenderConfig {
+            noise_std_dn: 0.0,
+            ..MeshRenderConfig::default()
+        }
+    }
+
+    fn linear(
+        cache: &RayCache,
+        wc: &Workcell,
+        cam: &Isometry3<f64>,
+        scene: &MeshScene<'_>,
+        cfg: &MeshRenderConfig,
+    ) -> Vec<f64> {
+        Renderer::new(cache, cfg).render_linear(wc.render_context(), cam, scene)
+    }
+
+    /// Pixel (rounded) of an object-frame point, if inside the image.
+    fn pixel_of(
+        camera: &CameraModel,
+        cam: &Isometry3<f64>,
+        world_se3_object: &Isometry3<f64>,
+        p_obj: &Vector3<f64>,
+    ) -> Option<(usize, usize)> {
+        let p_cam = cam.inverse() * (world_se3_object * Point3::from(*p_obj));
+        let px = camera.project_point(&p_cam)?;
+        let (u, v) = (px.x.round(), px.y.round());
+        (u >= 0.0 && v >= 0.0 && u < 640.0 && v < 480.0).then_some((u as usize, v as usize))
+    }
+
+    #[test]
+    fn empty_scene_matches_the_lit_planar_background_bit_for_bit() {
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let table = *wc.render_context().world_se3_table();
+        // Oblique enough that the floor is in view as well as the table.
+        let cam = look_at(
+            &(table * Point3::new(0.05, -0.55, 0.45)),
+            &(table * Point3::new(0.1, -0.1, 0.0)),
+            &Vector3::x(),
+        );
+        // The planar part is placed 1000 km away: its coverage, shadow and contact
+        // occlusion are exactly 0, 1 and 1.
+        let far_part = table * Translation3::new(1.0e6, 0.0, 0.0);
+        let planar_cfg = RenderConfig {
+            grad_x_dn_per_m: 0.0,
+            ..RenderConfig::default()
+        };
+        let mut rng_a = DeterministicRng::new(42);
+        let planar = render_planar_image(
+            &cache,
+            wc.render_context(),
+            &cam,
+            &far_part,
+            &SceneShapeSpec::single(PlanarShape::default_kidney()),
+            &planar_cfg,
+            &mut rng_a,
+        );
+        for shadows in [false, true] {
+            let cfg = MeshRenderConfig::from_render_config(&planar_cfg, 0.0).unwrap();
+            let mut rng_b = DeterministicRng::new(42);
+            let scene = MeshScene {
+                shadows,
+                ..MeshScene::default()
+            };
+            let mesh =
+                render_mesh_scene(&cache, wc.render_context(), &cam, &scene, &cfg, &mut rng_b);
+            assert_eq!(planar.data(), mesh.data(), "shadows = {shadows}");
+        }
+        let table_se3_cam = table.inverse() * cam;
+        let floor_px = cache
+            .rays_cam()
+            .iter()
+            .filter(|r| {
+                let o = table_se3_cam.translation.vector;
+                let d = table_se3_cam.rotation * Vector3::new(r[0], r[1], r[2]);
+                let p = o + d * ((-wc.render_context().thickness_m() - o.z) / d.z);
+                d.z < 0.0 && !wc.render_context().on_table(&Point3::from(p))
+            })
+            .count();
+        assert!(floor_px > 1000, "the floor is in view ({floor_px} px)");
+    }
+
+    #[test]
+    fn fast_triangle_test_agrees_with_the_core_kernel() {
+        let mut rng = DeterministicRng::new(9);
+        let mut v = |z: f64| {
+            Vector3::new(
+                rng.uniform_range(-0.2, 0.2),
+                rng.uniform_range(-0.2, 0.2),
+                z + rng.uniform_range(-0.05, 0.05),
+            )
+        };
+        let mut checked = 0;
+        for _ in 0..200 {
+            let (a, b, c) = (v(0.3), v(0.3), v(0.3));
+            let Some(fast) = FastTri::new(&a, &b, &c) else {
+                continue;
+            };
+            for i in 0..400 {
+                let (x, y) = (
+                    -0.8 + 1.6 * f64::from(i % 20) / 19.0,
+                    -0.8 + 1.6 * f64::from(i / 20) / 19.0,
+                );
+                let core = vg_core::ray_triangle_normalized(&a, &b, &c, x, y);
+                match (fast.hit(x, y), core) {
+                    (Some(t), Some((tc, _, _))) => assert!((t - tc).abs() < 1e-12),
+                    (None, None) => {}
+                    (f, c) => panic!("disagreement at ({x}, {y}): {f:?} vs {c:?}"),
+                }
+                checked += 1;
+            }
+            // Tile classification never contradicts the per-ray test.
+            let tile = [-0.05, 0.02, 0.01, 0.06];
+            let cover = fast.classify(&tile);
+            for i in 0..100 {
+                let x = tile[0] + (tile[1] - tile[0]) * f64::from(i % 10) / 9.0;
+                let y = tile[2] + (tile[3] - tile[2]) * f64::from(i / 10) / 9.0;
+                match cover {
+                    TileCover::Outside => assert!(fast.hit(x, y).is_none()),
+                    TileCover::Inside => assert!(fast.hit(x, y).is_some()),
+                    TileCover::Partial => {}
+                }
+            }
+        }
+        assert!(checked > 50_000);
+    }
+
+    #[test]
+    fn unsupported_shading_is_rejected() {
+        for shading in [Shading::Flat, Shading::Photometric] {
+            let cfg = RenderConfig {
+                shading,
+                ..RenderConfig::default()
+            };
+            assert!(MeshRenderConfig::from_render_config(&cfg, 0.0).is_err());
+        }
+    }
+
+    /// Mean and max |error| (px) of the rendered silhouette edge of a large triangle against
+    /// the analytic projection of its 3D edge, over the image rows it crosses.
+    fn silhouette_error(params: &CameraParams, supersample: u8) -> (f64, f64, usize) {
+        let wc = cell();
+        let cache = RayCache::build(params, [640, 480]).unwrap();
+        let camera = CalibrationBridge::to_calib_camera(params).unwrap();
+        let table = *wc.render_context().world_se3_table();
+        let world_se3_object = table * Translation3::new(0.0, 0.0, 0.05);
+        let cam = look_at(
+            &(world_se3_object * Point3::new(0.0, 0.0, 0.30)),
+            &(world_se3_object * Point3::origin()),
+            &Vector3::x(),
+        );
+        // A bright triangle 2 mm above a matte platform; its edge `a → b` runs nearly
+        // vertically through the right half of the image, where distortion bends it.
+        let a = Vector3::new(0.072, -0.10, 0.002);
+        let b = Vector3::new(0.082, 0.10, 0.002);
+        let model = ObjectModel {
+            id: WorkpieceAssetId::DomeFixture,
+            materials: vec![ObjectMaterial {
+                name: "white".into(),
+                albedo: 0.7,
+                roughness: 0.9,
+                specular: 0.0,
+            }],
+            positions_obj_m: vec![a, b, Vector3::new(-0.10, 0.0, 0.002)],
+            triangles: vec![[0, 1, 2]],
+            face_material: vec![0],
+            edges: Vec::new(),
+            primitives: Vec::new(),
+            landmarks: BTreeMap::new(),
+            symmetry: ObjectSymmetry::None { near_cyclic: None },
+        };
+        let scene = MeshScene {
+            objects: vec![MeshInstance::new(&model, world_se3_object)],
+            platforms: vec![(
+                PlatformSpec {
+                    half_x_mm: 200.0,
+                    half_y_mm: 200.0,
+                    thickness_mm: 10.0,
+                    albedo: 0.2,
+                },
+                world_se3_object,
+            )],
+            shadows: false,
+        };
+        let cfg = MeshRenderConfig {
+            supersample,
+            ..noise_free()
+        };
+        let img = linear(&cache, &wc, &cam, &scene, &cfg);
+        let project = |p: &Vector3<f64>| {
+            camera
+                .project_point(&(cam.inverse() * (world_se3_object * Point3::from(*p))))
+                .unwrap()
+        };
+        let (pa, pb) = (project(&a), project(&b));
+        let (mut sum, mut max, mut n) = (0.0, 0.0_f64, 0usize);
+        let v_lo = pa.y.min(pb.y).ceil() as usize + 3;
+        let v_hi = pa.y.max(pb.y).floor() as usize - 3;
+        for v in v_lo.max(2)..=v_hi.min(477) {
+            // Analytic crossing of the projected edge with the row centre (bisection on s).
+            let (mut s0, mut s1) = (0.0, 1.0);
+            let row = v as f64;
+            let below = |s: f64| project(&(a + (b - a) * s)).y < row;
+            let increasing = project(&a).y < project(&b).y;
+            for _ in 0..60 {
+                let m = 0.5 * (s0 + s1);
+                if below(m) == increasing {
+                    s0 = m;
+                } else {
+                    s1 = m;
+                }
+            }
+            let u_true = project(&(a + (b - a) * (0.5 * (s0 + s1)))).x;
+            // Coverage integral over a window across the edge: the bright side is on the left.
+            let uc = u_true.round() as usize;
+            let at = |u: usize| img[v * 640 + u];
+            let i_in = (5..8).map(|k| at(uc - k)).sum::<f64>() / 3.0;
+            let i_out = (5..8).map(|k| at(uc + k)).sum::<f64>() / 3.0;
+            let (start, end) = (uc - 4, uc + 4);
+            let cov: f64 = (start..=end)
+                .map(|u| (at(u) - i_out) / (i_in - i_out))
+                .sum();
+            let u_meas = start as f64 - 0.5 + cov;
+            let err = (u_meas - u_true).abs();
+            sum += err;
+            max = max.max(err);
+            n += 1;
+        }
+        (sum / n as f64, max, n)
+    }
+
+    #[test]
+    fn silhouette_matches_the_analytic_projection_under_distortion() {
+        let mut strong = g7_camera();
+        strong.distortion = DistortionParams::BrownConrady5 {
+            params: BrownConrady5 {
+                k1: -0.25,
+                k2: 0.06,
+                k3: 0.0,
+                p1: 0.002,
+                p2: -0.001,
+                iters: 20,
+            },
+        };
+        for (name, params) in [("g7", g7_camera()), ("strong", strong)] {
+            for ss in [2u8, 4] {
+                let (mean, max, rows) = silhouette_error(&params, ss);
+                println!(
+                    "silhouette {name} ss={ss}: mean {mean:.4} px, max {max:.4} px over {rows} rows"
+                );
+                assert!(rows > 300, "{rows} rows measured");
+                // The coverage of an `n × n` sheared grid is quantised in steps of `1/n²`
+                // of a pixel: the row error is about `1/(2n²)` at most, `1/(4n²)` on average.
+                let (mean_gate, max_gate) = if ss == 2 { (0.09, 0.2) } else { (0.03, 0.08) };
+                assert!(mean < mean_gate, "{name} ss={ss}: mean error {mean} px");
+                assert!(max < max_gate, "{name} ss={ss}: max error {max} px");
+            }
+        }
+    }
+
+    #[test]
+    fn same_seed_is_identical_and_seeds_differ_only_by_noise() {
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let pose = object_pose(&wc, 10.0, 20.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+        let scene = scene_for(model, pose, true);
+        let cfg = MeshRenderConfig::default();
+        let render = |seed: u64| {
+            let mut rng = DeterministicRng::new(seed);
+            render_mesh_scene(&cache, wc.render_context(), &cam, &scene, &cfg, &mut rng)
+        };
+        let (a, a2, b) = (render(7), render(7), render(8));
+        assert_eq!(a.data(), a2.data());
+        assert_ne!(a.data(), b.data());
+        for threads in [3, 0] {
+            let mut rng = DeterministicRng::new(7);
+            let threaded = render_mesh_scene(
+                &cache,
+                wc.render_context(),
+                &cam,
+                &scene,
+                &MeshRenderConfig {
+                    threads,
+                    ..cfg.clone()
+                },
+                &mut rng,
+            );
+            assert_eq!(a.data(), threaded.data(), "threads = {threads}");
+        }
+        let clean = linear(&cache, &wc, &cam, &scene, &noise_free());
+        // Away from saturation, both frames scatter around the same noise-free image.
+        let (mut d_mean, mut d_sq, mut n) = (0.0, 0.0, 0.0);
+        for ((&va, &vb), &c) in a.data().iter().zip(b.data()).zip(&clean) {
+            if c > 10.0 && c < 245.0 {
+                let d = f64::from(va) - f64::from(vb);
+                d_mean += d;
+                d_sq += d * d;
+                n += 1.0;
+            }
+        }
+        let (d_mean, d_std) = (d_mean / n, (d_sq / n).sqrt());
+        assert!(d_mean.abs() < 0.05, "mean difference {d_mean}");
+        // Two independent N(0, 2²) draws (plus rounding): std ≈ 2·√2.
+        assert!((d_std - 2.0 * 2.0_f64.sqrt()).abs() < 0.15, "std {d_std}");
+    }
+
+    #[test]
+    fn dome_cap_is_brighter_than_the_plate_and_holes_show_the_platform() {
+        let wc = cell();
+        let params = g7_camera();
+        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let pose = object_pose(&wc, 10.0, 20.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+        let img = linear(
+            &cache,
+            &wc,
+            &cam,
+            &scene_for(model, pose, true),
+            &noise_free(),
+        );
+        let sample = |p: Vector3<f64>| {
+            let (u, v) = pixel_of(&camera, &cam, &pose, &p).expect("in view");
+            img[v * 640 + u]
+        };
+        let cap: f64 = [[0.0, 0.0], [12.0, 5.0], [-10.0, -12.0], [-15.0, 14.0]]
+            .iter()
+            .map(|[x, y]| {
+                let r = 0.039_584_f64;
+                let (x, y) = (x * 1e-3, y * 1e-3);
+                sample(Vector3::new(
+                    x,
+                    y,
+                    0.004_416 + (r * r - x * x - y * y).sqrt(),
+                ))
+            })
+            .sum::<f64>()
+            / 4.0;
+        let plate: f64 = [[45.0, 0.0], [0.0, -45.0], [-55.0, 10.0], [10.0, 55.0]]
+            .iter()
+            .map(|[x, y]| {
+                let z = if f64::abs(*x).max(f64::abs(*y)) > 51.0 {
+                    0.0035
+                } else {
+                    0.007
+                };
+                sample(Vector3::new(x * 1e-3, y * 1e-3, z))
+            })
+            .sum::<f64>()
+            / 4.0;
+        // Through-holes: the matte platform top shows at the bottom of each hole.
+        let hole: f64 = [[50.0, 50.0], [-50.0, 50.0], [50.0, -50.0], [-50.0, -50.0]]
+            .iter()
+            .map(|[x, y]| sample(Vector3::new(x * 1e-3, y * 1e-3, 0.0)))
+            .sum::<f64>()
+            / 4.0;
+        println!("dome: cap {cap:.1} DN, plate {plate:.1} DN, hole bottom {hole:.1} DN");
+        assert!(cap > 3.0 * plate, "cap {cap} vs plate {plate}");
+        assert!(cap > 60.0 && plate < 40.0, "cap {cap}, plate {plate}");
+        assert!(hole > 2.0 * plate, "hole {hole} vs plate {plate}");
+    }
+
+    #[test]
+    fn snowflake_white_beads_are_brighter_than_blue_and_apertures_darkest() {
+        let wc = cell();
+        let params = g7_camera();
+        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
+        let pose = object_pose(&wc, 6.0, -15.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+        let img = linear(
+            &cache,
+            &wc,
+            &cam,
+            &scene_for(model, pose, true),
+            &noise_free(),
+        );
+        let mut sums = [0.0; 3];
+        let mut counts = [0usize; 3];
+        for (tri, &mat) in model.triangles.iter().zip(&model.face_material) {
+            let [a, b, c] = tri.map(|i| model.positions_obj_m[i as usize]);
+            if a.z < 0.004 || b.z < 0.004 || c.z < 0.004 {
+                continue; // top faces only
+            }
+            let centroid = (a + b + c) / 3.0;
+            if let Some((u, v)) = pixel_of(&camera, &cam, &pose, &centroid) {
+                sums[usize::from(mat)] += img[v * 640 + u];
+                counts[usize::from(mat)] += 1;
+            }
+        }
+        let [blue, white, aperture] = [0, 1, 2].map(|m| sums[m] / counts[m] as f64);
+        println!("snowflake: white {white:.1} DN, blue {blue:.1} DN, aperture {aperture:.1} DN");
+        assert!(counts.iter().all(|&c| c > 50), "{counts:?}");
+        assert!(white > 4.0 * blue, "white {white} vs blue {blue}");
+        assert!(aperture < blue, "aperture {aperture} vs blue {blue}");
+    }
+
+    #[test]
+    fn objects_shadow_the_table_and_their_platform() {
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let pose = object_pose(&wc, 0.0, 0.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.45);
+        let lit = linear(
+            &cache,
+            &wc,
+            &cam,
+            &scene_for(model, pose, false),
+            &noise_free(),
+        );
+        let shadowed = linear(
+            &cache,
+            &wc,
+            &cam,
+            &scene_for(model, pose, true),
+            &noise_free(),
+        );
+        let darker = lit
+            .iter()
+            .zip(&shadowed)
+            .filter(|(l, s)| *s < &(*l - 2.0))
+            .count();
+        let brighter = lit.iter().zip(&shadowed).filter(|(l, s)| *s > l).count();
+        assert_eq!(brighter, 0, "shadows only darken");
+        assert!(darker > 5_000, "{darker} pixels in shadow");
+    }
+
+    #[test]
+    fn motion_blur_averages_sub_exposure_poses() {
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let pose = object_pose(&wc, 5.0, 0.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+        let cfg = MeshRenderConfig {
+            exposure_s: 0.02,
+            blur_samples: 5,
+            ..noise_free()
+        };
+        let moving = |dt: f64| {
+            let p =
+                Isometry3::from_parts(Translation3::new(0.5 * dt, 0.0, 0.0), Default::default())
+                    * pose;
+            (cam, scene_for(model, p, false))
+        };
+        let mut rng = DeterministicRng::new(1);
+        let blurred =
+            render_mesh_scene_blurred(&cache, wc.render_context(), &cfg, &mut rng, moving);
+        let mut rng = DeterministicRng::new(1);
+        let sharp = render_mesh_scene(
+            &cache,
+            wc.render_context(),
+            &cam,
+            &scene_for(model, pose, false),
+            &cfg,
+            &mut rng,
+        );
+        let mut rng = DeterministicRng::new(1);
+        let still = render_mesh_scene_blurred(&cache, wc.render_context(), &cfg, &mut rng, |_| {
+            (cam, scene_for(model, pose, false))
+        });
+        assert_eq!(sharp.data(), still.data(), "a static scene does not blur");
+        // 10 mm of travel at ~1040 px / 0.3 m smears edges over ~35 px: intermediate grey
+        // levels appear where the sharp frame has a step.
+        let changed = sharp
+            .data()
+            .iter()
+            .zip(blurred.data())
+            .filter(|(a, b)| a.abs_diff(**b) > 5)
+            .count();
+        assert!(changed > 5_000, "{changed} pixels changed by blur");
+    }
+
+    /// Timing in release:
+    /// `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing; run in release"]
+    fn timing() {
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let _ = cache.subpixel_rays(2);
+        for id in WorkpieceAssetId::ALL {
+            let model = ObjectModel::builtin(id);
+            let pose = object_pose(&wc, 10.0, 20.0);
+            let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+            for shadows in [false, true] {
+                let scene = scene_for(model, pose, shadows);
+                for threads in [1, 4, 0] {
+                    let cfg = MeshRenderConfig {
+                        threads,
+                        ..MeshRenderConfig::default()
+                    };
+                    let mut rng = DeterministicRng::new(3);
+                    let n = 30;
+                    let t0 = std::time::Instant::now();
+                    for _ in 0..n {
+                        let img = render_mesh_scene(
+                            &cache,
+                            wc.render_context(),
+                            &cam,
+                            &scene,
+                            &cfg,
+                            &mut rng,
+                        );
+                        std::hint::black_box(img);
+                    }
+                    let ms = t0.elapsed().as_secs_f64() * 1e3 / f64::from(n);
+                    println!(
+                        "{id:?} ({} triangles), 640x480, 2x2 supersampling, shadows {shadows}, threads {threads}: {ms:.2} ms/frame",
+                        model.triangles.len()
+                    );
+                }
+                let cfg = MeshRenderConfig::default();
+                let r = Renderer::new(&cache, &cfg);
+                let t = std::time::Instant::now();
+                let frame = r.build_frame(wc.render_context(), &cam, &scene);
+                let t_build = t.elapsed();
+                let t = std::time::Instant::now();
+                let mut frame = frame;
+                let (ids, used) = r.rasterise(&frame);
+                let t_raster = t.elapsed();
+                let t = std::time::Instant::now();
+                frame.vertex_e = r.vertex_irradiance(&frame, &used);
+                let t_vertex = t.elapsed();
+                let t = std::time::Instant::now();
+                std::hint::black_box(r.shade(&frame, &ids));
+                let t_shade = t.elapsed();
+                let hit = ids.iter().filter(|&&i| i != NO_HIT).count();
+                println!(
+                    "  build {t_build:?}, raster {t_raster:?}, vertex irradiance {t_vertex:?}, shade {t_shade:?}; {:.0} % sub-samples on geometry",
+                    100.0 * hit as f64 / ids.len() as f64
+                );
+            }
+        }
+        let mut rng = DeterministicRng::new(3);
+        let t0 = std::time::Instant::now();
+        let n = 20;
+        for _ in 0..n {
+            let img = render_planar_image(
+                &cache,
+                wc.render_context(),
+                &camera_over(
+                    &(wc.render_context().world_se3_table() * Point3::origin()),
+                    0.3,
+                ),
+                wc.render_context().world_se3_table(),
+                &SceneShapeSpec::single(PlanarShape::default_kidney()),
+                &RenderConfig::default(),
+                &mut rng,
+            );
+            std::hint::black_box(img);
+        }
+        println!(
+            "reference: lit planar renderer, same camera: {:.2} ms/frame",
+            t0.elapsed().as_secs_f64() * 1e3 / f64::from(n)
+        );
+    }
+
+    /// Example frames: `VG_MESH_PNG_DIR=<dir> cargo test --release -p vg-sim
+    /// mesh_render::tests::write_example_pngs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "writes PNG files"]
+    fn write_example_pngs() {
+        let dir = std::env::var("VG_MESH_PNG_DIR")
+            .map_or_else(|_| std::env::temp_dir(), std::path::PathBuf::from);
+        let wc = cell();
+        let params = g7_camera();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        for (id, tilt) in [
+            (WorkpieceAssetId::DomeFixture, 10.0),
+            (WorkpieceAssetId::BeadSnowflake, 6.0),
+        ] {
+            let model = ObjectModel::builtin(id);
+            let pose = object_pose(&wc, tilt, 20.0);
+            let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+            let mut rng = DeterministicRng::new(1);
+            let img = render_mesh_scene(
+                &cache,
+                wc.render_context(),
+                &cam,
+                &scene_for(model, pose, true),
+                &MeshRenderConfig::default(),
+                &mut rng,
+            );
+            let path = dir.join(format!("mesh_render_{}.png", id.slug()));
+            let file = std::fs::File::create(&path).unwrap();
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 640, 480);
+            enc.set_color(png::ColorType::Grayscale);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(img.data())
+                .unwrap();
+            println!("wrote {}", path.display());
+        }
+    }
+}

@@ -534,6 +534,20 @@ Not done: Tier R real images; embedded-device timing; sub-2 mm contour-regulariz
 - **Presentation mode and README media.** `?present=1` shows the lit cell full-bleed with the lead camera's image and a caption giving the evidence tier and seed. `web/scripts/capture-media.mjs` steps the playhead frame by frame through that mode and writes the README's hero still and three looping clips (E1, E4, G1) to `docs/media/` (WebP). They are renderings of tier B simulation runs, labelled as such, not recordings of a real cell.
 - **Checked by tests / only looked at.** Unit tests cover the overlay layering, the lead-camera rule and the cell geometry helpers; the appearance of the cell, the inset and the presentation mode were checked by eye in a browser only.
 
+## G7 mesh renderer (tier B, `vg_sim::mesh_render`; not yet used by any scenario)
+
+`render_mesh_scene` draws `ObjectModel` meshes (`dome_fixture`, `bead_snowflake`) in any 6-DoF pose on their `PlatformSpec` slabs, inside the lit cell of ADR 0012 (same table, floor, panel light, ambient and noise). Measured in `crates/vg-sim/src/mesh_render.rs` tests with the G7 wrist camera (the eye-in-hand lens at 640 × 480, `fx = 1040`, Brown–Conrady `k1 = −0.06`, `k2 = 0.015`):
+
+| Check | Result |
+|---|---|
+| Silhouette of a straight 3D edge vs its analytic projection (475 rows, coverage integral per row) | 2 × 2 sub-samples: mean 0.064 px, max 0.144 px; 4 × 4: mean 0.019 px, max 0.055 px. Same with strong distortion (`k1 = −0.25`, `k2 = 0.06`, `p1/p2 ≠ 0`, ≈15 px at the corners): 0.064 / 0.148 and 0.020 / 0.061 px. The 2 × 2 error is the coverage quantisation (±⅛ px per row), not geometry. |
+| Empty scene vs lit planar renderer (part out of view, `grad_x = 0`), same seed | bit-identical, with and without shadows |
+| Grey levels (noise-free, dome tilted 10°, snowflake 6°, 300 mm) | dome cap 99 DN, dark plate 21 DN, platform through the holes 169 DN; white beads 235 DN, blue 37 DN, apertures 15 DN |
+| Thread count (`MeshRenderConfig::threads` 1, 3, all) | bit-identical frames |
+| Release time per 640 × 480 frame, 2 × 2 sub-samples, Apple M4 Pro (`cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`) | 1 thread: snowflake (3056 triangles) 12.5 ms, with shadows 16.3 ms; dome (992 triangles + analytic cap) 14.7 / 18.1 ms. All cores: 5.4–7.1 ms. The lit planar renderer takes 41 ms for the same camera. |
+
+Limitations: objects do not shadow themselves (the dome does not shadow its own plate) or the floor; the platform tops and the table receive shadows from 16 panel samples on a 2 mm mask. Materials follow the Blender convention (`α = roughness²`, `F0 = 0.08 · specular`); the specular term is a representative-point GGX approximation. Only `Shading::Lit` is implemented; the planar renderer's ramp, textures, glare spots and pixel occluder are not applied.
+
 ## Dome fixture workpiece asset
 
 [`dome_fixture`](../../assets/workpieces/dome_fixture/README.md) provides photo-derived nominal geometry, a Blender scene, a GLB mesh, and metre-scale landmarks. It is available for offline scene authoring. The existing Tier B workpiece catalog, detector, and closed-loop guidance scenarios do not load this asset. The physical scale is unverified.

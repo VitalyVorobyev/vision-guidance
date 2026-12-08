@@ -8,6 +8,7 @@
 //! two-level model, kept bit-identical for the L1 learned-prior study.
 
 use std::f64::consts::SQRT_2;
+use std::sync::OnceLock;
 
 use etendue_core::calibration::CameraParams;
 use nalgebra::{Isometry3, Point2, Point3, Translation3, Vector3};
@@ -133,6 +134,42 @@ pub struct RayCache {
     intrinsics: [f64; 4],
     /// `[dx/dz, dy/dz, 1.0]` per pixel in row-major order.
     rays_cam: Vec<[f64; 3]>,
+    /// The camera the rays were built from (for the mesh renderer's forward projection
+    /// and sub-pixel rays).
+    params: CameraParams,
+    /// Lazily built sub-pixel rays for supersampling factors `1..=MAX_SUPERSAMPLE`
+    /// (index `n − 1`), see [`RayCache::subpixel_rays`].
+    sub_rays: [OnceLock<SubpixelRays>; MAX_SUPERSAMPLE],
+}
+
+/// Sub-pixel rays of one supersampling factor and the bounds of each pixel tile's rays.
+#[derive(Clone, Debug)]
+struct SubpixelRays {
+    rays: Vec<[f64; 2]>,
+    tile_bounds: Vec<[f64; 4]>,
+}
+
+/// Largest per-axis supersampling factor of [`RayCache::subpixel_rays`].
+pub const MAX_SUPERSAMPLE: usize = 4;
+
+/// Side (pixels) of the square pixel tiles whose sub-sample ray bounds the mesh renderer
+/// uses to skip or fill whole tiles.
+pub(crate) const SUBPIXEL_TILE_PX: usize = 8;
+
+/// Offset (pixels, from the pixel centre) of sub-sample `k` of an `n × n` supersampled pixel.
+///
+/// The pattern is a sheared grid: sub-sample `(i, j)` (`k = j·n + i`) sits at
+/// `x = (i + (j + ½)/n)/n − ½`, `y = (j + (i + ½)/n)/n − ½`. Every sub-sample has its own
+/// column and row (`n²` distinct x and y positions), so the coverage of a near-horizontal or
+/// near-vertical edge is resolved in steps of `1/n²` of a pixel instead of `1/n`.
+#[must_use]
+pub fn subpixel_offset(n: usize, k: usize) -> [f64; 2] {
+    let n_f = n as f64;
+    let (i, j) = ((k % n) as f64, (k / n) as f64);
+    [
+        (i + (j + 0.5) / n_f) / n_f - 0.5,
+        (j + (i + 0.5) / n_f) / n_f - 0.5,
+    ]
 }
 
 impl RayCache {
@@ -165,6 +202,74 @@ impl RayCache {
             height,
             intrinsics,
             rays_cam,
+            params: params.clone(),
+            sub_rays: std::array::from_fn(|_| OnceLock::new()),
+        })
+    }
+
+    /// The camera parameters this cache was built from.
+    #[must_use]
+    pub const fn camera_params(&self) -> &CameraParams {
+        &self.params
+    }
+
+    /// Exact undistorted normalised rays `[x/z, y/z]` of the `n × n` sub-samples of every
+    /// pixel ([`subpixel_offset`]), `n²` consecutive entries per pixel in row-major pixel
+    /// order. Built on first use for each `n` (clamped to `1..=MAX_SUPERSAMPLE`) and kept.
+    #[must_use]
+    pub fn subpixel_rays(&self, n: usize) -> &[[f64; 2]] {
+        &self.subpixel_set(n).rays
+    }
+
+    /// Bounds `[x0, x1, y0, y1]` (normalised coordinates) of the sub-sample rays of each
+    /// [`SUBPIXEL_TILE_PX`]-square pixel tile, row-major over tiles.
+    #[must_use]
+    pub(crate) fn subpixel_tile_bounds(&self, n: usize) -> &[[f64; 4]] {
+        &self.subpixel_set(n).tile_bounds
+    }
+
+    fn subpixel_set(&self, n: usize) -> &SubpixelRays {
+        let n = n.clamp(1, MAX_SUPERSAMPLE);
+        self.sub_rays[n - 1].get_or_init(|| {
+            let model = CalibrationBridge::to_calib_camera(&self.params)
+                .expect("camera model was built by RayCache::build");
+            let offsets: Vec<[f64; 2]> = (0..n * n).map(|k| subpixel_offset(n, k)).collect();
+            let mut rays = Vec::with_capacity(self.width * self.height * n * n);
+            let tiles_x = self.width.div_ceil(SUBPIXEL_TILE_PX);
+            let tiles_y = self.height.div_ceil(SUBPIXEL_TILE_PX);
+            let mut tile_bounds = vec![
+                [
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY
+                ];
+                tiles_x * tiles_y
+            ];
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    let tile =
+                        &mut tile_bounds[(y / SUBPIXEL_TILE_PX) * tiles_x + x / SUBPIXEL_TILE_PX];
+                    for o in &offsets {
+                        let px = Point2::new(x as f64 + o[0], y as f64 + o[1]);
+                        let dir = model.backproject_pixel(&px).direction;
+                        let inv_z = if dir.z.abs() > 1e-12 {
+                            1.0 / dir.z
+                        } else {
+                            1.0
+                        };
+                        let ray = [dir.x * inv_z, dir.y * inv_z];
+                        *tile = [
+                            tile[0].min(ray[0]),
+                            tile[1].max(ray[0]),
+                            tile[2].min(ray[1]),
+                            tile[3].max(ray[1]),
+                        ];
+                        rays.push(ray);
+                    }
+                }
+            }
+            SubpixelRays { rays, tile_bounds }
         })
     }
 
@@ -610,9 +715,9 @@ fn sample_layered_lit_intensity(
     let q_tab_mm = [q_tab.x * MM_PER_M, q_tab.y * MM_PER_M];
     let on_table = cell.on_table(&p_tab);
 
-    let mut val = if on_table {
+    let mut val = cell.table_or_floor_dn(&o, &d, cfg.bg_dn, |p_tab| {
         let s_tab_min = scene_shape.combined_sdf_mm(q_tab_mm);
-        let visibility = cell.panel_visibility(&p_tab, s_tab_min, |x, y| {
+        let visibility = cell.panel_visibility(p_tab, s_tab_min, |x, y| {
             let qt = lp.obj_se3_table * Point3::new(x, y, 0.0);
             scene_shape.combined_sdf_mm([qt.x * MM_PER_M, qt.y * MM_PER_M])
         });
@@ -621,14 +726,8 @@ fn sample_layered_lit_intensity(
         } else {
             0.5
         };
-        let albedo = cell
-            .table_albedo()
-            .sample([p_tab.x * MM_PER_M, p_tab.y * MM_PER_M]);
-        cfg.bg_dn * cell.shade_horizontal(&p_tab, visibility, occlusion) * albedo
-    } else {
-        let p_floor = o + d * ((cell.floor_z_table_m() - o.z) / d.z);
-        cell.floor_dn() * cell.shade_horizontal(&p_floor, 1.0, 1.0)
-    };
+        (visibility, occlusion)
+    });
 
     let mut c_top_total = 0.0_f64;
     let spec_ratio = cell.specular_ratio(&p_top, &o, &lp.brush_x_table);
