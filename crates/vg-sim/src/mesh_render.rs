@@ -208,8 +208,19 @@ pub fn render_mesh_scene(
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
     let renderer = Renderer::new(cache, cfg);
-    let linear = renderer.render_linear(cell, world_se3_cam, scene);
-    quantise(cache, &linear, cfg.noise_std_dn, rng)
+    if renderer.threads == 1 {
+        let linear = renderer.render_linear(cell, world_se3_cam, scene);
+        return quantise(cache, &linear, cfg.noise_std_dn, rng);
+    }
+    // The noise does not depend on the image: draw it, in the same order, on its own thread
+    // while the workers render the frame.
+    let n = cache.width() * cache.height();
+    let (linear, noise) = std::thread::scope(|scope| {
+        let noise = scope.spawn(|| draw_noise(n, cfg.noise_std_dn, rng));
+        let linear = renderer.render_linear(cell, world_se3_cam, scene);
+        (linear, noise.join().expect("noise worker"))
+    });
+    add_noise_and_quantise(cache, &linear, &noise)
 }
 
 /// Render with motion blur: `scene_at(Δt)` gives the camera pose and the posed scene at the
@@ -261,12 +272,19 @@ fn quantise(
     noise_std_dn: f64,
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
+    add_noise_and_quantise(cache, linear, &draw_noise(linear.len(), noise_std_dn, rng))
+}
+
+/// `n` seeded Gaussian noise samples (DN), one per pixel in row-major order.
+fn draw_noise(n: usize, noise_std_dn: f64, rng: &mut DeterministicRng) -> Vec<f64> {
+    (0..n).map(|_| rng.normal(0.0, noise_std_dn)).collect()
+}
+
+fn add_noise_and_quantise(cache: &RayCache, linear: &[f64], noise: &[f64]) -> Image<u8> {
     let data = linear
         .iter()
-        .map(|&v| {
-            let noisy = v + rng.normal(0.0, noise_std_dn);
-            noisy.round().clamp(0.0, 255.0) as u8
-        })
+        .zip(noise)
+        .map(|(&v, &e)| (v + e).round().clamp(0.0, 255.0) as u8)
         .collect();
     Image::from_vec(cache.width(), cache.height(), data).expect("matching buffer size")
 }
@@ -1807,6 +1825,16 @@ mod tests {
         let (a, a2, b) = (render(7), render(7), render(8));
         assert_eq!(a.data(), a2.data());
         assert_ne!(a.data(), b.data());
+        let mut rng_seq = DeterministicRng::new(7);
+        let _ = render_mesh_scene(
+            &cache,
+            wc.render_context(),
+            &cam,
+            &scene,
+            &cfg,
+            &mut rng_seq,
+        );
+        let after = rng_seq.uniform_range(0.0, 1.0);
         for threads in [3, 0] {
             let mut rng = DeterministicRng::new(7);
             let threaded = render_mesh_scene(
@@ -1821,6 +1849,8 @@ mod tests {
                 &mut rng,
             );
             assert_eq!(a.data(), threaded.data(), "threads = {threads}");
+            // The generator ends in the same state: later draws do not depend on threads.
+            assert_eq!(rng.uniform_range(0.0, 1.0).to_bits(), after.to_bits());
         }
         let clean = linear(&cache, &wc, &cam, &scene, &noise_free());
         // Away from saturation, both frames scatter around the same noise-free image.
