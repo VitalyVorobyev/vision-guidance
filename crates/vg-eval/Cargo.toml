@@ -23,6 +23,11 @@ vision-metrology = { workspace = true }
 
 [dev-dependencies]
 approx = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "g7_hot_paths"
+harness = false
 
 [lints]
 workspace = true

@@ -43,6 +43,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 anyhow = "1"
 approx = "0.5"
+# Benchmarks only (dev-dependency); no plotting or rayon.
+criterion = { version = "0.8", default-features = false }
 axum = "0.8"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
