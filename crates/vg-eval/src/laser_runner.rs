@@ -25,8 +25,9 @@ use vision_metrology::Image;
 
 use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
-use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
+use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
+use crate::sim_loop::{apply_joint_bias, effective_obs_status};
 
 /// Construct the [`Surface3D`] for an E5 scenario: honors an explicit `cfg.surface_3d`
 /// override when provided, otherwise constructs the preset surface anchored on the worktable.

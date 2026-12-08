@@ -1,6 +1,4 @@
-//! Deterministic closed-loop runner for E0 experiments and parameter sweeps.
-
-use std::time::Instant;
+//! Scenario dispatch ([`run_scenario`]), the analytical E0 loop and parameter sweeps.
 
 use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
@@ -10,14 +8,12 @@ use vg_control::{
 };
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CalibrationBridge, CameraId, ControllerStatus, DeterministicRng, ExperimentLog,
-    LocalEdgeObservation, ObservationEnvelope, ObservationStatus, ObservationSummary,
-    PointSetObservation, StepRecord, TaskError,
+    CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
+    PointSetObservation, RobotCommand, StepRecord, TaskError,
 };
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
+use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
-    ActuatorLimits, ActuatorState, ObservationQueue, Workcell, observe_local_edge_mode_a,
-    observe_point_set_mode_a, project_target_points_with_calib,
+    Workcell, observe_local_edge_mode_a, observe_point_set_mode_a, project_target_points_with_calib,
 };
 
 use crate::frame_sink::EihFrameSink;
@@ -25,6 +21,11 @@ use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surfa
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
+use crate::sim_loop::{
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
+    solve_camera_ik,
+};
+use crate::wall_clock::WallClock;
 use vg_core::Pose2D;
 use vg_sim::Surface3D;
 
@@ -40,29 +41,18 @@ fn setpoint_target_points_m() -> Vec<[f64; 3]> {
     ]
 }
 
-pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
-    if limits.joint_bias_rad.is_empty() {
-        q.to_vec()
-    } else {
-        q.iter()
-            .enumerate()
-            .map(|(i, &qi)| qi + limits.joint_bias_rad.get(i).copied().unwrap_or(0.0))
-            .collect()
-    }
-}
-
 fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> Result<Vec<f64>> {
-    let tool0_se3_cam = cell
-        .true_calibration()
-        .inner()
-        .eye_in_hand
-        .parent_se3_camera;
-    let base_se3_tool0 = desired_world_se3_cam * tool0_se3_cam.inverse();
-    let sol = cell
-        .robot()
-        .ik(&base_se3_tool0, &DEFAULT_INITIAL_Q, &IkOptions::default())
-        .context("failed to solve initial IK pose for scenario")?;
-    Ok(sol.q)
+    solve_camera_ik(
+        cell,
+        desired_world_se3_cam,
+        &cell
+            .true_calibration()
+            .inner()
+            .eye_in_hand
+            .parent_se3_camera,
+        &DEFAULT_INITIAL_Q,
+        "failed to solve initial IK pose for scenario",
+    )
 }
 
 /// Initial `t = 0` workcell scene geometry and joint configuration for preview or startup.
@@ -191,6 +181,33 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
     }
 }
 
+/// Which headless runner executes a configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunnerKind {
+    /// G1 pose reach (`crate::pose_reach`), tier A or B.
+    PoseReach,
+    /// E5 laser-stripe surface following (`crate::laser_runner`).
+    Laser,
+    /// Tier B image-driven contour runs (`crate::image_runner`).
+    Image,
+    /// Tier A analytical E0 loop.
+    Analytical,
+}
+
+/// The runner [`run_scenario`] dispatches `cfg` to.
+#[must_use]
+pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
+    if cfg.id.is_e5_laser() {
+        RunnerKind::Laser
+    } else if cfg.pose_reach.is_some() {
+        RunnerKind::PoseReach
+    } else if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
+        RunnerKind::Image
+    } else {
+        RunnerKind::Analytical
+    }
+}
+
 /// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
     run_scenario_with_frame_sink(cfg, None)
@@ -205,284 +222,159 @@ pub fn run_scenario_with_frame_sink(
     cfg: &ScenarioConfig,
     frame_sink: Option<&mut dyn EihFrameSink>,
 ) -> Result<ExperimentLog> {
-    if cfg.id.is_e5_laser() {
-        return Ok(crate::laser_runner::run_laser_scenario_with_sink(cfg, frame_sink)?.log);
+    match runner_kind(cfg) {
+        RunnerKind::Laser => {
+            Ok(crate::laser_runner::run_laser_scenario_with_sink(cfg, frame_sink)?.log)
+        }
+        RunnerKind::PoseReach => {
+            Ok(crate::pose_reach::run_pose_reach_with_sink(cfg, frame_sink)?.log)
+        }
+        RunnerKind::Image => crate::image_runner::run_image_scenario_with_sink(cfg, frame_sink),
+        RunnerKind::Analytical => run_analytical_scenario(cfg),
     }
-    if cfg.pose_reach.is_some() {
-        return Ok(crate::pose_reach::run_pose_reach_with_sink(cfg, frame_sink)?.log);
-    }
-    if cfg.fidelity == vg_core::FidelityTier::SyntheticImage {
-        return crate::image_runner::run_image_scenario_with_sink(cfg, frame_sink);
-    }
-    run_analytical_scenario(cfg)
 }
 
 fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    let run_start = Instant::now();
+    let run_clock = WallClock::start();
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
-    let mut rng = DeterministicRng::new(cfg.seed);
-    let table_z_m = cell.table_centre_world_m()[2];
+    let rng = DeterministicRng::new(cfg.seed);
+    let (mode, q0) = AnalyticalMode::new(cfg, &cell)?;
+    run_loop(LoopKernel::new(cfg, &cell, rng, q0, run_clock), mode, None)
+}
 
-    let initial_table_se3_obj = cfg.initial_object_pose.to_isometry();
-    let initial_world_se3_obj =
-        cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
+/// The E0 tier A loop: exact feature projections (PBVS/IBVS set-point) or local edge
+/// observations (contour following, open-loop baseline) through the true camera.
+struct AnalyticalMode {
+    table_z_m: f64,
+    object_se3_cam_goal: Isometry3<f64>,
+    target_pts: Vec<[f64; 3]>,
+    goal_pixels: Vec<[f64; 2]>,
+    is_setpoint: bool,
+    pbvs: PbvsController,
+    ibvs: IbvsController,
+    contour_ctrl: ContourFollowerController,
+    open_loop_ctrl: OpenLoopPathController,
+    pt: ObsChannel<PointSetObservation>,
+    edge: ObsChannel<LocalEdgeObservation>,
+}
 
-    // Goal camera pose relative to the object (straight down at stand-off 0.35 m).
-    let object_se3_cam_goal = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
-        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
-    );
+impl AnalyticalMode {
+    /// Mode and start configuration `q0`.
+    fn new(cfg: &ScenarioConfig, cell: &Workcell) -> Result<(Self, Vec<f64>)> {
+        let table_z_m = cell.table_centre_world_m()[2];
+        let initial_table_se3_obj = cfg.initial_object_pose.to_isometry();
+        let initial_world_se3_obj =
+            cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
 
-    let initial_cam_offset = Isometry3::from_parts(
-        Translation3::new(
-            mm_to_m(cfg.initial_offset_mm_deg[0]),
-            mm_to_m(cfg.initial_offset_mm_deg[1]),
-            mm_to_m(cfg.initial_offset_mm_deg[2]),
-        ),
-        UnitQuaternion::from_axis_angle(
-            &Vector3::z_axis(),
-            cfg.initial_offset_mm_deg[3].to_radians(),
-        ),
-    );
-    let initial_world_se3_cam = initial_world_se3_obj * initial_cam_offset * object_se3_cam_goal;
+        // Goal camera pose relative to the object (straight down at stand-off 0.35 m).
+        let object_se3_cam_goal = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
 
-    let mut q = solve_initial_q(&cell, &initial_world_se3_cam)?;
-    let mut true_q = apply_joint_bias(&q, &cfg.actuator);
-    let mut q_dot = vec![0.0_f64; cell.robot().dof()];
-    let mut act_state = ActuatorState::new(cell.robot().dof());
+        let initial_cam_offset = Isometry3::from_parts(
+            Translation3::new(
+                mm_to_m(cfg.initial_offset_mm_deg[0]),
+                mm_to_m(cfg.initial_offset_mm_deg[1]),
+                mm_to_m(cfg.initial_offset_mm_deg[2]),
+            ),
+            UnitQuaternion::from_axis_angle(
+                &Vector3::z_axis(),
+                cfg.initial_offset_mm_deg[3].to_radians(),
+            ),
+        );
+        let initial_world_se3_cam =
+            initial_world_se3_obj * initial_cam_offset * object_se3_cam_goal;
+        let q0 = solve_initial_q(cell, &initial_world_se3_cam)?;
 
-    let target_pts = setpoint_target_points_m();
-    let true_eih = &cell.true_calibration().inner().eye_in_hand;
-    let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
-    let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
-    let goal_pixels = project_target_points_with_calib(
-        &true_eih_model,
-        true_eih.resolution,
-        &goal_cam_world,
-        &initial_world_se3_obj,
-        &target_pts,
-        2.0,
-    )
-    .context("goal pixels must be visible inside eye-in-hand camera")?;
+        let target_pts = setpoint_target_points_m();
+        let true_eih = &cell.true_calibration().inner().eye_in_hand;
+        let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
+        let goal_cam_world = initial_world_se3_obj * object_se3_cam_goal;
+        let goal_pixels = project_target_points_with_calib(
+            &true_eih_model,
+            true_eih.resolution,
+            &goal_cam_world,
+            &initial_world_se3_obj,
+            &target_pts,
+            2.0,
+        )
+        .context("goal pixels must be visible inside eye-in-hand camera")?;
 
-    let mut pbvs = PbvsController::new(cfg.pbvs, object_se3_cam_goal);
-    let mut ibvs = IbvsController::new(cfg.ibvs);
-    let mut contour_ctrl = ContourFollowerController::new(cfg.contour);
+        // Open-loop nominal waypoints along the initial t = 0 object X axis (assuming table frame).
+        let assumed_world_se3_obj_init =
+            cell.assumed_calibration().inner().world_se3_table * initial_table_se3_obj;
+        let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
+            .map(|i| {
+                let x_m = -0.08 + i as f64 * 0.004;
+                let p_w = assumed_world_se3_obj_init
+                    * Point3::new(x_m, 0.0, cfg.contour.desired_standoff_m);
+                let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
+                ([p_w.x, p_w.y, p_w.z], [dir_w.x, dir_w.y])
+            })
+            .unzip();
 
-    // Open-loop nominal waypoints along the initial t = 0 object X axis (assuming table frame).
-    let assumed_world_se3_obj_init =
-        cell.assumed_calibration().inner().world_se3_table * initial_table_se3_obj;
-    let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
-        .map(|i| {
-            let x_m = -0.08 + i as f64 * 0.004;
-            let p_w =
-                assumed_world_se3_obj_init * Point3::new(x_m, 0.0, cfg.contour.desired_standoff_m);
-            let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
-            ([p_w.x, p_w.y, p_w.z], [dir_w.x, dir_w.y])
-        })
-        .unzip();
-    let mut open_loop_ctrl = OpenLoopPathController::new(cfg.contour, ol_wps, ol_tans);
-
-    let mut pt_queue: ObservationQueue<PointSetObservation> = ObservationQueue::new();
-    let mut edge_queue: ObservationQueue<LocalEdgeObservation> = ObservationQueue::new();
-    let mut latest_pt_obs: Option<ObservationEnvelope<PointSetObservation>> = None;
-    let mut latest_edge_obs: Option<ObservationEnvelope<LocalEdgeObservation>> = None;
-
-    let n_steps = (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize;
-    let cam_period_s = 1.0 / cfg.timing.camera_fps.max(1.0);
-    let mut next_capture_s = 0.0_f64;
-    let mut steps = Vec::with_capacity(n_steps);
-
-    let is_setpoint = matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs);
-
-    for step_idx in 0..n_steps {
-        let step_wall_start = Instant::now();
-        let t_sim = step_idx as f64 * cfg.dt_s;
-
-        let poses = cell.resolve_true_poses(&true_q);
-        let true_table_se3_obj = cfg
-            .object_motion
-            .table_se3_object(&cfg.initial_object_pose, t_sim);
-        let true_world_se3_obj = poses.world_se3_table * true_table_se3_obj;
-        let assumed_cam_pose_now = cell.assumed_world_se3_cam_eih(&q);
-
-        // Capture frame when camera timer triggers.
-        if t_sim + 1e-12 >= next_capture_s {
-            next_capture_s += cam_period_s;
-            if is_setpoint {
-                let (status, quality, payload) = observe_point_set_mode_a(
-                    cell.true_calibration(),
-                    &poses.world_se3_cam_eih,
-                    &true_world_se3_obj,
-                    &target_pts,
-                    &goal_pixels,
-                    cfg.timing.pixel_noise_std_px,
-                    &mut rng,
-                )?;
-                pt_queue.push_capture(
-                    CameraId::EyeInHand,
-                    t_sim,
-                    assumed_cam_pose_now,
-                    &cfg.timing,
-                    &mut rng,
-                    status,
-                    quality,
-                    payload,
-                );
-            } else {
-                let (status, quality, payload) = observe_local_edge_mode_a(
-                    cell.true_calibration(),
-                    cell.assumed_calibration(),
-                    &poses.world_se3_cam_eih,
-                    &assumed_cam_pose_now,
-                    &poses.world_se3_tcp,
-                    &true_world_se3_obj,
-                    cfg.timing.pixel_noise_std_px,
-                    &mut rng,
-                )?;
-                edge_queue.push_capture(
-                    CameraId::EyeInHand,
-                    t_sim,
-                    assumed_cam_pose_now,
-                    &cfg.timing,
-                    &mut rng,
-                    status,
-                    quality,
-                    payload,
-                );
-            }
-        }
-
-        // Deliver ready observations whose arrival_time_s <= t_sim.
-        if is_setpoint {
-            if let Some(env) = pt_queue.poll_ready(t_sim) {
-                latest_pt_obs = Some(env);
-            }
-        } else if let Some(env) = edge_queue.poll_ready(t_sim) {
-            latest_edge_obs = Some(env);
-        }
-
-        // Compute controller command strictly from AssumedCalibration & ObservationEnvelope.
-        let command = match cfg.controller {
-            ControllerMode::Pbvs => pbvs.step(
-                t_sim,
-                cell.robot(),
-                &q,
-                cell.assumed_calibration(),
-                latest_pt_obs.as_ref(),
-            )?,
-            ControllerMode::Ibvs => ibvs.step(
-                t_sim,
-                cell.robot(),
-                &q,
-                cell.assumed_calibration(),
-                latest_pt_obs.as_ref(),
-            )?,
-            ControllerMode::ContourClosedLoop => contour_ctrl.step(
-                t_sim,
-                cell.robot(),
-                &q,
-                cell.assumed_calibration(),
-                latest_edge_obs.as_ref(),
-            )?,
-            ControllerMode::OpenLoopBaseline => {
-                open_loop_ctrl.step(cell.robot(), &q, cell.assumed_calibration())
-            }
+        let mode = Self {
+            table_z_m,
+            object_se3_cam_goal,
+            target_pts,
+            goal_pixels,
+            is_setpoint: matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs),
+            pbvs: PbvsController::new(cfg.pbvs, object_se3_cam_goal),
+            ibvs: IbvsController::new(cfg.ibvs),
+            contour_ctrl: ContourFollowerController::new(cfg.contour),
+            open_loop_ctrl: OpenLoopPathController::new(cfg.contour, ol_wps, ol_tans),
+            pt: ObsChannel::new(),
+            edge: ObsChannel::new(),
         };
+        Ok((mode, q0))
+    }
 
-        let (mut obs_summary, nees) = if is_setpoint {
-            let summary = match latest_pt_obs.as_ref() {
-                Some(env) => ObservationSummary {
-                    seq: Some(env.seq),
-                    status: effective_obs_status(t_sim, env, cfg.pbvs.safety.max_stale_s),
-                    age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
-                    quality: env.quality,
-                    observed_lateral_mm: None,
-                    sigma_lat_mm: None,
-                    sigma_yaw_deg: None,
-                    perception_lat_err_mm: None,
-                    perception_yaw_err_deg: None,
-                    is_predicted: false,
-                },
-                None => ObservationSummary {
-                    seq: None,
-                    status: ObservationStatus::Lost,
-                    age_ms: 0.0,
-                    quality: 0.0,
-                    observed_lateral_mm: None,
-                    sigma_lat_mm: None,
-                    sigma_yaw_deg: None,
-                    perception_lat_err_mm: None,
-                    perception_yaw_err_deg: None,
-                    is_predicted: false,
-                },
-            };
-            (summary, None)
-        } else {
-            match latest_edge_obs.as_ref() {
-                Some(env) => {
-                    let eff = effective_obs_status(t_sim, env, cfg.contour.safety.max_stale_s);
-                    let cov = env.payload.as_ref().and_then(|p| p.covariance);
-                    let mut perc_lat = None;
-                    let mut perc_yaw = None;
-                    let mut nees_val = None;
-                    if eff.is_usable()
-                        && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
-                    {
-                        let obj_cap = poses.world_se3_table
-                            * cfg
-                                .object_motion
-                                .table_se3_object(&cfg.initial_object_pose, env.capture_time_s);
-                        let p_obj = obj_cap.inverse() * Point3::from(obs.edge_point_world_m);
-                        let est_lat = m_to_mm(p_obj.y);
-                        let t_true_w = obj_cap.rotation * Vector3::x();
-                        let est_yaw_deg = wrap_angle_rad(
-                            obs.tangent_world[1].atan2(obs.tangent_world[0])
-                                - t_true_w.y.atan2(t_true_w.x),
-                        )
-                        .to_degrees();
-                        perc_lat = Some(est_lat);
-                        perc_yaw = Some(est_yaw_deg);
-                        nees_val = Some(compute_2d_nees(est_lat, est_yaw_deg, &cov));
-                    }
-                    (
-                        ObservationSummary {
-                            seq: Some(env.seq),
-                            status: eff,
-                            age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
-                            quality: env.quality,
-                            observed_lateral_mm: env.payload.as_ref().map(|p| p.lateral_error_mm),
-                            sigma_lat_mm: cov.map(|c| c.var_lat_mm2.sqrt()),
-                            sigma_yaw_deg: cov.map(|c| c.var_yaw_deg2.sqrt()),
-                            perception_lat_err_mm: perc_lat,
-                            perception_yaw_err_deg: perc_yaw,
-                            is_predicted: false,
-                        },
-                        nees_val,
-                    )
-                }
-                None => (
-                    ObservationSummary {
-                        seq: None,
-                        status: ObservationStatus::Lost,
-                        age_ms: 0.0,
-                        quality: 0.0,
-                        observed_lateral_mm: None,
-                        sigma_lat_mm: None,
-                        sigma_yaw_deg: None,
-                        perception_lat_err_mm: None,
-                        perception_yaw_err_deg: None,
-                        is_predicted: false,
-                    },
-                    None,
-                ),
-            }
+    /// Observation summary and perception NEES of the local edge stream.
+    fn edge_summary(
+        &self,
+        cfg: &ScenarioConfig,
+        s: &StepCtx,
+    ) -> (vg_core::ObservationSummary, Option<f64>) {
+        let t_sim = s.t_sim;
+        let latest = self.edge.latest();
+        let mut summary = base_summary(t_sim, latest, cfg.contour.safety.max_stale_s);
+        let Some(env) = latest else {
+            return (summary, None);
         };
-        obs_summary.is_predicted = contour_ctrl.last_step_was_predicted();
+        let cov = env.payload.as_ref().and_then(|p| p.covariance);
+        let mut nees = None;
+        if summary.status.is_usable()
+            && let (Some(obs), Some(cov)) = (env.payload.as_ref(), cov)
+        {
+            let obj_cap = s.poses.world_se3_table
+                * cfg
+                    .object_motion
+                    .table_se3_object(&cfg.initial_object_pose, env.capture_time_s);
+            let p_obj = obj_cap.inverse() * Point3::from(obs.edge_point_world_m);
+            let est_lat = m_to_mm(p_obj.y);
+            let t_true_w = obj_cap.rotation * Vector3::x();
+            let est_yaw_deg = wrap_angle_rad(
+                obs.tangent_world[1].atan2(obs.tangent_world[0]) - t_true_w.y.atan2(t_true_w.x),
+            )
+            .to_degrees();
+            summary.perception_lat_err_mm = Some(est_lat);
+            summary.perception_yaw_err_deg = Some(est_yaw_deg);
+            nees = Some(compute_2d_nees(est_lat, est_yaw_deg, &cov));
+        }
+        summary.observed_lateral_mm = env.payload.as_ref().map(|p| p.lateral_error_mm);
+        summary.sigma_lat_mm = cov.map(|c| c.var_lat_mm2.sqrt());
+        summary.sigma_yaw_deg = cov.map(|c| c.var_yaw_deg2.sqrt());
+        (summary, nees)
+    }
 
-        // Independent ground-truth evaluation (never visible to controller).
-        let error = if is_setpoint {
-            let desired_true_cam = true_world_se3_obj * object_se3_cam_goal;
+    /// Ground-truth task error of this step.
+    fn truth_error(&self, cfg: &ScenarioConfig, s: &StepCtx, command: &RobotCommand) -> TaskError {
+        let poses = &s.poses;
+        let true_world_se3_obj = &s.true_world_se3_object;
+        let table_z_m = self.table_z_m;
+        if self.is_setpoint {
+            let desired_true_cam = true_world_se3_obj * self.object_se3_cam_goal;
             let cam_err = desired_true_cam.inverse() * poses.world_se3_cam_eih;
             let pos_mm = m_to_mm(cam_err.translation.vector.norm());
             let rot_deg = cam_err.rotation.angle().to_degrees();
@@ -536,88 +428,132 @@ fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
                 pose_rot_deg: yaw_deg.abs(),
                 progress_frac,
             }
-        };
-
-        let manip = cell.robot().manipulability(&q);
-        let overlay = latest_edge_obs
-            .as_ref()
-            .and_then(|e| e.payload.as_ref())
-            .and_then(|p| p.overlay.clone());
-
-        // Step simulated stateful actuator toward commanded joint velocities.
-        let act = act_state.step(
-            cell.robot(),
-            &cfg.actuator,
-            &q,
-            &q_dot,
-            &command.joint_vel_rad_s,
-            cfg.dt_s,
-            &mut rng,
-        );
-
-        let wall_step_ms = step_wall_start.elapsed().as_secs_f64() * 1000.0;
-        let assumed_tcp_now = cell.robot().tcp_pose(&q);
-        steps.push(StepRecord {
-            step: step_idx,
-            sim_time_s: t_sim,
-            wall_step_ms,
-            q: q.clone(),
-            q_dot: q_dot.clone(),
-            true_world_se3_tcp: poses.world_se3_tcp,
-            true_world_se3_cam: poses.world_se3_cam_eih,
-            true_world_se3_object: true_world_se3_obj,
-            assumed_world_se3_tcp: Some(assumed_tcp_now),
-            assumed_world_se3_cam: Some(assumed_cam_pose_now),
-            has_ground_truth_poses: true,
-            observation: obs_summary,
-            assumed_calibration_version: cell.assumed_calibration().inner().version.clone(),
-            command,
-            actuator_saturated: act.saturated,
-            manipulability: manip,
-            min_joint_margin_rad: act.min_joint_margin_rad,
-            error,
-            nees,
-            recovery_event: None,
-            overlay,
-            profile_3d_world_m: Vec::new(),
-            estimated_normal_world: None,
-            groove_area_mm2: None,
-            commanded_feed_mm_s: None,
-            cross_sensor_residual_px: None,
-        });
-
-        q = act.q;
-        true_q = act.true_q;
-        q_dot = act.q_dot;
+        }
     }
-
-    let total_wall_time_ms = run_start.elapsed().as_secs_f64() * 1000.0;
-    let summary = summarize_run(&steps, total_wall_time_ms, &cfg.gate);
-
-    Ok(ExperimentLog {
-        schema_version: 1,
-        scenario_id: cfg.id.slug().to_owned(),
-        fidelity: cfg.fidelity,
-        seed: cfg.seed,
-        upstream_pins: UPSTREAM_PINS.to_owned(),
-        config: serde_json::to_value(cfg)?,
-        steps,
-        summary,
-        planned_path_world_m: Vec::new(),
-    })
 }
 
-pub(crate) fn effective_obs_status<T>(
-    t_sim: f64,
-    env: &ObservationEnvelope<T>,
-    max_stale_s: f64,
-) -> ObservationStatus {
-    if !env.status.is_usable() {
-        env.status
-    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9 {
-        ObservationStatus::Stale
-    } else {
-        env.status
+impl LoopMode for AnalyticalMode {
+    type Outcome = ExperimentLog;
+
+    fn true_world_se3_object(
+        &self,
+        k: &LoopKernel<'_>,
+        poses: &ResolvedCellPoses,
+        t_sim: f64,
+    ) -> Isometry3<f64> {
+        let true_table_se3_obj = k
+            .cfg
+            .object_motion
+            .table_se3_object(&k.cfg.initial_object_pose, t_sim);
+        poses.world_se3_table * true_table_se3_obj
+    }
+
+    fn capture(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        _sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<()> {
+        let cell = k.cell;
+        let noise_px = k.cfg.timing.pixel_noise_std_px;
+        if self.is_setpoint {
+            let (status, quality, payload) = observe_point_set_mode_a(
+                cell.true_calibration(),
+                &s.poses.world_se3_cam_eih,
+                &s.true_world_se3_object,
+                &self.target_pts,
+                &self.goal_pixels,
+                noise_px,
+                &mut k.rng,
+            )?;
+            k.push(
+                &mut self.pt,
+                Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+            );
+        } else {
+            let (status, quality, payload) = observe_local_edge_mode_a(
+                cell.true_calibration(),
+                cell.assumed_calibration(),
+                &s.poses.world_se3_cam_eih,
+                &s.assumed_cam_now,
+                &s.poses.world_se3_tcp,
+                &s.true_world_se3_object,
+                noise_px,
+                &mut k.rng,
+            )?;
+            k.push(
+                &mut self.edge,
+                Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+            );
+        }
+        Ok(())
+    }
+
+    fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        // Deliver ready observations whose arrival_time_s <= t_sim.
+        if self.is_setpoint {
+            self.pt.poll(s.t_sim);
+        } else {
+            self.edge.poll(s.t_sim);
+        }
+        Ok(())
+    }
+
+    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        // Controller command strictly from AssumedCalibration & ObservationEnvelope.
+        let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
+        let t_sim = s.t_sim;
+        Ok(match k.cfg.controller {
+            ControllerMode::Pbvs => {
+                self.pbvs
+                    .step(t_sim, robot, &k.q, assumed, self.pt.latest())?
+            }
+            ControllerMode::Ibvs => {
+                self.ibvs
+                    .step(t_sim, robot, &k.q, assumed, self.pt.latest())?
+            }
+            ControllerMode::ContourClosedLoop => {
+                self.contour_ctrl
+                    .step(t_sim, robot, &k.q, assumed, self.edge.latest())?
+            }
+            ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed),
+        })
+    }
+
+    fn score(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        command: &RobotCommand,
+    ) -> Result<StepExtras> {
+        let cfg = k.cfg;
+        let (mut observation, nees) = if self.is_setpoint {
+            (
+                base_summary(s.t_sim, self.pt.latest(), cfg.pbvs.safety.max_stale_s),
+                None,
+            )
+        } else {
+            self.edge_summary(cfg, s)
+        };
+        observation.is_predicted = self.contour_ctrl.last_step_was_predicted();
+
+        // Independent ground-truth evaluation (never visible to controller).
+        let error = self.truth_error(cfg, s, command);
+        let overlay = self
+            .edge
+            .latest()
+            .and_then(|e| e.payload.as_ref())
+            .and_then(|p| p.overlay.clone());
+        Ok(StepExtras {
+            nees,
+            overlay,
+            ..StepExtras::new(observation, error)
+        })
+    }
+
+    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ExperimentLog> {
+        let summary = summarize_run(&steps, k.total_wall_ms(), &k.cfg.gate);
+        k.experiment_log(steps, summary, Vec::new())
     }
 }
 
