@@ -6,6 +6,7 @@ pub mod error;
 pub mod frames;
 pub mod mesh_raster;
 pub mod object_model;
+pub mod proposal;
 pub mod rng;
 pub mod stats;
 pub mod types;
@@ -18,6 +19,9 @@ pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
 pub use object_model::{
     BrightSide, EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
     WorkpieceAssetId,
+};
+pub use proposal::{
+    ObjectProposal, ProposalRecord, ProposalVerdict, SceneUnderstandingRecord, UnderstandOutcome,
 };
 pub use rng::DeterministicRng;
 pub use types::{

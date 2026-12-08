@@ -866,6 +866,10 @@ pub struct ObjectPoseStep {
     /// Truth: the camera can see the object's tracking edges.
     #[serde(default = "default_true")]
     pub object_in_view: bool,
+    /// Survey → Understand pass whose result was computed on this step's capture (scene
+    /// understanding runs only; ADR 0017).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<Box<crate::proposal::SceneUnderstandingRecord>>,
 }
 
 /// Complete record of a single simulation step.
