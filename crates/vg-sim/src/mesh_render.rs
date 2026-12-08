@@ -20,12 +20,16 @@
 //!    [`ObjectPrimitive::SphereCap`] replaces the mesh faces that approximate it (faces of the
 //!    cap's material whose vertices lie on the sphere): the dome is ray-traced as a true
 //!    sphere, so its silhouette and rim are the analytic curves a model-based tracker uses.
+//!    A mesh-derived model with a [`vg_core::RenderMesh`] is drawn from that finer mesh
+//!    instead of its tracker mesh, so the image does not come from the facets the tracker
+//!    matches.
 //! 2. **Shading.** Lambertian diffuse from the panel ([`CellRenderContext::irradiance_oriented`],
 //!    exact and normal-aware) plus room ambient weighted by the hemisphere a face sees, times
 //!    the material albedo; plus the panel's specular reflection
 //!    ([`CellRenderContext::specular_shade_n`]). Flat faces use their face normal with the
-//!    direct irradiance interpolated from the face's vertices; the sphere cap uses the
-//!    analytic sphere normal. Within one pixel, sub-samples that hit the same primitive are
+//!    direct irradiance interpolated from the face's vertices; render-mesh faces interpolate
+//!    their per-vertex normals (Phong) and evaluate the irradiance at each vertex normal; the
+//!    sphere cap uses the analytic sphere normal. Within one pixel, sub-samples that hit the same primitive are
 //!    shaded once at their mean ray.
 //! 3. **Background.** Pixels and sub-samples that hit no primitive are shaded exactly as the
 //!    lit planar renderer shades the bare tabletop and floor (shared
@@ -35,8 +39,9 @@
 //! 4. **Shadows** (optional). Objects and platforms cast shadows of the panel onto the
 //!    tabletop, and objects onto their platform's top: for each of the cell's stratified panel
 //!    samples the occluding faces are projected from the sample onto the receiving plane and
-//!    rasterised into a 2 mm mask; the visibility is the bilinear lit fraction. Objects do
-//!    not shadow themselves or the floor.
+//!    rasterised into a 2 mm mask (an object with a render mesh casts it from that mesh);
+//!    the visibility is the bilinear lit fraction. Objects do not shadow themselves or the
+//!    floor.
 //! 5. **Output.** Sub-samples are box-averaged; optional motion blur averages renders at
 //!    sub-exposure times ([`render_mesh_scene_blurred`]); then seeded Gaussian noise is added
 //!    in row-major order exactly like the planar renderer, and the value is quantised to `u8`.
@@ -62,7 +67,7 @@ use std::ops::Range;
 
 use etendue_core::calibration::CameraModel;
 use nalgebra::{Isometry3, Matrix3, Point3, UnitQuaternion, Vector3};
-use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, ObjectPrimitive};
+use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, ObjectPrimitive, RenderMesh};
 use vision_metrology::Image;
 
 use crate::disturbance::PlatformSpec;
@@ -328,6 +333,9 @@ enum Geom {
         b: Vector3<f64>,
         c: Vector3<f64>,
         n_tab: Vector3<f64>,
+        /// Vertex normals in the table frame (turned with the face) for smooth shading, on
+        /// the triangles of a model's render mesh; `None`: flat shading with `n_tab`.
+        vn_tab: Option<[Vector3<f64>; 3]>,
         fast: FastTri,
     },
     /// Analytic sphere cap: the part of the sphere with object `z ≥ z_min`.
@@ -493,7 +501,7 @@ impl<'c> Renderer<'c> {
         let mut prims = Vec::new();
         // Shadow casters in the table frame, wound outwards, and whether each belongs to an
         // object (or a platform).
-        let mut occluders: Vec<([Point3<f64>; 3], bool)> = Vec::new();
+        let mut occluders: Vec<Occluder> = Vec::new();
 
         for inst in &scene.objects {
             let model = inst.model;
@@ -511,8 +519,24 @@ impl<'c> Renderer<'c> {
                 .iter()
                 .map(|p| (cam_se3_obj * Point3::from(*p)).coords)
                 .collect();
+            if let Some(rm) = &model.render_mesh {
+                self.push_render_mesh(
+                    rm,
+                    &cam_se3_obj,
+                    &table_se3_obj,
+                    &table_se3_cam,
+                    first_surface,
+                    &mut prims,
+                    scene.shadows.then_some(&mut occluders),
+                );
+            }
             let on_cap = cap_faces(model);
-            for (ti, tri) in model.triangles.iter().enumerate() {
+            let flat_triangles = if model.render_mesh.is_some() {
+                &[][..]
+            } else {
+                &model.triangles[..]
+            };
+            for (ti, tri) in flat_triangles.iter().enumerate() {
                 let [ia, ib, ic] = tri.map(|i| i as usize);
                 let [pa, pb, pc] = [ia, ib, ic].map(|i| model.positions_obj_m[i]);
                 if scene.shadows {
@@ -629,6 +653,55 @@ impl<'c> Renderer<'c> {
         }
     }
 
+    /// The triangles of a model's render mesh, smooth-shaded with its vertex normals, and
+    /// (with `occluders`) its shadow casters.
+    #[allow(clippy::too_many_arguments)]
+    fn push_render_mesh(
+        &self,
+        rm: &RenderMesh,
+        cam_se3_obj: &Isometry3<f64>,
+        table_se3_obj: &Isometry3<f64>,
+        table_se3_cam: &Isometry3<f64>,
+        first_surface: usize,
+        prims: &mut Vec<Prim>,
+        mut occluders: Option<&mut Vec<Occluder>>,
+    ) {
+        let eye_tab = Point3::from(table_se3_cam.translation.vector);
+        let verts_cam: Vec<Vector3<f64>> = rm
+            .positions_obj_m
+            .iter()
+            .map(|p| (cam_se3_obj * Point3::from(*p)).coords)
+            .collect();
+        let normals_tab: Vec<Vector3<f64>> = rm
+            .normals_obj
+            .iter()
+            .map(|n| table_se3_obj.rotation * n)
+            .collect();
+        for (ti, tri) in rm.triangles.iter().enumerate() {
+            let [ia, ib, ic] = tri.map(|i| i as usize);
+            let [pa, pb, pc] = [ia, ib, ic].map(|i| rm.positions_obj_m[i]);
+            if let Some(occ) = occluders.as_deref_mut() {
+                occ.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), true));
+            }
+            let Some(n_obj) = (pb - pa).cross(&(pc - pa)).try_normalize(1e-18) else {
+                continue;
+            };
+            let (a, b, c) = (verts_cam[ia], verts_cam[ib], verts_cam[ic]);
+            let mut n_tab = table_se3_obj.rotation * n_obj;
+            let mut vn = [normals_tab[ia], normals_tab[ib], normals_tab[ic]];
+            if n_tab.dot(&(eye_tab - table_se3_cam * Point3::from(a))) < 0.0 {
+                n_tab = -n_tab;
+                vn = vn.map(|n| -n);
+            }
+            let surface = first_surface + usize::from(rm.face_material[ti]);
+            let mut prim = self.tri_prim(a, b, c, n_tab, surface, 0.0);
+            if let Geom::Tri { vn_tab, .. } = &mut prim.geom {
+                *vn_tab = Some(vn);
+            }
+            prims.push(prim);
+        }
+    }
+
     fn tri_prim(
         &self,
         a: Vector3<f64>,
@@ -648,6 +721,7 @@ impl<'c> Renderer<'c> {
                 b,
                 c,
                 n_tab,
+                vn_tab: None,
                 fast: fast.unwrap_or(FastTri::EMPTY),
             },
             surface,
@@ -969,9 +1043,26 @@ impl<'c> Renderer<'c> {
 /// Direct irradiance at the three vertices of primitive `pid` (zeros for a sphere cap).
 fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
     match &frame.prims[pid].geom {
-        Geom::Tri { a, b, c, n_tab, .. } => [a, b, c].map(|v| {
+        Geom::Tri {
+            a,
+            b,
+            c,
+            n_tab,
+            vn_tab: None,
+            ..
+        } => [a, b, c].map(|v| {
             let p = frame.table_se3_cam * Point3::from(*v);
             frame.cell.irradiance_oriented(&p, n_tab)
+        }),
+        Geom::Tri {
+            a,
+            b,
+            c,
+            vn_tab: Some(vn),
+            ..
+        } => [(a, &vn[0]), (b, &vn[1]), (c, &vn[2])].map(|(v, n)| {
+            let p = frame.table_se3_cam * Point3::from(*v);
+            frame.cell.irradiance_oriented(&p, n)
         }),
         Geom::Cap { .. } => [0.0; 3],
     }
@@ -984,12 +1075,25 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f
     let surface = &frame.surfaces[prim.surface];
     let d = Vector3::new(xn, yn, 1.0);
     let (p_cam, n_tab, e_direct) = match &prim.geom {
-        Geom::Tri { a, b, c, n_tab, .. } => {
+        Geom::Tri {
+            a,
+            b,
+            c,
+            n_tab,
+            vn_tab,
+            ..
+        } => {
             let (t, w1, w2) = ray_plane_barycentric(a, b, c, &d);
             let (w1, w2) = (w1.clamp(0.0, 1.0), w2.clamp(0.0, 1.0));
             let w0 = (1.0 - w1 - w2).max(0.0);
             let e = vertex_e;
-            (d * t, *n_tab, w0 * e[0] + w1 * e[1] + w2 * e[2])
+            // Smooth shading interpolates the vertex normals (Phong).
+            let n = vn_tab.map_or(*n_tab, |vn| {
+                (vn[0] * w0 + vn[1] * w1 + vn[2] * w2)
+                    .try_normalize(1e-12)
+                    .unwrap_or(*n_tab)
+            });
+            (d * t, n, w0 * e[0] + w1 * e[1] + w2 * e[2])
         }
         Geom::Cap {
             centre_cam,
@@ -1203,6 +1307,10 @@ fn cap_faces(model: &ObjectModel) -> Vec<bool> {
     }
     on_cap
 }
+
+/// A shadow-casting triangle in the table frame, wound outwards, and whether it belongs to an
+/// object (or a platform).
+type Occluder = ([Point3<f64>; 3], bool);
 
 /// Bounds of camera-frame points in normalised coordinates (unbounded if one is near or
 /// behind the camera).
@@ -1817,6 +1925,8 @@ mod tests {
             primitives: Vec::new(),
             landmarks: BTreeMap::new(),
             symmetry: ObjectSymmetry::None { near_cyclic: None },
+            occluding_contours: None,
+            render_mesh: None,
         };
         let scene = MeshScene {
             objects: vec![MeshInstance::new(&model, world_se3_object)],
@@ -2023,6 +2133,61 @@ mod tests {
         assert!(cap > 3.0 * plate, "cap {cap} vs plate {plate}");
         assert!(cap > 60.0 && plate < 40.0, "cap {cap}, plate {plate}");
         assert!(hole > 2.0 * plate, "hole {hole} vs plate {plate}");
+    }
+
+    /// A mesh-derived model is drawn from its finer render mesh with interpolated normals: its
+    /// curved surfaces shade smoothly where the tracker mesh's facets would show as steps,
+    /// and the frames stay independent of the thread count.
+    #[test]
+    fn render_mesh_shades_smoothly_and_replaces_the_tracker_facets() {
+        let wc = cell();
+        let params = g7_camera();
+        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
+        let cache = RayCache::build(&params, [640, 480]).unwrap();
+        let smooth = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        assert!(smooth.render_mesh.is_some());
+        let faceted = ObjectModel {
+            render_mesh: None,
+            ..smooth.clone()
+        };
+        let pose = object_pose(&wc, 0.0, 30.0);
+        let cam = camera_over(&(pose * smooth.center_obj_m()), 0.45);
+        let render = |m: &ObjectModel, threads: usize| {
+            let cfg = MeshRenderConfig {
+                threads,
+                ..noise_free()
+            };
+            linear(&cache, &wc, &cam, &scene_for(m, pose, true), &cfg)
+        };
+        let img_smooth = render(smooth, 0);
+        assert_eq!(
+            img_smooth,
+            render(smooth, 1),
+            "thread count changes the frame"
+        );
+        let img_faceted = render(&faceted, 0);
+        assert_ne!(img_smooth, img_faceted);
+        // Roughness of the shading along a line over the spherical cap (r ≤ 24 mm of 30).
+        let roughness = |img: &[f64]| {
+            let (r, z_top, z_apex) = (0.030_f64, 0.058_f64, 0.070_f64);
+            let h = z_apex - z_top;
+            let rs = (r * r + h * h) / (2.0 * h);
+            let line: Vec<f64> = (0..=96)
+                .filter_map(|k| {
+                    let x = -0.024 + 0.048 * f64::from(k) / 96.0;
+                    let z = z_apex - rs + (rs * rs - x * x).sqrt();
+                    pixel_of(&camera, &cam, &pose, &Vector3::new(x, 0.0, z))
+                        .map(|(u, v)| img[v * 640 + u])
+                })
+                .collect();
+            assert_eq!(line.len(), 97, "cap in view");
+            line.windows(3)
+                .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+                .sum::<f64>()
+        };
+        let (rs, rf) = (roughness(&img_smooth), roughness(&img_faceted));
+        println!("cap shading roughness: render mesh {rs:.1}, tracker facets {rf:.1}");
+        assert!(rs < 0.5 * rf, "render mesh {rs} vs facets {rf}");
     }
 
     #[test]
