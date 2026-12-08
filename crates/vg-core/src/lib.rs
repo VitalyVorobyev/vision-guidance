@@ -23,7 +23,7 @@ pub use types::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
     ControllerStatus, ExperimentLog, FidelityTier, LaserJointKind, LaserPlaneCalibration,
     LaserStepExt, LaserSummaryExt, LocalEdgeObservation, LocalSurfaceSeamObservation,
-    ObjectPoseObservation, ObjectPoseStep, ObjectTrackState, ObservationEnvelope,
+    ObjectPoseObservation, ObjectPoseStep, ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope,
     ObservationStatus, ObservationSummary, ObservationTimings, OverlayPoint2D, OverlayPolyline2D,
     OverlaySnapshot2D, Point2Mm, PointSetObservation, RecoveryEvent, RecoveryEventKind,
     RobotCommand, RunSummary, StepRecord, StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate,

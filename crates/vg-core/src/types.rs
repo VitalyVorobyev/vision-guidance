@@ -2,7 +2,7 @@
 //! observation envelopes, controller commands, task errors, and experiment logs.
 
 use etendue_core::calibration::CameraParams;
-use nalgebra::{Isometry3, Point2};
+use nalgebra::{Isometry3, Matrix6, Point2};
 use serde::{Deserialize, Serialize};
 
 /// Evidence fidelity tier attached to every run and metric table entry.
@@ -217,8 +217,9 @@ pub struct ObjectPoseObservation {
     pub object_id: crate::object_model::WorkpieceAssetId,
     /// Estimated `camera_se3_object`.
     pub camera_se3_object: Isometry3<f64>,
-    /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²).
-    pub covariance: [[f64; 6]; 6],
+    /// 6×6 covariance of `[δp; δθ]` in the camera frame (m², rad²). Serialized as six rows.
+    #[serde(with = "matrix6_rows")]
+    pub covariance: Matrix6<f64>,
     /// Share of sampled model edge points with an accepted image match.
     pub inlier_ratio: f64,
     /// Robust RMS of inlier residuals along the edge normals (px).
@@ -229,6 +230,23 @@ pub struct ObjectPoseObservation {
     pub symmetry_index: u32,
     /// Track state of the producing tracker.
     pub track_state: ObjectTrackState,
+}
+
+/// Serde form of a [`Matrix6`] as six rows of six values (`[[f64; 6]; 6]`, row-major), the
+/// JSON shape of [`ObjectPoseObservation::covariance`].
+mod matrix6_rows {
+    use nalgebra::Matrix6;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(m: &Matrix6<f64>, s: S) -> Result<S::Ok, S::Error> {
+        let rows: [[f64; 6]; 6] = std::array::from_fn(|r| std::array::from_fn(|c| m[(r, c)]));
+        rows.serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Matrix6<f64>, D::Error> {
+        let rows = <[[f64; 6]; 6]>::deserialize(d)?;
+        Ok(Matrix6::from_fn(|r, c| rows[r][c]))
+    }
 }
 
 /// Coplanar or 3D point-feature observation used by PBVS/IBVS/Hybrid 2.5D guidance.
@@ -756,6 +774,23 @@ const fn default_true() -> bool {
     true
 }
 
+/// Kind of SE(3) filter update a G7 object-follow step performed (the serialized form of
+/// `vg_control::Se3UpdateOutcome` without its NIS, which [`ObjectPoseStep::nis`] carries).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectPoseUpdate {
+    /// First measurement: state initialised from it.
+    Initialized,
+    /// Measurement fused.
+    Accepted,
+    /// Measurement rejected by the NIS gate.
+    Rejected,
+    /// Too many consecutive rejections: state re-initialised from this measurement.
+    Reinitialized,
+    /// Capture time earlier than the last fused one: dropped.
+    OutOfOrder,
+}
+
 /// Per-step record of a G7 object-follow run (estimate side plus truth scoring).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ObjectPoseStep {
@@ -774,10 +809,9 @@ pub struct ObjectPoseStep {
     /// Commanded goal camera pose (assumed world).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_world_se3_cam: Option<Isometry3<f64>>,
-    /// Filter update of this step: `initialized`, `accepted`, `rejected`, `reinitialized`,
-    /// `out_of_order`.
+    /// Filter update of this step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update: Option<String>,
+    pub update: Option<ObjectPoseUpdate>,
     /// Normalised innovation squared of this step's update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nis: Option<f64>,
@@ -1237,5 +1271,41 @@ mod tests {
         let pts: PointSetObservation = serde_json::from_value(legacy_pts).unwrap();
         assert!(pts.feature_depths_m.is_none());
         assert!(pts.surface_normal_cam.is_none());
+    }
+
+    #[test]
+    fn object_pose_covariance_serializes_as_six_rows() {
+        let cov = Matrix6::from_fn(|r, c| (10 * r + c) as f64);
+        let obs = ObjectPoseObservation {
+            object_id: crate::object_model::WorkpieceAssetId::DomeFixture,
+            camera_se3_object: Isometry3::identity(),
+            covariance: cov,
+            inlier_ratio: 0.5,
+            residual_px: 0.25,
+            n_samples: 10,
+            symmetry_index: 0,
+            track_state: ObjectTrackState::Tracked,
+        };
+        let json = serde_json::to_value(&obs).unwrap();
+        let rows: [[f64; 6]; 6] = std::array::from_fn(|r| std::array::from_fn(|c| cov[(r, c)]));
+        assert_eq!(json["covariance"], serde_json::to_value(rows).unwrap());
+        assert_eq!(json["covariance"][1][2], 12.0);
+        let back: ObjectPoseObservation = serde_json::from_value(json).unwrap();
+        assert_eq!(back.covariance, cov);
+    }
+
+    #[test]
+    fn object_pose_update_serializes_to_the_logged_strings() {
+        for (u, name) in [
+            (ObjectPoseUpdate::Initialized, "initialized"),
+            (ObjectPoseUpdate::Accepted, "accepted"),
+            (ObjectPoseUpdate::Rejected, "rejected"),
+            (ObjectPoseUpdate::Reinitialized, "reinitialized"),
+            (ObjectPoseUpdate::OutOfOrder, "out_of_order"),
+        ] {
+            assert_eq!(serde_json::to_value(u).unwrap(), name);
+            let back: ObjectPoseUpdate = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(back, u);
+        }
     }
 }

@@ -12,6 +12,7 @@ use nalgebra::{
     Isometry3, Matrix3, Matrix6, SMatrix, SVector, Translation3, UnitQuaternion, Vector3,
 };
 use serde::{Deserialize, Serialize};
+use vg_core::ObjectPoseUpdate;
 
 type Mat12 = SMatrix<f64, 12, 12>;
 type Mat6x12 = SMatrix<f64, 6, 12>;
@@ -92,6 +93,31 @@ pub enum Se3UpdateOutcome {
     },
     /// Capture time earlier than the last fused one: dropped.
     OutOfOrder,
+}
+
+impl Se3UpdateOutcome {
+    /// The logged kind of this update ([`vg_core::ObjectPoseStep::update`]).
+    #[must_use]
+    pub const fn kind(self) -> ObjectPoseUpdate {
+        match self {
+            Self::Initialized => ObjectPoseUpdate::Initialized,
+            Self::Accepted { .. } => ObjectPoseUpdate::Accepted,
+            Self::Rejected { .. } => ObjectPoseUpdate::Rejected,
+            Self::Reinitialized { .. } => ObjectPoseUpdate::Reinitialized,
+            Self::OutOfOrder => ObjectPoseUpdate::OutOfOrder,
+        }
+    }
+
+    /// Normalised innovation squared, when the update computed one.
+    #[must_use]
+    pub const fn nis(self) -> Option<f64> {
+        match self {
+            Self::Accepted { nis } | Self::Rejected { nis } | Self::Reinitialized { nis } => {
+                Some(nis)
+            }
+            Self::Initialized | Self::OutOfOrder => None,
+        }
+    }
 }
 
 /// The filter's estimate at one time.
@@ -339,15 +365,14 @@ impl Se3CvFilter {
 /// the rotation `world_R_camera`.
 #[must_use]
 pub fn covariance_camera_to_world(
-    cov_cam: &[[f64; 6]; 6],
+    cov_cam: &Matrix6<f64>,
     world_rot_camera: &UnitQuaternion<f64>,
 ) -> Matrix6<f64> {
     let r = world_rot_camera.to_rotation_matrix().into_inner();
     let mut m = Matrix6::zeros();
     m.fixed_view_mut::<3, 3>(0, 0).copy_from(&r);
     m.fixed_view_mut::<3, 3>(3, 3).copy_from(&r);
-    let c = Matrix6::from_fn(|i, j| cov_cam[i][j]);
-    m * c * m.transpose()
+    m * cov_cam * m.transpose()
 }
 
 #[cfg(test)]
@@ -536,9 +561,9 @@ mod tests {
 
     #[test]
     fn camera_covariance_rotates_into_the_world() {
-        let mut c = [[0.0; 6]; 6];
-        c[0][0] = 4.0;
-        c[1][1] = 1.0;
+        let mut c = Matrix6::zeros();
+        c[(0, 0)] = 4.0;
+        c[(1, 1)] = 1.0;
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2);
         let w = covariance_camera_to_world(&c, &rot);
         assert!((w[(1, 1)] - 4.0).abs() < 1e-12 && (w[(0, 0)] - 1.0).abs() < 1e-12);

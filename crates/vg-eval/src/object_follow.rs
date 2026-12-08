@@ -830,16 +830,6 @@ fn overlay_of(out: &ObjectTrackOutcome, resolution: [u32; 2]) -> OverlaySnapshot
     }
 }
 
-fn update_label(u: Se3UpdateOutcome) -> (&'static str, Option<f64>) {
-    match u {
-        Se3UpdateOutcome::Initialized => ("initialized", None),
-        Se3UpdateOutcome::Accepted { nis } => ("accepted", Some(nis)),
-        Se3UpdateOutcome::Rejected { nis } => ("rejected", Some(nis)),
-        Se3UpdateOutcome::Reinitialized { nis } => ("reinitialized", Some(nis)),
-        Se3UpdateOutcome::OutOfOrder => ("out_of_order", None),
-    }
-}
-
 fn sigma_mm_deg(est: &Se3Estimate) -> [f64; 6] {
     let c = est.pose_covariance();
     std::array::from_fn(|i| {
@@ -1000,9 +990,8 @@ impl LoopMode for ObjectFollowMode<'_> {
             ..ObjectPoseStep::default()
         };
         if let Some(u) = info.update {
-            let (label, nis) = update_label(u);
-            rec.update = Some(label.to_owned());
-            rec.nis = nis;
+            rec.update = Some(u.kind());
+            rec.nis = u.nis();
         }
         let mut nees = None;
         if let Some(est) = info.estimate {

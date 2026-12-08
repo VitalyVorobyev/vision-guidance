@@ -130,7 +130,7 @@ pub struct ObjectTrackOutcome {
     /// Solved `camera_se3_object`.
     pub camera_se3_object: Isometry3<f64>,
     /// 6×6 covariance `[δp; δθ]` (camera frame, left perturbation).
-    pub covariance: [[f64; 6]; 6],
+    pub covariance: Matrix6<f64>,
     /// Inliers over visible samples.
     pub inlier_ratio: f64,
     /// Weighted RMS of inlier residuals (px).
@@ -706,16 +706,10 @@ fn track_with_cam(
             scale * scale
         };
         let floor = floor_covariance(&pose, cfg.floor_pos_m, cfg.floor_rot_rad);
-        let cov = info.try_inverse().map_or([[1.0; 6]; 6], |inv| {
-            let c = inv * (cfg.covariance_scale * sigma2) + floor;
-            let mut out = [[0.0; 6]; 6];
-            for (r, row) in out.iter_mut().enumerate() {
-                for (k, v) in row.iter_mut().enumerate() {
-                    *v = c[(r, k)];
-                }
-            }
-            out
-        });
+        let cov = info.try_inverse().map_or_else(
+            || Matrix6::repeat(1.0),
+            |inv| inv * (cfg.covariance_scale * sigma2) + floor,
+        );
         #[allow(clippy::cast_precision_loss)]
         let inlier_ratio = if n_samples > 0 {
             n_in as f64 / n_samples as f64
