@@ -4,6 +4,7 @@
 pub mod bridge;
 pub mod error;
 pub mod frames;
+pub mod mesh_contour;
 pub mod mesh_raster;
 pub mod object_model;
 pub mod proposal;
@@ -15,10 +16,11 @@ pub mod workpiece;
 pub use bridge::CalibrationBridge;
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
+pub use mesh_contour::{ContourEdge, ContourEdges};
 pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
 pub use object_model::{
     BrightSide, EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
-    WorkpieceAssetId,
+    RenderMesh, WorkpieceAssetId,
 };
 pub use proposal::{
     ObjectProposal, ProposalRecord, ProposalVerdict, SceneUnderstandingRecord, UnderstandOutcome,
