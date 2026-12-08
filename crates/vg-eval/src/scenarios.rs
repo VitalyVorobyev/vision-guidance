@@ -579,6 +579,10 @@ pub struct ScenarioConfig {
     /// Inject synthetic adversarial false global hypotheses to test geometric gate rejection.
     #[serde(default)]
     pub inject_false_proposals: bool,
+    /// Simulation times (s) of the injected false proposals, in increasing order
+    /// (used when `inject_false_proposals` is set).
+    #[serde(default = "default_false_proposal_times_s")]
+    pub false_proposal_times_s: Vec<f64>,
     /// External initial acquisition mode (classical Otsu, coarse mask, or hybrid prior->subpixel).
     #[serde(default)]
     pub external_prior_mode: ExternalPriorMode,
@@ -618,6 +622,11 @@ pub struct ScenarioConfig {
     pub custom_scene: Option<vg_sim::SceneShapeSpec>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
+}
+
+/// Default injection times of the E3 false-proposal scenario (s).
+fn default_false_proposal_times_s() -> Vec<f64> {
+    vec![0.9, 1.8, 2.7]
 }
 
 impl ScenarioConfig {
@@ -667,6 +676,7 @@ impl ScenarioConfig {
             global_reloc_fps: 0.0,
             global_reloc_delay_s: 0.08,
             inject_false_proposals: false,
+            false_proposal_times_s: default_false_proposal_times_s(),
             external_prior_mode: ExternalPriorMode::default(),
             laser_mismatch: LaserCalibrationMismatch::default(),
             pose_reach: None,

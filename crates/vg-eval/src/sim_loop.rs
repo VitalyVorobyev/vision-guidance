@@ -193,6 +193,11 @@ impl<T: Clone> ObsChannel<T> {
         );
     }
 
+    /// Hand over the next observation that has arrived by `t_sim` without storing it.
+    pub(crate) fn take_ready(&mut self, t_sim: f64) -> Option<ObservationEnvelope<T>> {
+        self.queue.poll_ready(t_sim)
+    }
+
     /// Deliver the next observation that has arrived by `t_sim` into [`Self::latest`].
     pub(crate) fn poll(&mut self, t_sim: f64) {
         if let Some(env) = self.queue.poll_ready(t_sim) {
