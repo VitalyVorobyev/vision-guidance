@@ -1,0 +1,1034 @@
+//! Model-based 6-DoF pose detection and tracking of a known 3D workpiece (G7, ADR 0016).
+//!
+//! Classical and truth-free: the only inputs are an image, the *assumed* camera calibration
+//! and pose, the nominal [`ObjectModel`] and task knowledge about where the object rests.
+//!
+//! * [`track_object_pose`] is a RAPID / Drummond–Cipolla edge tracker: visible model edges
+//!   (creases, rims, albedo boundaries and the analytic silhouette of a spherical cap) are
+//!   sampled every few pixels at a prior pose; each sample searches the image along its
+//!   projected normal for gradient extrema; an IRLS Gauss–Newton solve on SE(3) (Huber, then
+//!   Tukey weights with a MAD scale) moves the pose so the projected samples land on their
+//!   nearest candidate edges. The covariance is `κ·σ̂²·(JᵀWJ)⁻¹` in the camera frame (left
+//!   perturbation, as [`vg_core::ObjectPoseObservation`] documents).
+//! * [`detect_object_pose`] is the cold start: an oriented chamfer search over `(x, y, yaw)`
+//!   on the task-known support plane, the best few hypotheses refined by the tracker, and an
+//!   explicit ambiguity verdict when the two best distinct poses score alike.
+
+use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
+use serde::{Deserialize, Serialize};
+use vg_core::{
+    CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel, ObjectPrimitive,
+    ObjectTrackState, RasterIntrinsics,
+};
+use vision_metrology::Image;
+
+use crate::error::Result;
+
+/// Tuning of the edge tracker and detector.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObjectTrackerConfig {
+    /// Image spacing of edge samples (px).
+    pub sample_spacing_px: f64,
+    /// Upper bound on edge samples per solve.
+    pub max_samples: usize,
+    /// Half length of the first normal search (px).
+    pub search_radius_px: f64,
+    /// Half length of the second (re-sampled) normal search (px).
+    pub refine_radius_px: f64,
+    /// Minimum gradient magnitude of an edge candidate (DN/px).
+    pub min_gradient: f64,
+    /// Gauss–Newton iterations per search pass.
+    pub iterations: usize,
+    /// Huber threshold in units of the robust scale (first iteration).
+    pub huber_k: f64,
+    /// Tukey threshold in units of the robust scale.
+    pub tukey_c: f64,
+    /// Floor of the robust residual scale (px).
+    pub min_scale_px: f64,
+    /// Covariance calibration factor `κ` (accounts for correlated edge samples).
+    pub covariance_scale: f64,
+    /// Below this inlier ratio the track is `Degraded`.
+    pub degraded_inlier_ratio: f64,
+    /// Above this residual RMS the track is `Degraded` (px).
+    pub degraded_residual_px: f64,
+    /// Below this inlier ratio the track is `Lost`.
+    pub lost_inlier_ratio: f64,
+    /// Fewer visible samples than this: `Lost`.
+    pub min_samples: usize,
+    /// Detection: translation grid step on the support plane (m).
+    pub detect_step_m: f64,
+    /// Detection: yaw hypotheses per symmetry period.
+    pub detect_yaw_steps: usize,
+    /// Detection: hypotheses refined by the tracker.
+    pub detect_refine_top: usize,
+    /// Detection: best/runner-up score ratio below which the result is ambiguous.
+    pub ambiguity_ratio: f64,
+}
+
+impl Default for ObjectTrackerConfig {
+    fn default() -> Self {
+        Self {
+            sample_spacing_px: 6.0,
+            max_samples: 400,
+            search_radius_px: 12.0,
+            refine_radius_px: 5.0,
+            min_gradient: 6.0,
+            iterations: 6,
+            huber_k: 1.5,
+            tukey_c: 4.685,
+            min_scale_px: 0.35,
+            covariance_scale: 4.0,
+            degraded_inlier_ratio: 0.6,
+            degraded_residual_px: 1.5,
+            lost_inlier_ratio: 0.35,
+            min_samples: 40,
+            detect_step_m: 0.004,
+            detect_yaw_steps: 24,
+            detect_refine_top: 5,
+            ambiguity_ratio: 1.15,
+        }
+    }
+}
+
+/// Image-space diagnostics of one solve, for the Studio (bounded size).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ObjectPoseOverlay {
+    /// Projected visible model edge segments at the solved pose (px).
+    pub model_segments: Vec<[[f32; 2]; 2]>,
+    /// Matched edge points with a positive final weight (px).
+    pub inliers: Vec<[f32; 2]>,
+    /// Samples whose best candidate was rejected (projected model point, px).
+    pub outliers: Vec<[f32; 2]>,
+}
+
+/// Result of one tracking solve.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectTrackOutcome {
+    /// Solved `camera_se3_object`.
+    pub camera_se3_object: Isometry3<f64>,
+    /// 6×6 covariance `[δp; δθ]` (camera frame, left perturbation).
+    pub covariance: [[f64; 6]; 6],
+    /// Inliers over visible samples.
+    pub inlier_ratio: f64,
+    /// Weighted RMS of inlier residuals (px).
+    pub residual_px: f64,
+    /// Visible samples in the last pass.
+    pub n_samples: usize,
+    /// Samples with a positive final weight.
+    pub n_inliers: usize,
+    /// Share of visible samples that project inside the image.
+    pub in_view_ratio: f64,
+    /// Track state from the thresholds in [`ObjectTrackerConfig`].
+    pub state: ObjectTrackState,
+    /// Studio overlay.
+    pub overlay: ObjectPoseOverlay,
+}
+
+impl ObjectTrackOutcome {
+    /// Detection/refinement score: inliers discounted by the residual.
+    #[must_use]
+    pub fn score(&self) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let n = self.n_inliers as f64;
+        n / (1.0 + self.residual_px)
+    }
+}
+
+/// Where the object rests, as task knowledge (for example the conveyor carrier height).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportPlaneHint {
+    /// Height of the object underside in the (assumed) world (m).
+    pub world_z_m: f64,
+    /// Centre of the search area on the support plane (world x, y; m).
+    pub search_center_m: [f64; 2],
+    /// Half extents of the search area (m).
+    pub search_half_extent_m: [f64; 2],
+}
+
+/// Result of a cold-start detection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectDetectOutcome {
+    /// Best refined hypothesis, if any converged.
+    pub best: Option<ObjectTrackOutcome>,
+    /// Score of the best distinct runner-up (0 when none).
+    pub runner_up_score: f64,
+    /// Best and runner-up are too close to call.
+    pub ambiguous: bool,
+    /// Chamfer hypotheses evaluated.
+    pub hypotheses: usize,
+}
+
+// ------------------------------------------------------------------------------------------
+// Camera helpers
+
+struct Cam {
+    model: etendue_core::calibration::CameraModel,
+    width: f64,
+    height: f64,
+    fx: f64,
+    fy: f64,
+    cx: f64,
+    cy: f64,
+}
+
+impl Cam {
+    fn new(cal: &CameraCalibration) -> Result<Self> {
+        let model = CalibrationBridge::to_calib_camera(&cal.params)?;
+        let k = cal.params.intrinsics;
+        Ok(Self {
+            model,
+            width: f64::from(cal.resolution[0]),
+            height: f64::from(cal.resolution[1]),
+            fx: k.fx,
+            fy: k.fy,
+            cx: k.cx,
+            cy: k.cy,
+        })
+    }
+
+    fn project(&self, p: &Vector3<f64>) -> Option<[f64; 2]> {
+        if p.z <= 1e-4 {
+            return None;
+        }
+        self.model
+            .project_point(&Point3::from(*p))
+            .map(|px| [px.x, px.y])
+    }
+
+    /// Pixel Jacobian `∂u/∂X_c` (2×3) by central differences.
+    fn jacobian(&self, p: &Vector3<f64>) -> Option<[[f64; 3]; 2]> {
+        let h = 1e-6 * p.z.max(0.05);
+        let mut j = [[0.0; 3]; 2];
+        for k in 0..3 {
+            let mut e = Vector3::zeros();
+            e[k] = h;
+            let a = self.project(&(p + e))?;
+            let b = self.project(&(p - e))?;
+            j[0][k] = (a[0] - b[0]) / (2.0 * h);
+            j[1][k] = (a[1] - b[1]) / (2.0 * h);
+        }
+        Some(j)
+    }
+
+    fn inside(&self, u: [f64; 2], margin: f64) -> bool {
+        u[0] >= margin
+            && u[1] >= margin
+            && u[0] <= self.width - 1.0 - margin
+            && u[1] <= self.height - 1.0 - margin
+    }
+
+    fn raster(&self, scale: f64) -> RasterIntrinsics {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        RasterIntrinsics {
+            width: self.width as usize,
+            height: self.height as usize,
+            fx: self.fx,
+            fy: self.fy,
+            cx: self.cx,
+            cy: self.cy,
+        }
+        .scaled(scale)
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Image helpers
+
+fn bilinear(img: &Image<u8>, x: f64, y: f64) -> Option<f64> {
+    let (w, h) = (img.width(), img.height());
+    #[allow(clippy::cast_precision_loss)]
+    if x < 0.0 || y < 0.0 || x > (w - 1) as f64 || y > (h - 1) as f64 {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    #[allow(clippy::cast_precision_loss)]
+    let (fx, fy) = (x - x0 as f64, y - y0 as f64);
+    let d = img.data();
+    let p = |xx: usize, yy: usize| f64::from(d[yy * w + xx]);
+    Some(
+        (p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx) * (1.0 - fy)
+            + (p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx) * fy,
+    )
+}
+
+/// Gradient extrema along `n` through `u0`: up to three `(offset_px, strength)` candidates.
+fn search_normal(
+    img: &Image<u8>,
+    u0: [f64; 2],
+    n: [f64; 2],
+    radius: f64,
+    min_grad: f64,
+) -> Vec<(f64, f64)> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let r = radius.ceil() as usize + 1;
+    let t = [-n[1], n[0]];
+    let mut prof = Vec::with_capacity(2 * r + 1);
+    for i in 0..=(2 * r) {
+        #[allow(clippy::cast_precision_loss)]
+        let s = i as f64 - r as f64;
+        let mut acc = 0.0;
+        for k in [-1.0, 0.0, 1.0] {
+            match bilinear(
+                img,
+                u0[0] + s * n[0] + k * t[0],
+                u0[1] + s * n[1] + k * t[1],
+            ) {
+                Some(v) => acc += v,
+                None => return Vec::new(),
+            }
+        }
+        prof.push(acc / 3.0);
+    }
+    let g: Vec<f64> = (1..prof.len() - 1)
+        .map(|i| 0.5 * (prof[i + 1] - prof[i - 1]))
+        .collect();
+    let mut cands = Vec::new();
+    for i in 1..g.len().saturating_sub(1) {
+        let (a, b, c) = (g[i - 1].abs(), g[i].abs(), g[i + 1].abs());
+        if b >= min_grad && b >= a && b > c {
+            let denom = a - 2.0 * b + c;
+            let delta = if denom.abs() > 1e-12 {
+                (0.5 * (a - c) / denom).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
+            // g[i] sits at profile index i + 1, i.e. offset (i + 1) − r.
+            #[allow(clippy::cast_precision_loss)]
+            let off = (i + 1) as f64 - r as f64 + delta;
+            if off.abs() <= radius {
+                cands.push((off, g[i]));
+            }
+        }
+    }
+    cands.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
+    cands.truncate(3);
+    cands
+}
+
+// ------------------------------------------------------------------------------------------
+// Edge sampling
+
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    x_obj: Vector3<f64>,
+    tangent_obj: Vector3<f64>,
+}
+
+fn skew_mul(v: &Vector3<f64>, row: &[f64; 3]) -> [f64; 3] {
+    // row · (−[v]×) = (v × row)ᵀ … returned as the coefficients on δθ.
+    let r = Vector3::new(row[0], row[1], row[2]);
+    let c = v.cross(&r);
+    [c.x, c.y, c.z]
+}
+
+/// Visible edge samples of `model` at `cam_se3_obj`, at most `cfg.max_samples`.
+fn visible_samples(
+    model: &ObjectModel,
+    cam: &Cam,
+    cam_se3_obj: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+) -> (Vec<Sample>, usize) {
+    let mut raster = DepthRaster::new(cam.raster(0.25));
+    raster.rasterize(cam_se3_obj, &model.positions_obj_m, &model.triangles, 0.02);
+    let to_cam =
+        |p: &Vector3<f64>| cam_se3_obj.transform_vector(p) + cam_se3_obj.translation.vector;
+    let tol = |z: f64| 1.5e-3 + 0.004 * z;
+
+    // Total projected length, to spread the sample budget.
+    let mut segs: Vec<(Vector3<f64>, Vector3<f64>, f64, usize)> = Vec::new();
+    let mut total_px = 0.0;
+    for (chain_id, chain) in model.edges.iter().enumerate() {
+        for (a, b) in chain.segments() {
+            let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) else {
+                continue;
+            };
+            let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
+            total_px += len;
+            segs.push((a, b, len, chain_id));
+        }
+    }
+    // Silhouette of spherical caps: a circle on the sphere, recomputed for this pose.
+    let obj_se3_cam = cam_se3_obj.inverse();
+    for (prim_id, prim) in model.primitives.iter().enumerate() {
+        let chain_id = model.edges.len() + prim_id;
+        let ObjectPrimitive::SphereCap {
+            center_obj_m,
+            radius_m,
+            z_min_m,
+            ..
+        } = prim;
+        let c = to_cam(center_obj_m);
+        let d = c.norm();
+        if d <= *radius_m * 1.01 {
+            continue;
+        }
+        let k = radius_m * radius_m / (d * d);
+        let s = c * (1.0 - k);
+        let rho = radius_m * (1.0 - k).sqrt();
+        let a = c / d;
+        let e1 = a
+            .cross(&Vector3::x())
+            .try_normalize(1e-9)
+            .unwrap_or_else(|| a.cross(&Vector3::y()).normalize());
+        let e2 = a.cross(&e1);
+        let n = 96;
+        let mut prev: Option<Vector3<f64>> = None;
+        for i in 0..=n {
+            let phi = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+            let p_cam = s + (e1 * phi.cos() + e2 * phi.sin()) * rho;
+            let p_obj = obj_se3_cam.transform_vector(&p_cam) + obj_se3_cam.translation.vector;
+            if p_obj.z < z_min_m + 0.5e-3 {
+                prev = None;
+                continue;
+            }
+            if let Some(q) = prev
+                && let (Some(ua), Some(ub)) =
+                    (cam.project(&to_cam(&q)), cam.project(&to_cam(&p_obj)))
+            {
+                let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
+                total_px += len;
+                segs.push((q, p_obj, len, chain_id));
+            }
+            prev = Some(p_obj);
+        }
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let spacing = cfg
+        .sample_spacing_px
+        .max(total_px / cfg.max_samples.max(1) as f64);
+    // Walk each chain at a fixed image arc length, carrying the phase across its segments so
+    // short segments (small hole rims) are sampled too.
+    let mut out = Vec::new();
+    let mut in_image = 0;
+    let mut current_chain = usize::MAX;
+    let mut next_at = 0.0;
+    for (a, b, len, chain) in segs {
+        if chain != current_chain {
+            current_chain = chain;
+            next_at = 0.5 * spacing;
+        }
+        let tangent = b - a;
+        while next_at < len {
+            let x = a + tangent * (next_at / len);
+            next_at += spacing;
+            let xc = to_cam(&x);
+            if !raster.is_visible(&xc, tol(xc.z)) {
+                continue;
+            }
+            if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
+                in_image += 1;
+            }
+            out.push(Sample {
+                x_obj: x,
+                tangent_obj: tangent,
+            });
+        }
+        next_at -= len;
+    }
+    (out, in_image)
+}
+
+// ------------------------------------------------------------------------------------------
+// Tracker
+
+struct Measured {
+    sample: Sample,
+    u0: [f64; 2],
+    normal: [f64; 2],
+    cands: Vec<(f64, f64)>,
+}
+
+fn image_normal(
+    cam: &Cam,
+    xc: &Vector3<f64>,
+    tangent_c: &Vector3<f64>,
+) -> Option<([f64; 2], [f64; 2])> {
+    let u = cam.project(xc)?;
+    let step = 1e-3 / tangent_c.norm().max(1e-12);
+    let v = cam.project(&(xc + tangent_c * step))?;
+    let (tx, ty) = (v[0] - u[0], v[1] - u[1]);
+    let l = tx.hypot(ty);
+    if l < 1e-9 {
+        return None;
+    }
+    Some((u, [-ty / l, tx / l]))
+}
+
+fn apply_left(t: &Isometry3<f64>, d: &Vector6<f64>) -> Isometry3<f64> {
+    let rot = UnitQuaternion::from_scaled_axis(Vector3::new(d[3], d[4], d[5]));
+    let trans = rot * t.translation.vector + Vector3::new(d[0], d[1], d[2]);
+    Isometry3::from_parts(Translation3::from(trans), rot * t.rotation)
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// Refine `prior_cam_se3_obj` against edges in `img` (see the module docs).
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn track_object_pose(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    prior_cam_se3_obj: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectTrackOutcome> {
+    let cam = Cam::new(camera)?;
+    Ok(track_with_cam(img, &cam, model, prior_cam_se3_obj, cfg, 2))
+}
+
+#[allow(clippy::too_many_lines)]
+fn track_with_cam(
+    img: &Image<u8>,
+    cam: &Cam,
+    model: &ObjectModel,
+    prior: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+    passes: usize,
+) -> ObjectTrackOutcome {
+    let mut pose = *prior;
+    let mut last = None;
+    for pass in 0..passes {
+        let radius = if pass == 0 {
+            cfg.search_radius_px
+        } else {
+            cfg.refine_radius_px
+        };
+        let (samples, in_image) = visible_samples(model, cam, &pose, cfg);
+        let to_cam =
+            |t: &Isometry3<f64>, p: &Vector3<f64>| t.transform_vector(p) + t.translation.vector;
+        let measured: Vec<Measured> = samples
+            .iter()
+            .filter_map(|s| {
+                let xc = to_cam(&pose, &s.x_obj);
+                let tc = pose.transform_vector(&s.tangent_obj);
+                let (u0, normal) = image_normal(cam, &xc, &tc)?;
+                if !cam.inside(u0, 2.0) {
+                    return None;
+                }
+                let cands = search_normal(img, u0, normal, radius, cfg.min_gradient);
+                Some(Measured {
+                    sample: *s,
+                    u0,
+                    normal,
+                    cands,
+                })
+            })
+            .collect();
+
+        let n_samples = samples.len();
+        let mut weights = vec![0.0; measured.len()];
+        let mut residuals = vec![0.0; measured.len()];
+        let mut scale = cfg.min_scale_px;
+        let mut info = Matrix6::<f64>::zeros();
+        for it in 0..cfg.iterations {
+            // Associate and linearise.
+            let mut rows: Vec<([f64; 6], f64, usize)> = Vec::with_capacity(measured.len());
+            for (i, m) in measured.iter().enumerate() {
+                residuals[i] = f64::INFINITY;
+                if m.cands.is_empty() {
+                    continue;
+                }
+                let xc = to_cam(&pose, &m.sample.x_obj);
+                let Some(u) = cam.project(&xc) else { continue };
+                let Some(j) = cam.jacobian(&xc) else { continue };
+                let best = m
+                    .cands
+                    .iter()
+                    .map(|&(off, _)| {
+                        let mx = m.u0[0] + off * m.normal[0];
+                        let my = m.u0[1] + off * m.normal[1];
+                        m.normal[0] * (mx - u[0]) + m.normal[1] * (my - u[1])
+                    })
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .unwrap_or(f64::INFINITY);
+                residuals[i] = best;
+                let g = [
+                    m.normal[0] * j[0][0] + m.normal[1] * j[1][0],
+                    m.normal[0] * j[0][1] + m.normal[1] * j[1][1],
+                    m.normal[0] * j[0][2] + m.normal[1] * j[1][2],
+                ];
+                let rot = skew_mul(&xc, &g);
+                rows.push(([g[0], g[1], g[2], rot[0], rot[1], rot[2]], best, i));
+            }
+            let mut abs: Vec<f64> = rows.iter().map(|r| r.1.abs()).collect();
+            scale = (1.4826 * median(&mut abs)).max(cfg.min_scale_px);
+            let mut h = Matrix6::<f64>::zeros();
+            let mut b = Vector6::<f64>::zeros();
+            weights.fill(0.0);
+            for (a, r, i) in &rows {
+                let x = r.abs() / scale;
+                let w = if it == 0 {
+                    if x <= cfg.huber_k {
+                        1.0
+                    } else {
+                        cfg.huber_k / x
+                    }
+                } else if x < cfg.tukey_c {
+                    let q = 1.0 - (x / cfg.tukey_c).powi(2);
+                    q * q
+                } else {
+                    0.0
+                };
+                weights[*i] = w;
+                if w <= 0.0 {
+                    continue;
+                }
+                let av = Vector6::from_row_slice(a);
+                h += av * av.transpose() * w;
+                b += av * (w * r);
+            }
+            info = h;
+            let damped = h + Matrix6::identity() * (1e-9 + 1e-6 * h.trace() / 6.0);
+            let Some(delta) = damped.lu().solve(&b) else {
+                break;
+            };
+            let mut d = delta;
+            let dp = Vector3::new(d[0], d[1], d[2]).norm();
+            let dr = Vector3::new(d[3], d[4], d[5]).norm();
+            let shrink = (0.02 / dp.max(1e-12)).min(0.17 / dr.max(1e-12)).min(1.0);
+            d *= shrink;
+            pose = apply_left(&pose, &d);
+            if dp < 1e-6 && dr < 1e-6 {
+                break;
+            }
+        }
+
+        // Statistics at the final pose of this pass.
+        let mut wsum = 0.0;
+        let mut wr2 = 0.0;
+        let mut n_in = 0;
+        let mut overlay = ObjectPoseOverlay::default();
+        for (i, m) in measured.iter().enumerate() {
+            let xc = to_cam(&pose, &m.sample.x_obj);
+            let u = cam.project(&xc).unwrap_or(m.u0);
+            if weights[i] > 0.0 && residuals[i].is_finite() {
+                n_in += 1;
+                wsum += weights[i];
+                wr2 += weights[i] * residuals[i] * residuals[i];
+                if overlay.inliers.len() < 200 {
+                    #[allow(clippy::cast_possible_truncation)]
+                    overlay.inliers.push([
+                        (u[0] + residuals[i] * m.normal[0]) as f32,
+                        (u[1] + residuals[i] * m.normal[1]) as f32,
+                    ]);
+                }
+            } else if overlay.outliers.len() < 200 {
+                #[allow(clippy::cast_possible_truncation)]
+                overlay.outliers.push([u[0] as f32, u[1] as f32]);
+            }
+        }
+        let dof = 6.0;
+        let sigma2 = if wsum > dof {
+            (wr2 / (wsum - dof)).max(cfg.min_scale_px.powi(2) * 0.25)
+        } else {
+            scale * scale
+        };
+        let cov = info.try_inverse().map_or([[1.0; 6]; 6], |inv| {
+            let c = inv * (cfg.covariance_scale * sigma2);
+            let mut out = [[0.0; 6]; 6];
+            for (r, row) in out.iter_mut().enumerate() {
+                for (k, v) in row.iter_mut().enumerate() {
+                    *v = c[(r, k)];
+                }
+            }
+            out
+        });
+        #[allow(clippy::cast_precision_loss)]
+        let inlier_ratio = if n_samples > 0 {
+            n_in as f64 / n_samples as f64
+        } else {
+            0.0
+        };
+        let residual_px = if wsum > 0.0 {
+            (wr2 / wsum).sqrt()
+        } else {
+            f64::INFINITY
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let in_view_ratio = if n_samples > 0 {
+            in_image as f64 / n_samples as f64
+        } else {
+            0.0
+        };
+        let state = if n_samples < cfg.min_samples || inlier_ratio < cfg.lost_inlier_ratio {
+            ObjectTrackState::Lost
+        } else if inlier_ratio < cfg.degraded_inlier_ratio || residual_px > cfg.degraded_residual_px
+        {
+            ObjectTrackState::Degraded
+        } else {
+            ObjectTrackState::Tracked
+        };
+        overlay.model_segments = model_segments(model, cam, &pose);
+        last = Some(ObjectTrackOutcome {
+            camera_se3_object: pose,
+            covariance: cov,
+            inlier_ratio,
+            residual_px,
+            n_samples,
+            n_inliers: n_in,
+            in_view_ratio,
+            state,
+            overlay,
+        });
+    }
+    last.expect("at least one pass")
+}
+
+fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<[[f32; 2]; 2]> {
+    let to_cam = |p: &Vector3<f64>| pose.transform_vector(p) + pose.translation.vector;
+    let mut raster = DepthRaster::new(cam.raster(0.25));
+    raster.rasterize(pose, &model.positions_obj_m, &model.triangles, 0.02);
+    let mut out = Vec::new();
+    for chain in &model.edges {
+        for (a, b) in chain.segments() {
+            let mid = to_cam(&((a + b) * 0.5));
+            if !raster.is_visible(&mid, 1.5e-3 + 0.004 * mid.z) {
+                continue;
+            }
+            if let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) {
+                #[allow(clippy::cast_possible_truncation)]
+                out.push([[ua[0] as f32, ua[1] as f32], [ub[0] as f32, ub[1] as f32]]);
+            }
+            if out.len() >= 800 {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------------------------------
+// Detector
+
+struct OrientedDistance {
+    width: usize,
+    height: usize,
+    /// Truncated distance to the nearest edge pixel, per orientation bin (4 bins over 180°).
+    bins: [Vec<f32>; 4],
+}
+
+const DT_CAP: f32 = 10.0;
+
+fn orientation_bin(angle: f64) -> usize {
+    let a = angle.rem_euclid(std::f64::consts::PI);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let b = ((a / (std::f64::consts::PI / 4.0)) + 0.5).floor() as usize;
+    b % 4
+}
+
+fn distance_transform(edges: &[bool], w: usize, h: usize) -> Vec<f32> {
+    let mut d: Vec<f32> = edges
+        .iter()
+        .map(|&e| if e { 0.0 } else { DT_CAP })
+        .collect();
+    let (a, b) = (1.0_f32, std::f32::consts::SQRT_2);
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x > 0 {
+                v = v.min(d[i - 1] + a);
+            }
+            if y > 0 {
+                v = v.min(d[i - w] + a);
+                if x > 0 {
+                    v = v.min(d[i - w - 1] + b);
+                }
+                if x + 1 < w {
+                    v = v.min(d[i - w + 1] + b);
+                }
+            }
+            d[i] = v;
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x + 1 < w {
+                v = v.min(d[i + 1] + a);
+            }
+            if y + 1 < h {
+                v = v.min(d[i + w] + a);
+                if x + 1 < w {
+                    v = v.min(d[i + w + 1] + b);
+                }
+                if x > 0 {
+                    v = v.min(d[i + w - 1] + b);
+                }
+            }
+            d[i] = v.min(DT_CAP);
+        }
+    }
+    d
+}
+
+fn oriented_distance(img: &Image<u8>, min_grad: f64) -> OrientedDistance {
+    let (w, h) = (img.width(), img.height());
+    let d = img.data();
+    let p = |x: usize, y: usize| f64::from(d[y * w + x]);
+    let mut gx = vec![0.0; w * h];
+    let mut gy = vec![0.0; w * h];
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            gx[y * w + x] = (p(x + 1, y - 1) + 2.0 * p(x + 1, y) + p(x + 1, y + 1)
+                - p(x - 1, y - 1)
+                - 2.0 * p(x - 1, y)
+                - p(x - 1, y + 1))
+                / 8.0;
+            gy[y * w + x] = (p(x - 1, y + 1) + 2.0 * p(x, y + 1) + p(x + 1, y + 1)
+                - p(x - 1, y - 1)
+                - 2.0 * p(x, y - 1)
+                - p(x + 1, y - 1))
+                / 8.0;
+        }
+    }
+    let mag = |i: usize| gx[i].hypot(gy[i]);
+    let mut edge_bins: [Vec<bool>; 4] = std::array::from_fn(|_| vec![false; w * h]);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            let m = mag(i);
+            if m < min_grad {
+                continue;
+            }
+            // Non-maximum suppression along the quantised gradient direction.
+            let g_angle = gy[i].atan2(gx[i]);
+            let (dx, dy): (isize, isize) = match orientation_bin(g_angle) {
+                0 => (1, 0),
+                1 => (1, 1),
+                2 => (0, 1),
+                _ => (-1, 1),
+            };
+            let j1 = i.wrapping_add_signed(dy * w.cast_signed() + dx);
+            let j2 = i.wrapping_add_signed(-(dy * w.cast_signed() + dx));
+            if m < mag(j1) || m < mag(j2) {
+                continue;
+            }
+            // Edge direction is perpendicular to the gradient.
+            let bin = orientation_bin(g_angle + std::f64::consts::FRAC_PI_2);
+            edge_bins[bin][i] = true;
+        }
+    }
+    OrientedDistance {
+        width: w,
+        height: h,
+        bins: edge_bins.map(|e| distance_transform(&e, w, h)),
+    }
+}
+
+impl OrientedDistance {
+    fn cost(&self, u: [f64; 2], edge_angle: f64) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        if u[0] < 0.0
+            || u[1] < 0.0
+            || u[0] > (self.width - 1) as f64
+            || u[1] > (self.height - 1) as f64
+        {
+            return DT_CAP;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let i = (u[1].round() as usize) * self.width + u[0].round() as usize;
+        let b = orientation_bin(edge_angle);
+        self.bins[b][i]
+            .min(self.bins[(b + 1) % 4][i] + 2.0)
+            .min(self.bins[(b + 3) % 4][i] + 2.0)
+    }
+}
+
+/// Top-surface edge samples (object frame) with their tangents, for chamfer scoring.
+fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
+    let mut out = Vec::new();
+    for chain in &model.edges {
+        for (a, b) in chain.segments() {
+            if a.z < 0.5e-3 && b.z < 0.5e-3 {
+                continue;
+            }
+            let t = b - a;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let n = ((t.norm() / spacing_m).floor() as usize).max(1);
+            for i in 0..n {
+                #[allow(clippy::cast_precision_loss)]
+                let f = (i as f64 + 0.5) / n as f64;
+                out.push(Sample {
+                    x_obj: a + t * f,
+                    tangent_obj: t,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Cold-start pose search (see the module docs).
+///
+/// `world_se3_camera` is the *assumed* camera pose at capture; the returned pose is
+/// `camera_se3_object`.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+#[allow(clippy::too_many_lines)]
+pub fn detect_object_pose(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectDetectOutcome> {
+    let cam = Cam::new(camera)?;
+    let dt = oriented_distance(img, cfg.min_gradient * 1.5);
+    let samples = detection_samples(model, 3e-3);
+    let cam_se3_world = world_se3_camera.inverse();
+    let period = std::f64::consts::TAU / f64::from(model.symmetry.order());
+
+    let pinhole = |p: &Vector3<f64>| -> Option<[f64; 2]> {
+        (p.z > 1e-3).then(|| [cam.fx * p.x / p.z + cam.cx, cam.fy * p.y / p.z + cam.cy])
+    };
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let nx = ((2.0 * hint.search_half_extent_m[0] / cfg.detect_step_m).floor() as usize) + 1;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ny = ((2.0 * hint.search_half_extent_m[1] / cfg.detect_step_m).floor() as usize) + 1;
+    let mut scored: Vec<(f32, f64, f64, f64)> = Vec::with_capacity(nx * ny * cfg.detect_yaw_steps);
+    for k in 0..cfg.detect_yaw_steps {
+        #[allow(clippy::cast_precision_loss)]
+        let yaw = period * k as f64 / cfg.detect_yaw_steps as f64;
+        let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
+        let rotated: Vec<(Vector3<f64>, Vector3<f64>)> = samples
+            .iter()
+            .map(|s| (rot * s.x_obj, rot * s.tangent_obj))
+            .collect();
+        for iy in 0..ny {
+            #[allow(clippy::cast_precision_loss)]
+            let y = hint.search_center_m[1] - hint.search_half_extent_m[1]
+                + iy as f64 * cfg.detect_step_m;
+            for ix in 0..nx {
+                #[allow(clippy::cast_precision_loss)]
+                let x = hint.search_center_m[0] - hint.search_half_extent_m[0]
+                    + ix as f64 * cfg.detect_step_m;
+                let origin = Vector3::new(x, y, hint.world_z_m);
+                let mut cost = 0.0_f32;
+                for (p, t) in &rotated {
+                    let pw = origin + p;
+                    let pc = cam_se3_world * Point3::from(pw);
+                    let tc = cam_se3_world.rotation * t;
+                    let c = match (
+                        pinhole(&pc.coords),
+                        pinhole(&(pc.coords + tc * (1e-3 / t.norm().max(1e-12)))),
+                    ) {
+                        (Some(u), Some(v)) => dt.cost(u, (v[1] - u[1]).atan2(v[0] - u[0])),
+                        _ => DT_CAP,
+                    };
+                    cost += c;
+                }
+                #[allow(clippy::cast_precision_loss)]
+                scored.push((cost / rotated.len().max(1) as f32, x, y, yaw));
+            }
+        }
+    }
+    let hypotheses = scored.len();
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    // Non-maximum suppression in (x, y, yaw mod period).
+    let mut picked: Vec<(f64, f64, f64)> = Vec::new();
+    for &(_, x, y, yaw) in &scored {
+        let far = picked.iter().all(|&(px, py, pyaw)| {
+            let dyaw = (yaw - pyaw).rem_euclid(period);
+            let dyaw = dyaw.min(period - dyaw);
+            (x - px).hypot(y - py) > 0.010 || dyaw > 20f64.to_radians()
+        });
+        if far {
+            picked.push((x, y, yaw));
+            if picked.len() >= cfg.detect_refine_top {
+                break;
+            }
+        }
+    }
+
+    let mut refined: Vec<ObjectTrackOutcome> = picked
+        .iter()
+        .map(|&(x, y, yaw)| {
+            let world_se3_obj = Isometry3::from_parts(
+                Translation3::new(x, y, hint.world_z_m),
+                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
+            );
+            let prior = cam_se3_world * world_se3_obj;
+            let mut out = track_with_cam(img, &cam, model, &prior, cfg, 2);
+            out.state = ObjectTrackState::Detecting;
+            out
+        })
+        .collect();
+    refined.sort_by(|a, b| b.score().total_cmp(&a.score()));
+
+    let Some(best) = refined.first().cloned() else {
+        return Ok(ObjectDetectOutcome {
+            best: None,
+            runner_up_score: 0.0,
+            ambiguous: false,
+            hypotheses,
+        });
+    };
+    let sym = model.symmetry_transforms();
+    let distinct = |o: &ObjectTrackOutcome| {
+        sym.iter().all(|s| {
+            let d = (best.camera_se3_object * s).inverse() * o.camera_se3_object;
+            d.translation.vector.norm() > 0.005 || d.rotation.angle() > 10f64.to_radians()
+        })
+    };
+    let runner_up_score = refined
+        .iter()
+        .skip(1)
+        .filter(|o| distinct(o))
+        .map(ObjectTrackOutcome::score)
+        .fold(0.0, f64::max);
+    let ambiguous = runner_up_score > 0.0 && best.score() < cfg.ambiguity_ratio * runner_up_score;
+    Ok(ObjectDetectOutcome {
+        best: Some(best),
+        runner_up_score,
+        ambiguous,
+        hypotheses,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_search_finds_a_step_edge_with_subpixel_accuracy() {
+        // Vertical step at x = 20.3 (smoothed by a 1-px linear ramp).
+        let img = Image::from_fn(40, 20, |x, _| {
+            #[allow(clippy::cast_precision_loss)]
+            let t = (x as f64 - 19.8).clamp(0.0, 1.0);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let v = (40.0 + 150.0 * t).round() as u8;
+            v
+        });
+        let c = search_normal(&img, [18.0, 10.0], [1.0, 0.0], 8.0, 5.0);
+        assert!(!c.is_empty());
+        assert!((18.0 + c[0].0 - 20.3).abs() < 0.3, "{c:?}");
+        assert!(c[0].1 > 0.0, "dark-to-bright polarity");
+    }
+
+    #[test]
+    fn distance_transform_is_zero_on_edges_and_grows_away() {
+        let w = 9;
+        let mut e = vec![false; w * w];
+        e[4 * w + 4] = true;
+        let d = distance_transform(&e, w, w);
+        assert!(d[4 * w + 4].abs() < 1e-6);
+        assert!((d[4 * w + 6] - 2.0).abs() < 1e-6);
+        assert!(d[0] > 5.0);
+    }
+}
