@@ -7,7 +7,7 @@ use vg_eval::object_follow::{ObjectFollowReport, run_object_follow};
 use vg_eval::scenarios::{ScenarioConfig, ScenarioId};
 
 fn run(cfg: &ScenarioConfig) -> (vg_core::ExperimentLog, ObjectFollowReport) {
-    let out = run_object_follow(cfg, None).expect("object-follow run");
+    let out = run_object_follow(cfg).expect("object-follow run");
     (out.log, out.report)
 }
 

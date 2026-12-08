@@ -35,7 +35,7 @@ pub use metrics::{
 };
 pub use object_follow::{
     ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, object_follow_true_pose,
-    object_follow_workcell, render_object_follow_view, run_object_follow,
+    object_follow_workcell, render_object_follow_view, run_object_follow, run_object_follow_with,
 };
 pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,

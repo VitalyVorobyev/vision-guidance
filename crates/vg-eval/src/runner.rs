@@ -260,7 +260,7 @@ pub fn run_scenario_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<E
         RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cfg, opts)?.log),
         RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cfg, opts)?.log),
         RunnerKind::ObjectFollow => {
-            Ok(crate::object_follow::run_object_follow(cfg, opts.frame_sink)?.log)
+            Ok(crate::object_follow::run_object_follow_with(cfg, opts)?.log)
         }
         RunnerKind::Image => crate::image_runner::run_image_scenario(cfg, opts),
         RunnerKind::Analytical => run_analytical_scenario(cfg),

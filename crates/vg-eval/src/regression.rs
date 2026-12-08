@@ -115,7 +115,7 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
         metrics.insert("fov_exit_steps".into(), m.fov_exit_steps as f64);
         (m.success, out.log.summary.total_wall_time_ms)
     } else if cfg.object_follow.is_some() {
-        let out = crate::object_follow::run_object_follow(&cfg, None)?;
+        let out = crate::object_follow::run_object_follow(&cfg)?;
         let r = &out.report;
         metrics.insert("follow_rms_mm".into(), r.follow.rms_mm);
         metrics.insert("follow_rms_deg".into(), r.follow.rms_deg);

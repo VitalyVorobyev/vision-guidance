@@ -9,7 +9,7 @@ use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, extract_external_overlay_for_run, object_follow_workcell,
-    run_object_follow, run_pose_reach_with, run_scenario_with, scene_shape_for_config,
+    run_object_follow_with, run_pose_reach_with, run_scenario_with, scene_shape_for_config,
     surface_for_scenario,
 };
 use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -468,7 +468,8 @@ pub(crate) fn execute_and_cache(
         reports.pose_reach = Some(outcome.report);
         outcome.log
     } else if cfg.object_follow.is_some() {
-        let outcome = run_object_follow(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
+        let outcome = run_object_follow_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
+            .map_err(ApiError::internal)?;
         reports.object_follow = Some(outcome.report);
         outcome.log
     } else {
