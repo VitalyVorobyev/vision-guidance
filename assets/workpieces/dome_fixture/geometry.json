@@ -1,0 +1,24 @@
+{
+  "units": "m",
+  "dimension_source": "Estimated proportions from IMG_1095.jpeg and IMG_1096.jpeg, scaled to an assumed 120 mm base width",
+  "scale_verified": false,
+  "origin": "center of the underside of the base",
+  "axes": "right-handed; X and Y parallel to the base edges, +Z toward the dome apex",
+  "base": {
+    "width": 0.120,
+    "corner_clip": 0.012,
+    "thickness": 0.0035,
+    "hole_radius": 0.0033,
+    "hole_center_abs_xy": 0.050,
+    "edge_bevel": 0.00030
+  },
+  "step": {
+    "width": 0.102,
+    "corner_clip": 0.008,
+    "thickness": 0.0035
+  },
+  "dome": {
+    "rim_radius": 0.0395,
+    "rise": 0.037
+  }
+}

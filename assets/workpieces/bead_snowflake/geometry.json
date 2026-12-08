@@ -1,0 +1,41 @@
+{
+  "units": "m",
+  "dimension_source": "Bead layout traced from IMG_1098.jpeg and IMG_1097.jpeg. The scale uses a nominal 5 mm bead pitch. Thickness and the underside profile are estimated.",
+  "scale_verified": false,
+  "pitch_m": 0.005,
+  "thickness_m": 0.0045,
+  "origin_axial_qr": [
+    -5,
+    10
+  ],
+  "top_aperture_radius_over_pitch": [
+    0.041,
+    0.085,
+    0.145,
+    0.197,
+    0.243
+  ],
+  "rows": [
+    {"r": 0, "q_min": 0, "colors": "B", "apertures": "3"},
+    {"r": 1, "q_min": -1, "colors": "BB", "apertures": "44"},
+    {"r": 2, "q_min": -2, "colors": "BWB", "apertures": "333"},
+    {"r": 3, "q_min": -3, "colors": "BWWB", "apertures": "3334"},
+    {"r": 4, "q_min": -4, "colors": "BWWWB", "apertures": "23333"},
+    {"r": 5, "q_min": -10, "colors": "BBBBBBBBBBBBBBB", "apertures": "322222222333333"},
+    {"r": 6, "q_min": -10, "colors": "BWWWBWWWWWBWWWB", "apertures": "222222222222334"},
+    {"r": 7, "q_min": -10, "colors": "BWWBWWWWWWBWWB", "apertures": "22322222222233"},
+    {"r": 8, "q_min": -10, "colors": "BWBWWWWWWWBWB", "apertures": "2232222223223"},
+    {"r": 9, "q_min": -10, "colors": "BBWWWWWWWWBB", "apertures": "222222222223"},
+    {"r": 10, "q_min": -10, "colors": "BWWWWWWWWWB", "apertures": "12222222223"},
+    {"r": 11, "q_min": -11, "colors": "BBWWWWWWWWBB", "apertures": "211111122223"},
+    {"r": 12, "q_min": -12, "colors": "BWBWWWWWWWBWB", "apertures": "2122111223222"},
+    {"r": 13, "q_min": -13, "colors": "BWWBWWWWWWBWWB", "apertures": "31111111222221"},
+    {"r": 14, "q_min": -14, "colors": "BWWWBWWWWWBWWWB", "apertures": "212121111111100"},
+    {"r": 15, "q_min": -15, "colors": "BBBBBBBBBBBBBBBB", "apertures": "2222221111122100"},
+    {"r": 16, "q_min": -10, "colors": "BWWWB", "apertures": "21011"},
+    {"r": 17, "q_min": -10, "colors": "BWWB", "apertures": "2101"},
+    {"r": 18, "q_min": -10, "colors": "BWB", "apertures": "111"},
+    {"r": 19, "q_min": -10, "colors": "BB", "apertures": "22"},
+    {"r": 20, "q_min": -10, "colors": "B", "apertures": "2"}
+  ]
+}
