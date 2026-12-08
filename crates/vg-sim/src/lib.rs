@@ -16,8 +16,9 @@ pub mod workcell;
 pub use actuator::{ActuatorLimits, ActuatorState, ActuatorStep, KinematicActuator};
 pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
 pub use disturbance::{
-    BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, ObjectMotion,
-    PipelineLatencyModel, StereoCalibrationMismatch, TimingPerturbations,
+    BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, Motion6Dof,
+    MotionValidationError, ObjectMotion, PipelineLatencyModel, PlatformSpec,
+    StereoCalibrationMismatch, TimingPerturbations,
 };
 pub use error::{Result, SimError};
 pub use lighting::{AlbedoRaster, CellRenderContext, TABLE_TEXEL_MM};

@@ -285,6 +285,22 @@ impl ScenarioConfig {
                     });
                 }
             }
+            ObjectMotion::Rigid6Dof(m) => {
+                if m.start_s <= end_s {
+                    events.push(ScenarioEvent {
+                        kind: "motion".to_owned(),
+                        label: format!(
+                            "Workpiece moves in 6-DoF: {} mm/s conveyor, {}°/s turntable, ±{}° wobble, ±{} mm heave",
+                            fmt_num(m.conveyor_vx_mm_s.hypot(m.conveyor_vy_mm_s)),
+                            fmt_num(m.turntable_deg_s),
+                            fmt_num(m.max_tilt_rad().to_degrees()),
+                            fmt_num(m.heave_amp_mm)
+                        ),
+                        t_start_s: m.start_s,
+                        t_end_s: Some(end_s),
+                    });
+                }
+            }
         }
 
         // Frame-drop windows are applied by the observation queue of every runner
