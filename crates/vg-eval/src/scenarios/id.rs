@@ -20,7 +20,7 @@ pub enum ScenarioCategory {
     Regression,
 }
 
-/// Experiment family a scenario belongs to (`E0` … `E6`, `G1`).
+/// Experiment family a scenario belongs to (`E0` … `E6`, `G1`, `G7`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScenarioFamily {
     /// Guidance laws on an analytical model.
@@ -39,10 +39,12 @@ pub enum ScenarioFamily {
     E6,
     /// Reaching a pose from a detected part (run by the pose-reach runner).
     G1,
+    /// Following a moving 3D workpiece (run by the object-follow runner).
+    G7,
 }
 
 impl ScenarioFamily {
-    /// Family label (`"E0"` … `"E6"`, `"G1"`).
+    /// Family label (`"E0"` … `"E6"`, `"G1"`, `"G7"`).
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
@@ -54,6 +56,7 @@ impl ScenarioFamily {
             Self::E5 => "E5",
             Self::E6 => "E6",
             Self::G1 => "G1",
+            Self::G7 => "G7",
         }
     }
 
@@ -69,6 +72,7 @@ impl ScenarioFamily {
             Self::E5 => "Laser stripe following a seam",
             Self::E6 => "Acquisition guided by a part prior",
             Self::G1 => "Reaching a pose from a detected part",
+            Self::G7 => "Following a moving 3D workpiece",
         }
     }
 }
@@ -172,6 +176,14 @@ pub enum ScenarioId {
     /// G1: pose reach, tier A stress case with a wide start box (large rotation about the
     /// optical axis, large stand-off and lateral offsets) to expose each law's basin.
     G1PoseReachWideStart,
+    /// G7: follow the dome fixture on a conveyor with turntable, wobble and heave.
+    G7DomeConveyorWobble,
+    /// G7: follow the bead snowflake on a tilting turntable (near-6-fold symmetry).
+    G7SnowflakeTurntableTilt,
+    /// G7: lose the dome behind an occluder, hold, and re-acquire it.
+    G7OcclusionReacquire,
+    /// G7: stress case, fast conveyor and turntable.
+    G7DomeFastMotion,
 }
 
 impl ScenarioId {

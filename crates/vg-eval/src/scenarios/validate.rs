@@ -92,6 +92,43 @@ impl ScenarioConfig {
                 errors.push("pose_reach.start_box.z_mm must be [min, max]".to_owned());
             }
         }
+        if let Some(of) = &self.object_follow {
+            if self.fidelity != vg_core::FidelityTier::SyntheticImage {
+                errors.push("object_follow runs on tier B (synthetic_image) only".to_owned());
+            }
+            if self.render.shading != vg_sim::Shading::Lit {
+                errors.push("object_follow renders with lit shading only".to_owned());
+            }
+            if self.pose_reach.is_some() {
+                errors.push("object_follow and pose_reach are exclusive".to_owned());
+            }
+            match self.object_motion {
+                vg_sim::ObjectMotion::Rigid6Dof(m) => {
+                    if let Err(e) = m.validate(&of.platform) {
+                        errors.push(format!("object_motion: {e}"));
+                    }
+                }
+                _ => errors.push("object_follow needs a rigid6_dof object_motion".to_owned()),
+            }
+            if !of.eih_scale.is_finite() || !(0.5..=4.0).contains(&of.eih_scale) {
+                errors.push("object_follow.eih_scale must be within [0.5, 4]".to_owned());
+            }
+            let g = &of.goal;
+            if !(0.15..=0.6).contains(&g.standoff_m)
+                || !(30.0..=90.0).contains(&g.elevation_deg)
+                || !g.azimuth_deg.is_finite()
+            {
+                errors.push(
+                    "object_follow.goal: standoff_m within [0.15, 0.6], elevation_deg within [30, 90]"
+                        .to_owned(),
+                );
+            }
+            if let Some(o) = of.occluder
+                && !(o.start_s.is_finite() && o.end_s.is_finite() && o.start_s <= o.end_s)
+            {
+                errors.push("object_follow.occluder: start_s <= end_s".to_owned());
+            }
+        }
         if let Some(surf) = &self.surface_3d {
             match surf {
                 Surface3D::TiltedPlaneSeam {

@@ -266,6 +266,9 @@ pub struct ScenarioConfig {
     /// Pose-reach task and guidance-law selection (G1 scenarios only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachSpec>,
+    /// Object detection, tracking and following task (G7 scenarios only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_follow: Option<crate::object_follow::ObjectFollowSpec>,
     /// Optional explicit 3D surface & seam geometry override (E5 laser scenarios).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface_3d: Option<Surface3D>,

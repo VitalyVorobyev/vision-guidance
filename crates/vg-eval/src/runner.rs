@@ -202,6 +202,8 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
 /// Which headless runner executes a configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunnerKind {
+    /// G7 object following (`crate::object_follow`), tier B mesh renders.
+    ObjectFollow,
     /// G1 pose reach (`crate::pose_reach`), tier A or B.
     PoseReach,
     /// E5 laser-stripe surface following (`crate::laser_runner`).
@@ -215,7 +217,9 @@ pub enum RunnerKind {
 /// The runner [`run_scenario`] dispatches `cfg` to.
 #[must_use]
 pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
-    if cfg.id.is_e5_laser() {
+    if cfg.object_follow.is_some() {
+        RunnerKind::ObjectFollow
+    } else if cfg.id.is_e5_laser() {
         RunnerKind::Laser
     } else if cfg.pose_reach.is_some() {
         RunnerKind::PoseReach
@@ -236,6 +240,9 @@ pub fn run_scenario_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<E
     match runner_kind(cfg) {
         RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cfg, opts)?.log),
         RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cfg, opts)?.log),
+        RunnerKind::ObjectFollow => {
+            Ok(crate::object_follow::run_object_follow(cfg, opts.frame_sink)?.log)
+        }
         RunnerKind::Image => crate::image_runner::run_image_scenario(cfg, opts),
         RunnerKind::Analytical => run_analytical_scenario(cfg),
     }

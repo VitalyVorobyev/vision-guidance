@@ -114,6 +114,21 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
         metrics.insert("lost_frames".into(), m.lost_frames as f64);
         metrics.insert("fov_exit_steps".into(), m.fov_exit_steps as f64);
         (m.success, out.log.summary.total_wall_time_ms)
+    } else if cfg.object_follow.is_some() {
+        let out = crate::object_follow::run_object_follow(&cfg, None)?;
+        let r = &out.report;
+        metrics.insert("follow_rms_mm".into(), r.follow.rms_mm);
+        metrics.insert("follow_rms_deg".into(), r.follow.rms_deg);
+        metrics.insert("follow_p95_mm".into(), r.follow.p95_mm);
+        metrics.insert("estimate_rms_mm".into(), r.estimate.rms_mm);
+        metrics.insert("estimate_rms_deg".into(), r.estimate.rms_deg);
+        insert_opt(&mut metrics, "nees_mean", r.nees_mean);
+        insert_opt(&mut metrics, "lock_time_s", r.lock_time_s);
+        insert_opt(&mut metrics, "reacquire_s", r.reacquire_s);
+        metrics.insert("lost_after_lock".into(), r.frames.lost_after_lock as f64);
+        metrics.insert("symmetry_flips".into(), r.symmetry_flips as f64);
+        metrics.insert("fov_exit_steps".into(), r.fov_exit_steps as f64);
+        (out.log.summary.success, out.log.summary.total_wall_time_ms)
     } else {
         let log = run_scenario(&cfg)?;
         let s = &log.summary;

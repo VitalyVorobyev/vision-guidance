@@ -1,133 +1,101 @@
 //! G7: closed-loop following of a moving 3D workpiece on Tier B mesh renders.
+//!
+//! The full presets take a few seconds each in release and minutes in debug, so they run
+//! with `--ignored` (the release `regress` CI job runs ignored tests).
 
-use vg_core::{FidelityTier, WorkpieceAssetId};
-use vg_eval::object_follow::{ObjectFollowSpec, run_object_follow};
-use vg_eval::scenarios::{AcceptanceGate, ScenarioConfig, ScenarioId};
-use vg_sim::{Motion6Dof, ObjectMotion};
+use vg_eval::object_follow::{ObjectFollowReport, run_object_follow};
+use vg_eval::scenarios::{ScenarioConfig, ScenarioId};
 
-fn config(motion: Motion6Dof, duration_s: f64) -> ScenarioConfig {
-    let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-    cfg.pose_reach = None;
-    cfg.fidelity = FidelityTier::SyntheticImage;
-    cfg.duration_s = duration_s;
-    cfg.object_motion = ObjectMotion::Rigid6Dof(motion);
-    cfg.timing.camera_fps = 30.0;
-    cfg.gate = AcceptanceGate {
-        max_cross_track_rms_mm: None,
-        max_final_pos_mm: None,
-        max_yaw_rms_deg: None,
-        max_standoff_rms_mm: None,
-        expect_stopped: false,
-    };
-    cfg
+fn run(cfg: &ScenarioConfig) -> (vg_core::ExperimentLog, ObjectFollowReport) {
+    let out = run_object_follow(cfg, None).expect("object-follow run");
+    (out.log, out.report)
 }
 
-#[test]
-#[ignore = "probe"]
-fn probe_follow() {
-    let asset = match std::env::var("VG_ASSET").as_deref() {
-        Ok("snow") => WorkpieceAssetId::BeadSnowflake,
-        _ => WorkpieceAssetId::DomeFixture,
-    };
-    let case = std::env::var("VG_CASE").unwrap_or_default();
-    let mut motion = Motion6Dof {
-        conveyor_vx_mm_s: 15.0,
-        turntable_deg_s: 6.0,
-        wobble_roll_deg: 4.0,
-        wobble_pitch_deg: 4.0,
-        heave_amp_mm: 3.0,
-        ..Motion6Dof::default()
-    };
-    let mut occluder = None;
-    match case.as_str() {
-        "fast" => {
-            motion.conveyor_vx_mm_s = 60.0;
-            motion.turntable_deg_s = 30.0;
-        }
-        "turn" => {
-            motion.conveyor_vx_mm_s = 0.0;
-            motion.turntable_deg_s = 20.0;
-            motion.wobble_roll_deg = 8.0;
-            motion.wobble_pitch_deg = 8.0;
-            motion.heave_amp_mm = 0.0;
-        }
-        "occl" => {
-            occluder = Some(vg_eval::object_follow::FollowOccluder {
-                start_s: 3.0,
-                end_s: 3.6,
-                rect_frac: [0.0, 0.0, 0.6, 1.0],
-                dn: 20,
-            });
-        }
-        _ => {}
-    }
-    let dur: f64 = std::env::var("VG_DUR")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(6.0);
-    let cfg = config(motion, dur);
-    let spec = ObjectFollowSpec {
-        asset,
-        occluder,
-        follow: vg_control::ObjectFollowConfig {
-            feedforward: std::env::var_os("VG_NO_FF").is_none(),
-            ..Default::default()
-        },
-        ..ObjectFollowSpec::default()
-    };
-    let t = std::time::Instant::now();
-    let out = run_object_follow(&cfg, &spec, None).unwrap();
-    let r = &out.report;
-    eprintln!("wall {:.1} s", t.elapsed().as_secs_f64());
+fn print(r: &ObjectFollowReport) {
     eprintln!(
-        "lock {:?} follow {:?}\nestimate {:?}\nnees {:?} cov {:?} frames {:?} flips {} coast {:.3} fov {} stopped {} fail {:?}",
+        "{}: lock {:?} s, follow {:.3} mm / {:.3} deg RMS (p95 {:.3} / {:.3}), camera {:.3} mm, estimate {:.3} mm / {:.3} deg, NEES {:?}, frames {:?}, flips {}, reacquire {:?}, coast {:.3} s, FOV exits {}, stopped {}, failures {:?}",
+        r.scenario,
         r.lock_time_s,
-        r.follow,
-        r.estimate,
+        r.follow.rms_mm,
+        r.follow.rms_deg,
+        r.follow.p95_mm,
+        r.follow.p95_deg,
+        r.follow_camera.rms_mm,
+        r.estimate.rms_mm,
+        r.estimate.rms_deg,
         r.nees_mean,
-        r.coverage_95_pct,
         r.frames,
         r.symmetry_flips,
+        r.reacquire_s,
         r.max_coast_s,
         r.fov_exit_steps,
         r.stopped,
         r.failure_reasons
     );
-    let every: usize = std::env::var("VG_EVERY")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(25);
-    for (i, st) in out.log.steps.iter().enumerate().step_by(every) {
-        let op = st.object_pose.as_ref().unwrap();
-        eprintln!(
-            "t {:.2} {:?} {:?} follow {:.2} mm {:.2} deg est {:?} {:?} upd {:?} cmd {:?}",
-            st.sim_time_s,
-            st.observation.status,
-            op.track_state,
-            st.error.pose_pos_mm,
-            st.error.pose_rot_deg,
-            op.est_pos_err_mm.map(|x| (x * 100.0).round() / 100.0),
-            op.est_rot_err_deg.map(|x| (x * 100.0).round() / 100.0),
-            op.update,
-            st.command.status
-        );
-        let _ = i;
-        if std::env::var_os("VG_CTRL").is_some()
-            && let (Some(g), Some(a)) = (op.goal_world_se3_cam, st.assumed_world_se3_cam)
-        {
-            let e = g.inverse() * a;
-            eprintln!(
-                "    ctrl view: goal->cam {:?} mm, rot {:.2} deg; cmd joint vel {:?}",
-                (e.translation.vector * 1e3)
-                    .map(|x| (x * 10.0).round() / 10.0)
-                    .as_slice(),
-                e.rotation.angle().to_degrees(),
-                st.command
-                    .joint_vel_rad_s
-                    .iter()
-                    .map(|x| (x * 1000.0).round() / 1000.0)
-                    .collect::<Vec<_>>()
-            );
+}
+
+const G7: [ScenarioId; 4] = [
+    ScenarioId::G7DomeConveyorWobble,
+    ScenarioId::G7SnowflakeTurntableTilt,
+    ScenarioId::G7OcclusionReacquire,
+    ScenarioId::G7DomeFastMotion,
+];
+
+#[test]
+fn short_run_locks_on_and_follows() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.5;
+    let (log, r) = run(&cfg);
+    assert_eq!(log.steps.len(), 50);
+    assert_eq!(r.lock_time_s, Some(0.0), "detected on the first frame");
+    let last = log.steps.last().unwrap();
+    let op = last.object_pose.as_ref().expect("object-follow record");
+    assert!(op.est_pos_err_mm.unwrap() < 1.5, "{op:?}");
+    assert!(
+        last.error.pose_pos_mm < log.steps[0].error.pose_pos_mm,
+        "follow error shrinks"
+    );
+}
+
+#[test]
+fn runs_are_deterministic() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7SnowflakeTurntableTilt);
+    cfg.duration_s = 0.3;
+    let strip = |log: vg_core::ExperimentLog| {
+        let mut v = serde_json::to_value(log).unwrap();
+        for st in v["steps"].as_array_mut().unwrap() {
+            st["wall_step_ms"] = 0.0.into();
+        }
+        v["summary"]["total_wall_time_ms"] = 0.0.into();
+        v.to_string()
+    };
+    assert_eq!(strip(run(&cfg).0), strip(run(&cfg).0));
+}
+
+#[test]
+#[ignore = "release: full G7 presets"]
+fn presets_pass_their_gates() {
+    let mut failures = Vec::new();
+    for id in G7 {
+        let (log, r) = run(&ScenarioConfig::preset(id));
+        print(&r);
+        if !log.summary.success {
+            failures.push((id, log.summary.failure_reasons));
         }
     }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+#[ignore = "release: feedforward ablation"]
+fn feedforward_is_what_keeps_the_camera_on_a_moving_object() {
+    let on = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    let mut off = on.clone();
+    off.object_follow.as_mut().unwrap().follow.feedforward = false;
+    let (_, r_on) = run(&on);
+    let (_, r_off) = run(&off);
+    print(&r_on);
+    print(&r_off);
+    assert!(r_off.follow.rms_mm > 5.0 * r_on.follow.rms_mm);
+    assert!(r_off.follow.rms_deg > 5.0 * r_on.follow.rms_deg);
 }

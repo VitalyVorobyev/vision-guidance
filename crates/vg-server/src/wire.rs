@@ -61,9 +61,13 @@ pub struct RunRequest {
     /// Enable the BoundMPC corridor speed governor; planar contour scenarios only.
     #[serde(default)]
     pub bound_mpc: Option<bool>,
-    /// Enable the FOV-safe reference governor; pose-reach (G1) scenarios only.
+    /// Enable the FOV-safe reference governor; pose-reach (G1) and object-follow (G7)
+    /// scenarios only.
     #[serde(default)]
     pub fov_governor: Option<bool>,
+    /// Velocity feedforward of the object follower; object-follow (G7) scenarios only.
+    #[serde(default)]
+    pub feedforward: Option<bool>,
 }
 
 /// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
@@ -500,6 +504,7 @@ impl RunRequest {
             use_estimator: self.use_estimator,
             fov_governor: self.fov_governor,
             bound_mpc: self.bound_mpc,
+            feedforward: self.feedforward,
             ..ScenarioOverrides::default()
         }
     }

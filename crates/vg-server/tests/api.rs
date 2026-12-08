@@ -124,7 +124,7 @@ async fn scenario_metadata_describes_goal_criteria_and_pipeline_for_every_scenar
         let slug = sc["slug"].as_str().unwrap();
         let experiment = sc["experiment"].as_str().unwrap();
         assert!(
-            ["E0", "E1", "E2", "E3", "E4", "E5", "E6", "G1"].contains(&experiment),
+            ["E0", "E1", "E2", "E3", "E4", "E5", "E6", "G1", "G7"].contains(&experiment),
             "{slug}: experiment `{experiment}`"
         );
         assert!(

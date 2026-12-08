@@ -11,7 +11,7 @@
 //!
 //! [ADR 0016]: ../../../docs/dev/adr/0016-3d-object-model-tracking-and-following.md
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
@@ -331,9 +331,12 @@ pub struct ObjectFollowOutcome {
 /// Invalid configuration, start pose out of reach, or a perception setup error.
 pub fn run_object_follow(
     cfg: &ScenarioConfig,
-    spec: &ObjectFollowSpec,
     frame_sink: Option<&mut dyn EihFrameSink>,
 ) -> Result<ObjectFollowOutcome> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
     if cfg.fidelity != FidelityTier::SyntheticImage {
         bail!("object following renders Tier B images only");
     }
@@ -495,7 +498,19 @@ impl<'a> ObjectFollowMode<'a> {
             &self.render_cfg,
             &mut k.rng,
         );
-        match self.spec.occluder {
+        // The scenario-wide dropout window blanks the whole frame, as in the image runner.
+        let full = k
+            .cfg
+            .render_occlusion_window
+            .filter(|(a, b)| s.t_sim >= *a && s.t_sim <= *b)
+            .map(|_| FollowOccluder {
+                start_s: s.t_sim,
+                end_s: s.t_sim,
+                rect_frac: [0.0, 0.0, 1.0, 1.0],
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                dn: k.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8,
+            });
+        match full.or(self.spec.occluder) {
             Some(o) if s.t_sim >= o.start_s && s.t_sim <= o.end_s => paint_occluder(&img, &o),
             _ => img,
         }
