@@ -791,6 +791,36 @@ pub enum ObjectPoseUpdate {
     OutOfOrder,
 }
 
+/// One ranked hypothesis of a G7 cold-start detection. A perception output (an estimate in
+/// the assumed world), never truth.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjectDetectCandidate {
+    /// Refined hypothesis `world_se3_object` (assumed world).
+    pub est_world_se3_object: Isometry3<f64>,
+    /// Tracker score: inliers discounted by the edge residual.
+    pub score: f64,
+    /// Inlier ratio of the refined hypothesis.
+    pub inlier_ratio: f64,
+    /// Dense verification samples without an image edge nearby (the ranking key; lower wins).
+    pub misses: usize,
+}
+
+/// Evidence of one cold-start detection: what the detector weighed and how it decided.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ObjectDetectEvidence {
+    /// Up to four mutually distinct hypotheses (modulo the model symmetry), best first.
+    pub candidates: Vec<ObjectDetectCandidate>,
+    /// Runner-up misses minus best misses (`None` without a distinct runner-up).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_misses: Option<usize>,
+    /// Margin the detector needs to call a winner.
+    pub min_margin_misses: usize,
+    /// Best and runner-up too close to call (or the best does not track cleanly): no winner.
+    pub ambiguous: bool,
+    /// Chamfer hypotheses searched.
+    pub hypotheses: usize,
+}
+
 /// Per-step record of a G7 object-follow run (estimate side plus truth scoring).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ObjectPoseStep {
@@ -800,6 +830,9 @@ pub struct ObjectPoseStep {
     /// A cold-start detection ran on this step's capture.
     #[serde(default)]
     pub detection: bool,
+    /// What that detection weighed (only on steps with `detection`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect: Option<ObjectDetectEvidence>,
     /// Filter estimate `world_se3_object` (assumed world) at the control time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub est_world_se3_object: Option<Isometry3<f64>>,

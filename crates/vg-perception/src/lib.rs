@@ -28,8 +28,9 @@ pub use laser3d::{
     OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
 };
 pub use object_pose::{
-    ObjectDetectOutcome, ObjectPoseOverlay, ObjectTrackOutcome, ObjectTrackerConfig,
-    SupportPlaneHint, detect_object_pose, track_object_pose,
+    DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
+    ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint, detect_object_pose,
+    track_object_pose,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{
