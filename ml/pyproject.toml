@@ -23,6 +23,7 @@ vg-ml-export = "vg_ml.export_priors:main"
 vg-ml-export-study = "vg_ml.study:main"
 vg-ml-export-l4 = "vg_ml.correspondence:main"
 vg-ml-export-l3 = "vg_ml.sequence:main"
+vg-ml-export-g7 = "vg_ml.scene_proposals:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]
