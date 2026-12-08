@@ -5,7 +5,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import { isObjectFollowScenario } from "../lib/objectFollow";
+import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
@@ -37,9 +37,9 @@ function useScenarioContext() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const meta = scenarios.find((d) => d.slug === activeScenario);
   const laws = meta?.guidance_laws ?? [];
-  const isPoseReach = laws.length > 0 || activeScenario.startsWith("g1_");
-  const isLaser = activeScenario.startsWith("e5_");
-  const isObjectFollow = isObjectFollowScenario(activeScenario, meta);
+  const { poseReach: isPoseReach, laser: isLaser, objectFollow: isObjectFollow } = familyFlags(
+    scenarioFamily(activeScenario, meta),
+  );
   const isImageRun =
     /^(e1|e2|e3|e4|e5)_/.test(activeScenario) || meta?.fidelity === "synthetic_image";
   return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow };

@@ -32,10 +32,6 @@ export function gatesOf(run: RunResponse | null): RunGates {
   };
 }
 
-export function isLaserRun(run: RunResponse | null): boolean {
-  return run != null && (run.surface_mesh != null || run.log.scenario_id.startsWith("e5_"));
-}
-
 export interface TimelineEvent {
   id: string;
   label: string;

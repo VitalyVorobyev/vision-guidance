@@ -1,10 +1,11 @@
+import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, NumberInput, Section, Switch } from "@vitavision/ui";
 import type { FidelityTier } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { OptionalNumberField, type SectionProps } from "./shared";
 
 export function TaskSection({ draft, update }: SectionProps) {
-  const isLaser = draft.id.startsWith("e5_");
+  const isLaser = familyFlags(configFamily(draft)).laser;
   return (
     <div className="flex flex-col gap-4">
       <Section title="Execution & Fidelity">

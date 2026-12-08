@@ -3,7 +3,8 @@ import { api } from "../api/client";
 import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
-import { type FollowRecord, isObjectFollowScenario, recordFollow } from "../lib/objectFollow";
+import { type FollowRecord, recordFollow } from "../lib/objectFollow";
+import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
@@ -278,7 +279,7 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
       calibMismatchDeg: 0,
     };
   }
-  if (slug.startsWith("e5_")) {
+  if (scenarioFamily(slug) === "laser") {
     const seed =
       slug === "e5_tilted_plane_laser"
         ? 501
@@ -394,7 +395,7 @@ function applyScenario(slug: string): void {
     useEstimator: false,
     // The G7 presets run with the FOV governor and feedforward on; G1 starts with the governor
     // off. G7 always sends both, so what runs is what the switches show.
-    fovGovernor: isObjectFollowScenario(slug, meta),
+    fovGovernor: scenarioFamily(slug, meta) === "object_follow",
     feedforward: true,
     boundMpc: false,
     calibMismatchZMm: 0,
@@ -506,9 +507,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const rev = paramsRev;
     set({ running: true, error: null, playing: false });
     const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
-    const isPoseReach = (meta?.guidance_laws?.length ?? 0) > 0 || s.activeScenario.startsWith("g1_");
-    const isLaser = s.activeScenario.startsWith("e5_");
-    const isObjectFollow = isObjectFollowScenario(s.activeScenario, meta);
+    const {
+      poseReach: isPoseReach,
+      laser: isLaser,
+      objectFollow: isObjectFollow,
+    } = familyFlags(scenarioFamily(s.activeScenario, meta));
     // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
     // must not be sent (the server rejects the pose-reach ones on every other scenario).
     const stereoPatch: Partial<RunRequest> = {

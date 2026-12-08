@@ -7,8 +7,6 @@ import {
   followKey,
   followSeries,
   heldPoses,
-  isObjectFollowRun,
-  isObjectFollowScenario,
   objectFollowGates,
   objectTravelCentre,
   occluderWindow,
@@ -38,17 +36,6 @@ function step(k: number, op: Partial<ObjectPoseStep> | null, obs: Obs = "valid")
 }
 
 const EST = iso(1, 2, 3);
-
-describe("scenario and run detection", () => {
-  it("recognises G7 by family or slug, and runs by their report or asset", () => {
-    expect(isObjectFollowScenario("g7_dome_fast_motion")).toBe(true);
-    expect(isObjectFollowScenario("custom", { experiment: "G7" })).toBe(true);
-    expect(isObjectFollowScenario("g1_pose_reach_nominal", { experiment: "G1" })).toBe(false);
-    expect(isObjectFollowRun({ object_asset: {} } as RunResponse)).toBe(true);
-    expect(isObjectFollowRun({} as RunResponse)).toBe(false);
-    expect(isObjectFollowRun(null)).toBe(false);
-  });
-});
 
 describe("trackPhase and spans", () => {
   const steps = [

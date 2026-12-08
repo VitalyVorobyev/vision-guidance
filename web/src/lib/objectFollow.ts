@@ -11,19 +11,8 @@ import type {
   ObjectFollowReport,
   PoseErrorStats,
   RunResponse,
-  ScenarioDescriptor,
   StepRecord,
 } from "../types/api";
-
-/** A G7 scenario: by the server's family, or by slug from an older catalogue. */
-export function isObjectFollowScenario(slug: string, meta?: Pick<ScenarioDescriptor, "experiment"> | undefined): boolean {
-  return meta?.experiment === "G7" || slug.startsWith("g7_");
-}
-
-/** A run of the object-follow runner. */
-export function isObjectFollowRun(run: RunResponse | null | undefined): boolean {
-  return run != null && (run.object_follow != null || run.object_asset != null);
-}
 
 /**
  * What the tracker is doing at a step, for colour and the state band:

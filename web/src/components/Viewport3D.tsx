@@ -27,7 +27,7 @@ import {
 } from "../lib/robotScene";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
-import { isLaserRun } from "../lib/runModel";
+import { familyFlags, runFamily } from "../lib/runFamily";
 import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, finiteOrNaN, objectTravelCentre, trackPhase } from "../lib/objectFollow";
 import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, ObjectAssetMesh } from "./ObjectAssetMesh";
 import {
@@ -377,7 +377,7 @@ function StepStatus({ run }: { run: RunResponse }) {
           to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
           {step.command.status}
         </span>
-      ) : isLaserRun(run) ? (
+      ) : familyFlags(runFamily(run)).laser ? (
         <span>
           ct {step.error.cross_track_mm >= 0 ? "+" : "−"}
           {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · standoff{" "}
@@ -464,7 +464,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const follow = runData?.object_follow;
   // Pose reach and object following are about the camera's pose, so their travelled path is
   // the camera's; contour following travels with the tool.
-  const cameraPath = pose != null || asset != null;
+  const { laser, cameraPath } = familyFlags(runFamily(runData));
   const tcpPath = useMemo<[number, number, number][]>(
     () =>
       runData?.log.steps.map((s) =>
@@ -782,7 +782,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               <LegendRow color={TARGET_POINT_COLOR} label="Goal camera pose (ghost frustum + axes)" />
               <LegendRow color={START_COLOR} dot label="Start pose" />
             </>
-          ) : isLaserRun(runData) ? (
+          ) : laser ? (
             <LegendRow color={TARGET_COLOR} label="Target V-groove seam" />
           ) : (
             <LegendRow color={TARGET_POINT_COLOR} dot label="Target point (nearest now)" />
