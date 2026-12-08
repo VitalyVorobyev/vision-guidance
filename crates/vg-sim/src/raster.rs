@@ -851,7 +851,7 @@ pub fn render_planar_image_with_occluders(
 /// ignores it.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
-pub fn render_planar_image_with_motion(
+fn render_planar_image_with_motion(
     cache: &RayCache,
     cell: &CellRenderContext,
     world_se3_camera: &Isometry3<f64>,

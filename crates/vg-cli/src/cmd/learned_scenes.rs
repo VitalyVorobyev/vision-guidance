@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_studies::{L1StudyOptions, write_l1_scenes_with_options};
+use vg_studies::{L1StudyOptions, write_l1_scenes};
 
 use crate::args::ShadingArg;
 
@@ -27,7 +27,7 @@ pub fn run(args: LearnedScenesArgs) -> Result<()> {
         include_q1a: false,
         include_overlap: args.include_overlap,
     };
-    let index = write_l1_scenes_with_options(&args.out, opts)?;
+    let index = write_l1_scenes(&args.out, opts)?;
     println!(
         "wrote {} tier B scenes ({}) and {} teach images to {} (scenes.json carries no ground truth)",
         index.scenes.len(),

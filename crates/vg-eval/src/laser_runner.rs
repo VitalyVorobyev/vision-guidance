@@ -23,7 +23,7 @@ use vg_sim::{
 };
 use vision_metrology::Image;
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 use crate::sim_loop::{
@@ -92,7 +92,7 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
 
 /// Rigid SE(3) panel base shift around `origin` from `cfg.laser.panel_pose_offset_mm_deg`.
 #[must_use]
-pub fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Isometry3<f64> {
+pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Isometry3<f64> {
     let [dx_mm, dy_mm, dyaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
     let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
     let local = Pose2D::from_mm_deg(dx_mm, dy_mm, dyaw_deg).to_isometry();
@@ -102,7 +102,7 @@ pub fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Isometry3
 /// Compute initial wrist camera pose at `t = 0` honoring sensor mode, search offsets, and
 /// trailing tool look-ahead.
 #[must_use]
-pub fn initial_wrist_camera_pose(
+pub(crate) fn initial_wrist_camera_pose(
     cfg: &ScenarioConfig,
     surface: &Surface3D,
     world_se3_surface_delta_0: &Isometry3<f64>,
@@ -162,22 +162,19 @@ pub struct E5RunDiagnostics {
     pub surface_pos_3d_rms_mm: f64,
 }
 
-/// Run an E5 3D laser-stripe surface following scenario deterministically.
-pub fn run_laser_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    Ok(run_laser_scenario_with_diagnostics(cfg)?.log)
+/// Run an E5 3D laser-stripe surface following scenario deterministically and return the
+/// log with the laser diagnostics (`normal_flip_count`, `grazing_rejected`, ...).
+pub fn run_laser_scenario(cfg: &ScenarioConfig) -> Result<E5RunDiagnostics> {
+    run_laser_scenario_with(cfg, RunOptions::default())
 }
 
-/// Run an E5 3D laser-stripe scenario and return full diagnostics (`normal_flip_count`, `grazing_rejected`).
-pub fn run_laser_scenario_with_diagnostics(cfg: &ScenarioConfig) -> Result<E5RunDiagnostics> {
-    run_laser_scenario_with_sink(cfg, None)
-}
-
-/// Same as [`run_laser_scenario_with_diagnostics`], additionally handing every laser-stripe
-/// image fed to the tracker to an optional passive `frame_sink` (no effect on results).
-pub fn run_laser_scenario_with_sink(
+/// Same as [`run_laser_scenario`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// laser-stripe image fed to the tracker).
+pub fn run_laser_scenario_with(
     cfg: &ScenarioConfig,
-    frame_sink: Option<&mut dyn EihFrameSink>,
+    opts: RunOptions<'_>,
 ) -> Result<E5RunDiagnostics> {
+    let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
     let cell = Workcell::new_with_calibration(
         &cfg.calibration_mismatch,

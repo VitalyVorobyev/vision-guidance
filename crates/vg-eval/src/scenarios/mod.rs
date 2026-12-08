@@ -23,7 +23,7 @@ mod tests;
 
 pub use catalog::{
     GuidanceLawInfo, PipelineStage, PipelineStageKind, ScenarioDescriptor, ScenarioEvent,
-    guidance_law_catalog, list_scenarios,
+    ScenarioEventKind, guidance_law_catalog, list_scenarios,
 };
 pub use config::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, LaserSensorMode,

@@ -31,3 +31,24 @@ impl EihFrameSink for Vec<CapturedEihFrame> {
         });
     }
 }
+
+/// Optional knobs of a run that do not change its result.
+///
+/// `run_scenario` and `run_pose_reach` use the defaults; their `_with` variants take one of
+/// these.
+#[derive(Default)]
+pub struct RunOptions<'a> {
+    /// Passive sink for every eye-in-hand (or laser-stripe) image fed to perception. Never
+    /// influences the run; analytical scenarios render no images and never call it.
+    pub frame_sink: Option<&'a mut dyn EihFrameSink>,
+}
+
+impl<'a> RunOptions<'a> {
+    /// Options with `sink` as the frame sink.
+    #[must_use]
+    pub fn with_frame_sink(sink: &'a mut dyn EihFrameSink) -> Self {
+        Self {
+            frame_sink: Some(sink),
+        }
+    }
+}

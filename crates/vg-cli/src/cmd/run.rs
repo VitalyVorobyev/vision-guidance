@@ -5,9 +5,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use vg_eval::{
-    GuidanceLawKind, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario,
-};
+use vg_control::GuidanceLawKind;
+use vg_eval::{ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario};
 
 use crate::args::{ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg};
 use crate::print::{print_pose_reach, print_summary};

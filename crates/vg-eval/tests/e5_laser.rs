@@ -1,14 +1,10 @@
 use vg_core::{ControllerStatus, RecoveryEventKind};
-use vg_eval::{
-    LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario_with_diagnostics, run_scenario,
-};
+use vg_eval::{LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario};
 
 #[test]
 fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_normal_flips() {
-    let tilted = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5TiltedPlaneLaser,
-    ))
-    .expect("e5 tilted");
+    let tilted = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser))
+        .expect("e5 tilted");
     let st = &tilted.log.summary;
     println!(
         "E5 tilted: 3d_rms={:.3}mm ct_rms={:.3}mm standoff_rms={:.3}mm norm_err={:.2}deg flips={}",
@@ -42,10 +38,8 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         "expected 3D laser profile telemetry in StepRecord"
     );
 
-    let curved = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5CurvedSurfaceSeam,
-    ))
-    .expect("e5 curved");
+    let curved = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5CurvedSurfaceSeam))
+        .expect("e5 curved");
     let sc = &curved.log.summary;
     println!(
         "E5 curved: 3d_rms={:.3}mm ct_rms={:.3}mm standoff_rms={:.3}mm norm_err={:.2}deg flips={}",
@@ -78,14 +72,10 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
 
 #[test]
 fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop() {
-    let nominal = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5TiltedPlaneLaser,
-    ))
-    .expect("e5 nominal");
-    let mismatched = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5LaserCalibMismatch,
-    ))
-    .expect("e5 mismatch");
+    let nominal = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser))
+        .expect("e5 nominal");
+    let mismatched = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5LaserCalibMismatch))
+        .expect("e5 mismatch");
 
     println!(
         "E5 mismatch: 3d_rms={:.3}mm (vs nominal {:.3}mm) standoff_rms={:.3}mm",
@@ -119,9 +109,8 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
         mismatched.log.summary.nees_mean
     );
 
-    let grazing =
-        run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard))
-            .expect("e5 grazing");
+    let grazing = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard))
+        .expect("e5 grazing");
     println!(
         "E5 grazing: rejected={} final_status={:?} success={}",
         grazing.total_grazing_rejected,
@@ -149,7 +138,7 @@ fn e5_honors_occlusion_window_and_workpiece_step_shift() {
 
     let mut occ_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     occ_cfg.render_occlusion_window = Some((0.8, 1.45));
-    let occ = run_laser_scenario_with_diagnostics(&occ_cfg).expect("e5 occlusion");
+    let occ = run_laser_scenario(&occ_cfg).expect("e5 occlusion");
     assert_eq!(
         occ.log.steps.last().map(|s| s.command.status),
         Some(ControllerStatus::Stopped),
@@ -163,7 +152,7 @@ fn e5_honors_occlusion_window_and_workpiece_step_shift() {
         delta_y_mm: 4.0,
         delta_yaw_deg: 0.0,
     };
-    let shifted = run_laser_scenario_with_diagnostics(&shift_cfg).expect("e5 shift");
+    let shifted = run_laser_scenario(&shift_cfg).expect("e5 shift");
     let max_ct = shifted.log.summary.cross_track_max_mm;
     let final_ct = shifted
         .log
@@ -187,7 +176,7 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
         ScenarioId::E5FilletCornerLaser,
         ScenarioId::E5VariableGapAdaptiveSpeed,
     ] {
-        let diag = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(id)).unwrap();
+        let diag = run_laser_scenario(&ScenarioConfig::preset(id)).unwrap();
         let s = &diag.log.summary;
         println!(
             "{}: ok={} 3d_rms={:.3}mm ct_rms={:.3}mm so_rms={:.3}mm norm_err={:.2}deg flips={}",
@@ -209,7 +198,7 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
     }
 
     // Verify adaptive speed modulates inversely with groove cross-sectional area.
-    let var_gap = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+    let var_gap = run_laser_scenario(&ScenarioConfig::preset(
         ScenarioId::E5VariableGapAdaptiveSpeed,
     ))
     .unwrap();
@@ -245,10 +234,8 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
 
 #[test]
 fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
-    let blind = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5BlindSearchAndLock,
-    ))
-    .unwrap();
+    let blind =
+        run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5BlindSearchAndLock)).unwrap();
     let sb = &blind.log.summary;
     println!(
         "E5 blind_search: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
@@ -270,7 +257,7 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
             .is_some_and(|e| e.kind == RecoveryEventKind::SeamLocked)
     }));
 
-    let ov = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+    let ov = run_laser_scenario(&ScenarioConfig::preset(
         ScenarioId::E5OverheadGuidedLaserLock,
     ))
     .unwrap();
@@ -296,10 +283,8 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     }));
     assert!(!ov.log.planned_path_world_m.is_empty());
 
-    let spatter = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
-        ScenarioId::E5SpatterAndMovingSeam,
-    ))
-    .unwrap();
+    let spatter =
+        run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5SpatterAndMovingSeam)).unwrap();
     let ss = &spatter.log.summary;
     println!(
         "E5 spatter_moving: ok={} spatter_rej={} ct_rms={:.3}mm so_rms={:.3}mm",
@@ -314,7 +299,7 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
 
 #[test]
 fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
-    let fault = run_laser_scenario_with_diagnostics(&ScenarioConfig::preset(
+    let fault = run_laser_scenario(&ScenarioConfig::preset(
         ScenarioId::E5CrossSensorCalibWatchdog,
     ))
     .unwrap();
@@ -351,7 +336,7 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
     // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
     let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     nom_cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
-    let nom = run_laser_scenario_with_diagnostics(&nom_cfg).unwrap();
+    let nom = run_laser_scenario(&nom_cfg).unwrap();
     let nom_res = nom
         .log
         .summary

@@ -31,7 +31,7 @@ use vg_sim::{
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_run};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
@@ -88,7 +88,7 @@ pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
 
 /// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
 #[must_use]
-pub fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
+pub(crate) fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
     match preset {
         ShapePreset::StraightEdge => SceneShapeSpec::single(PlanarShape::StraightEdge {
             half_length_mm: 110.0,
@@ -260,16 +260,14 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
 
 /// Run an image-driven experiment (E1, E2, or E4) using tier B fast image synthesis
 /// and `vg-perception` (`vision-metrology`).
-pub fn run_image_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    run_image_scenario_with_sink(cfg, None)
-}
-
-/// Same as [`run_image_scenario`], additionally handing every eye-in-hand image fed to
-/// the tracker to an optional passive `frame_sink` (no effect on behaviour or results).
-pub fn run_image_scenario_with_sink(
+///
+/// `opts.frame_sink` receives every eye-in-hand image fed to the tracker (no effect on
+/// behaviour or results). Reached through `run_scenario`.
+pub(crate) fn run_image_scenario(
     cfg: &ScenarioConfig,
-    frame_sink: Option<&mut dyn EihFrameSink>,
+    opts: RunOptions<'_>,
 ) -> Result<ExperimentLog> {
+    let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
     let cell = Workcell::new_with_calibration(
         &cfg.calibration_mismatch,

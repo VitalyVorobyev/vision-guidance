@@ -4,10 +4,11 @@
 //! margins. Where a law misses the declared 1.0 mm / 0.5 deg tolerance under a condition,
 //! the test asserts the miss: it is a result, not a defect to tune away.
 
+use vg_control::GuidanceLawKind;
 use vg_core::{CalibrationBridge, DeterministicRng, FidelityTier, Pose2D};
 use vg_eval::{
-    GuidanceLawKind, LawVariant, PoseReachOutcome, PoseReachSpec, ScenarioConfig, ScenarioId,
-    run_pose_reach, run_pose_reach_monte_carlo, sample_draw,
+    LawVariant, PoseReachOutcome, PoseReachSpec, ScenarioConfig, ScenarioId, run_pose_reach,
+    run_pose_reach_monte_carlo, sample_draw,
 };
 use vg_perception::measure_part_pose;
 use vg_sim::{

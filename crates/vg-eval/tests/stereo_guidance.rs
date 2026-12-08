@@ -2,9 +2,8 @@
 
 use vg_control::GuidanceLawKind;
 use vg_core::{ControllerStatus, FidelityTier, RecoveryEventKind, StereoRigMode};
-use vg_eval::{
-    ScenarioConfig, ScenarioId, StereoCalibrationMismatch, run_pose_reach, run_scenario,
-};
+use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach, run_scenario};
+use vg_sim::StereoCalibrationMismatch;
 use vg_sim::{Surface3D, Workcell};
 
 #[test]

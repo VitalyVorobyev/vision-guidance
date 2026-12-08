@@ -1749,8 +1749,10 @@ dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "vg-control",
  "vg-core",
  "vg-eval",
+ "vg-sim",
  "vg-studies",
 ]
 
@@ -1837,8 +1839,10 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "vg-control",
  "vg-core",
  "vg-eval",
+ "vg-perception",
  "vg-sim",
  "vg-studies",
  "vision-metrology",

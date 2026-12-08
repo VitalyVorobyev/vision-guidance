@@ -32,7 +32,7 @@ pub use photometric::{
 };
 pub use raster::{
     GlareSpot, RayCache, RenderConfig, Shading, render_planar_image,
-    render_planar_image_with_motion, render_planar_image_with_occluders,
+    render_planar_image_with_occluders,
 };
 pub use shapes::{PartRenderStyle, PlanarShape, SceneShapeSpec, ShapeOutline};
 pub use surface::{

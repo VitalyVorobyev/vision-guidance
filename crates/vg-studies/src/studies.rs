@@ -131,7 +131,7 @@ fn t_crit_95(df: usize) -> f64 {
 
 /// Compute `(mean, std_err, [ci_lo, ci_hi])` for 95% confidence using Student's t.
 #[must_use]
-pub fn mean_ci_95(samples: &[f64]) -> (f64, f64, [f64; 2]) {
+fn mean_ci_95(samples: &[f64]) -> (f64, f64, [f64; 2]) {
     let n = samples.len();
     if n == 0 {
         return (0.0, 0.0, [0.0, 0.0]);

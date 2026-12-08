@@ -46,7 +46,7 @@ use vg_sim::{
     project_target_points_with_calib, render_planar_image,
 };
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
@@ -686,14 +686,13 @@ fn goal_polyline(goal: &[[f64; 2]]) -> OverlayPolyline2D {
 
 /// Run one pose-reach scenario. `cfg.pose_reach` must be set.
 pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
-    run_pose_reach_with_sink(cfg, None)
+    run_pose_reach_with(cfg, RunOptions::default())
 }
 
-/// Same as [`run_pose_reach`], handing every tier B image fed to perception to `frame_sink`.
-pub fn run_pose_reach_with_sink(
-    cfg: &ScenarioConfig,
-    frame_sink: Option<&mut dyn EihFrameSink>,
-) -> Result<PoseReachOutcome> {
+/// Same as [`run_pose_reach`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// tier B image fed to perception).
+pub fn run_pose_reach_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<PoseReachOutcome> {
+    let frame_sink = opts.frame_sink;
     let spec = cfg
         .pose_reach
         .as_ref()

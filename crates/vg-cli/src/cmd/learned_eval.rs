@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::Args;
 use vg_studies::{
     L1StudyOptions, format_l1_gate_markdown, format_l1_markdown, l1_gate, l1_gate_best_classical,
-    run_l1_study_with_options,
+    run_l1_study,
 };
 
 use crate::args::{ShadingArg, SplitArg};
@@ -44,7 +44,7 @@ pub fn run(args: LearnedEvalArgs) -> Result<()> {
         include_q1a: args.q1a,
         include_overlap: args.include_overlap,
     };
-    let report = run_l1_study_with_options(args.priors.as_deref(), args.split.study_split(), opts)?;
+    let report = run_l1_study(args.priors.as_deref(), args.split.study_split(), opts)?;
     println!("{}", format_l1_markdown(&report));
     let gate = if args.q1a {
         l1_gate_best_classical(&report)

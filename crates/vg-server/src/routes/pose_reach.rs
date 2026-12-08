@@ -2,7 +2,8 @@
 
 use axum::Json;
 use axum::extract::State;
-use vg_eval::{GuidanceLawKind, LawVariant, MonteCarloReport, run_pose_reach_monte_carlo};
+use vg_control::GuidanceLawKind;
+use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo};
 
 use crate::error::ApiError;
 use crate::routes::runs::build_config_from_request;

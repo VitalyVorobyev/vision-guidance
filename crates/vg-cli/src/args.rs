@@ -3,8 +3,10 @@
 //! arguments. An unknown value is a usage error reported by `clap` with the accepted values.
 
 use clap::ValueEnum;
+use vg_control::GuidanceLawKind;
 use vg_core::StereoRigMode;
-use vg_eval::{ControllerMode, GuidanceLawKind, ScenarioId, Shading};
+use vg_eval::{ControllerMode, ScenarioId};
+use vg_sim::Shading;
 use vg_studies::{BenchmarkTier, StudyKind, StudySplit};
 
 /// Controller mode (`--controller`, `--baseline-controller`).

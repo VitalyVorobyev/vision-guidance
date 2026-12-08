@@ -12,8 +12,8 @@ vg-core ──────> vg-sim ───────────┐
    └──────────> vg-control ───────┘
 
 Direct edges besides the chain above:
-vg-core, vg-eval ─────────────────────────────> vg-cli
-vg-core, vg-sim, vg-eval ─────────────────────> vg-server
+vg-core, vg-control, vg-sim, vg-eval ─────────> vg-cli
+vg-core, vg-control, vg-sim, vg-perception, vg-eval ──> vg-server
 vg-core, vg-sim, vg-perception, vg-control ───> vg-studies
 vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ── wasm-bindgen ──> book/src/demos/ (browser)
 ```
@@ -26,8 +26,8 @@ vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ──
 | `vg-control` | `vg-core` |
 | `vg-eval` | `vg-core`, `vg-sim`, `vg-perception`, `vg-control` |
 | `vg-studies` | `vg-core`, `vg-sim`, `vg-perception`, `vg-control`, `vg-eval` |
-| `vg-cli` | `vg-core`, `vg-eval`, `vg-studies` |
-| `vg-server` | `vg-core`, `vg-sim`, `vg-eval`, `vg-studies` |
+| `vg-cli` | `vg-core`, `vg-control`, `vg-sim`, `vg-eval`, `vg-studies` |
+| `vg-server` | `vg-core`, `vg-control`, `vg-sim`, `vg-perception`, `vg-eval`, `vg-studies` |
 | `vg-wasm` | `vg-core`, `vg-sim`, `vg-control`, `vg-eval` |
 
 ### Crate purposes
@@ -46,7 +46,7 @@ vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ──
 | `web/` | Guidance Studio: React + `@vitavision/*` workbench (`Studio \| Vision Lab \| Editor \| Compare \| Trials \| Sweep`) that replays runs computed by `vg-server` and inspects frozen/live ML proposals. Holds no simulation or perception logic. |
 | `ml/` | Optional `uv`-managed Python sidecar for region priors. Runs real models offline (SAM 3, SAM 2.1, DINOv3; optional `learned` extra) to write frozen prior files (roadmap track 3, ADR 0010), and also serves `vg-ml-server` (`GET /health`, `POST /propose`) for interactive Vision Lab use; the default install has only a NumPy threshold backend. Not needed to build or test the Rust workspace. |
 
-`vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and builds arm occluders with `vg_sim::arm_capsules_for`. Request fields become a `vg_eval::ScenarioOverrides` (see below); the server does not edit a `ScenarioConfig` itself. It reaches `vg-control` types only through `vg-eval` re-exports and does not depend on `vg-perception`.
+`vg-server` depends on `vg-sim` directly (not only through `vg-eval`): it re-renders frames with `vg_sim::{render_planar_image, render_laser_stripe_image, RayCache}` when no captured tracker frame exists, uses `Workcell`, `PlanarShape` and `Surface3D` to build the scene geometry it sends to the Studio, and builds arm occluders with `vg_sim::arm_capsules_for`. Request fields become a `vg_eval::ScenarioOverrides` (see below); the server does not edit a `ScenarioConfig` itself. It names `vg-control` types (`GuidanceLawKind`) and `vg-perception` types (`PriorProposal`, `TaskPrompt` for the ML proxy) from their own crates: `vg-eval` re-exports none of another crate's items (`B9`).
 
 Notice the strict separation:
 - `vg-perception` and `vg-control` **never** depend on `vg-sim`. They consume `ObservationEnvelope<T>` and `AssumedCalibration` from `vg-core` only.
