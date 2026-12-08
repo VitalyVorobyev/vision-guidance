@@ -357,9 +357,14 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
 /// The 3D workpiece of an object-follow scenario, for the Studio.
 pub(crate) fn object_asset_wire(cfg: &ScenarioConfig) -> Option<ObjectAssetWire> {
     cfg.object_follow.as_ref().map(|spec| {
+        let base_mm = match cfg.object_motion {
+            vg_sim::ObjectMotion::Rigid6Dof(m) => m.base_height_mm,
+            _ => 0.0,
+        };
         ObjectAssetWire::new(
             spec.asset,
             spec.platform,
+            (base_mm - spec.platform.thickness_mm).max(0.0),
             spec.goal.object_se3_cam(ObjectModel::builtin(spec.asset)),
         )
     })

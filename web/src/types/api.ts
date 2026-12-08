@@ -546,6 +546,8 @@ export interface ObjectAssetWire {
   /** Centre of the model (object frame, metres). */
   center_obj_m: [number, number, number];
   platform: PlatformSpec;
+  /** Gap between the tabletop and the platform's underside at rest (mm); display only. */
+  stand_mm: number;
   /** Desired camera pose in the object frame. */
   object_se3_cam_goal: Isometry3Json;
 }
