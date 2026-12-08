@@ -14,6 +14,13 @@
 //! Besides the built-in assets, a [`crate::WorkpieceLibrary`] can load a model of the same
 //! schema at runtime from a local, uncommitted directory (`<dir>/<slug>/model.json`); see
 //! [`crate::WorkpieceRef`].
+//!
+//! A *mesh-derived* model (written by `scripts/import_workpiece_mesh.py` from an STL or GLB,
+//! like the built-in `turned_housing`) carries two optional, additive fields of the same
+//! schema: `occluding_contours` (the tracker also samples the outline of the tracker mesh's
+//! smooth surfaces, see [`ContourEdges`]) and `render_mesh` (a finer mesh with vertex normals
+//! that the simulator draws with smooth shading instead of the tracker mesh). Models without
+//! them parse and behave exactly as before.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -22,6 +29,7 @@ use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::mesh_contour::ContourEdges;
 use crate::workpiece::WorkpieceRef;
 
 /// Model file schema identifier.
@@ -36,11 +44,15 @@ pub enum WorkpieceAssetId {
     DomeFixture,
     /// Flat two-tone bead snowflake (fused plastic beads on a hexagonal grid).
     BeadSnowflake,
+    /// Procedural turned housing (flange with a milled flat, round body with a shoulder fillet
+    /// and a spherical cap, bosses, a key and a port): the public stand-in for an imported CAD
+    /// mesh.
+    TurnedHousing,
 }
 
 impl WorkpieceAssetId {
     /// Every asset, in a stable order.
-    pub const ALL: [Self; 2] = [Self::DomeFixture, Self::BeadSnowflake];
+    pub const ALL: [Self; 3] = [Self::DomeFixture, Self::BeadSnowflake, Self::TurnedHousing];
 
     /// Directory name under `assets/workpieces/`.
     #[must_use]
@@ -48,6 +60,7 @@ impl WorkpieceAssetId {
         match self {
             Self::DomeFixture => "dome_fixture",
             Self::BeadSnowflake => "bead_snowflake",
+            Self::TurnedHousing => "turned_housing",
         }
     }
 
@@ -57,6 +70,7 @@ impl WorkpieceAssetId {
         match self {
             Self::DomeFixture => "dome fixture",
             Self::BeadSnowflake => "bead snowflake",
+            Self::TurnedHousing => "turned housing",
         }
     }
 
@@ -71,6 +85,9 @@ impl WorkpieceAssetId {
             Self::DomeFixture => include_str!("../../../assets/workpieces/dome_fixture/model.json"),
             Self::BeadSnowflake => {
                 include_str!("../../../assets/workpieces/bead_snowflake/model.json")
+            }
+            Self::TurnedHousing => {
+                include_str!("../../../assets/workpieces/turned_housing/model.json")
             }
         }
     }
@@ -187,6 +204,21 @@ impl ObjectSymmetry {
     }
 }
 
+/// A finer mesh with unit vertex normals that the simulator draws (smooth shading) in place of
+/// the tracker mesh, so a mesh-derived model's image is not made of the facets the tracker
+/// matches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderMesh {
+    /// Vertices (object frame, metres).
+    pub positions_obj_m: Vec<Vector3<f64>>,
+    /// Unit vertex normals (object frame), split at creases.
+    pub normals_obj: Vec<Vector3<f64>>,
+    /// Triangles as vertex indices, counter-clockwise seen from outside.
+    pub triangles: Vec<[u32; 3]>,
+    /// Material index per triangle.
+    pub face_material: Vec<u16>,
+}
+
 /// A simplified, pose-free workpiece model in the object frame (origin on the underside,
 /// `+Z` up).
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +241,30 @@ pub struct ObjectModel {
     pub landmarks: BTreeMap<String, Vector3<f64>>,
     /// Rotational symmetry.
     pub symmetry: ObjectSymmetry,
+    /// Occluding-contour candidates of the tracker mesh, precomputed when the model enables
+    /// them (`occluding_contours` in the file; mesh-derived models).
+    pub occluding_contours: Option<ContourEdges>,
+    /// Finer smooth-shaded mesh the simulator draws instead of the tracker mesh, if any.
+    pub render_mesh: Option<RenderMesh>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct RawContours {
+    smooth_max_deg: f64,
+    #[serde(default = "default_true")]
+    open_edges: bool,
+}
+
+#[derive(Deserialize)]
+struct RawRenderMesh {
+    positions_um: Vec<[i64; 3]>,
+    normals_e4: Vec<[i32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    face_material: Vec<u16>,
 }
 
 #[derive(Deserialize)]
@@ -242,6 +298,10 @@ struct RawModel {
     primitives: Vec<RawPrimitive>,
     landmarks_um: BTreeMap<String, [i64; 3]>,
     symmetry: ObjectSymmetry,
+    #[serde(default)]
+    occluding_contours: Option<RawContours>,
+    #[serde(default)]
+    render_mesh: Option<RawRenderMesh>,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -249,12 +309,51 @@ fn um(p: [i64; 3]) -> Vector3<f64> {
     Vector3::new(p[0] as f64, p[1] as f64, p[2] as f64) * 1e-6
 }
 
+fn parse_render_mesh(r: RawRenderMesh, n_materials: usize) -> Result<RenderMesh> {
+    let bad = |m: &str| CoreError::DegenerateGeometry(format!("render_mesh: {m}"));
+    if r.normals_e4.len() != r.positions_um.len() {
+        return Err(bad("normals_e4 length differs from the vertex count"));
+    }
+    if r.face_material.len() != r.triangles.len() {
+        return Err(bad("face_material length differs from the triangle count"));
+    }
+    if r.triangles
+        .iter()
+        .flatten()
+        .any(|&i| i as usize >= r.positions_um.len())
+    {
+        return Err(bad("triangle index out of range"));
+    }
+    if r.face_material
+        .iter()
+        .any(|&m| usize::from(m) >= n_materials)
+    {
+        return Err(bad("face material index out of range"));
+    }
+    let normals_obj = r
+        .normals_e4
+        .iter()
+        .map(|n| {
+            Vector3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2]))
+                .try_normalize(1e-9)
+                .ok_or_else(|| bad("zero vertex normal"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RenderMesh {
+        positions_obj_m: r.positions_um.into_iter().map(um).collect(),
+        normals_obj,
+        triangles: r.triangles,
+        face_material: r.face_material,
+    })
+}
+
 impl ObjectModel {
     /// Parse a `vg-object-model/1` document.
     ///
     /// # Errors
     /// Returns [`CoreError::DegenerateGeometry`] for malformed JSON, a wrong schema, indices
-    /// out of range or a material table that does not cover every face.
+    /// out of range, a material table that does not cover every face, a render mesh whose
+    /// normals do not match its vertices, or a contour threshold outside `(0°, 180°)`.
     pub fn from_json(text: &str) -> Result<Self> {
         let bad = |m: String| CoreError::DegenerateGeometry(m);
         let raw: RawModel =
@@ -286,6 +385,10 @@ impl ObjectModel {
         {
             return Err(bad("face material index out of range".into()));
         }
+        let render_mesh = raw
+            .render_mesh
+            .map(|r| parse_render_mesh(r, raw.materials.len()))
+            .transpose()?;
         let mut primitives = Vec::with_capacity(raw.primitives.len());
         for p in raw.primitives {
             match p.kind.as_str() {
@@ -298,10 +401,23 @@ impl ObjectModel {
                 other => return Err(bad(format!("unknown primitive type {other}"))),
             }
         }
+        let positions_obj_m: Vec<Vector3<f64>> = raw.positions_um.into_iter().map(um).collect();
+        let occluding_contours = match raw.occluding_contours {
+            Some(c) if c.smooth_max_deg > 0.0 && c.smooth_max_deg < 180.0 => {
+                Some(ContourEdges::build(
+                    &positions_obj_m,
+                    &raw.triangles,
+                    c.smooth_max_deg,
+                    c.open_edges,
+                ))
+            }
+            Some(_) => return Err(bad("occluding_contours.smooth_max_deg out of range".into())),
+            None => None,
+        };
         Ok(Self {
             id: raw.object_id,
             materials: raw.materials,
-            positions_obj_m: raw.positions_um.into_iter().map(um).collect(),
+            positions_obj_m,
             triangles: raw.triangles,
             face_material: raw.face_material,
             edges: raw
@@ -321,6 +437,8 @@ impl ObjectModel {
                 .map(|(k, v)| (k, um(v)))
                 .collect(),
             symmetry: raw.symmetry,
+            occluding_contours,
+            render_mesh,
         })
     }
 
@@ -345,9 +463,11 @@ impl ObjectModel {
     fn builtin_cell(id: WorkpieceAssetId) -> &'static Arc<Self> {
         static DOME: OnceLock<Arc<ObjectModel>> = OnceLock::new();
         static SNOWFLAKE: OnceLock<Arc<ObjectModel>> = OnceLock::new();
+        static HOUSING: OnceLock<Arc<ObjectModel>> = OnceLock::new();
         let cell = match id {
             WorkpieceAssetId::DomeFixture => &DOME,
             WorkpieceAssetId::BeadSnowflake => &SNOWFLAKE,
+            WorkpieceAssetId::TurnedHousing => &HOUSING,
         };
         cell.get_or_init(|| {
             Arc::new(Self::from_json(id.model_json()).expect("committed object model parses"))
@@ -508,6 +628,57 @@ mod tests {
             assert!(flux > 0.0, "{id:?}: outward flux {flux}");
             assert!(up_area > 0.0, "{id:?}: projected top area {up_area}");
         }
+    }
+
+    #[test]
+    fn only_the_mesh_derived_model_has_contours_and_a_render_mesh() {
+        for id in [
+            WorkpieceAssetId::DomeFixture,
+            WorkpieceAssetId::BeadSnowflake,
+        ] {
+            let m = ObjectModel::builtin(id);
+            assert!(m.occluding_contours.is_none() && m.render_mesh.is_none());
+        }
+        let h = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        assert_eq!(h.symmetry.order(), 1);
+        assert!(h.primitives.is_empty());
+        let c = h.occluding_contours.as_ref().expect("contour candidates");
+        assert!(!c.open_edges);
+        assert!(c.edges.iter().all(|e| e.n1.is_some()));
+        assert!(c.edges.len() > 1_000, "{}", c.edges.len());
+        let r = h.render_mesh.as_ref().expect("render mesh");
+        assert!(r.triangles.len() > 4 * h.triangles.len());
+        assert_eq!(r.normals_obj.len(), r.positions_obj_m.len());
+        assert!(r.normals_obj.iter().all(|n| (n.norm() - 1.0).abs() < 1e-9));
+        // Same part: the render mesh spans the tracker mesh's bounding box.
+        let extent = |p: &[Vector3<f64>]| {
+            p.iter()
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], v| {
+                    [lo.min(v.z), hi.max(v.z)]
+                })
+        };
+        let (t, rz) = (extent(&h.positions_obj_m), extent(&r.positions_obj_m));
+        assert!((t[0] - rz[0]).abs() < 1e-4 && (t[1] - rz[1]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn render_mesh_and_contours_are_validated() {
+        let text = WorkpieceAssetId::TurnedHousing.model_json();
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        let mut bad = doc.clone();
+        bad["render_mesh"]["normals_e4"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(ObjectModel::from_json(&bad.to_string()).is_err());
+        let mut bad = doc.clone();
+        bad["render_mesh"]["triangles"][0][0] = serde_json::json!(1_000_000);
+        assert!(ObjectModel::from_json(&bad.to_string()).is_err());
+        let mut off = doc;
+        off.as_object_mut().unwrap().remove("occluding_contours");
+        off.as_object_mut().unwrap().remove("render_mesh");
+        let m = ObjectModel::from_json(&off.to_string()).unwrap();
+        assert!(m.occluding_contours.is_none() && m.render_mesh.is_none());
     }
 
     #[test]
