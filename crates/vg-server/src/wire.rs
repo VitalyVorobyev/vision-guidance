@@ -4,10 +4,12 @@ use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
 use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
+use vg_core::{ObjectModel, WorkpieceAssetId};
 use vg_eval::{
-    ComparisonReport, ControllerMode, PoseReachMetrics, PoseReachReport, PoseTolerance,
-    ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
+    ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics, PoseReachReport,
+    PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
 };
+use vg_sim::PlatformSpec;
 
 /// Where a served camera image came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -123,6 +125,14 @@ pub struct RunResponse {
     /// for pose-reach (G1) scenarios. Truth in here is for scoring and display.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose_reach: Option<PoseReachReport>,
+    /// The 3D workpiece of an object-follow (G7) run: display mesh, tracking edges,
+    /// carrier platform and goal camera. Its per-step poses are in the log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_asset: Option<ObjectAssetWire>,
+    /// Object-follow (G7) report: follow, estimate and NEES statistics, gates and per-step
+    /// error series. Truth in here is for scoring and display.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_follow: Option<ObjectFollowReport>,
     /// Exact outlines of the workpiece and its distractors (object frame, mm), for drawing
     /// them as solid parts. Absent for the 3D laser-seam runs, whose part is a surface.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +147,71 @@ pub struct RunResponse {
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
+
+/// A 3D workpiece for the Studio: where to load its display mesh and how to place it.
+#[derive(Clone, Debug, Serialize)]
+pub struct ObjectAssetWire {
+    /// Asset identifier (`dome_fixture`, `bead_snowflake`).
+    pub asset_id: WorkpieceAssetId,
+    /// Human-readable name.
+    pub title: String,
+    /// URL of the full-resolution display GLB (Y-up glTF).
+    pub glb_url: String,
+    /// Pose of the GLB scene in the object frame (`Rx(+90°)`).
+    pub object_se3_glb: Isometry3<f64>,
+    /// Edges of the simplified model the tracker matches (object frame, metres), one
+    /// polyline per chain. Drawn as the estimated-pose ghost.
+    pub tracking_edges_obj_m: Vec<Vec<[f32; 3]>>,
+    /// Centre of the model (object frame, metres).
+    pub center_obj_m: [f64; 3],
+    /// Carrier platform under the object (object frame: top face at `z = 0`).
+    pub platform: PlatformSpec,
+    /// Desired camera pose in the object frame.
+    pub object_se3_cam_goal: Isometry3<f64>,
+}
+
+impl ObjectAssetWire {
+    /// The wire form of `asset` with its platform and goal.
+    #[must_use]
+    pub fn new(
+        asset: WorkpieceAssetId,
+        platform: PlatformSpec,
+        object_se3_cam_goal: Isometry3<f64>,
+    ) -> Self {
+        let model = ObjectModel::builtin(asset);
+        let tracking_edges_obj_m = model
+            .edges
+            .iter()
+            .map(|e| {
+                let mut pts: Vec<[f32; 3]> = e
+                    .points_obj_m
+                    .iter()
+                    .map(|p| [p.x as f32, p.y as f32, p.z as f32])
+                    .collect();
+                if e.closed
+                    && let Some(&first) = pts.first()
+                {
+                    pts.push(first);
+                }
+                pts
+            })
+            .collect();
+        let c = model.center_obj_m();
+        Self {
+            asset_id: asset,
+            title: asset.title().to_owned(),
+            glb_url: format!("{WORKPIECE_ASSETS_URL}{}/model.glb", asset.slug()),
+            object_se3_glb: ObjectModel::object_se3_glb(),
+            tracking_edges_obj_m,
+            center_obj_m: [c.x, c.y, c.z],
+            platform,
+            object_se3_cam_goal,
+        }
+    }
+}
+
+/// URL prefix of the workpiece display meshes (`<prefix><asset>/model.glb`).
+pub const WORKPIECE_ASSETS_URL: &str = "/api/workpieces/";
 
 /// Triangulated 3D workpiece surface mesh in surface-origin-local metres.
 #[derive(Clone, Debug, Serialize)]
@@ -459,6 +534,9 @@ pub struct PreviewSceneResponse {
     /// Planar workpiece and distractors (absent for E5 laser runs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workpiece: Option<WorkpieceWire>,
+    /// 3D workpiece of an object-follow (G7) scenario.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_asset: Option<ObjectAssetWire>,
     /// Triangulated 3D surface mesh and target seam (E5 laser runs only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface_mesh: Option<SurfaceMeshWire>,

@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_eval::{
-    CapturedEihFrame, PoseReachReport, RunOptions, ScenarioConfig, ScenarioEvent, ScenarioId,
-    extract_external_overlay_for_run, run_pose_reach_with, run_scenario_with,
-    scene_shape_for_config, surface_for_scenario,
+    CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
+    ScenarioEvent, ScenarioId, extract_external_overlay_for_run, object_follow_workcell,
+    run_object_follow, run_pose_reach_with, run_scenario_with, scene_shape_for_config,
+    surface_for_scenario,
 };
 use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
@@ -21,6 +22,14 @@ use crate::wire::{FrameSource, RunResponse};
 /// Directory holding `<robot id>/meshes/` in a source checkout (`assets/robots`).
 pub(crate) fn default_robot_assets_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/robots"))
+}
+
+/// Directory holding `<asset>/<asset>.glb` workpiece display meshes (`assets/workpieces`).
+pub(crate) fn default_workpiece_assets_dir() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/workpieces"
+    ))
 }
 
 /// Directory holding frozen learned-prior studies (`assets/priors/learned`).
@@ -156,6 +165,8 @@ pub(crate) struct CachedRun {
     pub(crate) events: Vec<ScenarioEvent>,
     /// Pose-reach task, draw and metrics (G1 scenarios only).
     pub(crate) pose_reach: Option<PoseReachReport>,
+    /// Object-follow report (G7 scenarios only).
+    pub(crate) object_follow: Option<ObjectFollowReport>,
     pub(crate) frame_cache: Mutex<FrameCache>,
 }
 
@@ -216,6 +227,8 @@ pub struct AppState {
     pub(crate) next_id: Arc<RwLock<u64>>,
     /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
     pub(crate) robot_assets_dir: Arc<PathBuf>,
+    /// Directory holding `<asset>/<asset>.glb` workpiece display meshes.
+    pub(crate) workpiece_assets_dir: Arc<PathBuf>,
     /// Directory holding frozen learned-prior studies (`l1_clutter_lit`, `l1_clutter`).
     pub(crate) learned_priors_dir: Arc<PathBuf>,
     /// Directory holding L4 Tier C variant-transfer dataset (`scenes.json`, `frames/*.png`).
@@ -242,6 +255,7 @@ impl AppState {
             runs: Arc::new(Mutex::new(RunStore::default())),
             next_id: Arc::new(RwLock::new(1)),
             robot_assets_dir: Arc::new(default_robot_assets_dir()),
+            workpiece_assets_dir: Arc::new(default_workpiece_assets_dir()),
             learned_priors_dir: Arc::new(default_learned_priors_dir()),
             l4_dataset_dir: Arc::new(default_l4_dataset_dir()),
             l4_priors_dir: Arc::new(default_l4_priors_dir()),
@@ -328,7 +342,14 @@ pub(crate) fn build_cached_run(
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
 ) -> anyhow::Result<CachedRun> {
-    build_cached_run_with_report(cfg, log, eih_frames, None)
+    build_cached_run_with_report(cfg, log, eih_frames, RunReports::default())
+}
+
+/// Family reports kept next to a cached run.
+#[derive(Default)]
+pub(crate) struct RunReports {
+    pub(crate) pose_reach: Option<PoseReachReport>,
+    pub(crate) object_follow: Option<ObjectFollowReport>,
 }
 
 pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
@@ -350,13 +371,18 @@ pub(crate) fn build_cached_run_with_report(
     cfg: ScenarioConfig,
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
-    pose_reach: Option<PoseReachReport>,
+    reports: RunReports,
 ) -> anyhow::Result<CachedRun> {
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?;
+    // Object following scales the wrist camera: draw and re-render with the run's cell.
+    let cell = if cfg.object_follow.is_some() {
+        object_follow_workcell(&cfg)?
+    } else {
+        Workcell::new_with_calibration(
+            &cfg.calibration_mismatch,
+            &cfg.laser_mismatch,
+            &cfg.stereo_mismatch,
+        )?
+    };
     let true_cal = cell.true_calibration().inner();
     let eih = &true_cal.eye_in_hand;
     let ext = &true_cal.external;
@@ -401,6 +427,7 @@ pub(crate) fn build_cached_run_with_report(
     let ext_overlay = if cfg.fidelity == vg_core::FidelityTier::SyntheticImage
         && !cfg.id.is_e5_laser()
         && cfg.pose_reach.is_none()
+        && cfg.object_follow.is_none()
     {
         extract_external_overlay_for_run(&cfg).ok()
     } else {
@@ -422,7 +449,8 @@ pub(crate) fn build_cached_run_with_report(
         eih_frames,
         capture_stride_steps,
         events,
-        pose_reach,
+        pose_reach: reports.pose_reach,
+        object_follow: reports.object_follow,
         frame_cache: Mutex::new(FrameCache::default()),
     })
 }
@@ -433,17 +461,22 @@ pub(crate) fn execute_and_cache(
 ) -> Result<RunResponse, ApiError> {
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
-    let (log, report) = if cfg.pose_reach.is_some() {
+    let mut reports = RunReports::default();
+    let log = if cfg.pose_reach.is_some() {
         let outcome = run_pose_reach_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
             .map_err(ApiError::internal)?;
-        (outcome.log, Some(outcome.report))
+        reports.pose_reach = Some(outcome.report);
+        outcome.log
+    } else if cfg.object_follow.is_some() {
+        let outcome = run_object_follow(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
+        reports.object_follow = Some(outcome.report);
+        outcome.log
     } else {
-        let log = run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
-            .map_err(ApiError::internal)?;
-        (log, None)
+        run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
+            .map_err(ApiError::internal)?
     };
     let cached = Arc::new(
-        build_cached_run_with_report(cfg, log, eih_frames, report).map_err(ApiError::internal)?,
+        build_cached_run_with_report(cfg, log, eih_frames, reports).map_err(ApiError::internal)?,
     );
     let run_id = state.alloc_run_id();
     state
