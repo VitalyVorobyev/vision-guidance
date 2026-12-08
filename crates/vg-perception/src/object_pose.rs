@@ -750,7 +750,10 @@ fn track_with_cam(
         } else {
             ObjectTrackState::Tracked
         };
-        overlay.model_segments = model_segments(model, cam, &pose);
+        // Only the last pass's outcome is returned.
+        if pass + 1 == passes {
+            overlay.model_segments = model_segments(model, cam, &pose);
+        }
         last = Some(ObjectTrackOutcome {
             camera_se3_object: pose,
             covariance: cov,
