@@ -42,9 +42,9 @@
 //!    in row-major order exactly like the planar renderer, and the value is quantised to `u8`.
 //!
 //! The geometry, shadow and shading passes can split each frame over worker threads
-//! ([`MeshRenderConfig::threads`]): 8-row bands dealt round-robin, each rasterised and shaded
-//! by one worker, while another thread draws the noise; the image is the same for every
-//! thread count.
+//! ([`MeshRenderConfig::threads`]): the workers take 8-row bands from a queue and rasterise
+//! and shade each on its own while another thread draws the noise; the image is the same for
+//! every thread count.
 //!
 //! Only the lit model exists here: `Shading::Flat` and `Shading::Photometric` are rejected by
 //! [`MeshRenderConfig::from_render_config`]. The legacy planar knobs (illumination ramp,
@@ -410,8 +410,9 @@ impl<'c> Renderer<'c> {
 
     /// Noise-free grey levels (DN, not clamped) in row-major order.
     ///
-    /// The image is cut into bands of [`BAND_ROWS`] rows, dealt round-robin to the worker
-    /// threads (objects fill only some rows); each band is rasterised and shaded on its own.
+    /// The image is cut into bands of [`BAND_ROWS`] rows, which the worker threads take from
+    /// a queue (objects fill only some rows, and cores differ in speed); each band is
+    /// rasterised and shaded on its own.
     fn render_linear(
         &self,
         cell: &CellRenderContext,
@@ -430,17 +431,16 @@ impl<'c> Renderer<'c> {
             }
             return out;
         }
-        let mut jobs: Vec<Vec<(usize, &mut [f64])>> = (0..workers).map(|_| Vec::new()).collect();
-        for (i, band) in bands {
-            jobs[i % workers].push((i * BAND_ROWS, band));
-        }
+        // Workers take the next band as they finish one (cores differ in speed).
+        let bands = std::sync::Mutex::new(bands);
+        let next = || bands.lock().expect("band queue").next();
         let frame = &frame;
         std::thread::scope(|scope| {
-            for job in jobs {
-                scope.spawn(move || {
+            for _ in 0..workers {
+                scope.spawn(|| {
                     let mut scratch = BandScratch::default();
-                    for (row0, band) in job {
-                        self.render_band(frame, row0, band, &mut scratch);
+                    while let Some((i, band)) = next() {
+                        self.render_band(frame, i * BAND_ROWS, band, &mut scratch);
                     }
                 });
             }
