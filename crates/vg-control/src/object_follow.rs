@@ -421,10 +421,9 @@ mod tests {
             let t = f64::from(i) * dt;
             if i % 8 == 0 {
                 let cam = robot.tcp_pose(&q) * tool0_se3_cam;
-                let mut cov = [[0.0; 6]; 6];
-                for (k, row) in cov.iter_mut().enumerate() {
-                    row[k] = if k < 3 { 1e-8 } else { 1e-6 };
-                }
+                let cov = nalgebra::Matrix6::from_diagonal(&nalgebra::Vector6::new(
+                    1e-8, 1e-8, 1e-8, 1e-6, 1e-6, 1e-6,
+                ));
                 seq += 1;
                 env = Some(ObservationEnvelope {
                     seq,
@@ -504,7 +503,7 @@ mod tests {
             payload: Some(ObjectPoseObservation {
                 object_id: WorkpieceAssetId::DomeFixture,
                 camera_se3_object: goal().inverse(),
-                covariance: [[0.0; 6]; 6],
+                covariance: nalgebra::Matrix6::zeros(),
                 inlier_ratio: 1.0,
                 residual_px: 0.1,
                 n_samples: 200,
