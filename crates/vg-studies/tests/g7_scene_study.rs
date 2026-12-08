@@ -3,22 +3,22 @@
 
 use vg_core::WorkpieceLibrary;
 use vg_eval::ScenarioId;
-use vg_eval::object_scene::{ProposalSource, SimulatedProposals};
-use vg_studies::{SceneStudyArm, SceneStudyConfig, format_scene_study_markdown, run_scene_study};
+use vg_eval::object_scene::{ProposalSource, SceneScore, SimulatedProposals};
+use vg_studies::{
+    SceneGateSpec, SceneStudyArm, SceneStudyConfig, format_scene_study_markdown, identity_design,
+    run_scene_study,
+};
 
 #[test]
 fn scene_study_smoke_is_paired_and_deterministic() {
     let cfg = SceneStudyConfig {
         scenes: 2,
         arms: vec![
-            SceneStudyArm {
-                label: "classical".into(),
-                source: ProposalSource::None,
-            },
-            SceneStudyArm {
-                label: "sim".into(),
-                source: ProposalSource::Simulated(SimulatedProposals::default()),
-            },
+            SceneStudyArm::new("classical", ProposalSource::None),
+            SceneStudyArm::new(
+                "sim",
+                ProposalSource::Simulated(SimulatedProposals::default()),
+            ),
         ],
         threads: 2,
         ..SceneStudyConfig::new(ScenarioId::G7ClutterClassical)
@@ -49,6 +49,34 @@ fn scene_study_smoke_is_paired_and_deterministic() {
     };
     assert_eq!(strip(&a), strip(&b));
     assert!(format_scene_study_markdown(&a).contains("| sim |"));
+}
+
+/// The marked twin (same geometry, same mean brightness, printed stripes) passes a
+/// brightness-only check; the full appearance check rejects it and finds the target.
+#[test]
+fn appearance_check_rejects_the_marked_twin() {
+    let (arms, _) = identity_design(&[]);
+    let cfg = SceneStudyConfig {
+        scenes: 2,
+        split: Some("heldout".into()),
+        marked_twin: true,
+        arms: arms[..3].to_vec(),
+        gates: vec![SceneGateSpec {
+            arm: 2,
+            comparator: 0,
+        }],
+        threads: 3,
+        ..SceneStudyConfig::new(ScenarioId::G7ClutterClassical)
+    };
+    let r = run_scene_study(&cfg, &WorkpieceLibrary::builtin_only()).expect("study");
+    assert_eq!(r.trials.len(), 3, "one held-out scene, three arms");
+    assert!(r.trials.iter().all(|t| t.scene == 1));
+    let full = &r.trials[2];
+    assert_eq!(full.score, SceneScore::FoundCorrect, "{full:?}");
+    assert!(full.appearance_rejected.is_some_and(|n| n > 0), "{full:?}");
+    assert!(r.trials[0].appearance_rejected.is_none());
+    assert_eq!(r.gates.len(), 1);
+    assert!(format_scene_study_markdown(&r).contains("Gate: arm vs comparator"));
 }
 
 #[test]

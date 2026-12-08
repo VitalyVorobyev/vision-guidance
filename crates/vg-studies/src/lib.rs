@@ -52,8 +52,9 @@ pub use object_follow_study::{
     ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
 };
 pub use scene_study::{
-    Rate, SceneStudyArm, SceneStudyArmSummary, SceneStudyConfig, SceneStudyReport, SceneStudyTrial,
-    default_arms, format_scene_study_markdown, run_scene_study,
+    MARKED_TWIN_STRIPES, Rate, SceneGateResult, SceneGateSpec, SceneStudyArm, SceneStudyArmSummary,
+    SceneStudyConfig, SceneStudyReport, SceneStudyTrial, apply_twin_condition, default_arms,
+    format_scene_study_markdown, identity_design, run_scene_study, sign_test_one_sided,
 };
 pub use sequence_tracking::{
     L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,

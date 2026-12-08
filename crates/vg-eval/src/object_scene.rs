@@ -33,12 +33,13 @@ use vg_core::{
     UnderstandOutcome, WorkpieceLibrary, WorkpieceRef,
 };
 use vg_perception::{
-    ObjectTrackerConfig, SceneUnderstanding, SupportPlaneHint, understand_with_proposals,
+    AppearanceCheckConfig, AppearanceGate, ObjectTrackerConfig, SceneUnderstanding,
+    SupportPlaneHint, appearance_signature, detect_object_pose, understand_with_proposals,
     understand_without_proposals,
 };
 use vg_sim::{
     MeshInstance, MeshRenderConfig, MeshScene, ObjectMotion, PipelineLatencyModel, RayCache,
-    TimingPerturbations, Workcell, look_at, render_mesh_scene,
+    StripeMarking, TimingPerturbations, Workcell, look_at, render_mesh_scene,
 };
 use vision_metrology::Image;
 
@@ -64,6 +65,8 @@ const LAYOUT_SALT: u64 = 0x6700_5CE0;
 const PROPOSAL_SALT: u64 = 0x6700_5013;
 /// RNG salt of the loop kernel of an object-follow run (`object_follow.rs`).
 pub(crate) const LOOP_SALT: u64 = 0x6700_0001;
+/// RNG salt of the teach image's sensor noise.
+const TEACH_SALT: u64 = 0x6700_7EAC;
 
 /// One kind of static distractor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +86,10 @@ pub struct DistractorSpec {
     /// scene's clutter region). Falls back to the clutter region when nothing fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region_half_mm: Option<[f64; 2]>,
+    /// Optional printed stripe marking (a marking variant: the same geometry and mean
+    /// brightness, another appearance). Simulation only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marking: Option<StripeMarking>,
 }
 
 impl Default for DistractorSpec {
@@ -93,13 +100,15 @@ impl Default for DistractorSpec {
             scale: 1.0,
             albedo_scale: 1.0,
             region_half_mm: None,
+            marking: None,
         }
     }
 }
 
 impl DistractorSpec {
     /// Label of these instances as a proposer would name them: the slug, plus `_x<scale>`
-    /// for a size variant and `_a<albedo>` for a finish variant.
+    /// for a size variant, `_a<albedo>` for a finish variant and `_s<period mm>` for a stripe
+    /// marking.
     #[must_use]
     pub fn label(&self) -> String {
         let mut l = self.asset.slug().to_owned();
@@ -109,7 +118,17 @@ impl DistractorSpec {
         if (self.albedo_scale - 1.0).abs() > 1e-9 {
             l.push_str(&format!("_a{:.2}", self.albedo_scale));
         }
+        if let Some(m) = &self.marking {
+            l.push_str(&format!("_s{:.0}", m.period_m * 1e3));
+        }
         l
+    }
+
+    /// Whether these instances have the target's geometry (same asset, same scale): a twin
+    /// that CAD edges cannot tell apart, whatever its finish.
+    #[must_use]
+    pub fn is_twin_of(&self, target: &WorkpieceRef) -> bool {
+        self.asset == *target && (self.scale - 1.0).abs() < 1e-9
     }
 }
 
@@ -195,6 +214,38 @@ impl Default for UnderstandCost {
     }
 }
 
+/// The appearance identity check of the understand stage (ADR 0017 addendum, `U4`): every
+/// refined pose is compared with a teach image of the target before ranking.
+///
+/// The teach image is the operator's one-time input: the target alone at the station (at
+/// `teach_offset_mm_deg` from it), seen from the survey pose. Perception finds its pose with
+/// the ordinary local cold start (a ±40 mm window at the station) and keeps its appearance
+/// signature; the simulator only renders the image.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceCheckSpec {
+    /// What is compared, and the bounds.
+    pub check: AppearanceCheckConfig,
+    /// Teach pose of the target relative to the station on the table `[x mm, y mm, yaw deg]`.
+    pub teach_offset_mm_deg: [f64; 3],
+    /// Seed of the teach image's sensor noise (the teach image does not depend on the
+    /// scenario seed: it is taken once).
+    pub teach_seed: u64,
+    /// Modelled cost of one check (s), added to the stage latency per refined pose checked.
+    pub per_check_s: f64,
+}
+
+impl Default for AppearanceCheckSpec {
+    fn default() -> Self {
+        Self {
+            check: AppearanceCheckConfig::default(),
+            teach_offset_mm_deg: [0.0, 0.0, 30.0],
+            teach_seed: 1,
+            per_check_s: 0.002,
+        }
+    }
+}
+
 /// A cluttered G7 scene and its survey step (see the module docs).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -226,6 +277,10 @@ pub struct SceneSpec {
     pub cost: UnderstandCost,
     /// Survey attempts before the robot holds for good.
     pub survey_attempts: usize,
+    /// Appearance identity check after the classical pose (`None` = off, the ADR 0017
+    /// behaviour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<AppearanceCheckSpec>,
 }
 
 impl Default for SceneSpec {
@@ -242,6 +297,7 @@ impl Default for SceneSpec {
             proposal_centre_fraction: 0.5,
             cost: UnderstandCost::default(),
             survey_attempts: 1,
+            appearance: None,
         }
     }
 }
@@ -258,6 +314,9 @@ pub struct SceneInstance {
     pub scale: f64,
     /// Albedo multiplier of the drawn mesh.
     pub albedo_scale: f64,
+    /// Stripe marking of the drawn mesh, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marking: Option<StripeMarking>,
     /// Label a proposer would give it.
     pub label: String,
     /// Pose on the table (support plane at the motion's base height).
@@ -444,6 +503,7 @@ pub fn object_scene_layout(cfg: &ScenarioConfig) -> Result<Option<SceneLayout>> 
                 asset: d.asset.clone(),
                 scale: d.scale,
                 albedo_scale: d.albedo_scale,
+                marking: d.marking,
                 label: d.label(),
                 table_pose,
             });
@@ -512,6 +572,7 @@ pub(crate) struct PlacedDistractor {
     pub label: String,
     pub model: Arc<ObjectModel>,
     pub albedo_scale: f64,
+    pub marking: Option<StripeMarking>,
     pub world_se3_object: Isometry3<f64>,
 }
 
@@ -598,6 +659,7 @@ pub(crate) fn placed_distractors(
                 label: d.label.clone(),
                 model,
                 albedo_scale: d.albedo_scale,
+                marking: d.marking,
                 world_se3_object,
             })
         })
@@ -616,6 +678,7 @@ pub(crate) fn mesh_scene<'a>(
     for d in distractors {
         objects.push(MeshInstance {
             albedo_scale: d.albedo_scale,
+            marking: d.marking,
             ..MeshInstance::new(&d.model, d.world_se3_object)
         });
         platforms.push((spec.platform, d.world_se3_object));
@@ -774,6 +837,118 @@ pub fn render_survey_frame(
             .iter()
             .map(|d| (d.label.clone(), d.world_se3_object))
             .collect(),
+    })
+}
+
+/// The teach image of an appearance check: the target alone on its plate at the station
+/// (offset by `teach.teach_offset_mm_deg`, level), from the survey pose, with the scenario's
+/// joint bias and render settings and the teach seed's noise.
+#[derive(Clone, Debug)]
+pub struct TeachFrame {
+    /// The image (tier B).
+    pub image: Image<u8>,
+    /// Assumed camera pose at capture (what perception gets).
+    pub assumed_world_se3_cam: Isometry3<f64>,
+}
+
+/// Render the teach image of `cfg`'s target (simulation side).
+///
+/// # Errors
+/// `cfg` is not a cluttered object-follow scenario, or rendering fails.
+pub fn render_teach_frame(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    model: &ObjectModel,
+    teach: &AppearanceCheckSpec,
+) -> Result<TeachFrame> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
+        bail!("object following needs a rigid6_dof object motion");
+    };
+    let q0 = survey_start_q(cfg, cell)?;
+    let true_q = apply_joint_bias(&q0, &cfg.actuator);
+    let poses = cell.resolve_true_poses(&true_q);
+    let [dx, dy, yaw] = teach.teach_offset_mm_deg;
+    let st = cfg.initial_object_pose;
+    let world_se3_object = cell.true_calibration().inner().world_se3_table
+        * Isometry3::from_parts(
+            Translation3::new(
+                st.x_m + dx * 1e-3,
+                st.y_m + dy * 1e-3,
+                motion.base_height_mm * 1e-3,
+            ),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), st.yaw_rad + yaw.to_radians()),
+        );
+    let eih = cell.true_calibration().inner().eye_in_hand.clone();
+    let cache = RayCache::build(&eih.params, eih.resolution)?;
+    let render_cfg = MeshRenderConfig {
+        threads: spec.render_threads,
+        ..MeshRenderConfig::from_render_config(&cfg.render, 0.0)?
+    };
+    let mut rng = DeterministicRng::new(teach.teach_seed).fork(TEACH_SALT);
+    let scene = mesh_scene(spec, model, world_se3_object, &[]);
+    let image = render_mesh_scene(
+        &cache,
+        cell.render_context(),
+        &poses.world_se3_cam_eih,
+        &scene,
+        &render_cfg,
+        &mut rng,
+    );
+    Ok(TeachFrame {
+        image,
+        assumed_world_se3_cam: cell.assumed_world_se3_cam_eih(&q0),
+    })
+}
+
+/// Teach the appearance check: find the target's pose in its teach image with the local cold
+/// start (a ±40 mm window at the assumed station: the operator put it there) and keep its
+/// appearance signature. Estimate side: image, model and assumed calibration only.
+///
+/// # Errors
+/// The teach image cannot be rendered, or the target is not found unambiguously in it.
+pub fn teach_appearance(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    model: &ObjectModel,
+    teach: &AppearanceCheckSpec,
+) -> Result<AppearanceGate> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    let frame = render_teach_frame(cfg, cell, model, teach)?;
+    let assumed = cell.assumed_calibration();
+    let station = assumed_station(cfg, assumed)?.translation.vector;
+    let hint = SupportPlaneHint {
+        world_z_m: station.z,
+        search_center_m: [station.x, station.y],
+        search_half_extent_m: [0.04, 0.04],
+    };
+    let det = detect_object_pose(
+        &frame.image,
+        assumed,
+        model,
+        &frame.assumed_world_se3_cam,
+        &hint,
+        &spec.tracker,
+    )?;
+    let Some(best) = det.best.as_ref().filter(|_| !det.ambiguous) else {
+        bail!("teach image: the target was not found unambiguously");
+    };
+    let teach_sig = appearance_signature(
+        &frame.image,
+        assumed,
+        model,
+        &best.camera_se3_object,
+        teach.check.erode_px,
+    )?;
+    Ok(AppearanceGate {
+        teach: teach_sig,
+        cfg: teach.check,
     })
 }
 
@@ -1096,6 +1271,7 @@ pub fn understand_survey_frame(
     proposals: Option<&[ObjectProposal]>,
     proposer_latency_s: f64,
     tracker: &ObjectTrackerConfig,
+    appearance: Option<&AppearanceGate>,
 ) -> Result<UnderstandResult> {
     let clock = WallClock::start();
     let understanding = match proposals {
@@ -1107,6 +1283,7 @@ pub fn understand_survey_frame(
             hint,
             scene.search_refine_top,
             tracker,
+            appearance,
         )?,
         Some(p) => understand_with_proposals(
             img,
@@ -1118,12 +1295,23 @@ pub fn understand_survey_frame(
             model.id.slug(),
             scene.proposal_centre_fraction,
             tracker,
+            appearance,
         )?,
     };
+    let per_check_s = scene
+        .appearance
+        .as_ref()
+        .map_or(AppearanceCheckSpec::default().per_check_s, |a| {
+            a.per_check_s
+        });
     #[allow(clippy::cast_precision_loss)]
     let modelled_latency_s = proposer_latency_s
         + scene.cost.per_khyp_s * understanding.hypotheses as f64 / 1000.0
-        + scene.cost.per_refine_s * understanding.refined as f64;
+        + scene.cost.per_refine_s * understanding.refined as f64
+        + understanding
+            .appearance
+            .as_ref()
+            .map_or(0.0, |a| per_check_s * a.checked as f64);
     Ok(UnderstandResult {
         understanding,
         modelled_latency_s,
@@ -1172,6 +1360,7 @@ pub(crate) fn understanding_record(
         refined: u.refined,
         modelled_latency_s: r.modelled_latency_s,
         wall_time_ms: r.wall_time_ms,
+        appearance: u.appearance.clone(),
     }
 }
 
@@ -1301,8 +1490,21 @@ pub struct SurveyScenesIndex {
     pub pixel_centre: String,
     /// Part labels a proposer may use (every part that can appear in the set).
     pub labels: Vec<String>,
+    /// Teach images: one per target, the part alone at the station from the survey pose
+    /// (the operator input the classical appearance check is taught from, too).
+    #[serde(default)]
+    pub references: Vec<SurveyReference>,
     /// Scenes.
     pub scenes: Vec<SurveySceneMeta>,
+}
+
+/// One teach image of a survey-scene export.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurveyReference {
+    /// Label of the taught part.
+    pub target: String,
+    /// PNG path relative to the index directory.
+    pub image: String,
 }
 
 /// The scenario configuration of scene `k` of a set: `base` with seed `base_seed + k`.
@@ -1337,6 +1539,19 @@ pub fn write_survey_scenes(
         .as_ref()
         .context("scenario has no scene specification")?;
     std::fs::create_dir_all(out_dir.join("scenes"))?;
+    std::fs::create_dir_all(out_dir.join("references"))?;
+    let target_model = workpieces.model(&spec.asset)?;
+    let teach = render_teach_frame(
+        base,
+        &object_follow_workcell(base)?,
+        &target_model,
+        &scene.appearance.unwrap_or_default(),
+    )?;
+    let reference = SurveyReference {
+        target: spec.asset.slug().to_owned(),
+        image: format!("references/{}.png", spec.asset.slug()),
+    };
+    crate::replay_dataset::save_gray_png(&out_dir.join(&reference.image), &teach.image)?;
     let mut labels = vec![spec.asset.slug().to_owned()];
     labels.extend(scene.distractors.iter().map(DistractorSpec::label));
     labels.sort();
@@ -1365,6 +1580,7 @@ pub fn write_survey_scenes(
         fidelity: "synthetic_image".to_owned(),
         pixel_centre: "integer".to_owned(),
         labels,
+        references: vec![reference],
         scenes,
     };
     std::fs::write(
