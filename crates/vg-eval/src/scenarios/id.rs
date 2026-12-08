@@ -188,6 +188,8 @@ pub enum ScenarioId {
     G7ClutterClassical,
     /// G7: the same cluttered scene, simulated proposals narrow the search.
     G7ClutterProposals,
+    /// G7: follow the turned housing, a mesh-derived model (occluding contours, render mesh).
+    G7HousingTurntable,
 }
 
 impl ScenarioId {

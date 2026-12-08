@@ -5,7 +5,7 @@ use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};
 use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
 
 use super::base;
-use crate::object_follow::{FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
+use crate::object_follow::{FollowGoal, FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
 use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec, SimulatedProposals};
 use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId};
 
@@ -231,6 +231,51 @@ fn clutter(id: ScenarioId, proposals: ProposalSource) -> ScenarioConfig {
                 max_follow_rms_deg: Some(1.0),
                 max_symmetry_flips: Some(0),
                 forbid_stop: true,
+                ..ObjectFollowGates::default()
+            },
+            ..ObjectFollowSpec::default()
+        },
+    )
+}
+
+/// A mesh-derived model (the imported turned housing, about 160 mm across and 70 mm tall).
+/// The part is twice the size of the dome: a larger, darker platform (the part is light grey)
+/// and a 0.45 m stand-off keep it, with margin, inside the 640 × 480 wrist image.
+pub(crate) fn housing_turntable() -> ScenarioConfig {
+    base_g7(
+        ScenarioId::G7HousingTurntable,
+        775,
+        10.0,
+        [-30.0, 0.0, 30.0],
+        Motion6Dof {
+            conveyor_vx_mm_s: 10.0,
+            turntable_deg_s: 10.0,
+            wobble_roll_deg: 4.0,
+            wobble_pitch_deg: 4.0,
+            ..Motion6Dof::default()
+        },
+        ObjectFollowSpec {
+            asset: WorkpieceAssetId::TurnedHousing.into(),
+            platform: PlatformSpec {
+                half_x_mm: 120.0,
+                half_y_mm: 120.0,
+                thickness_mm: 12.0,
+                albedo: 0.15,
+            },
+            goal: FollowGoal {
+                standoff_m: 0.45,
+                ..FollowGoal::default()
+            },
+            gates: ObjectFollowGates {
+                max_lock_time_s: Some(0.5),
+                max_follow_rms_mm: Some(1.0),
+                max_follow_rms_deg: Some(0.6),
+                max_est_rms_mm: Some(0.8),
+                max_est_rms_deg: Some(0.4),
+                max_lost_frame_frac: Some(0.02),
+                max_symmetry_flips: Some(0),
+                forbid_stop: true,
+                max_fov_exit_steps: Some(0),
                 ..ObjectFollowGates::default()
             },
             ..ObjectFollowSpec::default()

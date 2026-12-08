@@ -34,11 +34,12 @@ fn print(r: &ObjectFollowReport) {
     );
 }
 
-const G7: [ScenarioId; 4] = [
+const G7: [ScenarioId; 5] = [
     ScenarioId::G7DomeConveyorWobble,
     ScenarioId::G7SnowflakeTurntableTilt,
     ScenarioId::G7OcclusionReacquire,
     ScenarioId::G7DomeFastMotion,
+    ScenarioId::G7HousingTurntable,
 ];
 
 #[test]
@@ -55,6 +56,20 @@ fn short_run_locks_on_and_follows() {
         last.error.pose_pos_mm < log.steps[0].error.pose_pos_mm,
         "follow error shrinks"
     );
+}
+
+/// The mesh-derived stand-in: occluding contours of the tracker mesh, image drawn from the
+/// finer render mesh.
+#[test]
+fn mesh_derived_housing_locks_on_and_tracks() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7HousingTurntable);
+    cfg.duration_s = 0.4;
+    let (log, r) = run(&cfg);
+    assert_eq!(r.lock_time_s, Some(0.0), "detected on the first frame");
+    let last = log.steps.last().unwrap();
+    let op = last.object_pose.as_ref().expect("object-follow record");
+    assert!(op.est_pos_err_mm.unwrap() < 1.0, "{op:?}");
+    assert!(op.est_rot_err_deg.unwrap() < 1.0, "{op:?}");
 }
 
 #[test]

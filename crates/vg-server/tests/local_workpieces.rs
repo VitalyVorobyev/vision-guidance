@@ -87,6 +87,7 @@ async fn listing_names_builtins_and_local_models() {
         json!([
             {"id": "dome_fixture", "title": "dome fixture", "builtin": true},
             {"id": "bead_snowflake", "title": "bead snowflake", "builtin": true},
+            {"id": "turned_housing", "title": "turned housing", "builtin": true},
             {"id": SLUG, "title": "test local part", "builtin": false},
         ])
     );
@@ -95,7 +96,7 @@ async fn listing_names_builtins_and_local_models() {
     let app = build_router(AppState::new(), None);
     let (_, body) = get(&app, "/api/workpieces").await;
     let list: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list.as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

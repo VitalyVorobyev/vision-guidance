@@ -545,4 +545,18 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         ],
         preset: g7::clutter_proposals,
     },
+    ScenarioSpec {
+        id: ScenarioId::G7HousingTurntable,
+        slug: "g7_housing_turntable",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Follow an Imported CAD Part",
+        description: "Detect and follow the turned housing, a 160 mm part imported from an STL mesh, on a 10°/s turntable with a 10 mm/s conveyor and a 4° wobble; the camera holds 0.45 m above it.",
+        goal: "Track a part known only as a triangle mesh. Its smooth shoulder and dome have no crease edges: their outline is an occluding contour that moves over the surface with the view, found from the mesh's edge adjacency. The image is rendered from a finer, smooth-shaded mesh than the one the tracker uses, as a real part differs from its tracker model.",
+        extra_criteria: &[
+            "Locks on within 0.5 s; steady-state follow error at the workpiece ≤ 1 mm / 0.6° RMS",
+            "Pose estimate within 0.8 mm / 0.4° RMS of the true object",
+        ],
+        preset: g7::housing_turntable,
+    },
 ];
