@@ -5,7 +5,9 @@
 //! every preset's serialized form.
 
 use serde::{Deserialize, Serialize};
-use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig, Surface3dControlConfig};
+use vg_control::{
+    ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
+};
 use vg_core::frames::mm_to_m;
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
 use vg_sim::{
@@ -97,7 +99,13 @@ pub enum ExternalPriorMode {
     },
 }
 
-/// Visual controller mode selected for a run.
+/// Visual controller mode selected for a run (the JSON `controller` field).
+///
+/// The planar modes are [`ContourClosedLoop`](Self::ContourClosedLoop) and
+/// [`OpenLoopBaseline`](Self::OpenLoopBaseline). `Pbvs` and `Ibvs` stay in this enum only so
+/// the wire format of the E0 set-point presets (`"controller": "pbvs"`) is unchanged: the
+/// runner maps them to a [`GuidanceLawKind`] with [`Self::guidance_law`] and builds the law
+/// through [`vg_control::build_guidance_law`], the same path G1 uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControllerMode {
@@ -109,6 +117,18 @@ pub enum ControllerMode {
     ContourClosedLoop,
     /// Open-loop path execution baseline (ignores live eye-in-hand feedback).
     OpenLoopBaseline,
+}
+
+impl ControllerMode {
+    /// The guidance law of an E0 set-point mode, `None` for the planar modes.
+    #[must_use]
+    pub const fn guidance_law(self) -> Option<GuidanceLawKind> {
+        match self {
+            Self::Pbvs => Some(GuidanceLawKind::Pbvs),
+            Self::Ibvs => Some(GuidanceLawKind::Ibvs),
+            Self::ContourClosedLoop | Self::OpenLoopBaseline => None,
+        }
+    }
 }
 
 /// Acceptance criteria evaluated by `vg-eval` at the end of a run.

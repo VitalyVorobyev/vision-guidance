@@ -4,7 +4,8 @@ use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_control::{
-    ContourFollowerController, IbvsController, OpenLoopPathController, PbvsController,
+    ContourFollowerController, GuidanceConfig, GuidanceLaw, OpenLoopPathController, PoseReachTask,
+    build_guidance_law,
 };
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -249,9 +250,8 @@ struct AnalyticalMode {
     object_se3_cam_goal: Isometry3<f64>,
     target_pts: Vec<[f64; 3]>,
     goal_pixels: Vec<[f64; 2]>,
-    is_setpoint: bool,
-    pbvs: PbvsController,
-    ibvs: IbvsController,
+    /// The set-point guidance law (E0 PBVS / IBVS); `None` for the planar modes.
+    law: Option<Box<dyn GuidanceLaw>>,
     contour_ctrl: ContourFollowerController,
     open_loop_ctrl: OpenLoopPathController,
     pt: ObsChannel<PointSetObservation>,
@@ -314,14 +314,29 @@ impl AnalyticalMode {
             })
             .unzip();
 
+        // E0 set-point modes build their law like G1 does (`build_guidance_law`).
+        let law = cfg.controller.guidance_law().map(|kind| {
+            let task = PoseReachTask {
+                part_se3_cam_goal: object_se3_cam_goal,
+                feature_points_m: target_pts.clone(),
+            };
+            build_guidance_law(
+                kind,
+                &task,
+                &GuidanceConfig {
+                    pbvs: cfg.pbvs,
+                    ibvs: cfg.ibvs,
+                    ..GuidanceConfig::default()
+                },
+            )
+        });
+
         let mode = Self {
             table_z_m,
             object_se3_cam_goal,
             target_pts,
             goal_pixels,
-            is_setpoint: matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs),
-            pbvs: PbvsController::new(cfg.pbvs, object_se3_cam_goal),
-            ibvs: IbvsController::new(cfg.ibvs),
+            law,
             contour_ctrl: ContourFollowerController::new(cfg.contour),
             open_loop_ctrl: OpenLoopPathController::new(cfg.contour, ol_wps, ol_tans),
             pt: ObsChannel::new(),
@@ -373,7 +388,7 @@ impl AnalyticalMode {
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
         let table_z_m = self.table_z_m;
-        if self.is_setpoint {
+        if self.law.is_some() {
             let desired_true_cam = true_world_se3_obj * self.object_se3_cam_goal;
             let cam_err = desired_true_cam.inverse() * poses.world_se3_cam_eih;
             let pos_mm = m_to_mm(cam_err.translation.vector.norm());
@@ -456,7 +471,7 @@ impl LoopMode for AnalyticalMode {
     ) -> Result<()> {
         let cell = k.cell;
         let noise_px = k.cfg.timing.pixel_noise_std_px;
-        if self.is_setpoint {
+        if self.law.is_some() {
             let (status, quality, payload) = observe_point_set_mode_a(
                 cell.true_calibration(),
                 &s.poses.world_se3_cam_eih,
@@ -491,7 +506,7 @@ impl LoopMode for AnalyticalMode {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         // Deliver ready observations whose arrival_time_s <= t_sim.
-        if self.is_setpoint {
+        if self.law.is_some() {
             self.pt.poll(s.t_sim);
         } else {
             self.edge.poll(s.t_sim);
@@ -503,20 +518,13 @@ impl LoopMode for AnalyticalMode {
         // Controller command strictly from AssumedCalibration & ObservationEnvelope.
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
         let t_sim = s.t_sim;
-        Ok(match k.cfg.controller {
-            ControllerMode::Pbvs => {
-                self.pbvs
-                    .step(t_sim, robot, &k.q, assumed, self.pt.latest())?
-            }
-            ControllerMode::Ibvs => {
-                self.ibvs
-                    .step(t_sim, robot, &k.q, assumed, self.pt.latest())?
-            }
-            ControllerMode::ContourClosedLoop => {
+        Ok(match (self.law.as_mut(), k.cfg.controller) {
+            (Some(law), _) => law.step(t_sim, robot, &k.q, assumed, self.pt.latest())?,
+            (None, ControllerMode::ContourClosedLoop) => {
                 self.contour_ctrl
                     .step(t_sim, robot, &k.q, assumed, self.edge.latest())?
             }
-            ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed),
+            (None, _) => self.open_loop_ctrl.step(robot, &k.q, assumed),
         })
     }
 
@@ -527,7 +535,7 @@ impl LoopMode for AnalyticalMode {
         command: &RobotCommand,
     ) -> Result<StepExtras> {
         let cfg = k.cfg;
-        let (mut observation, nees) = if self.is_setpoint {
+        let (mut observation, nees) = if self.law.is_some() {
             (
                 base_summary(s.t_sim, self.pt.latest(), cfg.pbvs.safety.max_stale_s),
                 None,

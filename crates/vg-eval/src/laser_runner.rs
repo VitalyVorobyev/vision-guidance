@@ -706,8 +706,8 @@ impl LoopMode for LaserMode {
         let command = self.controller.step(
             s.t_sim,
             cell.robot(),
-            cell.assumed_calibration(),
             &k.q,
+            cell.assumed_calibration(),
             &s.assumed_cam_now,
             self.channel.latest(),
         )?;

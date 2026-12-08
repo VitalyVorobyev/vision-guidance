@@ -259,14 +259,15 @@ impl Surface3dController {
         self.last_commanded_speed_m_s
     }
 
-    /// Compute one control step from joint positions `q`, assumed eye-in-hand camera pose,
+    /// Compute one control step from joint positions `q` (argument order `(model, q, assumed, …)`
+    /// as for every controller), the assumed eye-in-hand camera pose
     /// and the latest [`LocalSurfaceSeamObservation`] envelope.
     pub fn step(
         &mut self,
         t_sim: f64,
         robot: &RobotModel,
-        assumed: &AssumedCalibration,
         q: &[f64],
+        assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
@@ -324,8 +325,8 @@ impl Surface3dController {
                 if let Some(obs) = centering_obs {
                     return self.step_pull_in(
                         robot,
-                        assumed,
                         q,
+                        assumed,
                         assumed_world_se3_cam_now,
                         obs,
                         ControllerStatus::Approaching,
@@ -376,8 +377,8 @@ impl Surface3dController {
                 if let Some(obs) = centering_obs {
                     return self.step_pull_in(
                         robot,
-                        assumed,
                         q,
+                        assumed,
                         assumed_world_se3_cam_now,
                         obs,
                         ControllerStatus::Searching,
@@ -388,8 +389,8 @@ impl Surface3dController {
                 return self.step_tracking(
                     t_sim,
                     robot,
-                    assumed,
                     q,
+                    assumed,
                     assumed_world_se3_cam_now,
                     latest_obs,
                 );
@@ -453,8 +454,8 @@ impl Surface3dController {
     fn step_pull_in(
         &mut self,
         robot: &RobotModel,
-        assumed: &AssumedCalibration,
         q: &[f64],
+        assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         obs: &LocalSurfaceSeamObservation,
         status: ControllerStatus,
@@ -493,8 +494,8 @@ impl Surface3dController {
         &mut self,
         t_sim: f64,
         robot: &RobotModel,
-        assumed: &AssumedCalibration,
         q: &[f64],
+        assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
@@ -740,8 +741,8 @@ mod tests {
             .step(
                 0.01,
                 &robot,
-                &assumed,
                 &q,
+                &assumed,
                 &Isometry3::identity(),
                 Some(&env),
             )
