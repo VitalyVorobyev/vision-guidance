@@ -15,7 +15,7 @@ It is a platform for comparing classical computer vision, learned perception and
 | ![E4: the wrist camera image tracks the kidney-shaped part's edge while the arm moves](docs/media/e4.webp) | ![G1: the wrist camera sees the L-shaped part rotated; error lines shrink as the camera reaches the goal pose](docs/media/g1.webp) | ![E1: the overhead image of a plate with a hole and the edge found in it, while the view turns around the cell](docs/media/e1.webp) |
 | E4 · tier B · seed 401 | G1 · tier B · seed 702 | E1 · tier B · seed 201 |
 
-![G7: the wrist camera holds its pose over the dome fixture while the part rides a conveyor, turns and wobbles; the cyan edges are the tracker's estimate on the solid true part](docs/media/g7.webp)
+![G7: the wrist camera detects the dome fixture (rejected hypotheses fade), tracks and follows it on a conveyor, loses it behind an occluder (ambiguous detections in violet) and re-acquires it; the cyan wireframe is the tracker's estimate on the solid true part](docs/media/g7.webp)
 
 *G7 · tier B · seed 771: follow a moving 3D workpiece. The solid part is the true pose, the cyan edges the tracker's estimate.*
 
