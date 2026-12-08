@@ -13,7 +13,8 @@ export type WorkpieceShapeKind =
   | "fillet_corner"
   | "curved_variable_gap"
   | "dome_fixture"
-  | "bead_snowflake";
+  | "bead_snowflake"
+  | "generic_workpiece";
 
 export function ShapeThumbnail({
   shape,
@@ -260,7 +261,29 @@ export function ShapeThumbnail({
           />
         </svg>
       );
+    case "generic_workpiece":
+    default:
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Neutral block for a workpiece without its own glyph (e.g. a local model) */}
+          <path
+            d="M 24 7 L 36 13 L 36 25 L 24 31 L 12 25 L 12 13 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <path d="M 12 13 L 24 19 L 36 13 M 24 19 L 24 31" fill="none" stroke="currentColor" strokeWidth={1.1} />
+          <circle cx={24} cy={19} r={13} fill="none" stroke="#38bdf8" strokeWidth={1.4} strokeDasharray="2 2" />
+        </svg>
+      );
   }
+}
+
+/** Glyph of a G7 workpiece asset: the built-ins have their own, any other slug a neutral block. */
+export function workpieceGlyph(assetId: string): WorkpieceShapeKind {
+  return assetId === "dome_fixture" || assetId === "bead_snowflake" ? assetId : "generic_workpiece";
 }
 
 /** The workpiece thumbnail of a scenario. G7 has its own glyphs: dome fixture or bead snowflake. */

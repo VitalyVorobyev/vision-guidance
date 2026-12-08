@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { shapeFor } from "./WorkpieceGlyph";
+import { shapeFor, workpieceGlyph } from "./WorkpieceGlyph";
+
+describe("workpieceGlyph", () => {
+  it("keeps the built-in glyphs and gives any other slug the neutral one", () => {
+    expect(workpieceGlyph("dome_fixture")).toBe("dome_fixture");
+    expect(workpieceGlyph("bead_snowflake")).toBe("bead_snowflake");
+    expect(workpieceGlyph("some_local_part")).toBe("generic_workpiece");
+  });
+});
 
 describe("shapeFor", () => {
   it("gives G7 scenarios their own glyphs, not the kidney default", () => {

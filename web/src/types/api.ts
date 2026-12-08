@@ -523,6 +523,8 @@ export interface RunRequest {
   fov_governor?: boolean;
   /** G7 object-follow scenarios only: velocity feedforward of the follower. */
   feedforward?: boolean;
+  /** G7 object-follow scenarios only: the workpiece (built-in or local slug, see `GET /api/workpieces`). */
+  asset?: WorkpieceAssetId;
 }
 
 export interface RunResponse {
@@ -555,7 +557,19 @@ export interface RunResponse {
   object_follow?: ObjectFollowReport;
 }
 
-export type WorkpieceAssetId = "dome_fixture" | "bead_snowflake";
+/**
+ * A G7 workpiece slug: a built-in asset (`dome_fixture`, `bead_snowflake`) or a local one
+ * (`[a-z0-9_-]+`) from the server's `--workpiece-dir` (`vg_core::WorkpieceRef`).
+ */
+export type WorkpieceAssetId = string;
+
+/** One workpiece the server offers (`GET /api/workpieces`, `vg_core::WorkpieceEntry`). */
+export interface WorkpieceEntry {
+  id: WorkpieceAssetId;
+  title: string;
+  /** Compiled in; `false` for a local, uncommitted model. */
+  builtin: boolean;
+}
 
 /** Carrier slab under a 6-DoF object: top face at object `z = 0`, down to `z = -thickness`. */
 export interface PlatformSpec {
