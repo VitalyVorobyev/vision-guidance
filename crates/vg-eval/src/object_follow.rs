@@ -34,7 +34,7 @@ use vg_sim::{
 };
 use vision_metrology::Image;
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
@@ -329,10 +329,20 @@ pub struct ObjectFollowOutcome {
 ///
 /// # Errors
 /// Invalid configuration, start pose out of reach, or a perception setup error.
-pub fn run_object_follow(
+pub fn run_object_follow(cfg: &ScenarioConfig) -> Result<ObjectFollowOutcome> {
+    run_object_follow_with(cfg, RunOptions::default())
+}
+
+/// Same as [`run_object_follow`] with [`RunOptions`] (e.g. a passive frame sink for every
+/// wrist image the tracker processes).
+///
+/// # Errors
+/// As [`run_object_follow`].
+pub fn run_object_follow_with(
     cfg: &ScenarioConfig,
-    frame_sink: Option<&mut dyn EihFrameSink>,
+    opts: RunOptions<'_>,
 ) -> Result<ObjectFollowOutcome> {
+    let frame_sink = opts.frame_sink;
     let spec = cfg
         .object_follow
         .as_ref()
