@@ -1,14 +1,21 @@
 /**
- * G7 at the playhead in one line: Detect · Track · Follow, the current phase highlighted, one
- * key number per phase (candidates and margin · inliers and σ · follow error at the part).
+ * G7 at the playhead in one line: [Understand ·] Detect · Track · Follow, the current phase
+ * highlighted, one key number per phase (source and latency · candidates and margin · inliers
+ * and σ · follow error at the part). Cluttered scenes add the Understand cell and, at the end,
+ * the run's verdict: right part or wrong part.
  */
 
 import { useMemo } from "react";
-import { latestDetection, stripReadout, type StoryPhase } from "../lib/g7Story";
+import { latestDetection, stripReadout, type StoryPhase, type StripCell } from "../lib/g7Story";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { RunResponse } from "../types/api";
 
 const PHASES: { id: StoryPhase; label: string; hint: string }[] = [
+  {
+    id: "understand",
+    label: "Understand",
+    hint: "Which part is the target, and where, from a survey image before any metric tracking: the source of the regions, the modelled latency, and the hypotheses searched.",
+  },
   {
     id: "detect",
     label: "Detect",
@@ -33,23 +40,24 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
   const k = Math.min(stepIndex, run.log.steps.length - 1);
   const r = stripReadout(run, latest, k);
   const present = variant === "present";
+  const phases = PHASES.filter((p) => p.id !== "understand" || r.understand);
   return (
     <div
       role="status"
-      aria-label="Detect, track, follow"
+      aria-label={r.understand ? "Understand, detect, track, follow" : "Detect, track, follow"}
       data-testid="g7-status-strip"
       className={`flex items-stretch gap-px overflow-hidden rounded-control text-[11px] ${
         present ? "bg-white/10" : "border border-line bg-line"
       }`}
     >
-      {PHASES.map(({ id, label, hint }) => {
-        const cell = r[id];
+      {phases.map(({ id, label, hint }) => {
+        const cell = (r[id] ?? r.detect) as StripCell;
         const on = r.phase === id;
         return (
           <div
             key={id}
             aria-current={on ? "step" : undefined}
-            title={hint}
+            title={cell.title ?? hint}
             className={`flex min-w-0 items-center gap-1 px-1.5 py-1 transition-colors ${
               present
                 ? on
@@ -67,9 +75,24 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
             />
             <span className="font-semibold">{label}</span>
             <span className="truncate font-mono text-[10px] tabular-nums">{cell.value}</span>
+            {cell.badge && (
+              <span className="shrink-0 rounded-sm border border-current px-1 text-[9px] leading-tight opacity-80">
+                {cell.badge}
+              </span>
+            )}
           </div>
         );
       })}
+      {r.score && (
+        <div
+          data-testid="g7-scene-score"
+          title={r.score.title}
+          className="flex shrink-0 items-center px-2 py-1 font-semibold text-white"
+          style={{ backgroundColor: r.score.colour }}
+        >
+          {r.score.value}
+        </div>
+      )}
     </div>
   );
 }

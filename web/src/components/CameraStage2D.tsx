@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CandidateLabels } from "./CandidateLabels";
+import { CandidateLabels, SceneLabels } from "./CandidateLabels";
 import {
   ImageLayer,
   ImageStage,
@@ -24,9 +24,11 @@ import { CameraInset } from "./CameraInset";
 import {
   CANDIDATE_COLOUR,
   LAYER_COLOUR,
+  frameScene,
   hasStereoPairForCamera,
   overlayPoints,
   overlayPolylines,
+  sceneMarks,
   stereoBaselineMm,
   type OverlayVisibility,
 } from "../lib/frameOverlay";
@@ -97,9 +99,12 @@ export function CameraStage2D() {
   );
   // G7: the evidence of a detection that ran on the frame on screen (its candidates' outlines).
   const detect = g7 && frameData?.camera === "eih" ? runData?.log.steps[frameData.step_index]?.object_pose?.detect : null;
+  // G7 cluttered scene: on the survey frame, the proposals (or the whole-frame search) it was given.
+  const scene = g7 && frameData ? frameScene(runData, frameData) : undefined;
+  const marks = useMemo(() => (scene && frameData && showPrior ? sceneMarks(scene, frameData) : []), [scene, frameData, showPrior]);
   const polylines: PolylineSetItem[] = useMemo(
-    () => (frameData ? overlayPolylines(frameData, visible, pose, detect) : []),
-    [frameData, visible, pose, detect],
+    () => (frameData ? [...overlayPolylines(frameData, visible, pose, detect), ...marks.map((m) => m.polyline)] : []),
+    [frameData, visible, pose, detect, marks],
   );
   const stationPoints: PointSetItem[] = useMemo(
     () =>
@@ -310,7 +315,9 @@ export function CameraStage2D() {
                       ? [
                           {
                             id: "prior",
-                            label: "Detection candidates (on detection frames)",
+                            label: runData?.object_follow?.scene
+                              ? "Survey proposals · detection candidates"
+                              : "Detection candidates (on detection frames)",
                             swatch: CANDIDATE_COLOUR,
                             visible: showPrior,
                           },
@@ -392,6 +399,7 @@ export function CameraStage2D() {
             {polylines.length > 0 && <PolylineSet items={polylines} />}
             {stationPoints.length > 0 && <PointSet items={stationPoints} />}
             {detect && showPrior && <CandidateLabels frame={frameData} detect={detect} />}
+            {marks.length > 0 && <SceneLabels marks={marks} />}
           </ImageStage>
         ) : (
           <div className="grid h-full place-items-center text-xs text-fg-muted">

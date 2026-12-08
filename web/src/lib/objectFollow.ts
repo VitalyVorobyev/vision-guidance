@@ -223,6 +223,23 @@ export function recordFollow(history: Readonly<Record<string, FollowRecord>>, ru
   };
 }
 
+/** The two cluttered showcases run one scene with different proposal sources (ADR 0017). */
+const SCENE_TWIN: Record<string, string> = {
+  g7_clutter_classical: "g7_clutter_proposals",
+  g7_clutter_proposals: "g7_clutter_classical",
+};
+
+/** The other cluttered showcase: its slug and, if it ran with the same seed and switches, its record. */
+export function sceneCounterpart(
+  history: Readonly<Record<string, FollowRecord>>,
+  run: RunResponse,
+): { slug: string; record: FollowRecord | null } | null {
+  const slug = SCENE_TWIN[run.log.scenario_id];
+  if (!slug) return null;
+  const sw = followSwitches(run);
+  return { slug, record: history[followKey(slug, run.log.seed, sw.feedforward, sw.fovGovernor)] ?? null };
+}
+
 /** The recorded run of the same scenario and seed with feedforward the other way, if any. */
 export function feedforwardCounterpart(
   history: Readonly<Record<string, FollowRecord>>,

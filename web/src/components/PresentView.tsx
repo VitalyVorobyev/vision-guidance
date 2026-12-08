@@ -10,7 +10,8 @@ import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { FrameView } from "./CameraInset";
-import { ERROR_SCALE, SIGMA_SCALE } from "../lib/g7Story";
+import { frameScene } from "../lib/frameOverlay";
+import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
 import { occluderWindow } from "../lib/objectFollow";
 import { Viewport3D } from "./Viewport3D";
 import { G7StatusStrip } from "./G7StatusStrip";
@@ -19,6 +20,8 @@ declare global {
   interface Window {
     __vgStore?: typeof useGuidanceStore;
     __vgView?: typeof useViewStore;
+    /** The capture step whose frame the viewer requests at step `k` (media capture waits for it). */
+    __vgFrameStep?: (k: number) => number;
   }
 }
 
@@ -40,9 +43,14 @@ export function PresentView() {
     useViewStore.setState({ presenting: true, viewpoint: "orbit" });
     window.__vgStore = useGuidanceStore;
     window.__vgView = useViewStore;
+    window.__vgFrameStep = (k) => {
+      const run = useGuidanceStore.getState().runData;
+      return run ? frameStepFor(run.log.steps, k, run.capture_stride_steps) : k;
+    };
     return () => {
       delete window.__vgStore;
       delete window.__vgView;
+      delete window.__vgFrameStep;
     };
   }, [setMeshHealth]);
 
@@ -89,6 +97,7 @@ export function PresentView() {
               frame={frame}
               pose={runData?.pose_reach}
               detect={frame.camera === "eih" ? runData?.log.steps[frame.step_index]?.object_pose?.detect : null}
+              scene={frameScene(runData, frame)}
             />
           </div>
           <figcaption className="flex items-center justify-between bg-black/80 px-2 py-1 text-[11px] text-white/85">

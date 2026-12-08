@@ -27,7 +27,8 @@ export const EST_OBJECT_FRAME = "est/object";
 /** G7: the commanded goal camera pose (`object_pose.goal_world_se3_cam`). */
 export const GOAL_FRAME = "goal/cam";
 
-const WORLD = "world";
+/** The world frame (static things: distractors). */
+export const WORLD = "world";
 const IDENTITY: Iso3Wire = { rotation: [0, 0, 0, 1], translation: [0, 0, 0] };
 
 /** A run's frames over time, ready for `FrameTree`. */

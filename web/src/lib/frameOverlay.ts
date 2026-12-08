@@ -3,7 +3,16 @@
  * main camera stage and the picture-in-picture inset.
  */
 
-import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo, PreviewSceneResponse, RunResponse } from "../types/api";
+import type {
+  FrameResponse,
+  ObjectDetectEvidence,
+  PoseReachInfo,
+  PreviewSceneResponse,
+  ProposalVerdict,
+  RunResponse,
+  SceneUnderstandingRecord,
+} from "../types/api";
+import { fmtHyp } from "./g7Story";
 import { TRACK_PHASE_COLOUR } from "./objectFollow";
 
 export type CameraId = "eih" | "ext";
@@ -88,7 +97,8 @@ export function overlayPolylines(
   const seen = new Map<string, number>();
   for (const pl of frame.overlay.polylines) {
     const layer = layerOf(pl.label);
-    if (!visible[layer]) continue;
+    // The survey's proposals are drawn from the step's scene record (verdicts, labels), not these boxes.
+    if (!visible[layer] || pl.label.startsWith("proposal_")) continue;
     const rank = candidateRank(pl.label);
     if (rank != null && (!detect || (!detect.ambiguous && rank === 0))) continue;
     const flat: number[] = [];
@@ -115,6 +125,77 @@ export function overlayPolylines(
     }
   }
   return items;
+}
+
+/** Survey proposals by verdict: chosen in the track colour, rejected by label muted, by verification warning. */
+export const PROPOSAL_COLOUR: Record<ProposalVerdict, string> = {
+  chosen: TRACK_PHASE_COLOUR.tracked,
+  rejected_label: CANDIDATE_COLOUR,
+  rejected_verification: TRACK_PHASE_COLOUR.degraded,
+  not_tried: CANDIDATE_COLOUR,
+};
+const VERDICT_TEXT: Record<ProposalVerdict, string> = {
+  chosen: "chosen",
+  rejected_label: "wrong part",
+  rejected_verification: "not verified",
+  not_tried: "not tried",
+};
+
+/** One survey outline with its label (image pixels; the label's baseline starts at `x`, `y`). */
+export interface SceneMark {
+  polyline: OverlayPolyline;
+  x: number;
+  y: number;
+  text: string;
+  colour: string;
+}
+
+/**
+ * G7 understand stage on the survey frame: each proposal's outline (polygon, else box) with
+ * its label, confidence and verdict. The classical source has no proposals: it searched the
+ * whole frame, drawn as a dashed border.
+ */
+export function sceneMarks(scene: SceneUnderstandingRecord, frame: Pick<FrameResponse, "width" | "height">): SceneMark[] {
+  if (scene.source === "none") {
+    const [w, h, m] = [frame.width, frame.height, 3];
+    const colour = TRACK_PHASE_COLOUR.detecting;
+    return [
+      {
+        polyline: { id: "search_area", points: [m, m, w - m, m, w - m, h - m, m, h - m, m, m], stroke: colour, dash: [8, 5] },
+        x: 8,
+        y: 20,
+        text: `whole frame searched · ${fmtHyp(scene.hypotheses)} hypotheses`,
+        colour,
+      },
+    ];
+  }
+  return (scene.proposals ?? []).map(({ proposal: p, verdict }, i) => {
+    const [u0, v0, u1, v1] = p.box_px;
+    const ring: [number, number][] = p.polygon_px?.length
+      ? [...p.polygon_px, p.polygon_px[0]!]
+      : [[u0, v0], [u1, v0], [u1, v1], [u0, v1], [u0, v0]];
+    const colour = PROPOSAL_COLOUR[verdict];
+    return {
+      polyline: {
+        id: `proposal_${i}`,
+        points: ring.flatMap(([u, v]) => [u, v]),
+        stroke: colour,
+        ...(verdict === "chosen" ? {} : { dash: [5, 4] }),
+      },
+      x: Math.max(u0, 3),
+      y: v0 < 18 ? v0 + 16 : v0 - 5,
+      text: `${p.label ?? "part"} ${(p.confidence * 100).toFixed(0)} % · ${VERDICT_TEXT[verdict]}`,
+      colour,
+    };
+  });
+}
+
+/** The scene-understanding record of the survey frame `frame` (wrist camera only), if it is one. */
+export function frameScene(
+  run: Pick<RunResponse, "log"> | null | undefined,
+  frame: Pick<FrameResponse, "camera" | "step_index">,
+): SceneUnderstandingRecord | undefined {
+  return frame.camera === "eih" ? run?.log.steps[frame.step_index]?.object_pose?.scene : undefined;
 }
 
 /** G7: where to label each detection candidate in the image: the top of its outline. */

@@ -15,6 +15,7 @@ import {
   phaseSpans,
   polylineSegments,
   recordFollow,
+  sceneCounterpart,
   sigmaNorms,
   trackPhase,
 } from "./objectFollow";
@@ -207,5 +208,27 @@ describe("feedforward comparison", () => {
 
   it("ignores runs without a report", () => {
     expect(recordFollow({}, { log: { scenario_id: "e4", seed: 1, config: {} } } as unknown as RunResponse)).toEqual({});
+  });
+});
+
+describe("cluttered showcases compared", () => {
+  const run = (scenario: string): RunResponse =>
+    ({
+      log: {
+        scenario_id: scenario,
+        seed: 776,
+        config: { object_follow: { follow: { feedforward: true, fov: { enabled: true } } } },
+        steps: [{ true_world_se3_cam: iso(0, 0, 0.5) }],
+      },
+      object_follow: { feedforward: true, follow: { n: 10, rms_mm: 1, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
+    }) as unknown as RunResponse;
+
+  it("points each showcase at the other and finds its run once it exists", () => {
+    const classical = run("g7_clutter_classical");
+    expect(sceneCounterpart({}, classical)).toEqual({ slug: "g7_clutter_proposals", record: null });
+    const h = recordFollow({}, run("g7_clutter_proposals"));
+    expect(sceneCounterpart(h, classical)?.record?.camPath).toEqual([[0, 0, 0.5]]);
+    expect(sceneCounterpart(h, run("g7_clutter_proposals"))?.slug).toBe("g7_clutter_classical");
+    expect(sceneCounterpart(h, run("g7_dome_conveyor_wobble"))).toBeNull();
   });
 });

@@ -16,7 +16,8 @@ import { CameraFrustum, FrameAxes, type PlayheadSource } from "@vitavision/three
 import { cachedMeshLoader } from "../lib/meshCache";
 import { albedoColour } from "../lib/cellScene";
 import { TRACK_PHASE_COLOUR, polylineSegments, trackPhase } from "../lib/objectFollow";
-import type { ObjectAssetWire, RunResponse } from "../types/api";
+import { instanceTint } from "../lib/g7Story";
+import type { ObjectAssetWire, ObjectInstanceWire, RunResponse } from "../types/api";
 
 /** Tracking edges while the mesh loads or when it cannot be loaded. */
 const FALLBACK_EDGE_COLOUR = "#cbd5e1";
@@ -85,11 +86,31 @@ function Platform({ asset }: { asset: ObjectAssetWire }) {
   );
 }
 
+/** The target's carrier plate outlined on its top face: where the robot should go (cluttered scenes). */
+export const TARGET_MARK_COLOUR = "#e7e5e4";
+function TargetMark({ asset }: { asset: ObjectAssetWire }) {
+  const { half_x_mm: x, half_y_mm: y } = asset.platform;
+  const pts = useMemo(
+    () => [[-x, -y], [x, -y], [x, y], [-x, y], [-x, -y]].map(([a, b]) => [a! / 1000, b! / 1000, 0.0008] as [number, number, number]),
+    [x, y],
+  );
+  return <Line points={pts} color={TARGET_MARK_COLOUR} lineWidth={1.6} transparent opacity={0.85} />;
+}
+
 /**
  * The workpiece in its object frame (place inside the true object frame): the GLB at
  * `object_se3_glb` on its platform; the tracking edges while the GLB loads or if it fails.
+ * `marked`: outline the platform, so the true target stands out among distractors.
  */
-export function ObjectAssetMesh({ asset, onLoadError }: { asset: ObjectAssetWire; onLoadError?: (failed: boolean) => void }) {
+export function ObjectAssetMesh({
+  asset,
+  marked,
+  onLoadError,
+}: {
+  asset: ObjectAssetWire;
+  marked?: boolean;
+  onLoadError?: (failed: boolean) => void;
+}) {
   const { mesh, failed } = useWorkpieceMesh(asset.glb_url);
   const segments = useMemo(() => polylineSegments(asset.tracking_edges_obj_m), [asset]);
   useEffect(() => onLoadError?.(failed), [failed, onLoadError]);
@@ -97,6 +118,7 @@ export function ObjectAssetMesh({ asset, onLoadError }: { asset: ObjectAssetWire
   return (
     <group>
       <Platform asset={asset} />
+      {marked && <TargetMark asset={asset} />}
       {mesh ? (
         <group position={g.translation} quaternion={g.rotation}>
           <primitive object={mesh} />
@@ -104,6 +126,56 @@ export function ObjectAssetMesh({ asset, onLoadError }: { asset: ObjectAssetWire
       ) : (
         segments.length >= 2 && <Line points={segments} segments color={FALLBACK_EDGE_COLOUR} lineWidth={1.6} />
       )}
+    </group>
+  );
+}
+
+/** A copy of `mesh` with its finish scaled by `factor` (the cached original stays as loaded). */
+function tinted(mesh: THREE.Object3D, factor: number): THREE.Object3D {
+  const copy = mesh.clone(true);
+  copy.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const tint = (mat: THREE.Material) => {
+      const c = mat.clone() as THREE.MeshStandardMaterial;
+      c.color?.multiplyScalar(factor);
+      return c;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(tint) : tint(m.material);
+  });
+  return copy;
+}
+
+/**
+ * A distractor of a cluttered scene (place in the world frame): the instance's GLB at its
+ * static pose, scaled and with its finish scaled (`instanceTint`: muted, the brighter twin
+ * brighter than the target), on a plate like the target's. Without its GLB: the tracking edges
+ * when it is the target's own geometry, else a plain block.
+ */
+export function InstanceMesh({ asset, inst }: { asset: ObjectAssetWire; inst: ObjectInstanceWire }) {
+  const { mesh } = useWorkpieceMesh(inst.glb_url);
+  const factor = instanceTint(inst.albedo_scale);
+  const shown = useMemo(() => (mesh ? tinted(mesh, factor) : null), [mesh, factor]);
+  const segments = useMemo(() => polylineSegments(asset.tracking_edges_obj_m), [asset]);
+  const g = asset.object_se3_glb;
+  const iso = inst.world_se3_object;
+  return (
+    <group position={iso.translation} quaternion={iso.rotation}>
+      <Platform asset={asset} />
+      <group scale={inst.scale}>
+        {shown ? (
+          <group position={g.translation} quaternion={g.rotation}>
+            <primitive object={shown} />
+          </group>
+        ) : inst.asset_id === asset.asset_id && segments.length >= 2 ? (
+          <Line points={segments} segments color={FALLBACK_EDGE_COLOUR} lineWidth={1.6} />
+        ) : (
+          <mesh position={[0, 0, 0.015]}>
+            <boxGeometry args={[0.07, 0.07, 0.03]} />
+            <meshStandardMaterial color="#64748b" roughness={0.7} />
+          </mesh>
+        )}
+      </group>
     </group>
   );
 }

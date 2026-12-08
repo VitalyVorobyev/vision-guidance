@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { FrameResponse, ObjectDetectEvidence } from "../types/api";
+import type { FrameResponse, ObjectDetectEvidence, RunResponse } from "../types/api";
+import clutter from "../types/__fixtures__/runResponse.g7Clutter";
+import { TRACK_PHASE_COLOUR } from "./objectFollow";
 import {
   ALL_LAYERS,
+  PROPOSAL_COLOUR,
+  frameScene,
+  sceneMarks,
   CANDIDATE_COLOUR,
   candidateAnchors,
   spreadLabels,
@@ -181,3 +186,43 @@ describe("camera layout", () => {
     expect(stereoBaselineMm(wristRun, "ext")).toBeNull();
   });
 });
+
+describe("survey proposals", () => {
+  const rec = (clutter as unknown as RunResponse).log.steps[0]!.object_pose!.scene!;
+  const size = { width: 640, height: 480 };
+
+  it("draws each proposal in the colour of its verdict, with label, confidence and verdict", () => {
+    const [label, chosen] = sceneMarks(rec, size);
+    expect(label!.colour).toBe(PROPOSAL_COLOUR.rejected_label);
+    expect(label!.text).toBe("dome_fixture_a1.50 78 % · wrong part");
+    expect(label!.polyline.dash).toBeDefined();
+    expect(chosen!.colour).toBe(TRACK_PHASE_COLOUR.tracked);
+    expect(chosen!.text).toBe("dome_fixture 68 % · chosen");
+    expect(chosen!.polyline.dash).toBeUndefined();
+    // A closed box: five points, back to the first.
+    expect(chosen!.polyline.points).toEqual([252.5182, 160.36238, 586.89374, 160.36238, 586.89374, 479, 252.5182, 479, 252.5182, 160.36238]);
+    expect(PROPOSAL_COLOUR.rejected_verification).not.toBe(PROPOSAL_COLOUR.rejected_label);
+  });
+
+  it("keeps a label inside the image when its box touches the top edge", () => {
+    expect(sceneMarks(rec, size)[0]!.y).toBeGreaterThan(2.6);
+  });
+
+  it("shows the classical source's whole-frame search instead of proposals", () => {
+    const { proposals: _p, ...bare } = rec;
+    const marks = sceneMarks({ ...bare, source: "none" }, size);
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.text).toBe("whole frame searched · 11.1k hypotheses");
+    expect(marks[0]!.polyline.points.slice(0, 4)).toEqual([3, 3, 637, 3]);
+  });
+
+  it("drops the server's proposal boxes (drawn from the record) and finds the record of a frame", () => {
+    const f = frame("eih");
+    f.overlay.polylines.push({ label: "proposal_chosen", points: [[0, 0], [1, 1]], closed: true });
+    expect(overlayPolylines(f, ALL_LAYERS).some((p) => p.id.startsWith("proposal"))).toBe(false);
+    expect(frameScene(clutter as unknown as RunResponse, { camera: "eih", step_index: 0 })).toBe(rec);
+    expect(frameScene(clutter as unknown as RunResponse, { camera: "ext", step_index: 0 })).toBeUndefined();
+    expect(frameScene(clutter as unknown as RunResponse, { camera: "eih", step_index: 3 })).toBeUndefined();
+  });
+});
+
