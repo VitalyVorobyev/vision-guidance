@@ -277,3 +277,38 @@ fn survey_export_is_truth_free() {
     assert!(dir.join(&index.scenes[0].image).is_file());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The learned showcase replays real model output: its frozen file matches the preset's
+/// survey frame, carries the model's provenance and measured time, and labels the target and
+/// the brighter twin (within the margin).
+#[test]
+fn learned_showcase_replays_real_model_proposals_for_its_survey_frame() {
+    let lib = WorkpieceLibrary::builtin_only();
+    let cfg = ScenarioConfig::preset(ScenarioId::G7ClutterLearned);
+    let source = cfg
+        .object_follow
+        .as_ref()
+        .unwrap()
+        .scene
+        .as_ref()
+        .unwrap()
+        .proposals
+        .clone();
+    let ProposalSource::Frozen { path, .. } = &source else {
+        panic!("{source:?}");
+    };
+    let file = SceneProposalFile::load(&resolve_proposal_path(path)).expect("showcase file");
+    assert_eq!(file.scenes.len(), 1);
+    assert!(file.provider.contains("dinov3"), "{}", file.provider);
+    assert!(file.license.contains("DINOv3 License"), "{}", file.license);
+    let frame = render_survey_frame(&cfg, &lib).unwrap();
+    let (proposals, latency_s) = survey_frame_proposals(&cfg, &lib, &frame, &source, 0).unwrap();
+    let proposals = proposals.expect("frozen proposals");
+    assert!(latency_s > 0.5, "measured proposer time: {latency_s}");
+    let targets = proposals
+        .iter()
+        .filter(|p| p.label.as_deref() == Some("dome_fixture"))
+        .count();
+    assert_eq!(targets, 2, "{proposals:?}");
+    assert!(proposals.iter().all(|p| p.provider == file.provider));
+}

@@ -559,4 +559,18 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         ],
         preset: g7::housing_turntable,
     },
+    ScenarioSpec {
+        id: ScenarioId::G7ClutterLearned,
+        slug: "g7_clutter_learned",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Which Part? Cluttered Table (Learned Proposals)",
+        description: "The same cluttered scene. A real model proposed the regions offline: SAM 2.1 Hiera tiny segments every part instance in the survey frame, and DINOv3 ViT-S/16 compares each instance with one teach image of the target; the most similar instance, and any within 0.05 of it, is labelled the target. Here the target (0.972) and the brighter twin (0.957) are both labelled; the target is tried first, verifies, and the twin is never searched. The frozen proposals are replayed without Python, and the classical detector still refines and verifies inside them. The proposer's measured CPU time (1.6 s) is part of the modelled latency.",
+        goal: "Show a real learned proposer at the plug point, with its true provenance (model, revision, licence, measured time), on a frame where the classical search locks onto the brighter twin. The model only names a region; the pose is measured by the classical refinement. Its held-out study, against a classical appearance check that gets the same teach image, is in the scene identity study.",
+        extra_criteria: &[
+            "Proposals from a named model with revision and licence (`sam2.1_hiera_tiny_grid+dinov3_vits16_teach_match`); every chosen proposal is verified by the classical detector",
+            "Lock-on within 2.5 s: the proposer's measured CPU time delays the understand result (the follower's dropout limit is 2.5 s here, so the late survey result is not treated as a lost track)",
+        ],
+        preset: g7::clutter_learned,
+    },
 ];

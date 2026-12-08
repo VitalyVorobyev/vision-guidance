@@ -804,6 +804,27 @@
       }
     },
     {
+      "id": "g7_clutter_learned",
+      "category": "showcase",
+      "seed": 776,
+      "passed": true,
+      "wall_ms": 1431.229542,
+      "metrics": {
+        "estimate_rms_deg": 0.1928515223757147,
+        "estimate_rms_mm": 0.2593752990105174,
+        "follow_p95_mm": 1.3290013218070786,
+        "follow_rms_deg": 0.22384370344529764,
+        "follow_rms_mm": 0.7539767086244817,
+        "fov_exit_steps": 0.0,
+        "lock_time_s": 1.71,
+        "lost_after_lock": 0.0,
+        "nees_mean": 1.1040498988835832,
+        "scene_found_correct": 1.0,
+        "symmetry_flips": 0.0,
+        "understand_latency_s": 1.703896
+      }
+    },
+    {
       "id": "g7_housing_turntable",
       "category": "showcase",
       "seed": 775,

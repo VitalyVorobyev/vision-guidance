@@ -287,6 +287,32 @@ pub(crate) fn clutter_classical() -> ScenarioConfig {
     clutter(ScenarioId::G7ClutterClassical, ProposalSource::None)
 }
 
+/// Frozen proposals of the learned showcase: `vg-ml-export-g7` (SAM 2.1 Hiera tiny instances,
+/// DINOv3 ViT-S/16 one-shot identity against the teach image, CPU float32) on this preset's
+/// survey frame. See `docs/research/g7-scene-identity-study.md`.
+pub const LEARNED_PROPOSALS_PATH: &str = "assets/proposals/g7_clutter_learned.json";
+
+/// The cluttered scene with the frozen learned proposals. The proposer's measured CPU time is
+/// part of the modelled latency (about 1.5 s), so the lock-on gate is 2.5 s and the run one
+/// second longer than the other clutter presets.
+pub(crate) fn clutter_learned() -> ScenarioConfig {
+    let mut cfg = clutter(
+        ScenarioId::G7ClutterLearned,
+        ProposalSource::Frozen {
+            path: LEARNED_PROPOSALS_PATH.to_owned(),
+            latency_s: None,
+        },
+    );
+    cfg.duration_s = 6.0;
+    if let Some(spec) = cfg.object_follow.as_mut() {
+        spec.gates.max_lock_time_s = Some(2.5);
+        // The survey result arrives about 1.6 s after its capture: older than the default
+        // 1 s dropout limit, which would stop the controller on arrival.
+        spec.follow.max_dropout_s = 2.5;
+    }
+    cfg
+}
+
 pub(crate) fn clutter_proposals() -> ScenarioConfig {
     clutter(
         ScenarioId::G7ClutterProposals,
