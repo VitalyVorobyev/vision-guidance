@@ -38,8 +38,6 @@ pub struct GlobalPoseProposal {
     pub proposed_contour_table_mm: Curve,
     /// Mean shift relative to the reference contour in table XY (mm).
     pub shift_table_mm: [f64; 2],
-    /// Marker used strictly in evaluation to score false-proposal rejection vs acceptance.
-    pub is_synthetic_false: bool,
 }
 
 /// Outcome of the Tier-3 geometric consistency gate on native eye-in-hand pixels.
@@ -223,45 +221,7 @@ pub fn find_global_proposal(
         score: best.score,
         proposed_contour_table_mm: proposed,
         shift_table_mm: [mean_dx, mean_dy],
-        is_synthetic_false: false,
     }))
-}
-
-/// Synthesize a deliberately offset false global proposal (for adversarial gate tests).
-pub fn make_adversarial_false_proposal(
-    prior_table_mm: &Curve,
-    shift_mm: [f64; 2],
-    rot_deg: f64,
-) -> Result<GlobalPoseProposal> {
-    let pts = prior_table_mm.points();
-    let n = pts.len().max(1) as f32;
-    let cx = pts.iter().map(|p| p.x).sum::<f32>() / n;
-    let cy = pts.iter().map(|p| p.y).sum::<f32>() / n;
-    let (s, c) = (rot_deg.to_radians() as f32).sin_cos();
-
-    let shifted: Vec<Point2f> = pts
-        .iter()
-        .map(|p| {
-            let rx = p.x - cx;
-            let ry = p.y - cy;
-            Point2f::new(
-                cx + rx * c - ry * s + shift_mm[0] as f32,
-                cy + rx * s + ry * c + shift_mm[1] as f32,
-            )
-        })
-        .collect();
-
-    let curve = if prior_table_mm.is_closed() {
-        Curve::closed(shifted)?
-    } else {
-        Curve::open(shifted)?
-    };
-    Ok(GlobalPoseProposal {
-        score: 0.91,
-        proposed_contour_table_mm: curve,
-        shift_table_mm: shift_mm,
-        is_synthetic_false: true,
-    })
 }
 
 /// Shift every point of `curve` by `delta_mm` in table XY.

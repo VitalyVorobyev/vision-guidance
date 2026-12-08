@@ -410,8 +410,7 @@ fn score_method_proposals(
     let p95_err_mm = if errs_mm.is_empty() {
         None
     } else {
-        let i = ((errs_mm.len() - 1) as f64 * 0.95).round() as usize;
-        Some(errs_mm[i])
+        Some(vg_core::stats::percentile_rounded_index(&errs_mm, 0.95))
     };
     let cov_pct = 100.0 * visible_tracked as f64 / visible_frames.max(1) as f64;
     let ci = wilson_interval_95(visible_tracked, visible_frames.max(1));

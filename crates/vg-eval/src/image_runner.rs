@@ -20,17 +20,16 @@ use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
     GlobalVerifyOutcome, LocalTrackerConfig, PartPoseConfig, ReacquireConfig, StereoEdgeConfig,
     StereoEdgeTracker, StereoPartPoseConfig, acquire_stereo_contour, build_global_contour_model,
-    extract_line_lsd, extract_unknown_contour, find_global_proposal,
-    make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
-    track_local_edge, verify_global_proposal,
+    extract_line_lsd, extract_unknown_contour, find_global_proposal, shift_curve_table_mm,
+    track_hierarchical_edge, track_local_edge, verify_global_proposal,
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
     ArmCapsule, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations, Workcell,
     arm_capsules_for, render_planar_image, render_planar_image_with_occluders,
 };
-use vision_metrology::Image;
 use vision_metrology::curve::Curve;
+use vision_metrology::{Image, Point2f};
 
 use crate::frame_sink::EihFrameSink;
 use crate::hybrid_eval::acquire_external_contour_for_mode;
@@ -533,6 +532,55 @@ impl ImageCaches {
 /// Latest live eye-in-hand capture: time, image, assumed camera pose (H16).
 type EihFrame = (f64, Image<u8>, Isometry3<f64>);
 
+/// A Tier-3 relocalisation proposal in the evaluation loop, with the evaluation-only mark
+/// of the adversarial proposals the runner injects (scored, never shown to perception).
+#[derive(Clone, Debug)]
+struct RelocProposal {
+    proposal: GlobalPoseProposal,
+    is_synthetic_false: bool,
+}
+
+/// Synthesize a deliberately offset false global proposal (for adversarial gate tests).
+///
+/// Evaluation-side only: perception never produces one.
+fn make_adversarial_false_proposal(
+    prior_table_mm: &Curve,
+    shift_mm: [f64; 2],
+    rot_deg: f64,
+) -> vg_perception::Result<RelocProposal> {
+    let pts = prior_table_mm.points();
+    let n = pts.len().max(1) as f32;
+    let cx = pts.iter().map(|p| p.x).sum::<f32>() / n;
+    let cy = pts.iter().map(|p| p.y).sum::<f32>() / n;
+    let (s, c) = (rot_deg.to_radians() as f32).sin_cos();
+
+    let shifted: Vec<Point2f> = pts
+        .iter()
+        .map(|p| {
+            let rx = p.x - cx;
+            let ry = p.y - cy;
+            Point2f::new(
+                cx + rx * c - ry * s + shift_mm[0] as f32,
+                cy + rx * s + ry * c + shift_mm[1] as f32,
+            )
+        })
+        .collect();
+
+    let curve = if prior_table_mm.is_closed() {
+        Curve::closed(shifted)?
+    } else {
+        Curve::open(shifted)?
+    };
+    Ok(RelocProposal {
+        proposal: GlobalPoseProposal {
+            score: 0.91,
+            proposed_contour_table_mm: curve,
+            shift_table_mm: shift_mm,
+        },
+        is_synthetic_false: true,
+    })
+}
+
 /// The tier B image loop (E1 open loop, E2/E4/E6 contour following): external acquisition,
 /// eye-in-hand local / hierarchical / stereo edge tracking, slow Tier-3 global
 /// relocalisation with a geometric consistency gate, and scoring against the true SDF.
@@ -549,7 +597,7 @@ struct ImageMode {
     edge: ObsChannel<LocalEdgeObservation>,
     active_prior_curve: Option<Curve>,
     global_model: Option<GlobalContourModel>,
-    global: ObsChannel<GlobalPoseProposal>,
+    global: ObsChannel<RelocProposal>,
     global_timing: TimingPerturbations,
     global_period_s: f64,
     next_global_capture_s: f64,
@@ -741,7 +789,10 @@ impl ImageMode {
                     assumed_world_se3_camera: self.assumed_ext_cam,
                     status: ObservationStatus::Valid,
                     quality: f64::from(prop.score),
-                    payload: Some(prop),
+                    payload: Some(RelocProposal {
+                        proposal: prop,
+                        is_synthetic_false: false,
+                    }),
                 },
             );
         }
@@ -991,7 +1042,11 @@ impl ImageMode {
         let Some(g_env) = self.global.take_ready(t_sim) else {
             return Ok(());
         };
-        let Some(prop) = g_env.payload else {
+        let Some(RelocProposal {
+            proposal: prop,
+            is_synthetic_false,
+        }) = g_env.payload
+        else {
             return Ok(());
         };
         let Some((eih_cap_s, ref cur_eih_img, ref cur_cam_pose)) = self.latest_eih_frame else {
@@ -1027,7 +1082,7 @@ impl ImageMode {
                         || prop.shift_table_mm[0].hypot(prop.shift_table_mm[1]),
                         |(a, b)| f64::from((b.x - a.x).hypot(b.y - a.y)),
                     );
-                if prop.is_synthetic_false {
+                if is_synthetic_false {
                     self.recovery_event = Some(RecoveryEvent {
                         kind: RecoveryEventKind::Tier3GlobalProposalAccepted,
                         detail: "FALSE_PROPOSAL_ACCEPTED unexpectedly".to_owned(),

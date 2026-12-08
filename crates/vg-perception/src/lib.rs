@@ -9,7 +9,9 @@ pub mod laser3d;
 pub mod part_pose;
 pub mod prior;
 pub mod reacquire;
+mod segment;
 pub mod stereo;
+mod util;
 
 pub use error::{PerceptionError, Result};
 pub use external::{
@@ -25,8 +27,6 @@ pub use laser3d::{
     OverheadSeamPrior, check_overhead_stripe_consistency, localize_surface_from_overhead,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
-#[cfg(feature = "ml-bridge")]
-pub use prior::HttpPriorClient;
 pub use prior::{
     ClassicalOtsuProvider, FlattenConfig, GlareSuppressConfig, HybridAcquisitionOutcome,
     HybridPriorConfig, JsonFilePriorProvider, OutlineMatchPriorProvider, PriorProposal,
@@ -35,9 +35,8 @@ pub use prior::{
 };
 pub use reacquire::{
     GlobalContourModel, GlobalPoseProposal, GlobalVerifyOutcome, HierarchicalTrackOutcome,
-    ReacquireConfig, build_global_contour_model, find_global_proposal,
-    make_adversarial_false_proposal, shift_curve_table_mm, track_hierarchical_edge,
-    verify_global_proposal,
+    ReacquireConfig, build_global_contour_model, find_global_proposal, shift_curve_table_mm,
+    track_hierarchical_edge, verify_global_proposal,
 };
 pub use stereo::{
     CalibratedStereoPair, StereoCalibrationWatchdog, StereoContourAcquisition, StereoEdgeConfig,

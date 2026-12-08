@@ -1,0 +1,402 @@
+//! Glare-aware binocular edge tracking with a single-eye fallback.
+
+use nalgebra::{Isometry3, Point3, Vector3};
+use serde::{Deserialize, Serialize};
+use vg_core::frames::m_to_mm;
+use vg_core::{
+    CalibrationUncertainty, LocalEdgeObservation, ObservationStatus, OverlaySnapshot2D,
+    StereoDiagnostics, StereoEyeMode, StereoRigCalibration, TaskCovariance2D,
+};
+use vision_metrology::Image;
+use vision_metrology::curve::Curve;
+
+use crate::error::Result;
+use crate::eye_in_hand::{CameraEdgeTrack, LocalTrackerConfig, track_edge_on_plane};
+use crate::util::median_finite;
+
+use super::matching::collect_epipolar_curve_matches;
+use super::pair::CalibratedStereoPair;
+use super::watchdog::{StereoCalibrationWatchdog, StereoWatchdogConfig};
+
+/// Configuration for [`StereoEdgeTracker`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StereoEdgeConfig {
+    /// Per-eye subpixel edge tracker tuning.
+    pub local: LocalTrackerConfig,
+    /// Rolling epipolar residual watchdog tuning.
+    pub watchdog: StereoWatchdogConfig,
+    /// Assumed 1-sigma pixel localization noise (px).
+    pub pixel_sigma_px: f64,
+    /// Saturation fraction above which one eye triggers asymmetric clean-eye fallback.
+    pub max_eye_sat_frac: f64,
+    /// Minimum clean (unsaturated) edge stations required for an eye to count as clean.
+    pub min_clean_stations: usize,
+    /// Minimum stereo epipolar search depth (m).
+    pub z_min_m: f64,
+    /// Maximum stereo epipolar search depth (m).
+    pub z_max_m: f64,
+}
+
+impl Default for StereoEdgeConfig {
+    fn default() -> Self {
+        Self {
+            local: LocalTrackerConfig::default(),
+            watchdog: StereoWatchdogConfig::default(),
+            pixel_sigma_px: 0.15,
+            max_eye_sat_frac: 0.45,
+            min_clean_stations: 6,
+            z_min_m: 0.12,
+            z_max_m: 1.20,
+        }
+    }
+}
+
+/// Result from one [`StereoEdgeTracker::track`] update.
+#[derive(Clone, Debug)]
+pub struct StereoEdgeTrackOutcome {
+    /// Explicit observation status (`Valid`, `Lost`, or `OutOfView`).
+    pub status: ObservationStatus,
+    /// Scalar quality score in `[0, 1]`.
+    pub quality: f64,
+    /// Stereo-fused or fallback single-eye local edge observation.
+    pub observation: Option<LocalEdgeObservation>,
+    /// Updated arc length along the prior curve (mm).
+    pub updated_s_mm: f64,
+    /// Stereo matching, glare-fallback, and epipolar watchdog diagnostics.
+    pub diagnostics: StereoDiagnostics,
+    /// Left eye pixel overlay.
+    pub overlay_left: OverlaySnapshot2D,
+    /// Right eye pixel overlay.
+    pub overlay_right: OverlaySnapshot2D,
+}
+
+/// Stateful eye-in-hand stereo edge tracker with glare-aware asymmetric single-eye
+/// fallback and epipolar calibration monitoring.
+#[derive(Clone, Debug)]
+pub struct StereoEdgeTracker {
+    cfg: StereoEdgeConfig,
+    watchdog: StereoCalibrationWatchdog,
+    last_plane_world: Option<Isometry3<f64>>,
+}
+
+impl StereoEdgeTracker {
+    /// Create a new [`StereoEdgeTracker`] with optional initial verified 3D plane (`world_se3_plane`).
+    #[must_use]
+    pub fn new(cfg: StereoEdgeConfig, initial_plane_world: Option<Isometry3<f64>>) -> Self {
+        Self {
+            watchdog: StereoCalibrationWatchdog::new(cfg.watchdog),
+            cfg,
+            last_plane_world: initial_plane_world,
+        }
+    }
+
+    /// Borrow the epipolar calibration watchdog.
+    #[must_use]
+    pub const fn watchdog(&self) -> &StereoCalibrationWatchdog {
+        &self.watchdog
+    }
+
+    /// Borrow the latest verified 3D tracking plane in world coordinates.
+    #[must_use]
+    pub const fn last_plane_world(&self) -> Option<&Isometry3<f64>> {
+        self.last_plane_world.as_ref()
+    }
+
+    /// Track the local boundary in synchronized `img_left` / `img_right` wrist stereo images.
+    #[allow(clippy::too_many_arguments)]
+    pub fn track(
+        &mut self,
+        img_left: &Image<u8>,
+        img_right: &Image<u8>,
+        rig: &StereoRigCalibration,
+        assumed_world_se3_left: &Isometry3<f64>,
+        world_se3_table: &Isometry3<f64>,
+        prior_plane_mm: &Curve,
+        hint_s_mm: f64,
+        uncertainty: &CalibrationUncertainty,
+    ) -> Result<StereoEdgeTrackOutcome> {
+        let active_plane = self.last_plane_world.unwrap_or(*world_se3_table);
+        let assumed_world_se3_right = assumed_world_se3_left * rig.left_se3_right;
+
+        let track_l = track_edge_on_plane(
+            img_left,
+            &rig.left,
+            assumed_world_se3_left,
+            &active_plane,
+            uncertainty,
+            prior_plane_mm,
+            hint_s_mm,
+            &self.cfg.local,
+        )?;
+        let track_r = track_edge_on_plane(
+            img_right,
+            &rig.right,
+            &assumed_world_se3_right,
+            &active_plane,
+            uncertainty,
+            prior_plane_mm,
+            hint_s_mm,
+            &self.cfg.local,
+        )?;
+
+        let clean_l = is_eye_clean(&track_l, &self.cfg);
+        let clean_r = is_eye_clean(&track_r, &self.cfg);
+
+        match (clean_l, clean_r) {
+            (true, true) => {
+                self.fuse_binocular(rig, assumed_world_se3_left, &active_plane, track_l, track_r)
+            }
+            (true, false) => {
+                if track_r.saturated_station_frac < 0.05
+                    && track_r.outcome.status != ObservationStatus::OutOfView
+                {
+                    // Right eye had negligible glare and stayed in view yet lost the edge that the left
+                    // eye tracked cleanly: report an epipolar/extrinsic disagreement to the watchdog.
+                    self.watchdog
+                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
+                }
+                Ok(self.fallback_single_eye(
+                    StereoEyeMode::LeftOnly,
+                    track_l,
+                    track_r.outcome.overlay,
+                    true,
+                ))
+            }
+            (false, true) => {
+                if track_l.saturated_station_frac < 0.05
+                    && track_l.outcome.status != ObservationStatus::OutOfView
+                {
+                    self.watchdog
+                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
+                }
+                Ok(self.fallback_single_eye(
+                    StereoEyeMode::RightOnly,
+                    track_r,
+                    track_l.outcome.overlay,
+                    false,
+                ))
+            }
+            (false, false) => {
+                let both_oov = track_l.outcome.status == ObservationStatus::OutOfView
+                    && track_r.outcome.status == ObservationStatus::OutOfView;
+                Ok(StereoEdgeTrackOutcome {
+                    status: if both_oov {
+                        ObservationStatus::OutOfView
+                    } else {
+                        ObservationStatus::Lost
+                    },
+                    quality: 0.0,
+                    observation: None,
+                    updated_s_mm: hint_s_mm,
+                    diagnostics: StereoDiagnostics {
+                        eye_mode: StereoEyeMode::Binocular,
+                        watchdog_fault: self.watchdog.is_faulted(),
+                        ..StereoDiagnostics::default()
+                    },
+                    overlay_left: track_l.outcome.overlay,
+                    overlay_right: track_r.outcome.overlay,
+                })
+            }
+        }
+    }
+
+    fn fuse_binocular(
+        &mut self,
+        rig: &StereoRigCalibration,
+        assumed_world_se3_left: &Isometry3<f64>,
+        active_plane: &Isometry3<f64>,
+        track_l: CameraEdgeTrack,
+        track_r: CameraEdgeTrack,
+    ) -> Result<StereoEdgeTrackOutcome> {
+        let pair = CalibratedStereoPair::from_rig(rig, self.cfg.pixel_sigma_px)?;
+        let mut epi_errs = Vec::new();
+        let mut z_offsets_m = Vec::new();
+        let mut var_sum = [0.0_f64; 3];
+        if let (Some(curve_l), Some(curve_r)) = (&track_l.active_curve_px, &track_r.active_curve_px)
+        {
+            let matched = collect_epipolar_curve_matches(
+                &pair,
+                &track_l.clean_points_px,
+                curve_l,
+                curve_r,
+                self.cfg.z_min_m,
+                self.cfg.z_max_m,
+                2.5,
+            );
+            for c in &matched {
+                epi_errs.push(c.stereo_pt.epipolar_err_px);
+                var_sum[0] += c.stereo_pt.cov_total_m2[0][0];
+                var_sum[1] += c.stereo_pt.cov_total_m2[1][1];
+                var_sum[2] += c.stereo_pt.cov_total_m2[2][2];
+                let p_w = assumed_world_se3_left * Point3::from_slice(&c.stereo_pt.point_cam_m);
+                let p_plane = active_plane.inverse() * p_w;
+                z_offsets_m.push(p_plane.z);
+            }
+            if matched.len() < 4 {
+                // Probe wider epipolar residuals so large unmodeled pitch/roll drift (>2.5 px)
+                // still reaches the watchdog without contaminating `z_offsets_m`.
+                let wide_matched = collect_epipolar_curve_matches(
+                    &pair,
+                    &track_l.clean_points_px,
+                    curve_l,
+                    curve_r,
+                    self.cfg.z_min_m,
+                    self.cfg.z_max_m,
+                    35.0,
+                );
+                if wide_matched.len() >= 4 {
+                    epi_errs.clear();
+                    for c in &wide_matched {
+                        epi_errs.push(c.stereo_pt.epipolar_err_px);
+                    }
+                }
+            }
+        }
+
+        let valid_matches = epi_errs.len();
+        let median_epi = median_finite(epi_errs.iter().copied()).unwrap_or(0.0);
+        let max_epi = epi_errs.iter().copied().fold(0.0_f64, f64::max);
+        if valid_matches >= 4 {
+            self.watchdog.update(median_epi);
+            // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
+            if let Some(med_dz) = median_finite(z_offsets_m.iter().copied())
+                && med_dz.abs() < 0.05
+            {
+                let mut updated = *active_plane;
+                updated.translation.vector +=
+                    active_plane.rotation * Vector3::new(0.0, 0.0, 0.5 * med_dz);
+                self.last_plane_world = Some(updated);
+            }
+        }
+
+        let obs_l = track_l
+            .outcome
+            .observation
+            .expect("clean left track has observation");
+        let obs_r = track_r
+            .outcome
+            .observation
+            .expect("clean right track has observation");
+        let edge_pt = [
+            0.5 * (obs_l.edge_point_world_m[0] + obs_r.edge_point_world_m[0]),
+            0.5 * (obs_l.edge_point_world_m[1] + obs_r.edge_point_world_m[1]),
+            0.5 * (obs_l.edge_point_world_m[2] + obs_r.edge_point_world_m[2]),
+        ];
+        let tx = obs_l.tangent_world[0] + obs_r.tangent_world[0];
+        let ty = obs_l.tangent_world[1] + obs_r.tangent_world[1];
+        let t_norm = tx.hypot(ty).max(1e-12);
+        let tangent_world = [tx / t_norm, ty / t_norm];
+        let normal_world = [-tangent_world[1], tangent_world[0]];
+        let lateral_error_mm = 0.5 * (obs_l.lateral_error_mm + obs_r.lateral_error_mm);
+        let cov_l = obs_l.covariance.unwrap_or_default();
+        let cov_r = obs_r.covariance.unwrap_or_default();
+        let meas_lat = std::f64::consts::FRAC_1_SQRT_2
+            * 0.5
+            * (cov_l.measurement_sigma_lat_mm + cov_r.measurement_sigma_lat_mm);
+        let cal_lat = 0.5 * (cov_l.calibration_sigma_lat_mm + cov_r.calibration_sigma_lat_mm);
+        let meas_yaw = std::f64::consts::FRAC_1_SQRT_2
+            * 0.5
+            * (cov_l.measurement_sigma_yaw_deg + cov_r.measurement_sigma_yaw_deg);
+        let cal_yaw = 0.5 * (cov_l.calibration_sigma_yaw_deg + cov_r.calibration_sigma_yaw_deg);
+        let fused_cov = TaskCovariance2D {
+            var_lat_mm2: meas_lat.powi(2) + cal_lat.powi(2),
+            var_yaw_deg2: meas_yaw.powi(2) + cal_yaw.powi(2),
+            cov_lat_yaw: 0.5 * (cov_l.cov_lat_yaw + cov_r.cov_lat_yaw),
+            measurement_sigma_lat_mm: meas_lat,
+            calibration_sigma_lat_mm: cal_lat,
+            measurement_sigma_yaw_deg: meas_yaw,
+            calibration_sigma_yaw_deg: cal_yaw,
+            saturated_station_frac: 0.5
+                * (cov_l.saturated_station_frac + cov_r.saturated_station_frac),
+        };
+        let n_m = (valid_matches.max(1)) as f64;
+        let diagnostics = StereoDiagnostics {
+            eye_mode: StereoEyeMode::Binocular,
+            valid_matches,
+            median_epipolar_err_px: median_epi,
+            max_epipolar_err_px: max_epi,
+            plane_rms_mm: None,
+            pos_sigma_mm: [
+                m_to_mm((var_sum[0] / n_m).sqrt()),
+                m_to_mm((var_sum[1] / n_m).sqrt()),
+                m_to_mm((var_sum[2] / n_m).sqrt()),
+            ],
+            watchdog_fault: self.watchdog.is_faulted(),
+        };
+
+        Ok(StereoEdgeTrackOutcome {
+            status: ObservationStatus::Valid,
+            quality: 0.5 * (track_l.outcome.quality + track_r.outcome.quality),
+            observation: Some(LocalEdgeObservation {
+                edge_point_world_m: edge_pt,
+                tangent_world,
+                normal_world,
+                lateral_error_mm,
+                curvature_inv_mm: 0.5 * (obs_l.curvature_inv_mm + obs_r.curvature_inv_mm),
+                support: 0.5 * (obs_l.support + obs_r.support),
+                residual_rms_px: 0.5 * (obs_l.residual_rms_px + obs_r.residual_rms_px),
+                covariance: Some(fused_cov),
+                overlay: obs_l.overlay,
+                stereo: Some(diagnostics),
+            }),
+            updated_s_mm: 0.5 * (track_l.outcome.updated_s_mm + track_r.outcome.updated_s_mm),
+            diagnostics,
+            overlay_left: track_l.outcome.overlay,
+            overlay_right: track_r.outcome.overlay,
+        })
+    }
+
+    fn fallback_single_eye(
+        &self,
+        mode: StereoEyeMode,
+        clean_track: CameraEdgeTrack,
+        other_overlay: OverlaySnapshot2D,
+        clean_is_left: bool,
+    ) -> StereoEdgeTrackOutcome {
+        let mut obs = clean_track
+            .outcome
+            .observation
+            .expect("clean track has observation");
+        if let Some(ref mut cov) = obs.covariance {
+            cov.calibration_sigma_lat_mm *= 1.35;
+            cov.var_lat_mm2 =
+                cov.measurement_sigma_lat_mm.powi(2) + cov.calibration_sigma_lat_mm.powi(2);
+        }
+        let diagnostics = StereoDiagnostics {
+            eye_mode: mode,
+            valid_matches: 0,
+            median_epipolar_err_px: 0.0,
+            max_epipolar_err_px: 0.0,
+            plane_rms_mm: None,
+            pos_sigma_mm: [
+                obs.covariance.map_or(0.5, |c| c.var_lat_mm2.sqrt()),
+                obs.covariance.map_or(0.5, |c| c.var_lat_mm2.sqrt()),
+                obs.covariance
+                    .map_or(1.0, |c| 2.0 * c.calibration_sigma_lat_mm),
+            ],
+            watchdog_fault: self.watchdog.is_faulted(),
+        };
+        obs.stereo = Some(diagnostics);
+        let (overlay_left, overlay_right) = if clean_is_left {
+            (clean_track.outcome.overlay, other_overlay)
+        } else {
+            (other_overlay, clean_track.outcome.overlay)
+        };
+        StereoEdgeTrackOutcome {
+            status: ObservationStatus::Valid,
+            quality: clean_track.outcome.quality * 0.9,
+            observation: Some(obs),
+            updated_s_mm: clean_track.outcome.updated_s_mm,
+            diagnostics,
+            overlay_left,
+            overlay_right,
+        }
+    }
+}
+
+pub(super) fn is_eye_clean(track: &CameraEdgeTrack, cfg: &StereoEdgeConfig) -> bool {
+    track.outcome.status == ObservationStatus::Valid
+        && track.outcome.observation.is_some()
+        && track.saturated_station_frac <= cfg.max_eye_sat_frac
+        && track.clean_points_px.len() >= cfg.min_clean_stations
+}

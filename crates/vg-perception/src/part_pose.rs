@@ -29,7 +29,7 @@ use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
+use vision_metrology::contour::Connectivity;
 use vision_metrology::curve::Curve;
 use vision_metrology::fit::{FitConfig, fit_rigid, fit_similarity};
 use vision_metrology::measure::{EdgeTrackConfig, EdgeTrackTuning, EdgeTracker, PolaritySelect};
@@ -38,6 +38,7 @@ use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, th
 use vision_metrology::{Image, Point2f};
 
 use crate::error::{PerceptionError, Result};
+use crate::segment::{largest_unclipped_outer, simplified_ccw_curve};
 
 /// Nominal model of a planar part: its outline and the model points used as features.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -342,11 +343,7 @@ pub(crate) fn extract_refined_pixel_contour(
     let part_sized = |l: &&vision_metrology::segment::BoundaryLoop| {
         l.kind == LoopKind::Outer && l.signed_area().abs() >= cfg.min_area_px
     };
-    let selected = loops
-        .iter()
-        .filter(part_sized)
-        .filter(|l| !l.is_clipped())
-        .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()));
+    let selected = largest_unclipped_outer(&loops, cfg.min_area_px);
     let Some(selected) = selected else {
         return Err(if loops.iter().filter(part_sized).any(|l| l.is_clipped()) {
             PerceptionError::OutOfView("part contour is clipped by the image border".to_owned())
@@ -358,17 +355,7 @@ pub(crate) fn extract_refined_pixel_contour(
         });
     };
 
-    let staircase = Curve::closed(selected.points.clone())?;
-    let staircase = if staircase.signed_area().unwrap_or(0.0) < 0.0 {
-        staircase.reversed()
-    } else {
-        staircase
-    };
-    let kept = simplify_polyline_rdp(staircase.points(), cfg.rdp_eps_px);
-    let mut prior = Curve::closed(kept.iter().map(|&i| staircase.points()[i]).collect())?;
-    if prior.signed_area().unwrap_or(0.0) < 0.0 {
-        prior = prior.reversed();
-    }
+    let prior = simplified_ccw_curve(selected.points.clone(), cfg.rdp_eps_px)?;
 
     let base_cfg = EdgeTrackConfig::new(PolaritySelect::Rising);
     let rough_cfg = EdgeTrackConfig {

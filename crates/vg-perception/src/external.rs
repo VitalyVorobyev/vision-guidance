@@ -7,15 +7,17 @@ use vg_core::frames::mm_to_m;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::contour::{Connectivity, simplify_polyline_rdp};
+use vision_metrology::Image;
+use vision_metrology::contour::Connectivity;
 use vision_metrology::curve::{Curve, OffsetConfig, OffsetCurve, OffsetDefectKind};
 use vision_metrology::lsd::{LsdConfig, LsdDetector};
 use vision_metrology::measure::{EdgeTrackConfig, EdgeTrackTuning, EdgeTracker, PolaritySelect};
 use vision_metrology::metric::{Plane3, pixel_to_plane};
 use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary};
-use vision_metrology::{Image, Point2f};
 
 use crate::error::{PerceptionError, Result};
+use crate::segment::{ccw_closed_curve, is_unclipped_outer, largest_by_area, rdp_vertices};
+use crate::util::point_in_polygon;
 
 /// Metric straight-line segment extracted from an external camera image (E1) via
 /// `vision_metrology::lsd::LsdDetector` (an LSD-like gradient-region detector).
@@ -199,21 +201,6 @@ pub struct ExtractedContour {
     pub overlay: OverlaySnapshot2D,
 }
 
-fn point_in_poly(p: [f32; 2], poly: &[Point2f]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
-        if ((a.y > p[1]) != (b.y > p[1]))
-            && (p[0] < (b.x - a.x) * (p[1] - a.y) / (b.y - a.y + 1e-12) + a.x)
-        {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
 /// Extract an unknown planar contour from an external camera grayscale image using
 /// Otsu segmentation -> `boundaries_of_mask` -> RDP simplification -> two-pass
 /// `EdgeTracker` -> `Curve::to_plane` -> `Curve::offset`.
@@ -235,9 +222,7 @@ pub fn extract_unknown_contour(
     let clipped_loops = loops.iter().filter(|l| l.is_clipped()).count();
     let candidates: Vec<_> = loops
         .iter()
-        .filter(|l| {
-            l.kind == LoopKind::Outer && !l.is_clipped() && l.signed_area().abs() >= cfg.min_area_px
-        })
+        .filter(|l| is_unclipped_outer(l, cfg.min_area_px))
         .collect();
 
     if candidates.is_empty() {
@@ -252,7 +237,7 @@ pub fn extract_unknown_contour(
         if let Some(found) = candidates
             .iter()
             .copied()
-            .find(|l| point_in_poly(prompt, &l.points))
+            .find(|l| point_in_polygon(prompt, &l.points))
         {
             found
         } else if cfg.strict_hint {
@@ -262,33 +247,15 @@ pub fn extract_unknown_contour(
             )));
         } else {
             hint_missed_fallback = true;
-            candidates
-                .iter()
-                .copied()
-                .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
-                .expect("non-empty")
+            largest_by_area(candidates.iter().copied()).expect("non-empty")
         }
     } else {
-        candidates
-            .iter()
-            .copied()
-            .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
-            .expect("non-empty")
+        largest_by_area(candidates.iter().copied()).expect("non-empty")
     };
 
     let distractors_ignored = candidates.len().saturating_sub(1);
-    let staircase_px = Curve::closed(selected.points.clone())?;
-    let staircase_px = if staircase_px.signed_area().unwrap_or(0.0) < 0.0 {
-        staircase_px.reversed()
-    } else {
-        staircase_px
-    };
-
-    let kept_idx = simplify_polyline_rdp(staircase_px.points(), cfg.rdp_eps_px);
-    let mut prior = Curve::closed(kept_idx.iter().map(|&i| staircase_px.points()[i]).collect())?;
-    if prior.signed_area().unwrap_or(0.0) < 0.0 {
-        prior = prior.reversed();
-    }
+    let staircase_px = ccw_closed_curve(selected.points.clone())?;
+    let prior = ccw_closed_curve(rdp_vertices(&staircase_px, cfg.rdp_eps_px))?;
 
     // Two-pass closed EdgeTracker: free pass removes staircase polygon corners, second pass smooths.
     let base_cfg = EdgeTrackConfig::new(PolaritySelect::Rising);

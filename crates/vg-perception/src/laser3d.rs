@@ -10,16 +10,16 @@ use vg_core::{
     AssumedCalibration, CalibrationBridge, LaserJointKind, LocalSurfaceSeamObservation,
     ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
 };
-use vision_metrology::contour::Connectivity;
 use vision_metrology::laser::{LaserExtractConfig, LaserExtractor, ScanAxis};
 use vision_metrology::metric::{
     LaserProfileConfig, LaserProfilePoint, LaserProfileReject, Plane3, laser_line_to_profile,
     pixel_to_plane,
 };
-use vision_metrology::segment::{LoopKind, boundaries_of_mask, otsu_threshold, threshold_binary};
 use vision_metrology::{Image, Point2f};
 
 use crate::error::Result;
+use crate::segment::{largest_unclipped_outer, otsu_boundary_loops};
+use crate::util::upper_median_in_place;
 
 const fn default_max_profile_jump_m() -> f64 {
     0.012
@@ -132,11 +132,6 @@ pub struct CrossSensorWatchdogReading {
     pub fault: bool,
 }
 
-fn median_scalar(vals: &mut [f64]) -> f64 {
-    vals.sort_by(f64::total_cmp);
-    vals[vals.len() / 2]
-}
-
 fn filter_spatter_outliers<'a>(
     pts: &[Vector3<f64>],
     samples: &[&'a LaserProfilePoint],
@@ -219,9 +214,9 @@ fn filter_spatter_outliers<'a>(
             zs[k] = stage1_pts[j].z;
         }
         let med = Vector3::new(
-            median_scalar(&mut xs[..len]),
-            median_scalar(&mut ys[..len]),
-            median_scalar(&mut zs[..len]),
+            upper_median_in_place(&mut xs[..len]),
+            upper_median_in_place(&mut ys[..len]),
+            upper_median_in_place(&mut zs[..len]),
         );
         if (stage1_pts[i] - med).norm() <= max_jump_m {
             kept_pts.push(stage1_pts[i]);
@@ -895,14 +890,8 @@ pub fn localize_surface_from_overhead(
     assumed: &AssumedCalibration,
     nominal_panel_z_offset_m: f64,
 ) -> Result<Option<OverheadSeamPrior>> {
-    let thresh = otsu_threshold(image).max(70);
-    let mask = threshold_binary(image, thresh);
-    let loops = boundaries_of_mask(&mask, Connectivity::C8);
-    let Some(best_loop) = loops
-        .iter()
-        .filter(|l| l.kind == LoopKind::Outer && !l.is_clipped() && l.signed_area().abs() >= 200.0)
-        .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
-    else {
+    let loops = otsu_boundary_loops(image, 70);
+    let Some(best_loop) = largest_unclipped_outer(&loops, 200.0) else {
         return Ok(None);
     };
 
