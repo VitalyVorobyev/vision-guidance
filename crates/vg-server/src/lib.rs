@@ -27,8 +27,8 @@ use vg_eval::{
     CapturedEihFrame, ComparisonReport, ControllerMode, ExternalPriorMode, GuidanceLawKind,
     L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions, L4SceneInspection,
     L4StudyCatalog, LawVariant, MapMakerReport, MonteCarloReport, PoseReachMetrics,
-    PoseReachReport, PoseTolerance, PriorProposal, ScenarioConfig, ScenarioDescriptor,
-    ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, TaskPrompt, UncertaintyPolicy,
+    PoseReachReport, PoseTolerance, PriorProposal, ScenarioCategory, ScenarioConfig,
+    ScenarioDescriptor, ScenarioEvent, ScenarioId, ShapePreset, SweepPoint, TaskPrompt,
     build_closed_loop_config_for_l1_scene, build_g6_run_config_for_l4_scene, build_mapmaker_report,
     compare_logs, editable_preset, evaluate_live_prior_on_l1_scene,
     extract_external_overlay_for_run, inspect_l1_scene, inspect_l4_scene, l1_study_catalog,
@@ -413,6 +413,12 @@ pub struct RunRequest {
     pub part_elevation_mm: Option<f64>,
     /// Optional workpiece plane roll,pitch tilt `[roll_deg, pitch_deg]`.
     pub part_tilt_deg: Option<[f64; 2]>,
+    /// Enable the BoundMPC corridor speed governor; planar contour scenarios only.
+    #[serde(default)]
+    pub bound_mpc: Option<bool>,
+    /// Enable the FOV-safe reference governor; pose-reach (G1) scenarios only.
+    #[serde(default)]
+    pub fov_governor: Option<bool>,
 }
 
 /// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
@@ -1088,17 +1094,36 @@ fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiErro
             if let Some(est) = req.use_estimator {
                 pr.use_estimator = est;
             }
+            if let Some(gov) = req.fov_governor {
+                pr.fov_governor.enabled = gov;
+            }
+            if req.bound_mpc.is_some() {
+                return Err(ApiError::bad_request(
+                    "`bound_mpc` applies to planar contour scenarios only",
+                ));
+            }
             // A scalar delay override replaces the scenario's staged latency model.
             if req.delay_ms.is_some() {
                 cfg.timing.pipeline_latency = None;
             }
         }
         None => {
-            if req.guidance_law.is_some() || req.use_estimator.is_some() {
+            if req.guidance_law.is_some()
+                || req.use_estimator.is_some()
+                || req.fov_governor.is_some()
+            {
                 return Err(ApiError::bad_request(format!(
-                    "`guidance_law` / `use_estimator` apply to pose-reach (g1_*) scenarios only, not `{}`",
+                    "`guidance_law` / `use_estimator` / `fov_governor` apply to pose-reach (g1_*) scenarios only, not `{}`",
                     req.scenario
                 )));
+            }
+            if let Some(on) = req.bound_mpc {
+                if cfg.id.is_e5_laser() {
+                    return Err(ApiError::bad_request(
+                        "`bound_mpc` applies to planar contour scenarios only",
+                    ));
+                }
+                cfg.contour.bound_mpc.enabled = on;
             }
         }
     }
@@ -1526,8 +1551,21 @@ async fn health() -> Json<serde_json::Value> {
     }))
 }
 
-async fn scenarios() -> Json<Vec<ScenarioDescriptor>> {
-    Json(list_scenarios())
+/// Query of `GET /api/scenarios`.
+#[derive(Debug, Default, Deserialize)]
+struct ScenarioListQuery {
+    /// `regression` also lists the regression-set presets hidden from the Studio.
+    include: Option<String>,
+}
+
+async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<ScenarioDescriptor>> {
+    let with_regression = q.include.as_deref() == Some("regression");
+    Json(
+        list_scenarios()
+            .into_iter()
+            .filter(|d| with_regression || d.category == ScenarioCategory::Showcase)
+            .collect(),
+    )
 }
 
 async fn scenario_config_handler(
@@ -1721,14 +1759,6 @@ async fn compare_handler(
                 ..ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)
             },
         ),
-        Some("e4_uncertainty_ablation") => {
-            let mut base = ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation);
-            base.contour.uncertainty_policy = UncertaintyPolicy::Nominal;
-            (
-                base,
-                ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation),
-            )
-        }
         Some("e3_ekf_vs_no_ekf") => {
             let mut base = ScenarioConfig::preset(ScenarioId::E3DynamicConstantVelocity);
             base.contour.use_delay_filter = false;
@@ -1749,14 +1779,13 @@ async fn compare_handler(
             ScenarioConfig::preset(ScenarioId::E5LaserCalibMismatch),
             ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser),
         ),
-        Some("active_view_vs_fixed") => {
-            let mut base = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
-            base.contour.active_view.enabled = false;
-            base.gate.max_cross_track_rms_mm = Some(2.5);
-            (
-                base,
-                ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance),
-            )
+        Some("contour_bound_mpc") => {
+            let mut base = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+            base.object_motion = ObjectMotion::Static;
+            base.contour.nominal_speed_m_s = 0.065;
+            let mut cand = base.clone();
+            cand.contour.bound_mpc.enabled = true;
+            (base, cand)
         }
         Some("stereo_vs_mono_pose_reach") => {
             let mut base = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
@@ -1770,8 +1799,7 @@ async fn compare_handler(
             (base, cand)
         }
         Some("stereo_vs_mono_glare") => {
-            let mut base = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
-            base.contour.active_view.enabled = false;
+            let base = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
             let mut cand = base.clone();
             cand.stereo_rig = StereoRigMode::WristStereo;
             (base, cand)

@@ -1,9 +1,9 @@
-use vg_control::{AdaptiveIbvsConfig, BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
+use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_eval::{ScenarioConfig, ScenarioId, ShapePreset, run_pose_reach, run_scenario};
 
 #[test]
 fn t1_glare_covariance_is_well_calibrated_without_overconfidence() {
-    let glare_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
+    let glare_cfg = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
     let glare_log = run_scenario(&glare_cfg).unwrap();
     let glare_nees = glare_log.summary.nees_mean.expect("NEES populated");
     let glare_cov95 = glare_log
@@ -11,7 +11,7 @@ fn t1_glare_covariance_is_well_calibrated_without_overconfidence() {
         .uncertainty_coverage_95_pct
         .expect("Lat Cov95 populated");
     eprintln!(
-        "E4 active_glare T1: nees={glare_nees:.3} lat_cov95={glare_cov95:.1}% ct_rms={:.3}mm",
+        "E4 specular_glare T1: nees={glare_nees:.3} lat_cov95={glare_cov95:.1}% ct_rms={:.3}mm",
         glare_log.summary.cross_track_rms_mm
     );
     assert!(
@@ -48,33 +48,6 @@ fn f10_clock_sync_is_deterministic_and_zero_diff_when_zero() {
         diff > 1e-3,
         "30 ms clock-sync error on a moving workpiece should measurably affect tracking"
     );
-}
-
-#[test]
-fn lit008_adaptive_ibvs_converges_under_uncalibrated_hand_eye_mismatch() {
-    let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch);
-    cfg.calibration_mismatch.eih_dx_mm = 4.0;
-    cfg.calibration_mismatch.eih_dy_mm = -3.0;
-    cfg.calibration_mismatch.eih_dz_mm = 5.0;
-    cfg.calibration_mismatch.eih_dyaw_deg = 65.0;
-    let ibvs_gain = cfg.ibvs.gain;
-    let ibvs_damp = cfg.ibvs.interaction_damping;
-    if let Some(pr) = cfg.pose_reach.as_mut() {
-        pr.law = GuidanceLawKind::Ibvs;
-        pr.adaptive_ibvs = AdaptiveIbvsConfig {
-            enabled: true,
-            gain: ibvs_gain,
-            interaction_damping: ibvs_damp,
-            ..AdaptiveIbvsConfig::default()
-        };
-    }
-    let out = run_pose_reach(&cfg).unwrap();
-    let m = &out.report.metrics;
-    eprintln!(
-        "LIT-008 AdaptiveIBVS G1 65-deg mismatch: success={} pos={:.3}mm rot={:.3}deg",
-        m.success, m.final_pos_err_mm, m.final_rot_err_deg
-    );
-    assert!(m.success, "Adaptive IBVS failed: {:?}", m.failure_reasons);
 }
 
 #[test]

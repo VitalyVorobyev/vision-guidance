@@ -1,56 +1,8 @@
 use vg_core::FidelityTier;
 use vg_eval::{
     EmbeddedParityReport, ParityTolerance, ScenarioConfig, ScenarioId, compare_desktop_vs_device,
-    run_replay_dataset, run_scenario, write_synthetic_replay_dataset,
+    run_replay_dataset, write_synthetic_replay_dataset,
 };
-
-/// The active viewpoint passes its gate and sees less glare than the fixed view.
-///
-/// It does **not** reliably track better: over 10 seeds it beat the fixed view on cross-track
-/// RMS in 6/10 (flat model) and 1/10 (lit model, ADR 0012) — see
-/// `seed_studies::active_view_and_covariance_aware_win_rates`. The single-seed "beats the
-/// fixed view" claim this test used to assert was seed luck.
-#[test]
-fn active_viewpoint_reduces_glare_saturation() {
-    let mut fixed_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
-    fixed_cfg.contour.active_view.enabled = false;
-    fixed_cfg.gate.max_cross_track_rms_mm = Some(2.5);
-
-    let active_cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
-
-    let fixed_log = run_scenario(&fixed_cfg).expect("fixed view baseline");
-    let active_log = run_scenario(&active_cfg).expect("active view candidate");
-
-    let mean_quality = |log: &vg_core::ExperimentLog| -> f64 {
-        let vals: Vec<f64> = log
-            .steps
-            .iter()
-            .filter(|s| s.observation.seq.is_some())
-            .map(|s| s.observation.quality)
-            .collect();
-        vals.iter().sum::<f64>() / vals.len().max(1) as f64
-    };
-    let fixed_q = mean_quality(&fixed_log);
-    let active_q = mean_quality(&active_log);
-
-    println!(
-        "Active glare avoidance: fixed_ct_rms={:.3}mm (quality={:.3}) vs active_ct_rms={:.3}mm (quality={:.3})",
-        fixed_log.summary.cross_track_rms_mm,
-        fixed_q,
-        active_log.summary.cross_track_rms_mm,
-        active_q,
-    );
-
-    assert!(
-        active_log.summary.success,
-        "Active viewpoint failed acceptance gate: {:?}",
-        active_log.summary.failure_reasons
-    );
-    assert!(
-        active_q > fixed_q,
-        "expected higher glare-free observation quality ({active_q:.3} > {fixed_q:.3})"
-    );
-}
 
 /// Write a short tier B (synthetic image) run as a PNG replay dataset and replay it.
 ///

@@ -114,7 +114,7 @@ async fn post_run(app: &axum::Router, req: Value) -> Value {
 #[tokio::test]
 async fn scenario_metadata_describes_goal_criteria_and_pipeline_for_every_scenario() {
     let app = build_router(AppState::new(), None);
-    let (status, body) = get_json(&app, "/api/scenarios").await;
+    let (status, body) = get_json(&app, "/api/scenarios?include=regression").await;
     assert_eq!(status, StatusCode::OK);
     let scenarios: Vec<Value> = serde_json::from_slice(&body).unwrap();
     assert!(!scenarios.is_empty());
@@ -342,7 +342,7 @@ async fn post_json(app: &axum::Router, uri: &str, req: Value) -> (StatusCode, Va
 #[tokio::test]
 async fn pose_reach_scenarios_list_their_guidance_laws_and_tolerance() {
     let app = build_router(AppState::new(), None);
-    let (_, body) = get_json(&app, "/api/scenarios").await;
+    let (_, body) = get_json(&app, "/api/scenarios?include=regression").await;
     let scenarios: Vec<Value> = serde_json::from_slice(&body).unwrap();
 
     let g1: Vec<&Value> = scenarios
@@ -778,6 +778,25 @@ async fn run_config_executes_valid_config_and_rejects_invalid_config() {
 }
 
 #[tokio::test]
+async fn scenario_listing_shows_showcases_and_hides_the_regression_set_by_default() {
+    let app = build_router(AppState::new(), None);
+    let (_, body) = get_json(&app, "/api/scenarios").await;
+    let shown: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    assert!(shown.iter().all(|s| s["category"] == "showcase"));
+    assert!(
+        shown
+            .iter()
+            .any(|s| s["slug"] == "e4_eye_in_hand_contour_follow")
+    );
+    assert!(shown.iter().all(|s| s["slug"] != "e0_pbvs_converge"));
+
+    let (_, body) = get_json(&app, "/api/scenarios?include=regression").await;
+    let all: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    assert!(all.len() > shown.len());
+    assert!(all.iter().any(|s| s["category"] == "regression"));
+}
+
+#[tokio::test]
 async fn scenarios_endpoint_supports_gzip_compression() {
     let app = build_router(AppState::new(), None);
 
@@ -1165,4 +1184,44 @@ async fn l4_variant_transfer_catalog_scene_image_and_g6_guidance_work() {
             .contains("MEANDER-MAPMAKER")
     );
     assert!(!mm["findings"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn governor_toggles_reach_the_config_and_are_rejected_on_the_wrong_scenario_family() {
+    let app = build_router(AppState::new(), None);
+    let run = post_run(
+        &app,
+        serde_json::json!({ "scenario": "e4_eye_in_hand_contour_follow", "bound_mpc": true }),
+    )
+    .await;
+    assert_eq!(
+        run["log"]["config"]["contour"]["bound_mpc"]["enabled"],
+        true
+    );
+
+    for (scenario, field) in [
+        ("g1_pose_reach_nominal", "bound_mpc"),
+        ("e4_eye_in_hand_contour_follow", "fov_governor"),
+        ("e5_tilted_plane_laser", "bound_mpc"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/run")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "scenario": scenario, field: true }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "{scenario} + {field}"
+        );
+    }
 }

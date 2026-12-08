@@ -4,7 +4,6 @@ use crate::pose_reach::{PoseReachSpec, PoseTolerance, StartPoseBox};
 use serde::{Deserialize, Serialize};
 use vg_control::{
     ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
-    UncertaintyPolicy,
 };
 use vg_core::frames::mm_to_m;
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
@@ -60,15 +59,17 @@ impl Default for LaserRunConfig {
     }
 }
 
-/// Distinguishes flagship research experiments from engineering/regression suite presets.
+/// Where a preset is used: shown in the Studio, or run only by the regression set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioCategory {
-    /// Primary research / demonstration experiment.
+    /// Practical guidance demonstration listed in the Studio.
     #[default]
-    Experiment,
-    /// Sanity, baseline, or engineering regression suite preset.
-    RegressionSuite,
+    #[serde(alias = "experiment")]
+    Showcase,
+    /// Baseline, gate, ablation or stress preset run by `vg-cli regress`; hidden from the Studio.
+    #[serde(alias = "regression_suite")]
+    Regression,
 }
 
 /// Procedural workpiece shape preset for tier B (synthetic image) experiments.
@@ -162,8 +163,14 @@ pub enum ScenarioId {
     E4PhotometricCrossPolarized,
     /// E4 harsh baseline: servo lag, command delay, staged latency, and Markov burst loss.
     E4ServoLagBurstLoss,
-    /// E4 uncertainty ablation: glare & low contrast controlled with CovarianceAware policy.
-    E4UncertaintyAblation,
+    /// E4: Fixed-view planar contour following under directional specular glare lobes
+    /// (`T1` glare covariance calibration and stereo-glare baseline). Accepts the removed
+    /// active-view IDs `e4_active_glare_avoidance` / `e5_active_glare_avoidance` on input.
+    #[serde(
+        alias = "e4_active_glare_avoidance",
+        alias = "e5_active_glare_avoidance"
+    )]
+    E4SpecularGlare,
     /// E5: Calibrated 3D laser-stripe surface & V-groove seam following on a tilted 3D plane.
     E5TiltedPlaneLaser,
     /// E5: Calibrated 3D laser-stripe seam following over a curved cylindrical panel (zero normal flips).
@@ -186,11 +193,6 @@ pub enum ScenarioId {
     E5CrossSensorCalibWatchdog,
     /// E5 regression (F15): Moving panel with specular ghost reflection and weld spatter blobs.
     E5SpatterAndMovingSeam,
-    /// E4: Planar contour following with active 2-DOF camera tilt (<=15 deg cone) to avoid
-    /// directional specular glare. Built from the E4 planar preset; it is not a laser/3D run.
-    /// Accepts the legacy ID `e5_active_glare_avoidance` on input.
-    #[serde(alias = "e5_active_glare_avoidance")]
-    E4ActiveGlareAvoidance,
     /// E6: Prior-guided acquisition of a moved (translated/rotated) plate from a simulated
     /// truth-perturbed coarse prior, then closed-loop offset-path following. There is no teach
     /// phase. Accepts the legacy ID `e6_teach_repeat_rigid` on input.
@@ -239,7 +241,7 @@ impl ScenarioId {
             Self::E4PhotometricMetallicGlare => "e4_photometric_metallic_glare",
             Self::E4PhotometricCrossPolarized => "e4_photometric_cross_polarized",
             Self::E4ServoLagBurstLoss => "e4_servo_lag_burst_loss",
-            Self::E4UncertaintyAblation => "e4_uncertainty_ablation",
+            Self::E4SpecularGlare => "e4_specular_glare",
             Self::E5TiltedPlaneLaser => "e5_tilted_plane_laser",
             Self::E5CurvedSurfaceSeam => "e5_curved_surface_seam",
             Self::E5LaserCalibMismatch => "e5_laser_calib_mismatch",
@@ -251,7 +253,6 @@ impl ScenarioId {
             Self::E5OverheadGuidedLaserLock => "e5_overhead_guided_laser_lock",
             Self::E5CrossSensorCalibWatchdog => "e5_cross_sensor_calib_watchdog",
             Self::E5SpatterAndMovingSeam => "e5_spatter_and_moving_seam",
-            Self::E4ActiveGlareAvoidance => "e4_active_glare_avoidance",
             Self::E6PriorGuidedAcquisitionMoved => "e6_prior_guided_acquisition_moved",
             Self::E6PriorGuidedAcquisitionScaled => "e6_prior_guided_acquisition_scaled",
             Self::G1PoseReachReference => "g1_pose_reach_reference",
@@ -264,8 +265,9 @@ impl ScenarioId {
 
     /// Legacy slugs still accepted on input (CLI, HTTP API, JSON) and the canonical slug
     /// each one maps to. [`Self::slug`] never returns a legacy slug.
-    pub const LEGACY_SLUGS: [(&'static str, &'static str); 3] = [
-        ("e5_active_glare_avoidance", "e4_active_glare_avoidance"),
+    pub const LEGACY_SLUGS: [(&'static str, &'static str); 4] = [
+        ("e4_active_glare_avoidance", "e4_specular_glare"),
+        ("e5_active_glare_avoidance", "e4_specular_glare"),
         ("e6_teach_repeat_rigid", "e6_prior_guided_acquisition_moved"),
         (
             "e6_teach_repeat_variant",
@@ -296,7 +298,9 @@ impl ScenarioId {
             "e4_photometric_metallic_glare" => Some(Self::E4PhotometricMetallicGlare),
             "e4_photometric_cross_polarized" => Some(Self::E4PhotometricCrossPolarized),
             "e4_servo_lag_burst_loss" => Some(Self::E4ServoLagBurstLoss),
-            "e4_uncertainty_ablation" => Some(Self::E4UncertaintyAblation),
+            "e4_specular_glare" | "e4_active_glare_avoidance" | "e5_active_glare_avoidance" => {
+                Some(Self::E4SpecularGlare)
+            }
             "e5_tilted_plane_laser" => Some(Self::E5TiltedPlaneLaser),
             "e5_curved_surface_seam" => Some(Self::E5CurvedSurfaceSeam),
             "e5_laser_calib_mismatch" => Some(Self::E5LaserCalibMismatch),
@@ -308,9 +312,6 @@ impl ScenarioId {
             "e5_overhead_guided_laser_lock" => Some(Self::E5OverheadGuidedLaserLock),
             "e5_cross_sensor_calib_watchdog" => Some(Self::E5CrossSensorCalibWatchdog),
             "e5_spatter_and_moving_seam" => Some(Self::E5SpatterAndMovingSeam),
-            "e4_active_glare_avoidance" | "e5_active_glare_avoidance" => {
-                Some(Self::E4ActiveGlareAvoidance)
-            }
             "e6_prior_guided_acquisition_moved" | "e6_teach_repeat_rigid" => {
                 Some(Self::E6PriorGuidedAcquisitionMoved)
             }
@@ -1119,6 +1120,55 @@ impl ScenarioConfig {
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
+            ScenarioId::E4SpecularGlare => {
+                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
+                base.id = id;
+                base.seed = 505;
+                base.duration_s = 3.8;
+                base.object_motion = ObjectMotion::Static;
+                base.render = RenderConfig {
+                    bg_dn: 90.0,
+                    fg_dn: 150.0,
+                    edge_sigma_mm: 0.34,
+                    grad_x_dn_per_m: 25.0,
+                    noise_std_dn: 5.0,
+                    occlusion_rect_px: None,
+                    fg_texture_amp_dn: 6.0,
+                    bg_texture_amp_dn: 5.0,
+                    texture_freq_per_mm: 0.18,
+                    glare_spots: vec![
+                        GlareSpot {
+                            center_obj_mm: [6.0, 56.0],
+                            radius_mm: 8.0,
+                            peak_dn: 220.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                        GlareSpot {
+                            center_obj_mm: [30.0, 40.0],
+                            radius_mm: 15.0,
+                            peak_dn: 360.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                        GlareSpot {
+                            center_obj_mm: [44.5, 8.0],
+                            radius_mm: 15.0,
+                            peak_dn: 360.0,
+                            specular_lobe_rad: Some(0.055),
+                        },
+                    ],
+                    motion_blur_samples: 2,
+                    shading: Shading::Lit,
+                    photometric: Default::default(),
+                };
+                base.gate = AcceptanceGate {
+                    max_cross_track_rms_mm: Some(0.90),
+                    max_final_pos_mm: None,
+                    max_yaw_rms_deg: Some(10.0),
+                    max_standoff_rms_mm: None,
+                    expect_stopped: false,
+                };
+                base
+            }
             ScenarioId::E4ServoLagBurstLoss => Self {
                 id,
                 seed: 405,
@@ -1152,44 +1202,6 @@ impl ScenarioConfig {
                 },
                 ..Self::preset(ScenarioId::E4EyeInHandContourFollow)
             },
-            ScenarioId::E4UncertaintyAblation => {
-                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
-                base.id = id;
-                base.seed = 406;
-                base.object_motion = ObjectMotion::Static;
-                base.contour.uncertainty_policy = UncertaintyPolicy::CovarianceAware;
-                base.contour.prior_sigma_lat_mm = 0.9;
-                base.contour.uncertainty_slowdown_per_mm = 1.2;
-                base.render = RenderConfig {
-                    bg_dn: 80.0,
-                    fg_dn: 130.0,
-                    edge_sigma_mm: 0.34,
-                    grad_x_dn_per_m: 30.0,
-                    noise_std_dn: 8.5,
-                    occlusion_rect_px: None,
-                    fg_texture_amp_dn: 9.0,
-                    bg_texture_amp_dn: 7.0,
-                    texture_freq_per_mm: 0.18,
-                    glare_spots: vec![
-                        GlareSpot {
-                            center_obj_mm: [34.0, 35.0],
-                            radius_mm: 7.5,
-                            peak_dn: 235.0,
-                            specular_lobe_rad: None,
-                        },
-                        GlareSpot {
-                            center_obj_mm: [44.0, 5.0],
-                            radius_mm: 7.5,
-                            peak_dn: 235.0,
-                            specular_lobe_rad: None,
-                        },
-                    ],
-                    motion_blur_samples: 3,
-                    shading: Shading::Lit,
-                    photometric: Default::default(),
-                };
-                base
-            }
             ScenarioId::E5TiltedPlaneLaser => {
                 let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
                 base.id = id;
@@ -1384,58 +1396,6 @@ impl ScenarioConfig {
                     max_final_pos_mm: None,
                     max_yaw_rms_deg: Some(3.5),
                     max_standoff_rms_mm: Some(1.0),
-                    expect_stopped: false,
-                };
-                base
-            }
-            ScenarioId::E4ActiveGlareAvoidance => {
-                let mut base = Self::preset(ScenarioId::E4EyeInHandContourFollow);
-                base.id = id;
-                base.seed = 505;
-                base.duration_s = 3.8;
-                base.object_motion = ObjectMotion::Static;
-                base.contour.uncertainty_policy = UncertaintyPolicy::CovarianceAware;
-                base.contour.prior_sigma_lat_mm = 0.6;
-                base.contour.active_view.enabled = true;
-                base.render = RenderConfig {
-                    bg_dn: 90.0,
-                    fg_dn: 150.0,
-                    edge_sigma_mm: 0.34,
-                    grad_x_dn_per_m: 25.0,
-                    noise_std_dn: 5.0,
-                    occlusion_rect_px: None,
-                    fg_texture_amp_dn: 6.0,
-                    bg_texture_amp_dn: 5.0,
-                    texture_freq_per_mm: 0.18,
-                    glare_spots: vec![
-                        GlareSpot {
-                            center_obj_mm: [6.0, 56.0],
-                            radius_mm: 8.0,
-                            peak_dn: 220.0,
-                            specular_lobe_rad: Some(0.055),
-                        },
-                        GlareSpot {
-                            center_obj_mm: [30.0, 40.0],
-                            radius_mm: 15.0,
-                            peak_dn: 360.0,
-                            specular_lobe_rad: Some(0.055),
-                        },
-                        GlareSpot {
-                            center_obj_mm: [44.5, 8.0],
-                            radius_mm: 15.0,
-                            peak_dn: 360.0,
-                            specular_lobe_rad: Some(0.055),
-                        },
-                    ],
-                    motion_blur_samples: 2,
-                    shading: Shading::Lit,
-                    photometric: Default::default(),
-                };
-                base.gate = AcceptanceGate {
-                    max_cross_track_rms_mm: Some(0.90),
-                    max_final_pos_mm: None,
-                    max_yaw_rms_deg: Some(10.0),
-                    max_standoff_rms_mm: None,
                     expect_stopped: false,
                 };
                 base
@@ -1681,26 +1641,18 @@ fn scenario_headers() -> Vec<ScenarioHeader> {
             default_controller: ControllerMode::ContourClosedLoop,
         },
         ScenarioHeader {
+            id: ScenarioId::E4SpecularGlare,
+            slug: ScenarioId::E4SpecularGlare.slug().to_owned(),
+            title: "E4: Fixed View Under Specular Glare".to_owned(),
+            description: "Fixed perpendicular eye-in-hand view following a static contour through three directional specular glare lobes; glare stations are rejected and the covariance is inflated (T1).".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            default_controller: ControllerMode::ContourClosedLoop,
+        },
+        ScenarioHeader {
             id: ScenarioId::E4ServoLagBurstLoss,
             slug: ScenarioId::E4ServoLagBurstLoss.slug().to_owned(),
             title: "E4: Servo Lag & Burst Loss Baseline".to_owned(),
             description: "Staged pipeline latency, Markov burst frame drops, 35 ms servo lag, and 2-step command delay.".to_owned(),
-            fidelity: FidelityTier::SyntheticImage,
-            default_controller: ControllerMode::ContourClosedLoop,
-        },
-        ScenarioHeader {
-            id: ScenarioId::E4UncertaintyAblation,
-            slug: ScenarioId::E4UncertaintyAblation.slug().to_owned(),
-            title: "E4: Covariance-Aware Glare Control".to_owned(),
-            description: "Boundary glare saturation filtering + propagated TaskCovariance2D controlling speed, gain, and Mahalanobis gating.".to_owned(),
-            fidelity: FidelityTier::SyntheticImage,
-            default_controller: ControllerMode::ContourClosedLoop,
-        },
-        ScenarioHeader {
-            id: ScenarioId::E4ActiveGlareAvoidance,
-            slug: ScenarioId::E4ActiveGlareAvoidance.slug().to_owned(),
-            title: "E4: Active Viewpoint Glare Avoidance".to_owned(),
-            description: "Modulates redundant camera pitch/roll inside a <=15 deg incidence cone to dodge directional specular glare lobes.".to_owned(),
             fidelity: FidelityTier::SyntheticImage,
             default_controller: ControllerMode::ContourClosedLoop,
         },
@@ -1969,8 +1921,7 @@ impl ScenarioId {
             | Self::E4PhotometricMetallicGlare
             | Self::E4PhotometricCrossPolarized
             | Self::E4ServoLagBurstLoss
-            | Self::E4UncertaintyAblation
-            | Self::E4ActiveGlareAvoidance => "E4",
+            | Self::E4SpecularGlare => "E4",
             Self::E5TiltedPlaneLaser
             | Self::E5CurvedSurfaceSeam
             | Self::E5LaserCalibMismatch
@@ -1991,49 +1942,48 @@ impl ScenarioId {
         }
     }
 
-    /// Classify this preset into flagship research experiments vs. regression/sanity suite.
+    /// Whether the preset is a Studio showcase or a regression-set member.
     #[must_use]
     pub const fn category(self) -> ScenarioCategory {
         match self {
-            Self::E0PbvsConverge
-            | Self::E0IbvsConverge
-            | Self::E0LineFollowDisturbance
-            | Self::E0CalibrationMismatch
-            | Self::E0LostObservationStop
-            | Self::E1ExternalLineOpenLoop
+            Self::E1ExternalLineOpenLoop
             | Self::E2UnknownContourSuite
-            | Self::E2HybridTexturedAblation
-            | Self::E4OpenLoopBaseline
-            | Self::E4OcclusionHoldStop
-            | Self::E4PhotometricMetallicGlare
-            | Self::E4UncertaintyAblation
-            | Self::E5GrazingRayGuard
-            | Self::E5SpatterAndMovingSeam
-            | Self::G1PoseReachReference => ScenarioCategory::RegressionSuite,
-            Self::E3DynamicConstantVelocity
+            | Self::E3DynamicConstantVelocity
             | Self::E3DynamicSinusoidal
             | Self::E3MultirateOcclusionRecovery
-            | Self::E3FalseProposalRejection
             | Self::E4EyeInHandContourFollow
-            | Self::E4HarshPhotometric
             | Self::E4PhotometricCrossPolarized
-            | Self::E4ServoLagBurstLoss
-            | Self::E4ActiveGlareAvoidance
             | Self::E5TiltedPlaneLaser
             | Self::E5CurvedSurfaceSeam
-            | Self::E5LaserCalibMismatch
             | Self::E5LapJointLaser
             | Self::E5FilletCornerLaser
             | Self::E5VariableGapAdaptiveSpeed
             | Self::E5BlindSearchAndLock
             | Self::E5OverheadGuidedLaserLock
             | Self::E5CrossSensorCalibWatchdog
-            | Self::E6PriorGuidedAcquisitionMoved
-            | Self::E6PriorGuidedAcquisitionScaled
+            | Self::E5SpatterAndMovingSeam
             | Self::G1PoseReachNominal
             | Self::G1PoseReachCalibMismatch
-            | Self::G1PoseReachLatency
-            | Self::G1PoseReachWideStart => ScenarioCategory::Experiment,
+            | Self::G1PoseReachWideStart => ScenarioCategory::Showcase,
+            Self::E0PbvsConverge
+            | Self::E0IbvsConverge
+            | Self::E0LineFollowDisturbance
+            | Self::E0CalibrationMismatch
+            | Self::E0LostObservationStop
+            | Self::E2HybridTexturedAblation
+            | Self::E3FalseProposalRejection
+            | Self::E4OpenLoopBaseline
+            | Self::E4OcclusionHoldStop
+            | Self::E4HarshPhotometric
+            | Self::E4PhotometricMetallicGlare
+            | Self::E4ServoLagBurstLoss
+            | Self::E4SpecularGlare
+            | Self::E5LaserCalibMismatch
+            | Self::E5GrazingRayGuard
+            | Self::E6PriorGuidedAcquisitionMoved
+            | Self::E6PriorGuidedAcquisitionScaled
+            | Self::G1PoseReachReference
+            | Self::G1PoseReachLatency => ScenarioCategory::Regression,
         }
     }
 }
@@ -2552,15 +2502,6 @@ fn contour_controller_stage(cfg: &ScenarioConfig) -> PipelineStage {
         "Moves along the contour at up to {} mm/s with lateral, yaw and stand-off feedback from the latest edge observation",
         fmt_num(c.nominal_speed_m_s * 1e3)
     );
-    if c.uncertainty_policy != UncertaintyPolicy::Nominal {
-        detail.push_str("; slows down and gates measurements using their propagated covariance");
-    }
-    if c.active_view.enabled {
-        detail.push_str(&format!(
-            "; tilts the camera by up to {}° to steer away from glare",
-            fmt_num(c.active_view.max_tilt_rad.to_degrees())
-        ));
-    }
     detail.push_str("; holds, then latches a stop, if observations are lost.");
     PipelineStage {
         stage: PipelineStageKind::Controller,
@@ -2857,8 +2798,8 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         ScenarioId::E4ServoLagBurstLoss => {
             "Trace a contour, including a mid-run workpiece shift, with a sluggish, delayed robot and a camera pipeline that adds latency and drops frames in bursts. Commands act late and measurements arrive late or not at all, which makes the feedback loop harder to keep stable and accurate."
         }
-        ScenarioId::E4UncertaintyAblation => {
-            "Trace a contour whose edge is partly washed out by glare and heavy image noise. The controller uses the estimated measurement uncertainty to slow down and to discount doubtful measurements instead of trusting every reading equally."
+        ScenarioId::E4SpecularGlare => {
+            "Follow a static contour with a fixed, perpendicular wrist camera while three directional specular lobes wash out parts of the edge. Saturated stations are rejected and the reported covariance is inflated, so the check is whether tracking and its stated uncertainty stay honest through the glare."
         }
         ScenarioId::E5TiltedPlaneLaser => {
             "Follow a V-groove seam on a tilted plane using a laser line and the wrist camera, keeping a fixed distance and looking straight onto the surface. The surface orientation is not given: it has to be estimated from the triangulated laser profiles while moving in all six axes."
@@ -2892,9 +2833,6 @@ const fn scenario_goal(id: ScenarioId) -> &'static str {
         }
         ScenarioId::E5SpatterAndMovingSeam => {
             "Track a drifting, rotating tilted V-groove seam under specular ghost stripe reflections and bright spatter blobs using 3D spatial median outlier filtering."
-        }
-        ScenarioId::E4ActiveGlareAvoidance => {
-            "Trace a flat contour where direction-dependent specular glare washes out parts of the edge. The robot may tilt its camera within a small cone to change the viewing angle and move the glare away from the edge while still following the contour."
         }
         ScenarioId::E6PriorGuidedAcquisitionMoved => {
             "Trace a path at a fixed offset from the outline of a plate that has been moved and rotated to a new position. There is no separate teach run here: a simulated coarse prior roughly marks the part, sub-pixel edge refinement recovers its outline, and live wrist-camera feedback keeps the tool on the offset path."
@@ -3007,8 +2945,14 @@ mod tests {
     }
 
     #[test]
-    fn active_glare_scenario_is_a_planar_e4_run_not_a_laser_run() {
-        let id = ScenarioId::E4ActiveGlareAvoidance;
+    fn removed_active_glare_ids_resolve_to_the_fixed_view_glare_scene() {
+        for slug in ["e4_active_glare_avoidance", "e5_active_glare_avoidance"] {
+            assert_eq!(
+                ScenarioId::from_slug(slug),
+                Some(ScenarioId::E4SpecularGlare)
+            );
+        }
+        let id = ScenarioId::E4SpecularGlare;
         assert_eq!(id.experiment(), "E4");
         assert!(!id.is_e5_laser());
     }
@@ -3029,8 +2973,8 @@ mod tests {
     #[test]
     fn all_presets_pass_validation_and_category_partitions() {
         let all = list_scenarios();
-        let mut n_exp = 0usize;
-        let mut n_suite = 0usize;
+        let mut n_showcase = 0usize;
+        let mut n_regression = 0usize;
         for d in &all {
             let cfg = ScenarioConfig::preset(d.id);
             assert!(
@@ -3039,22 +2983,22 @@ mod tests {
                 d.slug
             );
             match d.category {
-                ScenarioCategory::Experiment => n_exp += 1,
-                ScenarioCategory::RegressionSuite => n_suite += 1,
+                ScenarioCategory::Showcase => n_showcase += 1,
+                ScenarioCategory::Regression => n_regression += 1,
             }
         }
-        assert!(n_exp > 0 && n_suite > 0);
+        assert_eq!((n_showcase, n_regression), (19, 19));
         assert_eq!(
             ScenarioId::E5TiltedPlaneLaser.category(),
-            ScenarioCategory::Experiment
+            ScenarioCategory::Showcase
         );
         assert_eq!(
             ScenarioId::E5GrazingRayGuard.category(),
-            ScenarioCategory::RegressionSuite
+            ScenarioCategory::Regression
         );
         assert_eq!(
             ScenarioId::E0PbvsConverge.category(),
-            ScenarioCategory::RegressionSuite
+            ScenarioCategory::Regression
         );
     }
 

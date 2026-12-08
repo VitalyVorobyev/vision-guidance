@@ -12,6 +12,7 @@ pub mod learned_study;
 pub mod mapmaker;
 pub mod metrics;
 pub mod pose_reach;
+pub mod regression;
 pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
@@ -66,6 +67,10 @@ pub use pose_reach::{
     PoseTolerance, Quantiles, StartPoseBox, TrialRecord, format_monte_carlo_markdown,
     run_pose_reach, run_pose_reach_monte_carlo, run_pose_reach_with_sink, sample_draw,
 };
+pub use regression::{
+    REGRESSION_SCHEMA, RegressionCase, RegressionDiff, RegressionOptions, RegressionReport,
+    RegressionTolerance, compare_regression, format_regression_markdown, run_regression,
+};
 pub use replay_dataset::{
     ReplayComparisonSummary, ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry,
     compare_replay_logs, run_replay_dataset, write_synthetic_replay_dataset,
@@ -98,7 +103,7 @@ pub use variant_transfer::{
     evaluate_l4_study, format_l4_markdown, inspect_l4_scene, l4_catalog, l4_reference_and_variants,
     write_l4_variant_spec,
 };
-pub use vg_control::{GuidanceLawKind, UncertaintyPolicy};
+pub use vg_control::GuidanceLawKind;
 pub use vg_core::StereoRigMode;
 pub use vg_perception::{PriorProposal, TaskPrompt};
 pub use vg_sim::{Shading, StereoCalibrationMismatch};

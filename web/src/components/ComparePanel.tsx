@@ -12,11 +12,6 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare image-driven eye-in-hand feedback against open-loop under step disturbance",
   },
   {
-    value: "e4_uncertainty_ablation",
-    label: "E4: Nominal vs Covariance-Aware",
-    tooltip: "Compare nominal feedback vs covariance-aware speed/gain/Mahalanobis control under glare",
-  },
-  {
     value: "e3_ekf_vs_no_ekf",
     label: "E3: Delayed vs Delay Filter",
     tooltip: "Compare uncompensated 40 ms delayed feedback against linear edge filter velocity feedforward on a moving part",
@@ -32,9 +27,9 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare calibrated 3D laser-stripe surface following against unmodeled laser-plane tilt/offset",
   },
   {
-    value: "active_view_vs_fixed",
-    label: "E4: Active Viewpoint vs Fixed",
-    tooltip: "Compare redundant 2-DOF active camera tilt against fixed perpendicular view under directional specular glare",
+    value: "contour_bound_mpc",
+    label: "E4: BoundMPC vs Plain Follower",
+    tooltip: "Compare the plain contour follower against the corridor-bounded predictive speed governor (BoundMPC) at 65 mm/s",
   },
   {
     value: "stereo_vs_mono_pose_reach",

@@ -1,6 +1,6 @@
 /**
- * Visual scenario browser: Curated Experiments vs. Regression Suite, searchable, with visual
- * sensor/workpiece schematics and concise pass-gate / pipeline badges.
+ * Visual scenario browser over the Studio showcases (the regression set is hidden by the
+ * server), searchable, with sensor/workpiece schematics and pass-gate / pipeline badges.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,14 +12,11 @@ import {
   FIDELITY_NAME,
   FIDELITY_TAG,
   experimentOf,
-  filterByBucket,
   filterScenarios,
   flatOrder,
   groupScenarios,
   moveHighlight,
-  scenarioBucket,
   shortTitle,
-  type ScenarioBucket,
 } from "../lib/scenarioBrowser";
 import type { ScenarioDescriptor } from "../types/api";
 import { ScenarioSchematic } from "./WorkpieceGlyph";
@@ -48,9 +45,6 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] text-fg-muted">{experimentOf(sc)}</span>
           <Badge tone="info">{FIDELITY_NAME[sc.fidelity] ?? sc.fidelity}</Badge>
-          <Badge tone="normal">
-            {scenarioBucket(sc) === "curated" ? "Experiment" : "Suite check"}
-          </Badge>
         </div>
         <h3 className="mt-1 text-sm font-semibold text-fg">{shortTitle(sc)}</h3>
       </div>
@@ -103,12 +97,6 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
   );
 }
 
-const BUCKET_OPTIONS: { id: ScenarioBucket; label: string }[] = [
-  { id: "curated", label: "Experiments" },
-  { id: "suite", label: "Suite" },
-  { id: "all", label: "All" },
-];
-
 export function ScenarioBrowser() {
   const open = useViewStore((s) => s.browserOpen);
   const setOpen = useViewStore((s) => s.setBrowserOpen);
@@ -116,7 +104,6 @@ export function ScenarioBrowser() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const selectScenario = useGuidanceStore((s) => s.selectScenario);
 
-  const [bucket, setBucket] = useState<ScenarioBucket>("curated");
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(activeScenario);
   const listRef = useRef<HTMLDivElement>(null);
@@ -125,18 +112,12 @@ export function ScenarioBrowser() {
     if (open) {
       setQuery("");
       setHighlight(activeScenario);
-      const activeMeta = scenarios.find((s) => s.slug === activeScenario);
-      if (activeMeta && scenarioBucket(activeMeta) === "suite") {
-        setBucket("all");
-      } else {
-        setBucket("curated");
-      }
     }
-  }, [open, activeScenario, scenarios]);
+  }, [open, activeScenario]);
 
   const groups = useMemo(
-    () => groupScenarios(filterScenarios(filterByBucket(scenarios, bucket), query)),
-    [scenarios, bucket, query],
+    () => groupScenarios(filterScenarios(scenarios, query)),
+    [scenarios, query],
   );
   const order = useMemo(() => flatOrder(groups), [groups]);
   const current = highlight && order.includes(highlight) ? highlight : (order[0] ?? null);
@@ -168,7 +149,7 @@ export function ScenarioBrowser() {
       open={open}
       onOpenChange={setOpen}
       title="Scenarios"
-      description="Choose a research experiment or regression suite check."
+      description="Choose a guidance showcase."
       className="w-[min(960px,94vw)] max-w-none"
       footer={
         <>
@@ -199,22 +180,6 @@ export function ScenarioBrowser() {
                 aria-controls="scenario-browser-list"
                 className="pl-7"
               />
-            </div>
-            <div className="flex shrink-0 rounded-control border border-line bg-ground/60 p-0.5 text-[11px]">
-              {BUCKET_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setBucket(opt.id)}
-                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                    bucket === opt.id
-                      ? "bg-signal text-white"
-                      : "text-fg-muted hover:text-fg"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
             </div>
           </div>
           <div

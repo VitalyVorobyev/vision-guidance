@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn mapmaker_uses_zero_ground_truth_fields() {
-        let cfg = ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance);
+        let cfg = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
         let base_log = run_scenario(&cfg).unwrap();
         let rep_a = build_mapmaker_report(&base_log);
         assert_eq!(rep_a.schema, MAPMAKER_SCHEMA);

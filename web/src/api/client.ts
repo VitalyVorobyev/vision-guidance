@@ -64,11 +64,10 @@ export const api = {
   comparePreset: (
     preset:
       | "e4_feedback_vs_open"
-      | "e4_uncertainty_ablation"
       | "e3_ekf_vs_no_ekf"
       | "e2_coarse_vs_hybrid"
       | "e5_nominal_vs_calib_mismatch"
-      | "active_view_vs_fixed"
+      | "contour_bound_mpc"
       | "stereo_vs_mono_pose_reach"
       | "stereo_vs_mono_glare"
       | "e0_pbvs_vs_ibvs"

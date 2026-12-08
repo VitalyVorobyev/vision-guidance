@@ -1,8 +1,6 @@
 //! Visual servoing controllers (PBVS, IBVS, planar contour follower, open-loop baseline)
 //! with adaptive damped-least-squares Jacobian velocity resolution and explicit safety states.
 
-pub mod active_view;
-pub mod adaptive_ibvs;
 pub mod contour;
 pub mod error;
 pub mod estimator;
@@ -15,10 +13,7 @@ pub mod pbvs;
 pub mod safety;
 pub mod surface3d;
 pub mod target_estimator;
-pub mod uncertainty;
 
-pub use active_view::{ActiveViewpointConfig, GlareTiltController};
-pub use adaptive_ibvs::{AdaptiveIbvsConfig, AdaptiveIbvsController};
 pub use contour::{
     ContourControlConfig, ContourFollowerController, OpenLoopPathController,
     desired_downward_camera_rotation,
@@ -42,4 +37,3 @@ pub use surface3d::{
     desired_surface_camera_rotation,
 };
 pub use target_estimator::{TargetFilterConfig, TargetPoseFilter};
-pub use uncertainty::{MeasurementConsistencyGate, UncertaintyDecision, UncertaintyPolicy};

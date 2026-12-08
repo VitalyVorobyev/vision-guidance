@@ -78,7 +78,8 @@ export interface Isometry3Json {
   translation: [number, number, number];
 }
 
-export type ScenarioCategory = "experiment" | "regression_suite";
+/** `showcase` presets are listed in the Studio; `regression` presets only with `?include=regression`. */
+export type ScenarioCategory = "showcase" | "regression";
 
 export interface ScenarioDescriptor {
   id: string;
@@ -449,6 +450,10 @@ export interface RunRequest {
   stereo_rig?: StereoRigMode;
   part_elevation_mm?: number;
   part_tilt_deg?: [number, number];
+  /** Planar contour scenarios only: BoundMPC corridor speed governor. */
+  bound_mpc?: boolean;
+  /** G1 pose-reach scenarios only: FOV-safe reference governor. */
+  fov_governor?: boolean;
 }
 
 export interface RunResponse {
@@ -826,14 +831,9 @@ export interface ScenarioConfig {
     gain_standoff: number;
     gain_yaw: number;
     curvature_slowdown_mm: number;
-    uncertainty_policy: string;
-    uncertainty_slowdown_per_mm: number;
-    max_sigma_lat_mm: number;
-    mahalanobis_gate_sq: number;
-    prior_sigma_lat_mm: number;
     use_delay_filter: boolean;
     delay_filter: Record<string, unknown>;
-    active_view: Record<string, unknown>;
+    bound_mpc?: Record<string, unknown>;
     safety: Record<string, number>;
     dls: Record<string, number>;
   };

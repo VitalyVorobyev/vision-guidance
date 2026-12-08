@@ -2,9 +2,7 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use vg_control::{
-    AdaptiveIbvsConfig, BoundMpcConfig, FovGovernorConfig, GuidanceLawKind, UncertaintyPolicy,
-};
+use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
@@ -17,20 +15,14 @@ use crate::scenarios::{ScenarioConfig, ScenarioId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StudyKind {
-    /// Glare-avoidance heuristic tilt vs fixed perpendicular view (`F17`, `G5`, seeds `505 + k*7919`).
-    ActiveView,
-    /// Un-confounded uncertainty policy ablation (`H13`, `F18`, `P6`, seeds `406 + k*7919`).
-    UncertaintyAblation,
     /// Dynamic contour filter off vs on on `e3_dynamic_constant_velocity` and `e3_dynamic_sinusoidal` (`H26`, `G4`).
     DynamicEstimator,
     /// Monocular vs WristStereo vs CeilingStereo on elevated+tilted G1 pose reach (`F21`).
     StereoPoseReach,
-    /// Monocular fixed/active-tilt vs WristStereo passive binocular fallback on `e4_active_glare_avoidance` (`F21`).
+    /// Monocular fixed view vs WristStereo passive binocular fallback on `e4_specular_glare` (`F21`).
     StereoGlare,
     /// Unpolarized vs cross-polarized coaxial ring light on brushed steel (`E4PhotometricMetallicGlare` vs `E4PhotometricCrossPolarized`).
     PhotometricPolarization,
-    /// Fixed-Jacobian IBVS vs Online Composite Jacobian Adaptive IBVS on calibration mismatch (`LIT-008`).
-    AdaptiveIbvs,
     /// Standard contour follower vs BoundMPC corridor-and-integral governor on sharp L-bracket corners (`LIT-009`, `F7`).
     BoundMpc,
     /// Unconstrained PBVS vs FOV-safe Reference Governor on wide starts (`LIT-010`, `G1`).
@@ -42,15 +34,12 @@ impl StudyKind {
     #[must_use]
     pub fn parse(slug: &str) -> Option<Self> {
         match slug {
-            "active-view" | "active_view" => Some(Self::ActiveView),
-            "uncertainty-ablation" | "uncertainty_ablation" => Some(Self::UncertaintyAblation),
             "dynamic-estimator" | "dynamic_estimator" => Some(Self::DynamicEstimator),
             "stereo-pose-reach" | "stereo_pose_reach" => Some(Self::StereoPoseReach),
             "stereo-glare" | "stereo_glare" => Some(Self::StereoGlare),
             "photometric-polarization" | "photometric_polarization" => {
                 Some(Self::PhotometricPolarization)
             }
-            "adaptive-ibvs" | "adaptive_ibvs" => Some(Self::AdaptiveIbvs),
             "bound-mpc" | "bound_mpc" => Some(Self::BoundMpc),
             "fov-governor" | "fov_governor" => Some(Self::FovGovernor),
             _ => None,
@@ -61,13 +50,10 @@ impl StudyKind {
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
-            Self::ActiveView => "active-view",
-            Self::UncertaintyAblation => "uncertainty-ablation",
             Self::DynamicEstimator => "dynamic-estimator",
             Self::StereoPoseReach => "stereo-pose-reach",
             Self::StereoGlare => "stereo-glare",
             Self::PhotometricPolarization => "photometric-polarization",
-            Self::AdaptiveIbvs => "adaptive-ibvs",
             Self::BoundMpc => "bound-mpc",
             Self::FovGovernor => "fov-governor",
         }
@@ -94,12 +80,10 @@ impl StudyConfig {
     #[must_use]
     pub const fn default_base_seed(kind: StudyKind) -> u64 {
         match kind {
-            StudyKind::ActiveView | StudyKind::StereoGlare => 505,
-            StudyKind::UncertaintyAblation => 406,
+            StudyKind::StereoGlare => 505,
             StudyKind::DynamicEstimator => 301,
             StudyKind::StereoPoseReach => 702,
             StudyKind::PhotometricPolarization => 407,
-            StudyKind::AdaptiveIbvs => 703,
             StudyKind::BoundMpc => 401,
             StudyKind::FovGovernor => 705,
         }
@@ -381,74 +365,6 @@ fn pair_arms(
 pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
     let n = cfg.seeds.max(1);
     match cfg.kind {
-        StudyKind::ActiveView => {
-            let mut fixed_trials = Vec::with_capacity(n);
-            let mut active_trials = Vec::with_capacity(n);
-            for k in 0..n {
-                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
-                let mut fixed = ScenarioConfig {
-                    seed,
-                    ..ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance)
-                };
-                fixed.render.shading = cfg.shading;
-                fixed.contour.active_view.enabled = false;
-                let mut active = ScenarioConfig {
-                    seed,
-                    ..ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance)
-                };
-                active.render.shading = cfg.shading;
-                active.contour.active_view.enabled = true;
-                fixed_trials.push(eval_trial(&fixed)?);
-                active_trials.push(eval_trial(&active)?);
-            }
-            Ok(StudyReport {
-                config: *cfg,
-                arms: vec![
-                    summarize_arm("fixed_view", &fixed_trials),
-                    summarize_arm("active_view", &active_trials),
-                ],
-                comparisons: vec![pair_arms(
-                    "active_view vs fixed_view",
-                    &fixed_trials,
-                    &active_trials,
-                )],
-            })
-        }
-        StudyKind::UncertaintyAblation => {
-            let mut nom_trials = Vec::with_capacity(n);
-            let mut heur_trials = Vec::with_capacity(n);
-            let mut cov_trials = Vec::with_capacity(n);
-            for k in 0..n {
-                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
-                let make = |policy: UncertaintyPolicy| {
-                    let mut c = ScenarioConfig {
-                        seed,
-                        ..ScenarioConfig::preset(ScenarioId::E4UncertaintyAblation)
-                    };
-                    c.render.shading = cfg.shading;
-                    c.reject_glare_stations = true;
-                    c.contour.uncertainty_policy = policy;
-                    c
-                };
-                nom_trials.push(eval_trial(&make(UncertaintyPolicy::Nominal))?);
-                heur_trials.push(eval_trial(&make(
-                    UncertaintyPolicy::HeuristicConfidenceGate,
-                ))?);
-                cov_trials.push(eval_trial(&make(UncertaintyPolicy::CovarianceAware))?);
-            }
-            Ok(StudyReport {
-                config: *cfg,
-                arms: vec![
-                    summarize_arm("nominal", &nom_trials),
-                    summarize_arm("heuristic_gate", &heur_trials),
-                    summarize_arm("covariance_aware", &cov_trials),
-                ],
-                comparisons: vec![
-                    pair_arms("covariance_aware vs nominal", &nom_trials, &cov_trials),
-                    pair_arms("heuristic_gate vs nominal", &nom_trials, &heur_trials),
-                ],
-            })
-        }
         StudyKind::DynamicEstimator => {
             let mut arms = Vec::new();
             let mut comparisons = Vec::new();
@@ -534,39 +450,32 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
         }
         StudyKind::StereoGlare => {
             let mut fixed_trials = Vec::with_capacity(n);
-            let mut tilt_trials = Vec::with_capacity(n);
             let mut wrist_trials = Vec::with_capacity(n);
             for k in 0..n {
                 let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
-                let make = |active_tilt: bool, rig: StereoRigMode| {
+                let make = |rig: StereoRigMode| {
                     let mut c = ScenarioConfig {
                         seed,
-                        ..ScenarioConfig::preset(ScenarioId::E4ActiveGlareAvoidance)
+                        ..ScenarioConfig::preset(ScenarioId::E4SpecularGlare)
                     };
                     c.render.shading = cfg.shading;
-                    c.contour.active_view.enabled = active_tilt;
                     c.stereo_rig = rig;
                     c
                 };
-                fixed_trials.push(eval_trial(&make(false, StereoRigMode::Mono))?);
-                tilt_trials.push(eval_trial(&make(true, StereoRigMode::Mono))?);
-                wrist_trials.push(eval_trial(&make(false, StereoRigMode::WristStereo))?);
+                fixed_trials.push(eval_trial(&make(StereoRigMode::Mono))?);
+                wrist_trials.push(eval_trial(&make(StereoRigMode::WristStereo))?);
             }
             Ok(StudyReport {
                 config: *cfg,
                 arms: vec![
                     summarize_arm("mono_fixed", &fixed_trials),
-                    summarize_arm("mono_active_tilt", &tilt_trials),
                     summarize_arm("wrist_stereo", &wrist_trials),
                 ],
-                comparisons: vec![
-                    pair_arms("wrist_stereo vs mono_fixed", &fixed_trials, &wrist_trials),
-                    pair_arms(
-                        "wrist_stereo vs mono_active_tilt",
-                        &tilt_trials,
-                        &wrist_trials,
-                    ),
-                ],
+                comparisons: vec![pair_arms(
+                    "wrist_stereo vs mono_fixed",
+                    &fixed_trials,
+                    &wrist_trials,
+                )],
             })
         }
         StudyKind::PhotometricPolarization => {
@@ -596,51 +505,6 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     "cross_polarized vs unpolarized",
                     &unpol_trials,
                     &cross_trials,
-                )],
-            })
-        }
-        StudyKind::AdaptiveIbvs => {
-            let mut fixed_trials = Vec::with_capacity(n);
-            let mut adapt_trials = Vec::with_capacity(n);
-            for k in 0..n {
-                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
-                let make = |adaptive: bool| {
-                    let mut c = ScenarioConfig {
-                        seed,
-                        ..ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch)
-                    };
-                    c.render.shading = cfg.shading;
-                    // Test severe hand-eye rotational mismatch where fixed-Jacobian IBVS degrades.
-                    c.calibration_mismatch.eih_dx_mm = 4.0;
-                    c.calibration_mismatch.eih_dy_mm = -3.0;
-                    c.calibration_mismatch.eih_dz_mm = 5.0;
-                    c.calibration_mismatch.eih_dyaw_deg = 65.0;
-                    if let Some(pr) = c.pose_reach.as_mut() {
-                        pr.law = GuidanceLawKind::Ibvs;
-                        if adaptive {
-                            pr.adaptive_ibvs = AdaptiveIbvsConfig {
-                                enabled: true,
-                                gain: c.ibvs.gain,
-                                interaction_damping: c.ibvs.interaction_damping,
-                                ..AdaptiveIbvsConfig::default()
-                            };
-                        }
-                    }
-                    c
-                };
-                fixed_trials.push(eval_trial(&make(false))?);
-                adapt_trials.push(eval_trial(&make(true))?);
-            }
-            Ok(StudyReport {
-                config: *cfg,
-                arms: vec![
-                    summarize_arm("fixed_ibvs", &fixed_trials),
-                    summarize_arm("adaptive_ibvs", &adapt_trials),
-                ],
-                comparisons: vec![pair_arms(
-                    "adaptive_ibvs vs fixed_ibvs",
-                    &fixed_trials,
-                    &adapt_trials,
                 )],
             })
         }

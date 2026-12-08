@@ -15,6 +15,7 @@ fn hidden_joint_bias_produces_uncompensated_offset() {
 }
 
 #[test]
+#[ignore = "regression set: run in release by the CI `regress` job (`cargo test --release -- --ignored`)"]
 fn benchmark_suite_runs_across_all_tiers_deterministically() {
     let r1 = run_benchmark_suite(BenchmarkTier::All, 2, 500).unwrap();
     let r2 = run_benchmark_suite(BenchmarkTier::All, 2, 500).unwrap();

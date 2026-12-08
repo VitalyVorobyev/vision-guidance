@@ -24,10 +24,9 @@ use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    AdaptiveIbvsConfig, AdaptiveIbvsController, FovGovernorConfig, FovReferenceGovernor,
-    GuidanceConfig, GuidanceLaw, GuidanceLawKind, Hybrid25dConfig, LookThenMoveConfig,
-    PoseReachTask, TargetFilterConfig, TargetPoseFilter, build_guidance_law,
-    estimate_world_se3_object,
+    FovGovernorConfig, FovReferenceGovernor, GuidanceConfig, GuidanceLaw, GuidanceLawKind,
+    Hybrid25dConfig, LookThenMoveConfig, PoseReachTask, TargetFilterConfig, TargetPoseFilter,
+    build_guidance_law, estimate_world_se3_object,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -218,9 +217,6 @@ pub struct PoseReachSpec {
     pub filter: TargetFilterConfig,
     /// Tier B part-pose perception tuning.
     pub perception: PartPoseConfig,
-    /// Online composite Jacobian Adaptive IBVS tuning (`LIT-008`, opt-in).
-    #[serde(default)]
-    pub adaptive_ibvs: AdaptiveIbvsConfig,
     /// Outer FOV-safe predictive reference governor (`LIT-010`, opt-in).
     #[serde(default)]
     pub fov_governor: FovGovernorConfig,
@@ -254,7 +250,6 @@ impl Default for PoseReachSpec {
             hybrid: Hybrid25dConfig::default(),
             filter: TargetFilterConfig::default(),
             perception: PartPoseConfig::default(),
-            adaptive_ibvs: AdaptiveIbvsConfig::default(),
             fov_governor: FovGovernorConfig::default(),
         }
     }
@@ -770,23 +765,16 @@ pub fn run_pose_reach_with_sink(
     let goal_pixels = task
         .goal_pixels(assumed)
         .context("goal view does not contain all model points")?;
-    let mut law: Box<dyn GuidanceLaw> = if spec.adaptive_ibvs.enabled {
-        Box::new(AdaptiveIbvsController::new(AdaptiveIbvsConfig {
-            assumed_depth_m: task.goal_depth_m(),
-            ..spec.adaptive_ibvs
-        }))
-    } else {
-        build_guidance_law(
-            spec.law,
-            &task,
-            &GuidanceConfig {
-                look_then_move: spec.look_then_move,
-                pbvs: cfg.pbvs,
-                ibvs: cfg.ibvs,
-                hybrid: spec.hybrid,
-            },
-        )
-    };
+    let mut law: Box<dyn GuidanceLaw> = build_guidance_law(
+        spec.law,
+        &task,
+        &GuidanceConfig {
+            look_then_move: spec.look_then_move,
+            pbvs: cfg.pbvs,
+            ibvs: cfg.ibvs,
+            hybrid: spec.hybrid,
+        },
+    );
     let fov_governor = FovReferenceGovernor::new(spec.fov_governor);
     let mut filter = spec
         .estimator_applied()

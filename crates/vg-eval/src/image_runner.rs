@@ -1110,36 +1110,10 @@ pub fn run_image_scenario_with_sink(
         obs_summary.is_predicted = contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation against true SDF boundary of `scene_shape.primary`.
-        // Under active viewpoint tilt, intersect the optical axis with the table plane (`z = table_z_m`),
-        // which coincides with `poses.world_se3_tcp.xy` identically whenever tilt == 0.
-        let (eval_pose_obj, standoff_mm) = if cfg.contour.active_view.enabled {
-            let cam_p = poses.world_se3_cam_eih.translation.vector;
-            let cam_z = poses.world_se3_cam_eih.rotation * Vector3::z();
-            let plane_o = true_world_se3_obj.translation.vector;
-            let plane_n = true_world_se3_obj.rotation * Vector3::z();
-            let denom = cam_z.dot(&plane_n);
-            let t_hit = if denom.abs() > 1e-6 {
-                ((plane_o - cam_p).dot(&plane_n) / denom).clamp(0.05, 0.80)
-            } else {
-                cfg.contour.desired_standoff_m
-            };
-            let focus_world = cam_p + cam_z * t_hit;
-            let focus_iso = Isometry3::from_parts(
-                Translation3::from(focus_world),
-                poses.world_se3_cam_eih.rotation,
-            );
-            (
-                true_world_se3_obj.inverse() * focus_iso,
-                m_to_mm(t_hit - cfg.contour.desired_standoff_m),
-            )
-        } else {
-            let cam_in_obj = true_world_se3_obj.inverse()
-                * Point3::from(poses.world_se3_cam_eih.translation.vector);
-            (
-                true_world_se3_obj.inverse() * poses.world_se3_tcp,
-                m_to_mm(cam_in_obj.z - cfg.contour.desired_standoff_m),
-            )
-        };
+        let cam_in_obj =
+            true_world_se3_obj.inverse() * Point3::from(poses.world_se3_cam_eih.translation.vector);
+        let eval_pose_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+        let standoff_mm = m_to_mm(cam_in_obj.z - cfg.contour.desired_standoff_m);
         let tcp_xy_mm = [
             m_to_mm(eval_pose_obj.translation.vector.x),
             m_to_mm(eval_pose_obj.translation.vector.y),
