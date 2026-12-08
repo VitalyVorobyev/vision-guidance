@@ -1,0 +1,40 @@
+//! Built-in scenario catalog and serializable experiment configurations.
+//!
+//! | Module | Holds |
+//! |---|---|
+//! | `id` | [`ScenarioId`], slugs and [`ScenarioId::LEGACY_SLUGS`], [`ScenarioFamily`], [`ScenarioCategory`] |
+//! | `registry` | [`SCENARIOS`]: one [`ScenarioSpec`] per built-in scenario (slug, family, category, texts, preset) |
+//! | `config` | [`ScenarioConfig`] and its sub-configurations |
+//! | `presets` | preset constructors, one module per experiment family |
+//! | `validate` | [`ScenarioConfig::validate`] |
+//! | `catalog` | [`list_scenarios`], descriptors, pipeline and [`ScenarioConfig::scheduled_events`] |
+
+mod catalog;
+mod config;
+mod id;
+mod presets;
+mod registry;
+mod validate;
+
+#[cfg(test)]
+mod tests;
+
+pub use catalog::{
+    GuidanceLawInfo, PipelineStage, PipelineStageKind, ScenarioDescriptor, ScenarioEvent,
+    guidance_law_catalog, list_scenarios,
+};
+pub use config::{
+    AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, LaserSensorMode,
+    ScenarioConfig, ShapePreset,
+};
+pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
+pub use registry::{SCENARIOS, ScenarioSpec};
+
+/// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).
+pub(crate) fn fmt_num(v: f64) -> String {
+    let s = format!("{v:.2}");
+    match s.strip_suffix('0') {
+        Some(trimmed) => trimmed.to_owned(),
+        None => s,
+    }
+}
