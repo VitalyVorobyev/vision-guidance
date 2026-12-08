@@ -42,7 +42,9 @@
 //!    in row-major order exactly like the planar renderer, and the value is quantised to `u8`.
 //!
 //! The geometry, shadow and shading passes can split each frame over worker threads
-//! ([`MeshRenderConfig::threads`]); the image is the same for every thread count.
+//! ([`MeshRenderConfig::threads`]): 8-row bands dealt round-robin, each rasterised and shaded
+//! by one worker, while another thread draws the noise; the image is the same for every
+//! thread count.
 //!
 //! Only the lit model exists here: `Shading::Flat` and `Shading::Photometric` are rejected by
 //! [`MeshRenderConfig::from_render_config`]. The legacy planar knobs (illumination ramp,
@@ -366,8 +368,19 @@ struct Frame<'r> {
     masks: Vec<ShadowMask>,
     /// Mask of the tabletop, if shadows are on.
     table_mask: Option<usize>,
-    /// Direct irradiance at the three vertices of every visible triangle.
-    vertex_e: Vec<[f64; 3]>,
+}
+
+/// Rows per band of [`Renderer::render_linear`].
+const BAND_ROWS: usize = 8;
+
+/// Per-worker buffers of [`Renderer::render_band`].
+#[derive(Default)]
+struct BandScratch {
+    /// Nearest depth and owner per sub-sample of the band.
+    depth: Vec<f64>,
+    ids: Vec<u32>,
+    /// [`vertex_irradiance`] of the primitives seen so far, by primitive index.
+    vertex_e: Vec<Option<[f64; 3]>>,
 }
 
 impl<'c> Renderer<'c> {
@@ -396,32 +409,72 @@ impl<'c> Renderer<'c> {
     }
 
     /// Noise-free grey levels (DN, not clamped) in row-major order.
+    ///
+    /// The image is cut into bands of [`BAND_ROWS`] rows, dealt round-robin to the worker
+    /// threads (objects fill only some rows); each band is rasterised and shaded on its own.
     fn render_linear(
         &self,
         cell: &CellRenderContext,
         world_se3_cam: &Isometry3<f64>,
         scene: &MeshScene<'_>,
     ) -> Vec<f64> {
-        let mut frame = self.build_frame(cell, world_se3_cam, scene);
-        let (depth_ids, used) = self.rasterise(&frame);
-        frame.vertex_e = self.vertex_irradiance(&frame, &used);
-        self.shade(&frame, &depth_ids)
+        let frame = self.build_frame(cell, world_se3_cam, scene);
+        let (w, h) = (self.cache.width(), self.cache.height());
+        let mut out = vec![0.0; w * h];
+        let bands = out.chunks_mut(BAND_ROWS * w).enumerate();
+        let workers = self.threads.clamp(1, h.div_ceil(BAND_ROWS).max(1));
+        if workers == 1 {
+            let mut scratch = BandScratch::default();
+            for (i, band) in bands {
+                self.render_band(&frame, i * BAND_ROWS, band, &mut scratch);
+            }
+            return out;
+        }
+        let mut jobs: Vec<Vec<(usize, &mut [f64])>> = (0..workers).map(|_| Vec::new()).collect();
+        for (i, band) in bands {
+            jobs[i % workers].push((i * BAND_ROWS, band));
+        }
+        let frame = &frame;
+        std::thread::scope(|scope| {
+            for job in jobs {
+                scope.spawn(move || {
+                    let mut scratch = BandScratch::default();
+                    for (row0, band) in job {
+                        self.render_band(frame, row0, band, &mut scratch);
+                    }
+                });
+            }
+        });
+        out
     }
 
-    /// Direct irradiance at the vertices of every visible triangle (zeros elsewhere).
-    fn vertex_irradiance(&self, frame: &Frame<'_>, used: &[bool]) -> Vec<[f64; 3]> {
-        frame
-            .prims
-            .iter()
-            .zip(used)
-            .map(|(prim, &u)| match (&prim.geom, u) {
-                (Geom::Tri { a, b, c, n_tab, .. }, true) => [a, b, c].map(|v| {
-                    let p = frame.table_se3_cam * Point3::from(*v);
-                    frame.cell.irradiance_oriented(&p, n_tab)
-                }),
-                _ => [0.0; 3],
-            })
-            .collect()
+    /// Rasterise and shade the rows of `out` (row-major grey levels), from image row `row0`.
+    fn render_band(
+        &self,
+        frame: &Frame<'_>,
+        row0: usize,
+        out: &mut [f64],
+        scratch: &mut BandScratch,
+    ) {
+        let w = self.cache.width();
+        let rows = row0..row0 + out.len() / w;
+        let n_sub = out.len() * self.ss2;
+        scratch.depth.clear();
+        scratch.depth.resize(n_sub, f64::INFINITY);
+        scratch.ids.clear();
+        scratch.ids.resize(n_sub, NO_HIT);
+        self.rasterise_band(frame, rows.clone(), &mut scratch.depth, &mut scratch.ids);
+        // Direct irradiance at the vertices of the triangles seen in these rows (computed
+        // once per worker; the same values whichever worker computes them).
+        if scratch.vertex_e.len() != frame.prims.len() {
+            scratch.vertex_e = vec![None; frame.prims.len()];
+        }
+        for &id in &scratch.ids {
+            if id != NO_HIT && scratch.vertex_e[id as usize].is_none() {
+                scratch.vertex_e[id as usize] = Some(vertex_irradiance(frame, id as usize));
+            }
+        }
+        self.shade_rows(frame, &scratch.ids, &scratch.vertex_e, rows, out);
     }
 
     /// Pose the scene, build its primitives and shadow masks.
@@ -577,7 +630,6 @@ impl<'c> Renderer<'c> {
             prims,
             masks,
             table_mask,
-            vertex_e: Vec::new(),
         }
     }
 
@@ -730,49 +782,6 @@ impl<'c> Renderer<'c> {
         (u0 <= u1 && v0 <= v1).then_some([u0 as usize, u1 as usize, v0 as usize, v1 as usize])
     }
 
-    /// Contiguous row bands, one per worker thread.
-    fn bands(&self) -> Vec<Range<usize>> {
-        let h = self.cache.height();
-        let n = self.threads.clamp(1, h.max(1));
-        let per = h.div_ceil(n);
-        (0..n)
-            .map(|i| (i * per).min(h)..((i + 1) * per).min(h))
-            .filter(|r| !r.is_empty())
-            .collect()
-    }
-
-    /// Nearest primitive per sub-sample, and which primitives own at least one sub-sample.
-    fn rasterise(&self, frame: &Frame<'_>) -> (Vec<u32>, Vec<bool>) {
-        let n_sub = self.sub_rays.len();
-        let row_len = self.cache.width() * self.ss2;
-        let mut depth = vec![f64::INFINITY; n_sub];
-        let mut ids = vec![NO_HIT; n_sub];
-        let bands = self.bands();
-        if bands.len() == 1 {
-            self.rasterise_band(frame, bands[0].clone(), &mut depth, &mut ids);
-        } else {
-            std::thread::scope(|scope| {
-                let (mut d_rest, mut i_rest) = (&mut depth[..], &mut ids[..]);
-                for band in &bands {
-                    let (d, d_tail) =
-                        std::mem::take(&mut d_rest).split_at_mut(band.len() * row_len);
-                    let (i, i_tail) =
-                        std::mem::take(&mut i_rest).split_at_mut(band.len() * row_len);
-                    (d_rest, i_rest) = (d_tail, i_tail);
-                    let band = band.clone();
-                    scope.spawn(move || self.rasterise_band(frame, band, d, i));
-                }
-            });
-        }
-        let mut used = vec![false; frame.prims.len()];
-        for &id in &ids {
-            if id != NO_HIT {
-                used[id as usize] = true;
-            }
-        }
-        (ids, used)
-    }
-
     /// Rasterise every primitive into the image rows `rows`, whose sub-samples `depth` and
     /// `ids` hold.
     fn rasterise_band(
@@ -888,43 +897,37 @@ impl<'c> Renderer<'c> {
         }
     }
 
-    /// Box-average the sub-samples of every pixel.
-    fn shade(&self, frame: &Frame<'_>, ids: &[u32]) -> Vec<f64> {
-        let bands = self.bands();
-        if bands.len() == 1 {
-            return self.shade_rows(frame, ids, bands[0].clone());
-        }
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = bands
-                .into_iter()
-                .map(|band| scope.spawn(move || self.shade_rows(frame, ids, band)))
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|h| h.join().expect("shading worker"))
-                .collect()
-        })
-    }
-
-    /// Box-averaged grey levels of the image rows `rows`.
-    fn shade_rows(&self, frame: &Frame<'_>, ids: &[u32], rows: Range<usize>) -> Vec<f64> {
+    /// Box-averaged grey levels of the image rows `rows` into `out`, from their sub-sample
+    /// owners `ids` and the vertex irradiance of the triangles they hit.
+    fn shade_rows(
+        &self,
+        frame: &Frame<'_>,
+        ids: &[u32],
+        vertex_e: &[Option<[f64; 3]>],
+        rows: Range<usize>,
+        out: &mut [f64],
+    ) {
         let w = self.cache.width();
         let rays = &self.cache.rays_cam()[rows.start * w..rows.end * w];
         let inv_ss2 = 1.0 / self.ss2 as f64;
-        let mut out = Vec::with_capacity(rays.len());
         let mut done = [false; MAX_SUPERSAMPLE * MAX_SUPERSAMPLE];
-        for (i, ray) in rays.iter().enumerate() {
-            let base = (rows.start * w + i) * self.ss2;
-            let owners = &ids[base..base + self.ss2];
+        let shade = |id: u32, xn: f64, yn: f64| {
+            if id == NO_HIT {
+                self.background(frame, xn, yn)
+            } else {
+                let e = vertex_e[id as usize].unwrap_or([0.0; 3]);
+                shade_prim(frame, id as usize, &e, xn, yn)
+            }
+        };
+        for ((i, ray), px) in rays.iter().enumerate().zip(out.iter_mut()) {
+            let local = i * self.ss2;
+            let base = rows.start * w * self.ss2 + local;
+            let owners = &ids[local..local + self.ss2];
             let first = owners[0];
             if owners.iter().all(|&id| id == first) {
                 // One owner: shade once along the pixel-centre ray (the sub-sample pattern
                 // is centred on it).
-                out.push(if first == NO_HIT {
-                    self.background(frame, ray[0], ray[1])
-                } else {
-                    shade_prim(frame, first as usize, ray[0], ray[1])
-                });
+                *px = shade(first, ray[0], ray[1]);
                 continue;
             }
             done[..self.ss2].fill(false);
@@ -945,16 +948,10 @@ impl<'c> Renderer<'c> {
                     }
                 }
                 let (xn, yn) = (sx / count as f64, sy / count as f64);
-                let val = if id == NO_HIT {
-                    self.background(frame, xn, yn)
-                } else {
-                    shade_prim(frame, id as usize, xn, yn)
-                };
-                acc += val * count as f64;
+                acc += shade(id, xn, yn) * count as f64;
             }
-            out.push(acc * inv_ss2);
+            *px = acc * inv_ss2;
         }
-        out
     }
 
     /// The lit planar renderer's tabletop / floor along the normalised ray `(xn, yn)`.
@@ -973,8 +970,20 @@ impl<'c> Renderer<'c> {
     }
 }
 
-/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`.
-fn shade_prim(frame: &Frame<'_>, pid: usize, xn: f64, yn: f64) -> f64 {
+/// Direct irradiance at the three vertices of primitive `pid` (zeros for a sphere cap).
+fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
+    match &frame.prims[pid].geom {
+        Geom::Tri { a, b, c, n_tab, .. } => [a, b, c].map(|v| {
+            let p = frame.table_se3_cam * Point3::from(*v);
+            frame.cell.irradiance_oriented(&p, n_tab)
+        }),
+        Geom::Cap { .. } => [0.0; 3],
+    }
+}
+
+/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`; `vertex_e` is its
+/// [`vertex_irradiance`].
+fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f64) -> f64 {
     let prim = &frame.prims[pid];
     let surface = &frame.surfaces[prim.surface];
     let d = Vector3::new(xn, yn, 1.0);
@@ -983,7 +992,7 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, xn: f64, yn: f64) -> f64 {
             let (t, w1, w2) = ray_plane_barycentric(a, b, c, &d);
             let (w1, w2) = (w1.clamp(0.0, 1.0), w2.clamp(0.0, 1.0));
             let w0 = (1.0 - w1 - w2).max(0.0);
-            let e = frame.vertex_e[pid];
+            let e = vertex_e;
             (d * t, *n_tab, w0 * e[0] + w1 * e[1] + w2 * e[2])
         }
         Geom::Cap {
@@ -2086,19 +2095,16 @@ mod tests {
                 let t = std::time::Instant::now();
                 let frame = r.build_frame(wc.render_context(), &cam, &scene);
                 let t_build = t.elapsed();
+                // The whole image as one band, on this thread.
                 let t = std::time::Instant::now();
-                let mut frame = frame;
-                let (ids, used) = r.rasterise(&frame);
-                let t_raster = t.elapsed();
-                let t = std::time::Instant::now();
-                frame.vertex_e = r.vertex_irradiance(&frame, &used);
-                let t_vertex = t.elapsed();
-                let t = std::time::Instant::now();
-                std::hint::black_box(r.shade(&frame, &ids));
-                let t_shade = t.elapsed();
+                let mut out = vec![0.0; cache.width() * cache.height()];
+                let mut scratch = BandScratch::default();
+                r.render_band(&frame, 0, &mut out, &mut scratch);
+                let t_band = t.elapsed();
+                let ids = &scratch.ids;
                 let hit = ids.iter().filter(|&&i| i != NO_HIT).count();
                 println!(
-                    "  build {t_build:?}, raster {t_raster:?}, vertex irradiance {t_vertex:?}, shade {t_shade:?}; {:.0} % sub-samples on geometry",
+                    "  build {t_build:?}, raster + vertex irradiance + shade {t_band:?}; {:.0} % sub-samples on geometry",
                     100.0 * hit as f64 / ids.len() as f64
                 );
             }
