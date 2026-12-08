@@ -510,7 +510,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
     ? [ext.translation[0], ext.translation[1] - 1e-4, ext.translation[2]]
     : f
       ? bare
-        ? [f[0] + 0.24, f[1] - 0.5, f[2] + 0.34]
+        ? [f[0] + 0.37, f[1] - 0.58, f[2] + 0.3]
         : [f[0] + 0.62, f[1] - 0.78, f[2] + 0.3]
       : bare
         ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
@@ -518,7 +518,10 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const target: [number, number, number] = extView
     ? [ext.translation[0], ext.translation[1], tc[2]]
     : f
-      ? f
+      ? bare
+        ? // A little higher, and right of the part so it sits left of the camera-image inset.
+          [f[0] + 0.07, f[1] + 0.035, f[2] + 0.05]
+        : f
       : bare
         ? [tc[0] * 0.62, tc[1] * 0.62, tc[2] + 0.2]
         : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
