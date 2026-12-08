@@ -9,8 +9,10 @@ pub mod guidance;
 pub mod hybrid25d;
 pub mod ibvs;
 pub mod jacobian;
+pub mod object_follow;
 pub mod pbvs;
 pub mod safety;
+pub mod se3_filter;
 pub mod surface3d;
 pub mod target_estimator;
 
@@ -30,8 +32,18 @@ pub use guidance::{
 pub use hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 pub use ibvs::{IbvsConfig, IbvsController};
 pub use jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-pub use pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
+pub use object_follow::{
+    ObjectFollowConfig, ObjectFollowController, ObjectFollowStepInfo, ObjectFollowTask,
+};
+pub use pbvs::{
+    CameraPoseError, PbvsConfig, PbvsController, cartesian_pose_error_cam, cartesian_pose_twist,
+    estimate_world_se3_object,
+};
 pub use safety::{SafetyConfig, SafetyMonitor};
+pub use se3_filter::{
+    CHI2_6_999, Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
+    covariance_camera_to_world,
+};
 pub use surface3d::{
     LaserGuidancePhase, Surface3dControlConfig, Surface3dController,
     desired_surface_camera_rotation,

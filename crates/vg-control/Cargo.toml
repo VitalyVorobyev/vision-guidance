@@ -19,6 +19,9 @@ vision-metrology = { workspace = true }
 
 [dev-dependencies]
 approx = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+rand_distr = { workspace = true }
 etendue-scene = { workspace = true }
 serde_json = { workspace = true }
 

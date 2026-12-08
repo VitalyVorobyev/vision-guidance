@@ -1,0 +1,529 @@
+//! Follow a moving 3D workpiece at a fixed relative camera pose (G7).
+//!
+//! Each tick the controller:
+//! 1. fuses a new model-based pose measurement ([`ObjectPoseObservation`], camera frame) into a
+//!    constant-velocity SE(3) filter, mapped into the assumed world through the assumed camera
+//!    pose at capture;
+//! 2. predicts the object pose to now (plus an optional lookahead);
+//! 3. builds the goal camera pose `T̂·S_k*·object_se3_cam_goal`, where the symmetry index `k*`
+//!    is fixed at lock-on to the copy nearest the current camera;
+//! 4. commands PBVS feedback on the remaining camera pose error **plus velocity feedforward**:
+//!    the twist the camera needs to move rigidly with the object, from the filter's estimated
+//!    object twist;
+//! 5. resolves it with damped least squares and passes it through the FOV reference governor
+//!    on the projected model points.
+//!
+//! The controller coasts on the filter prediction for at most `max_coast_s` without a fused
+//! measurement, then holds; after `max_dropout_s` it latches `Stopped`. It only receives task
+//! knowledge (`ObjectFollowTask`) and measurements, never the simulated motion.
+
+use etendue_kinematics::RobotModel;
+use nalgebra::{Isometry3, Point3, Vector3};
+use serde::{Deserialize, Serialize};
+use vg_core::{
+    AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectPoseObservation,
+    ObjectTrackState, ObservationEnvelope, RobotCommand,
+};
+
+use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
+use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
+use crate::pbvs::cartesian_pose_error_cam;
+use crate::se3_filter::{
+    Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
+    covariance_camera_to_world,
+};
+
+/// Tuning of [`ObjectFollowController`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObjectFollowConfig {
+    /// Linear proportional gain on the camera pose error (1/s).
+    pub gain_pos: f64,
+    /// Angular proportional gain (1/s).
+    pub gain_rot: f64,
+    /// Add the estimated object twist as velocity feedforward.
+    pub feedforward: bool,
+    /// Extra prediction horizon beyond the current time (s), for actuator lag.
+    pub lookahead_s: f64,
+    /// Longest time to follow the filter prediction without a fused measurement (s).
+    pub max_coast_s: f64,
+    /// Time without a fused measurement after which the controller latches `Stopped` (s).
+    pub max_dropout_s: f64,
+    /// Covariance multiplier for measurements from a `Degraded` track.
+    pub degraded_cov_inflation: f64,
+    /// SE(3) filter tuning.
+    pub filter: Se3FilterConfig,
+    /// FOV reference governor (on by default: a moving object must stay in view).
+    pub fov: FovGovernorConfig,
+    /// Damped-least-squares resolver.
+    pub dls: DlsConfig,
+}
+
+impl Default for ObjectFollowConfig {
+    fn default() -> Self {
+        Self {
+            gain_pos: 2.0,
+            gain_rot: 2.0,
+            feedforward: true,
+            lookahead_s: 0.0,
+            max_coast_s: 0.30,
+            max_dropout_s: 1.0,
+            degraded_cov_inflation: 4.0,
+            filter: Se3FilterConfig::default(),
+            fov: FovGovernorConfig {
+                enabled: true,
+                ..FovGovernorConfig::default()
+            },
+            dls: DlsConfig::default(),
+        }
+    }
+}
+
+/// Task knowledge for following one workpiece.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectFollowTask {
+    /// Desired camera pose in the object frame.
+    pub object_se3_cam_goal: Isometry3<f64>,
+    /// Model symmetry transforms (`object_se3_object'`), identity first; empty = none.
+    pub symmetry: Vec<Isometry3<f64>>,
+    /// Model points (object frame) that must stay in view, for the FOV governor.
+    pub fov_points_obj_m: Vec<Vector3<f64>>,
+}
+
+/// What the controller did in its last step (for logging and metrics).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ObjectFollowStepInfo {
+    /// Filter estimate predicted to the control time, once initialised.
+    pub estimate: Option<Se3Estimate>,
+    /// Result of fusing a new measurement in this step, if one arrived.
+    pub update: Option<Se3UpdateOutcome>,
+    /// Commanded goal camera pose (assumed world).
+    pub goal_world_se3_cam: Option<Isometry3<f64>>,
+    /// Remaining camera position error to the goal, as seen through the assumed calibration (mm).
+    pub pos_err_mm: f64,
+    /// Remaining camera orientation error (deg).
+    pub rot_err_deg: f64,
+    /// Time since the last fused measurement (s).
+    pub coast_s: f64,
+}
+
+/// PBVS-plus-feedforward follower of a moving, model-tracked workpiece.
+#[derive(Clone, Debug)]
+pub struct ObjectFollowController {
+    cfg: ObjectFollowConfig,
+    task: ObjectFollowTask,
+    filter: Se3CvFilter,
+    resolver: DlsVelocityResolver,
+    fov: FovReferenceGovernor,
+    last_seq: Option<u64>,
+    goal_symmetry: Option<usize>,
+    stopped: Option<String>,
+    info: ObjectFollowStepInfo,
+}
+
+impl ObjectFollowController {
+    /// A controller for one task.
+    #[must_use]
+    pub fn new(cfg: ObjectFollowConfig, task: ObjectFollowTask) -> Self {
+        Self {
+            filter: Se3CvFilter::new(cfg.filter, &task.symmetry),
+            resolver: DlsVelocityResolver::new(cfg.dls),
+            fov: FovReferenceGovernor::new(cfg.fov),
+            cfg,
+            task,
+            last_seq: None,
+            goal_symmetry: None,
+            stopped: None,
+            info: ObjectFollowStepInfo::default(),
+        }
+    }
+
+    /// Clear the track, the symmetry choice and any latched stop.
+    pub fn reset(&mut self) {
+        self.filter.reset();
+        self.last_seq = None;
+        self.goal_symmetry = None;
+        self.stopped = None;
+        self.info = ObjectFollowStepInfo::default();
+    }
+
+    /// The object filter.
+    #[must_use]
+    pub const fn filter(&self) -> &Se3CvFilter {
+        &self.filter
+    }
+
+    /// Diagnostics of the last [`Self::step`].
+    #[must_use]
+    pub const fn last_info(&self) -> &ObjectFollowStepInfo {
+        &self.info
+    }
+
+    fn fuse(
+        &mut self,
+        env: &ObservationEnvelope<ObjectPoseObservation>,
+    ) -> Option<Se3UpdateOutcome> {
+        if self.last_seq == Some(env.seq) {
+            return None;
+        }
+        self.last_seq = Some(env.seq);
+        if !env.status.is_usable() {
+            return None;
+        }
+        let obs = env.payload.as_ref()?;
+        if !obs.track_state.is_usable() {
+            return None;
+        }
+        let world_se3_cam = env.assumed_world_se3_camera_at_capture;
+        let mut cov = covariance_camera_to_world(&obs.covariance, &world_se3_cam.rotation);
+        if obs.track_state == ObjectTrackState::Degraded {
+            cov *= self.cfg.degraded_cov_inflation;
+        }
+        Some(self.filter.update(&Se3Measurement {
+            capture_time_s: env.capture_time_s,
+            world_se3_object: world_se3_cam * obs.camera_se3_object,
+            covariance: cov,
+        }))
+    }
+
+    fn choose_symmetry(&self, est: &Isometry3<f64>, cam_now: &Isometry3<f64>) -> usize {
+        if self.task.symmetry.is_empty() {
+            return 0;
+        }
+        let mut best = (0, f64::INFINITY);
+        for (k, s) in self.task.symmetry.iter().enumerate() {
+            let goal = est * s * self.task.object_se3_cam_goal;
+            let d = goal.rotation.angle_to(&cam_now.rotation)
+                + (goal.translation.vector - cam_now.translation.vector).norm() / 0.1;
+            if d < best.1 {
+                best = (k, d);
+            }
+        }
+        best.0
+    }
+
+    fn hold(&mut self, dof: usize, status: ControllerStatus, reason: &str) -> RobotCommand {
+        DlsVelocityResolver::zero_command(dof, status, reason)
+    }
+
+    /// One control tick at `t_sim` with the latest delivered observation.
+    pub fn step(
+        &mut self,
+        t_sim: f64,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        latest: Option<&ObservationEnvelope<ObjectPoseObservation>>,
+    ) -> RobotCommand {
+        let dof = model.dof();
+        self.info = ObjectFollowStepInfo::default();
+        if let Some(reason) = self.stopped.clone() {
+            return self.hold(dof, ControllerStatus::Stopped, &reason);
+        }
+        self.info.update = latest.and_then(|env| self.fuse(env));
+        if matches!(
+            self.info.update,
+            Some(Se3UpdateOutcome::Reinitialized { .. })
+        ) {
+            // A re-initialised track may be a different symmetric copy: choose again.
+            self.goal_symmetry = None;
+        }
+        let Some(last_update) = self.filter.last_update_s() else {
+            return self.hold(dof, ControllerStatus::Hold, "acquiring object");
+        };
+        let coast = (t_sim - last_update).max(0.0);
+        self.info.coast_s = coast;
+        if coast > self.cfg.max_dropout_s {
+            let reason = format!("object track lost for {:.0} ms", coast * 1000.0);
+            self.stopped = Some(reason.clone());
+            return self.hold(dof, ControllerStatus::Stopped, &reason);
+        }
+        let Some(est) = self.filter.predict_to(t_sim + self.cfg.lookahead_s) else {
+            return self.hold(dof, ControllerStatus::Hold, "acquiring object");
+        };
+        self.info.estimate = Some(est);
+        if coast > self.cfg.max_coast_s {
+            return self.hold(dof, ControllerStatus::Hold, "coasting limit reached");
+        }
+
+        let base_se3_tool0 = model.tcp_pose(q);
+        let cam_now = base_se3_tool0 * assumed.inner().eye_in_hand.parent_se3_camera;
+        let k = match self.goal_symmetry {
+            Some(k) => k,
+            None => {
+                let k = self.choose_symmetry(&est.world_se3_object, &cam_now);
+                self.goal_symmetry = Some(k);
+                k
+            }
+        };
+        let sym = self
+            .task
+            .symmetry
+            .get(k)
+            .copied()
+            .unwrap_or_else(Isometry3::identity);
+        let goal = est.world_se3_object * sym * self.task.object_se3_cam_goal;
+        self.info.goal_world_se3_cam = Some(goal);
+
+        let err = cartesian_pose_error_cam(model, q, assumed, &goal);
+        self.info.pos_err_mm = err.p_err.norm() * 1000.0;
+        self.info.rot_err_deg = err.r_err.norm().to_degrees();
+
+        let mut v_cam = err.p_err * self.cfg.gain_pos;
+        let mut w_cam = err.r_err * self.cfg.gain_rot;
+        if self.cfg.feedforward {
+            // The camera moves rigidly with the object: v = v_o + ω × (p_cam − p_o).
+            let r_cw = err.assumed_world_se3_cam_now.rotation.inverse();
+            v_cam += r_cw * est.point_velocity(&err.assumed_world_se3_cam_now.translation.vector);
+            w_cam += r_cw * est.angular_velocity_rad_s;
+        }
+        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+        let tcp_twist = camera_twist_to_tcp_base_twist(
+            &err.base_se3_tool0,
+            &err.assumed_tool0_se3_cam,
+            &twist_cam,
+        );
+        let cmd = self
+            .resolver
+            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None);
+        self.govern_fov(model, q, assumed, &est.world_se3_object, &cam_now, cmd)
+    }
+
+    fn govern_fov(
+        &self,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        world_se3_obj: &Isometry3<f64>,
+        cam_now: &Isometry3<f64>,
+        cmd: RobotCommand,
+    ) -> RobotCommand {
+        if !self.cfg.fov.enabled || self.task.fov_points_obj_m.is_empty() {
+            return cmd;
+        }
+        let Ok(cam) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
+        else {
+            return cmd;
+        };
+        let cam_se3_obj = cam_now.inverse() * world_se3_obj;
+        let mut pixels = Vec::with_capacity(self.task.fov_points_obj_m.len());
+        let mut depths = Vec::with_capacity(self.task.fov_points_obj_m.len());
+        for p in &self.task.fov_points_obj_m {
+            let pc = cam_se3_obj * Point3::from(*p);
+            if pc.z <= 1e-3 {
+                continue;
+            }
+            if let Some(px) = cam.project_point(&pc) {
+                pixels.push([px.x, px.y]);
+                depths.push(pc.z);
+            }
+        }
+        self.fov
+            .govern_pixels(model, q, assumed, &pixels, Some(&depths), cmd)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use etendue_core::calibration::{
+        CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+    use nalgebra::{Translation3, UnitQuaternion};
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, LaserPlaneCalibration,
+        ObservationStatus, ObservationTimings, WorkpieceAssetId,
+    };
+
+    use super::*;
+
+    fn robot() -> RobotModel {
+        let manifest: etendue_scene::RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        RobotModel::from_urdf_str(
+            include_str!("../../../assets/robots/ur5e/robot.urdf"),
+            &manifest,
+        )
+        .unwrap()
+    }
+
+    fn assumed() -> AssumedCalibration {
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 600.0,
+                    fy: 600.0,
+                    cx: 320.0,
+                    cy: 240.0,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
+        };
+        AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        })
+    }
+
+    fn goal() -> Isometry3<f64> {
+        Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.25),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        )
+    }
+
+    fn object_motion(t: f64, start: &Isometry3<f64>) -> Isometry3<f64> {
+        let shift = Isometry3::from_parts(
+            Translation3::new(0.02 * t, -0.006 * t, 0.0),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 6f64.to_radians() * t),
+        );
+        Isometry3::from_parts(
+            Translation3::from(start.translation.vector + shift.translation.vector),
+            shift.rotation * start.rotation,
+        )
+    }
+
+    /// Kinematic closed loop with perfect, latency-free 30 Hz measurements. Returns the RMS
+    /// camera position error to the true goal over the last second (mm).
+    fn follow_rms_mm(feedforward: bool) -> f64 {
+        let robot = robot();
+        let assumed = assumed();
+        let mut q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+        let start = robot.tcp_pose(&q) * tool0_se3_cam * goal().inverse();
+        let cfg = ObjectFollowConfig {
+            feedforward,
+            ..ObjectFollowConfig::default()
+        };
+        let mut ctl = ObjectFollowController::new(
+            cfg,
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: vec![Vector3::zeros()],
+            },
+        );
+        let dt = 0.004;
+        let mut env: Option<ObservationEnvelope<ObjectPoseObservation>> = None;
+        let mut seq = 0;
+        let mut sq = 0.0;
+        let mut n = 0.0;
+        for i in 0..1000 {
+            let t = f64::from(i) * dt;
+            if i % 8 == 0 {
+                let cam = robot.tcp_pose(&q) * tool0_se3_cam;
+                let mut cov = [[0.0; 6]; 6];
+                for (k, row) in cov.iter_mut().enumerate() {
+                    row[k] = if k < 3 { 1e-8 } else { 1e-6 };
+                }
+                seq += 1;
+                env = Some(ObservationEnvelope {
+                    seq,
+                    camera_id: CameraId::EyeInHand,
+                    capture_time_s: t,
+                    arrival_time_s: t,
+                    frame_id: "cam_eih".to_owned(),
+                    assumed_world_se3_camera_at_capture: cam,
+                    quality: 1.0,
+                    status: ObservationStatus::Valid,
+                    timings: ObservationTimings::default(),
+                    payload: Some(ObjectPoseObservation {
+                        object_id: WorkpieceAssetId::DomeFixture,
+                        camera_se3_object: cam.inverse() * object_motion(t, &start),
+                        covariance: cov,
+                        inlier_ratio: 1.0,
+                        residual_px: 0.1,
+                        n_samples: 200,
+                        symmetry_index: 0,
+                        track_state: ObjectTrackState::Tracked,
+                    }),
+                });
+            }
+            let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref());
+            assert_ne!(cmd.status, ControllerStatus::Stopped);
+            for (qi, v) in q.iter_mut().zip(&cmd.joint_vel_rad_s) {
+                *qi += v * dt;
+            }
+            if t >= 3.0 {
+                let true_goal = object_motion(t + dt, &start) * goal();
+                let cam = robot.tcp_pose(&q) * tool0_se3_cam;
+                sq += (cam.translation.vector - true_goal.translation.vector).norm_squared();
+                n += 1.0;
+            }
+        }
+        (sq / n).sqrt() * 1000.0
+    }
+
+    #[test]
+    fn feedforward_removes_the_steady_state_following_lag() {
+        let with_ff = follow_rms_mm(true);
+        let without = follow_rms_mm(false);
+        eprintln!("follow RMS: feedforward {with_ff:.4} mm, feedback only {without:.4} mm");
+        assert!(with_ff < 0.5, "with feedforward {with_ff:.3} mm");
+        assert!(
+            without > 4.0 * with_ff,
+            "without {without:.3} vs with {with_ff:.3} mm"
+        );
+    }
+
+    #[test]
+    fn holds_without_measurements_and_stops_after_the_dropout_limit() {
+        let robot = robot();
+        let assumed = assumed();
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let mut ctl = ObjectFollowController::new(
+            ObjectFollowConfig::default(),
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: Vec::new(),
+            },
+        );
+        let cmd = ctl.step(0.0, &robot, &q, &assumed, None);
+        assert_eq!(cmd.status, ControllerStatus::Hold);
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam_eih".to_owned(),
+            assumed_world_se3_camera_at_capture: cam,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: ObservationTimings::default(),
+            payload: Some(ObjectPoseObservation {
+                object_id: WorkpieceAssetId::DomeFixture,
+                camera_se3_object: goal().inverse(),
+                covariance: [[0.0; 6]; 6],
+                inlier_ratio: 1.0,
+                residual_px: 0.1,
+                n_samples: 200,
+                symmetry_index: 0,
+                track_state: ObjectTrackState::Tracked,
+            }),
+        };
+        let cmd = ctl.step(0.01, &robot, &q, &assumed, Some(&env));
+        assert!(matches!(
+            cmd.status,
+            ControllerStatus::Tracking | ControllerStatus::Converged
+        ));
+        assert_eq!(
+            ctl.step(0.5, &robot, &q, &assumed, Some(&env)).status,
+            ControllerStatus::Hold
+        );
+        assert_eq!(
+            ctl.step(1.2, &robot, &q, &assumed, Some(&env)).status,
+            ControllerStatus::Stopped
+        );
+    }
+}

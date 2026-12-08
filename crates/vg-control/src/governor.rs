@@ -214,7 +214,32 @@ impl FovReferenceGovernor {
         let Some(obs) = env.payload.as_ref() else {
             return cmd_in;
         };
-        if obs.observed_pixels.is_empty() {
+        self.govern_pixels(
+            model,
+            q,
+            assumed,
+            &obs.observed_pixels,
+            obs.feature_depths_m.as_deref(),
+            cmd_in,
+        )
+    }
+
+    /// Core of [`Self::govern`] on explicit feature pixels (and optional depths), for laws
+    /// whose observation is not a point set (for example a model-based object pose, G7).
+    #[must_use]
+    pub fn govern_pixels(
+        &self,
+        model: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        observed_pixels: &[[f64; 2]],
+        feature_depths_m: Option<&[f64]>,
+        cmd_in: RobotCommand,
+    ) -> RobotCommand {
+        if !self.cfg.enabled || cmd_in.status != ControllerStatus::Tracking {
+            return cmd_in;
+        }
+        if observed_pixels.is_empty() {
             return cmd_in;
         }
         let Ok(cam_model) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
@@ -242,14 +267,14 @@ impl FovReferenceGovernor {
         let twist_nom =
             nalgebra::Vector6::new(v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z);
 
-        let n = obs.observed_pixels.len();
-        let depths = obs.feature_depths_m.as_deref();
+        let n = observed_pixels.len();
+        let depths = feature_depths_m;
         let mut jac_features = Vec::with_capacity(n);
         let mut cur_margin = f64::INFINITY;
         let mut mean_x = 0.0_f64;
         let mut mean_y = 0.0_f64;
 
-        for (i, &[u, v]) in obs.observed_pixels.iter().enumerate() {
+        for (i, &[u, v]) in observed_pixels.iter().enumerate() {
             let m = u.min(w - u).min(v.min(h - v));
             cur_margin = cur_margin.min(m);
             let ray = cam_model.backproject_pixel(&Point2::new(u, v));
