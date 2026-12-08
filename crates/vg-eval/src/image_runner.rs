@@ -36,8 +36,9 @@ use vision_metrology::curve::Curve;
 use crate::frame_sink::EihFrameSink;
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_run};
-use crate::runner::{UPSTREAM_PINS, apply_joint_bias, effective_obs_status};
+use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
+use crate::sim_loop::{apply_joint_bias, effective_obs_status};
 
 /// Per-shape summary inside the E2 unknown-contour benchmark suite.
 #[derive(Clone, Debug, Serialize, Deserialize)]

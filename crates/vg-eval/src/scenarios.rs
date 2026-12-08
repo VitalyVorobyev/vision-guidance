@@ -1,6 +1,7 @@
 //! Built-in scenario catalog and serializable experiment configurations.
 
 use crate::pose_reach::{PoseReachSpec, PoseTolerance, StartPoseBox};
+use crate::runner::{RunnerKind, runner_kind};
 use serde::{Deserialize, Serialize};
 use vg_control::{
     ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
@@ -1855,20 +1856,21 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     let pose_reach = cfg.pose_reach.is_some();
     let wrist = pose_reach || cfg.controller == ControllerMode::ContourClosedLoop;
     tags.push(
-        match cfg.runner_kind() {
+        match runner_kind(cfg) {
             RunnerKind::Laser => match cfg.laser.sensor_mode {
                 LaserSensorMode::WristOnly => "laser stripe",
                 LaserSensorMode::OverheadGuided | LaserSensorMode::OverheadWatchdog => {
                     "overhead + laser"
                 }
             },
+            RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => "wrist camera",
             RunnerKind::Image if wrist => "wrist camera",
             RunnerKind::Image => "external camera",
-            RunnerKind::Analytical => "no image",
+            RunnerKind::PoseReach | RunnerKind::Analytical => "no image",
         }
         .to_owned(),
     );
-    let open = (cfg.runner_kind() == RunnerKind::Image && !wrist)
+    let open = (runner_kind(cfg) == RunnerKind::Image && !wrist)
         || cfg.controller == ControllerMode::OpenLoopBaseline;
     tags.push(if open { "open loop" } else { "closed loop" }.to_owned());
     if pose_reach {
@@ -2010,14 +2012,6 @@ impl AcceptanceGate {
         }
         out
     }
-}
-
-/// Which headless runner executes a configuration (mirrors `run_scenario` dispatch).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RunnerKind {
-    Analytical,
-    Image,
-    Laser,
 }
 
 impl ScenarioConfig {
@@ -2281,21 +2275,11 @@ impl ScenarioConfig {
         }
     }
 
-    fn runner_kind(&self) -> RunnerKind {
-        if self.id.is_e5_laser() {
-            RunnerKind::Laser
-        } else if self.fidelity == FidelityTier::SyntheticImage {
-            RunnerKind::Image
-        } else {
-            RunnerKind::Analytical
-        }
-    }
-
     /// Scheduled perturbations of this run on the simulation time axis, derived from
     /// the configuration fields the selected runner actually applies.
     #[must_use]
     pub fn scheduled_events(&self) -> Vec<ScenarioEvent> {
-        let kind = self.runner_kind();
+        let kind = runner_kind(self);
         let end_s = self.duration_s;
         let mut events = Vec::new();
 
@@ -2364,9 +2348,15 @@ impl ScenarioConfig {
         // Frame-drop windows are applied by the observation queue of every runner
         // whenever the eye-in-hand camera is in the loop.
         let eih_in_loop = match kind {
-            RunnerKind::Laser => true,
+            RunnerKind::Laser | RunnerKind::PoseReach => true,
             RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
             RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
+        };
+        // Runners that render the eye-in-hand image honour the full-occlusion window.
+        let renders_eih = match kind {
+            RunnerKind::Image | RunnerKind::Laser => true,
+            RunnerKind::PoseReach => self.fidelity == FidelityTier::SyntheticImage,
+            RunnerKind::Analytical => false,
         };
         if eih_in_loop {
             for &(start_s, stop_s) in &self.timing.dropout_windows {
@@ -2379,7 +2369,7 @@ impl ScenarioConfig {
                     });
                 }
             }
-            if matches!(kind, RunnerKind::Image | RunnerKind::Laser)
+            if renders_eih
                 && let Some((start_s, stop_s)) = self.render_occlusion_window
                 && start_s <= end_s
             {
@@ -2400,7 +2390,7 @@ impl ScenarioConfig {
 fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     let mut out = cfg.gate.describe();
     // Extra pass conditions enforced by the runners on top of the generic gate.
-    if cfg.runner_kind() == RunnerKind::Laser && !cfg.gate.expect_stopped {
+    if runner_kind(cfg) == RunnerKind::Laser && !cfg.gate.expect_stopped {
         if let Some(item) = out.iter_mut().find(|s| s.starts_with("Orientation RMS")) {
             *item = item.replace("Orientation RMS", "Normal error RMS");
         }
@@ -2426,8 +2416,13 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
 }
 
 fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
-    match cfg.runner_kind() {
-        RunnerKind::Analytical => {
+    let kind = match runner_kind(cfg) {
+        RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
+        RunnerKind::PoseReach => RunnerKind::Analytical,
+        other => other,
+    };
+    match kind {
+        RunnerKind::PoseReach | RunnerKind::Analytical => {
             "Tier A, analytical: no image is rendered; observations are exact feature projections through the true camera with added pixel noise."
         }
         RunnerKind::Image => {
@@ -2569,8 +2564,13 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
     }
     let mut out = Vec::new();
 
-    match cfg.runner_kind() {
-        RunnerKind::Analytical => {
+    let kind = match runner_kind(cfg) {
+        RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
+        RunnerKind::PoseReach => RunnerKind::Analytical,
+        other => other,
+    };
+    match kind {
+        RunnerKind::PoseReach | RunnerKind::Analytical => {
             let setpoint = matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs);
             let features = if setpoint {
                 "the four target points"

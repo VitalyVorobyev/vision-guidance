@@ -24,7 +24,8 @@
 //! A mode must draw from `k.rng` only inside the hook where the runner it replaces drew.
 //! The golden-log guard (`crates/vg-eval/tests/golden_logs.rs`) checks this for every preset.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, FidelityTier, ObservationEnvelope,
@@ -65,6 +66,23 @@ pub(crate) fn effective_obs_status<T>(
     } else {
         env.status
     }
+}
+
+/// Joint configuration that puts the eye-in-hand camera at `world_se3_cam`, given the
+/// flange-to-camera transform `tool0_se3_cam` (true or assumed, as the runner declares).
+pub(crate) fn solve_camera_ik(
+    cell: &Workcell,
+    world_se3_cam: &Isometry3<f64>,
+    tool0_se3_cam: &Isometry3<f64>,
+    seed_q: &[f64],
+    what: &'static str,
+) -> Result<Vec<f64>> {
+    let base_se3_tool0 = world_se3_cam * tool0_se3_cam.inverse();
+    let sol = cell
+        .robot()
+        .ik(&base_se3_tool0, seed_q, &IkOptions::default())
+        .context(what)?;
+    Ok(sol.q)
 }
 
 /// The summary logged when no observation has arrived yet.
