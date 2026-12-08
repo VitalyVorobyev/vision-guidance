@@ -395,6 +395,168 @@ impl CellRenderContext {
         1.0 / (q * q)
     }
 
+    /// Direct irradiance from the panel (unit radiance) at table-frame `p` on a surface of
+    /// any orientation with unit normal `n`: Lambert's contour integral over the part of the
+    /// panel in front of the surface's tangent plane (the panel is clipped against it). For
+    /// `n = +Z` this is [`Self::irradiance_horizontal`]; unlike [`Self::irradiance_sampled`] it
+    /// has no sampling error, so it is used for the faces of 3D meshes (G7).
+    #[must_use]
+    pub fn irradiance_oriented(&self, p: &Point3<f64>, n: &Vector3<f64>) -> f64 {
+        // Sutherland–Hodgman clip of the panel quad against the half-space `n·(x − p) ≥ 0`.
+        let rel: [Vector3<f64>; 4] = std::array::from_fn(|i| self.light_corners[i] - p);
+        let mut poly: [Vector3<f64>; 8] = [Vector3::zeros(); 8];
+        let mut len = 0;
+        for i in 0..4 {
+            let (a, b) = (rel[i], rel[(i + 1) % 4]);
+            let (sa, sb) = (n.dot(&a), n.dot(&b));
+            if sa >= 0.0 {
+                poly[len] = a;
+                len += 1;
+            }
+            if (sa >= 0.0) != (sb >= 0.0) {
+                poly[len] = a + (b - a) * (sa / (sa - sb));
+                len += 1;
+            }
+        }
+        if len < 3 {
+            return 0.0;
+        }
+        let mut sum = 0.0;
+        for i in 0..len {
+            let (a, b) = (poly[i], poly[(i + 1) % len]);
+            let (na, nb) = (a.norm(), b.norm());
+            if na < 1e-15 || nb < 1e-15 {
+                continue;
+            }
+            let (a, b) = (a / na, b / nb);
+            let cross = a.cross(&b);
+            let norm = cross.norm();
+            if norm < 1e-15 {
+                continue;
+            }
+            let gamma = a.dot(&b).clamp(-1.0, 1.0).acos();
+            sum += gamma * cross.dot(n) / norm;
+        }
+        0.5 * sum.abs()
+    }
+
+    /// Relative shading `(V·E_dir + A(n)·E_amb) / E0` of a surface with unit normal `n` (table
+    /// frame) that receives the direct irradiance `e_direct` (unit panel radiance) and a share
+    /// `visibility` of the panel. The room ambient reaching a tilted surface is the share of
+    /// the upper hemisphere it faces, `A(n) = (1 + n_z) / 2`: the full ambient on a horizontal
+    /// face (as [`Self::shade_horizontal`] with no occlusion), half on a vertical wall (as
+    /// [`Self::shade_wall`]).
+    #[must_use]
+    pub fn shade_from_direct(&self, e_direct: f64, n: &Vector3<f64>, visibility: f64) -> f64 {
+        (visibility * e_direct + 0.5 * (1.0 + n.z) * self.e_amb) * self.inv_e0
+    }
+
+    /// Relative shading of a surface of any orientation at table-frame `p` with unit normal
+    /// `n` ([`Self::irradiance_oriented`] and [`Self::shade_from_direct`]).
+    #[must_use]
+    pub fn shade_oriented(&self, p: &Point3<f64>, n: &Vector3<f64>, visibility: f64) -> f64 {
+        self.shade_from_direct(self.irradiance_oriented(p, n), n, visibility)
+    }
+
+    /// Normal-aware relative specular reflection `D(h) / D(n)` of the panel at table-frame
+    /// `p` on a surface with unit normal `n`, seen from `eye`: isotropic GGX with roughness
+    /// `alpha`, widened by the panel's angular size like [`Self::specular_ratio`] (which
+    /// assumes a horizontal, brushed surface). Zero when the panel centre or the eye is behind
+    /// the surface.
+    #[must_use]
+    pub fn specular_ratio_n(
+        &self,
+        p: &Point3<f64>,
+        eye: &Point3<f64>,
+        n: &Vector3<f64>,
+        alpha: f64,
+    ) -> f64 {
+        self.specular_lobe(p, eye, n, alpha)
+            .map_or(0.0, |(ratio, _, _)| ratio)
+    }
+
+    /// Specular reflection of the panel on a glossy dielectric face, in the same relative
+    /// units as [`Self::shade_oriented`] per unit Fresnel reflectance `F0`: the grey level is
+    /// `exposure_dn_per_albedo · F0 · specular_shade_n`.
+    ///
+    /// The panel (unit radiance, solid angle `Ω`) reflects with radiance
+    /// `F0 · D_w(h) · Ω / 4`, where `D_w` is the GGX distribution widened by the panel's
+    /// angular size (`α'² = α² + w²`, `w` as in [`Self::specular_ratio`]); the widening keeps
+    /// the lobe normalised, so a mirror (`α → 0`) reflects about `F0` times the panel
+    /// radiance (within 25 %: `w` is a rough angular radius of the rectangle) and a rough face
+    /// tends to the point-light limit. Shadowing–masking and the Fresnel angle dependence are
+    /// ignored.
+    #[must_use]
+    pub fn specular_shade_n(
+        &self,
+        p: &Point3<f64>,
+        eye: &Point3<f64>,
+        n: &Vector3<f64>,
+        alpha: f64,
+    ) -> f64 {
+        let Some((ratio, alpha_w2, to_light)) = self.specular_lobe(p, eye, n, alpha) else {
+            return 0.0;
+        };
+        let dist2 = to_light.norm_squared().max(1e-12);
+        let cos_e = self
+            .light_emit_dir
+            .dot(&(-to_light / dist2.sqrt()))
+            .max(0.0);
+        let [sx, sy] = self.appearance.light.size_m;
+        let omega = sx * sy * cos_e / dist2;
+        ratio * omega / (4.0 * alpha_w2) * self.inv_e0
+    }
+
+    /// `(D(h)/D(n), α'², p→light)` of the widened isotropic GGX lobe, `None` when the light
+    /// centre, the eye or the half vector is behind the surface.
+    fn specular_lobe(
+        &self,
+        p: &Point3<f64>,
+        eye: &Point3<f64>,
+        n: &Vector3<f64>,
+        alpha: f64,
+    ) -> Option<(f64, f64, Vector3<f64>)> {
+        let to_light = self.light_centre - p;
+        let to_eye = eye - p;
+        if n.dot(&to_light) <= 0.0 || n.dot(&to_eye) <= 0.0 {
+            return None;
+        }
+        let dist = to_light.norm().max(1e-9);
+        let h = (to_light / dist + to_eye.normalize()).normalize();
+        let c = h.dot(n);
+        if c <= 0.0 {
+            return None;
+        }
+        let widen = 0.5 * self.light_half_size_m / dist;
+        let alpha_w2 = alpha * alpha + widen * widen;
+        let q = (1.0 - c * c).max(0.0) / alpha_w2 + c * c;
+        Some((1.0 / (q * q), alpha_w2, to_light))
+    }
+
+    /// Grey level of the tabletop or, off the table, the floor met by the ray `o + λ·d`
+    /// (table frame, `d.z < 0`) — the background of the lit model (ADR 0012). `shadow` gives
+    /// the panel visibility and ambient occlusion `(V, AO)` at the tabletop point.
+    #[must_use]
+    pub(crate) fn table_or_floor_dn(
+        &self,
+        o: &Point3<f64>,
+        d: &Vector3<f64>,
+        bg_dn: f64,
+        shadow: impl FnOnce(&Point3<f64>) -> (f64, f64),
+    ) -> f64 {
+        let p_tab = o + d * ((-self.thickness_m - o.z) / d.z);
+        if self.on_table(&p_tab) {
+            let (visibility, occlusion) = shadow(&p_tab);
+            let albedo = self
+                .table_albedo
+                .sample([p_tab.x * MM_PER_M, p_tab.y * MM_PER_M]);
+            bg_dn * self.shade_horizontal(&p_tab, visibility, occlusion) * albedo
+        } else {
+            let p_floor = o + d * ((self.floor_z_table_m - o.z) / d.z);
+            self.floor_dn() * self.shade_horizontal(&p_floor, 1.0, 1.0)
+        }
+    }
+
     /// Relative albedo of the part's brushed surface at object-frame `p_mm`.
     #[must_use]
     pub fn part_albedo(&self, p_mm: [f64; 2]) -> f64 {
@@ -578,6 +740,59 @@ mod tests {
         );
         let far = Point3::new(0.05, 0.0, -t);
         assert_eq!(c.panel_visibility(&far, 50.0, sdf), 1.0);
+    }
+
+    #[test]
+    fn oriented_irradiance_is_exact_for_any_normal() {
+        let mut appearance = CellAppearance::default();
+        appearance.light.samples = [96, 96];
+        let c = CellRenderContext::new(Isometry3::identity(), [0.6, 0.5], -0.75, appearance);
+        let p = Point3::new(0.12, -0.08, 0.06);
+        let h = c.irradiance_horizontal(&p);
+        assert!((c.irradiance_oriented(&p, &Vector3::z()) - h).abs() < 1e-12 * h);
+        for n in [
+            Vector3::new(0.3, -0.2, 0.9),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(-0.6, 0.7, 0.2),
+            Vector3::new(0.0, 0.9, -0.3),
+        ] {
+            let n = n.normalize();
+            let exact = c.irradiance_oriented(&p, &n);
+            let sampled = c.irradiance_sampled(&p, &n);
+            assert!(
+                (exact - sampled).abs() < 3e-3 * h,
+                "{n:?}: exact {exact} vs sampled {sampled}"
+            );
+        }
+        assert_eq!(c.irradiance_oriented(&p, &-Vector3::z()), 0.0);
+        // A horizontal surface with no occlusion shades as `shade_horizontal`.
+        let s = c.shade_oriented(&p, &Vector3::z(), 1.0);
+        assert!((s - c.shade_horizontal(&p, 1.0, 1.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn normal_aware_specular_is_bounded_and_peaks_at_the_mirror_direction() {
+        let c = ctx();
+        let eye = Point3::new(0.0, 0.0, 0.5);
+        let n = Vector3::z();
+        for x in [-0.2, 0.0, 0.1] {
+            for y in [-0.15, 0.0, 0.08, 0.2] {
+                let r = c.specular_ratio_n(&Point3::new(x, y, 0.0), &eye, &n, 0.2);
+                assert!(r > 0.0 && r <= 1.0 + 1e-12, "ratio {r} at ({x}, {y})");
+            }
+        }
+        // The mirror point of the panel centre seen from `eye` (light at y = 0.18, 1.3 m).
+        let mirror = Point3::new(0.0, 0.18 * 0.5 / 1.8, 0.0);
+        let peak = c.specular_ratio_n(&mirror, &eye, &n, 0.2);
+        assert!(peak > 0.999, "peak {peak}");
+        assert!(c.specular_ratio_n(&mirror, &eye, &-n, 0.2) == 0.0);
+        // A sharp lobe reflects about the panel's radiance (π·L/E0 in shading units).
+        let mirror_like = c.specular_shade_n(&mirror, &eye, &n, 1e-3);
+        let expected = std::f64::consts::PI * c.inv_e0;
+        assert!(
+            (mirror_like / expected - 1.0).abs() < 0.35,
+            "mirror limit {mirror_like} vs {expected}"
+        );
     }
 
     #[test]

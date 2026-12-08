@@ -24,6 +24,10 @@ pub enum SimError {
     /// Metrology operator error.
     #[error("metrology error: {0}")]
     Metrology(#[from] vision_metrology::Error),
+
+    /// A renderer was asked for a model or setting it does not implement.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
 }
 
 /// Result alias for `vg-sim`.
