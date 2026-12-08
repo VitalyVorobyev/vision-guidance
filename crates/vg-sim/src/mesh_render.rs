@@ -2267,6 +2267,35 @@ mod tests {
         assert!(rs < 0.5 * rf, "render mesh {rs} vs facets {rf}");
     }
 
+    /// A stripe marking is a property of the material, so it is printed on a render mesh as on
+    /// the tracker facets: the frame changes, an unmarked instance renders as before.
+    #[test]
+    fn stripe_marking_is_printed_on_a_render_mesh() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        assert!(model.render_mesh.is_some());
+        let pose = object_pose(&wc, 0.0, 30.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.45);
+        let plain = scene_for(model, pose, false);
+        let mut marked = scene_for(model, pose, false);
+        marked.objects[0].marking = Some(StripeMarking {
+            material: 0,
+            period_m: 0.012,
+            amplitude: 0.4,
+        });
+        let a = linear(&cache, &wc, &cam, &plain, &noise_free());
+        let b = linear(&cache, &wc, &cam, &marked, &noise_free());
+        let changed = a
+            .iter()
+            .zip(&b)
+            .filter(|(x, y)| (*x - *y).abs() > 1.0)
+            .count();
+        assert!(changed > 1000, "{changed} pixels changed");
+        let again = linear(&cache, &wc, &cam, &plain, &noise_free());
+        assert_eq!(a, again);
+    }
+
     #[test]
     fn snowflake_white_beads_are_brighter_than_blue_and_apertures_darkest() {
         let wc = cell();
