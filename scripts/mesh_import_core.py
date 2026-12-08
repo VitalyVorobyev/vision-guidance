@@ -499,11 +499,15 @@ def crease_chains(
     max_chains: int,
     views: "ViewSet | None" = None,
     fold_deg: float = 150.0,
+    min_separation: float = 0.0,
 ) -> list[dict]:
     """Tracking edge chains of the cleaned full-resolution mesh (see :func:`sharp_edges`):
     with ``views``, only edges that some view from above the support plane sees; chained,
     shorter than ``min_length`` dropped, simplified to ``simplify_tol``, at most
-    ``max_chains`` (the longest), in a deterministic order."""
+    ``max_chains`` (the longest), in a deterministic order. With ``min_separation``, a chain
+    that runs within that distance of a longer kept one for half its length is dropped too:
+    edges that close (a narrow chamfer's two creases, a fillet's) image as one blurred edge,
+    and a 1-D normal search cannot tell which one it found."""
     edges = sharp_edges(positions, tris, crease_deg, contact_z, fold_deg)
     if views is not None:
         edges = [e for e in edges if views.edge_seen_from_above(positions[e[0]], positions[e[1]])]
@@ -518,13 +522,16 @@ def crease_chains(
             continue
         chains.append({"kind": "crease", "closed": closed, "points": pts, "length": length})
     chains.sort(key=lambda c: (-round(c["length"], 6), [tuple(round(x, 6) for x in p) for p in c["points"][:2]]))
-    return drop_duplicate_chains(chains, max(4.0 * simplify_tol, 0.1))[:max_chains]
+    chains = drop_duplicate_chains(chains, max(4.0 * simplify_tol, 0.1))
+    if min_separation > 0.0:
+        chains = drop_duplicate_chains(chains, min_separation, 0.5)
+    return chains[:max_chains]
 
 
-def drop_duplicate_chains(chains: list[dict], tol: float) -> list[dict]:
-    """Drop chains that run along an earlier (longer) one within ``tol`` for at least 90 % of
-    their length (coincident copies of a shell in the export)."""
-    cell = 1.0
+def drop_duplicate_chains(chains: list[dict], tol: float, coverage: float = 0.9) -> list[dict]:
+    """Drop chains that run along an earlier (longer) one within ``tol`` for at least
+    ``coverage`` of their length (by default coincident copies of a shell in the export)."""
+    cell = max(1.0, tol)
     grid: dict[tuple[int, int, int], list[Vec]] = defaultdict(list)
     kept = []
     for c in chains:
@@ -544,7 +551,7 @@ def drop_duplicate_chains(chains: list[dict], tol: float) -> list[dict]:
                                 return True
             return False
 
-        if samples and sum(1 for q in samples if covered(q)) >= 0.9 * len(samples):
+        if samples and sum(1 for q in samples if covered(q)) >= coverage * len(samples):
             continue
         kept.append(c)
         for q in samples:
@@ -788,6 +795,90 @@ def edge_samples(positions: list[Vec], edges: list[tuple[int, int]], spacing: fl
     return out
 
 
+def surface_distance(index: "SurfaceIndex", q: Vec, cap: float) -> float:
+    """Distance from ``q`` to the surface of ``index``, at most ``cap`` (searches the grid
+    cells within ``cap``)."""
+    cell = index.cell
+    key = [math.floor(q[k] / cell) for k in range(3)]
+    reach = math.ceil(cap / cell)
+    best2 = cap * cap
+    for i in range(key[0] - reach, key[0] + reach + 1):
+        for j in range(key[1] - reach, key[1] + reach + 1):
+            for k in range(key[2] - reach, key[2] + reach + 1):
+                for f in index.grid.get((i, j, k), ()):
+                    a, b, c = (index.p[x] for x in index.t[f])
+                    x = closest_point_triangle(q, a, b, c)
+                    best2 = min(best2, (x[0] - q[0]) ** 2 + (x[1] - q[1]) ** 2 + (x[2] - q[2]) ** 2)
+    return math.sqrt(best2)
+
+
+def model_tolerance(
+    full: tuple[list[Vec], list[Tri]],
+    tracker: tuple[list[Vec], list[Tri]],
+    chain_tol: float,
+    count: int = 2000,
+    cap: float = 1.0,
+) -> float:
+    """The model's own expected fit error (mm): how far the tracker model departs from the
+    source surface. The RMS of the two-sided surface distance between the tracker mesh (whose
+    occluding contours the tracker samples, and whose depth decides which edges are visible)
+    and the cleaned full-resolution mesh (area-weighted samples on each, distances capped at
+    ``cap``: a detail the decimation removed is an outlier for the tracker, not a bias),
+    combined in quadrature with the RMS of a uniform deviation within the chain simplification
+    tolerance (``chain_tol / sqrt(3)``). Deterministic."""
+    def one_way(src: tuple[list[Vec], list[Tri]], dst: tuple[list[Vec], list[Tri]]) -> list[float]:
+        pos, tris = dst
+        tris = [t for t in tris if norm(face_normal(pos, t)) > 1e-12]
+        index = SurfaceIndex(pos, tris, 0.0, max(2.0 * cap, 1.0))
+        return [surface_distance(index, q, cap) for q in surface_samples(*src, count)]
+
+    d = one_way(tracker, full) + one_way(full, tracker)
+    if not d:
+        return chain_tol / math.sqrt(3.0)
+    return math.sqrt(sum(x * x for x in d) / len(d) + chain_tol * chain_tol / 3.0)
+
+
+def yaw_edge_fraction(chains: list[dict], turn_deg: float = 5.0, tol: float = 0.5) -> float | None:
+    """How well the crease chains pin the part's yaw about +Z: the fraction of chain length
+    that lands farther than ``tol`` from every chain when the part turns by ``+turn_deg`` and
+    by ``-turn_deg``. A body of revolution scores 0 (its circles slide along themselves), a
+    part whose edges all turn off themselves 1. ``None`` without chains."""
+    samples, weights = [], []
+    for c in chains:
+        pts = c["points"] + ([c["points"][0]] if c["closed"] else [])
+        for a, b in zip(pts, pts[1:]):
+            n = max(1, int(norm(sub(b, a)) / 0.25))
+            samples += [add(a, scale(sub(b, a), k / n)) for k in range(n)]
+            weights += [norm(sub(b, a)) / n] * n
+    if not samples or sum(weights) <= 0.0:
+        return None
+    cell = max(1.0, tol)
+    grid: dict[tuple[int, int, int], list[Vec]] = defaultdict(list)
+    for q in samples:
+        grid[(math.floor(q[0] / cell), math.floor(q[1] / cell), math.floor(q[2] / cell))].append(q)
+
+    def near(q: Vec) -> bool:
+        key = (math.floor(q[0] / cell), math.floor(q[1] / cell), math.floor(q[2] / cell))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for r in grid.get((key[0] + dx, key[1] + dy, key[2] + dz), ()):
+                        if norm(sub(q, r)) <= tol:
+                            return True
+        return False
+
+    moved = 0.0
+    for p, w in zip(samples, weights):
+        hits = 0
+        for sign in (1.0, -1.0):
+            a = math.radians(turn_deg) * sign
+            ca, sa = math.cos(a), math.sin(a)
+            hits += near((ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], p[2]))
+        if hits == 0:
+            moved += w
+    return moved / sum(weights)
+
+
 def estimate_symmetry(
     positions: list[Vec],
     tris: list[Tri],
@@ -945,11 +1036,13 @@ def model_document(
     symmetry: dict,
     contour_smooth_deg: float,
     render: tuple[list[Vec], list[Vec], list[Tri]],
+    tolerance_mm: float | None = None,
+    yaw_fraction: float | None = None,
 ) -> dict:
     """The ``vg-object-model/1`` document of an imported mesh (no provenance fields)."""
     tp, tt = tracker
     rp, rn, rt = render
-    return {
+    doc = {
         "schema": SCHEMA,
         "object_id": slug,
         "units": "um",
@@ -972,6 +1065,11 @@ def model_document(
             "face_material": [0] * len(rt),
         },
     }
+    if tolerance_mm is not None:
+        doc["model_tolerance_um"] = um(tolerance_mm)
+    if yaw_fraction is not None:
+        doc["yaw_edge_fraction"] = round(yaw_fraction, 3)
+    return doc
 
 
 def write_glb(positions_um: list[list[int]], normals_e4: list[list[int]], tris: list[list[int]], base_color: list[float], roughness: float) -> bytes:

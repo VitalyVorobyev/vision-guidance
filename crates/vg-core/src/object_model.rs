@@ -19,8 +19,11 @@
 //! like the built-in `turned_housing`) carries two optional, additive fields of the same
 //! schema: `occluding_contours` (the tracker also samples the outline of the tracker mesh's
 //! smooth surfaces, see [`ContourEdges`]) and `render_mesh` (a finer mesh with vertex normals
-//! that the simulator draws with smooth shading instead of the tracker mesh). Models without
-//! them parse and behave exactly as before.
+//! that the simulator draws with smooth shading instead of the tracker mesh). The importer also
+//! measures two numbers it writes as optional fields: `model_tolerance_um` (how far the tracker
+//! model departs from the source surface, see [`ObjectModel::tolerance_m`]) and
+//! `yaw_edge_fraction` (how well the edges pin the yaw, see [`ObjectModel::yaw_edge_fraction`]).
+//! Models without these fields parse and behave exactly as before.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -246,6 +249,17 @@ pub struct ObjectModel {
     pub occluding_contours: Option<ContourEdges>,
     /// Finer smooth-shaded mesh the simulator draws instead of the tracker mesh, if any.
     pub render_mesh: Option<RenderMesh>,
+    /// Model tolerance (m, RMS): the fit error the model itself explains no better, measured by
+    /// the importer as the two-sided surface distance between the tracker mesh and the source
+    /// mesh, with the chain simplification in quadrature (`model_tolerance_um`). The tracker
+    /// projects it at the object's range and adds it in quadrature to its residual thresholds
+    /// and to its covariance floor. `None`: exact (analytic built-ins).
+    pub tolerance_m: Option<f64>,
+    /// Share of the crease-chain length that moves off every chain when the part turns ±5°
+    /// about `+Z` (`yaw_edge_fraction`, measured by the importer): low on a near body of
+    /// revolution, whose yaw only a few details pin. The detector searches the yaw of such a
+    /// part more closely. `None`: not measured (analytic built-ins).
+    pub yaw_edge_fraction: Option<f64>,
 }
 
 const fn default_true() -> bool {
@@ -302,6 +316,10 @@ struct RawModel {
     occluding_contours: Option<RawContours>,
     #[serde(default)]
     render_mesh: Option<RawRenderMesh>,
+    #[serde(default)]
+    model_tolerance_um: Option<i64>,
+    #[serde(default)]
+    yaw_edge_fraction: Option<f64>,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -353,7 +371,8 @@ impl ObjectModel {
     /// # Errors
     /// Returns [`CoreError::DegenerateGeometry`] for malformed JSON, a wrong schema, indices
     /// out of range, a material table that does not cover every face, a render mesh whose
-    /// normals do not match its vertices, or a contour threshold outside `(0°, 180°)`.
+    /// normals do not match its vertices, a contour threshold outside `(0°, 180°)`, a model
+    /// tolerance outside `[0, 10 mm]` or a yaw edge fraction outside `[0, 1]`.
     pub fn from_json(text: &str) -> Result<Self> {
         let bad = |m: String| CoreError::DegenerateGeometry(m);
         let raw: RawModel =
@@ -414,6 +433,16 @@ impl ObjectModel {
             Some(_) => return Err(bad("occluding_contours.smooth_max_deg out of range".into())),
             None => None,
         };
+        let tolerance_m = match raw.model_tolerance_um {
+            Some(t) if (0..=10_000).contains(&t) => Some(um([t, 0, 0]).x),
+            Some(_) => return Err(bad("model_tolerance_um out of range".into())),
+            None => None,
+        };
+        let yaw_edge_fraction = match raw.yaw_edge_fraction {
+            Some(f) if (0.0..=1.0).contains(&f) => Some(f),
+            Some(_) => return Err(bad("yaw_edge_fraction out of range".into())),
+            None => None,
+        };
         Ok(Self {
             id: raw.object_id,
             materials: raw.materials,
@@ -439,6 +468,8 @@ impl ObjectModel {
             symmetry: raw.symmetry,
             occluding_contours,
             render_mesh,
+            tolerance_m,
+            yaw_edge_fraction,
         })
     }
 
@@ -638,6 +669,7 @@ mod tests {
         ] {
             let m = ObjectModel::builtin(id);
             assert!(m.occluding_contours.is_none() && m.render_mesh.is_none());
+            assert!(m.tolerance_m.is_none() && m.yaw_edge_fraction.is_none());
         }
         let h = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
         assert_eq!(h.symmetry.order(), 1);
@@ -648,6 +680,9 @@ mod tests {
         assert!(c.edges.len() > 1_000, "{}", c.edges.len());
         let r = h.render_mesh.as_ref().expect("render mesh");
         assert!(r.triangles.len() > 4 * h.triangles.len());
+        let tol = h.tolerance_m.expect("model tolerance");
+        assert!(tol > 0.0 && tol < 0.2e-3, "{tol}");
+        assert!(h.yaw_edge_fraction.expect("yaw edge fraction") < 0.5);
         assert_eq!(r.normals_obj.len(), r.positions_obj_m.len());
         assert!(r.normals_obj.iter().all(|n| (n.norm() - 1.0).abs() < 1e-9));
         // Same part: the render mesh spans the tracker mesh's bounding box.
@@ -674,11 +709,24 @@ mod tests {
         let mut bad = doc.clone();
         bad["render_mesh"]["triangles"][0][0] = serde_json::json!(1_000_000);
         assert!(ObjectModel::from_json(&bad.to_string()).is_err());
+        let mut bad = doc.clone();
+        bad["model_tolerance_um"] = serde_json::json!(-1);
+        assert!(ObjectModel::from_json(&bad.to_string()).is_err());
+        let mut bad = doc.clone();
+        bad["yaw_edge_fraction"] = serde_json::json!(1.5);
+        assert!(ObjectModel::from_json(&bad.to_string()).is_err());
         let mut off = doc;
-        off.as_object_mut().unwrap().remove("occluding_contours");
-        off.as_object_mut().unwrap().remove("render_mesh");
+        for key in [
+            "occluding_contours",
+            "render_mesh",
+            "model_tolerance_um",
+            "yaw_edge_fraction",
+        ] {
+            off.as_object_mut().unwrap().remove(key);
+        }
         let m = ObjectModel::from_json(&off.to_string()).unwrap();
         assert!(m.occluding_contours.is_none() && m.render_mesh.is_none());
+        assert!(m.tolerance_m.is_none() && m.yaw_edge_fraction.is_none());
     }
 
     #[test]

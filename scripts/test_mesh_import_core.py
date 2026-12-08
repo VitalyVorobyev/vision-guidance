@@ -161,6 +161,34 @@ class Features(unittest.TestCase):
         # Rim vertices are split: one copy for the side, one for the cap.
         self.assertGreater(len(rp), len(pos))
 
+    def test_crowded_chains_keep_the_longer_one(self):
+        def line(y, length):
+            return {"kind": "crease", "closed": False, "points": [(0.0, y, 5.0), (length, y, 5.0)], "length": length}
+
+        chains = [line(0.0, 40.0), line(0.6, 30.0), line(3.0, 20.0)]
+        self.assertEqual(len(core.drop_duplicate_chains(chains, 0.2)), 3)
+        kept = core.drop_duplicate_chains(chains, 1.0, 0.5)
+        self.assertEqual([c["length"] for c in kept], [40.0, 20.0])
+
+    def test_yaw_edge_fraction_of_a_revolution_body_and_of_a_keyed_one(self):
+        ring = [(20.0 * math.cos(2 * math.pi * k / 360), 20.0 * math.sin(2 * math.pi * k / 360), 5.0) for k in range(360)]
+        circle = {"closed": True, "points": ring}
+        self.assertAlmostEqual(core.yaw_edge_fraction([circle]), 0.0)
+        radial = {"closed": False, "points": [(5.0, 0.0, 5.0), (25.0, 0.0, 5.0)]}
+        f = core.yaw_edge_fraction([circle, radial])
+        # The radial edge (20 mm of ~146 mm) moves off itself except within 0.5 mm of the axis.
+        self.assertGreater(f, 0.10)
+        self.assertLess(f, 0.15)
+        self.assertIsNone(core.yaw_edge_fraction([]))
+
+    def test_model_tolerance_measures_the_tracker_mesh_departure(self):
+        full = core.clean_mesh(box_corners((-5, -5, 0), (5, 5, 4)), 1e-6, 0.0)
+        self.assertAlmostEqual(core.model_tolerance(full, full, 0.05), 0.05 / math.sqrt(3.0), places=9)
+        grown = core.clean_mesh(box_corners((-5.2, -5.2, 0), (5.2, 5.2, 4.2)), 1e-6, 0.0)
+        tol = core.model_tolerance(full, grown, 0.0)
+        self.assertGreater(tol, 0.17)
+        self.assertLess(tol, 0.21)
+
 
 class Output(unittest.TestCase):
     def document(self):

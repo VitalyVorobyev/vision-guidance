@@ -1927,6 +1927,8 @@ mod tests {
             symmetry: ObjectSymmetry::None { near_cyclic: None },
             occluding_contours: None,
             render_mesh: None,
+            tolerance_m: None,
+            yaw_edge_fraction: None,
         };
         let scene = MeshScene {
             objects: vec![MeshInstance::new(&model, world_se3_object)],
@@ -2148,6 +2150,8 @@ mod tests {
         assert!(smooth.render_mesh.is_some());
         let faceted = ObjectModel {
             render_mesh: None,
+            tolerance_m: None,
+            yaw_edge_fraction: None,
             ..smooth.clone()
         };
         let pose = object_pose(&wc, 0.0, 30.0);

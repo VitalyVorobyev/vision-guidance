@@ -460,6 +460,7 @@ def check_imported(object_id: str) -> list[str]:
     problems = []
     corners = core.to_object_frame(core.read_stl(generated_stl()), 1.0, args.up, args.origin)
     full, chains, _ = importer.blender_free_part(corners, args)
+    tolerance, yaw_fraction = importer.measured_fields(full, doc, args)
     expected = {
         "schema": SCHEMA,
         "object_id": object_id,
@@ -470,6 +471,8 @@ def check_imported(object_id: str) -> list[str]:
         "occluding_contours": {"smooth_max_deg": args.crease_deg, "open_edges": False},
         "primitives": [],
         "landmarks_um": {},
+        "model_tolerance_um": importer.core.um(tolerance),
+        "yaw_edge_fraction": None if yaw_fraction is None else round(yaw_fraction, 3),
     }
     for key, value in expected.items():
         if doc.get(key) != value:

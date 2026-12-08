@@ -10,13 +10,21 @@ Writes ``<out-dir>/<slug>/model.json`` (``vg-object-model/1``) and ``<out-dir>/<
 * **crease chains**: sharp edges (dihedral above ``--crease-deg``) of the cleaned
   full-resolution mesh, chained, fragments shorter than ``--min-chain`` dropped, simplified to
   ``--chain-tol``, at most ``--max-chains``; edges at the support contact (``z <
-  --contact-z``) and edges no view from above the support sees are left out; one default
-  material, so no albedo edges;
+  --contact-z``) and edges no view from above the support sees are left out, and so is a chain
+  that runs within ``--min-separation`` of a longer one for half its length (edges that close
+  image as one); one default material, so no albedo edges;
 * a finer **render mesh** (decimated to ``--render-tris``) with per-vertex normals split at
   creases, which the simulator draws with smooth shading, so the image does not come from the
   facets the tracker matches;
 * a **symmetry** estimate about +Z (``auto``: the largest cyclic order whose rotation maps the
-  surface and its sharp edges onto the surface; or forced with ``--symmetry``).
+  surface and its sharp edges onto the surface; or forced with ``--symmetry``);
+* the **model tolerance** ``model_tolerance_um``: the RMS two-sided surface distance between the
+  tracker mesh and the cleaned full-resolution mesh, with the chain simplification in
+  quadrature, the fit residual the model itself explains no better (the tracker widens its
+  residual tests and its covariance floor by it);
+* the **yaw edge fraction** ``yaw_edge_fraction``: the share of crease-chain length that moves
+  off every chain when the part turns ±5° about +Z (low on a near body of revolution, whose
+  yaw the detector then searches more closely).
 
 The output carries no file name, path or other provenance and is deterministic.
 
@@ -81,6 +89,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--min-chain", type=float, default=4.0, help="shortest kept edge chain (mm)")
     ap.add_argument("--chain-tol", type=float, default=0.05, help="chain simplification tolerance (mm)")
     ap.add_argument("--max-chains", type=int, default=256, help="most edge chains kept (longest first)")
+    ap.add_argument("--min-separation", type=float, default=1.0,
+                    help="drop a chain within this of a longer one for half its length (mm; 0 = off)")
     ap.add_argument("--min-piece", type=float, default=0.002,
                     help="tracker mesh: drop loose pieces below this share of the surface area")
     ap.add_argument("--tracker-tris", type=int, default=4000, help="tracker mesh triangles (< 5000)")
@@ -184,7 +194,7 @@ def blender_free_part(corners: list[core.Vec], args: argparse.Namespace):
     views = core.ViewSet(*full)
     chains = core.crease_chains(
         *full, args.crease_deg, args.contact_z, args.min_chain, args.chain_tol, args.max_chains, views,
-        args.fold_deg,
+        args.fold_deg, args.min_separation,
     )
     visible = core.drop_hidden_faces(*full, views)
     summary["visible"] = core.mesh_stats(*visible)
@@ -204,6 +214,19 @@ def choose_symmetry(full: tuple[list[core.Vec], list[core.Tri]], args: argparse.
     return {"type": "cyclic", "n": int(args.symmetry)}
 
 
+def rows_as_chains(rows: list[dict]) -> list[dict]:
+    """The ``edges`` rows of a model document back as chains in mm."""
+    return [{"closed": r["closed"], "points": [[v / 1000.0 for v in p] for p in r["points_um"]]} for r in rows]
+
+
+def measured_fields(full: tuple[list[core.Vec], list[core.Tri]], doc: dict, args: argparse.Namespace) -> tuple[float, float | None]:
+    """``(model tolerance in mm, yaw edge fraction)`` of a model document, from its stored
+    (micrometre) tracker mesh and chains, so the Blender-free check reproduces them."""
+    tracker = ([[v / 1000.0 for v in p] for p in doc["positions_um"]], [tuple(t) for t in doc["triangles"]])
+    tolerance = core.model_tolerance(full, tracker, args.chain_tol)
+    return tolerance, core.yaw_edge_fraction(rows_as_chains(doc["edges"]))
+
+
 def import_mesh(args: argparse.Namespace) -> dict:
     """Run the importer; returns a summary (counts only, no names or paths)."""
     if not valid_slug(args.slug):
@@ -221,6 +244,9 @@ def import_mesh(args: argparse.Namespace) -> dict:
     render = core.smooth_normals(render_pos, render_tri, args.crease_deg)
     material = {"name": "default", "albedo": args.albedo, "roughness": args.roughness, "specular": args.specular}
     doc = core.model_document(args.slug, material, tracker, chains, symmetry, args.crease_deg, render)
+    tolerance, yaw_fraction = measured_fields(full, doc, args)
+    doc = core.model_document(args.slug, material, tracker, chains, symmetry, args.crease_deg, render,
+                              tolerance, yaw_fraction)
     out = args.out_dir / args.slug
     out.mkdir(parents=True, exist_ok=True)
     (out / "model.json").write_text(core.dump_document(doc))
@@ -235,6 +261,8 @@ def import_mesh(args: argparse.Namespace) -> dict:
         chains=len(chains),
         chain_points=sum(len(c["points"]) for c in chains),
         symmetry=symmetry,
+        model_tolerance_um=doc["model_tolerance_um"],
+        yaw_edge_fraction=doc.get("yaw_edge_fraction"),
     )
     return summary
 
