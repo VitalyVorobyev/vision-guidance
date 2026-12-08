@@ -2,6 +2,7 @@
  * Compact geometric SVG thumbnails for workpieces, 3D laser surfaces, and scenario sensor topologies.
  */
 
+import { scenarioFamily } from "../lib/runFamily";
 import type { ScenarioDescriptor, ShapePreset } from "../types/api";
 
 export type WorkpieceShapeKind =
@@ -10,7 +11,9 @@ export type WorkpieceShapeKind =
   | "cylindrical_fillet"
   | "lap_joint"
   | "fillet_corner"
-  | "curved_variable_gap";
+  | "curved_variable_gap"
+  | "dome_fixture"
+  | "bead_snowflake";
 
 export function ShapeThumbnail({
   shape,
@@ -183,6 +186,51 @@ export function ShapeThumbnail({
           />
         </svg>
       );
+    case "dome_fixture":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Square fixture plate with a dome, and the dashed cyan outline of the tracked pose */}
+          <rect
+            x={8}
+            y={6}
+            width={32}
+            height={24}
+            rx={3}
+            fill="currentColor"
+            fillOpacity={0.18}
+            stroke="currentColor"
+            strokeWidth={1.5}
+          />
+          <circle cx={24} cy={18} r={7} fill="currentColor" fillOpacity={0.3} stroke="currentColor" strokeWidth={1.5} />
+          <path d="M 20 16 A 5 5 0 0 1 24 13" fill="none" stroke="currentColor" strokeWidth={1.1} strokeLinecap="round" />
+          <circle cx={24} cy={18} r={10} fill="none" stroke="#38bdf8" strokeWidth={1.4} strokeDasharray="2 2" />
+        </svg>
+      );
+    case "bead_snowflake":
+      return (
+        <svg viewBox="0 0 48 36" className={className} aria-hidden>
+          {/* Six-arm bead snowflake; the short two-bead tip (top) tells the arms apart */}
+          <g stroke="currentColor" strokeWidth={1.5} strokeLinecap="round">
+            <line x1={24} y1={18} x2={24} y2={10} />
+            <line x1={24} y1={18} x2={34.4} y2={12} />
+            <line x1={24} y1={18} x2={34.4} y2={24} />
+            <line x1={24} y1={18} x2={24} y2={30} />
+            <line x1={24} y1={18} x2={13.6} y2={24} />
+            <line x1={24} y1={18} x2={13.6} y2={12} />
+          </g>
+          <g fill="currentColor" fillOpacity={0.35} stroke="currentColor" strokeWidth={1.2}>
+            <circle cx={34.4} cy={12} r={1.9} />
+            <circle cx={34.4} cy={24} r={1.9} />
+            <circle cx={24} cy={30} r={1.9} />
+            <circle cx={13.6} cy={24} r={1.9} />
+            <circle cx={13.6} cy={12} r={1.9} />
+          </g>
+          <g fill="#38bdf8">
+            <circle cx={24} cy={10} r={1.6} />
+            <circle cx={24} cy={6.4} r={1.6} />
+          </g>
+        </svg>
+      );
     case "curved_variable_gap":
       return (
         <svg viewBox="0 0 48 36" className={className} aria-hidden>
@@ -215,6 +263,30 @@ export function ShapeThumbnail({
   }
 }
 
+/** The workpiece thumbnail of a scenario. G7 has its own glyphs: dome fixture or bead snowflake. */
+export function shapeFor(sc: Pick<ScenarioDescriptor, "slug" | "experiment">): WorkpieceShapeKind {
+  const slug = sc.slug;
+  const family = scenarioFamily(slug, sc);
+  if (family === "object_follow") return slug.includes("snowflake") ? "bead_snowflake" : "dome_fixture";
+  return slug.includes("lap_joint")
+    ? "lap_joint"
+    : slug.includes("fillet_corner")
+      ? "fillet_corner"
+      : slug.includes("variable_gap")
+        ? "curved_variable_gap"
+        : slug.includes("curved")
+          ? "cylindrical_fillet"
+          : family === "laser"
+            ? "tilted_plane"
+            : slug.startsWith("g1_")
+              ? "bracket_l"
+              : slug.startsWith("e6_")
+                ? "plate"
+                : slug.startsWith("e0_") || slug.startsWith("e1_")
+                  ? "straight_edge"
+                  : "kidney";
+}
+
 function sensorAndShapeFor(sc: ScenarioDescriptor): {
   sensor: "laser" | "overhead_laser" | "ext" | "wrist" | "analytical";
   shape: WorkpieceShapeKind;
@@ -224,31 +296,13 @@ function sensorAndShapeFor(sc: ScenarioDescriptor): {
   const slug = sc.slug;
   const sensor = tags.includes("overhead + laser") || slug.includes("overhead_guided") || slug.includes("watchdog")
     ? "overhead_laser"
-    : tags.includes("laser stripe") || slug.startsWith("e5_")
+    : tags.includes("laser stripe") || scenarioFamily(slug, sc) === "laser"
       ? "laser"
       : tags.includes("external camera") || /^e[12]_/.test(slug)
         ? "ext"
         : tags.includes("no image") || sc.fidelity === "analytical"
           ? "analytical"
           : "wrist";
-
-  const shape: WorkpieceShapeKind = slug.includes("lap_joint")
-    ? "lap_joint"
-    : slug.includes("fillet_corner")
-      ? "fillet_corner"
-      : slug.includes("variable_gap")
-        ? "curved_variable_gap"
-        : slug.includes("curved")
-          ? "cylindrical_fillet"
-          : slug.startsWith("e5_")
-            ? "tilted_plane"
-            : slug.startsWith("g1_")
-              ? "bracket_l"
-              : slug.startsWith("e6_")
-                ? "plate"
-                : slug.startsWith("e0_") || slug.startsWith("e1_")
-                  ? "straight_edge"
-                  : "kidney";
 
   const hazard =
     tags.includes("safe stop") || slug.includes("stop") || slug.includes("guard") || slug.includes("watchdog")
@@ -263,7 +317,7 @@ function sensorAndShapeFor(sc: ScenarioDescriptor): {
               ? "motion"
               : null;
 
-  return { sensor, shape, hazard };
+  return { sensor, shape: shapeFor(sc), hazard };
 }
 
 const SENSOR_BADGE: Record<
