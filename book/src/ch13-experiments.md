@@ -1,10 +1,25 @@
 # Experiments catalogue
 
-This catalogue lists the 30 scenarios of the repository (`vg-cli list`): what each is
-for, how it is set up, the command that runs it, its pass criterion (the *gate*), the
-measured result with its evidence tier, seed and number of trials, and its known
-defects. One further entry, L1, is the offline study of learned priors, which is not a
-scenario.
+The repository has 38 scenario presets (`vg-cli list`). 19 are *showcases*, listed in
+the Studio: practical guidance tasks. 19 are *regression presets*, hidden from the
+Studio: baselines, gates, ablations and stress cases. `vg-cli regress` runs the gate of
+every preset, showcase or regression, and compares the results with a committed
+baseline.
+
+| Category | Presets |
+|---|---|
+| Showcase (19) | `e1_external_line_open_loop`, `e2_unknown_contour_suite`, `e3_dynamic_constant_velocity`, `e3_dynamic_sinusoidal`, `e3_multirate_occlusion_recovery`, `e4_eye_in_hand_contour_follow`, `e4_photometric_cross_polarized`, nine E5 laser scenarios (`e5_tilted_plane_laser`, `e5_curved_surface_seam`, `e5_lap_joint_laser`, `e5_fillet_corner_laser`, `e5_variable_gap_adaptive_speed`, `e5_blind_search_and_lock`, `e5_overhead_guided_laser_lock`, `e5_cross_sensor_calib_watchdog`, `e5_spatter_and_moving_seam`), `g1_pose_reach_nominal`, `g1_pose_reach_calib_mismatch`, `g1_pose_reach_wide_start` |
+| Regression (19) | the five E0 scenarios, `e2_hybrid_textured_ablation`, `e3_false_proposal_rejection`, `e4_open_loop_baseline`, `e4_occlusion_hold_stop`, `e4_harsh_photometric`, `e4_photometric_metallic_glare`, `e4_servo_lag_burst_loss`, `e4_specular_glare`, `e5_laser_calib_mismatch`, `e5_grazing_ray_guard`, the two E6 scenarios, `g1_pose_reach_reference`, `g1_pose_reach_latency` |
+
+This catalogue describes 29 of them: what each is for, how it is set up, the command
+that runs it, its pass criterion (the *gate*), the measured result with its evidence
+tier, seed and number of trials, and its known defects. The photometric pair
+`e4_photometric_{metallic_glare, cross_polarized}` and the seven E5 scenarios added
+after the catalogue was written (lap joint, fillet corner, variable gap, blind search,
+overhead-guided lock, cross-sensor watchdog, spatter with moving seam) are listed with
+their measured numbers in `docs/dev/status.md`. Two scenarios that were removed are
+noted at the end of E4. One further entry, L1, is the offline study of learned priors,
+which is not a scenario.
 
 Conventions:
 
@@ -305,29 +320,33 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Result** | 0.603 mm RMS, maximum 3.020 mm, usable observations 86.0 %, mean observation age 53.7 ms (**seed 405, one run**). Three seeds from base seed 500: mean 0.616 mm, usable 88.9 %, all pass. **Tier B** |
 | **Used in** | chapters 8 and 10 |
 
-### `e4_uncertainty_ablation`
+### `e4_specular_glare` (regression preset)
 
 | | |
 |---|---|
-| **Goal** | Compare three policies for using measurement quality in control |
-| **Setup** | Static part; two glare spots on the path; noise 8.5 grey levels; motion blur; default policy covariance-aware with prior 0.9 mm |
-| **Command** | `vg-cli run e4_uncertainty_ablation` (covariance-aware only); all three: `vg-cli study uncertainty-ablation --seeds 30` or `cargo test --release -p vg-eval --test uncertainty_control -- --nocapture` |
-| **Gate** | as E4 |
-| **Result** | seed 406: nominal 0.188 mm (`progress 0.287`), heuristic gate 0.134 mm (`progress 0.085, hold 0.711`), covariance-aware 0.192 mm (`progress 0.278`). Reproducible `N = 30` un-confounded study (`H13`, `T9`): `covariance_aware` (`0.204 mm`) vs `nominal` (`0.203 mm`) wins `13/30` (`p=0.5847`, mean `−0.001 mm`); `heuristic_gate` (`0.158 mm`) holds `70.4%` of steps (`progress 0.087`). **Tier B** |
-| **Note** | The covariance-aware policy still shows no benefit (`F18`); glare uncertainty calibration remains open (`T1`). |
-| **Used in** | chapter 9 |
-
-### `e4_active_glare_avoidance`
-
-| | |
-|---|---|
-| **Goal** | Tilt the camera within a small cone to move specular highlights off the tracked edge |
-| **Setup** | Static part; three view-dependent specular spots; covariance-aware policy; tilt rule with 6.5° target inside a 14° cone |
-| **Command** | `vg-cli run e4_active_glare_avoidance`; `N = 30` study: `vg-cli study active-view --seeds 30` |
+| **Goal** | Follow a contour under directional specular glare with the camera held perpendicular; check that the reported covariance stays calibrated (`T1`) |
+| **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path; nominal policy; fixed view. The scene of the removed `e4_active_glare_avoidance`, whose ID (and the older `e5_active_glare_avoidance`) still resolves to this preset |
+| **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | active (`GlareTiltController`, `relax_rate = 0.12`, `H19`) 0.788 mm RMS, fixed 0.723 mm on seed 505. Thirty seeds (`H19`, `T9`): active wins `5/30` (`p=0.0003`, mean margin `−0.054 mm`, `0.756` vs `0.702 mm`). **Tier B** |
-| **Note** | Fixed perpendicular view is significantly better under `Shading::Lit` (`F17`); reported covariance under glare remains overconfident (`67.1%`, `T1`). |
-| **Used in** | chapter 10 |
+| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**, release). Thirty seeds: fixed mono 0.701 mm, wrist stereo 0.015 mm; stereo better on 30/30 (sign test p < 0.0001) |
+| **Used in** | chapters 9 and 10 |
+
+### Removed scenarios
+
+Two E4 scenarios tested controllers that did not help and were removed with them in
+December 2026. Their last results are kept here and in `docs/dev/status.md`; the code is
+in git history.
+
+- **`e4_uncertainty_ablation`** compared three ways of using measurement quality in
+  control (seed 406, two glare spots, noise 8.5 grey levels). Thirty seeds,
+  un-confounded (`H13`): covariance-aware 0.204 mm against nominal 0.203 mm, better on
+  13 of 30 seeds (p = 0.58); the heuristic gate reached 0.158 mm by holding 70.4 % of
+  the steps (progress 0.087 against 0.287). Chapter 9.
+- **`e4_active_glare_avoidance`** tilted the camera within a 14° cone to move specular
+  highlights off the edge (`GlareTiltController`). Seed 505: active 0.788 mm, fixed
+  0.723 mm. Thirty seeds: active better on 5 of 30 (p = 0.0003, mean margin
+  −0.054 mm, 0.756 against 0.702 mm). Its glare scene lives on as `e4_specular_glare`.
+  Chapter 10.
 
 ## E5: seam following with a laser line (tier B)
 
@@ -413,14 +432,14 @@ learned model in these runs.
 | | |
 |---|---|
 | **Goal** | Exercise the replay dataset format and the log comparison |
-| **Command** | `cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture`; `vg-cli diff-embedded --desktop a.json --device b.json` |
+| **Command** | `cargo test --release -p vg-eval --test replay -- --nocapture`; `vg-cli diff-embedded --desktop a.json --device b.json` |
 | **Result** | 15 simulator frames written as PNG and replayed: 15 of 15 tracked, 0.179 mm RMS (**tier B, one run**). A log compared with itself passes |
 | **Note** | No recorded image and no device log exist. The comparison covers linear twist only (chapter 12) |
 | **Used in** | chapter 12 |
 
 ## L1: offline learned-prior study (tier B)
 
-This is not one of the 30 scenarios. It is an acquisition study on single static
+This is not one of the scenario presets. It is an acquisition study on single static
 images, evaluated by its own command.
 
 | | |
@@ -444,5 +463,5 @@ images, evaluated by its own command.
   seeds (the benchmark).
 - Single-run results are one seed each; they illustrate mechanisms and are not
   statistics. Several pass their gate by a small margin, as noted in the entries.
-- No learned model runs in any of the 30 scenarios. The L1 study is offline, on single
+- No learned model runs in any of the 38 scenario presets. The L1 study is offline, on single
   tier B images, with 36 held-out scenes.

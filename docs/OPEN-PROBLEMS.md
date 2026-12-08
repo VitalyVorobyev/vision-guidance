@@ -8,9 +8,9 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 
 ### T1 — An uncertainty model that is calibrated, not just propagated
 - **Question:** How should uncertainty from calibration, local fitting, learned priors and robot pose be represented together, so that NEES is near 1 on clean scenes and on stressed ones?
-- **Why:** P6 (covariance-aware control) cannot show a benefit while the covariance is uncalibrated on stressed scenes and conservative on clean ones.
-- **Evidence (tier B, Phase 4b re-measured):** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`). Adding calibrated glare-bloom systematic bias variance (`saturated_station_frac > 0`) in Phase 4b brings `e4_active_glare_avoidance` from `NEES 1.797 / 67.1%` to **`NEES 0.881 / Lat Cov95 86.8% / Yaw Cov95 98.7%`** (`SIM-0013`), and `F9` adds intrinsics (`focal_sigma_px`, `principal_sigma_px`) + `PartPoseMeasurement::covariance_xy_yaw`. Unmodeled 3 mm / 1.5° mismatch outside the declared prior stays at NEES `197.1` (`0.0%` coverage).
-- **Would answer it:** `H12`, `H22`, `H25`, `F9`, and glare bias variance (Phase 4b) are implemented. Remaining `T1` scope: stereo baseline/vergence calibration uncertainty (`#77`) and re-testing calibrated `CovarianceAware` control on glare-heavy scenes.
+- **Why:** P6 (covariance-aware control) could not show a benefit while the covariance was uncalibrated on stressed scenes and conservative on clean ones; its code was removed on 2026-12-08 after the negative `N = 30` study (`F18`, `SIM-0015`). Any controller that uses the covariance needs this problem solved first.
+- **Evidence (tier B, Phase 4b re-measured):** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`). Adding calibrated glare-bloom systematic bias variance (`saturated_station_frac > 0`) in Phase 4b brought the active-view `e4_active_glare_avoidance` from `NEES 1.797 / 67.1%` to `NEES 0.881 / Lat Cov95 86.8% / Yaw Cov95 98.7%` (`SIM-0013`); on the fixed-view `e4_specular_glare` that replaced it (same scene, nominal policy, seed 505) **`NEES 0.804 / Lat Cov95 94.7%`** (`SIM-0015`), and `F9` adds intrinsics (`focal_sigma_px`, `principal_sigma_px`) + `PartPoseMeasurement::covariance_xy_yaw`. Unmodeled 3 mm / 1.5° mismatch outside the declared prior stays at NEES `197.1` (`0.0%` coverage).
+- **Would answer it:** `H12`, `H22`, `H25`, `F9`, and glare bias variance (Phase 4b) are implemented. Remaining `T1` scope: stereo baseline/vergence calibration uncertainty (`#77`), and calibration on clean scenes and under mismatch beyond the declared prior. A covariance-aware controller would have to be rebuilt (the old one is in git history) and re-tested only after that.
 - **Serves:** P5, P6, G5, P9. Research direction 2 (Q2). **issue [#77](https://github.com/VitalyVorobyev/vision-guidance/issues/77)**
 
 ### T2 — Latency and staleness policy
@@ -72,8 +72,8 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Serves:** L1, L1a, L5, P8.
 
 ### Q2 — Uncertainty-aware guidance: is the propagated covariance calibrated, and does using it improve control?
-- **Evidence:** Un-confounded `N = 30` study (`vg-cli study uncertainty-ablation`, `H13`): `CovarianceAware` (`0.204 mm`) shows no benefit over `Nominal` (`0.203 mm`, `13/30` wins, `p = 0.5847`; issue `#70` closed negative). Phase 4b (`SIM-0013`) calibrated glare uncertainty (`e4_active_glare_avoidance` `NEES 0.881`, `86.8%`) and added `F9` intrinsics + part-pose covariance.
-- **Next:** Calibrate stereo baseline/vergence uncertainty (`T1`, `#77`), then re-run `vg-cli study uncertainty-ablation` on glare-stressed regimes.
+- **Evidence:** Un-confounded `N = 30` study (`vg-cli study uncertainty-ablation`, `H13`): `CovarianceAware` (`0.204 mm`) showed no benefit over `Nominal` (`0.203 mm`, `13/30` wins, `p = 0.5847`; issue `#70` closed negative), and `HeuristicConfidenceGate` only lowered RMS by holding `70.4%` of steps. The policies, `MeasurementConsistencyGate`, the scenario and the study were removed on 2026-12-08 (`F18`, `SIM-0015`; code in git history). Phase 4b (`SIM-0013`) calibrated glare uncertainty, re-measured on the fixed-view `e4_specular_glare` at `NEES 0.804`, `94.7%`, and added `F9` intrinsics + part-pose covariance.
+- **Next:** The first half (is the covariance calibrated?) stays open under `T1`. The second half (does using it improve control?) is closed negative for the removed policy and may be revisited only with uncertainty calibrated on stressed scenes, with a new controller and a pre-registered `N >= 30` study.
 
 ### Q3 — Multirate semantic/global and geometric/local feedback: does the loop stay stable with a 20–200 ms semantic delay, dropped frames and false proposals?
 - **Evidence:** Live-frame verification is now enforced (`H16`) and `1.59 s` Tier-3 `ShapeMatcher` recovery after a `21.3 mm / 12°` jump passes (`0.047 mm` post-recovery). Near-edge false-proposal sweeps (`F12`, `T4`) remain open.
@@ -86,13 +86,13 @@ The nine in-scope directions of `research.md`, in its ranking, with the evidence
 - **Serves:** L4, G6.
 
 ### Q5 — Robust servoing under calibration and latency error: which guidance law tolerates which error?
-- **Evidence (G1, tiers A/B, Phase 4b `SIM-0013`):** `FovReferenceGovernor` (`LIT-010`) eliminates wide-start `Pbvs` FOV exit (`50/50`, `0.011 mm` vs `49/50`, `0.970 mm`). Under severe `65°` hand-eye mismatch (`N=30`), right-multiplicative `6×6` `AdaptiveIbvsController` (`LIT-008`) outperforms unconstrained `2N×6` `Delta_L` (`22/30, 10.580 mm` vs `19/30, 15.795 mm`) and wins `21/23 (p=0.0001)` paired trials vs `fixed_ibvs` (`23/30, 9.205 mm`), while suffering 1 extra border FOV exit (`22/30` vs `23/30`) without coupled FOV governance.
-- **Next:** Couple `FovReferenceGovernor` + `AdaptiveIbvsController` and extend the G1 conditions (`F14`) under the T9 protocol.
+- **Evidence (G1, tiers A/B, Phase 4b `SIM-0013`):** `FovReferenceGovernor` (`LIT-010`) eliminates wide-start `Pbvs` FOV exit (`50/50`, `0.011 mm` vs `49/50`, `0.970 mm`). Under severe `65°` hand-eye mismatch (`N=30`), right-multiplicative `6×6` `AdaptiveIbvsController` (`LIT-008`) outperformed unconstrained `2N×6` `Delta_L` (`22/30, 10.580 mm` vs `19/30, 15.795 mm`) and had lower error in `21/23` paired trials vs `fixed_ibvs` (`p=0.0001`), but passed fewer trials (`22/30` vs `23/30`, one extra FOV exit) and logged itself as IBVS; it was removed on 2026-12-08 (`SIM-0015`).
+- **Next:** Extend the G1 conditions (`F14`) under the T9 protocol. An adaptive-Jacobian law would need to beat fixed IBVS on pass rate, not only on paired error, before it returns.
 - **Serves:** G1.
 
 ### Q6 — Active optical inspection: does information-driven view control beat fixed or heuristic views on shiny or curved parts?
-- **Evidence:** A glare-driven tilt heuristic, one seed, 0.034 mm margin, and covariance that is overconfident in that scene.
-- **Next:** C9 multi-seed command; then a view rule driven by expected covariance (needs T1).
+- **Evidence:** The glare-driven tilt heuristic (`GlareTiltController`) lost to the fixed view at `N = 30` (`5/30` wins, `p = 0.0003`, mean `−0.054 mm`, tier B lit) and was removed on 2026-12-08 (`F17`, `SIM-0015`). Passive wrist stereo on the same scene wins `30/30` against the fixed mono view.
+- **Next:** A view rule driven by expected covariance or a calibrated image-quality measure (needs T1; `LIT-014`), tested against fixed mono and passive stereo on `e4_specular_glare`.
 - **Serves:** G5.
 
 ### Q7 — Simulation-driven co-design of optics, algorithm and control

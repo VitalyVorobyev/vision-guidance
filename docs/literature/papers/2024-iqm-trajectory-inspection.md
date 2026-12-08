@@ -23,7 +23,7 @@ Programming robot inspection paths manually or from CAD models is costly and fai
 ## Evidence & Limitations (Critical Read)
 
 - Peer-reviewed (*Int. J. Adv. Manuf. Technol.*, 2024; `doi:10.1007/S00170-024-13609-5`).
-- Directly illuminates why our naive `GlareTiltController` failed (`SIM-0001` / `F17`: `5/30` wins vs. fixed view on `Shading::Lit`): a fixed-azimuth tilt heuristic optimizes neither predicted image quality nor calibrated task covariance!
+- Directly illuminates why our naive `GlareTiltController` failed (removed 2026-12-08, `SIM-0015`; `SIM-0001` / `F17`: `5/30` wins vs. fixed view on `Shading::Lit`): a fixed-azimuth tilt heuristic optimizes neither predicted image quality nor calibrated task covariance!
 
 ## Relevance to vision-guidance
 

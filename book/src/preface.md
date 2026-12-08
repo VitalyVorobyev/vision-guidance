@@ -24,7 +24,7 @@ again.
 |---|---|
 | Preface, 1–11 | written |
 | 12 Embedded deployment | written; short, because no device and no recorded image exist |
-| 13 Experiments catalogue | written for all 30 scenarios and the offline learned-prior study |
+| 13 Experiments catalogue | written for 29 of the 38 scenario presets, the two removed scenarios and the offline learned-prior study |
 | 14 References | written |
 
 ## How to read it

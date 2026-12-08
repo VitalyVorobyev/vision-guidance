@@ -32,3 +32,7 @@ Very strong candidate for `vg-control` (`G1` / `Q5`): we already have `DlsVeloci
 ## Actionable Hypotheses
 
 1. **Online Jacobian IBVS in `vg-control`:** Implement regularized recursive Jacobian estimation (`delta_s` vs `delta_v_cam` or `delta_q`) and run `vg-cli pose-reach-mc g1_pose_reach_calib_mismatch` (`N = 50`) to test whether it preserves delay-filter smoothness while recovering `< 0.5 mm` accuracy under hand-eye errors.
+
+## Evaluation in this repository (Phase 4b, removed 2026-12-08)
+
+`AdaptiveIbvsController` (right-multiplicative `6×6` `M_cal` with a determinant guard) was implemented in Phase 4b and measured with `vg-cli study adaptive-ibvs --seeds 30` on G1 under a severe `65°` / `[4, -3, 5] mm` hand-eye mismatch (tier A/B, base seed 703): it beat an additive `2N×6` update (`22/30` vs `19/30`) and had lower final error than fixed IBVS in `21/23` paired trials (`p = 0.0001`), but passed fewer trials than fixed IBVS (`22/30` vs `23/30`) and labelled itself IBVS in the logs. The controller and the study were removed on 2026-12-08 (`SIM-0013`, `SIM-0015`); the code is in git history. Hypothesis 1 above stays untested in its stated form (pose-reach Monte Carlo on `g1_pose_reach_calib_mismatch` with the delay filter on).

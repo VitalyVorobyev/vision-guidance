@@ -159,8 +159,9 @@ $$
 
 $c_\kappa$ is a length (`curvature_slowdown_mm`, 20 mm by default, 35 mm in the E4
 scenarios): on a radius equal to $c_\kappa$ the speed is halved. The term $u \ge 0$
-is an additional slow-down from measurement uncertainty; it is zero unless the policy
-of chapter 9 is switched on.
+was an additional slow-down from measurement uncertainty, used by the covariance-aware
+policy of chapter 9; that policy was removed after it showed no benefit, and the
+controller now uses $u = 0$.
 
 ### A moving part
 
@@ -179,29 +180,35 @@ feedforward term. That is the estimator of chapter 8.
 ## How this project implements the planar law
 
 `ContourFollowerController::step` in `crates/vg-control/src/contour.rs` implements
-(7.1)–(7.6). After the safety check (chapter 10) and the optional estimator and
-uncertainty policy (chapters 8 and 9), the core is short:
+(7.1)–(7.6). After the safety check (chapter 10) and the optional estimator (chapter 8), the core is
+short:
 
 ```rust
-let speed_scale = 1.0
-    / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs() + speed_uncertainty_term);
-let v_tangent = self.cfg.nominal_speed_m_s * speed_scale;
-
-let r_nom = desired_downward_camera_rotation(obs.tangent_world);
+let r_desired = desired_downward_camera_rotation(obs.tangent_world);
 let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
+let raw_lat_err_m = (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m;
+
+let speed_scale = 1.0 / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs());
+let v_tangent_nom = self.cfg.nominal_speed_m_s * speed_scale;
+let mpc_out = self.bound_mpc.govern(dt_s, raw_lat_err_m, r_err.scaled_axis().z,
+                                    curvature_inv_mm, v_tangent_nom);
+let v_tangent = mpc_out.v_tangent_m_s;
+let lat_err_m = mpc_out.effective_lat_err_m;
+
 let omega_ff_world = Vector3::new(0.0, 0.0, v_tangent * curvature_inv_mm * 1000.0 + obj_omega_z);
 let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
     + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
 
-let signed_lat_m = (cam_pos_w - edge_w).dot(&n_w);
-let lat_err_m = signed_lat_m - desired_lat_m;
-let standoff_err_m = (cam_pos_w.z - table_z_m) - self.cfg.desired_standoff_m;
+let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
 let v_world = t_w * v_tangent + obj_ff_vel_world
-    - n_w * (self.cfg.gain_lateral * gain_scale * lat_err_m)
+    - n_w * (self.cfg.gain_lateral * lat_err_m)
     - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
 ```
 
-(The excerpt omits the active-viewpoint branch of chapter 10.) The factor 1000 converts
+`bound_mpc` is the optional BoundMPC speed governor (`BoundMpcGovernor` in
+`crates/vg-control/src/governor.rs`, switched off by default). Switched off, it returns
+the nominal speed and the raw lateral error unchanged, and the code is (7.1)–(7.6) with
+$u = 0$. The factor 1000 converts
 the curvature from 1/mm to 1/m. `obj_ff_vel_world` and `obj_omega_z` are the velocity
 feedforward of the estimator and are zero without it. The resulting camera twist is
 converted to a flange twist with the assumed hand-eye transform and to joint velocities

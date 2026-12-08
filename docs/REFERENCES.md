@@ -21,6 +21,10 @@
 - [FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects (2024)](https://arxiv.org/abs/2312.08344)
 - [FoundationStereo: Zero-Shot Stereo Matching (2025)](https://arxiv.org/abs/2501.09898)
 - [cuRobo: Parallelized Collision-Free Robot Motion Generation (2023)](https://research.nvidia.com/publication/2023-05_curobo-parallelized-collision-free-robot-motion-generation)
+- [Isaac Lab release notes](https://docs.nvidia.com/isaaclab/references/release-notes)
+- [NVIDIA Launches Cosmos 3, the Open Frontier Foundation Model for Physical AI](https://nvidianews.nvidia.com/news/nvidia-launches-cosmos-3-the-open-frontier-foundation-model-for-physical-ai)
+- [Isaac ROS Pose Estimation](https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_pose_estimation/index.html)
+- [NVIDIA Isaac for Manipulators](https://developer.nvidia.com/isaac/manipulator)
 
 ## Sensor-guided robotics and online trajectory generation
 
