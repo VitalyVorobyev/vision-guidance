@@ -1225,3 +1225,109 @@ async fn governor_toggles_reach_the_config_and_are_rejected_on_the_wrong_scenari
         );
     }
 }
+
+#[tokio::test]
+async fn object_follow_run_carries_the_workpiece_report_and_frames() {
+    let app = build_router(AppState::new(), None);
+    let slug = "g7_dome_conveyor_wobble";
+    let (status, body) = get_json(&app, &format!("/api/scenarios/{slug}/config")).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut cfg: Value = serde_json::from_slice(&body).unwrap();
+    cfg["duration_s"] = serde_json::json!(0.2);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/run-config")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({ "config": cfg })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let run: Value = serde_json::from_slice(&body).unwrap();
+
+    let asset = &run["object_asset"];
+    assert_eq!(asset["asset_id"], "dome_fixture");
+    assert_eq!(asset["glb_url"], "/api/workpieces/dome_fixture/model.glb");
+    assert!(!asset["tracking_edges_obj_m"].as_array().unwrap().is_empty());
+    assert!(
+        run["workpiece"].is_null(),
+        "no planar outline for a 3D part"
+    );
+    let report = &run["object_follow"];
+    assert_eq!(report["scenario"], slug);
+    assert_eq!(
+        report["time_s"].as_array().unwrap().len(),
+        run["log"]["steps"].as_array().unwrap().len()
+    );
+    let steps = run["log"]["steps"].as_array().unwrap();
+    assert!(
+        steps
+            .iter()
+            .any(|s| !s["object_pose"]["est_world_se3_object"].is_null())
+    );
+
+    // The wrist image is the 2× tracker input; the external one a mesh re-render.
+    let run_id = run["run_id"].as_str().unwrap();
+    for (camera, width) in [("eih", 640), ("ext", 0)] {
+        let (status, body) =
+            get_json(&app, &format!("/api/runs/{run_id}/frame/3?camera={camera}")).await;
+        assert_eq!(status, StatusCode::OK, "{camera}");
+        let frame: Value = serde_json::from_slice(&body).unwrap();
+        if width > 0 {
+            assert_eq!(frame["width"], width, "{camera}");
+        }
+        assert!(!frame["png_base64"].as_str().unwrap().is_empty());
+    }
+
+    let (status, body) = get_json(&app, "/api/workpieces/dome_fixture/model.glb").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..4], b"glTF");
+    for uri in [
+        "/api/workpieces/nope/model.glb",
+        "/api/workpieces/dome_fixture/dome_fixture.blend",
+        "/api/workpieces/dome_fixture/..%2Fgeometry.json",
+    ] {
+        let (status, _) = get_json(&app, uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn object_follow_preview_draws_the_start_scene() {
+    let app = build_router(AppState::new(), None);
+    let (_, body) = get_json(&app, "/api/scenarios/g7_snowflake_turntable_tilt/config").await;
+    let cfg: Value = serde_json::from_slice(&body).unwrap();
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/preview-scene")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&serde_json::json!({ "config": cfg })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let preview: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(preview["object_asset"]["asset_id"], "bead_snowflake");
+    assert_eq!(preview["image_width"], 640);
+    assert!(preview["ik_warning"].is_null(), "{}", preview["ik_warning"]);
+    assert!(
+        preview["eih_png_base64"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+}

@@ -347,17 +347,118 @@ pub fn run_object_follow(
         .validate(&spec.platform)
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?
-    .with_eye_in_hand_scale(spec.eih_scale)?;
+    let cell = object_follow_workcell(cfg)?;
     let mode = ObjectFollowMode::new(cfg, spec, &cell, motion)?;
     let q0 = mode.initial_q(&cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed).fork(0x6700_0001);
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
     run_loop(kernel, mode, frame_sink)
+}
+
+/// The workcell an object-follow run uses: the scenario calibration with the wrist camera
+/// scaled to the spec's resolution. Viewers that re-render or draw the run's camera must use
+/// this cell, not the default one.
+///
+/// # Errors
+/// `cfg.object_follow` is unset, or the calibration or scale is invalid.
+pub fn object_follow_workcell(cfg: &ScenarioConfig) -> Result<Workcell> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    Ok(Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )?
+    .with_eye_in_hand_scale(spec.eih_scale)?)
+}
+
+/// Render one view of an object-follow scene (workpiece on its platform, lit, no occluder)
+/// for display: frames the run did not capture, the external camera, or a preview.
+///
+/// # Errors
+/// `cfg.object_follow` is unset, or the render settings are not supported by the mesh renderer.
+pub fn render_object_follow_view(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    cache: &RayCache,
+    world_se3_cam: &Isometry3<f64>,
+    world_se3_object: &Isometry3<f64>,
+    rng: &mut DeterministicRng,
+) -> Result<Image<u8>> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    let scene = MeshScene {
+        objects: vec![MeshInstance::new(
+            ObjectModel::builtin(spec.asset),
+            *world_se3_object,
+        )],
+        platforms: vec![(spec.platform, *world_se3_object)],
+        shadows: spec.shadows,
+    };
+    let render_cfg = MeshRenderConfig {
+        threads: spec.render_threads,
+        ..MeshRenderConfig::from_render_config(&cfg.render, 0.0)?
+    };
+    Ok(render_mesh_scene(
+        cache,
+        cell.render_context(),
+        world_se3_cam,
+        &scene,
+        &render_cfg,
+        rng,
+    ))
+}
+
+/// The true object pose of an object-follow scenario at time `t` (world frame): what the
+/// simulator moves. For display and scoring only.
+///
+/// # Errors
+/// `cfg.object_motion` is not a rigid 6-DoF motion.
+pub fn object_follow_true_pose(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    t: f64,
+) -> Result<Isometry3<f64>> {
+    let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
+        bail!("object following needs a rigid6_dof object motion");
+    };
+    Ok(cell.true_calibration().inner().world_se3_table
+        * motion.table_se3_object(&cfg.initial_object_pose, t))
+}
+
+/// Start joints of an object-follow run: the goal camera over the object at `t = 0`, offset
+/// by the spec's start offset. The simulator chooses the start from truth; the controller
+/// never sees it.
+///
+/// # Errors
+/// `cfg` is not an object-follow scenario, or the start pose is out of reach.
+pub fn object_follow_start_q(cfg: &ScenarioConfig, cell: &Workcell) -> Result<Vec<f64>> {
+    let spec = cfg
+        .object_follow
+        .as_ref()
+        .context("scenario has no object-follow specification")?;
+    let [dx, dy, dz, roll] = spec.start_offset_mm_deg;
+    let offset = Isometry3::from_parts(
+        Translation3::new(dx * 1e-3, dy * 1e-3, -dz * 1e-3),
+        UnitQuaternion::from_axis_angle(&Vector3::z_axis(), roll.to_radians()),
+    );
+    let goal = spec.goal.object_se3_cam(ObjectModel::builtin(spec.asset));
+    let start_cam = object_follow_true_pose(cfg, cell, 0.0)? * goal * offset;
+    solve_camera_ik(
+        cell,
+        &start_cam,
+        &cell
+            .true_calibration()
+            .inner()
+            .eye_in_hand
+            .parent_se3_camera,
+        &DEFAULT_INITIAL_Q,
+        "object-follow start pose out of reach",
+    )
 }
 
 /// Perception bookkeeping kept by the mode (estimate side).
@@ -466,22 +567,8 @@ impl<'a> ObjectFollowMode<'a> {
             * self.motion.table_se3_object(&cfg.initial_object_pose, t)
     }
 
-    /// Start joints: the goal camera over the object at `t = 0`, offset by the spec's start
-    /// offset. The simulator chooses the start from truth; the controller never sees it.
     fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {
-        let [dx, dy, dz, roll] = self.spec.start_offset_mm_deg;
-        let offset = Isometry3::from_parts(
-            Translation3::new(dx * 1e-3, dy * 1e-3, -dz * 1e-3),
-            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), roll.to_radians()),
-        );
-        let start_cam = self.true_object(cell, cfg, 0.0) * self.object_se3_cam_goal * offset;
-        solve_camera_ik(
-            cell,
-            &start_cam,
-            &self.true_eih.parent_se3_camera,
-            &DEFAULT_INITIAL_Q,
-            "object-follow start pose out of reach",
-        )
+        object_follow_start_q(cfg, cell)
     }
 
     fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {

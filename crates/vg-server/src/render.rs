@@ -167,7 +167,24 @@ pub(crate) fn re_render_frame(
 
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
-    let img = if let Some(ref surf) = cached.surface_3d {
+    let img = if cached.cfg.object_follow.is_some() {
+        if occluded {
+            let w = res[0] as usize;
+            let h = res[1] as usize;
+            let dn = cached.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8;
+            vision_metrology::Image::from_vec(w, h, vec![dn; w * h]).expect("valid image dims")
+        } else {
+            vg_eval::render_object_follow_view(
+                &cached.cfg,
+                &cached.cell,
+                cache,
+                &cam_pose,
+                &step.true_world_se3_object,
+                &mut frame_rng,
+            )
+            .map_err(ApiError::internal)?
+        }
+    } else if let Some(ref surf) = cached.surface_3d {
         let origin = surf.origin_world_m();
         let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
         let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();

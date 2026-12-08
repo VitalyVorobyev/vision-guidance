@@ -53,6 +53,7 @@ use routes::{
         frame_handler, health, preview_scene_handler, run_config_handler, run_handler,
         scenario_config_handler, scenarios, stereo_frame_handler,
     },
+    workpieces::workpiece_asset_handler,
 };
 
 /// URL prefix under which the robot manifest, licence and link meshes are served.
@@ -113,6 +114,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/runs/{run_id}/mapmaker", get(mapmaker_handler))
         .route("/api/robot", get(robot_info_handler))
         .route("/api/robot/assets/{*path}", get(robot_asset_handler))
+        .route(
+            "/api/workpieces/{asset}/{file}",
+            get(workpiece_asset_handler),
+        )
         .route("/api/cell/textures/{name}", get(cell_texture_handler))
         .with_state(state)
         .layer(CompressionLayer::new())

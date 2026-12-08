@@ -3,7 +3,7 @@
 
 use nalgebra::{Isometry3, Point2};
 use vg_core::frames::m_to_mm;
-use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode};
+use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, StereoRigMode};
 use vg_eval::{ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
     RayCache, SceneShapeSpec, Shading, Surface3D, UR5E_ROBOT_ID, Workcell, arm_capsules_for,
@@ -15,8 +15,9 @@ use crate::error::ApiError;
 use crate::render::encode_gray_png_base64;
 use crate::state::{CachedRun, scene_shape_for_cfg};
 use crate::wire::{
-    CellWire, LINK_POSE_STRIDE, LightWire, LinkFrames, OutlineWire, PartWire, PedestalWire,
-    PreviewSceneResponse, RunResponse, StereoRigWire, SurfaceMeshWire, TableWire, WorkpieceWire,
+    CellWire, LINK_POSE_STRIDE, LightWire, LinkFrames, ObjectAssetWire, OutlineWire, PartWire,
+    PedestalWire, PreviewSceneResponse, RunResponse, StereoRigWire, SurfaceMeshWire, TableWire,
+    WorkpieceWire,
 };
 
 pub(crate) const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -214,6 +215,10 @@ pub(crate) fn scene_geometry_wires(
     Option<WorkpieceWire>,
     Option<SurfaceMeshWire>,
 ) {
+    // A 3D workpiece (object following) is drawn from its own mesh: no planar outlines.
+    if cfg.object_follow.is_some() {
+        return (Vec::new(), None, None);
+    }
     let true_contour_obj_mm = if surface_3d.is_some() {
         Vec::new()
     } else if let Some(pr) = cfg.pose_reach.as_ref() {
@@ -340,6 +345,8 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
+        object_asset: object_asset_wire(&cached.cfg),
+        object_follow: cached.object_follow.clone(),
         workpiece,
         surface_mesh,
         cell: cell_wire(cached),
@@ -347,13 +354,28 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
     })
 }
 
+/// The 3D workpiece of an object-follow scenario, for the Studio.
+pub(crate) fn object_asset_wire(cfg: &ScenarioConfig) -> Option<ObjectAssetWire> {
+    cfg.object_follow.as_ref().map(|spec| {
+        ObjectAssetWire::new(
+            spec.asset,
+            spec.platform,
+            spec.goal.object_se3_cam(ObjectModel::builtin(spec.asset)),
+        )
+    })
+}
+
 pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneResponse, ApiError> {
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )
-    .map_err(ApiError::internal)?;
+    let cell = if cfg.object_follow.is_some() {
+        vg_eval::object_follow_workcell(cfg).map_err(ApiError::internal)?
+    } else {
+        Workcell::new_with_calibration(
+            &cfg.calibration_mismatch,
+            &cfg.laser_mismatch,
+            &cfg.stereo_mismatch,
+        )
+        .map_err(ApiError::internal)?
+    };
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
     let scene_shape = scene_shape_for_cfg(cfg);
@@ -375,7 +397,32 @@ pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneRe
     let mut ext_png_base64 = None;
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
-        if let Some(ref surf) = initial.surface_3d {
+        if cfg.object_follow.is_some() {
+            let mut view =
+                |params, resolution, pose: &Isometry3<f64>| -> Result<String, ApiError> {
+                    let cache = RayCache::build(params, resolution).map_err(ApiError::internal)?;
+                    let img = vg_eval::render_object_follow_view(
+                        cfg,
+                        &cell,
+                        &cache,
+                        pose,
+                        &initial.world_se3_object,
+                        &mut frame_rng,
+                    )
+                    .map_err(ApiError::internal)?;
+                    encode_gray_png_base64(&img)
+                };
+            eih_png_base64 = Some(view(
+                &true_cal.eye_in_hand.params,
+                true_cal.eye_in_hand.resolution,
+                &poses.world_se3_cam_eih,
+            )?);
+            ext_png_base64 = Some(view(
+                &true_cal.external.params,
+                true_cal.external.resolution,
+                &true_cal.external.parent_se3_camera,
+            )?);
+        } else if let Some(ref surf) = initial.surface_3d {
             let origin = surf.origin_world_m();
             let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
             let delta_inv = (initial.world_se3_object * world_se3_origin.inverse()).inverse();
@@ -458,6 +505,7 @@ pub(crate) fn build_preview_scene(cfg: &ScenarioConfig) -> Result<PreviewSceneRe
         true_world_se3_cam: poses.world_se3_cam_eih,
         true_contour_obj_mm,
         workpiece,
+        object_asset: object_asset_wire(cfg),
         surface_mesh,
         cell: cell_wire_from_cell(&cell, cfg),
         eih_png_base64,

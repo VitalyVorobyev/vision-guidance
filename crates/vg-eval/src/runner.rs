@@ -134,6 +134,25 @@ pub fn resolve_initial_scene(cell: &Workcell, cfg: &ScenarioConfig) -> InitialSc
         };
     }
 
+    if cfg.object_follow.is_some() {
+        let world_se3_object = crate::object_follow::object_follow_true_pose(cfg, cell, 0.0)
+            .unwrap_or(true_cal.world_se3_table);
+        return match crate::object_follow::object_follow_start_q(cfg, cell) {
+            Ok(q0) => InitialSceneState {
+                q0,
+                world_se3_object,
+                surface_3d: None,
+                ik_warning: None,
+            },
+            Err(err) => InitialSceneState {
+                q0: DEFAULT_INITIAL_Q.to_vec(),
+                world_se3_object,
+                surface_3d: None,
+                ik_warning: Some(format!("Start pose IK fell back to home: {err}")),
+            },
+        };
+    }
+
     let part_plane = cfg.table_se3_part_plane();
     if let Some(pr) = cfg.pose_reach.as_ref() {
         return match sample_draw(pr, cfg.seed, cell) {
