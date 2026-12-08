@@ -67,6 +67,7 @@ use std::ops::Range;
 
 use etendue_core::calibration::CameraModel;
 use nalgebra::{Isometry3, Matrix3, Point3, UnitQuaternion, Vector3};
+use serde::{Deserialize, Serialize};
 use vg_core::{CalibrationBridge, DeterministicRng, ObjectModel, ObjectPrimitive, RenderMesh};
 use vision_metrology::Image;
 
@@ -106,6 +107,8 @@ pub struct MeshInstance<'a> {
     pub world_se3_object: Isometry3<f64>,
     /// Multiplier on every material albedo (`1.0` = as modelled).
     pub albedo_scale: f64,
+    /// Optional printed stripe marking on one material (`None` = plain finish).
+    pub marking: Option<StripeMarking>,
 }
 
 impl<'a> MeshInstance<'a> {
@@ -116,6 +119,35 @@ impl<'a> MeshInstance<'a> {
             model,
             world_se3_object,
             albedo_scale: 1.0,
+            marking: None,
+        }
+    }
+}
+
+/// A printed stripe marking on the faces of one material: the albedo is multiplied by
+/// `1 + amplitude` where `sin(2π·x / period_m)` is positive and by `1 − amplitude` where it is
+/// negative (`x` = object-frame coordinate along `+X`). Over a region symmetric about `x = 0`
+/// the mean albedo is unchanged, so a part with this marking has the same mean brightness as
+/// the plain part but a different appearance (simulation only).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StripeMarking {
+    /// Material index the marking is printed on.
+    pub material: usize,
+    /// Stripe period along object `+X` (m).
+    pub period_m: f64,
+    /// Relative albedo modulation in `[0, 1)`.
+    pub amplitude: f64,
+}
+
+impl StripeMarking {
+    /// Albedo factor at the object-frame point `p_obj`.
+    #[must_use]
+    pub fn factor(&self, p_obj: &Vector3<f64>) -> f64 {
+        let s = (std::f64::consts::TAU * p_obj.x / self.period_m.max(1e-9)).sin();
+        if s >= 0.0 {
+            1.0 + self.amplitude
+        } else {
+            1.0 - self.amplitude
         }
     }
 }
@@ -322,6 +354,8 @@ struct Surface {
     f0: f64,
     /// Index of the shadow mask this surface receives, if any.
     receiver: Option<usize>,
+    /// Stripe marking and the camera-to-object transform it is evaluated in.
+    marking: Option<(StripeMarking, Isometry3<f64>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -508,11 +542,18 @@ impl<'c> Renderer<'c> {
             let cam_se3_obj = cam_se3_world * inst.world_se3_object;
             let table_se3_obj = table_se3_world * inst.world_se3_object;
             let first_surface = surfaces.len();
-            surfaces.extend(model.materials.iter().map(|m| Surface {
-                albedo_dn: exposure_dn * m.albedo * inst.albedo_scale,
-                alpha: m.roughness * m.roughness,
-                f0: SPECULAR_F0_PER_UNIT * m.specular,
-                receiver: None,
+            let obj_se3_cam = cam_se3_obj.inverse();
+            surfaces.extend(model.materials.iter().enumerate().map(|(i, m)| {
+                Surface {
+                    albedo_dn: exposure_dn * m.albedo * inst.albedo_scale,
+                    alpha: m.roughness * m.roughness,
+                    f0: SPECULAR_F0_PER_UNIT * m.specular,
+                    receiver: None,
+                    marking: inst
+                        .marking
+                        .filter(|k| k.material == i)
+                        .map(|k| (k, obj_se3_cam)),
+                }
             }));
             let verts_cam: Vec<Vector3<f64>> = model
                 .positions_obj_m
@@ -590,6 +631,7 @@ impl<'c> Renderer<'c> {
                 alpha: 1.0,
                 f0: 0.0,
                 receiver,
+                marking: None,
             };
             surfaces.push(matte(receiver));
             surfaces.push(matte(None));
@@ -1119,7 +1161,13 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f
     let visibility = surface
         .receiver
         .map_or(1.0, |m| frame.masks[m].visibility(&p_tab));
-    let mut dn = surface.albedo_dn * frame.cell.shade_from_direct(e_direct, &n_tab, visibility);
+    let albedo_dn = match &surface.marking {
+        None => surface.albedo_dn,
+        Some((k, obj_se3_cam)) => {
+            surface.albedo_dn * k.factor(&(obj_se3_cam * Point3::from(p_cam)).coords)
+        }
+    };
+    let mut dn = albedo_dn * frame.cell.shade_from_direct(e_direct, &n_tab, visibility);
     if surface.f0 > 0.0 {
         dn += frame.exposure_dn
             * surface.f0
@@ -1711,6 +1759,31 @@ mod tests {
     use crate::workcell::{Workcell, default_camera_params};
     use etendue_core::calibration::{BrownConrady5, CameraParams, DistortionParams};
     use nalgebra::Translation3;
+
+    #[test]
+    fn stripe_marking_keeps_the_mean_over_a_symmetric_region() {
+        let k = StripeMarking {
+            material: 1,
+            period_m: 0.012,
+            amplitude: 0.4,
+        };
+        // Sample x uniformly over a region symmetric about 0 (not on a stripe boundary).
+        let n = 2000;
+        #[allow(clippy::cast_precision_loss)]
+        let mean = (0..n)
+            .map(|i| {
+                k.factor(&Vector3::new(
+                    -0.03 + 0.06 * (i as f64 + 0.5) / n as f64,
+                    0.0,
+                    0.0,
+                ))
+            })
+            .sum::<f64>()
+            / f64::from(n);
+        assert!((mean - 1.0).abs() < 1e-9, "{mean}");
+        assert!((k.factor(&Vector3::new(0.003, 0.0, 0.0)) - 1.4).abs() < 1e-12);
+        assert!((k.factor(&Vector3::new(-0.003, 0.0, 0.0)) - 0.6).abs() < 1e-12);
+    }
     use std::collections::BTreeMap;
     use vg_core::{ObjectMaterial, ObjectSymmetry, WorkpieceAssetId};
 
