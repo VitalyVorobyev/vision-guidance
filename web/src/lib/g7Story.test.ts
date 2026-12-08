@@ -234,7 +234,7 @@ describe("scene understanding (cluttered scenes)", () => {
 
   it("mutes distractors but lets the brighter twin outshine the target", () => {
     expect(instanceTint(1)).toBeLessThan(1);
-    expect(instanceTint(1.5)).toBeGreaterThan(1);
+    expect(instanceTint(1.5)).toBe(2.5);
     expect(instanceTint(0.85)).toBeLessThan(instanceTint(1));
   });
 });

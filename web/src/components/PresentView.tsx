@@ -62,7 +62,9 @@ export function PresentView() {
       <Viewport3D bare />
 
       {sc && runData && (
-        <div className="pointer-events-none absolute top-4 left-4 max-w-[46%] rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm">
+        <div
+          className={`pointer-events-none absolute top-4 left-4 ${runData.object_follow?.scene ? "max-w-[64%]" : "max-w-[46%]"} rounded-control bg-black/45 px-3 py-2 text-white backdrop-blur-sm`}
+        >
           <div className="text-[13px] font-semibold tracking-tight">
             {experimentOf(sc)} · {shortTitle(sc)}
           </div>

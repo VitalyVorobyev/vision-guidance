@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Browser smoke test of the Studio (backlog C3): starts `vg-server` on the built web app,
- * runs one contour showcase (E1) and one G7 showcase, and checks that the 3D canvas, the camera
+ * runs one contour showcase (E1), one G7 showcase and both cluttered G7 showcases (the
+ * Understand stage: strip cell, verdict chip, survey proposals on the image), and checks that the 3D canvas, the camera
  * image and the timeline plots render without console errors.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
@@ -28,6 +29,9 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SHOWCASES = [
   { slug: "e1_external_line_open_loop", plot: "Cross-track error" },
   { slug: "g7_dome_conveyor_wobble", plot: "Follow error at the workpiece", strip: true },
+  // Cluttered scenes: the strip gains Understand and the run's verdict (this seed: classical picks the twin).
+  { slug: "g7_clutter_classical", plot: "Follow error at the workpiece", strip: true, verdict: "wrong part" },
+  { slug: "g7_clutter_proposals", plot: "Follow error at the workpiece", strip: true, verdict: "right part" },
 ];
 
 async function startServer() {
@@ -65,7 +69,7 @@ async function runShowcase(page, slug) {
 }
 
 /** Collect what failed; an empty list means the showcase rendered. */
-async function check(page, slug, plot, strip) {
+async function check(page, slug, plot, strip, verdict) {
   const failures = [];
   const shown = await page.evaluate(() => document.body.innerText.match(/Scenario\n(\S+)\n/)?.[1]);
   if (shown !== slug) failures.push(`run on screen is ${shown}, not the picked showcase`);
@@ -83,6 +87,12 @@ async function check(page, slug, plot, strip) {
   if (!(await page.getByText(plot).first().isVisible())) failures.push(`plot card "${plot}" not shown`);
   const hasStrip = await page.getByTestId("g7-status-strip").isVisible();
   if (hasStrip !== Boolean(strip)) failures.push(`Detect · Track · Follow strip ${strip ? "missing" : "shown"}`);
+  // Understand cell and verdict chip only on cluttered scenes; the survey image carries the proposals.
+  const understand = await page.getByTestId("g7-status-strip").getByText("Understand", { exact: true }).count();
+  const chip = (await page.getByTestId("g7-scene-score").textContent({ timeout: 1000 }).catch(() => null)) ?? "";
+  if (Boolean(verdict) !== understand > 0) failures.push(`Understand cell ${verdict ? "missing" : "shown"}`);
+  if (verdict && !chip.startsWith(verdict)) failures.push(`verdict chip "${chip}", expected "${verdict}"`);
+  if (!verdict && chip) failures.push(`verdict chip "${chip}" on a single-part run`);
   const plots = await page.evaluate(
     () =>
       [...document.querySelectorAll("svg")].filter(
@@ -113,9 +123,9 @@ async function main() {
     // The first showcase is picked right after load, while the default run is still in flight:
     // its late response must not replace the picked run (checked via the status bar).
     await page.goto(BASE);
-    for (const { slug, plot, strip } of SHOWCASES) {
+    for (const { slug, plot, strip, verdict } of SHOWCASES) {
       await runShowcase(page, slug);
-      const failures = await check(page, slug, plot, strip);
+      const failures = await check(page, slug, plot, strip, verdict);
       if (failures.length === 0) console.log(`ok   ${slug}`);
       else {
         failed = true;

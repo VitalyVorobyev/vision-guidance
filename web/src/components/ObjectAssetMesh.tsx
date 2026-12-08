@@ -86,8 +86,8 @@ function Platform({ asset }: { asset: ObjectAssetWire }) {
   );
 }
 
-/** The target's carrier plate outlined on its top face: where the robot should go (cluttered scenes). */
-export const TARGET_MARK_COLOUR = "#e7e5e4";
+/** The target's carrier plate outlined on its top face (pink: nothing else in the scene is): where the robot should go. */
+export const TARGET_MARK_COLOUR = "#f472b6";
 function TargetMark({ asset }: { asset: ObjectAssetWire }) {
   const { half_x_mm: x, half_y_mm: y } = asset.platform;
   const pts = useMemo(

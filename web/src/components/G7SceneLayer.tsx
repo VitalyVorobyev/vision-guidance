@@ -254,7 +254,7 @@ function SurveyTag({ run, portal }: { run: RunResponse; portal: TagPortal }) {
   if (!rec) return null;
   const h = run.log.config?.object_follow?.scene?.survey_height_m;
   return (
-    <Tag at={[0, 0, 0]} colour={TRACK_PHASE_COLOUR.detecting} portal={portal}>
+    <Tag at={[0, 0, 0.3]} colour={TRACK_PHASE_COLOUR.detecting} portal={portal}>
       {`survey${h ? ` · looking down from ${h.toFixed(2)} m` : ""} · ${sceneSourceLabel(rec)}`}
     </Tag>
   );

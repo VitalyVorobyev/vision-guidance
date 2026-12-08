@@ -58,7 +58,9 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
             key={id}
             aria-current={on ? "step" : undefined}
             title={cell.title ?? hint}
-            className={`flex min-w-0 items-center gap-1 px-1.5 py-1 transition-colors ${
+            className={`flex items-center gap-1 px-1.5 py-1 transition-colors ${
+              id === "understand" ? "shrink-0" : "min-w-0"
+            } ${
               present
                 ? on
                   ? "bg-black/70 text-white"

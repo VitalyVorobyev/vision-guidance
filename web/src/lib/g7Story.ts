@@ -181,8 +181,11 @@ export function scoreCell(rep: SceneRunReport): StripCell | undefined {
   };
 }
 
-/** Colour factor of a distractor's finish: muted next to the target, unless it is the brighter twin. */
-export const instanceTint = (albedoScale: number) => (albedoScale > 1 ? albedoScale : 0.7 * albedoScale);
+/**
+ * Colour factor (linear) of a distractor's finish: half as bright as the target, unless it is
+ * the brighter twin, whose extra albedo is exaggerated ×3 so that it reads at a glance.
+ */
+export const instanceTint = (albedoScale: number) => (albedoScale > 1 ? 1 + 3 * (albedoScale - 1) : 0.5 * albedoScale);
 
 /** The strip's cells at step `k`: key number per phase, the current phase. */
 export function stripReadout(run: RunResponse, latest: Int32Array, k: number): StripReadout {
