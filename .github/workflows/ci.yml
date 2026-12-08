@@ -25,6 +25,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Workpiece tracking models are current
+        run: python3 scripts/build_workpiece_models.py --check
 
   regress:
     name: Performance-regression set (release)
