@@ -5,6 +5,7 @@ describe("workpieceGlyph", () => {
   it("keeps the built-in glyphs and gives any other slug the neutral one", () => {
     expect(workpieceGlyph("dome_fixture")).toBe("dome_fixture");
     expect(workpieceGlyph("bead_snowflake")).toBe("bead_snowflake");
+    expect(workpieceGlyph("turned_housing")).toBe("turned_housing");
     expect(workpieceGlyph("some_local_part")).toBe("generic_workpiece");
   });
 });
@@ -15,6 +16,7 @@ describe("shapeFor", () => {
     expect(shapeFor({ slug: "g7_dome_fast_motion" })).toBe("dome_fixture");
     expect(shapeFor({ slug: "g7_occlusion_reacquire" })).toBe("dome_fixture");
     expect(shapeFor({ slug: "g7_snowflake_turntable_tilt" })).toBe("bead_snowflake");
+    expect(shapeFor({ slug: "g7_housing_turntable" })).toBe("turned_housing");
     expect(shapeFor({ slug: "custom", experiment: "G7" })).toBe("dome_fixture");
   });
 
