@@ -1,0 +1,98 @@
+//! `vg-cli run`: one scenario or ScenarioConfig file with optional overrides.
+
+use std::fs;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::Args;
+use vg_eval::{
+    GuidanceLawKind, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario,
+};
+
+use crate::args::{ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg};
+use crate::print::{print_pose_reach, print_summary};
+
+#[derive(Args, Debug)]
+pub struct RunArgs {
+    /// Scenario slug (required unless `--config` is given). Legacy slugs are accepted.
+    #[arg(required_unless_present = "config", value_parser = parse_scenario)]
+    pub scenario: Option<ScenarioId>,
+    /// Run an explicit ScenarioConfig JSON file exported from the Studio Editor or `export-config`.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// Override deterministic RNG seed.
+    #[arg(long)]
+    pub seed: Option<u64>,
+    /// Override observation transport delay in milliseconds.
+    #[arg(long)]
+    pub delay_ms: Option<f64>,
+    /// Override controller mode.
+    #[arg(long, value_enum)]
+    pub controller: Option<ControllerArg>,
+    /// Guidance law for G1 pose-reach scenarios
+    /// (look_then_move, pbvs, ibvs, hybrid_2_5d).
+    #[arg(long, value_parser = parse_law)]
+    pub law: Option<GuidanceLawKind>,
+    /// Put the target pose filter (G1) or delay-compensating edge filter (contour) in the loop.
+    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "on")]
+    pub estimator: Option<Switch>,
+    /// Stereo camera configuration.
+    #[arg(long, value_enum)]
+    pub stereo: Option<StereoArg>,
+    /// Workpiece plane elevation above nominal table in millimetres.
+    #[arg(long)]
+    pub elevation_mm: Option<f64>,
+    /// Workpiece plane roll,pitch tilt in degrees (`roll,pitch`, e.g. `6,-4`).
+    #[arg(long, value_parser = parse_tilt_deg, allow_hyphen_values = true)]
+    pub tilt_deg: Option<[f64; 2]>,
+    /// Output JSON path for ExperimentLog.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+pub fn run(args: RunArgs) -> Result<()> {
+    let mut cfg = if let Some(path) = &args.config {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read config `{}`", path.display()))?;
+        let parsed: ScenarioConfig = serde_json::from_str(&raw)
+            .with_context(|| format!("failed to parse ScenarioConfig in `{}`", path.display()))?;
+        if let Err(errs) = parsed.validate() {
+            bail!("invalid ScenarioConfig: {}", errs.join("; "));
+        }
+        parsed
+    } else {
+        ScenarioConfig::preset(args.scenario.context("missing scenario slug")?)
+    };
+    // `--estimator` is the target pose filter on a pose-reach scenario and the
+    // delay-compensating edge filter on a contour scenario.
+    let pose_reach = cfg.pose_reach.is_some();
+    let estimator = args.estimator.map(bool::from);
+    ScenarioOverrides {
+        seed: args.seed,
+        delay_ms: args.delay_ms,
+        controller: args.controller.map(Into::into),
+        guidance_law: args.law,
+        use_estimator: estimator.filter(|_| pose_reach),
+        delay_filter: estimator.filter(|_| !pose_reach),
+        stereo_rig: args.stereo.map(Into::into),
+        part_elevation_mm: args.elevation_mm,
+        part_tilt_deg: args.tilt_deg,
+        ..ScenarioOverrides::default()
+    }
+    .apply(&mut cfg)?;
+    let log = if pose_reach {
+        let outcome = run_pose_reach(&cfg)?;
+        print_summary(&outcome.log);
+        print_pose_reach(&outcome.report);
+        outcome.log
+    } else {
+        let log = run_scenario(&cfg)?;
+        print_summary(&log);
+        log
+    };
+    if let Some(path) = args.out {
+        fs::write(&path, serde_json::to_string_pretty(&log)?)?;
+        println!("wrote {}", path.display());
+    }
+    Ok(())
+}
