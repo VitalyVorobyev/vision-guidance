@@ -186,3 +186,50 @@ facets the tracker matches, so the tracker's own decimation error (its contours 
 It is still the same CAD geometry, in a renderer with the same camera model. Manufacturing
 deviation, real materials and real optics stay out, so tier B still overstates real
 accuracy.
+
+## Addendum (2026-12-08): model tolerance and weakly pinned yaw
+
+A tracker model decimated from a real CAD mesh is not exact. On a detailed local workpiece,
+the residual at the true pose stayed above the fixed `Degraded` threshold (0.5 px). Every
+track was `Degraded` and every detection ambiguous, although the best hypothesis was right.
+Three causes were found. The importer fixes the modelling error and measures the
+decimation error:
+
+- **Crowded chains.** A narrow chamfer or fillet gives two crease chains a fraction of a
+  millimetre apart. They image as one blurred edge, and the normal search of each latches onto
+  whichever is stronger. The importer now drops a chain that runs within `--min-separation`
+  (default 1 mm, about 2 px at the G7 stand-off) of a longer kept one for half its length.
+- **Decimation.** On a detailed part, the tracker mesh (< 5,000 triangles) departs measurably
+  from the source surface. Its contours and its hidden-line test carry that error.
+- **Smooth silhouettes** against a dark background are shaded down to the background level
+  near grazing, so the strongest gradient lies a little inside the true outline. This is
+  physics, not a modelling error, and stays.
+
+The importer writes the decimation error as an optional, measured field,
+`model_tolerance_um`: the RMS two-sided surface distance between the stored tracker mesh and
+the cleaned full-resolution mesh, combined in quadrature with the RMS of the chain
+simplification (`chain_tol / √3`). The surface distance uses area-weighted samples on each
+mesh, with distances capped at 1 mm: a detail the decimation removed is an outlier for the
+tracker, not a bias. The field is geometric, so it does not depend on the camera. The tracker
+projects it at the object's range (`f · tol / z`) and adds it in quadrature to the `Degraded`
+residual threshold and to the detector's dense verification tolerance. It also widens the
+covariance floor: position by `tol`, orientation by `tol / r`, where r is the model's radius.
+The empirical residual variance already grows with the residual. The ambiguity rule (a best
+fit that does not track cleanly is not confident) follows from the state.
+
+A second optional field, `yaw_edge_fraction`, is the share of crease-chain length that lands
+farther than 0.5 mm from every chain when the part turns by ±5° about +Z. A body of
+revolution scores 0. Below 0.35 the detector treats the yaw as weakly pinned, which changes
+two things:
+
+- It refines yaw-turned copies of its best pose (±3° to ±12°), the way it already tests the
+  near-symmetric copies of a near-cyclic model.
+- It counts poses more than 2° apart as distinct, instead of 10°.
+
+A competing yaw a few degrees off then either loses on unexplained edges or makes the result
+ambiguous; it is never hidden. This was the failure mode of `turned_housing`: 13 of 50 cold
+starts were confidently wrong, all by 2–11° in yaw.
+
+The analytic built-ins have neither field and run bit-identically.
+`build_workpiece_models.py --check` recomputes both fields from the committed tracker mesh
+and chains, without Blender.
