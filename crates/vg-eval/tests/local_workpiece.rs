@@ -76,9 +76,9 @@ fn unknown_local_slug_is_a_configuration_error() {
         .build(ScenarioId::G7DomeConveyorWobble)
         .unwrap();
     // Built-ins only (the default options).
-    let err = run_object_follow_with(&cfg, RunOptions::default())
-        .err()
-        .expect("no local directory");
+    let Err(err) = run_object_follow_with(&cfg, RunOptions::default()) else {
+        panic!("no local directory, yet the run succeeded");
+    };
     assert!(
         err.to_string()
             .contains(&format!("unknown workpiece `{SLUG}`")),
@@ -88,9 +88,9 @@ fn unknown_local_slug_is_a_configuration_error() {
     let root = local_dir("missing");
     std::fs::remove_dir_all(root.join(SLUG)).unwrap();
     let library = WorkpieceLibrary::with_local_dir(&root);
-    let err = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&library))
-        .err()
-        .expect("slug not in the directory");
+    let Err(err) = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&library)) else {
+        panic!("slug not in the directory, yet the run succeeded");
+    };
     let msg = err.to_string();
     assert!(
         msg.contains(&format!("unknown workpiece `{SLUG}`")),
