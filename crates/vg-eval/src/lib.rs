@@ -17,6 +17,7 @@ pub mod replay_dataset;
 pub mod runner;
 pub mod scenarios;
 pub mod sequence_tracking;
+mod sim_loop;
 pub mod studies;
 pub mod variant_transfer;
 mod wall_clock;
