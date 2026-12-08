@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { FrameResponse } from "../types/api";
 import {
   ALL_LAYERS,
+  LAYER_COLOUR,
+  MODEL_FIT_LABEL,
   hasStereoPairForCamera,
   layerOf,
   nextCorner,
@@ -50,6 +52,26 @@ describe("overlay", () => {
     const pose = { goal_pixels: [[7, 7], [8, 8]] } as never;
     expect(overlayPolylines(frame("eih"), ALL_LAYERS, pose).filter((p) => p.id.startsWith("err_"))).toHaveLength(2);
     expect(overlayPolylines(frame("ext"), ALL_LAYERS, pose).filter((p) => p.id.startsWith("err_"))).toHaveLength(0);
+  });
+
+  it("keys repeated labels uniquely and draws G7 model segments in the refined cyan", () => {
+    const g7 = {
+      camera: "eih",
+      overlay: {
+        polylines: [
+          { label: "model_fit", points: [[0, 0], [5, 0]], closed: false },
+          { label: "model_fit", points: [[5, 0], [5, 5]], closed: false },
+          { label: "model_fit", points: [[5, 5], [0, 5]], closed: false },
+        ],
+        points: [],
+      },
+    } as unknown as FrameResponse;
+    const lines = overlayPolylines(g7, ALL_LAYERS);
+    expect(lines.map((l) => l.id)).toEqual(["model_fit", "model_fit#1", "model_fit#2"]);
+    expect(new Set(lines.map((l) => l.stroke))).toEqual(new Set([LAYER_COLOUR.refined]));
+    expect(lines.every((l) => l.dash === undefined && l.points.length === 4)).toBe(true);
+    expect(layerOf(MODEL_FIT_LABEL)).toBe("refined");
+    expect(overlayPolylines(g7, { ...ALL_LAYERS, refined: false })).toEqual([]);
   });
 
   it("keeps invalid stations as points", () => {

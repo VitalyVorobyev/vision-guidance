@@ -118,7 +118,16 @@ export function App() {
   ];
 
   const pr = runData?.pose_reach;
-  const statusEnd = pr
+  const of = runData?.object_follow;
+  const statusEnd = of
+    ? [
+        { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
+        { label: "Follow RMS", value: of.follow.n > 0 ? `${of.follow.rms_mm.toFixed(2)} mm · ${of.follow.rms_deg.toFixed(2)}°` : "—" },
+        { label: "Estimate RMS", value: of.estimate.n > 0 ? `${of.estimate.rms_mm.toFixed(2)} mm` : "—" },
+        { label: "Lock-on", value: of.lock_time_s != null ? `${of.lock_time_s.toFixed(2)} s` : "never" },
+        { label: "t_sim", value: current ? `${current.sim_time_s.toFixed(2)} s` : undefined },
+      ]
+    : pr
     ? [
         { label: "Gate", value: pr.metrics.success ? "pass" : "fail" },
         { label: "Pos err", value: `${pr.metrics.final_pos_err_mm.toFixed(2)} mm` },

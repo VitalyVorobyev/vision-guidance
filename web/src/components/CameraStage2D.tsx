@@ -17,6 +17,7 @@ import { Loader2 } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useDelayedFlag } from "../lib/useDelayedFlag";
 import { isLaserRun } from "../lib/runModel";
+import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, isObjectFollowRun, trackPhase } from "../lib/objectFollow";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { StalePill } from "./StalePill";
 import { CameraInset } from "./CameraInset";
@@ -36,6 +37,26 @@ const CAMERA_OPTIONS: ChoiceOption<"eih" | "ext">[] = [
 
 const CAMERA_NAME = { eih: "eye-in-hand", ext: "external" } as const;
 
+/** G7: the tracker's state for the frame on screen and its edge-match count. */
+function ObjectTrackBadge({
+  step,
+  inliers,
+  total,
+}: {
+  step: Parameters<typeof trackPhase>[0];
+  inliers: number;
+  total: number;
+}) {
+  const phase = trackPhase(step);
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-control border border-line bg-ground/60 px-1.5 py-0.5 font-mono text-[11px] text-fg">
+      <span className="inline-block size-2 rounded-full" style={{ backgroundColor: TRACK_PHASE_COLOUR[phase] }} />
+      {TRACK_PHASE_LABEL[phase]}
+      {total > 0 && <span className="text-fg-muted">· {inliers}/{total} edge matches</span>}
+    </span>
+  );
+}
+
 export function CameraStage2D() {
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const setActiveCamera = useGuidanceStore((s) => s.setActiveCamera);
@@ -49,7 +70,8 @@ export function CameraStage2D() {
   // Only surface "loading" if it lasts: short fetches during playback must not flash.
   const showBusy = useDelayedFlag(loadingFrame, 150);
 
-  // A zoom/pan belongs to the camera it was made on: the two images have different sizes.
+  // A zoom/pan belongs to the camera and image size it was made on: the two cameras differ,
+  // and so do scenarios (G7's wrist camera is 640 × 480, the others 320 × 240).
   const [saved, setSaved] = useState<{ camera: string; view: StageView } | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [showPrior, setShowPrior] = useState(true);
@@ -61,6 +83,8 @@ export function CameraStage2D() {
 
   const pose = runData?.pose_reach;
   const laser = isLaserRun(runData);
+  // G7: fitted model edges and their edge matches; the other layers are empty there.
+  const g7 = isObjectFollowRun(runData);
   const seamLocked = frameData?.overlay.points.some((p) => p.valid) ?? false;
   const hasStereo = hasStereoPairForCamera(runData, activeCamera);
   const baselineMm = stereoBaselineMm(runData, activeCamera);
@@ -162,7 +186,13 @@ export function CameraStage2D() {
           )}
           {frameData && (
             <span className="shrink-0">
-              {laser && frameData.camera === "eih" ? (
+              {g7 && frameData.camera === "eih" ? (
+                <ObjectTrackBadge
+                  step={runData?.log.steps[frameData.step_index]}
+                  inliers={frameData.overlay.points.filter((p) => p.valid).length}
+                  total={frameData.overlay.points.length}
+                />
+              ) : laser && frameData.camera === "eih" ? (
                 <Badge tone={seamLocked ? "normal" : "defect"}>
                   {seamLocked ? "Seam locked" : "Stripe lost"}
                 </Badge>
@@ -210,8 +240,8 @@ export function CameraStage2D() {
                 <ImageStage
                   key={`${frame.camera}_${stereoSplit}`}
                   image={{ width: frame.width, height: frame.height }}
-                  view={saved?.camera === activeCamera ? saved.view : null}
-                  onView={(v) => setSaved({ camera: activeCamera, view: v })}
+                  view={saved?.camera === `${activeCamera}:${frame.width}x${frame.height}` ? saved.view : null}
+                  onView={(v) => setSaved({ camera: `${activeCamera}:${frame.width}x${frame.height}`, view: v })}
                   onHover={setCursor}
                   initialView="fit"
                   toolbar={
@@ -288,17 +318,33 @@ export function CameraStage2D() {
           </div>
         ) : frameData ? (
           <ImageStage
-            key={frameData.camera}
+            key={`${frameData.camera}:${frameData.width}x${frameData.height}`}
             image={{ width: frameData.width, height: frameData.height }}
-            view={saved?.camera === frameData.camera ? saved.view : null}
-            onView={(v) => setSaved({ camera: frameData.camera, view: v })}
+            view={saved?.camera === `${frameData.camera}:${frameData.width}x${frameData.height}` ? saved.view : null}
+            onView={(v) => setSaved({ camera: `${frameData.camera}:${frameData.width}x${frameData.height}`, view: v })}
             onHover={setCursor}
             initialView="fit"
             toolbar={
               <StageToolbar>
                 <StageToolbarDivider />
                 <StageLayersMenu
-                  layers={[
+                  layers={
+                    g7
+                      ? [
+                          {
+                            id: "refined",
+                            label: "Fitted model edges (estimated pose)",
+                            swatch: LAYER_COLOUR.refined,
+                            visible: showRefined,
+                          },
+                          {
+                            id: "stations",
+                            label: "Edge matches (green inlier · red outlier)",
+                            swatch: LAYER_COLOUR.stations,
+                            visible: showStations,
+                          },
+                        ]
+                      : [
                     {
                       id: "prior",
                       label: pose ? "Registered part model" : "Coarse Prior",
@@ -382,7 +428,12 @@ export function CameraStage2D() {
               step {frameStep}
               {frameTime != null && ` · t ${frameTime.toFixed(2)} s`}
             </span>
-            {sourceText && <span className="min-w-0 truncate">{sourceText}</span>}
+            {sourceText && (
+              <span className="min-w-0 truncate">
+                {sourceText}
+                {g7 && frameData.camera === "eih" && " · rendered from the CAD mesh (tier B), not a real camera"}
+              </span>
+            )}
             {frameStep !== stepIndex && (
               <span className="ml-auto shrink-0 font-mono">playhead at step {stepIndex}</span>
             )}

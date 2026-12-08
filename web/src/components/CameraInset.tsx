@@ -42,7 +42,8 @@ function pathOf(points: number[]): string {
 export function FrameView({ frame, pose }: { frame: FrameResponse; pose?: PoseReachInfo | undefined }) {
   const lines = useMemo(() => overlayPolylines(frame, ALL_LAYERS, pose), [frame, pose]);
   const points = useMemo(() => overlayPoints(frame, ALL_LAYERS), [frame]);
-  const r = Math.max(1.5, frame.width / 110);
+  // Dense edge matches (G7: a few hundred per frame) get smaller dots than sparse calipers.
+  const r = Math.max(1.5, (frame.width / 110) * (points.length > 60 ? 0.55 : 1));
   return (
     <>
       <img

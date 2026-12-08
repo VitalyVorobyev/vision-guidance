@@ -4,6 +4,7 @@
  */
 
 import type { BakedScenarioLike, Iso3Wire } from "@vitavision/three";
+import { heldPoses } from "./objectFollow";
 import type {
   Isometry3Json,
   LinkFramesWire,
@@ -21,6 +22,10 @@ export const TCP_FRAME = "true/tcp";
 export const CAMERA_FRAME = "true/cam_eih";
 /** The true workpiece pose (`true_world_se3_object`). */
 export const OBJECT_FRAME = "true/object";
+/** G7: the filter's estimate of the workpiece pose (`object_pose.est_world_se3_object`). Not truth. */
+export const EST_OBJECT_FRAME = "est/object";
+/** G7: the commanded goal camera pose (`object_pose.goal_world_se3_cam`). */
+export const GOAL_FRAME = "goal/cam";
 
 const WORLD = "world";
 const IDENTITY: Iso3Wire = { rotation: [0, 0, 0, 1], translation: [0, 0, 0] };
@@ -29,6 +34,12 @@ const IDENTITY: Iso3Wire = { rotation: [0, 0, 0, 1], translation: [0, 0, 0] };
 export interface BakedRun extends BakedScenarioLike {
   /** Robot whose link frames (`"<robotId>/<link>"`) are included, or null when the run has none. */
   readonly robotId: string | null;
+  /**
+   * G7 runs: per step, whether the step really has an estimate (`est`) and a commanded goal
+   * (`goal`). Between them `EST_OBJECT_FRAME` / `GOAL_FRAME` hold the last known pose, so the
+   * view must hide what a step does not have.
+   */
+  readonly objectTrack?: { readonly est: readonly boolean[]; readonly goal: readonly boolean[] } | undefined;
 }
 
 /** Why the packed link poses of a run cannot be used, or null when they can. */
@@ -63,6 +74,11 @@ export function bakeRunFrames(run: RunResponse): BakedRun {
   // Link frames keep the server's order; a link frame may not shadow one of ours.
   const linkNames = links ? links.frames.slice(1) : [];
   const frames = [WORLD, ...linkNames, TCP_FRAME, CAMERA_FRAME, OBJECT_FRAME];
+  // G7: the estimate and the commanded goal, held over steps that lack them.
+  const est = heldPoses(steps, (s) => s.object_pose?.est_world_se3_object);
+  const goal = heldPoses(steps, (s) => s.object_pose?.goal_world_se3_cam);
+  if (est) frames.push(EST_OBJECT_FRAME);
+  if (goal) frames.push(GOAL_FRAME);
   const samples = steps.map((step, k) => {
     const poses: Iso3Wire[] = [IDENTITY];
     if (links) {
@@ -70,11 +86,20 @@ export function bakeRunFrames(run: RunResponse): BakedRun {
       for (let f = 1; f <= linkNames.length; f++) poses.push(unpack(sample, f));
     }
     poses.push(wire(step.true_world_se3_tcp), wire(step.true_world_se3_cam), wire(step.true_world_se3_object));
+    if (est) poses.push(wire(est.poses[k]!));
+    if (goal) poses.push(wire(goal.poses[k]!));
     return { t: step.sim_time_s, world_se3_frame: poses };
   });
   const spacing = steps.length > 1 ? steps[1]!.sim_time_s - steps[0]!.sim_time_s : 0;
   const dt = links?.dt ?? (spacing > 0 ? spacing : 0.01);
-  return { dt, frames, samples, robotId: links?.robot_id ?? null };
+  const objectTrack =
+    est || goal
+      ? {
+          est: est?.visible ?? steps.map(() => false),
+          goal: goal?.visible ?? steps.map(() => false),
+        }
+      : undefined;
+  return { dt, frames, samples, robotId: links?.robot_id ?? null, ...(objectTrack ? { objectTrack } : {}) };
 }
 
 /** Single-step frame bundle for `POST /api/preview-scene` (Editor live 3D view). */

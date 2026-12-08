@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CAMERA_FRAME,
+  EST_OBJECT_FRAME,
+  GOAL_FRAME,
   HEALTHY,
   LINK_POSE_STRIDE,
   OBJECT_FRAME,
@@ -115,6 +117,37 @@ describe("bakeRunFrames", () => {
     const baked = bakeRunFrames(run(0));
     expect(baked.samples).toEqual([]);
     expect(baked.dt).toBe(0.01);
+  });
+});
+
+describe("bakeRunFrames (G7 object following)", () => {
+  it("adds the estimate and goal frames, held over gaps, with per-step visibility", () => {
+    const r = run(4);
+    const ops = [
+      null,
+      { est_world_se3_object: iso(500), goal_world_se3_cam: iso(600) },
+      { est_world_se3_object: iso(501) },
+      { est_world_se3_object: iso(502), goal_world_se3_cam: iso(602) },
+    ];
+    r.log.steps.forEach((s, k) => {
+      if (ops[k]) s.object_pose = { detection: false, coast_s: 0, object_in_view: true, ...ops[k] };
+    });
+    const baked = bakeRunFrames(r);
+    expect(baked.frames.slice(-2)).toEqual([EST_OBJECT_FRAME, GOAL_FRAME]);
+    const est = baked.frames.indexOf(EST_OBJECT_FRAME);
+    const goal = baked.frames.indexOf(GOAL_FRAME);
+    expect(baked.samples.map((s) => s.world_se3_frame[est]!.translation[0])).toEqual([500, 500, 501, 502]);
+    expect(baked.samples.map((s) => s.world_se3_frame[goal]!.translation[0])).toEqual([600, 600, 600, 602]);
+    expect(baked.objectTrack).toEqual({ est: [false, true, true, true], goal: [false, true, false, true] });
+    // The true object frame is untouched by the estimate.
+    const obj = baked.frames.indexOf(OBJECT_FRAME);
+    expect(baked.samples.map((s) => s.world_se3_frame[obj]!.translation[0])).toEqual([300, 301, 302, 303]);
+  });
+
+  it("adds nothing for runs without object poses", () => {
+    const baked = bakeRunFrames(run(3));
+    expect(baked.frames).not.toContain(EST_OBJECT_FRAME);
+    expect(baked.objectTrack).toBeUndefined();
   });
 });
 
