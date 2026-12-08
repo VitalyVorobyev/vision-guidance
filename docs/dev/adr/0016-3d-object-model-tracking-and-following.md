@@ -1,0 +1,128 @@
+# ADR 0016: 3D Object Model, Tracking and Following Contract (`G7`, `F26`)
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Related Items:** `G7` (roadmap), `F26` (backlog), `F27` (optional learned cold-start proposer), ADR 0002 (truth isolation), ADR 0008 (fidelity tiers), ADR 0009 (guidance-law interface), ADR 0015 (simulation loop core)
+
+## Context
+
+Every guidance task so far follows a planar part, a 2D contour or a 3D seam on a static or
+planar-moving workpiece. G7 asks for a different capability: detect a real 3D workpiece,
+track it while it moves in full 6-DoF, and keep the wrist camera at a fixed pose relative
+to it. The real assets are the photo-derived `assets/workpieces/dome_fixture` (dark satin
+plate, four holes, grey-green spherical cap; exact 4-fold symmetry) and `bead_snowflake`
+(flat blue/white bead plate; near-6-fold symmetry broken by one short tip). Their GLBs are
+display meshes (tens of thousands of triangles) built from estimated dimensions.
+
+The thesis of the repository constrains the design: classical, model-based perception with
+an honest covariance, a truth-free control path, deterministic CPU CI, and evidence tiers
+that say what was simulated.
+
+## Decision
+
+1. **Simplified models are generated analytically, not decimated.**
+   `scripts/build_workpiece_models.py` (standard-library Python, `--check` in CI) rebuilds
+   each asset's `model.json` (`vg-object-model/1`, integer micrometres) from
+   `geometry.json` / `landmarks.json`: a low-poly mesh with a material per face, tagged edge
+   chains (`crease`, `rim`, `albedo`), analytic primitives (the dome's sphere cap), landmarks
+   and the symmetry. The dome has 992 triangles and 6 edge chains, the snowflake 3,056
+   triangles and 286 chains. Crease edges and albedo boundaries are therefore exact, which a
+   decimated mesh would not give. GLBs stay display-only.
+
+   Only edges that show in an image are tracking edges. Creases between faces of the same
+   dark material (the dome's plate steps) have no contrast and are left out. So is the
+   support-contact outline at `z = 0`, which the object's own cast shadow corrupts. Albedo
+   edges carry their polarity (`bright_side`), and the tracker and the verifier accept only
+   gradients of the expected sign.
+
+2. **The model is task knowledge without a pose.** `vg_core::ObjectModel` (like `PartModel`)
+   may reach perception and control. The motion (`vg_sim::ObjectMotion::Rigid6Dof`), the
+   platform and the scenario's goal tolerances stay in `vg-sim` / `vg-eval`.
+
+3. **Observation contract.** `vg_core::ObjectPoseObservation` carries `camera_se3_object`, a
+   6×6 covariance of `[δp; δθ]` as a **left perturbation in the camera frame**
+   (`p = p̂ + δp`, `R = Exp(δθ)·R̂`), inlier ratio, residual, sample count, the resolved
+   symmetry index and an `ObjectTrackState` (`Detecting`, `Tracked`, `Degraded`, `Lost`). It
+   travels in the usual `ObservationEnvelope` with capture time and the assumed camera pose at
+   capture.
+
+4. **Perception is classical and truth-free** (`vg_perception::object_pose`):
+   - a RAPID-style edge tracker:
+     - samples visible creases, rims, albedo edges and the analytic cap silhouette;
+     - removes hidden lines with the shared `vg_core::mesh_raster`, tested at full
+       resolution on the sample's own pixel;
+     - three coarse-to-fine passes of 1-D normal searches (20, 8, 4 px);
+     - solves with IRLS Gauss–Newton on SE(3), Huber then Tukey weights;
+     - covariance `κ·σ̂²·(JᵀWJ)⁻¹` (`κ = 4`, calibrated by Monte Carlo NEES, not by hand),
+       plus an object-centred accuracy floor (0.25 mm, 0.1°) for the remaining shadow bias;
+     - `Degraded` below a 0.6 inlier ratio or above a 0.5 px residual; `Lost` below 0.35.
+   - an oriented-chamfer cold-start detector on the task-known support plane:
+     - the top hypotheses are refined by the tracker;
+     - a near-cyclic model (the snowflake) also has every near-symmetric copy of the best
+       pose refined;
+     - each refined pose is re-checked against dense (2 px) model-edge samples with
+       polarity, and ranked by the samples without an image edge;
+     - the result is `Ambiguous` unless the best *distinct* runner-up leaves at least 6 more
+       samples unexplained, and unless the best fit itself tracks cleanly.
+
+5. **Control fuses, predicts and feeds forward** (`vg_control::{se3_filter, object_follow}`):
+   - a constant-velocity error-state Kalman filter on SE(3) updates at capture time, drops
+     out-of-order frames, gates on NIS (χ²₆, 0.999) and unwraps symmetric measurements;
+   - the follower commands PBVS on the camera pose error to `T̂·S_k*·object_se3_cam_goal`
+     plus the camera twist that moves rigidly with the estimated object twist
+     (feedforward). `k*` is fixed at lock-on;
+   - it coasts on the prediction for at most `max_coast_s`, then holds, and latches
+     `Stopped` after `max_dropout_s`. The FOV governor (`govern_pixels`) runs on the
+     projected model points.
+
+6. **Rendering.** `vg_sim::mesh_render` draws mesh workpieces and their carrier platform into
+   the existing Tier B lit cell (same table, floor, light and noise model). Edge functions
+   are evaluated on the cached undistorted per-pixel rays, so lens distortion stays exact.
+   `Shading::Photometric` is not supported for meshes in v1.
+
+7. **Closed loop.** `vg_eval::object_follow::ObjectFollowMode` runs on the loop core
+   (ADR 0015). The wrist camera runs at 640×480, the cell's 320×240 camera scaled to the same
+   field of view; at 320×240 the tracker error doubles and its covariance is no longer
+   calibrated. Perception detects until lock-on, then tracks from the follower's filter
+   prediction, and goes back to detection after 3 lost frames. The follow error is scored
+   **at the workpiece**: where the true camera sees the object centre against where the
+   true goal camera would see it, plus the relative rotation. The camera-side position error
+   is also reported, but it scales an object rotation error by the 0.32 m stand-off. The FOV
+   governor keeps the central 60 % of the model footprint in view.
+
+8. **Evidence tier.** G7 results are **Tier B**. The same simplified CAD model draws the image
+   and drives the tracker, so G7 numbers overstate real-world tracking accuracy. Tier C renders of the full-resolution GLBs are the
+   follow-up that removes this caveat.
+
+## Consequences
+
+- One observation type and one filter serve any rigid, CAD-known workpiece. Adding an asset
+  means one generator function.
+- Feedforward is what lets the robot hold a fixed relation to a moving object. Without it a
+  proportional law lags by `v/gain`. In a kinematic loop with perfect measurements, a 20 mm/s
+  plus 6°/s object leaves a steady follow error of 10.4 mm without feedforward and 0.001 mm
+  with it. In the full Tier B loop (`g7_dome_conveyor_wobble`: 15 mm/s conveyor, 6°/s
+  turntable, 4° wobble, 3 mm heave; one seed) the follow error at the workpiece is
+  0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without.
+- Measured accuracy (Tier B, release, one seed each; the scenario gates are re-measured):
+  - tracking from a 3 mm / 3° prior: dome 0.21 mm / 0.01°, snowflake 0.26 mm / 0.003°;
+  - mean pose NEES over 24 noise seeds: 4.0 (dome), 6.8 (snowflake);
+  - cold start over seeded placements: snowflake 15/16 right and 1 ambiguous, dome 8/8,
+    none confidently wrong;
+  - follow RMS at the workpiece on the moving object (the four G7 presets): dome conveyor
+    0.21 mm / 0.23°, snowflake turntable 0.58 mm / 0.49° with 0 symmetry flips, occlusion
+    0.53 mm / 0.29° with re-acquisition on the first clear frame, fast motion (60 mm/s,
+    30°/s) 0.40 mm / 0.21° with no FOV exit. Tables in `docs/dev/status.md`.
+- The remaining tracker bias comes from the panel light's cast shadows (with shadows off the
+  dome error drops from about 0.2 mm to 0.01 mm). It grows at oblique views: from 72°
+  elevation and below, the near-side outline of the dark plate is a dark-on-dark crease, and
+  its samples latch onto the plate's bottom edge against the bright platform. G7 goals look
+  down at 80°. A contrast-aware sample selection helped at 60° but cost accuracy and one
+  detection elsewhere, so it was not kept. This is recorded as an open question.
+- Mono depth along the optical axis is the weakest direction. The covariance reports this,
+  and `κ` is calibrated so the 6-DoF NEES stays near its dimension.
+- The pose tracker is a CPU workload per frame: hidden-line raster, a few hundred 1-D
+  searches and a 6×6 solve per iteration. It suits the i.MX95 budget, but it is not yet
+  profiled there.
+- An optional learned cold-start proposer (FoundationPose, `F27`) can later replace the
+  chamfer search behind ADR 0010's frozen-file protocol, without changing the contract.
