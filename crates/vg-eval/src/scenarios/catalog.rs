@@ -499,7 +499,7 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
     };
     match kind {
         RunnerKind::PoseReach | RunnerKind::Analytical => {
-            let setpoint = matches!(cfg.controller, ControllerMode::Pbvs | ControllerMode::Ibvs);
+            let setpoint = cfg.controller.guidance_law().is_some();
             let features = if setpoint {
                 "the four target points"
             } else {

@@ -357,3 +357,34 @@ fn pose_reach_start_box_and_duration_are_checked_by_validate() {
         assert_eq!(res.is_ok(), ok, "duration {duration_s}");
     }
 }
+
+#[test]
+fn set_point_controller_modes_map_to_guidance_laws_and_keep_their_wire_names() {
+    use vg_control::GuidanceLawKind;
+    for (json, mode, law) in [
+        (
+            r#""pbvs""#,
+            ControllerMode::Pbvs,
+            Some(GuidanceLawKind::Pbvs),
+        ),
+        (
+            r#""ibvs""#,
+            ControllerMode::Ibvs,
+            Some(GuidanceLawKind::Ibvs),
+        ),
+        (
+            r#""contour_closed_loop""#,
+            ControllerMode::ContourClosedLoop,
+            None,
+        ),
+        (
+            r#""open_loop_baseline""#,
+            ControllerMode::OpenLoopBaseline,
+            None,
+        ),
+    ] {
+        assert_eq!(serde_json::from_str::<ControllerMode>(json).unwrap(), mode);
+        assert_eq!(serde_json::to_string(&mode).unwrap(), json);
+        assert_eq!(mode.guidance_law(), law);
+    }
+}
