@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { FrameScheduler, snapToCapture } from "../lib/frameScheduler";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
+import { type FollowRecord, isObjectFollowScenario, recordFollow } from "../lib/objectFollow";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
@@ -63,8 +64,10 @@ interface GuidanceState {
   /** G1 pose-reach only. */
   guidanceLaw: string;
   useEstimator: boolean;
-  /** G1 pose-reach only: FOV-safe reference governor. */
+  /** G1 pose-reach and G7 object-follow only: FOV-safe reference governor. */
   fovGovernor: boolean;
+  /** G7 object-follow only: velocity feedforward of the follower. */
+  feedforward: boolean;
   /** Planar contour follower only: BoundMPC corridor speed governor. */
   boundMpc: boolean;
   calibMismatchZMm: number;
@@ -72,7 +75,7 @@ interface GuidanceState {
   partElevationMm: number;
   partTiltRollDeg: number;
   partTiltPitchDeg: number;
-  /** G1: false means "use the scenario's own seed" (it is not sent). */
+  /** G1 and G7: false means "use the scenario's own seed" (it is not sent). */
   seedTouched: boolean;
 
   setParams: (patch: Partial<GuidanceParamsPatch>) => void;
@@ -88,6 +91,8 @@ interface GuidanceState {
   loadExternalRun: (data: RunResponse) => void;
   /** True when a run parameter changed since the run on screen was computed. */
   paramsDirty: boolean;
+  /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
+  followHistory: Record<string, FollowRecord>;
 
   stepIndex: number;
   setStepIndex: (idx: number) => void;
@@ -146,8 +151,10 @@ export interface InitOptions {
 export interface GuidanceParamsPatch {
   guidanceLaw: string;
   useEstimator: boolean;
-  /** G1 pose-reach only: FOV-safe reference governor. */
+  /** G1 pose-reach and G7 object-follow only: FOV-safe reference governor. */
   fovGovernor: boolean;
+  /** G7 object-follow only: velocity feedforward of the follower. */
+  feedforward: boolean;
   /** Planar contour follower only: BoundMPC corridor speed governor. */
   boundMpc: boolean;
   calibMismatchZMm: number;
@@ -385,7 +392,10 @@ function applyScenario(slug: string): void {
     // G1: start from the scenario's own default law, no estimator, scenario seed.
     guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
     useEstimator: false,
-    fovGovernor: false,
+    // The G7 presets run with the FOV governor and feedforward on; G1 starts with the governor
+    // off. G7 always sends both, so what runs is what the switches show.
+    fovGovernor: isObjectFollowScenario(slug, meta),
+    feedforward: true,
     boundMpc: false,
     calibMismatchZMm: 0,
     stereoRig: "mono",
@@ -416,6 +426,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   guidanceLaw: "pbvs",
   useEstimator: false,
   fovGovernor: false,
+  feedforward: true,
   boundMpc: false,
   calibMismatchZMm: 0,
   stereoRig: "mono",
@@ -448,6 +459,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   activeCustomConfig: null,
   running: false,
   error: null,
+  followHistory: {},
 
   runCustomConfig: async (config) => {
     set({ running: true, error: null, playing: false });
@@ -465,6 +477,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         partTiltRollDeg: config.part_tilt_deg?.[0] ?? 0,
         partTiltPitchDeg: config.part_tilt_deg?.[1] ?? 0,
         runData: data,
+        followHistory: recordFollow(get().followHistory, data),
         stepIndex: 0,
         running: false,
         frameData: null,
@@ -495,6 +508,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
     const isPoseReach = (meta?.guidance_laws?.length ?? 0) > 0 || s.activeScenario.startsWith("g1_");
     const isLaser = s.activeScenario.startsWith("e5_");
+    const isObjectFollow = isObjectFollowScenario(s.activeScenario, meta);
     // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
     // must not be sent (the server rejects the pose-reach ones on every other scenario).
     const stereoPatch: Partial<RunRequest> = {
@@ -504,7 +518,16 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         ? { part_tilt_deg: [s.partTiltRollDeg, s.partTiltPitchDeg] as [number, number] }
         : {}),
     };
-    const req: RunRequest = isPoseReach
+    // Object following (G7) takes only its own switches and the seed; the server answers 400
+    // for the contour, stereo and pose-reach knobs.
+    const req: RunRequest = isObjectFollow
+      ? {
+          scenario: s.activeScenario,
+          feedforward: s.feedforward,
+          fov_governor: s.fovGovernor,
+          ...(s.seedTouched ? { seed: s.seed } : {}),
+        }
+      : isPoseReach
       ? {
           scenario: s.activeScenario,
           guidance_law: s.guidanceLaw,
@@ -547,6 +570,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       insetScheduler.reset();
       set({
         runData: data,
+        followHistory: recordFollow(get().followHistory, data),
         stepIndex: 0,
         running: false,
         frameData: null,

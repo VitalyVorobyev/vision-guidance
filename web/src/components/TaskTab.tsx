@@ -2,6 +2,15 @@ import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { gatesOf, isLaserRun, scenarioMeta } from "../lib/runModel";
+import {
+  TRACK_PHASE_COLOUR,
+  TRACK_PHASE_LABEL,
+  feedforwardCounterpart,
+  finiteOrNaN,
+  followSwitches,
+  objectFollowGates,
+  trackPhase,
+} from "../lib/objectFollow";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -48,14 +57,18 @@ function LiveValue({
   step,
   pose,
   laser,
+  follow,
 }: {
   stage: PipelineStageId;
   step: StepRecord;
   pose: boolean;
   laser: boolean;
+  /** G7: the step's follow error at the workpiece from the report, [mm, deg]. */
+  follow?: [number, number] | undefined;
 }) {
   const o = step.observation;
   const mono = "font-mono text-[11px] text-fg";
+  if (step.object_pose && follow) return <ObjectFollowLiveValue stage={stage} step={step} follow={follow} />;
   switch (stage) {
     case "camera":
       return (
@@ -117,16 +130,89 @@ function LiveValue({
   }
 }
 
+const fmtV = (v: number | null | undefined, d = 2) => (v != null && Number.isFinite(v) ? v.toFixed(d) : "—");
+
+/** G7 pipeline readouts: track state and fit quality, filter σ and coast, follow error. */
+function ObjectFollowLiveValue({
+  stage,
+  step,
+  follow,
+}: {
+  stage: PipelineStageId;
+  step: StepRecord;
+  follow: [number, number];
+}) {
+  const op = step.object_pose!;
+  const mono = "font-mono text-[11px] text-fg";
+  const phase = trackPhase(step);
+  switch (stage) {
+    case "camera":
+      return (
+        <span className={mono}>
+          {step.observation.seq != null ? `frame #${step.observation.seq}` : "no image yet"}
+          {!op.object_in_view && <span className="text-amber-500"> · object out of view</span>}
+        </span>
+      );
+    case "perception":
+      return (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-control border border-line px-1.5 py-px text-[11px] text-fg">
+            <span className="inline-block size-2 rounded-full" style={{ backgroundColor: TRACK_PHASE_COLOUR[phase] }} />
+            {TRACK_PHASE_LABEL[phase]}
+          </span>
+          {op.detection && <Badge tone="info">detection</Badge>}
+          <span className={mono}>
+            {op.inlier_ratio != null ? `inliers ${(op.inlier_ratio * 100).toFixed(0)} %` : "no fit"}
+            {op.residual_px != null && ` · ${op.residual_px.toFixed(2)} px`}
+          </span>
+        </span>
+      );
+    case "estimator": {
+      const sg = op.est_sigma_mm_deg;
+      return (
+        <span className="flex flex-wrap items-center gap-1.5">
+          {op.update && <Badge tone={op.update === "rejected" ? "warning" : "normal"}>{op.update}</Badge>}
+          <span className={mono}>
+            {sg ? `σ ${Math.max(sg[0], sg[1], sg[2]).toFixed(2)} mm · ${Math.max(sg[3], sg[4], sg[5]).toFixed(2)}°` : "no estimate"}
+            {op.coast_s > 0.001 && ` · coast ${op.coast_s.toFixed(2)} s`}
+          </span>
+        </span>
+      );
+    }
+    case "controller":
+      return (
+        <span className="flex flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
+            <span className={mono}>
+              at part {fmtV(follow[0])} mm · {fmtV(follow[1])}°
+            </span>
+          </span>
+          {step.command.reason && <span className="text-[11px] text-amber-500">reason: {step.command.reason}</span>}
+        </span>
+      );
+    case "robot":
+      return (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className={mono}>w {step.manipulability.toFixed(3)}</span>
+          {step.actuator_saturated && <Badge tone="warning">saturated</Badge>}
+        </span>
+      );
+  }
+}
+
 function PipelineStrip({
   step,
   pipeline,
   pose,
   laser,
+  follow,
 }: {
   step: StepRecord;
   pipeline?: PipelineStageMeta[] | undefined;
   pose: boolean;
   laser: boolean;
+  follow?: [number, number] | undefined;
 }) {
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
@@ -154,7 +240,7 @@ function PipelineStrip({
               </span>
             </div>
             <div className="mt-1">
-              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} />
+              <LiveValue stage={st.stage} step={step} pose={pose} laser={laser} follow={follow} />
             </div>
           </div>
           {i < stages.length - 1 && (
@@ -173,6 +259,8 @@ function GateRow({
   unit,
   pass,
   higherIsBetter,
+  digits,
+  hint,
 }: {
   label: string;
   measured: number;
@@ -180,8 +268,12 @@ function GateRow({
   unit: string;
   pass: boolean | null;
   higherIsBetter?: boolean | undefined;
+  /** Decimals of the measured value (default: 1 for %, 2 otherwise). */
+  digits?: number | undefined;
+  /** Tooltip on the label. */
+  hint?: string | undefined;
 }) {
-  const frac = limit != null && limit > 0 ? Math.min(1, Math.abs(measured) / limit) : null;
+  const frac = limit != null && limit > 0 && !higherIsBetter ? Math.min(1, Math.abs(measured) / limit) : null;
   const barColor =
     pass === false
       ? "bg-rose-500"
@@ -192,7 +284,7 @@ function GateRow({
   return (
     <tr className="border-t border-line/60">
       <td className="py-1 pr-2 text-fg-muted">
-        <div>{label}</div>
+        <div title={hint}>{label}</div>
         {frac != null && (
           <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-fg/10">
             <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.round(frac * 100)}%` }} />
@@ -200,7 +292,7 @@ function GateRow({
         )}
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg">
-        {measured.toFixed(unit === "%" ? 1 : 2)} {unit}
+        {Number.isFinite(measured) ? measured.toFixed(digits ?? (unit === "%" ? 1 : 2)) : "—"} {unit}
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg-muted">
         {limit != null ? `${higherIsBetter ? "≥" : "≤"} ${limit} ${unit}` : "—"}
@@ -287,6 +379,111 @@ function PoseReachResult({ run }: { run: RunResponse }) {
   );
 }
 
+function InfoRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <tr className="border-t border-line/60">
+      <td className="py-1 pr-2 text-fg-muted" title={hint}>
+        {label}
+      </td>
+      <td colSpan={3} className="py-1 text-right font-mono text-fg">
+        {value}
+      </td>
+    </tr>
+  );
+}
+
+/** G7: steady-state follow, estimate and consistency statistics from the run's report. */
+function ObjectFollowResult({ run }: { run: RunResponse }) {
+  const rep = run.object_follow!;
+  const g = objectFollowGates(run);
+  const sw = followSwitches(run);
+  const history = useGuidanceStore((s) => s.followHistory);
+  const other = feedforwardCounterpart(history, run);
+  const f = rep.follow;
+  const e = rep.estimate;
+  const steady = f.n > 0;
+  const fr = rep.frames;
+  const le = (v: number, m: number | null | undefined) => (m != null ? v <= m : null);
+  const ratio = other && f.rms_mm > 0 ? other.follow.rms_mm / f.rms_mm : null;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+        <span className="font-medium text-fg capitalize">{run.object_asset?.title ?? rep.asset.replace(/_/g, " ")}</span>
+        <Badge tone={sw.feedforward ? "info" : "warning"}>feedforward {sw.feedforward ? "on" : "off"}</Badge>
+        <Badge tone="info">FOV governor {sw.fovGovernor ? "on" : "off"}</Badge>
+        <Tooltip content="Tier B: the wrist camera images are rendered from the CAD mesh (640 × 480, lit, noisy), not taken by a real camera. Errors are scored against the simulator's ground truth, which the tracker and controller never see.">
+          <span className="inline-flex cursor-help">
+            <Badge tone="info">Tier B simulation</Badge>
+          </span>
+        </Tooltip>
+      </div>
+      <p className="text-[11px] text-fg-muted">
+        {steady
+          ? `Steady state from t = ${fmtN(rep.steady_from_s)} s (${f.n} steps). Follow error is measured at the workpiece: where the part appears to the camera versus where it would to the goal camera.`
+          : "No steady-state window: the object was not tracked long enough after lock-on."}
+      </p>
+      <table className="w-full text-[11px]">
+        <tbody>
+          <GateRow label="Follow RMS, position" measured={f.rms_mm} limit={g.max_follow_rms_mm ?? undefined} unit="mm" pass={steady ? le(f.rms_mm, g.max_follow_rms_mm) : null} />
+          <GateRow label="Follow RMS, rotation" measured={f.rms_deg} limit={g.max_follow_rms_deg ?? undefined} unit="°" pass={steady ? le(f.rms_deg, g.max_follow_rms_deg) : null} />
+          <GateRow label="Follow p95" measured={f.p95_mm} limit={g.max_follow_p95_mm ?? undefined} unit="mm" pass={steady ? le(f.p95_mm, g.max_follow_p95_mm) : null} hint={`p95 rotation ${fmtN(f.p95_deg)}°, max ${fmtN(f.max_mm)} mm / ${fmtN(f.max_deg)}°`} />
+          <GateRow label="Estimate RMS, position" measured={e.rms_mm} limit={g.max_est_rms_mm ?? undefined} unit="mm" pass={steady ? le(e.rms_mm, g.max_est_rms_mm) : null} hint="Filter estimate vs the true object pose, modulo the model's symmetry." />
+          <GateRow label="Estimate RMS, rotation" measured={e.rms_deg} limit={g.max_est_rms_deg ?? undefined} unit="°" pass={steady ? le(e.rms_deg, g.max_est_rms_deg) : null} />
+          <GateRow
+            label="Lock-on"
+            measured={rep.lock_time_s ?? NaN}
+            limit={g.max_lock_time_s ?? undefined}
+            unit="s"
+            pass={rep.lock_time_s == null ? false : le(rep.lock_time_s, g.max_lock_time_s)}
+            hint="Time of the first fused measurement."
+          />
+          {rep.reacquire_s != null && (
+            <GateRow label="Re-acquisition" measured={rep.reacquire_s} limit={g.max_reacquire_s ?? undefined} unit="s" pass={le(rep.reacquire_s, g.max_reacquire_s)} hint="From the occluder leaving to the next fused measurement." />
+          )}
+          <GateRow label="Symmetry flips" measured={rep.symmetry_flips} limit={g.max_symmetry_flips ?? undefined} unit="" digits={0} pass={le(rep.symmetry_flips, g.max_symmetry_flips)} hint="Changes of the estimate's symmetric copy after lock-on." />
+          <GateRow label="FOV exits" measured={rep.fov_exit_steps} limit={g.max_fov_exit_steps ?? undefined} unit="steps" digits={0} pass={le(rep.fov_exit_steps, g.max_fov_exit_steps)} hint="Steps with the object out of the true view while the controller was tracking." />
+          {rep.coverage_95_pct != null && (
+            <GateRow
+              label="95 % coverage"
+              measured={rep.coverage_95_pct}
+              limit={g.min_coverage_95_pct ?? undefined}
+              unit="%"
+              higherIsBetter
+              pass={g.min_coverage_95_pct != null ? rep.coverage_95_pct >= g.min_coverage_95_pct : null}
+              hint="Share of steady steps whose 6-DoF NEES is under the χ²₆ 95 % quantile: does the filter's covariance cover its real error?"
+            />
+          )}
+          <InfoRow label="NEES mean" value={fmtN(rep.nees_mean)} hint="Mean 6-DoF normalised estimation error squared over the steady window." />
+          <InfoRow label="Follow at camera" value={steady ? `${fmtN(rep.follow_camera.rms_mm)} mm RMS` : "—"} hint="True camera position vs the true goal camera position. Usually larger than at the workpiece: the camera sits about 0.3 m from the part, so a small rotation offset moves it further than it moves the part in its view." />
+          <InfoRow label="Longest coast" value={`${fmtN(rep.max_coast_s)} s`} hint="Longest stretch without a fused measurement after lock-on." />
+          <InfoRow
+            label="Frames"
+            value={`${fr.tracked} tracked · ${fr.degraded} degr. · ${fr.lost} lost · ${fr.ambiguous} amb. / ${fr.total}`}
+            hint={`${fr.detections} cold-start detections; ${fr.lost_after_lock} lost or ambiguous of ${fr.after_lock} frames after lock-on.`}
+          />
+          {g.forbid_stop && <InfoRow label="Latched Stop" value={rep.stopped ? "yes (gate forbids it)" : "never"} />}
+        </tbody>
+      </table>
+      {rep.failure_reasons.length > 0 && (
+        <ul className="list-disc pl-4 text-[11px] text-rose-500">
+          {rep.failure_reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+      {other && ratio != null && (
+        <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5 text-[11px]">
+          <div className="font-semibold text-fg">Feedforward {sw.feedforward ? "on" : "off"} vs {sw.feedforward ? "off" : "on"} (same seed)</div>
+          <div className="mt-0.5 font-mono text-fg-muted">
+            {sw.feedforward ? "off" : "on"}: {fmtN(other.follow.rms_mm)} mm · {fmtN(other.follow.rms_deg)}° RMS
+            {" → "}this run {ratio >= 1 ? `${ratio.toFixed(ratio >= 10 ? 0 : 1)}× lower` : `${(1 / ratio).toFixed(1)}× higher`}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GoalCard({ run }: { run: RunResponse }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
@@ -295,7 +492,7 @@ function GoalCard({ run }: { run: RunResponse }) {
   const sum = run.log.summary;
   const pose = run.pose_reach;
   const laser = isLaserRun(run);
-  const ok = pose ? pose.metrics.success : sum.success;
+  const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
   const gates = gatesOf(run);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
@@ -335,7 +532,9 @@ function GoalCard({ run }: { run: RunResponse }) {
           </p>
         )}
 
-        {pose ? (
+        {run.object_follow ? (
+          <ObjectFollowResult run={run} />
+        ) : pose ? (
           <PoseReachResult run={run} />
         ) : (
           <div>
@@ -434,6 +633,10 @@ export function TaskTab() {
   const step = runData.log.steps[stepIndex];
   const meta = scenarioMeta(scenarios, runData, activeScenario);
   const laser = isLaserRun(runData);
+  const of = runData.object_follow;
+  const follow: [number, number] | undefined = of
+    ? [finiteOrNaN(of.follow_pos_mm[stepIndex]), finiteOrNaN(of.follow_rot_deg[stepIndex])]
+    : undefined;
 
   return (
     <div className="flex flex-col gap-3">
@@ -448,6 +651,7 @@ export function TaskTab() {
             pipeline={meta?.pipeline}
             pose={!!runData.pose_reach}
             laser={laser}
+            follow={follow}
           />
         </Section>
       )}

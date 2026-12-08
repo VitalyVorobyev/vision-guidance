@@ -63,6 +63,22 @@ describe("moveHighlight", () => {
   });
 });
 
+describe("G7 object following", () => {
+  it("comes right after G1 with its family title, and its titles lose the prefix", () => {
+    const g7 = sc("g7_dome_conveyor_wobble", "G7: Follow a Moving Dome Fixture", {
+      experiment: "G7",
+      experiment_title: "Following a moving 3D workpiece",
+      tags: ["wrist camera", "3D object", "moving part"],
+    });
+    const g1 = sc("g1_pose_reach_nominal", "G1: Pose Reach — Nominal", { experiment: "G1" });
+    const groups = groupScenarios([g7, ...ALL, g1]);
+    expect(groups.map((g) => g.experiment)).toEqual(["E1", "E2", "E4", "E10", "G1", "G7"]);
+    expect(groups[5]!.heading).toBe("G7 · Following a moving 3D workpiece");
+    expect(shortTitle(g7)).toBe("Follow a Moving Dome Fixture");
+    expect(filterScenarios([g7, g1], "3d object").map((s) => s.slug)).toEqual(["g7_dome_conveyor_wobble"]);
+  });
+});
+
 it("drops the experiment prefix from titles", () => {
   expect(shortTitle(ALL[1]!)).toBe("Contour Follow");
 });

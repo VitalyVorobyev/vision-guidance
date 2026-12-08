@@ -5,6 +5,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
+import { isObjectFollowScenario } from "../lib/objectFollow";
 import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
@@ -38,9 +39,10 @@ function useScenarioContext() {
   const laws = meta?.guidance_laws ?? [];
   const isPoseReach = laws.length > 0 || activeScenario.startsWith("g1_");
   const isLaser = activeScenario.startsWith("e5_");
+  const isObjectFollow = isObjectFollowScenario(activeScenario, meta);
   const isImageRun =
     /^(e1|e2|e3|e4|e5)_/.test(activeScenario) || meta?.fidelity === "synthetic_image";
-  return { meta, laws, isPoseReach, isLaser, isImageRun };
+  return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow };
 }
 
 function ScenarioHeaderRow() {
@@ -200,6 +202,33 @@ function GuidanceLawCompact() {
   );
 }
 
+/** G7: the follower's two switches. Everything else about the run comes from the scenario. */
+function ObjectFollowControls() {
+  const feedforward = useGuidanceStore((s) => s.feedforward);
+  const fovGovernor = useGuidanceStore((s) => s.fovGovernor);
+  const setParams = useGuidanceStore((s) => s.setParams);
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="text-fg-muted">Active policy</span>
+        <Badge tone="info">6-DoF object follower</Badge>
+      </div>
+      <ToggleRow
+        checked={feedforward}
+        onChange={(v) => setParams({ feedforward: v })}
+        label="Velocity feedforward"
+        about="Adds the filter's estimate of the object's velocity to the camera command, so the camera moves with the object instead of chasing it. Switch it off and re-run to see the lag: the Live tab then compares the two runs."
+      />
+      <ToggleRow
+        checked={fovGovernor}
+        onChange={(v) => setParams({ fovGovernor: v })}
+        label="FOV governor"
+        about="Scales the commanded twist so the model's footprint stays inside the image margin (LIT-010)."
+      />
+    </div>
+  );
+}
+
 function ToggleRow({
   checked,
   onChange,
@@ -225,8 +254,24 @@ function ToggleRow({
   );
 }
 
+/** G7: the workpiece, from the run on screen (the scenario fixes it). */
+function ObjectWorkpieceCard() {
+  const asset = useGuidanceStore((s) => s.runData?.object_asset);
+  const motion = useGuidanceStore((s) => s.runData?.events?.find((e) => e.kind === "motion")?.label);
+  return (
+    <div className="flex flex-col gap-0.5 rounded-control border border-line bg-ground/50 px-2.5 py-2 text-[11px]">
+      <div className="font-medium text-fg capitalize">{asset?.title ?? "3D workpiece"}</div>
+      <div className="text-fg-muted">
+        Full CAD mesh on a {asset ? `${(2 * asset.platform.half_x_mm).toFixed(0)} × ${(2 * asset.platform.half_y_mm).toFixed(0)} mm` : ""} carrier
+        platform; the tracker matches a simplified edge model.
+      </div>
+      {motion && <div className="text-fg-muted">{motion}</div>}
+    </div>
+  );
+}
+
 export function SetupTab() {
-  const { isPoseReach, isLaser, isImageRun } = useScenarioContext();
+  const { isPoseReach, isLaser, isImageRun, isObjectFollow } = useScenarioContext();
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const runSeed = useGuidanceStore((s) => s.runData?.log.seed);
   const seedTouched = useGuidanceStore((s) => s.seedTouched);
@@ -250,7 +295,7 @@ export function SetupTab() {
   const laserSurfaceShape: WorkpieceShapeKind = activeScenario.includes("curved")
     ? "cylindrical_fillet"
     : "tilted_plane";
-  const displayedSeed = isPoseReach && !seedTouched && runSeed != null ? runSeed : seed;
+  const displayedSeed = (isPoseReach || isObjectFollow) && !seedTouched && runSeed != null ? runSeed : seed;
 
   return (
     <div className="flex flex-col gap-3">
@@ -258,7 +303,9 @@ export function SetupTab() {
         <div className="flex flex-col gap-2.5">
           <ScenarioHeaderRow />
 
-          {isLaser ? (
+          {isObjectFollow ? (
+            <ObjectWorkpieceCard />
+          ) : isLaser ? (
             <div className="flex items-center gap-2.5 rounded-control border border-line bg-ground/50 px-2.5 py-2">
               <ShapeThumbnail shape={laserSurfaceShape} className="h-8 w-11 shrink-0 text-fg" />
               <div className="min-w-0 text-[11px]">
@@ -307,7 +354,9 @@ export function SetupTab() {
       </Section>
 
       <Section title="Control">
-        {isPoseReach ? (
+        {isObjectFollow ? (
+          <ObjectFollowControls />
+        ) : isPoseReach ? (
           <GuidanceLawCompact />
         ) : isLaser ? (
           <div className="flex items-center justify-between text-[11px]">
@@ -332,7 +381,8 @@ export function SetupTab() {
             />
           </div>
         )}
-        <div className="mt-2.5 flex flex-col gap-1.5">
+        {/* G7 runs one 640 × 480 wrist camera; the server rejects a stereo rig there. */}
+        <div className={`mt-2.5 flex-col gap-1.5 ${isObjectFollow ? "hidden" : "flex"}`}>
           <Field label="Stereo camera rig">
             <ChoiceGroup
               ariaLabel="Stereo camera rig"
@@ -346,7 +396,12 @@ export function SetupTab() {
       </Section>
 
       <Section title="Perturbations">
-        {isPoseReach ? (
+        {isObjectFollow ? (
+          <p className="text-[11px] leading-snug text-fg-muted">
+            The object's 6-DoF motion, the occluder and the camera timing are part of the scenario.
+            Edit them as JSON in the Scenario Editor.
+          </p>
+        ) : isPoseReach ? (
           <div className="flex flex-col gap-2">
             <Field label="Extra hand-eye Z offset (mm)">
               <Slider

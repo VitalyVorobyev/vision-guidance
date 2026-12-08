@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import type { Isometry3Json, ObjectFollowReport, ObjectPoseStep, RunResponse, StepRecord } from "../types/api";
+import {
+  detectionTimes,
+  feedforwardCounterpart,
+  finiteOrNaN,
+  followKey,
+  followSeries,
+  heldPoses,
+  isObjectFollowRun,
+  isObjectFollowScenario,
+  objectFollowGates,
+  objectTravelCentre,
+  occluderWindow,
+  phaseBands,
+  phaseSpans,
+  polylineSegments,
+  recordFollow,
+  sigmaNorms,
+  trackPhase,
+} from "./objectFollow";
+
+function iso(x: number, y = 0, z = 0): Isometry3Json {
+  return { rotation: [0, 0, 0, 1], translation: [x, y, z] };
+}
+
+type Obs = StepRecord["observation"]["status"];
+
+/** A step at `k · 0.1 s` with an optional object-pose record. */
+function step(k: number, op: Partial<ObjectPoseStep> | null, obs: Obs = "valid"): StepRecord {
+  return {
+    step: k,
+    sim_time_s: k * 0.1,
+    observation: { status: obs },
+    true_world_se3_object: iso(k, -k, 0.1),
+    ...(op ? { object_pose: { detection: false, coast_s: 0, object_in_view: true, ...op } } : {}),
+  } as unknown as StepRecord;
+}
+
+const EST = iso(1, 2, 3);
+
+describe("scenario and run detection", () => {
+  it("recognises G7 by family or slug, and runs by their report or asset", () => {
+    expect(isObjectFollowScenario("g7_dome_fast_motion")).toBe(true);
+    expect(isObjectFollowScenario("custom", { experiment: "G7" })).toBe(true);
+    expect(isObjectFollowScenario("g1_pose_reach_nominal", { experiment: "G1" })).toBe(false);
+    expect(isObjectFollowRun({ object_asset: {} } as RunResponse)).toBe(true);
+    expect(isObjectFollowRun({} as RunResponse)).toBe(false);
+    expect(isObjectFollowRun(null)).toBe(false);
+  });
+});
+
+describe("trackPhase and spans", () => {
+  const steps = [
+    step(0, null),
+    step(1, { track_state: null }),
+    step(2, { track_state: "detecting", est_world_se3_object: EST, detection: true }),
+    step(3, { track_state: "tracked", est_world_se3_object: EST }),
+    step(4, { track_state: "tracked", est_world_se3_object: EST }),
+    step(5, { track_state: null, est_world_se3_object: EST, detection: true }, "ambiguous"),
+    step(6, { track_state: null, est_world_se3_object: EST }, "lost"),
+    step(7, { track_state: "degraded", est_world_se3_object: EST }),
+  ];
+
+  it("maps missing states to none, ambiguous or lost", () => {
+    expect(steps.map((s) => trackPhase(s))).toEqual([
+      "none",
+      "none",
+      "detecting",
+      "tracked",
+      "tracked",
+      "ambiguous",
+      "lost",
+      "degraded",
+    ]);
+    expect(trackPhase(undefined)).toBe("none");
+  });
+
+  it("merges equal phases and ends each span where the next begins", () => {
+    const spans = phaseSpans(steps);
+    expect(spans.map((s) => [s.phase, s.from, s.to])).toEqual([
+      ["none", 0, 1],
+      ["detecting", 2, 2],
+      ["tracked", 3, 4],
+      ["ambiguous", 5, 5],
+      ["lost", 6, 6],
+      ["degraded", 7, 7],
+    ]);
+    expect(spans[2]!.t0).toBeCloseTo(0.3);
+    expect(spans[2]!.t1).toBeCloseTo(0.5);
+  });
+
+  it("bands only the unhealthy phases", () => {
+    const bands = phaseBands(phaseSpans(steps));
+    expect(bands.map((b) => b.tone)).toEqual(["signal", "defect", "defect"]);
+    expect(bands[0]).toMatchObject({ from: 0.2, to: 0.30000000000000004 });
+  });
+
+  it("lists the detection times", () => {
+    expect(detectionTimes(steps)).toEqual([0.2, 0.5]);
+  });
+});
+
+describe("heldPoses", () => {
+  it("holds the last pose over gaps, the first before it, and flags the real ones", () => {
+    const a = iso(1);
+    const b = iso(2);
+    const steps = [step(0, null), step(1, { est_world_se3_object: a }), step(2, {}), step(3, { est_world_se3_object: b })];
+    const held = heldPoses(steps, (s) => s.object_pose?.est_world_se3_object)!;
+    expect(held.poses).toEqual([a, a, a, b]);
+    expect(held.visible).toEqual([false, true, false, true]);
+    expect(heldPoses([step(0, null)], (s) => s.object_pose?.est_world_se3_object)).toBeNull();
+  });
+});
+
+describe("series", () => {
+  it("turns serde's null NaN into NaN and keeps the length of time_s", () => {
+    const rep = {
+      time_s: [0, 0.1, 0.2],
+      follow_pos_mm: [3, 2, 1],
+      follow_rot_deg: [0.3, 0.2, 0.1],
+      est_pos_mm: [null, 0.5, 0.4],
+      est_rot_deg: [null, 0.05],
+    } as unknown as ObjectFollowReport;
+    const s = followSeries(rep);
+    expect(s.followMm).toEqual([3, 2, 1]);
+    expect(s.estMm[0]).toBeNaN();
+    expect(s.estDeg).toHaveLength(3);
+    expect(s.estDeg[2]).toBeNaN();
+    expect(finiteOrNaN(Infinity)).toBeNaN();
+  });
+
+  it("gives the filter σ as the root sum of squares, NaN without an estimate", () => {
+    const steps = [
+      step(0, { est_sigma_mm_deg: [1, 1, 1, 1, 1, 1] }),
+      step(1, { est_world_se3_object: EST, est_sigma_mm_deg: [3, 4, 0, 0, 0.6, 0.8] }),
+    ];
+    const n = sigmaNorms(steps);
+    expect(n.posMm[0]).toBeNaN();
+    expect(n.posMm[1]).toBeCloseTo(5);
+    expect(n.rotDeg[1]).toBeCloseTo(1);
+  });
+});
+
+describe("config readers", () => {
+  const run = {
+    log: {
+      config: {
+        object_follow: {
+          gates: { max_follow_rms_mm: 1, forbid_stop: true },
+          occluder: { start_s: 4, end_s: 4.6, rect_frac: [0, 0, 0.6, 1], dn: 20 },
+        },
+      },
+    },
+  } as unknown as RunResponse;
+  it("reads the gates and the occluder window", () => {
+    expect(objectFollowGates(run).max_follow_rms_mm).toBe(1);
+    expect(occluderWindow(run)).toEqual([4, 4.6]);
+    expect(objectFollowGates(null)).toEqual({});
+    expect(occluderWindow({ log: { config: {} } } as RunResponse)).toBeNull();
+  });
+});
+
+describe("geometry helpers", () => {
+  it("flattens polylines into segment end points", () => {
+    const segs = polylineSegments([
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [1, 1, 0],
+      ],
+      [[5, 5, 5]],
+    ]);
+    expect(segs).toEqual([
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+    ]);
+  });
+
+  it("centres the box of the object's travel", () => {
+    expect(objectTravelCentre([step(0, null), step(4, null)])).toEqual([2, -2, 0.1]);
+    expect(objectTravelCentre([])).toBeNull();
+  });
+});
+
+describe("feedforward comparison", () => {
+  function run(feedforward: boolean, rms: number, seed = 771): RunResponse {
+    return {
+      log: {
+        scenario_id: "g7_dome_conveyor_wobble",
+        seed,
+        config: { object_follow: { follow: { feedforward, fov: { enabled: true } } } },
+      },
+      object_follow: { feedforward, follow: { n: 10, rms_mm: rms, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
+    } as unknown as RunResponse;
+  }
+
+  it("finds the same scenario and seed with feedforward the other way", () => {
+    let h = recordFollow({}, run(true, 0.21));
+    expect(feedforwardCounterpart(h, run(true, 0.21))).toBeNull();
+    h = recordFollow(h, run(false, 7.6));
+    expect(feedforwardCounterpart(h, run(true, 0.21))?.follow.rms_mm).toBe(7.6);
+    expect(feedforwardCounterpart(h, run(false, 7.6))?.follow.rms_mm).toBe(0.21);
+    expect(feedforwardCounterpart(h, run(true, 0.3, 5))).toBeNull();
+    expect(Object.keys(h)).toEqual([
+      followKey("g7_dome_conveyor_wobble", 771, true, true),
+      followKey("g7_dome_conveyor_wobble", 771, false, true),
+    ]);
+  });
+
+  it("ignores runs without a report", () => {
+    expect(recordFollow({}, { log: { scenario_id: "e4", seed: 1, config: {} } } as unknown as RunResponse)).toEqual({});
+  });
+});

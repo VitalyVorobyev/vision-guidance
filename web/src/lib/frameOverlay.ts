@@ -28,6 +28,11 @@ export const LAYER_COLOUR: Record<OverlayLayer, string> = {
 };
 
 const PRIOR_LABELS = new Set(["semantic_prior", "prior_arc", "raw_mask", "registered_model"]);
+/**
+ * G7: the fitted 3D model's edges projected into the image, one two-point segment per
+ * polyline. In the "refined" layer: the same cyan as the estimated-pose ghost in the 3D view.
+ */
+export const MODEL_FIT_LABEL = "model_fit";
 const OFFSET_LABELS = new Set(["offset_contour", "target", "goal_features"]);
 
 /** Which overlay family a server polyline label belongs to. */
@@ -63,14 +68,18 @@ export function overlayPolylines(
   pose?: PoseReachInfo | undefined,
 ): OverlayPolyline[] {
   const items: OverlayPolyline[] = [];
+  // Ids are React keys: a label repeated over many polylines (G7's model segments) gets a suffix.
+  const seen = new Map<string, number>();
   for (const pl of frame.overlay.polylines) {
     const layer = layerOf(pl.label);
     if (!visible[layer]) continue;
     const flat: number[] = [];
     for (const [u, v] of pl.points) flat.push(u, v);
     if (pl.closed && pl.points.length > 0) flat.push(pl.points[0]![0], pl.points[0]![1]);
+    const n = seen.get(pl.label) ?? 0;
+    seen.set(pl.label, n + 1);
     items.push({
-      id: pl.label,
+      id: n === 0 ? pl.label : `${pl.label}#${n}`,
       points: flat,
       stroke: LAYER_COLOUR[layer],
       ...(layer === "prior" ? { dash: [5, 4] } : {}),

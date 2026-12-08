@@ -59,6 +59,13 @@ export function PresentView() {
             {FIDELITY_NAME[runData.log.fidelity] ?? runData.log.fidelity}
             {tierB && " (rendered, not a real camera)"} · seed {runData.log.seed}
           </div>
+          {runData.object_follow && (
+            <div className="mt-0.5 text-[11px] text-white/80">
+              Solid part: true pose · cyan edges: the tracker's estimate
+              {runData.object_follow.follow.n > 0 &&
+                ` · steady follow error ${runData.object_follow.follow.rms_mm.toFixed(2)} mm RMS at the part`}
+            </div>
+          )}
         </div>
       )}
 

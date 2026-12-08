@@ -19,6 +19,7 @@ import {
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { PreviewSceneResponse } from "../types/api";
 import { RobotMeshes } from "./Viewport3D";
+import { ObjectAssetMesh } from "./ObjectAssetMesh";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
@@ -74,6 +75,7 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
               <SurfaceWorkpiece mesh={preview.surface_mesh} cell={preview.cell} />
             )}
             {contourLocal.length >= 2 && <Line points={contourLocal} color="#38bdf8" lineWidth={2.5} />}
+            {preview.object_asset && <ObjectAssetMesh asset={preview.object_asset} />}
           </AtFrame>
           <AtFrame name={TCP_FRAME}>
             <FrameAxes size={0.04} />

@@ -372,6 +372,40 @@ export interface StepRecord {
   groove_area_mm2?: number | null;
   commanded_feed_mm_s?: number | null;
   cross_sensor_residual_px?: number | null;
+  /** G7 object-follow runs only: the filter estimate and its truth scoring. */
+  object_pose?: ObjectPoseStep | null;
+}
+
+/** Perception state of a G7 object measurement (`vg_core::ObjectTrackState`). */
+export type ObjectTrackState = "detecting" | "tracked" | "degraded" | "lost";
+
+/** Per-step record of a G7 object-follow run (`vg_core::ObjectPoseStep`). */
+export interface ObjectPoseStep {
+  /** State of the latest delivered measurement; absent before the first or after an ambiguous detection. */
+  track_state?: ObjectTrackState | null;
+  /** A cold-start detection ran on this step's capture. */
+  detection: boolean;
+  /** Filter estimate `world_se3_object` (assumed world) at the control time. */
+  est_world_se3_object?: Isometry3Json | null;
+  /** 1σ of the estimate: position (mm) and rotation (deg) per world axis. */
+  est_sigma_mm_deg?: [number, number, number, number, number, number] | null;
+  /** Commanded goal camera pose (assumed world); absent while the follower holds. */
+  goal_world_se3_cam?: Isometry3Json | null;
+  /** `initialized`, `accepted`, `rejected`, `reinitialized`, `out_of_order`. */
+  update?: string | null;
+  /** Normalised innovation squared of this step's update. */
+  nis?: number | null;
+  /** Time since the last fused measurement (s). */
+  coast_s: number;
+  inlier_ratio?: number | null;
+  /** Edge residual of the latest measurement (px). */
+  residual_px?: number | null;
+  /** Truth: estimate position error, modulo the model symmetry (mm). */
+  est_pos_err_mm?: number | null;
+  /** Truth: estimate rotation error, modulo the model symmetry (deg). */
+  est_rot_err_deg?: number | null;
+  /** Truth: the camera can see the object's tracking edges. */
+  object_in_view: boolean;
 }
 
 export interface RunSummary {
@@ -452,8 +486,10 @@ export interface RunRequest {
   part_tilt_deg?: [number, number];
   /** Planar contour scenarios only: BoundMPC corridor speed governor. */
   bound_mpc?: boolean;
-  /** G1 pose-reach scenarios only: FOV-safe reference governor. */
+  /** G1 pose-reach and G7 object-follow scenarios only: FOV-safe reference governor. */
   fov_governor?: boolean;
+  /** G7 object-follow scenarios only: velocity feedforward of the follower. */
+  feedforward?: boolean;
 }
 
 export interface RunResponse {
@@ -480,6 +516,116 @@ export interface RunResponse {
   cell?: CellWire;
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
+  /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
+  object_asset?: ObjectAssetWire;
+  /** G7 object-follow runs only: follow, estimate and NEES statistics, gates and error series. */
+  object_follow?: ObjectFollowReport;
+}
+
+export type WorkpieceAssetId = "dome_fixture" | "bead_snowflake";
+
+/** Carrier slab under a 6-DoF object: top face at object `z = 0`, down to `z = -thickness`. */
+export interface PlatformSpec {
+  half_x_mm: number;
+  half_y_mm: number;
+  thickness_mm: number;
+  /** Relative albedo of the slab top, `[0, 1]`. */
+  albedo: number;
+}
+
+/** A 3D workpiece of an object-follow (G7) run (`vg_server::wire::ObjectAssetWire`). */
+export interface ObjectAssetWire {
+  asset_id: WorkpieceAssetId;
+  title: string;
+  /** URL of the full-resolution display GLB (Y-up glTF). */
+  glb_url: string;
+  /** Pose of the GLB scene in the object frame. */
+  object_se3_glb: Isometry3Json;
+  /** Edges of the simplified model the tracker matches (object frame, metres), one polyline per chain. */
+  tracking_edges_obj_m: [number, number, number][][];
+  /** Centre of the model (object frame, metres). */
+  center_obj_m: [number, number, number];
+  platform: PlatformSpec;
+  /** Desired camera pose in the object frame. */
+  object_se3_cam_goal: Isometry3Json;
+}
+
+/** RMS, p95 and max of position (mm) and rotation (deg) errors. */
+export interface PoseErrorStats {
+  n: number;
+  rms_mm: number;
+  rms_deg: number;
+  p95_mm: number;
+  p95_deg: number;
+  max_mm: number;
+  max_deg: number;
+}
+
+export interface FollowFrameCounts {
+  total: number;
+  tracked: number;
+  degraded: number;
+  lost: number;
+  ambiguous: number;
+  detections: number;
+  lost_after_lock: number;
+  after_lock: number;
+}
+
+/**
+ * Report of one object-follow (G7) run (`vg_eval::ObjectFollowReport`). Truth in here is for
+ * scoring and display. The per-step series are `NaN` (sent as `null`) where undefined.
+ */
+export interface ObjectFollowReport {
+  scenario: string;
+  seed: number;
+  asset: WorkpieceAssetId;
+  feedforward: boolean;
+  object_se3_cam_goal: Isometry3Json;
+  platform: PlatformSpec;
+  /** First fused measurement (s). */
+  lock_time_s: number | null;
+  /** Start of the steady-state scoring window (s). */
+  steady_from_s: number | null;
+  /** Steady-state follow error at the workpiece. */
+  follow: PoseErrorStats;
+  /** Steady-state follow error at the camera. */
+  follow_camera: PoseErrorStats;
+  /** Steady-state estimate error vs the true object. */
+  estimate: PoseErrorStats;
+  nees_mean: number | null;
+  coverage_95_pct: number | null;
+  frames: FollowFrameCounts;
+  symmetry_flips: number;
+  /** Time from the occluder leaving to the next fused measurement (s). */
+  reacquire_s: number | null;
+  max_coast_s: number;
+  fov_exit_steps: number;
+  stopped: boolean;
+  /** Gate failures (empty = pass). */
+  failure_reasons: string[];
+  time_s: number[];
+  follow_pos_mm: (number | null)[];
+  follow_rot_deg: (number | null)[];
+  est_pos_mm: (number | null)[];
+  est_rot_deg: (number | null)[];
+}
+
+/** Pre-registered gates of an object-follow run (`log.config.object_follow.gates`). */
+export interface ObjectFollowGates {
+  max_follow_rms_mm?: number | null;
+  max_follow_rms_deg?: number | null;
+  max_follow_p95_mm?: number | null;
+  max_follow_p95_deg?: number | null;
+  max_est_rms_mm?: number | null;
+  max_est_rms_deg?: number | null;
+  max_lock_time_s?: number | null;
+  max_lost_frame_frac?: number | null;
+  max_symmetry_flips?: number | null;
+  max_reacquire_s?: number | null;
+  forbid_stop?: boolean;
+  max_fov_exit_steps?: number | null;
+  min_coverage_95_pct?: number | null;
 }
 
 /** Triangulated 3D workpiece surface mesh in surface-origin-local metres. */
@@ -722,7 +868,25 @@ export type ObjectMotion =
       amp_y_mm: number;
       freq_hz: number;
       start_s: number;
-    };
+    }
+  | ({ type: "rigid6_dof" } & Motion6Dof);
+
+/** Closed-form 6-DoF platform motion of a G7 workpiece (`vg_sim::Motion6Dof`). */
+export interface Motion6Dof {
+  start_s: number;
+  base_height_mm: number;
+  conveyor_vx_mm_s: number;
+  conveyor_vy_mm_s: number;
+  turntable_deg_s: number;
+  wobble_roll_deg: number;
+  wobble_pitch_deg: number;
+  wobble_freq_hz: number;
+  wobble_pitch_phase_deg: number;
+  pivot_height_mm: number;
+  ramp_s: number;
+  heave_amp_mm: number;
+  heave_freq_hz: number;
+}
 
 export type ExternalPriorMode =
   | { mode: "otsu" }
@@ -858,6 +1022,8 @@ export interface ScenarioConfig {
   global_reloc_fps: number;
   global_reloc_delay_s: number;
   inject_false_proposals: boolean;
+  /** Simulation times (s) of the injected false proposals, increasing. */
+  false_proposal_times_s?: number[];
   external_prior_mode: ExternalPriorMode;
   reject_glare_stations?: boolean;
   laser_mismatch: {
@@ -884,6 +1050,8 @@ export interface ScenarioConfig {
   part_elevation_mm?: number;
   part_tilt_deg?: [number, number];
   custom_title?: string | null;
+  /** G7 object-follow scenarios only (kept opaque here except for its gates). */
+  object_follow?: { gates?: ObjectFollowGates; [key: string]: unknown } | null;
   gate: AcceptanceGate;
 }
 
@@ -906,6 +1074,8 @@ export interface PreviewSceneResponse {
   image_height: number;
   ik_warning?: string | null;
   stereo_rig?: StereoRigWire;
+  /** 3D workpiece of an object-follow (G7) scenario. */
+  object_asset?: ObjectAssetWire | null;
 }
 
 export type StudySplit = "dev" | "heldout";

@@ -16,6 +16,8 @@ import { SlowFrameDetector } from "../lib/frameRateGuard";
 import { cachedMeshLoader } from "../lib/meshCache";
 import {
   CAMERA_FRAME,
+  EST_OBJECT_FRAME,
+  GOAL_FRAME,
   OBJECT_FRAME,
   TCP_FRAME,
   bakeRunFrames,
@@ -26,6 +28,8 @@ import {
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { isLaserRun } from "../lib/runModel";
+import { TRACK_PHASE_COLOUR, TRACK_PHASE_LABEL, finiteOrNaN, objectTravelCentre, trackPhase } from "../lib/objectFollow";
+import { EstimateGhost, GOAL_COLOUR, GoalCameraMarker, ObjectAssetMesh } from "./ObjectAssetMesh";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
@@ -334,6 +338,27 @@ function StepMarkers({ run, tcpPath }: { run: RunResponse; tcpPath: [number, num
   );
 }
 
+/** G7: follow error at the workpiece (from the report) and the track state at the playhead. */
+function ObjectFollowStatus({ run, stepIndex }: { run: RunResponse; stepIndex: number }) {
+  const step = run.log.steps[stepIndex];
+  const rep = run.object_follow!;
+  const mm = finiteOrNaN(rep.follow_pos_mm[stepIndex]);
+  const deg = finiteOrNaN(rep.follow_rot_deg[stepIndex]);
+  const phase = trackPhase(step);
+  return (
+    <span className="flex items-center gap-1.5">
+      <span>
+        follow {Number.isFinite(mm) ? mm.toFixed(2) : "—"} mm · {Number.isFinite(deg) ? deg.toFixed(2) : "—"}° ·{" "}
+        {step?.command.status}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-block h-0.5 w-2.5 rounded" style={{ backgroundColor: TRACK_PHASE_COLOUR[phase] }} />
+        {TRACK_PHASE_LABEL[phase]}
+      </span>
+    </span>
+  );
+}
+
 /** Controller status and error of the current step (DOM only). */
 function StepStatus({ run }: { run: RunResponse }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -345,7 +370,9 @@ function StepStatus({ run }: { run: RunResponse }) {
         className="inline-block size-2 shrink-0 rounded-full"
         style={{ backgroundColor: statusHex(step.command.status) }}
       />
-      {run.pose_reach ? (
+      {run.object_follow ? (
+        <ObjectFollowStatus run={run} stepIndex={stepIndex} />
+      ) : run.pose_reach ? (
         <span>
           to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
           {step.command.status}
@@ -433,15 +460,25 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const plannedClosed = runData?.log.scenario_id.startsWith("e1_") === false;
 
   const pose = runData?.pose_reach;
-  // Pose reach is about the camera's pose, so its travelled path is the camera's; contour
-  // following travels with the tool.
+  const asset = runData?.object_asset;
+  const follow = runData?.object_follow;
+  // Pose reach and object following are about the camera's pose, so their travelled path is
+  // the camera's; contour following travels with the tool.
+  const cameraPath = pose != null || asset != null;
   const tcpPath = useMemo<[number, number, number][]>(
     () =>
       runData?.log.steps.map((s) =>
-        pose ? s.true_world_se3_cam.translation : s.true_world_se3_tcp.translation,
+        cameraPath ? s.true_world_se3_cam.translation : s.true_world_se3_tcp.translation,
       ) ?? [],
-    [runData, pose],
+    [runData, cameraPath],
   );
+  // G7: frame the object's travel and the camera above it rather than the whole cell.
+  const objectFocus = useMemo(() => {
+    if (!runData?.object_asset) return null;
+    const c = objectTravelCentre(runData.log.steps);
+    // Halfway up to the camera, which follows about 0.3 m above the part.
+    return c ? ([c[0], c[1], c[2] + 0.13] as [number, number, number]) : null;
+  }, [runData]);
   const startPose = runData?.log.steps[0]?.true_world_se3_cam;
 
   const { hasLaser, hasNormal } = useMemo(
@@ -468,16 +505,23 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const extView = viewpoint === "external" && cell != null;
   const extFovDeg = 2 * Math.atan(240 / 950) * (180 / Math.PI);
   // Bare (presentation) mode frames the table and the arm closer than the Studio's overview.
+  const f = objectFocus;
   const eye: [number, number, number] = extView
     ? [ext.translation[0], ext.translation[1] - 1e-4, ext.translation[2]]
-    : bare
-      ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
-      : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
+    : f
+      ? bare
+        ? [f[0] + 0.24, f[1] - 0.5, f[2] + 0.34]
+        : [f[0] + 0.62, f[1] - 0.78, f[2] + 0.3]
+      : bare
+        ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
+        : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
   const target: [number, number, number] = extView
     ? [ext.translation[0], ext.translation[1], tc[2]]
-    : bare
-      ? [tc[0] * 0.62, tc[1] * 0.62, tc[2] + 0.2]
-      : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
+    : f
+      ? f
+      : bare
+        ? [tc[0] * 0.62, tc[1] * 0.62, tc[2] + 0.2]
+        : [tc[0] * 0.5, tc[1] * 0.5, tc[2] + 0.2];
   const guides = showGuides && !extView && !bare;
 
   return (
@@ -558,7 +602,25 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
                 <SurfaceWorkpiece mesh={runData.surface_mesh} cell={cell} />
               )}
               {contourLocal.length >= 2 && <Line points={contourLocal} color={TARGET_COLOR} lineWidth={2.8} />}
+              {/* G7: the real workpiece (full mesh) on its platform, at the true pose */}
+              {asset && <ObjectAssetMesh asset={asset} />}
             </AtFrame>
+
+            {/* G7: the tracker's estimate (wireframe ghost) and the commanded goal camera */}
+            {asset && baked.objectTrack && (
+              <AtFrame name={EST_OBJECT_FRAME}>
+                <EstimateGhost run={runData} asset={asset} visible={baked.objectTrack.est} playhead={PLAYHEAD} />
+              </AtFrame>
+            )}
+            {asset && baked.objectTrack && guides && (
+              <AtFrame name={GOAL_FRAME}>
+                <GoalCameraMarker
+                  visible={baked.objectTrack.goal}
+                  playhead={PLAYHEAD}
+                  borderRays={runData.eih_border_rays_z1}
+                />
+              </AtFrame>
+            )}
 
             {/* True TCP frame */}
             <AtFrame name={TCP_FRAME}>{guides && <FrameAxes size={0.05} />}</AtFrame>
@@ -701,11 +763,18 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               <LegendRow color={TARGET_COLOR} label={pose ? "Part outline" : "Target path (to follow)"} />
             )
           )}
+          {follow && (
+            <>
+              <LegendRow color="#d6d3d1" label="Workpiece, true pose (full mesh)" />
+              <LegendRow color={TRACK_PHASE_COLOUR.tracked} label="Estimated pose (tracking edges; colour = track state)" />
+              {guides && <LegendRow color={GOAL_COLOUR} label="Goal camera pose (commanded)" />}
+            </>
+          )}
           <LegendRow
             color={TRAVELLED_COLOR}
-            label={pose ? "Camera path (so far)" : "Travelled path (so far)"}
+            label={cameraPath ? "Camera path (so far)" : "Travelled path (so far)"}
           />
-          {pose ? (
+          {follow ? null : pose ? (
             <>
               <LegendRow color={TARGET_POINT_COLOR} label="Goal camera pose (ghost frustum + axes)" />
               <LegendRow color={START_COLOR} dot label="Start pose" />
