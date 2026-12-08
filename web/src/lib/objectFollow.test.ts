@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Isometry3Json, ObjectFollowReport, ObjectPoseStep, RunResponse, StepRecord } from "../types/api";
 import {
+  CAM_PATH_STRIDE,
   detectionTimes,
   feedforwardCounterpart,
   finiteOrNaN,
@@ -179,6 +180,7 @@ describe("feedforward comparison", () => {
         scenario_id: "g7_dome_conveyor_wobble",
         seed,
         config: { object_follow: { follow: { feedforward, fov: { enabled: true } } } },
+        steps: Array.from({ length: 9 }, (_, k) => ({ true_world_se3_cam: iso(k, 0, 0.3) })),
       },
       object_follow: { feedforward, follow: { n: 10, rms_mm: rms, rms_deg: 0.1, p95_mm: 0, p95_deg: 0, max_mm: 0, max_deg: 0 } },
     } as unknown as RunResponse;
@@ -191,6 +193,12 @@ describe("feedforward comparison", () => {
     expect(feedforwardCounterpart(h, run(true, 0.21))?.follow.rms_mm).toBe(7.6);
     expect(feedforwardCounterpart(h, run(false, 7.6))?.follow.rms_mm).toBe(0.21);
     expect(feedforwardCounterpart(h, run(true, 0.3, 5))).toBeNull();
+    // The camera path is kept every CAM_PATH_STRIDE steps, for the ghost path in 3D.
+    expect(feedforwardCounterpart(h, run(true, 0.21))?.camPath).toEqual([
+      [0, 0, 0.3],
+      [CAM_PATH_STRIDE, 0, 0.3],
+      [2 * CAM_PATH_STRIDE, 0, 0.3],
+    ]);
     expect(Object.keys(h)).toEqual([
       followKey("g7_dome_conveyor_wobble", 771, true, true),
       followKey("g7_dome_conveyor_wobble", 771, false, true),

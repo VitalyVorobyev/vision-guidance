@@ -18,7 +18,7 @@ import {
 } from "../lib/robotScene";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { PreviewSceneResponse } from "../types/api";
-import { RobotMeshes } from "./Viewport3D";
+import { RobotMeshes } from "./RobotArm";
 import { ObjectAssetMesh } from "./ObjectAssetMesh";
 import {
   CELL_CANVAS_PROPS,
