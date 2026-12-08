@@ -68,7 +68,7 @@ pub struct ScenarioOverrides {
     pub guidance_law: Option<GuidanceLawKind>,
     /// Target pose filter in the loop (pose-reach scenarios only).
     pub use_estimator: Option<bool>,
-    /// FOV-safe reference governor (pose-reach scenarios only).
+    /// FOV-safe reference governor (pose-reach and object-follow scenarios only).
     pub fov_governor: Option<bool>,
     /// Random start-pose box (pose-reach scenarios only).
     pub start_box: Option<StartPoseBox>,
@@ -76,6 +76,8 @@ pub struct ScenarioOverrides {
     pub delay_filter: Option<bool>,
     /// BoundMPC corridor speed governor (planar contour scenarios only).
     pub bound_mpc: Option<bool>,
+    /// Velocity feedforward of the object follower (object-follow scenarios only).
+    pub feedforward: Option<bool>,
 }
 
 /// Why a [`ScenarioOverrides`] could not be applied.
@@ -120,6 +122,14 @@ impl ScenarioOverrides {
     /// `delay_filter` on one that is not contour closed-loop. `cfg` may be partly modified on
     /// error.
     pub fn apply(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
+        if cfg.object_follow.is_some() {
+            self.reject_outside_object_follow(cfg.id.slug())?;
+        } else if self.feedforward.is_some() {
+            return Err(OverrideError::NotApplicable(format!(
+                "`feedforward` applies to object-follow (g7_*) scenarios only, not `{}`",
+                cfg.id.slug()
+            )));
+        }
         self.apply_fields(cfg);
         cfg.validate().map_err(OverrideError::Invalid)?;
         self.apply_family_knobs(cfg)
@@ -217,9 +227,44 @@ impl ScenarioOverrides {
         }
     }
 
+    /// Object-follow scenarios take the timing, seed, duration, dropout and hand-eye knobs,
+    /// plus their own governor and feedforward switches; every other knob is rejected.
+    fn reject_outside_object_follow(&self, slug: &str) -> Result<(), OverrideError> {
+        let foreign = [
+            ("shape_preset", self.shape_preset.is_some()),
+            ("controller", self.controller.is_some()),
+            ("disturbance_mm", self.disturbance_mm.is_some()),
+            ("disturbance_yaw_deg", self.disturbance_yaw_deg.is_some()),
+            ("contour_offset_mm", self.contour_offset_mm.is_some()),
+            ("stereo_rig", self.stereo_rig.is_some()),
+            ("part_elevation_mm", self.part_elevation_mm.is_some()),
+            ("part_tilt_deg", self.part_tilt_deg.is_some()),
+            ("guidance_law", self.guidance_law.is_some()),
+            ("use_estimator", self.use_estimator.is_some()),
+            ("start_box", self.start_box.is_some()),
+            ("delay_filter", self.delay_filter.is_some()),
+            ("bound_mpc", self.bound_mpc.is_some()),
+        ];
+        match foreign.iter().find(|(_, set)| *set) {
+            Some((name, _)) => Err(OverrideError::NotApplicable(format!(
+                "`{name}` does not apply to object-follow scenarios such as `{slug}`"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Reject knobs of another family and apply the family knobs `validate` does not bound.
     fn apply_family_knobs(&self, cfg: &mut ScenarioConfig) -> Result<(), OverrideError> {
         let slug = cfg.id.slug();
+        if let Some(of) = cfg.object_follow.as_mut() {
+            if let Some(on) = self.fov_governor {
+                of.follow.fov.enabled = on;
+            }
+            if let Some(on) = self.feedforward {
+                of.follow.feedforward = on;
+            }
+            return Ok(());
+        }
         if cfg.pose_reach.is_some() {
             if self.bound_mpc.is_some() {
                 return Err(bound_mpc_elsewhere());
@@ -239,7 +284,7 @@ impl ScenarioOverrides {
             || self.start_box.is_some()
         {
             return Err(OverrideError::NotApplicable(format!(
-                "`guidance_law` / `use_estimator` / `fov_governor` apply to pose-reach (g1_*) scenarios only, not `{slug}`"
+                "`guidance_law` / `use_estimator` / `start_box` apply to pose-reach (g1_*) scenarios only and `fov_governor` to pose-reach and object-follow (g7_*) scenarios, not `{slug}`"
             )));
         }
         if let Some(on) = self.bound_mpc {

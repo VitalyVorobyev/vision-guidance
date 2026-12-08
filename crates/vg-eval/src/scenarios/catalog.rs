@@ -195,6 +195,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
                 }
             },
             RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => "wrist camera",
+            RunnerKind::ObjectFollow => "wrist camera",
             RunnerKind::Image if wrist => "wrist camera",
             RunnerKind::Image => "external camera",
             RunnerKind::PoseReach | RunnerKind::Analytical => "no image",
@@ -206,6 +207,9 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     tags.push(if open { "open loop" } else { "closed loop" }.to_owned());
     if pose_reach {
         tags.push("choose guidance law".to_owned());
+    }
+    if cfg.object_follow.is_some() {
+        tags.push("3D object".to_owned());
     }
     if cfg.object_motion != ObjectMotion::Static {
         tags.push("moving part".to_owned());
@@ -306,13 +310,13 @@ impl ScenarioConfig {
         // Frame-drop windows are applied by the observation queue of every runner
         // whenever the eye-in-hand camera is in the loop.
         let eih_in_loop = match kind {
-            RunnerKind::Laser | RunnerKind::PoseReach => true,
+            RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => true,
             RunnerKind::Image => self.controller == ControllerMode::ContourClosedLoop,
             RunnerKind::Analytical => self.controller != ControllerMode::OpenLoopBaseline,
         };
         // Runners that render the eye-in-hand image honour the full-occlusion window.
         let renders_eih = match kind {
-            RunnerKind::Image | RunnerKind::Laser => true,
+            RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => true,
             RunnerKind::PoseReach => self.fidelity == FidelityTier::SyntheticImage,
             RunnerKind::Analytical => false,
         };
@@ -383,6 +387,9 @@ fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
         }
         RunnerKind::Image => {
             "Tier B, synthetic image: grayscale camera images are produced by a fast rasteriser that shades the simulated cell analytically (overhead panel light, textured table, 3 mm brushed part with soft shadow and specular highlight) and processed by the classical perception operators. Not physically rendered, not real images; the robot arm is not in the image."
+        }
+        RunnerKind::ObjectFollow => {
+            "Tier B, synthetic image: the simplified CAD mesh of the workpiece and its carrier platform is rendered at 640×480 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images."
         }
         RunnerKind::Laser => {
             "Tier B, synthetic image: a rasterised laser-line image of the simulated 3D surface is processed by the stripe-triangulation operators. Not physically rendered, not real images."
@@ -479,6 +486,42 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         label: label.to_owned(),
         detail,
     };
+    if let Some(spec) = &cfg.object_follow {
+        return vec![
+            stage(
+                PipelineStageKind::Camera,
+                "Eye-in-hand camera (rendered mesh)",
+                format!(
+                    "The posed {} and its carrier platform are rendered at {fps} Hz from the true camera pose at 640×480 with {} DN sensor noise{latency}.",
+                    spec.asset.title(),
+                    fmt_num(cfg.render.noise_std_dn)
+                ),
+            ),
+            stage(
+                PipelineStageKind::Perception,
+                "Model-based 3D detection and edge tracking",
+                "Cold start: oriented-chamfer search on the expected support plane, refined and verified against dense model edges; ambiguous results are reported, not guessed. Then frame-to-frame tracking: visible CAD edges are matched along their normals and the 6-DoF pose is solved with robust Gauss–Newton, with a calibrated 6×6 covariance.".to_owned(),
+            ),
+            stage(
+                PipelineStageKind::Estimator,
+                "SE(3) constant-velocity filter",
+                "Fuses each pose at its capture time, estimates the object's linear and angular velocity, rejects outliers by innovation gating and resolves the model's symmetry.".to_owned(),
+            ),
+            stage(
+                PipelineStageKind::Controller,
+                "Object follower (PBVS + velocity feedforward)",
+                format!(
+                    "Drives the camera to the goal pose relative to the predicted object{} and a FOV governor keeps the object in view; coasts briefly when the track is lost, then holds.",
+                    if spec.follow.feedforward {
+                        ", adds the camera motion that moves rigidly with the object,"
+                    } else {
+                        " (feedforward off),"
+                    }
+                ),
+            ),
+            robot_stage(cfg),
+        ];
+    }
     if cfg.pose_reach.is_some() {
         let mut out = Vec::new();
         if cfg.fidelity == FidelityTier::SyntheticImage {
@@ -526,6 +569,8 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         other => other,
     };
     match kind {
+        // Object following returned its own pipeline above.
+        RunnerKind::ObjectFollow => {}
         RunnerKind::PoseReach | RunnerKind::Analytical => {
             let setpoint = cfg.controller.guidance_law().is_some();
             let features = if setpoint {

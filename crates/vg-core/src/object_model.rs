@@ -45,6 +45,15 @@ impl WorkpieceAssetId {
         }
     }
 
+    /// Human-readable name.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::DomeFixture => "dome fixture",
+            Self::BeadSnowflake => "bead snowflake",
+        }
+    }
+
     /// Parse a directory name.
     #[must_use]
     pub fn from_slug(slug: &str) -> Option<Self> {

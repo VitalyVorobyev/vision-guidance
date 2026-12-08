@@ -10,6 +10,7 @@ pub(super) mod e4;
 pub(super) mod e5;
 pub(super) mod e6;
 pub(super) mod g1;
+pub(super) mod g7;
 
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};
@@ -61,6 +62,7 @@ fn base(
         external_prior_mode: ExternalPriorMode::default(),
         laser_mismatch: LaserCalibrationMismatch::default(),
         pose_reach: None,
+        object_follow: None,
         surface_3d: None,
         laser: LaserRunConfig::default(),
         stereo_rig: StereoRigMode::default(),

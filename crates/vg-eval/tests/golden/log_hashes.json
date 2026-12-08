@@ -37,6 +37,10 @@
     "g1_pose_reach_latency": "03e0ef87169659da",
     "g1_pose_reach_nominal": "228f84c9d3bfbf5f",
     "g1_pose_reach_reference": "cdb2e9a6c58ad6a4",
-    "g1_pose_reach_wide_start": "fa67e43320d77bb8"
+    "g1_pose_reach_wide_start": "fa67e43320d77bb8",
+    "g7_dome_conveyor_wobble": "14378160ff79a590",
+    "g7_dome_fast_motion": "03fe7cdc22501000",
+    "g7_occlusion_reacquire": "c19c504d2b0eee49",
+    "g7_snowflake_turntable_tilt": "7e193844bea189b3"
   }
 }

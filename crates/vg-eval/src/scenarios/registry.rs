@@ -9,7 +9,7 @@
 
 use super::config::ScenarioConfig;
 use super::id::{ScenarioCategory, ScenarioFamily, ScenarioId};
-use super::presets::{e0, e1, e2, e3, e4, e5, e6, g1};
+use super::presets::{e0, e1, e2, e3, e4, e5, e6, g1, g7};
 
 /// Hand-written facts about one built-in scenario.
 #[derive(Clone, Copy, Debug)]
@@ -464,5 +464,57 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         goal: "Reach the pose relative to the detected part when every measurement is about 120 ms old by the time the controller sees it. The camera keeps moving during that time, so stale image features mislead the controller; the target pose filter predicts them to the present, and the experiment shows what that buys for each law.",
         extra_criteria: &[],
         preset: g1::pose_reach_latency,
+    },
+    // ---------------------------------------------------------------- G7
+    ScenarioSpec {
+        id: ScenarioId::G7DomeConveyorWobble,
+        slug: "g7_dome_conveyor_wobble",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Follow a Moving Dome Fixture",
+        description: "Detect the dome fixture from a cold start, track it from 640×480 wrist-camera renders and hold the camera 0.32 m above it while it rides a 15 mm/s conveyor, turns at 6°/s, wobbles ±4° and heaves ±3 mm.",
+        goal: "Find a real 3D workpiece without knowing its pose, then keep the camera in a fixed relation to it while it moves in all six degrees of freedom. The object pose comes only from matching the CAD model's edges to the image; the robot must anticipate the motion (velocity feedforward) instead of chasing it, and keep the object in view.",
+        extra_criteria: &[
+            "Locks on within 0.5 s; steady-state follow error at the workpiece ≤ 1 mm / 0.6° RMS",
+            "Pose estimate within 0.8 mm / 0.4° RMS of the true object; no symmetry flips",
+        ],
+        preset: g7::dome_conveyor_wobble,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G7SnowflakeTurntableTilt,
+        slug: "g7_snowflake_turntable_tilt",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Follow a Tilting Bead Snowflake",
+        description: "Detect and follow the flat blue-and-white bead snowflake on a 20°/s turntable with an 8° wobble. Its six arms look alike; only the two-bead short tip tells them apart.",
+        goal: "Keep the camera locked to a thin, nearly six-fold symmetric part while it spins and tilts. A wrong arm would put the camera 60° off; detection must pick the right one from the short tip or say it cannot, and tracking must never jump to a neighbouring arm.",
+        extra_criteria: &[
+            "No symmetry flips; steady-state follow error at the workpiece ≤ 1.5 mm / 1.2° RMS",
+        ],
+        preset: g7::snowflake_turntable_tilt,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G7OcclusionReacquire,
+        slug: "g7_occlusion_reacquire",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Occlusion and Re-acquisition",
+        description: "Follow the moving dome; at 4.0 s an occluder covers 60 % of the wrist image for 0.6 s.",
+        goal: "Behave safely when the object disappears: coast briefly on the prediction, then hold still rather than guess, and re-acquire the object as soon as it is visible again, without locking onto the wrong pose.",
+        extra_criteria: &[
+            "Re-acquires within 0.5 s of the occluder leaving; never latches Stopped",
+        ],
+        preset: g7::occlusion_reacquire,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G7DomeFastMotion,
+        slug: "g7_dome_fast_motion",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Fast-Moving Dome (Stress)",
+        description: "The dome passes under the robot on a 60 mm/s conveyor while turning at 30°/s.",
+        goal: "Show the limit of following: at four times the nominal speed the follower must still keep the object in view and converge, carried by the velocity feedforward; without it the camera would lag by centimetres.",
+        extra_criteria: &[],
+        preset: g7::dome_fast_motion,
     },
 ];
