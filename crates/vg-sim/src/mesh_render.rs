@@ -607,17 +607,13 @@ impl<'c> Renderer<'c> {
                 .map(|(t, _)| *t)
                 .collect();
             let all: Vec<[Point3<f64>; 3]> = occluders.iter().map(|(t, _)| *t).collect();
-            masks.extend(platform_frames.iter().map(|recv_se3_table| {
-                ShadowMask::build(recv_se3_table, 0.0, &lights, &objects, self.threads)
-            }));
-            table_mask = Some(masks.len());
-            masks.push(ShadowMask::build(
-                &Isometry3::identity(),
-                -cell.thickness_m(),
-                &lights,
-                &all,
-                self.threads,
-            ));
+            let mut receivers: Vec<Receiver<'_>> = platform_frames
+                .iter()
+                .map(|recv_se3_table| (*recv_se3_table, 0.0, &objects[..]))
+                .collect();
+            table_mask = Some(receivers.len());
+            receivers.push((Isometry3::identity(), -cell.thickness_m(), &all[..]));
+            masks = ShadowMask::build_all(&receivers, &lights, self.threads);
         }
 
         Frame {
@@ -1311,106 +1307,106 @@ struct ShadowMask {
     lit: Vec<f32>,
 }
 
+/// A shadow receiver: `recv_se3_table`, the plane `z = z0` in that frame and the occluding
+/// triangles (table frame, wound outwards).
+type Receiver<'a> = (Isometry3<f64>, f64, &'a [[Point3<f64>; 3]]);
+
+/// Shadow triangles cast from a range of lights: `(light index, projected triangle)` and
+/// the bounds `[lo, hi]` of their vertices.
+type CastShadows = (Vec<(usize, [[f64; 2]; 3])>, [[f64; 2]; 2]);
+
 impl ShadowMask {
-    /// Project `occluders` (table frame, wound outwards) from every light onto the plane
-    /// `z = z0` of the frame `recv_se3_table` and rasterise their shadows (lights split over
-    /// `threads` workers).
-    fn build(
-        recv_se3_table: &Isometry3<f64>,
-        z0: f64,
+    /// One mask per receiver `(recv_se3_table, z0, occluders)`: project the occluders (table
+    /// frame, wound outwards) from every light onto the plane `z = z0` of the frame
+    /// `recv_se3_table` and rasterise their shadows. The lights are split over `threads`
+    /// workers, which project and then rasterise their lights' shadows for every receiver
+    /// (two parallel rounds in all); the masks do not depend on the split.
+    fn build_all(
+        receivers: &[Receiver<'_>],
         lights_tab: &[Point3<f64>],
-        occluders: &[[Point3<f64>; 3]],
         threads: usize,
-    ) -> Self {
-        let lights: Vec<Point3<f64>> = lights_tab.iter().map(|s| recv_se3_table * s).collect();
-        let mut shadows: Vec<(usize, [[f64; 2]; 3])> = Vec::new();
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for tri in occluders {
-            let v = tri.map(|p| recv_se3_table * p);
-            let heights = v.map(|p| p.z - z0);
-            let h_max = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let h_min = heights.iter().copied().fold(f64::INFINITY, f64::min);
-            if h_max <= 1e-9 || h_min < -1e-6 {
-                continue;
-            }
-            let n = (v[1] - v[0]).cross(&(v[2] - v[0]));
-            let centroid = Point3::from((v[0].coords + v[1].coords + v[2].coords) / 3.0);
-            for (li, s) in lights.iter().enumerate() {
-                let hs = s.z - z0;
-                if hs <= h_max + 1e-9 || n.dot(&(s - centroid)) <= 0.0 {
-                    continue;
-                }
-                let q = v.map(|p| {
-                    let lambda = hs / (s.z - p.z);
-                    [s.x + lambda * (p.x - s.x), s.y + lambda * (p.y - s.y)]
-                });
-                for p in &q {
-                    lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-                    hi = [hi[0].max(p[0]), hi[1].max(p[1])];
-                }
-                shadows.push((li, q));
-            }
-        }
-        let n_lights = lights.len().max(1);
-        if shadows.is_empty() {
-            return Self {
-                recv_se3_table: *recv_se3_table,
-                rot: Matrix3::identity(),
-                origin: [0.0; 2],
-                nx: 0,
-                ny: 0,
-                texel: SHADOW_TEXEL_M,
-                lit: Vec::new(),
-            };
-        }
-        let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 4.0 * SHADOW_TEXEL_M;
-        let texel = SHADOW_TEXEL_M.max(extent / SHADOW_MAX_TEXELS as f64);
-        let origin = [lo[0] - 2.0 * texel, lo[1] - 2.0 * texel];
-        let nx = ((hi[0] - origin[0]) / texel).ceil() as usize + 2;
-        let ny = ((hi[1] - origin[1]) / texel).ceil() as usize + 2;
-        let raster = |lights: Range<usize>| {
-            let mut bits = vec![0u32; nx * ny];
-            for (li, q) in shadows.iter().filter(|(li, _)| lights.contains(li)) {
-                raster_triangle_2d(&mut bits, nx, ny, origin, texel, q, 1 << li);
-            }
-            bits
-        };
+    ) -> Vec<Self> {
+        let n_lights = lights_tab.len().max(1);
         let workers = threads.clamp(1, n_lights);
-        let bits = if workers == 1 {
-            raster(0..n_lights)
-        } else {
-            let per = n_lights.div_ceil(workers);
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..workers)
-                    .map(|i| {
-                        let raster = &raster;
-                        scope.spawn(move || raster(i * per..((i + 1) * per).min(n_lights)))
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().expect("shadow worker"))
-                    .reduce(|mut a, b| {
-                        a.iter_mut().zip(b).for_each(|(x, y)| *x |= y);
-                        a
-                    })
-                    .unwrap_or_default()
-            })
-        };
-        let inv = 1.0 / n_lights as f32;
-        let lit = bits
+        let per = n_lights.div_ceil(workers);
+        let chunk = |i: usize| i * per..((i + 1) * per).min(n_lights);
+        let lights: Vec<Vec<Point3<f64>>> = receivers
             .iter()
-            .map(|b| 1.0 - b.count_ones() as f32 * inv)
+            .map(|(recv, _, _)| lights_tab.iter().map(|s| recv * s).collect())
             .collect();
-        Self {
-            recv_se3_table: *recv_se3_table,
-            rot: recv_se3_table.rotation.to_rotation_matrix().into_inner(),
-            origin,
-            nx,
-            ny,
-            texel,
-            lit,
-        }
+        // Round 1: shadow triangles and their bounds, per worker and receiver.
+        let cast: Vec<Vec<CastShadows>> = run_workers(workers, |w| {
+            receivers
+                .iter()
+                .zip(&lights)
+                .map(|((recv, z0, occ), lights)| cast_shadows(recv, *z0, lights, chunk(w), occ))
+                .collect()
+        });
+        // The texel grid of each receiver covers the shadows of all lights.
+        let layouts: Vec<Option<MaskLayout>> = (0..receivers.len())
+            .map(|r| MaskLayout::covering(cast.iter().map(|c| &c[r])))
+            .collect();
+        // Round 2: every worker rasterises its lights' shadows into its own bit planes.
+        let bits: Vec<Vec<Vec<u32>>> = run_workers(workers, |w| {
+            layouts
+                .iter()
+                .zip(&cast[w])
+                .map(|(layout, (shadows, _))| {
+                    layout.as_ref().map_or_else(Vec::new, |l| {
+                        let mut bits = vec![0u32; l.nx * l.ny];
+                        for (li, q) in shadows {
+                            raster_triangle_2d(
+                                &mut bits,
+                                l.nx,
+                                l.ny,
+                                l.origin,
+                                l.texel,
+                                q,
+                                1 << li,
+                            );
+                        }
+                        bits
+                    })
+                })
+                .collect()
+        });
+        let inv = 1.0 / n_lights as f32;
+        receivers
+            .iter()
+            .zip(layouts)
+            .enumerate()
+            .map(|(r, ((recv_se3_table, _, _), layout))| {
+                let Some(l) = layout else {
+                    return Self {
+                        recv_se3_table: *recv_se3_table,
+                        rot: Matrix3::identity(),
+                        origin: [0.0; 2],
+                        nx: 0,
+                        ny: 0,
+                        texel: SHADOW_TEXEL_M,
+                        lit: Vec::new(),
+                    };
+                };
+                let mut all = vec![0u32; l.nx * l.ny];
+                for worker_bits in &bits {
+                    all.iter_mut()
+                        .zip(&worker_bits[r])
+                        .for_each(|(x, y)| *x |= y);
+                }
+                Self {
+                    recv_se3_table: *recv_se3_table,
+                    rot: recv_se3_table.rotation.to_rotation_matrix().into_inner(),
+                    origin: l.origin,
+                    nx: l.nx,
+                    ny: l.ny,
+                    texel: l.texel,
+                    lit: all
+                        .iter()
+                        .map(|b| 1.0 - b.count_ones() as f32 * inv)
+                        .collect(),
+                }
+            })
+            .collect()
     }
 
     /// Bilinear lit fraction at a table-frame point on (or projected onto) the plane.
@@ -1434,6 +1430,100 @@ impl ShadowMask {
         let bottom = at(i0, j0 + 1) * (1.0 - tx) + at(i0 + 1, j0 + 1) * tx;
         top * (1.0 - ty) + bottom * ty
     }
+}
+
+/// Texel grid of a shadow mask.
+struct MaskLayout {
+    origin: [f64; 2],
+    nx: usize,
+    ny: usize,
+    texel: f64,
+}
+
+impl MaskLayout {
+    /// The grid covering the shadows `cast` (2 mm texels, at most [`SHADOW_MAX_TEXELS`] a
+    /// side, two texels of margin), or `None` when there is no shadow.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn covering<'a>(cast: impl Iterator<Item = &'a CastShadows>) -> Option<Self> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        let mut any = false;
+        for (shadows, [l, h]) in cast {
+            any |= !shadows.is_empty();
+            lo = [lo[0].min(l[0]), lo[1].min(l[1])];
+            hi = [hi[0].max(h[0]), hi[1].max(h[1])];
+        }
+        if !any {
+            return None;
+        }
+        let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 4.0 * SHADOW_TEXEL_M;
+        let texel = SHADOW_TEXEL_M.max(extent / SHADOW_MAX_TEXELS as f64);
+        let origin = [lo[0] - 2.0 * texel, lo[1] - 2.0 * texel];
+        let nx = ((hi[0] - origin[0]) / texel).ceil() as usize + 2;
+        let ny = ((hi[1] - origin[1]) / texel).ceil() as usize + 2;
+        Some(Self {
+            origin,
+            nx,
+            ny,
+            texel,
+        })
+    }
+}
+
+/// Shadows of `occluders` (table frame) on the plane `z = z0` of `recv_se3_table` cast from
+/// the lights `lights_recv[light_range]` (receiver frame).
+fn cast_shadows(
+    recv_se3_table: &Isometry3<f64>,
+    z0: f64,
+    lights_recv: &[Point3<f64>],
+    light_range: Range<usize>,
+    occluders: &[[Point3<f64>; 3]],
+) -> CastShadows {
+    let mut shadows = Vec::new();
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    let lights = lights_recv.get(light_range.clone()).unwrap_or_default();
+    for tri in occluders {
+        let v = tri.map(|p| recv_se3_table * p);
+        let heights = v.map(|p| p.z - z0);
+        let h_max = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let h_min = heights.iter().copied().fold(f64::INFINITY, f64::min);
+        if h_max <= 1e-9 || h_min < -1e-6 {
+            continue;
+        }
+        let n = (v[1] - v[0]).cross(&(v[2] - v[0]));
+        let centroid = Point3::from((v[0].coords + v[1].coords + v[2].coords) / 3.0);
+        for (li, s) in (light_range.start..).zip(lights) {
+            let hs = s.z - z0;
+            if hs <= h_max + 1e-9 || n.dot(&(s - centroid)) <= 0.0 {
+                continue;
+            }
+            let q = v.map(|p| {
+                let lambda = hs / (s.z - p.z);
+                [s.x + lambda * (p.x - s.x), s.y + lambda * (p.y - s.y)]
+            });
+            for p in &q {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+            shadows.push((li, q));
+        }
+    }
+    (shadows, [lo, hi])
+}
+
+/// `job(0..workers)` on `workers` scoped threads (on this thread when `workers == 1`), in
+/// order.
+fn run_workers<T: Send>(workers: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if workers <= 1 {
+        return vec![job(0)];
+    }
+    std::thread::scope(|scope| {
+        let job = &job;
+        let handles: Vec<_> = (0..workers).map(|w| scope.spawn(move || job(w))).collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("shadow worker"))
+            .collect()
+    })
 }
 
 /// Set `bit` in every texel whose centre lies in the 2D triangle `q` (either winding).
