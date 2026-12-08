@@ -10,8 +10,12 @@
  * (`scripts/fetch-robot-meshes.sh`), Playwright's Chromium (`bunx playwright install chromium`),
  * ffmpeg and libwebp's `img2webp` / `cwebp` on PATH.
  *
- * Usage (from web/):  node scripts/capture-media.mjs [--only hero,e1,e4,g1] [--mp4]
+ * Usage (from web/):  node scripts/capture-media.mjs [--only hero,e1,e4,g1,g7] [--mp4]
  * MP4 copies (for a release asset; not committed) go to ../target/media/.
+ *
+ * Optional environment: `VG_ROBOT_ASSETS_DIR` (robot meshes elsewhere, e.g. a git worktree
+ * borrowing the main checkout's `assets/robots`), `VG_CHROMIUM` (a Chromium binary when
+ * Playwright's own download does not match its version).
  */
 
 import { spawn, execFileSync } from "node:child_process";
@@ -43,6 +47,9 @@ const SHOTS = [
   { id: "e1", kind: "clip", query: "scenario=e1_external_line_open_loop&shape=plate_with_hole", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 50 },
   { id: "e4", kind: "clip", query: "scenario=e4_eye_in_hand_contour_follow", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 20 },
   { id: "g1", kind: "clip", query: "scenario=g1_pose_reach_nominal", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 20 },
+  // G7: the wrist camera locks onto the dome and keeps its pose while the part rides a
+  // conveyor, turns and wobbles; the solid part is truth, the cyan edges the estimate.
+  { id: "g7", kind: "clip", query: "scenario=g7_dome_conveyor_wobble", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 30 },
 ];
 
 function arg(name) {
@@ -62,7 +69,12 @@ async function startServer() {
   const bin = join(ROOT, "target", "release", "vg-server");
   if (!existsSync(bin)) throw new Error(`build the server first: cargo build --release -p vg-server`);
   if (!existsSync(join(WEB, "dist", "index.html"))) throw new Error("build the web app first: bun run build");
-  const proc = spawn(bin, ["--port", String(PORT), "--static-dir", join(WEB, "dist")], { stdio: "ignore" });
+  const robots = process.env.VG_ROBOT_ASSETS_DIR;
+  const proc = spawn(
+    bin,
+    ["--port", String(PORT), "--static-dir", join(WEB, "dist"), ...(robots ? ["--robot-assets-dir", robots] : [])],
+    { stdio: "ignore" },
+  );
   for (let i = 0; i < 100; i++) {
     try {
       const r = await fetch(`${BASE}/api/health`);
@@ -91,7 +103,9 @@ async function seek(page, step) {
       const s = window.__vgStore.getState();
       const f = s.frameData;
       const stride = Math.max(1, s.runData?.capture_stride_steps ?? 1);
-      return f && f.run_id === s.runData?.run_id && !s.loadingFrame && Math.abs(f.step_index - k) < stride;
+      // `<=`: a 30 fps camera on 100 Hz steps captures every 3.33 steps (G7), which the run
+      // reports as stride 3, so the nearest earlier capture can be a full stride away.
+      return f && f.run_id === s.runData?.run_id && !s.loadingFrame && Math.abs(f.step_index - k) <= stride;
     },
     step,
     { timeout: 60_000 },
@@ -162,7 +176,10 @@ async function main() {
   mkdirSync(TMP, { recursive: true });
   const server = await startServer();
   // Metal on macOS; elsewhere Chromium picks its GPU backend. SwiftShader works but is slow.
-  const browser = await chromium.launch({ args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+  const browser = await chromium.launch({
+    ...(process.env.VG_CHROMIUM ? { executablePath: process.env.VG_CHROMIUM } : {}),
+    args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
+  });
   try {
     const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => console.error("page error:", e.message));
