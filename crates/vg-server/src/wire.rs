@@ -166,6 +166,10 @@ pub struct ObjectAssetWire {
     pub center_obj_m: [f64; 3],
     /// Carrier platform under the object (object frame: top face at `z = 0`).
     pub platform: PlatformSpec,
+    /// Gap between the tabletop and the platform's underside at rest (mm): the stage the
+    /// platform rides on. The renderer does not draw it; seen from the wrist camera it is
+    /// hidden under the platform. Display only.
+    pub stand_mm: f64,
     /// Desired camera pose in the object frame.
     pub object_se3_cam_goal: Isometry3<f64>,
 }
@@ -176,6 +180,7 @@ impl ObjectAssetWire {
     pub fn new(
         asset: WorkpieceAssetId,
         platform: PlatformSpec,
+        stand_mm: f64,
         object_se3_cam_goal: Isometry3<f64>,
     ) -> Self {
         let model = ObjectModel::builtin(asset);
@@ -205,6 +210,7 @@ impl ObjectAssetWire {
             tracking_edges_obj_m,
             center_obj_m: [c.x, c.y, c.z],
             platform,
+            stand_mm,
             object_se3_cam_goal,
         }
     }

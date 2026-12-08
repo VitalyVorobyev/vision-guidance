@@ -56,17 +56,32 @@ function useWorkpieceMesh(url: string): { mesh: THREE.Object3D | null; failed: b
   return state.url === url ? state : { mesh: null, failed: false };
 }
 
-/** The carrier slab: top face at object z = 0, down to z = -thickness. Moves with the object. */
+/**
+ * The carrier slab: top face at object z = 0, down to z = -thickness. Moves with the object.
+ * Under it, the stage post down to the tabletop (`stand_mm`; display only — the camera
+ * renderer omits it, and from the wrist camera it is hidden under the slab).
+ */
 function Platform({ asset }: { asset: ObjectAssetWire }) {
   const p = asset.platform;
   const t = p.thickness_mm / 1000;
+  const stand = (asset.stand_mm ?? 0) / 1000;
+  const postRadius = Math.min(p.half_x_mm, p.half_y_mm) / 1000 / 3;
   const colour = useMemo(() => albedoColour(p.albedo, false), [p.albedo]);
   return (
-    <mesh position={[0, 0, -t / 2]} castShadow receiveShadow>
-      <boxGeometry args={[(2 * p.half_x_mm) / 1000, (2 * p.half_y_mm) / 1000, t]} />
-      {/* Back faces into the shadow map: no self-shadow stripes on the slab's sides. */}
-      <meshStandardMaterial color={colour} roughness={0.8} metalness={0.05} shadowSide={THREE.BackSide} />
-    </mesh>
+    <group>
+      <mesh position={[0, 0, -t / 2]} castShadow receiveShadow>
+        <boxGeometry args={[(2 * p.half_x_mm) / 1000, (2 * p.half_y_mm) / 1000, t]} />
+        {/* Back faces into the shadow map: no self-shadow stripes on the slab's sides. */}
+        <meshStandardMaterial color={colour} roughness={0.8} metalness={0.05} shadowSide={THREE.BackSide} />
+      </mesh>
+      {stand > 0.001 && (
+        // Cylinder axis is Y in three.js; the object frame is Z-up.
+        <mesh position={[0, 0, -t - stand / 2]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry args={[postRadius, postRadius * 1.15, stand, 32]} />
+          <meshStandardMaterial color="#3a3f45" roughness={0.45} metalness={0.6} />
+        </mesh>
+      )}
+    </group>
   );
 }
 
