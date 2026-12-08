@@ -131,14 +131,12 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
 
 /** The gates recorded in the run's own config (all optional). */
 export function objectFollowGates(run: RunResponse | null | undefined): ObjectFollowGates {
-  const cfg = run?.log.config as { object_follow?: { gates?: ObjectFollowGates } } | undefined;
-  return cfg?.object_follow?.gates ?? {};
+  return run?.log.config?.object_follow?.gates ?? {};
 }
 
 /** The occluder window of the run's config, if it has one. */
 export function occluderWindow(run: RunResponse | null | undefined): [number, number] | null {
-  const cfg = run?.log.config as { object_follow?: { occluder?: { start_s?: unknown; end_s?: unknown } | null } } | undefined;
-  const o = cfg?.object_follow?.occluder;
+  const o = run?.log.config?.object_follow?.occluder;
   return o && typeof o.start_s === "number" && typeof o.end_s === "number" ? [o.start_s, o.end_s] : null;
 }
 
@@ -191,8 +189,7 @@ export interface FollowRecord {
 
 /** The run's switches as its own config recorded them. */
 export function followSwitches(run: RunResponse): { feedforward: boolean; fovGovernor: boolean } {
-  const cfg = run.log.config as { object_follow?: { follow?: { feedforward?: unknown; fov?: { enabled?: unknown } } } };
-  const f = cfg.object_follow?.follow;
+  const f = run.log.config?.object_follow?.follow;
   return {
     feedforward: run.object_follow?.feedforward ?? f?.feedforward !== false,
     fovGovernor: f?.fov?.enabled === true,
