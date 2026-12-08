@@ -40,17 +40,43 @@ const CLIP_BUDGET_BYTES = 3 * 1024 * 1024;
 /**
  * What to capture. `frames` evenly spaced playhead positions over `[from, to]` of the run,
  * played at `fps`, while the view turns `orbitDeg` about the cell. `query` is the
- * presentation URL's scenario, shape and seed.
+ * presentation URL's scenario, shape and seed. `slow`: run fractions sampled `SLOW` times
+ * more densely (story beats that would otherwise flash by).
  */
 const SHOTS = [
   { id: "hero", kind: "still", query: "scenario=e1_external_line_open_loop&shape=plate_with_hole", at: 0.55 },
   { id: "e1", kind: "clip", query: "scenario=e1_external_line_open_loop&shape=plate_with_hole", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 50 },
   { id: "e4", kind: "clip", query: "scenario=e4_eye_in_hand_contour_follow", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 20 },
   { id: "g1", kind: "clip", query: "scenario=g1_pose_reach_nominal", from: 0, to: 1, frames: 96, fps: 16, orbitDeg: 20 },
-  // G7: the wrist camera locks onto the dome and keeps its pose while the part rides a
-  // conveyor, turns and wobbles; the solid part is truth, the cyan edges the estimate.
-  { id: "g7", kind: "clip", query: "scenario=g7_dome_conveyor_wobble", from: 0, to: 1, frames: 112, fps: 16, orbitDeg: 30 },
+  // G7: detect (cold start), track and follow the dome on a conveyor; an occluder hides it,
+  // detection stays ambiguous, then re-acquires. Slowed at the cold start and the occlusion.
+  {
+    id: "g7",
+    kind: "clip",
+    query: "scenario=g7_occlusion_reacquire",
+    from: 0,
+    to: 1,
+    frames: 128,
+    fps: 16,
+    orbitDeg: 30,
+    slow: [[0, 0.08], [0.49, 0.66]],
+  },
 ];
+const SLOW = 4;
+
+/** Run fraction of clip frame `t` in [0, 1]: uniform, except `slow` windows get SLOW× the frames. */
+function warp(t, slow = []) {
+  const n = 1000;
+  const cum = [0];
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n;
+    cum.push(cum[i] + (slow.some(([a, b]) => u >= a && u < b) ? SLOW : 1));
+  }
+  const target = t * cum[n];
+  let i = 0;
+  while (i < n - 1 && cum[i + 1] < target) i++;
+  return (i + (target - cum[i]) / (cum[i + 1] - cum[i])) / n;
+}
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -102,10 +128,12 @@ async function seek(page, step) {
     (k) => {
       const s = window.__vgStore.getState();
       const f = s.frameData;
-      const stride = Math.max(1, s.runData?.capture_stride_steps ?? 1);
-      // `<=`: a 30 fps camera on 100 Hz steps captures every 3.33 steps (G7), which the run
-      // reports as stride 3, so the nearest earlier capture can be a full stride away.
-      return f && f.run_id === s.runData?.run_id && !s.loadingFrame && Math.abs(f.step_index - k) <= stride;
+      // The viewer requests `k` snapped down to the capture stride, and the server echoes that
+      // request; the image is the latest capture at or before it, which can be several steps
+      // earlier (30 fps on 100 Hz is not a whole stride, and frames can be dropped).
+      const stride = Math.max(1, Math.floor(s.runData?.capture_stride_steps ?? 1));
+      const want = Math.floor(k / stride) * stride;
+      return f && f.run_id === s.runData?.run_id && !s.loadingFrame && f.requested_step_index === want;
     },
     step,
     { timeout: 60_000 },
@@ -136,7 +164,7 @@ async function captureClip(page, shot, mp4) {
   mkdirSync(dir, { recursive: true });
   for (let i = 0; i < shot.frames; i++) {
     const t = i / (shot.frames - 1);
-    const u = shot.from + (shot.to - shot.from) * t;
+    const u = shot.from + (shot.to - shot.from) * warp(t, shot.slow);
     // Ease the orbit in and out so the loop does not jerk at its ends.
     const az = (shot.orbitDeg ?? 0) * (0.5 - 0.5 * Math.cos(Math.PI * t));
     await page.evaluate((a) => window.__vgView.setState({ presentAzimuthDeg: a }), az);
