@@ -785,7 +785,9 @@ $$
 
 so the feedback only corrects the estimate's error. On the dome on a 15 mm/s conveyor
 with a 6°/s turntable and a 4° wobble (tier B, one seed), the follow error at the
-workpiece is 0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without.
+workpiece is 0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without. Over 10
+paired seeds with random placements of the part, feedforward wins all 10 (sign test
+$p = 0.002$): 0.235 mm against 7.59 mm on average (`vg-cli study g7-feedforward`).
 
 The error is measured **at the workpiece**: where the camera sees the object's centre
 against where the goal camera would see it. A camera-position error would multiply any

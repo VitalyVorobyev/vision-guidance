@@ -7,6 +7,7 @@ pub mod e2_hybrid;
 pub mod e2_suite;
 pub mod export_blender;
 pub mod export_config;
+pub mod g7_cold_start;
 pub mod l3_eval;
 pub mod l3_export_seq;
 pub mod l4_eval;

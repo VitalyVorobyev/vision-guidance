@@ -14,9 +14,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use cmd::{
-    bench, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config, l3_eval,
-    l3_export_seq, l4_eval, l4_export_spec, learned_eval, learned_scenes, list, pose_reach_mc,
-    regress, replay, replay_dataset, run, study, sweep,
+    bench, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
+    g7_cold_start, l3_eval, l3_export_seq, l4_eval, l4_export_spec, learned_eval, learned_scenes,
+    list, pose_reach_mc, regress, replay, replay_dataset, run, study, sweep,
 };
 
 #[derive(Parser)]
@@ -43,6 +43,9 @@ enum Command {
     /// Seeded Monte Carlo comparison of guidance laws on a G1 pose-reach scenario:
     /// prints a Markdown table and optionally writes the full report as JSON.
     PoseReachMc(pose_reach_mc::PoseReachMcArgs),
+    /// G7 cold-start detection Monte Carlo: seeded placements of the workpiece, one image
+    /// each; counts right, ambiguous and confidently wrong detections with Wilson bounds.
+    G7ColdStart(g7_cold_start::G7ColdStartArgs),
     /// Compare closed-loop vs open-loop (or two scenarios) side-by-side.
     Compare(compare::CompareArgs),
     /// Run a latency sweep on a scenario.
@@ -91,6 +94,7 @@ fn main() -> Result<()> {
         Command::ExportConfig(a) => export_config::run(a),
         Command::Regress(a) => regress::run(a),
         Command::PoseReachMc(a) => pose_reach_mc::run(a),
+        Command::G7ColdStart(a) => g7_cold_start::run(a),
         Command::Compare(a) => compare::run(a),
         Command::Sweep(a) => sweep::run(a),
         Command::Replay(a) => replay::run(a),

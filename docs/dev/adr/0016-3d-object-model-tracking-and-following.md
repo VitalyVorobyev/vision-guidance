@@ -103,12 +103,15 @@ that say what was simulated.
   plus 6°/s object leaves a steady follow error of 10.4 mm without feedforward and 0.001 mm
   with it. In the full Tier B loop (`g7_dome_conveyor_wobble`: 15 mm/s conveyor, 6°/s
   turntable, 4° wobble, 3 mm heave; one seed) the follow error at the workpiece is
-  0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without.
+  0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without. Over 10 paired seeds with
+  seeded placements (`vg-cli study g7-feedforward`) feedforward wins 10/10 (`p = 0.002`):
+  0.235 mm against 7.59 mm mean.
 - Measured accuracy (Tier B, release, one seed each; the scenario gates are re-measured):
   - tracking from a 3 mm / 3° prior: dome 0.21 mm / 0.01°, snowflake 0.26 mm / 0.003°;
   - mean pose NEES over 24 noise seeds: 4.0 (dome), 6.8 (snowflake);
-  - cold start over seeded placements: snowflake 15/16 right and 1 ambiguous, dome 8/8,
-    none confidently wrong;
+  - cold start, N = 50 seeded placements per workpiece (`vg-cli g7-cold-start`): snowflake
+    49 right and 1 ambiguous, dome 47 right and 3 ambiguous, none confidently wrong
+    (one-sided 95 % bound ≤ 5.1 %);
   - follow RMS at the workpiece on the moving object (the four G7 presets): dome conveyor
     0.21 mm / 0.23°, snowflake turntable 0.58 mm / 0.49° with 0 symmetry flips, occlusion
     0.53 mm / 0.29° with re-acquisition on the first clear frame, fast motion (60 mm/s,

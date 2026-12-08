@@ -548,11 +548,11 @@ Measured (release, preset seeds, `vg-cli regress`, 2026-12-08):
 | `g7_occlusion_reacquire` (773) | dome, conveyor; 60 % of the image covered 4.0–4.6 s | 0.527 mm / 0.286° | 1.175 mm | 0.204 mm / 0.202° | 1.06 | 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock |
 | `g7_dome_fast_motion` (774) | 60 mm/s, 30°/s, 4 s | 0.401 mm / 0.207° | 0.610 mm | 0.246 mm / 0.199° | 1.14 | 0 FOV exits |
 
-- **Feedforward is the mechanism.** `g7_dome_conveyor_wobble` with feedforward off: 7.59 mm / 3.85° follow RMS (35× worse; ignored release test `feedforward_is_what_keeps_the_camera_on_a_moving_object`). Single seed; the paired multi-seed study is pending.
+- **Feedforward is the mechanism.** `vg-cli study g7-feedforward --seeds 10` (base seed 771, stride 7919; seeded placement ±20 mm / ±30° plus render noise, both arms identical): feedforward wins **10/10** (sign test `p = 0.0020`); follow RMS at the workpiece 7.588 mm [7.585, 7.592] without and 0.235 mm [0.210, 0.259] with feedforward, mean paired margin +7.354 mm [+7.326, +7.382]; 10/10 pass the gates with feedforward (one-sided 95 % lower bound 78.7 %), 0/10 without.
 - **Tracking from a 3 mm / 3° prior** (static, one seed): dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003°. Mean NEES over 24 noise seeds 4.0 (dome), 6.8 (snowflake).
-- **Cold start** over seeded placements: snowflake 15/16 right and 1 reported ambiguous, dome 8/8; none confidently wrong.
+- **Cold start.** `vg-cli g7-cold-start <scenario> --trials 50` (seeds 6700–6749, placement ±25 mm and any yaw, one image from the start camera over the station; right = within 1.5 mm / 1.0°): snowflake **49/50 right, 1 ambiguous, 0 confidently wrong** (right rate [89.5, 99.6] %); dome **47/50 right, 3 ambiguous, 0 wrong** ([83.8, 97.9] %). One-sided 95 % bound on the confidently-wrong rate ≤ 5.1 % for each workpiece.
 - **Camera-side error** (true camera vs true goal camera position) is larger because it multiplies any object rotation error by the 0.32 m stand-off.
-- **Caveats.** The image is drawn from the same simplified CAD model the tracker uses, so tier B overstates real tracking accuracy (tier C GLB renders are the follow-up). The dome filter NEES (0.54) is conservative. The tracker has a cast-shadow bias that grows at oblique views (below about 72° elevation); G7 goals look down at 80°. Single seed per preset.
+- **Caveats.** The image is drawn from the same simplified CAD model the tracker uses, so tier B overstates real tracking accuracy (tier C GLB renders are the follow-up). The dome filter NEES (0.54) is conservative. The tracker has a cast-shadow bias that grows at oblique views (below about 72° elevation); G7 goals look down at 80°. The preset table is one seed per preset; the feedforward and cold-start studies are multi-seed.
 
 ### G7 mesh renderer (tier B, `vg_sim::mesh_render`)
 
