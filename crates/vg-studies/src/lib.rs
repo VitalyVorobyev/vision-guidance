@@ -13,6 +13,8 @@
 //! | `benchmark` | Multi-seed benchmark suite across tiers. |
 //! | `studies` | Paired multi-seed statistical studies (`vg-cli study`). |
 //! | `mapmaker` | MEANDER MapMaker truth-free supervisory digest. |
+//! | `object_follow_study` | G7 cold-start detection study. |
+//! | `scene_study` | G7 scene-understanding study (ADR 0017). |
 
 pub mod benchmark;
 pub mod blender_export;
@@ -20,6 +22,7 @@ pub mod embedded_contract;
 pub mod learned_study;
 pub mod mapmaker;
 pub mod object_follow_study;
+pub mod scene_study;
 pub mod sequence_tracking;
 pub mod studies;
 pub mod variant_transfer;
@@ -47,6 +50,10 @@ pub use mapmaker::{
 pub use object_follow_study::{
     COLD_START_RIGHT_DEG, COLD_START_RIGHT_MM, ColdStartConfig, ColdStartOutcome, ColdStartReport,
     ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
+};
+pub use scene_study::{
+    Rate, SceneStudyArm, SceneStudyArmSummary, SceneStudyConfig, SceneStudyReport, SceneStudyTrial,
+    default_arms, format_scene_study_markdown, run_scene_study,
 };
 pub use sequence_tracking::{
     L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,
