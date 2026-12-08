@@ -11,7 +11,7 @@ use vg_control::{DlsConfig, DlsVelocityResolver, GuidanceLawKind};
 use vg_core::ControllerStatus;
 use vg_eval::{
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseTolerance, ScenarioConfig, ScenarioId,
-    StartPoseBox, run_pose_reach,
+    ScenarioOverrides, StartPoseBox, guidance_law_catalog, run_pose_reach,
 };
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{CalibrationMismatch, Workcell};
@@ -81,58 +81,36 @@ impl Default for PoseReachOptions {
 }
 
 impl PoseReachOptions {
-    /// The full scenario configuration these options select.
+    /// The run-request knobs these options set on the base preset.
+    #[must_use]
+    pub fn overrides(&self) -> ScenarioOverrides {
+        ScenarioOverrides {
+            seed: Some(self.seed),
+            duration_s: Some(self.duration_s),
+            pixel_noise_std_px: Some(self.pixel_noise_px),
+            delay_ms: Some(self.delay_ms),
+            handeye_dx_mm: Some(self.handeye_error_mm[0]),
+            handeye_dy_mm: Some(self.handeye_error_mm[1]),
+            handeye_dz_mm: Some(self.handeye_error_mm[2]),
+            handeye_dyaw_deg: Some(self.handeye_yaw_deg),
+            guidance_law: Some(self.law),
+            use_estimator: Some(self.use_filter),
+            start_box: Some(StartPoseBox {
+                xy_mm: self.start_xy_mm.abs(),
+                z_mm: self.start_z_mm,
+                yaw_deg: self.start_yaw_deg.abs(),
+                tilt_deg: self.start_tilt_deg.abs(),
+            }),
+            ..ScenarioOverrides::default()
+        }
+    }
+
+    /// The full scenario configuration these options select, validated by
+    /// `ScenarioConfig::validate` like every other front end's.
     pub fn to_config(&self) -> Result<ScenarioConfig, String> {
-        let finite = [
-            self.pixel_noise_px,
-            self.handeye_error_mm[0],
-            self.handeye_error_mm[1],
-            self.handeye_error_mm[2],
-            self.handeye_yaw_deg,
-            self.delay_ms,
-            self.start_xy_mm,
-            self.start_z_mm[0],
-            self.start_z_mm[1],
-            self.start_yaw_deg,
-            self.start_tilt_deg,
-            self.duration_s,
-        ];
-        if finite.iter().any(|v| !v.is_finite()) {
-            return Err("all options must be finite numbers".to_owned());
-        }
-        if self.pixel_noise_px < 0.0 || self.delay_ms < 0.0 {
-            return Err("pixel_noise_px and delay_ms must not be negative".to_owned());
-        }
-        if !(0.1..=20.0).contains(&self.duration_s) {
-            return Err("duration_s must be between 0.1 and 20 s".to_owned());
-        }
-        if self.start_z_mm[0] > self.start_z_mm[1] {
-            return Err("start_z_mm must be [min, max]".to_owned());
-        }
-        let mut cfg = base_config();
-        cfg.seed = self.seed;
-        cfg.duration_s = self.duration_s;
-        cfg.timing.pixel_noise_std_px = self.pixel_noise_px;
-        cfg.timing.delay_s = self.delay_ms * 1e-3;
-        cfg.calibration_mismatch = CalibrationMismatch {
-            eih_dx_mm: self.handeye_error_mm[0],
-            eih_dy_mm: self.handeye_error_mm[1],
-            eih_dz_mm: self.handeye_error_mm[2],
-            eih_dyaw_deg: self.handeye_yaw_deg,
-        };
-        let spec = cfg
-            .pose_reach
-            .as_mut()
-            .expect("G1 preset has a pose-reach spec");
-        spec.law = self.law;
-        spec.use_estimator = self.use_filter;
-        spec.start_box = StartPoseBox {
-            xy_mm: self.start_xy_mm.abs(),
-            z_mm: self.start_z_mm,
-            yaw_deg: self.start_yaw_deg.abs(),
-            tilt_deg: self.start_tilt_deg.abs(),
-        };
-        Ok(cfg)
+        self.overrides()
+            .build(ScenarioId::G1PoseReachReference)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -300,16 +278,16 @@ pub struct LawInfo {
     pub supports_filter: bool,
 }
 
-/// The four guidance laws, in comparison order.
+/// The four guidance laws, in comparison order (`vg_eval::guidance_law_catalog`).
 #[must_use]
 pub fn guidance_laws() -> Vec<LawInfo> {
-    GuidanceLawKind::ALL
+    guidance_law_catalog()
         .into_iter()
-        .map(|k| LawInfo {
-            slug: k,
-            label: k.label().to_owned(),
-            description: k.description().to_owned(),
-            supports_filter: k.supports_estimator(),
+        .map(|law| LawInfo {
+            slug: law.id,
+            label: law.label,
+            description: law.description,
+            supports_filter: law.supports_estimator,
         })
         .collect()
 }

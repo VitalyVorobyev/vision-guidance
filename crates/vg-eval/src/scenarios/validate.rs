@@ -74,6 +74,24 @@ impl ScenarioConfig {
         {
             errors.push("part_tilt_deg angles must be finite and within [-35, 35] deg".to_owned());
         }
+        let m = &self.calibration_mismatch;
+        if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            errors.push("calibration_mismatch entries must be finite".to_owned());
+        }
+        if let Some(pr) = &self.pose_reach {
+            let b = &pr.start_box;
+            if ![b.xy_mm, b.z_mm[0], b.z_mm[1], b.yaw_deg, b.tilt_deg]
+                .iter()
+                .all(|v| v.is_finite())
+            {
+                errors.push("pose_reach.start_box entries must be finite".to_owned());
+            } else if b.z_mm[0] > b.z_mm[1] {
+                errors.push("pose_reach.start_box.z_mm must be [min, max]".to_owned());
+            }
+        }
         if let Some(surf) = &self.surface_3d {
             match surf {
                 Surface3D::TiltedPlaneSeam {

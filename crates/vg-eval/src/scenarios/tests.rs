@@ -230,3 +230,130 @@ fn runner_family_predicates_follow_the_registry_family() {
         );
     }
 }
+
+#[test]
+fn empty_overrides_build_the_preset() {
+    for id in ScenarioId::all() {
+        let built = ScenarioOverrides::default().build(id).unwrap();
+        assert_eq!(
+            serde_json::to_string(&built).unwrap(),
+            serde_json::to_string(&ScenarioConfig::preset(id)).unwrap(),
+            "{}",
+            id.slug()
+        );
+    }
+}
+
+#[test]
+fn delay_override_clamps_negative_values_and_replaces_staged_latency_on_pose_reach() {
+    let cfg = ScenarioOverrides {
+        delay_ms: Some(-5.0),
+        ..ScenarioOverrides::default()
+    }
+    .build(ScenarioId::E4EyeInHandContourFollow)
+    .unwrap();
+    assert_eq!(cfg.timing.delay_s, 0.0);
+
+    assert!(
+        ScenarioConfig::preset(ScenarioId::G1PoseReachLatency)
+            .timing
+            .pipeline_latency
+            .is_some()
+    );
+    let cfg = ScenarioOverrides {
+        delay_ms: Some(40.0),
+        ..ScenarioOverrides::default()
+    }
+    .build(ScenarioId::G1PoseReachLatency)
+    .unwrap();
+    assert!(cfg.timing.pipeline_latency.is_none());
+    assert!((cfg.timing.delay_s - 0.04).abs() < 1e-12);
+}
+
+#[test]
+fn overrides_validate_first_then_reject_knobs_of_another_family() {
+    let not_applicable = |o: ScenarioOverrides, id: ScenarioId| {
+        matches!(o.build(id), Err(OverrideError::NotApplicable(_)))
+    };
+    // Validation errors win over family errors.
+    let err = ScenarioOverrides {
+        part_tilt_deg: Some([50.0, 0.0]),
+        bound_mpc: Some(true),
+        ..ScenarioOverrides::default()
+    }
+    .build(ScenarioId::G1PoseReachNominal)
+    .unwrap_err();
+    assert!(matches!(err, OverrideError::Invalid(ref e) if e[0].contains("part_tilt_deg")));
+
+    let law = ScenarioOverrides {
+        guidance_law: Some(vg_control::GuidanceLawKind::Ibvs),
+        ..ScenarioOverrides::default()
+    };
+    assert!(not_applicable(
+        law.clone(),
+        ScenarioId::E4EyeInHandContourFollow
+    ));
+    assert_eq!(
+        law.build(ScenarioId::G1PoseReachNominal)
+            .unwrap()
+            .pose_reach
+            .unwrap()
+            .law,
+        vg_control::GuidanceLawKind::Ibvs
+    );
+    let mpc = ScenarioOverrides {
+        bound_mpc: Some(true),
+        ..ScenarioOverrides::default()
+    };
+    assert!(not_applicable(mpc.clone(), ScenarioId::E5TiltedPlaneLaser));
+    assert!(not_applicable(mpc.clone(), ScenarioId::G1PoseReachNominal));
+    assert!(
+        mpc.build(ScenarioId::E4EyeInHandContourFollow)
+            .unwrap()
+            .contour
+            .bound_mpc
+            .enabled
+    );
+    let filter = ScenarioOverrides {
+        delay_filter: Some(true),
+        ..ScenarioOverrides::default()
+    };
+    assert!(not_applicable(
+        filter.clone(),
+        ScenarioId::G1PoseReachNominal
+    ));
+    assert!(not_applicable(
+        filter.clone(),
+        ScenarioId::E1ExternalLineOpenLoop
+    ));
+    assert!(
+        filter
+            .build(ScenarioId::E4EyeInHandContourFollow)
+            .unwrap()
+            .contour
+            .use_delay_filter
+    );
+}
+
+#[test]
+fn pose_reach_start_box_and_duration_are_checked_by_validate() {
+    let bad_box = ScenarioOverrides {
+        start_box: Some(crate::pose_reach::StartPoseBox {
+            xy_mm: 10.0,
+            z_mm: [30.0, -10.0],
+            yaw_deg: 5.0,
+            tilt_deg: 2.0,
+        }),
+        ..ScenarioOverrides::default()
+    };
+    let err = bad_box.build(ScenarioId::G1PoseReachReference).unwrap_err();
+    assert!(err.to_string().contains("start_box.z_mm"), "{err}");
+    for (duration_s, ok) in [(0.15, false), (0.2, true), (30.0, true), (30.5, false)] {
+        let res = ScenarioOverrides {
+            duration_s: Some(duration_s),
+            ..ScenarioOverrides::default()
+        }
+        .build(ScenarioId::G1PoseReachReference);
+        assert_eq!(res.is_ok(), ok, "duration {duration_s}");
+    }
+}

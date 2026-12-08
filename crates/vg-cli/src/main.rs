@@ -9,7 +9,7 @@ use vg_core::{ExperimentLog, StereoRigMode};
 use vg_eval::{
     BenchmarkTier, ControllerMode, GuidanceLawKind, L1StudyOptions, LawVariant, ParityTolerance,
     PoseReachReport, RegressionOptions, RegressionReport, RegressionTolerance, ScenarioCategory,
-    ScenarioConfig, ScenarioId, Shading, StudyConfig, StudyKind, StudySplit,
+    ScenarioConfig, ScenarioId, ScenarioOverrides, Shading, StudyConfig, StudyKind, StudySplit,
     compare_desktop_vs_device, compare_logs, compare_regression, compare_replay_logs,
     editable_preset, export_blender_trajectory, format_benchmark_markdown, format_l1_gate_markdown,
     format_l1_markdown, format_monte_carlo_markdown, format_regression_markdown,
@@ -472,25 +472,18 @@ fn parse_tilt_deg(s: &str) -> Result<[f64; 2]> {
     Ok([roll, pitch])
 }
 
-fn apply_stereo_overrides(
-    cfg: &mut ScenarioConfig,
+/// Stereo rig and workpiece-plane overrides shared by `run` and `pose-reach-mc`.
+fn stereo_overrides(
     stereo: Option<&str>,
     elevation_mm: Option<f64>,
     tilt_deg: Option<&str>,
-) -> Result<()> {
-    if let Some(s) = stereo {
-        cfg.stereo_rig = parse_stereo_rig(s)?;
-    }
-    if let Some(elev) = elevation_mm {
-        cfg.part_elevation_mm = elev;
-    }
-    if let Some(tilt) = tilt_deg {
-        cfg.part_tilt_deg = parse_tilt_deg(tilt)?;
-    }
-    if let Err(errs) = cfg.validate() {
-        bail!("invalid ScenarioConfig: {}", errs.join("; "));
-    }
-    Ok(())
+) -> Result<ScenarioOverrides> {
+    Ok(ScenarioOverrides {
+        stereo_rig: stereo.map(parse_stereo_rig).transpose()?,
+        part_elevation_mm: elevation_mm,
+        part_tilt_deg: tilt_deg.map(parse_tilt_deg).transpose()?,
+        ..ScenarioOverrides::default()
+    })
 }
 
 fn main() -> Result<()> {
@@ -539,50 +532,31 @@ fn main() -> Result<()> {
                 let slug = scenario.as_deref().context("missing scenario slug")?;
                 ScenarioConfig::preset(parse_scenario(slug)?)
             };
-            if let Some(s) = seed {
-                cfg.seed = s;
-            }
-            if let Some(d) = delay_ms {
-                cfg.timing.delay_s = d * 1e-3;
-            }
-            if let Some(c) = controller {
-                cfg.controller = parse_controller(&c)?;
-            }
-            apply_stereo_overrides(
-                &mut cfg,
-                stereo.as_deref(),
-                elevation_mm,
-                tilt_deg.as_deref(),
-            )?;
             let estimator_flag = match estimator.as_deref() {
                 None => None,
                 Some("on" | "true") => Some(true),
                 Some("off" | "false") => Some(false),
                 Some(other) => bail!("unknown --estimator value `{other}` (expected on or off)"),
             };
-            let log = if let Some(pr) = cfg.pose_reach.as_mut() {
-                if let Some(l) = law {
-                    pr.law = parse_law(&l)?;
-                }
-                if let Some(on) = estimator_flag {
-                    pr.use_estimator = on;
-                }
+            // `--estimator` is the target pose filter on a pose-reach scenario and the
+            // delay-compensating edge filter on a contour scenario.
+            let pose_reach = cfg.pose_reach.is_some();
+            ScenarioOverrides {
+                seed,
+                delay_ms,
+                controller: controller.as_deref().map(parse_controller).transpose()?,
+                guidance_law: law.as_deref().map(parse_law).transpose()?,
+                use_estimator: estimator_flag.filter(|_| pose_reach),
+                delay_filter: estimator_flag.filter(|_| !pose_reach),
+                ..stereo_overrides(stereo.as_deref(), elevation_mm, tilt_deg.as_deref())?
+            }
+            .apply(&mut cfg)?;
+            let log = if pose_reach {
                 let outcome = run_pose_reach(&cfg)?;
                 print_summary(&outcome.log);
                 print_pose_reach(&outcome.report);
                 outcome.log
             } else {
-                if law.is_some() {
-                    bail!("--law applies to G1 pose-reach scenarios only");
-                }
-                if let Some(on) = estimator_flag {
-                    if cfg.controller != ControllerMode::ContourClosedLoop {
-                        bail!(
-                            "--estimator applies to G1 pose-reach or contour closed-loop scenarios only"
-                        );
-                    }
-                    cfg.contour.use_delay_filter = on;
-                }
                 let log = run_scenario(&cfg)?;
                 print_summary(&log);
                 log
@@ -677,12 +651,8 @@ fn main() -> Result<()> {
             if cfg.pose_reach.is_none() {
                 bail!("`{scenario}` is not a G1 pose-reach scenario");
             }
-            apply_stereo_overrides(
-                &mut cfg,
-                stereo.as_deref(),
-                elevation_mm,
-                tilt_deg.as_deref(),
-            )?;
+            stereo_overrides(stereo.as_deref(), elevation_mm, tilt_deg.as_deref())?
+                .apply(&mut cfg)?;
             let laws: Vec<GuidanceLawKind> = match laws {
                 Some(list) => list
                     .split(',')
@@ -723,10 +693,14 @@ fn main() -> Result<()> {
             candidate,
             baseline_controller,
         } => {
-            let mut base_cfg = ScenarioConfig::preset(parse_scenario(&baseline)?);
-            if let Some(c) = baseline_controller {
-                base_cfg.controller = parse_controller(&c)?;
+            let base_cfg = ScenarioOverrides {
+                controller: baseline_controller
+                    .as_deref()
+                    .map(parse_controller)
+                    .transpose()?,
+                ..ScenarioOverrides::default()
             }
+            .build(parse_scenario(&baseline)?)?;
             let cand_cfg = ScenarioConfig::preset(parse_scenario(&candidate)?);
             let base_log = run_scenario(&base_cfg)?;
             let cand_log = run_scenario(&cand_cfg)?;
