@@ -490,6 +490,19 @@ pub fn scaled_object_model(model: &ObjectModel, scale: f64) -> ObjectModel {
     for p in m.landmarks.values_mut() {
         *p *= scale;
     }
+    // Mesh-derived models: the contour candidates and the render mesh scale with the mesh
+    // (normals are unchanged by a uniform scale).
+    if let Some(c) = &mut m.occluding_contours {
+        for e in &mut c.edges {
+            e.a *= scale;
+            e.b *= scale;
+        }
+    }
+    if let Some(r) = &mut m.render_mesh {
+        for p in &mut r.positions_obj_m {
+            *p *= scale;
+        }
+    }
     m
 }
 
@@ -1483,5 +1496,24 @@ mod tests {
         let (lo, hi) = m.bounds();
         let (slo, shi) = s.bounds();
         assert!(((shi - slo) - (hi - lo) * 0.5).norm() < 1e-9);
+    }
+
+    #[test]
+    fn scaled_mesh_derived_model_scales_its_contours_and_render_mesh() {
+        let m = ObjectModel::builtin(vg_core::WorkpieceAssetId::TurnedHousing);
+        let s = scaled_object_model(m, 0.5);
+        let (c, sc) = (
+            m.occluding_contours.as_ref().unwrap(),
+            s.occluding_contours.as_ref().unwrap(),
+        );
+        assert_eq!(c.edges.len(), sc.edges.len());
+        assert!((sc.edges[0].a - c.edges[0].a * 0.5).norm() < 1e-12);
+        assert!((sc.edges[0].b - c.edges[0].b * 0.5).norm() < 1e-12);
+        let (r, sr) = (
+            m.render_mesh.as_ref().unwrap(),
+            s.render_mesh.as_ref().unwrap(),
+        );
+        assert!((sr.positions_obj_m[7] - r.positions_obj_m[7] * 0.5).norm() < 1e-12);
+        assert_eq!(sr.normals_obj[7], r.normals_obj[7]);
     }
 }
