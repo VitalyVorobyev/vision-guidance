@@ -232,6 +232,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 - `PriorProposal::semantic_anchor_px` (Rust and Python): it was written but never read. Prior JSON files that still contain the field load unchanged.
 
 ### Fixed
+- **Studio: a late run no longer replaces a newer pick.** Picking a scenario while the default run was still loading left the default run on screen when its response arrived. Run requests are now latest-wins (`useGuidanceStore`): a response that arrives after a newer run was started is dropped, and the picked scenario keeps its loading state until its own run lands. Covered by a store unit test and the e2e, which now picks a showcase right after load.
 - Studio: G7 scenarios showed the kidney thumbnail; they now have a dome-fixture and a bead-snowflake glyph in the scenario thumbnails.
 - Studio Scenario Editor: the fallback laser configuration (used when a config has no `laser` block) lacked `control.safety` and `control.dls`, which `vg_control::Surface3dControlConfig` requires, so the server would have rejected it. Found by the wire contract test.
 - **H27:** part outlines are exact, holes included (`PlanarShape::outline_mm`). In the 3D view, the plate with a hole was drawn with a notch and no hole, and the L-bracket collapsed to a small circle. The ray-marched boundary assumed the origin lay inside a star-shaped part. Published E2 numbers were unaffected: the suite scores against the SDF.

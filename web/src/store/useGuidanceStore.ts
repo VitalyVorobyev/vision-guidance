@@ -316,6 +316,13 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
 /** Bumped on every parameter edit; compared against the value captured when a run started. */
 let paramsRev = 0;
 
+/**
+ * Bumped whenever a run is started or loaded. Latest wins: a response that arrives after a newer
+ * run was started (e.g. the default scenario's run, after the user picked another one) is
+ * dropped, so it never replaces the newer selection or clears its loading state.
+ */
+let runSeq = 0;
+
 type ScheduledStereoFrame = StereoFrameResponse & { camera: CameraId };
 
 const frameScheduler = new FrameScheduler<FrameResponse>({
@@ -463,9 +470,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   followHistory: {},
 
   runCustomConfig: async (config) => {
+    const seq = ++runSeq;
     set({ running: true, error: null, playing: false });
     try {
       const data = await api.runConfig(config);
+      if (seq !== runSeq) return;
       const meta = get().scenarios.find((d) => d.slug === config.id);
       frameScheduler.reset();
       stereoScheduler.reset();
@@ -491,6 +500,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       });
       requestFrame();
     } catch (err) {
+      if (seq !== runSeq) return;
       set({
         running: false,
         error: err instanceof Error ? err.message : String(err),
@@ -505,6 +515,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       return;
     }
     const rev = paramsRev;
+    const seq = ++runSeq;
     set({ running: true, error: null, playing: false });
     const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
     const {
@@ -568,6 +579,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
           };
     try {
       const data = await api.run(req);
+      if (seq !== runSeq) return;
       frameScheduler.reset();
       stereoScheduler.reset();
       insetScheduler.reset();
@@ -584,6 +596,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       });
       requestFrame();
     } catch (err) {
+      if (seq !== runSeq) return;
       set({
         running: false,
         error: err instanceof Error ? err.message : String(err),
@@ -592,6 +605,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   },
 
   loadExternalRun: (data) => {
+    runSeq++;
     const slug = data.log.scenario_id;
     const meta = get().scenarios.find((d) => d.slug === slug);
     frameScheduler.reset();

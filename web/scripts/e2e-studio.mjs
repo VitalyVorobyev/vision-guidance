@@ -65,8 +65,10 @@ async function runShowcase(page, slug) {
 }
 
 /** Collect what failed; an empty list means the showcase rendered. */
-async function check(page, plot, strip) {
+async function check(page, slug, plot, strip) {
   const failures = [];
+  const shown = await page.evaluate(() => document.body.innerText.match(/Scenario\n(\S+)\n/)?.[1]);
+  if (shown !== slug) failures.push(`run on screen is ${shown}, not the picked showcase`);
   const canvas = page.locator("canvas").first();
   const box = await canvas.boundingBox();
   if (!box || box.width < 100 || box.height < 100) failures.push(`3D canvas missing or tiny (${JSON.stringify(box)})`);
@@ -108,13 +110,12 @@ async function main() {
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
+    // The first showcase is picked right after load, while the default run is still in flight:
+    // its late response must not replace the picked run (checked via the status bar).
     await page.goto(BASE);
-    // Let the default run land first: a scenario picked while it is in flight is replaced by it.
-    await page.waitForSelector('img[src^="data:image/png"]', { timeout: 120_000 });
-    await page.waitForSelector('button:has-text("Running")', { state: "detached", timeout: 120_000 });
     for (const { slug, plot, strip } of SHOWCASES) {
       await runShowcase(page, slug);
-      const failures = await check(page, plot, strip);
+      const failures = await check(page, slug, plot, strip);
       if (failures.length === 0) console.log(`ok   ${slug}`);
       else {
         failed = true;
