@@ -804,6 +804,25 @@
       }
     },
     {
+      "id": "g7_housing_turntable",
+      "category": "showcase",
+      "seed": 775,
+      "passed": true,
+      "wall_ms": 6610.306125,
+      "metrics": {
+        "estimate_rms_deg": 0.058238866015189926,
+        "estimate_rms_mm": 0.15771042091381726,
+        "follow_p95_mm": 0.40795048238011106,
+        "follow_rms_deg": 0.19841303140735667,
+        "follow_rms_mm": 0.2076589147916227,
+        "fov_exit_steps": 0.0,
+        "lock_time_s": 0.0,
+        "lost_after_lock": 0.0,
+        "nees_mean": 0.22221582654140867,
+        "symmetry_flips": 0.0
+      }
+    },
+    {
       "id": "mc:g1_pose_reach_nominal",
       "category": "showcase",
       "seed": 1000,
