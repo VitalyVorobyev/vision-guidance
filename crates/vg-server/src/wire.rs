@@ -176,6 +176,29 @@ pub struct ObjectAssetWire {
     pub stand_mm: f64,
     /// Desired camera pose in the object frame.
     pub object_se3_cam_goal: Isometry3<f64>,
+    /// Static distractor instances of a cluttered scene (ADR 0017), each on a carrier plate
+    /// like `platform`. Absent when the scenario has no scene.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_instances: Vec<ObjectInstanceWire>,
+}
+
+/// A static workpiece instance placed in the scene for display (a distractor).
+#[derive(Clone, Debug, Serialize)]
+pub struct ObjectInstanceWire {
+    /// Asset identifier (built-in or local slug).
+    pub asset_id: WorkpieceRef,
+    /// Human-readable name of the asset.
+    pub title: String,
+    /// URL of the display GLB.
+    pub glb_url: String,
+    /// Instance label (`<asset>`, plus `_x<scale>` / `_a<albedo>` for variants).
+    pub label: String,
+    /// Uniform scale applied to the GLB (and the instance's model).
+    pub scale: f64,
+    /// Albedo multiplier of the instance's finish (1 = as modelled).
+    pub albedo_scale: f64,
+    /// Pose of the object frame in the world (on the plate's top face); static.
+    pub world_se3_object: Isometry3<f64>,
 }
 
 impl ObjectAssetWire {
@@ -216,6 +239,7 @@ impl ObjectAssetWire {
             platform,
             stand_mm,
             object_se3_cam_goal,
+            extra_instances: Vec::new(),
         }
     }
 }

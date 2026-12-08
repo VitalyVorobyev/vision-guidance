@@ -15,9 +15,9 @@ use crate::error::ApiError;
 use crate::render::encode_gray_png_base64;
 use crate::state::{CachedRun, scene_shape_for_cfg};
 use crate::wire::{
-    CellWire, LINK_POSE_STRIDE, LightWire, LinkFrames, ObjectAssetWire, OutlineWire, PartWire,
-    PedestalWire, PreviewSceneResponse, RunResponse, StereoRigWire, SurfaceMeshWire, TableWire,
-    WorkpieceWire,
+    CellWire, LINK_POSE_STRIDE, LightWire, LinkFrames, ObjectAssetWire, ObjectInstanceWire,
+    OutlineWire, PartWire, PedestalWire, PreviewSceneResponse, RunResponse, StereoRigWire,
+    SurfaceMeshWire, TableWire, WORKPIECE_ASSETS_URL, WorkpieceWire,
 };
 
 pub(crate) const UR5E_CHAIN_LINKS: [&str; 8] = [
@@ -367,12 +367,29 @@ pub(crate) fn object_asset_wire(
         vg_sim::ObjectMotion::Rigid6Dof(m) => m.base_height_mm,
         _ => 0.0,
     };
-    Some(ObjectAssetWire::new(
+    let mut wire = ObjectAssetWire::new(
         &model,
         spec.platform,
         (base_mm - spec.platform.thickness_mm).max(0.0),
         spec.goal.object_se3_cam(&model),
-    ))
+    );
+    if spec.scene.is_some() {
+        let cell = vg_eval::object_follow_workcell(cfg).ok()?;
+        wire.extra_instances = vg_eval::object_scene::scene_instances_for_display(cfg, &cell)
+            .ok()?
+            .into_iter()
+            .map(|d| ObjectInstanceWire {
+                title: d.asset.title(),
+                glb_url: format!("{WORKPIECE_ASSETS_URL}{}/model.glb", d.asset.slug()),
+                asset_id: d.asset,
+                label: d.label,
+                scale: d.scale,
+                albedo_scale: d.albedo_scale,
+                world_se3_object: d.world_se3_object,
+            })
+            .collect();
+    }
+    Some(wire)
 }
 
 pub(crate) fn build_preview_scene(
