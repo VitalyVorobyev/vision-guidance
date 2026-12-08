@@ -2,10 +2,11 @@
 
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
+use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_eval::{
-    ComparisonReport, ControllerMode, GuidanceLawKind, PoseReachMetrics, PoseReachReport,
-    PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
+    ComparisonReport, ControllerMode, PoseReachMetrics, PoseReachReport, PoseTolerance,
+    ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
 };
 
 /// Where a served camera image came from.

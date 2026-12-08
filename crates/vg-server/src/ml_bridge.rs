@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-use vg_eval::{PriorProposal, TaskPrompt};
+use vg_perception::{PriorProposal, TaskPrompt};
 
 /// Connection status and available backends reported by `GET /api/ml/status`.
 #[derive(Clone, Debug, Serialize, Deserialize)]

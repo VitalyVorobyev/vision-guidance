@@ -114,7 +114,7 @@ pub struct CanonicalKeypointParam {
 
 /// Canonical 16 ordered task keypoints along the 6 L-bracket boundary segments.
 #[must_use]
-pub fn canonical_l_bracket_params() -> [CanonicalKeypointParam; L4_KEYPOINT_COUNT] {
+pub(crate) fn canonical_l_bracket_params() -> [CanonicalKeypointParam; L4_KEYPOINT_COUNT] {
     const RAW: [(usize, f64); L4_KEYPOINT_COUNT] = [
         (0, 0.20),
         (0, 0.50),
@@ -291,7 +291,7 @@ impl LBracketSpec {
 
 /// Deterministic reference L-bracket (`ref_00`) + 8 `dev` + 16 `heldout` variants.
 #[must_use]
-pub fn l4_reference_and_variants() -> (LBracketSpec, Vec<LBracketSpec>) {
+pub(crate) fn l4_reference_and_variants() -> (LBracketSpec, Vec<LBracketSpec>) {
     let ref_spec = LBracketSpec {
         id: "ref_00".to_owned(),
         split: StudySplit::Dev,

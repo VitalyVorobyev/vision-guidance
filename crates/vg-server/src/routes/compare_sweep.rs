@@ -2,11 +2,9 @@
 
 use axum::Json;
 use axum::extract::State;
+use vg_control::GuidanceLawKind;
 use vg_core::StereoRigMode;
-use vg_eval::{
-    ExternalPriorMode, GuidanceLawKind, ScenarioConfig, ScenarioId, SweepPoint, compare_logs,
-    run_sweep,
-};
+use vg_eval::{ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, run_sweep};
 use vg_sim::{CalibrationMismatch, ObjectMotion};
 
 use crate::error::ApiError;

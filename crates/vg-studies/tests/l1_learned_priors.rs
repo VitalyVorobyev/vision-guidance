@@ -12,7 +12,7 @@ use vg_eval::resolve_prior_path;
 use vg_sim::Shading;
 use vg_studies::{
     AcquisitionStatus, L1GateOutcome, L1StudyOptions, L1StudyReport, LearnedPriorManifest,
-    StudySplit, l1_gate, l1_gate_best_classical, run_l1_study, run_l1_study_with_options,
+    StudySplit, l1_gate, l1_gate_best_classical, run_l1_study,
 };
 
 const PRIORS: &str = "assets/priors/learned/l1_clutter";
@@ -42,7 +42,8 @@ fn close(a: Option<f64>, b: Option<f64>) -> bool {
 
 #[test]
 fn frozen_learned_priors_replay_without_python_and_reproduce_recorded_results() {
-    let report = run_l1_study(Some(&priors_dir()), None).expect("L1 study runs");
+    let report =
+        run_l1_study(Some(&priors_dir()), None, L1StudyOptions::default()).expect("L1 study runs");
     let recorded = recorded();
 
     assert_eq!(report.scene_ids, recorded.scene_ids);
@@ -123,8 +124,12 @@ fn every_frozen_prior_names_a_real_model_pinned_to_a_revision() {
 #[test]
 #[ignore = "regression set: run in release by the CI `regress` job (`cargo test --release -- --ignored`)"]
 fn heldout_gate_outcome_matches_the_recorded_one() {
-    let heldout =
-        run_l1_study(Some(&priors_dir()), Some(StudySplit::Heldout)).expect("held-out split runs");
+    let heldout = run_l1_study(
+        Some(&priors_dir()),
+        Some(StudySplit::Heldout),
+        L1StudyOptions::default(),
+    )
+    .expect("held-out split runs");
     assert_eq!(heldout.scene_ids.len(), 36);
     let gate = l1_gate(&heldout);
     let path = priors_dir().join("gate_heldout.json");
@@ -166,7 +171,8 @@ fn heldout_gate_outcome_matches_the_recorded_one() {
 #[test]
 #[ignore = "regression set: run in release by the CI `regress` job (`cargo test --release -- --ignored`)"]
 fn classical_and_simulated_rows_need_no_prior_files() {
-    let report = run_l1_study(None, Some(StudySplit::Dev)).expect("runs without priors");
+    let report = run_l1_study(None, Some(StudySplit::Dev), L1StudyOptions::default())
+        .expect("runs without priors");
     assert_eq!(report.scene_ids.len(), 13);
     assert!(report.learned_methods.is_empty());
     assert!(report.rows.iter().all(|r| r.prior_source != "learned"));
@@ -208,7 +214,7 @@ fn lit_and_overlap_frozen_learned_priors_replay_and_reproduce_recorded_results()
         include_q1a: true,
         include_overlap: true,
     };
-    let report = run_l1_study_with_options(Some(&dir), None, opts).expect("lit L1 study runs");
+    let report = run_l1_study(Some(&dir), None, opts).expect("lit L1 study runs");
     assert_eq!(report.scene_ids.len(), 65);
 
     let recorded_text = std::fs::read_to_string(dir.join("results.json")).expect("results.json");
@@ -235,8 +241,8 @@ fn lit_and_overlap_frozen_learned_priors_replay_and_reproduce_recorded_results()
         assert!(close(got.rms_mean_mm, want.rms_mean_mm), "{}", got.row);
     }
 
-    let heldout = run_l1_study_with_options(Some(&dir), Some(StudySplit::Heldout), opts)
-        .expect("lit heldout runs");
+    let heldout =
+        run_l1_study(Some(&dir), Some(StudySplit::Heldout), opts).expect("lit heldout runs");
     assert_eq!(heldout.scene_ids.len(), 48);
     let gate = l1_gate_best_classical(&heldout);
     let gate_text =

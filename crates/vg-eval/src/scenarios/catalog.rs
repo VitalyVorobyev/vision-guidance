@@ -119,11 +119,23 @@ pub struct PipelineStage {
     pub detail: String,
 }
 
+/// Kind of a [`ScenarioEvent`]; serialized as `"disturbance"`, `"dropout"` or `"motion"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioEventKind {
+    /// A step disturbance of the workpiece pose.
+    Disturbance,
+    /// A window of dropped or occluded frames.
+    Dropout,
+    /// Continuous workpiece motion.
+    Motion,
+}
+
 /// A scheduled perturbation of a run on the simulation time axis.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioEvent {
-    /// Machine-readable kind (`"disturbance"`, `"dropout"`, `"motion"`).
-    pub kind: String,
+    /// Machine-readable kind.
+    pub kind: ScenarioEventKind,
     /// Human-readable description.
     pub label: String,
     /// Start time (s).
@@ -233,7 +245,7 @@ impl ScenarioConfig {
                 }
                 if at_s <= end_s {
                     events.push(ScenarioEvent {
-                        kind: "disturbance".to_owned(),
+                        kind: ScenarioEventKind::Disturbance,
                         label: format!("Workpiece jumps by {}", parts.join(", ")),
                         t_start_s: at_s,
                         t_end_s: None,
@@ -245,7 +257,7 @@ impl ScenarioConfig {
                 vy_mm_s,
                 omega_deg_s,
             } => events.push(ScenarioEvent {
-                kind: "motion".to_owned(),
+                kind: ScenarioEventKind::Motion,
                 label: format!(
                     "Workpiece drifts at ({}, {}) mm/s and rotates at {}°/s",
                     fmt_num(vx_mm_s),
@@ -262,7 +274,7 @@ impl ScenarioConfig {
             } => {
                 if start_s <= end_s {
                     events.push(ScenarioEvent {
-                        kind: "motion".to_owned(),
+                        kind: ScenarioEventKind::Motion,
                         label: format!(
                             "Workpiece oscillates ±{} mm in Y at {} Hz",
                             fmt_num(amp_y_mm),
@@ -292,7 +304,7 @@ impl ScenarioConfig {
             for &(start_s, stop_s) in &self.timing.dropout_windows {
                 if start_s <= end_s {
                     events.push(ScenarioEvent {
-                        kind: "dropout".to_owned(),
+                        kind: ScenarioEventKind::Dropout,
                         label: "Camera frames dropped".to_owned(),
                         t_start_s: start_s,
                         t_end_s: Some(stop_s.min(end_s)),
@@ -304,7 +316,7 @@ impl ScenarioConfig {
                 && start_s <= end_s
             {
                 events.push(ScenarioEvent {
-                    kind: "dropout".to_owned(),
+                    kind: ScenarioEventKind::Dropout,
                     label: "Eye-in-hand image fully occluded".to_owned(),
                     t_start_s: start_s,
                     t_end_s: Some(stop_s.min(end_s)),

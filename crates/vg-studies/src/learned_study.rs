@@ -62,7 +62,7 @@ const OFFSET_MM: f32 = -3.0;
 /// Minimum depth inside the part of the simulated operator click (mm).
 const CLICK_MIN_DEPTH_MM: f64 = 6.0;
 
-/// Options controlling scene generation and classical comparator rows in [`run_l1_study_with_options`].
+/// Options controlling scene generation and classical comparator rows in [`run_l1_study`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct L1StudyOptions {
     /// Tier B shading model (`Shading::Flat` default preserves original frozen L1 study; `Shading::Lit` for C10).
@@ -759,16 +759,12 @@ fn build_scenes_with_options(ctx: &Ctx, opts: L1StudyOptions) -> Result<Vec<L1Sc
     Ok(scenes)
 }
 
-/// Generate the seeded scene list with configurable [`L1StudyOptions`].
-pub fn l1_scenes_with_options(opts: L1StudyOptions) -> Result<Vec<L1Scene>> {
-    build_scenes_with_options(&Ctx::new()?, opts)
-}
-
 /// The seeded scene list of the L1 study: the E2 cluttered frame plus 16 scenes in each of
 /// three families (`clutter`, `low_contrast`, `glare`); the first four of each family and
 /// the E2 frame are the development split (13), the rest the held-out split (36).
-pub fn l1_scenes() -> Result<Vec<L1Scene>> {
-    l1_scenes_with_options(L1StudyOptions::default())
+/// [`L1StudyOptions::default`] reproduces the original (flat-shaded) study.
+pub fn l1_scenes(opts: L1StudyOptions) -> Result<Vec<L1Scene>> {
+    build_scenes_with_options(&Ctx::new()?, opts)
 }
 
 fn reference_scene(target: TargetKind, shading: Shading) -> L1Scene {
@@ -871,8 +867,9 @@ fn scene_meta(ctx: &Ctx, scene: &L1Scene, img: &Image<u8>) -> Result<L1SceneMeta
 }
 
 /// Render every scene and teach image of the L1 study with configurable [`L1StudyOptions`]
-/// into `out_dir` (`scenes/*.png`, `reference/*.png`) and write `scenes.json`.
-pub fn write_l1_scenes_with_options(out_dir: &Path, opts: L1StudyOptions) -> Result<L1ScenesIndex> {
+/// into `out_dir` (`scenes/*.png`, `reference/*.png`) and write `scenes.json`, the truth-free
+/// index the sidecar reads.
+pub fn write_l1_scenes(out_dir: &Path, opts: L1StudyOptions) -> Result<L1ScenesIndex> {
     let ctx = Ctx::new()?;
     std::fs::create_dir_all(out_dir.join("scenes"))?;
     std::fs::create_dir_all(out_dir.join("reference"))?;
@@ -907,12 +904,6 @@ pub fn write_l1_scenes_with_options(out_dir: &Path, opts: L1StudyOptions) -> Res
         format!("{}\n", serde_json::to_string_pretty(&index)?),
     )?;
     Ok(index)
-}
-
-/// Render every scene and teach image of the L1 study into `out_dir` (`scenes/*.png`,
-/// `reference/*.png`) and write `scenes.json`, the truth-free index the sidecar reads.
-pub fn write_l1_scenes(out_dir: &Path) -> Result<L1ScenesIndex> {
-    write_l1_scenes_with_options(out_dir, L1StudyOptions::default())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1310,13 +1301,9 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, f64) {
     (out, t0.elapsed().as_secs_f64() * 1000.0)
 }
 
-/// Evaluate every acquisition method of the L1 study (default `L1StudyOptions`: `Shading::Flat`).
-pub fn run_l1_study(priors_dir: Option<&Path>, split: Option<StudySplit>) -> Result<L1StudyReport> {
-    run_l1_study_with_options(priors_dir, split, L1StudyOptions::default())
-}
-
-/// Evaluate every acquisition method of the L1 study under [`L1StudyOptions`].
-pub fn run_l1_study_with_options(
+/// Evaluate every acquisition method of the L1 study under [`L1StudyOptions`]
+/// ([`L1StudyOptions::default`]: `Shading::Flat`, the recorded study).
+pub fn run_l1_study(
     priors_dir: Option<&Path>,
     split: Option<StudySplit>,
     opts: L1StudyOptions,
@@ -2564,8 +2551,8 @@ mod tests {
 
     #[test]
     fn scene_list_is_deterministic_and_split_as_documented() {
-        let a = l1_scenes().unwrap();
-        let b = l1_scenes().unwrap();
+        let a = l1_scenes(L1StudyOptions::default()).unwrap();
+        let b = l1_scenes(L1StudyOptions::default()).unwrap();
         assert_eq!(a.len(), 49);
         assert_eq!(a.iter().filter(|s| s.split == StudySplit::Dev).count(), 13);
         assert_eq!(a[0].id, "e2_clutter");

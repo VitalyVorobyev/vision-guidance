@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
-use vg_eval::{PriorProposal, TaskPrompt};
+use vg_perception::{PriorProposal, TaskPrompt};
 use vg_sim::Shading;
 use vg_studies::{
     L1MethodInspection, L1SceneInspection, L1StudyCatalog, L1StudyOptions,

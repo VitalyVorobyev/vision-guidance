@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Args;
+use vg_control::GuidanceLawKind;
 use vg_eval::{
-    GuidanceLawKind, LawVariant, ScenarioConfig, ScenarioId, ScenarioOverrides,
-    format_monte_carlo_markdown, run_pose_reach_monte_carlo,
+    LawVariant, ScenarioConfig, ScenarioId, ScenarioOverrides, format_monte_carlo_markdown,
+    run_pose_reach_monte_carlo,
 };
 
 use crate::args::{EstimatorVariants, StereoArg, parse_law, parse_scenario, parse_tilt_deg};

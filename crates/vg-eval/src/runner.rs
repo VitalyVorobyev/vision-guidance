@@ -17,7 +17,7 @@ use vg_sim::{
     Workcell, observe_local_edge_mode_a, observe_point_set_mode_a, project_target_points_with_calib,
 };
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
@@ -211,26 +211,15 @@ pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
 
 /// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    run_scenario_with_frame_sink(cfg, None)
+    run_scenario_with(cfg, RunOptions::default())
 }
 
-/// Same as [`run_scenario`], additionally handing every eye-in-hand image that an
-/// image-based runner feeds to perception to an optional passive `frame_sink`.
-///
-/// The sink never influences the run; analytical scenarios render no images and
-/// therefore never call it.
-pub fn run_scenario_with_frame_sink(
-    cfg: &ScenarioConfig,
-    frame_sink: Option<&mut dyn EihFrameSink>,
-) -> Result<ExperimentLog> {
+/// Same as [`run_scenario`] with [`RunOptions`] (e.g. a passive frame sink).
+pub fn run_scenario_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<ExperimentLog> {
     match runner_kind(cfg) {
-        RunnerKind::Laser => {
-            Ok(crate::laser_runner::run_laser_scenario_with_sink(cfg, frame_sink)?.log)
-        }
-        RunnerKind::PoseReach => {
-            Ok(crate::pose_reach::run_pose_reach_with_sink(cfg, frame_sink)?.log)
-        }
-        RunnerKind::Image => crate::image_runner::run_image_scenario_with_sink(cfg, frame_sink),
+        RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cfg, opts)?.log),
+        RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cfg, opts)?.log),
+        RunnerKind::Image => crate::image_runner::run_image_scenario(cfg, opts),
         RunnerKind::Analytical => run_analytical_scenario(cfg),
     }
 }

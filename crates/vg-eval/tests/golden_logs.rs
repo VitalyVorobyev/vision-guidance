@@ -21,8 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use vg_eval::{
-    ScenarioConfig, ScenarioId, list_scenarios, run_laser_scenario_with_diagnostics,
-    run_pose_reach, run_scenario,
+    ScenarioConfig, ScenarioId, list_scenarios, run_laser_scenario, run_pose_reach, run_scenario,
 };
 
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
@@ -75,7 +74,7 @@ fn hash_preset(id: ScenarioId) -> String {
         let out = run_pose_reach(&cfg).expect("pose reach run");
         format!("{}|{}", canonical(&out.log), canonical(&out.report))
     } else if id.is_e5_laser() {
-        let d = run_laser_scenario_with_diagnostics(&cfg).expect("laser run");
+        let d = run_laser_scenario(&cfg).expect("laser run");
         format!(
             "{}|{}|{}|{}|{:016x}",
             canonical(&d.log),

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_eval::{
-    CapturedEihFrame, PoseReachReport, ScenarioConfig, ScenarioEvent, ScenarioId,
-    extract_external_overlay_for_run, run_pose_reach_with_sink, run_scenario_with_frame_sink,
+    CapturedEihFrame, PoseReachReport, RunOptions, ScenarioConfig, ScenarioEvent, ScenarioId,
+    extract_external_overlay_for_run, run_pose_reach_with, run_scenario_with,
     scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -434,11 +434,11 @@ pub(crate) fn execute_and_cache(
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let (log, report) = if cfg.pose_reach.is_some() {
-        let outcome =
-            run_pose_reach_with_sink(&cfg, Some(&mut eih_frames)).map_err(ApiError::internal)?;
+        let outcome = run_pose_reach_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
+            .map_err(ApiError::internal)?;
         (outcome.log, Some(outcome.report))
     } else {
-        let log = run_scenario_with_frame_sink(&cfg, Some(&mut eih_frames))
+        let log = run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
             .map_err(ApiError::internal)?;
         (log, None)
     };
