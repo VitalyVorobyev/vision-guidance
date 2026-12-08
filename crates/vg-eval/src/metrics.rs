@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use vg_core::{ControllerStatus, ExperimentLog, RunSummary, StepRecord};
+use vg_core::{ControllerStatus, ExperimentLog, LaserSummaryExt, RunSummary, StepRecord};
 
 use crate::scenarios::AcceptanceGate;
 
@@ -391,7 +391,7 @@ pub fn summarize_run(
 
     let residuals: Vec<f64> = steps
         .iter()
-        .filter_map(|s| s.cross_sensor_residual_px)
+        .filter_map(|s| s.laser.cross_sensor_residual_px)
         .collect();
     let cross_sensor_residual_px = if residuals.is_empty() {
         None
@@ -488,8 +488,10 @@ pub fn summarize_run(
         joint_coverage_95_pct,
         hold_fraction,
         prior_provenance: None,
-        lock_time_s,
-        cross_sensor_residual_px,
+        laser: LaserSummaryExt {
+            lock_time_s,
+            cross_sensor_residual_px,
+        },
         success: failure_reasons.is_empty(),
         failure_reasons,
     }
@@ -554,7 +556,7 @@ pub struct SweepPoint {
 #[cfg(test)]
 mod tests {
     use nalgebra::Isometry3;
-    use vg_core::{ObservationStatus, ObservationSummary, RobotCommand, TaskError};
+    use vg_core::{LaserStepExt, ObservationStatus, ObservationSummary, RobotCommand, TaskError};
 
     use super::*;
 
@@ -607,11 +609,7 @@ mod tests {
             nees: Some(nees),
             recovery_event: None,
             overlay: None,
-            profile_3d_world_m: Vec::new(),
-            estimated_normal_world: None,
-            groove_area_mm2: None,
-            commanded_feed_mm_s: None,
-            cross_sensor_residual_px: None,
+            laser: LaserStepExt::default(),
         }
     }
 

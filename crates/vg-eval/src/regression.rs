@@ -131,7 +131,7 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
             "uncertainty_coverage_95_pct",
             s.uncertainty_coverage_95_pct,
         );
-        insert_opt(&mut metrics, "lock_time_s", s.lock_time_s);
+        insert_opt(&mut metrics, "lock_time_s", s.laser.lock_time_s);
         (s.success, s.total_wall_time_ms)
     };
     Ok(RegressionCase {

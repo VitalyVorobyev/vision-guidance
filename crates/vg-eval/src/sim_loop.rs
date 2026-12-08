@@ -28,7 +28,7 @@ use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_core::{
-    CameraId, DeterministicRng, ExperimentLog, FidelityTier, ObservationEnvelope,
+    CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, ObservationEnvelope,
     ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand,
     RunSummary, StepRecord, TaskError,
 };
@@ -409,11 +409,13 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
         nees: e.nees,
         recovery_event: e.recovery_event,
         overlay: e.overlay,
-        profile_3d_world_m: e.profile_3d_world_m,
-        estimated_normal_world: e.estimated_normal_world,
-        groove_area_mm2: e.groove_area_mm2,
-        commanded_feed_mm_s: e.commanded_feed_mm_s,
-        cross_sensor_residual_px: e.cross_sensor_residual_px,
+        laser: LaserStepExt {
+            profile_3d_world_m: e.profile_3d_world_m,
+            estimated_normal_world: e.estimated_normal_world,
+            groove_area_mm2: e.groove_area_mm2,
+            commanded_feed_mm_s: e.commanded_feed_mm_s,
+            cross_sensor_residual_px: e.cross_sensor_residual_px,
+        },
     }
 }
 
