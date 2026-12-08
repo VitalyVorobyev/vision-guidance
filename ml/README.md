@@ -57,6 +57,24 @@ cargo test -p vg-studies --test l1_learned_priors
 
 Step 2 on CPU is the configuration the committed files were made with. `--device mps` is about twice as fast on Apple silicon; on the machine used, it reproduced all 245 results with identical polygons (scores differ by at most 1.2e-5; see `docs/dev/status.md`). That is a measurement on one machine and one library set, not a guarantee. Re-running step 2 rewrites `wall_ms` and `exported_utc`, so the files are not byte-identical between runs even when the polygons are.
 
+## Reproduce the G7 scene identity study
+
+`vg-ml-export-g7` (`vg_ml/scene_proposals.py`) is the real scene proposer of roadmap `U1`: SAM 2.1 Hiera tiny instances on the survey frame, then one-shot identity against the exported teach image with DINOv3 ViT-S/16, PE-Core-S/16 (`timm/vit_pe_core_small_patch16_384.fb`, Apache-2.0, public) or the intensity control. Study, gate and result: [`docs/research/g7-scene-identity-study.md`](../docs/research/g7-scene-identity-study.md).
+
+```bash
+# Per condition: twin (default), --drop-twins (notwin), --marked-twin (marked)
+cargo run --release -p vg-cli -- g7-scene-export --out runs/g7_identity/twin --scenes 400 --study g7_twin
+HF_HUB_OFFLINE=1 uv run --project ml --extra learned vg-ml-export-g7 \
+    --scenes runs/g7_identity/twin --out assets/proposals/g7_identity/twin \
+    --split heldout --target-only --device cpu
+cargo run --release -p vg-cli -- g7-scene-study --design identity --scenes 400 --split heldout \
+    --frozen assets/proposals/g7_identity/twin/sam2_dinov3.json \
+    --frozen assets/proposals/g7_identity/twin/sam2_pecore.json \
+    --frozen assets/proposals/g7_identity/twin/sam2_intensity.json
+```
+
+The showcase file `assets/proposals/g7_clutter_learned.json` is the same exporter (`--identities dinov3`, all instances kept) on the survey frame of `g7_clutter_learned` (`g7-scene-export g7_clutter_learned --scenes 1 --base-seed 776 --study g7_clutter_learned`).
+
 ## Tests
 
 ```bash

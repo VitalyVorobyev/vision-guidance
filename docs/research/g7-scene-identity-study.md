@@ -80,4 +80,94 @@ From dev: the classical + full check is at or near the ceiling in every conditio
 
 ## Held-out result
 
-(pending)
+Run on 2026-12-08 after the pre-registration commit (`16112e4`, 23:01:36 +01:00; the held-out manifests' `exported_utc` starts at 22:01:41Z, i.e. five seconds later). Proposer: `vg-ml-export-g7 --split heldout --target-only` with the settings above, CPU float32, one process. Study: `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` (release). Frozen files and manifests: `assets/proposals/g7_identity/<condition>/`. Tier B, Apple M4 Pro laptop shared with other jobs (the proposer times are means over 200 frames and include that contention).
+
+Found correct with Wilson 95 % intervals; failures broken down as W = wrong object, P = wrong pose, A = ambiguous, N = not found; pose error = mean position error of found-correct scenes with its Student-t 95 % CI; wall = the Rust understand stage alone, single thread; latency = modelled understand latency including the proposer's measured time.
+
+**`twin`** (brighter twin; 193/200 scenes have it in the searched area):
+
+| Arm | Found correct (95 % CI) | W / P / A / N | Pose error mm (95 % CI) | Wall ms | Proposer ms | Latency s |
+|---|---|---|---|---:|---:|---:|
+| classical | 3/200 [0.5, 4.3] % | 57 / 0 / 140 / 0 | 0.79 [0.10, 1.48] (n = 3) | 454 | — | 0.485 |
+| + brightness check | 188/200 [89.8, 96.5] % | 8 / 0 / 4 / 0 | 0.94 [0.88, 1.01] | 473 | — | 0.509 |
+| **+ full check** (comparator) | **196/200** [95.0, 99.2] % | 0 / 0 / 4 / 0 | 0.94 [0.88, 1.01] | 473 | — | 0.509 |
+| sim oracle | 197/200 [95.7, 99.5] % | 0 / 0 / 3 / 0 | 0.93 [0.87, 0.99] | 63 | — | 0.213 |
+| `sam2_dinov3` | 192/200 [92.3, 98.0] % | 5 / 1 / 2 / 0 | 0.93 [0.86, 0.99] | 61 | 1809 | 1.869 |
+| `sam2_dinov3` + full check | 197/200 [95.7, 99.5] % | 0 / 1 / 2 / 0 | 0.93 [0.87, 0.99] | 70 | 1809 | 1.881 |
+| `sam2_pecore` | 190/200 [91.0, 97.3] % | 7 / 1 / 2 / 0 | 0.93 [0.87, 0.99] | 61 | 2015 | 2.076 |
+| `sam2_pecore` + full check | 197/200 [95.7, 99.5] % | 0 / 1 / 2 / 0 | 0.93 [0.87, 0.99] | 71 | 2015 | 2.088 |
+| `sam2_intensity` (control) | 197/200 [95.7, 99.5] % | 0 / 1 / 2 / 0 | 0.93 [0.87, 0.99] | 60 | 1223 | 1.284 |
+| `sam2_intensity` + full check | 197/200 [95.7, 99.5] % | 0 / 1 / 2 / 0 | 0.93 [0.87, 0.99] | 69 | 1223 | 1.294 |
+
+**`notwin`** (control; no same-geometry twin):
+
+| Arm | Found correct (95 % CI) | W / P / A / N | Pose error mm (95 % CI) | Wall ms | Proposer ms | Latency s |
+|---|---|---|---|---:|---:|---:|
+| classical | 197/200 [95.7, 99.5] % | 0 / 0 / 3 / 0 | 1.09 [1.02, 1.16] | 453 | — | 0.485 |
+| + brightness check | 197/200 | 0 / 0 / 3 / 0 | 1.09 [1.02, 1.16] | 473 | — | 0.509 |
+| **+ full check** (comparator) | **198/200** [96.4, 99.7] % | 0 / 0 / 2 / 0 | 1.09 [1.02, 1.16] | 472 | — | 0.509 |
+| sim oracle | 200/200 [98.1, 100] % | 0 / 0 / 0 / 0 | 1.07 [1.00, 1.13] | 62 | — | 0.213 |
+| `sam2_dinov3` (± check) | 199/200 [97.2, 99.9] % | 0 / 0 / 1 / 0 | 1.06 [1.00, 1.13] | 60 / 68 | 1506 | 1.566 / 1.576 |
+| `sam2_pecore` (± check) | 199/200 | 0 / 0 / 1 / 0 | 1.06 [1.00, 1.13] | 60 / 69 | 1645 | 1.706 / 1.716 |
+| `sam2_intensity` (± check) | 199/200 | 0 / 0 / 1 / 0 | 1.06 [1.00, 1.13] | 60 / 68 | 1124 | 1.185 / 1.195 |
+
+**`marked`** (twin with the target's finish plus printed stripes; 193/200 in the searched area):
+
+| Arm | Found correct (95 % CI) | W / P / A / N | Pose error mm (95 % CI) | Wall ms | Proposer ms | Latency s |
+|---|---|---|---|---:|---:|---:|
+| classical | 19/200 [6.2, 14.4] % | 29 / 0 / 152 / 0 | 0.95 [0.71, 1.18] | 453 | — | 0.485 |
+| + brightness check | 19/200 [6.2, 14.4] % | 29 / 0 / 152 / 0 | 0.95 [0.71, 1.18] | 471 | — | 0.509 |
+| **+ full check** (comparator) | **199/200** [97.2, 99.9] % | 0 / 0 / 1 / 0 | 0.94 [0.87, 1.00] | 471 | — | 0.509 |
+| sim oracle | 197/200 [95.7, 99.5] % | 0 / 0 / 3 / 0 | 0.93 [0.87, 0.99] | 63 | — | 0.213 |
+| `sam2_dinov3` (± check) | 197/200 [95.7, 99.5] % | 0 / 1 / 2 / 0 | 0.94 [0.88, 1.00] | 60 / 68 | 1549 | 1.609 / 1.619 |
+| `sam2_pecore` (± check) | 197/200 | 0 / 1 / 2 / 0 | 0.94 [0.88, 1.00] | 60 / 68 | 1719 | 1.779 / 1.789 |
+| `sam2_intensity` (± check) | 197/200 | 0 / 1 / 2 / 0 | 0.94 [0.88, 1.00] | 60 / 68 | 1091 | 1.152 / 1.162 |
+
+### Gate
+
+Against classical + full appearance check, paired on the same 200 held-out frames:
+
+| Condition | Learned arm | Failures (arm vs comparator) | Discordant (arm right / comparator right) | p, one-sided | (a) | Pose error upper 95 % vs comparator mean + 0.1 | (b) | Confidently wrong vs comparator upper bound | (c) | Gate |
+|---|---|---|---|---:|---|---|---|---|---|---|
+| twin | `sam2_dinov3` | 8 vs 4 | 4 / 8 | 0.93 | no | 0.99 ≤ 1.04 mm | yes | 6 vs 2.7 | no | **fail** |
+| twin | `sam2_dinov3` + check | 3 vs 4 | 4 / 3 | 0.50 | no | 0.99 ≤ 1.04 | yes | 1 vs 2.7 | yes | **fail** |
+| twin | `sam2_pecore` | 10 vs 4 | 4 / 10 | 0.97 | no | 0.99 ≤ 1.04 | yes | 8 vs 2.7 | no | **fail** |
+| twin | `sam2_pecore` + check | 3 vs 4 | 4 / 3 | 0.50 | no | 0.99 ≤ 1.04 | yes | 1 vs 2.7 | yes | **fail** |
+| notwin | `sam2_dinov3` (± check) | 1 vs 2 | 2 / 1 | 0.50 | no | 1.13 ≤ 1.19 | yes | 0 vs 2.7 | yes | **fail** |
+| notwin | `sam2_pecore` (± check) | 1 vs 2 | 2 / 1 | 0.50 | no | 1.13 ≤ 1.19 | yes | 0 vs 2.7 | yes | **fail** |
+| marked | `sam2_dinov3` (± check) | 3 vs 1 | 1 / 3 | 0.94 | no | 1.00 ≤ 1.04 | yes | 1 vs 2.7 | yes | **fail** |
+| marked | `sam2_pecore` (± check) | 3 vs 1 | 1 / 3 | 0.94 | no | 1.00 ≤ 1.04 | yes | 1 vs 2.7 | yes | **fail** |
+
+All twelve gate tests fail; none comes near p < 0.05 (smallest p = 0.50), so the Holm correction changes nothing. The intensity-control arms (not gated) give the same picture: 3 vs 4, 1 vs 2 and 3 vs 1 failures.
+
+### Verdict
+
+**At tier B, the learned proposer is not needed in any of the three conditions once the classical appearance check exists.** It does not lower the failure rate, it keeps the pose error, and it is three to four times slower end to end (1.15–2.09 s modelled latency against 0.51 s).
+
+- **The classical check removes the identity failure.** It takes the classical search from 3/200 to 196/200 with the brighter twin and from 19/200 to 199/200 with the marked twin. A brightness-only check fixes the brighter twin (188/200) but does nothing for the marked one (19/200): texture statistics are needed, and three per-material numbers suffice here.
+- **The learned identity feature adds nothing over plain intensity statistics.** On the brighter twin DINOv3 and PE-Core named the twin first in 5 and 7 held-out scenes; the intensity control never did (197/200 without any check). On the marked twin all three were equal (197/200). What the proposer arms do contribute comes from the **SAM 2.1 instance regions**: with any identity rule, the classical search inside a region is about 60–70 ms instead of about 470 ms.
+- **Learned without the check is confidently wrong more often than the comparator** on the brighter twin (6 and 8 against an upper bound of 2.7), failing (c) as well as (a). The check after the proposal repairs that (1 wrong pose left, a near-symmetric copy).
+- **The remaining failures are the same kind in every proposal arm**: 1–3 scenes ambiguous inside a correct proposal, where the narrowed search keeps a near-symmetric copy within the ambiguity gap; the survey-wide search with the check resolves some of these, the simulated oracle has the same failure. These decide the 1–4 scene differences in the gate, not identity.
+- **Latency.** The proposer's measured CPU time (1.1–2.0 s per frame: SAM 2.1 tiny with a 108-point grid ≈ 1.0–1.2 s, plus 0.4–0.8 s for the identity network and its crops) is larger than the whole classical search it saves (≈ 0.45 s). In the closed loop this matters: in `g7_clutter_learned` the survey result arrives 1.7 s after its capture, older than the follower's default 1 s dropout limit, which would stop the controller (the preset raises the limit to 2.5 s).
+
+### What would have to be true for a learned proposer to win
+
+1. **A failure of the comparator that the proposer does not share.** Here the classical check fails nowhere on identity. It would fail where the target's appearance in the survey frame departs from the teach image by more than its thresholds (lighting, specular highlights, pose-dependent shading, dirt — tier C/R), where a variant differs in a marking whose mean, spread and gradient match (text, a logo, colour seen in grey), or where the chamfer search never produces a candidate on the target (heavy occlusion, a part with no reliable CAD edges). Each is a new condition for this study, at tier C first.
+2. **A frame the survey search cannot cover cheaply.** The classical search cost grows with the searched area; a segmenter's does not. On a table-wide survey (`U2`: several frames or a wider view) the trade could reverse.
+3. **A proposer that costs less than the search it replaces**: an accelerator or a distilled model under about 0.4 s per frame end to end. On CPU, SAM 2.1 tiny alone already costs twice the classical search.
+4. **A better identity feature than DINOv3 / PE-Core global descriptors** for same-geometry variants. On these frames a masked-crop embedding ranked a brighter twin above the target in 2.5–3.5 % of scenes, where intensity statistics did not.
+
+### Models and licences
+
+| Model | Use here | Revision | Licence | Notes |
+|---|---|---|---|---|
+| SAM 2.1 Hiera tiny (`facebook/sam2.1-hiera-tiny`) | instance proposer (all learned arms and the control) | `de431c4` | Apache-2.0 | public |
+| DINOv3 ViT-S/16 (`facebook/dinov3-vits16-pretrain-lvd1689m`) | identity (`sam2_dinov3`, the showcase) | `114c137` | **DINOv3 License** (custom Meta licence) | gated; section 1.b.v prohibits trade-controlled and military / weapons end uses; redistribution must carry the agreement |
+| PE-Core-S/16 (`timm/vit_pe_core_small_patch16_384.fb`) | identity (`sam2_pecore`) | `255fa76` | Apache-2.0 | public; via `timm` 1.0.31 |
+| SAM 3 (`facebook/sam3`) | tried on dev only (text prompts "square plate", "sphere"), not used | `3c879f3` | **SAM License** (custom Meta licence) | gated; 3–14 s per call on this CPU, so not pursued |
+
+No weights are committed; the manifests record the weight SHA-256 of every model used. The frozen proposal files are derived outputs, not weights; the DINOv3-derived files carry the model name and licence in every proposal.
+
+### Reproduce
+
+`ml/README.md` ("Reproduce the G7 scene identity study"). Without Python: `cargo test -p vg-studies --test g7_learned_replay` replays the committed files and checks recorded outcomes; the tables above are `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1 [--drop-twins | --marked-twin] --frozen assets/proposals/g7_identity/<condition>/sam2_{dinov3,pecore,intensity}.json`.
