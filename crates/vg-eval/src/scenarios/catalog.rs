@@ -288,7 +288,7 @@ impl ScenarioConfig {
             ObjectMotion::Rigid6Dof(m) => {
                 if m.start_s <= end_s {
                     events.push(ScenarioEvent {
-                        kind: "motion".to_owned(),
+                        kind: ScenarioEventKind::Motion,
                         label: format!(
                             "Workpiece moves in 6-DoF: {} mm/s conveyor, {}°/s turntable, ±{}° wobble, ±{} mm heave",
                             fmt_num(m.conveyor_vx_mm_s.hypot(m.conveyor_vy_mm_s)),

@@ -28,6 +28,10 @@ pub enum SimError {
     /// A renderer was asked for a model or setting it does not implement.
     #[error("unsupported: {0}")]
     Unsupported(String),
+
+    /// An invalid simulation setting.
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
 }
 
 /// Result alias for `vg-sim`.

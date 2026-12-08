@@ -1,0 +1,1156 @@
+//! G7: detect, track and follow a moving 3D workpiece ([ADR 0016]).
+//!
+//! [`ObjectFollowMode`] runs on the shared loop core ([`crate::sim_loop`]). Each camera frame
+//! is a Tier B mesh render (`vg_sim::render_mesh_scene`) of the posed workpiece and its carrier
+//! platform at the wrist camera's **true** pose. Perception sees only the image, the nominal
+//! [`ObjectModel`], the assumed calibration and task knowledge (the nominal support height
+//! and search area). It runs cold-start detection until it locks, then frame-to-frame edge
+//! tracking seeded by the follower's own filter prediction. The follower
+//! ([`ObjectFollowController`]) holds the camera at a fixed pose relative to the object.
+//! Truth (the object motion, the true camera) is used for rendering and scoring only.
+//!
+//! [ADR 0016]: ../../../docs/dev/adr/0016-3d-object-model-tracking-and-following.md
+
+use anyhow::{Result, bail};
+use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use serde::{Deserialize, Serialize};
+use vg_control::{
+    ObjectFollowConfig, ObjectFollowController, ObjectFollowTask, Se3Estimate, Se3UpdateOutcome,
+};
+use vg_core::{
+    CalibrationBridge, CameraCalibration, ControllerStatus, DeterministicRng, FidelityTier,
+    ObjectModel, ObjectPoseObservation, ObjectPoseStep, ObjectTrackState, ObservationStatus,
+    OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, RobotCommand, StepRecord, TaskError,
+    WorkpieceAssetId,
+};
+use vg_perception::{
+    ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint, detect_object_pose,
+    track_object_pose,
+};
+use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
+use vg_sim::{
+    MeshInstance, MeshRenderConfig, MeshScene, Motion6Dof, ObjectMotion, PlatformSpec, RayCache,
+    Workcell, look_at, render_mesh_scene,
+};
+use vision_metrology::Image;
+
+use crate::frame_sink::EihFrameSink;
+use crate::metrics::summarize_run;
+use crate::scenarios::ScenarioConfig;
+use crate::sim_loop::{
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
+    solve_camera_ik,
+};
+use crate::wall_clock::WallClock;
+
+/// χ²₆ 95 % quantile, for the 6-DoF covariance coverage.
+const CHI2_6_95: f64 = 12.591_587;
+/// Most overlay segments / points stored per frame.
+const MAX_OVERLAY_SEGMENTS: usize = 400;
+const MAX_OVERLAY_POINTS: usize = 200;
+/// Share of the model footprint the FOV governor keeps in view.
+const FOV_FOOTPRINT_FRACTION: f64 = 0.6;
+
+/// Desired camera pose relative to the object: looking at the model centre from `standoff_m`
+/// away, `elevation_deg` above the object's XY plane, at `azimuth_deg` about its `+Z`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FollowGoal {
+    /// Distance from the camera to the model centre (m).
+    pub standoff_m: f64,
+    /// Viewing elevation above the object XY plane (deg, 90 = straight down).
+    pub elevation_deg: f64,
+    /// Viewing azimuth about the object `+Z` (deg).
+    pub azimuth_deg: f64,
+}
+
+impl Default for FollowGoal {
+    fn default() -> Self {
+        Self {
+            standoff_m: 0.32,
+            elevation_deg: 80.0,
+            azimuth_deg: -120.0,
+        }
+    }
+}
+
+impl FollowGoal {
+    /// `object_se3_cam_goal` for `model`.
+    #[must_use]
+    pub fn object_se3_cam(&self, model: &ObjectModel) -> Isometry3<f64> {
+        let c = model.center_obj_m();
+        let (e, a) = (
+            self.elevation_deg.to_radians(),
+            self.azimuth_deg.to_radians(),
+        );
+        let dir = Vector3::new(e.cos() * a.cos(), e.cos() * a.sin(), e.sin());
+        // Image rows run "down the object" away from the camera's side: right = +Z × dir.
+        let right = Vector3::z()
+            .cross(&dir)
+            .try_normalize(1e-9)
+            .unwrap_or(Vector3::x());
+        look_at(&(c + dir * self.standoff_m), &c, &right)
+    }
+}
+
+/// A pixel-space occluder (a hand or a tool passing in front of the wrist camera).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FollowOccluder {
+    /// Start of the occlusion (s).
+    pub start_s: f64,
+    /// End of the occlusion (s).
+    pub end_s: f64,
+    /// Occluded rectangle as fractions of the image `[u0, v0, u1, v1]`.
+    pub rect_frac: [f64; 4],
+    /// Grey level of the occluder (DN).
+    pub dn: u8,
+}
+
+/// Pre-registered gates of an object-follow run (all optional).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObjectFollowGates {
+    /// Steady-state follow position RMS (mm).
+    pub max_follow_rms_mm: Option<f64>,
+    /// Steady-state follow rotation RMS (deg).
+    pub max_follow_rms_deg: Option<f64>,
+    /// Steady-state follow position p95 (mm).
+    pub max_follow_p95_mm: Option<f64>,
+    /// Steady-state follow rotation p95 (deg).
+    pub max_follow_p95_deg: Option<f64>,
+    /// Steady-state estimate position RMS (mm).
+    pub max_est_rms_mm: Option<f64>,
+    /// Steady-state estimate rotation RMS (deg).
+    pub max_est_rms_deg: Option<f64>,
+    /// Lock-on (first fused measurement) no later than this (s).
+    pub max_lock_time_s: Option<f64>,
+    /// Lost or ambiguous frames over all frames after lock.
+    pub max_lost_frame_frac: Option<f64>,
+    /// Symmetry flips of the estimate after lock.
+    pub max_symmetry_flips: Option<usize>,
+    /// Re-acquisition after the occluder leaves (s).
+    pub max_reacquire_s: Option<f64>,
+    /// The controller must never latch `Stopped`.
+    pub forbid_stop: bool,
+    /// Steps with the object out of the true view while the controller is tracking.
+    pub max_fov_exit_steps: Option<usize>,
+    /// Minimum 95 % coverage of the 6-DoF estimate covariance (%).
+    pub min_coverage_95_pct: Option<f64>,
+}
+
+/// Configuration of a G7 object-follow scenario. The object motion is
+/// `ScenarioConfig::object_motion` (must be [`ObjectMotion::Rigid6Dof`]) from
+/// `ScenarioConfig::initial_object_pose` on the table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObjectFollowSpec {
+    /// Workpiece.
+    pub asset: WorkpieceAssetId,
+    /// Carrier platform under the workpiece.
+    pub platform: PlatformSpec,
+    /// Desired camera pose relative to the object.
+    pub goal: FollowGoal,
+    /// Start camera offset from the goal (camera frame: x, y, z mm; roll about the optical
+    /// axis, deg).
+    pub start_offset_mm_deg: [f64; 4],
+    /// Wrist-camera resolution scale over the cell's 320 × 240 (2 = 640 × 480, same FOV).
+    pub eih_scale: f64,
+    /// Cast panel shadows in the render.
+    pub shadows: bool,
+    /// Worker threads of the mesh renderer (`0` = all cores; frames do not depend on it).
+    pub render_threads: usize,
+    /// Half extent of the detection search box around the expected position (mm).
+    pub detect_half_extent_mm: f64,
+    /// Consecutive lost frames before perception falls back to cold-start detection.
+    pub redetect_after_lost: usize,
+    /// Tracker and detector tuning.
+    pub tracker: ObjectTrackerConfig,
+    /// Follower tuning.
+    pub follow: ObjectFollowConfig,
+    /// Optional occluder.
+    pub occluder: Option<FollowOccluder>,
+    /// Scoring starts this long after lock-on (s).
+    pub steady_after_lock_s: f64,
+    /// Gates.
+    pub gates: ObjectFollowGates,
+}
+
+impl Default for ObjectFollowSpec {
+    fn default() -> Self {
+        Self {
+            asset: WorkpieceAssetId::DomeFixture,
+            platform: PlatformSpec::default(),
+            goal: FollowGoal::default(),
+            start_offset_mm_deg: [12.0, -8.0, 25.0, 6.0],
+            eih_scale: 2.0,
+            shadows: true,
+            render_threads: 0,
+            detect_half_extent_mm: 40.0,
+            redetect_after_lost: 3,
+            tracker: ObjectTrackerConfig::default(),
+            follow: ObjectFollowConfig::default(),
+            occluder: None,
+            steady_after_lock_s: 2.0,
+            gates: ObjectFollowGates::default(),
+        }
+    }
+}
+
+/// RMS, p95 and max of position (mm) and rotation (deg) errors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PoseErrorStats {
+    /// Samples.
+    pub n: usize,
+    /// Position RMS (mm).
+    pub rms_mm: f64,
+    /// Rotation RMS (deg).
+    pub rms_deg: f64,
+    /// Position 95th percentile (nearest rank, mm).
+    pub p95_mm: f64,
+    /// Rotation 95th percentile (deg).
+    pub p95_deg: f64,
+    /// Largest position error (mm).
+    pub max_mm: f64,
+    /// Largest rotation error (deg).
+    pub max_deg: f64,
+}
+
+impl PoseErrorStats {
+    fn of(pos_mm: &[f64], rot_deg: &[f64]) -> Self {
+        let rms = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
+        let p95 = |v: &[f64]| {
+            let mut s = v.to_vec();
+            s.sort_by(f64::total_cmp);
+            let idx = ((0.95 * s.len() as f64).ceil() as usize).clamp(1, s.len()) - 1;
+            s[idx]
+        };
+        if pos_mm.is_empty() {
+            return Self::default();
+        }
+        Self {
+            n: pos_mm.len(),
+            rms_mm: rms(pos_mm),
+            rms_deg: rms(rot_deg),
+            p95_mm: p95(pos_mm),
+            p95_deg: p95(rot_deg),
+            max_mm: pos_mm.iter().copied().fold(0.0, f64::max),
+            max_deg: rot_deg.iter().copied().fold(0.0, f64::max),
+        }
+    }
+}
+
+/// Frame counts of an object-follow run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowFrameCounts {
+    /// Captured frames.
+    pub total: usize,
+    /// Frames tracked healthily.
+    pub tracked: usize,
+    /// Frames tracked with few inliers or a high residual.
+    pub degraded: usize,
+    /// Frames where tracking or detection found nothing.
+    pub lost: usize,
+    /// Frames whose detection was ambiguous.
+    pub ambiguous: usize,
+    /// Cold-start detections run.
+    pub detections: usize,
+    /// Lost or ambiguous frames after lock-on.
+    pub lost_after_lock: usize,
+    /// Frames after lock-on.
+    pub after_lock: usize,
+}
+
+/// Report of one object-follow run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjectFollowReport {
+    /// Scenario slug.
+    pub scenario: String,
+    /// Seed.
+    pub seed: u64,
+    /// Workpiece.
+    pub asset: WorkpieceAssetId,
+    /// Velocity feedforward on.
+    pub feedforward: bool,
+    /// Desired camera pose in the object frame.
+    pub object_se3_cam_goal: Isometry3<f64>,
+    /// Carrier platform.
+    pub platform: PlatformSpec,
+    /// First fused measurement (s).
+    pub lock_time_s: Option<f64>,
+    /// Start of the steady-state scoring window (s).
+    pub steady_from_s: Option<f64>,
+    /// Steady-state follow error at the workpiece: the object centre as the true camera
+    /// sees it vs as the true goal camera would (modulo symmetry), and the relative rotation.
+    pub follow: PoseErrorStats,
+    /// Steady-state follow error at the camera: true camera vs true goal camera position.
+    pub follow_camera: PoseErrorStats,
+    /// Steady-state estimate error: filter estimate vs the true object (modulo symmetry).
+    pub estimate: PoseErrorStats,
+    /// Mean 6-DoF NEES of the filter estimate over the steady window.
+    pub nees_mean: Option<f64>,
+    /// Share of steady steps with NEES under the χ²₆ 95 % quantile (%).
+    pub coverage_95_pct: Option<f64>,
+    /// Frame counts.
+    pub frames: FollowFrameCounts,
+    /// Changes of the estimate's symmetric copy after lock-on.
+    pub symmetry_flips: usize,
+    /// Time from the occluder leaving to the next fused measurement (s).
+    pub reacquire_s: Option<f64>,
+    /// Longest coast without a fused measurement after lock-on (s).
+    pub max_coast_s: f64,
+    /// Steps with the object out of the true view while the controller was tracking.
+    pub fov_exit_steps: usize,
+    /// The controller latched `Stopped`.
+    pub stopped: bool,
+    /// Gate failures (empty = pass).
+    pub failure_reasons: Vec<String>,
+    /// Time of each step (s).
+    pub time_s: Vec<f64>,
+    /// Follow position error at the workpiece per step (mm).
+    pub follow_pos_mm: Vec<f64>,
+    /// Follow rotation error per step (deg).
+    pub follow_rot_deg: Vec<f64>,
+    /// Estimate position error per step (mm; `NaN` before lock-on).
+    pub est_pos_mm: Vec<f64>,
+    /// Estimate rotation error per step (deg; `NaN` before lock-on).
+    pub est_rot_deg: Vec<f64>,
+}
+
+/// Log plus report of an object-follow run.
+#[derive(Clone, Debug)]
+pub struct ObjectFollowOutcome {
+    /// Experiment log.
+    pub log: vg_core::ExperimentLog,
+    /// Report.
+    pub report: ObjectFollowReport,
+}
+
+/// Run one object-follow scenario. `cfg.object_follow` must be set.
+///
+/// # Errors
+/// Invalid configuration, start pose out of reach, or a perception setup error.
+pub fn run_object_follow(
+    cfg: &ScenarioConfig,
+    spec: &ObjectFollowSpec,
+    frame_sink: Option<&mut dyn EihFrameSink>,
+) -> Result<ObjectFollowOutcome> {
+    if cfg.fidelity != FidelityTier::SyntheticImage {
+        bail!("object following renders Tier B images only");
+    }
+    let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
+        bail!("object following needs a rigid6_dof object motion");
+    };
+    motion
+        .validate(&spec.platform)
+        .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
+    let run_clock = WallClock::start();
+    let cell = Workcell::new_with_calibration(
+        &cfg.calibration_mismatch,
+        &cfg.laser_mismatch,
+        &cfg.stereo_mismatch,
+    )?
+    .with_eye_in_hand_scale(spec.eih_scale)?;
+    let mode = ObjectFollowMode::new(cfg, spec, &cell, motion)?;
+    let q0 = mode.initial_q(&cell, cfg)?;
+    let rng = DeterministicRng::new(cfg.seed).fork(0x6700_0001);
+    let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
+    run_loop(kernel, mode, frame_sink)
+}
+
+/// Perception bookkeeping kept by the mode (estimate side).
+#[derive(Clone, Copy, Debug, Default)]
+struct PerceptionState {
+    consecutive_lost: usize,
+    locked: bool,
+}
+
+struct ObjectFollowMode<'a> {
+    spec: &'a ObjectFollowSpec,
+    motion: Motion6Dof,
+    model: &'static ObjectModel,
+    symmetry: Vec<Isometry3<f64>>,
+    object_se3_cam_goal: Isometry3<f64>,
+    cache: RayCache,
+    true_eih: CameraCalibration,
+    assumed_eih: CameraCalibration,
+    render_cfg: MeshRenderConfig,
+    controller: ObjectFollowController,
+    channel: ObsChannel<ObjectPoseObservation>,
+    perception: PerceptionState,
+    max_stale_s: f64,
+    // Per-step scratch.
+    overlay: Option<OverlaySnapshot2D>,
+    detection_this_step: bool,
+    // Accumulators.
+    frames: FollowFrameCounts,
+    lock_time_s: Option<f64>,
+    est_symmetry: Option<usize>,
+    symmetry_flips: usize,
+    fov_exit_steps: usize,
+    max_coast_s: f64,
+    reacquire_s: Option<f64>,
+    nees: Vec<(f64, f64)>,
+    follow_cam_mm: Vec<f64>,
+    stopped: bool,
+}
+
+impl<'a> ObjectFollowMode<'a> {
+    fn new(
+        cfg: &'a ScenarioConfig,
+        spec: &'a ObjectFollowSpec,
+        cell: &Workcell,
+        motion: Motion6Dof,
+    ) -> Result<Self> {
+        let model = ObjectModel::builtin(spec.asset);
+        let symmetry = model.symmetry_transforms();
+        let object_se3_cam_goal = spec.goal.object_se3_cam(model);
+        let true_eih = cell.true_calibration().inner().eye_in_hand.clone();
+        let assumed_eih = cell.assumed_calibration().inner().eye_in_hand.clone();
+        let cache = RayCache::build(&true_eih.params, true_eih.resolution)?;
+        let render_cfg = MeshRenderConfig {
+            threads: spec.render_threads,
+            ..MeshRenderConfig::from_render_config(&cfg.render, 0.0)?
+        };
+        // Points that must stay in view: the model's central area (60 % of its footprint at
+        // mid height) and its centre. The full footprint corners would keep the governor
+        // retreating from a goal framed tightly around the object.
+        let (lo, hi) = model.bounds();
+        let c = model.center_obj_m().coords;
+        let half = (hi - lo) * 0.5 * FOV_FOOTPRINT_FRACTION;
+        let fov_points_obj_m = vec![
+            Vector3::new(c.x - half.x, c.y - half.y, c.z),
+            Vector3::new(c.x + half.x, c.y - half.y, c.z),
+            Vector3::new(c.x + half.x, c.y + half.y, c.z),
+            Vector3::new(c.x - half.x, c.y + half.y, c.z),
+            c,
+        ];
+        let task = ObjectFollowTask {
+            object_se3_cam_goal,
+            symmetry: symmetry.clone(),
+            fov_points_obj_m,
+        };
+        Ok(Self {
+            spec,
+            motion,
+            model,
+            symmetry,
+            object_se3_cam_goal,
+            cache,
+            true_eih,
+            assumed_eih,
+            render_cfg,
+            controller: ObjectFollowController::new(spec.follow, task),
+            channel: ObsChannel::new(),
+            perception: PerceptionState::default(),
+            max_stale_s: spec.follow.max_coast_s,
+            overlay: None,
+            detection_this_step: false,
+            frames: FollowFrameCounts::default(),
+            lock_time_s: None,
+            est_symmetry: None,
+            symmetry_flips: 0,
+            fov_exit_steps: 0,
+            max_coast_s: 0.0,
+            reacquire_s: None,
+            nees: Vec::new(),
+            follow_cam_mm: Vec::new(),
+            stopped: false,
+        })
+    }
+
+    fn true_object(&self, cell: &Workcell, cfg: &ScenarioConfig, t: f64) -> Isometry3<f64> {
+        cell.true_calibration().inner().world_se3_table
+            * self.motion.table_se3_object(&cfg.initial_object_pose, t)
+    }
+
+    /// Start joints: the goal camera over the object at `t = 0`, offset by the spec's start
+    /// offset. The simulator chooses the start from truth; the controller never sees it.
+    fn initial_q(&self, cell: &Workcell, cfg: &ScenarioConfig) -> Result<Vec<f64>> {
+        let [dx, dy, dz, roll] = self.spec.start_offset_mm_deg;
+        let offset = Isometry3::from_parts(
+            Translation3::new(dx * 1e-3, dy * 1e-3, -dz * 1e-3),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), roll.to_radians()),
+        );
+        let start_cam = self.true_object(cell, cfg, 0.0) * self.object_se3_cam_goal * offset;
+        solve_camera_ik(
+            cell,
+            &start_cam,
+            &self.true_eih.parent_se3_camera,
+            &DEFAULT_INITIAL_Q,
+            "object-follow start pose out of reach",
+        )
+    }
+
+    fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {
+        let scene = MeshScene {
+            objects: vec![MeshInstance::new(self.model, s.true_world_se3_object)],
+            platforms: vec![(self.spec.platform, s.true_world_se3_object)],
+            shadows: self.spec.shadows,
+        };
+        let img = render_mesh_scene(
+            &self.cache,
+            k.cell.render_context(),
+            &s.poses.world_se3_cam_eih,
+            &scene,
+            &self.render_cfg,
+            &mut k.rng,
+        );
+        match self.spec.occluder {
+            Some(o) if s.t_sim >= o.start_s && s.t_sim <= o.end_s => paint_occluder(&img, &o),
+            _ => img,
+        }
+    }
+
+    /// Prior for frame-to-frame tracking: the follower's filter predicted to the capture time,
+    /// through the assumed camera pose. `None` sends perception back to detection.
+    fn tracking_prior(&self, s: &StepCtx) -> Option<Isometry3<f64>> {
+        if !self.perception.locked
+            || self.perception.consecutive_lost >= self.spec.redetect_after_lost
+        {
+            return None;
+        }
+        let est = self.controller.filter().predict_to(s.t_sim)?;
+        Some(s.assumed_cam_now.inverse() * est.world_se3_object)
+    }
+
+    fn detect(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        img: &Image<u8>,
+    ) -> Result<Option<ObjectTrackOutcome>> {
+        self.frames.detections += 1;
+        self.detection_this_step = true;
+        // Task knowledge: the nominal support height on the assumed table and where the
+        // object should be (the last estimate, else the nominal station).
+        let assumed = k.cell.assumed_calibration().inner();
+        let station = assumed.world_se3_table
+            * Translation3::new(
+                k.cfg.initial_object_pose.x_m,
+                k.cfg.initial_object_pose.y_m,
+                self.motion.base_height_mm * 1e-3,
+            );
+        let center = self
+            .controller
+            .filter()
+            .predict_to(s.t_sim)
+            .map_or(station.translation.vector, |e| {
+                e.world_se3_object.translation.vector
+            });
+        let half = self.spec.detect_half_extent_mm * 1e-3;
+        let hint = SupportPlaneHint {
+            world_z_m: station.translation.vector.z,
+            search_center_m: [center.x, center.y],
+            search_half_extent_m: [half, half],
+        };
+        let det = detect_object_pose(
+            img,
+            &self.assumed_eih,
+            self.model,
+            &s.assumed_cam_now,
+            &hint,
+            &self.spec.tracker,
+        )?;
+        if det.ambiguous {
+            self.frames.ambiguous += 1;
+            return Ok(None);
+        }
+        let Some(best) = det.best else {
+            return Ok(None);
+        };
+        // Refine to a tracked state and covariance.
+        Ok(Some(track_object_pose(
+            img,
+            &self.assumed_eih,
+            self.model,
+            &best.camera_se3_object,
+            &self.spec.tracker,
+        )?))
+    }
+
+    fn perceive(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        img: &Image<u8>,
+    ) -> Result<(ObservationStatus, f64, Option<ObjectPoseObservation>)> {
+        let outcome = match self.tracking_prior(s) {
+            Some(prior) => Some(track_object_pose(
+                img,
+                &self.assumed_eih,
+                self.model,
+                &prior,
+                &self.spec.tracker,
+            )?),
+            None => self.detect(k, s, img)?,
+        };
+        let Some(out) = outcome else {
+            self.perception.consecutive_lost += 1;
+            self.frames.lost += 1;
+            let status = if self.detection_this_step && self.frames.ambiguous > 0 {
+                ObservationStatus::Ambiguous
+            } else {
+                ObservationStatus::Lost
+            };
+            return Ok((status, 0.0, None));
+        };
+        self.overlay = Some(overlay_of(&out, self.assumed_eih.resolution));
+        match out.state {
+            ObjectTrackState::Tracked => self.frames.tracked += 1,
+            ObjectTrackState::Degraded => self.frames.degraded += 1,
+            ObjectTrackState::Lost | ObjectTrackState::Detecting => self.frames.lost += 1,
+        }
+        let status = if out.state.is_usable() {
+            self.perception.consecutive_lost = 0;
+            self.perception.locked = true;
+            ObservationStatus::Valid
+        } else {
+            self.perception.consecutive_lost += 1;
+            if out.in_view_ratio < 0.5 {
+                ObservationStatus::OutOfView
+            } else {
+                ObservationStatus::Lost
+            }
+        };
+        if self.perception.consecutive_lost >= self.spec.redetect_after_lost {
+            self.perception.locked = false;
+        }
+        let obs = ObjectPoseObservation {
+            object_id: self.spec.asset,
+            camera_se3_object: out.camera_se3_object,
+            covariance: out.covariance,
+            inlier_ratio: out.inlier_ratio,
+            residual_px: out.residual_px,
+            n_samples: out.n_samples,
+            symmetry_index: 0,
+            track_state: out.state,
+        };
+        Ok((status, out.inlier_ratio, Some(obs)))
+    }
+
+    /// Index of the symmetric copy of the truth nearest `est`, and the error to it
+    /// `(mm, deg, 6-vector [δp; δθ] in the world frame)`.
+    fn error_to_truth(
+        &self,
+        est: &Isometry3<f64>,
+        truth: &Isometry3<f64>,
+    ) -> (usize, f64, f64, [f64; 6]) {
+        let mut best = (0, f64::INFINITY, f64::INFINITY, [0.0; 6]);
+        for (i, sym) in self.symmetry.iter().enumerate() {
+            let t = truth * sym;
+            let dp = t.translation.vector - est.translation.vector;
+            let dth = (t.rotation * est.rotation.inverse()).scaled_axis();
+            let deg = dth.norm().to_degrees();
+            if deg < best.2 {
+                best = (
+                    i,
+                    dp.norm() * 1e3,
+                    deg,
+                    [dp.x, dp.y, dp.z, dth.x, dth.y, dth.z],
+                );
+            }
+        }
+        best
+    }
+}
+
+/// The image with `o.rect_frac` painted at `o.dn`.
+fn paint_occluder(img: &Image<u8>, o: &FollowOccluder) -> Image<u8> {
+    let (w, h) = (img.width(), img.height());
+    let mut data = img.data().to_vec();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let px = |f: f64, n: usize| ((f.clamp(0.0, 1.0) * n as f64).round() as usize).min(n);
+    let (u0, v0, u1, v1) = (
+        px(o.rect_frac[0], w),
+        px(o.rect_frac[1], h),
+        px(o.rect_frac[2], w),
+        px(o.rect_frac[3], h),
+    );
+    for v in v0..v1 {
+        data[v * w + u0..v * w + u1].fill(o.dn);
+    }
+    Image::from_vec(w, h, data).expect("same size")
+}
+
+/// Camera-inset overlay: the fitted model edges and the matched / rejected edge samples.
+fn overlay_of(out: &ObjectTrackOutcome, resolution: [u32; 2]) -> OverlaySnapshot2D {
+    let ov = &out.overlay;
+    let polylines = ov
+        .model_segments
+        .iter()
+        .take(MAX_OVERLAY_SEGMENTS)
+        .map(|seg| OverlayPolyline2D {
+            label: "model_fit".to_owned(),
+            points: seg.to_vec(),
+            closed: false,
+        })
+        .collect();
+    let stride = |n: usize| n.div_ceil(MAX_OVERLAY_POINTS / 2).max(1);
+    let points = ov
+        .inliers
+        .iter()
+        .step_by(stride(ov.inliers.len()))
+        .map(|p| OverlayPoint2D {
+            u: p[0],
+            v: p[1],
+            valid: true,
+        })
+        .chain(
+            ov.outliers
+                .iter()
+                .step_by(stride(ov.outliers.len()))
+                .map(|p| OverlayPoint2D {
+                    u: p[0],
+                    v: p[1],
+                    valid: false,
+                }),
+        )
+        .collect();
+    OverlaySnapshot2D {
+        width: resolution[0],
+        height: resolution[1],
+        polylines,
+        points,
+    }
+}
+
+fn update_label(u: Se3UpdateOutcome) -> (&'static str, Option<f64>) {
+    match u {
+        Se3UpdateOutcome::Initialized => ("initialized", None),
+        Se3UpdateOutcome::Accepted { nis } => ("accepted", Some(nis)),
+        Se3UpdateOutcome::Rejected { nis } => ("rejected", Some(nis)),
+        Se3UpdateOutcome::Reinitialized { nis } => ("reinitialized", Some(nis)),
+        Se3UpdateOutcome::OutOfOrder => ("out_of_order", None),
+    }
+}
+
+fn sigma_mm_deg(est: &Se3Estimate) -> [f64; 6] {
+    let c = est.pose_covariance();
+    std::array::from_fn(|i| {
+        let s = c[(i, i)].max(0.0).sqrt();
+        if i < 3 { s * 1e3 } else { s.to_degrees() }
+    })
+}
+
+fn nees_of(est: &Se3Estimate, err: &[f64; 6]) -> Option<f64> {
+    let inv = est.pose_covariance().try_inverse()?;
+    let e = nalgebra::Vector6::from_column_slice(err);
+    Some((e.transpose() * inv * e)[(0, 0)])
+}
+
+impl LoopMode for ObjectFollowMode<'_> {
+    type Outcome = ObjectFollowOutcome;
+
+    fn true_world_se3_object(
+        &self,
+        k: &LoopKernel<'_>,
+        _poses: &ResolvedCellPoses,
+        t_sim: f64,
+    ) -> Isometry3<f64> {
+        self.true_object(k.cell, k.cfg, t_sim)
+    }
+
+    fn capture(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<()> {
+        self.frames.total += 1;
+        if self.lock_time_s.is_some() {
+            self.frames.after_lock += 1;
+        }
+        let img = self.render(k, s);
+        if let Some(sink) = sink {
+            sink.on_eih_frame(s.step_idx, s.t_sim, &img);
+        }
+        let (status, quality, payload) = self.perceive(k, s, &img)?;
+        k.push(
+            &mut self.channel,
+            Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+        );
+        Ok(())
+    }
+
+    fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.channel.poll(s.t_sim);
+        Ok(())
+    }
+
+    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        Ok(self.controller.step(
+            s.t_sim,
+            k.cell.robot(),
+            &k.q,
+            k.cell.assumed_calibration(),
+            self.channel.latest(),
+        ))
+    }
+
+    fn score(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        command: &RobotCommand,
+    ) -> Result<StepExtras> {
+        let info = *self.controller.last_info();
+        let latest = self.channel.latest();
+        let observation = base_summary(s.t_sim, latest, self.max_stale_s);
+
+        // Follow error: the achieved true camera against the nearest symmetric true goal.
+        // Follow error, measured at the workpiece: where the true camera sees the object
+        // centre against where the nearest symmetric true goal would see it (goal camera
+        // axes), plus the relative rotation. The camera-side position error is kept too.
+        let true_cam = s.poses.world_se3_cam_eih;
+        let centre_w = s.true_world_se3_object * self.model.center_obj_m();
+        let (mut rot_deg, mut d_goal, mut cam_mm) = (f64::INFINITY, Vector3::zeros(), 0.0);
+        for sym in &self.symmetry {
+            let goal = s.true_world_se3_object * sym * self.object_se3_cam_goal;
+            let e = goal.inverse() * true_cam;
+            let d = e.rotation.angle().to_degrees();
+            if d < rot_deg {
+                rot_deg = d;
+                d_goal = (goal.inverse() * centre_w) - (true_cam.inverse() * centre_w);
+                cam_mm = e.translation.vector.norm() * 1e3;
+            }
+        }
+        self.follow_cam_mm.push(cam_mm);
+        let error = TaskError {
+            cross_track_mm: d_goal.y * 1e3,
+            along_track_mm: d_goal.x * 1e3,
+            standoff_mm: d_goal.z * 1e3,
+            yaw_deg: 0.0,
+            pose_pos_mm: d_goal.norm() * 1e3,
+            pose_rot_deg: rot_deg,
+            progress_frac: s.t_sim / k.cfg.duration_s.max(1e-9),
+        };
+
+        if self.lock_time_s.is_none()
+            && matches!(
+                info.update,
+                Some(Se3UpdateOutcome::Initialized | Se3UpdateOutcome::Reinitialized { .. })
+            )
+        {
+            self.lock_time_s = Some(s.t_sim);
+        }
+        let locked = self.lock_time_s.is_some();
+        if locked {
+            self.max_coast_s = self.max_coast_s.max(info.coast_s);
+        }
+        if command.status == ControllerStatus::Stopped {
+            self.stopped = true;
+        }
+
+        // Re-acquisition after the occluder leaves: first fused update after its end.
+        if let Some(o) = self.spec.occluder
+            && self.reacquire_s.is_none()
+            && s.t_sim > o.end_s
+            && matches!(
+                info.update,
+                Some(
+                    Se3UpdateOutcome::Accepted { .. }
+                        | Se3UpdateOutcome::Initialized
+                        | Se3UpdateOutcome::Reinitialized { .. }
+                )
+            )
+        {
+            self.reacquire_s = Some(s.t_sim - o.end_s);
+        }
+
+        // Is the object in the true view? (Model FOV points through the true camera.)
+        let in_view = object_in_view(
+            &self.true_eih,
+            &(true_cam.inverse() * s.true_world_se3_object),
+            self.model,
+        );
+        if !in_view && command.status == ControllerStatus::Tracking {
+            self.fov_exit_steps += 1;
+        }
+
+        let mut rec = ObjectPoseStep {
+            track_state: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.track_state),
+            detection: std::mem::take(&mut self.detection_this_step),
+            goal_world_se3_cam: info.goal_world_se3_cam,
+            coast_s: info.coast_s,
+            inlier_ratio: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.inlier_ratio),
+            residual_px: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.residual_px),
+            object_in_view: in_view,
+            ..ObjectPoseStep::default()
+        };
+        if let Some(u) = info.update {
+            let (label, nis) = update_label(u);
+            rec.update = Some(label.to_owned());
+            rec.nis = nis;
+        }
+        let mut nees = None;
+        if let Some(est) = info.estimate {
+            let truth = self.true_object(k.cell, k.cfg, est.t_s);
+            let (sym_idx, ep, er, err6) = self.error_to_truth(&est.world_se3_object, &truth);
+            rec.est_world_se3_object = Some(est.world_se3_object);
+            rec.est_sigma_mm_deg = Some(sigma_mm_deg(&est));
+            rec.est_pos_err_mm = Some(ep);
+            rec.est_rot_err_deg = Some(er);
+            if locked {
+                if self.est_symmetry.is_some_and(|k0| k0 != sym_idx) {
+                    self.symmetry_flips += 1;
+                }
+                self.est_symmetry = Some(sym_idx);
+            }
+            nees = nees_of(&est, &err6);
+            if let Some(n) = nees {
+                self.nees.push((s.t_sim, n));
+            }
+        }
+        Ok(StepExtras {
+            nees,
+            overlay: self.overlay.take(),
+            object_pose: Some(rec),
+            ..StepExtras::new(observation, error)
+        })
+    }
+
+    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ObjectFollowOutcome> {
+        let cfg = k.cfg;
+        let spec = self.spec;
+        let steady_from = self.lock_time_s.map(|t| t + spec.steady_after_lock_s);
+        let occluded = |t: f64| {
+            spec.occluder
+                .is_some_and(|o| t >= o.start_s && t <= o.end_s + 0.5)
+        };
+        let in_window = |t: f64| steady_from.is_some_and(|t0| t >= t0) && !occluded(t);
+        let (mut fp, mut fr, mut ep, mut er, mut cp) = (vec![], vec![], vec![], vec![], vec![]);
+        for (st, cam_mm) in steps.iter().zip(&self.follow_cam_mm) {
+            if !in_window(st.sim_time_s) {
+                continue;
+            }
+            cp.push(*cam_mm);
+            fp.push(st.error.pose_pos_mm);
+            fr.push(st.error.pose_rot_deg);
+            if let Some(op) = &st.object_pose
+                && let (Some(a), Some(b)) = (op.est_pos_err_mm, op.est_rot_err_deg)
+            {
+                ep.push(a);
+                er.push(b);
+            }
+        }
+        let steady_nees: Vec<f64> = self
+            .nees
+            .iter()
+            .filter(|(t, _)| in_window(*t))
+            .map(|(_, n)| *n)
+            .collect();
+        let (nees_mean, coverage_95_pct) = if steady_nees.is_empty() {
+            (None, None)
+        } else {
+            let n = steady_nees.len() as f64;
+            (
+                Some(steady_nees.iter().sum::<f64>() / n),
+                Some(100.0 * steady_nees.iter().filter(|&&x| x <= CHI2_6_95).count() as f64 / n),
+            )
+        };
+        let frames = FollowFrameCounts {
+            lost_after_lock: self.lost_after_lock(&steps),
+            ..self.frames
+        };
+        let mut report = ObjectFollowReport {
+            scenario: cfg.id.slug().to_owned(),
+            seed: cfg.seed,
+            asset: spec.asset,
+            feedforward: spec.follow.feedforward,
+            object_se3_cam_goal: self.object_se3_cam_goal,
+            platform: spec.platform,
+            lock_time_s: self.lock_time_s,
+            steady_from_s: steady_from,
+            follow: PoseErrorStats::of(&fp, &fr),
+            follow_camera: PoseErrorStats::of(&cp, &fr),
+            estimate: PoseErrorStats::of(&ep, &er),
+            nees_mean,
+            coverage_95_pct,
+            frames,
+            symmetry_flips: self.symmetry_flips,
+            reacquire_s: self.reacquire_s,
+            max_coast_s: self.max_coast_s,
+            fov_exit_steps: self.fov_exit_steps,
+            stopped: self.stopped,
+            failure_reasons: Vec::new(),
+            time_s: steps.iter().map(|s| s.sim_time_s).collect(),
+            follow_pos_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
+            follow_rot_deg: steps.iter().map(|s| s.error.pose_rot_deg).collect(),
+            est_pos_mm: steps
+                .iter()
+                .map(|s| {
+                    s.object_pose
+                        .as_ref()
+                        .and_then(|o| o.est_pos_err_mm)
+                        .unwrap_or(f64::NAN)
+                })
+                .collect(),
+            est_rot_deg: steps
+                .iter()
+                .map(|s| {
+                    s.object_pose
+                        .as_ref()
+                        .and_then(|o| o.est_rot_err_deg)
+                        .unwrap_or(f64::NAN)
+                })
+                .collect(),
+        };
+        report.failure_reasons = gate_failures(&report, &spec.gates);
+
+        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        for r in &report.failure_reasons {
+            if !summary.failure_reasons.contains(r) {
+                summary.failure_reasons.push(r.clone());
+            }
+        }
+        summary.success = summary.failure_reasons.is_empty();
+        summary.laser.lock_time_s = report.lock_time_s;
+        summary.nees_mean = report.nees_mean;
+        let log = k.experiment_log(steps, summary, Vec::new())?;
+        Ok(ObjectFollowOutcome { log, report })
+    }
+}
+
+impl ObjectFollowMode<'_> {
+    fn lost_after_lock(&self, steps: &[StepRecord]) -> usize {
+        let Some(t0) = self.lock_time_s else {
+            return 0;
+        };
+        let mut seen = None;
+        let mut lost = 0;
+        for st in steps.iter().filter(|s| s.sim_time_s >= t0) {
+            let o = &st.observation;
+            if o.seq.is_some() && o.seq != seen {
+                seen = o.seq;
+                if !matches!(
+                    o.status,
+                    ObservationStatus::Valid
+                        | ObservationStatus::Delayed
+                        | ObservationStatus::Stale
+                ) {
+                    lost += 1;
+                }
+            }
+        }
+        lost
+    }
+}
+
+fn object_in_view(
+    cal: &CameraCalibration,
+    cam_se3_obj: &Isometry3<f64>,
+    model: &ObjectModel,
+) -> bool {
+    let Ok(cam) = CalibrationBridge::to_calib_camera(&cal.params) else {
+        return false;
+    };
+    let c = cam_se3_obj * model.center_obj_m();
+    if c.z <= 1e-3 {
+        return false;
+    }
+    let [w, h] = cal.resolution.map(f64::from);
+    cam.project_point(&Point3::from(c.coords))
+        .is_some_and(|p| p.x >= 0.0 && p.y >= 0.0 && p.x < w && p.y < h)
+}
+
+fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut check = |cond: bool, msg: String| {
+        if cond {
+            out.push(msg);
+        }
+    };
+    let have_steady = r.follow.n > 0;
+    if r.lock_time_s.is_none() {
+        check(true, "object never acquired".to_owned());
+    }
+    if let Some(m) = g.max_lock_time_s {
+        check(
+            r.lock_time_s.is_none_or(|t| t > m),
+            format!("lock-on {:?} s > {m} s", r.lock_time_s),
+        );
+    }
+    if have_steady {
+        if let Some(m) = g.max_follow_rms_mm {
+            check(
+                r.follow.rms_mm > m,
+                format!("follow RMS {:.2} mm > {m} mm", r.follow.rms_mm),
+            );
+        }
+        if let Some(m) = g.max_follow_rms_deg {
+            check(
+                r.follow.rms_deg > m,
+                format!("follow RMS {:.2}° > {m}°", r.follow.rms_deg),
+            );
+        }
+        if let Some(m) = g.max_follow_p95_mm {
+            check(
+                r.follow.p95_mm > m,
+                format!("follow p95 {:.2} mm > {m} mm", r.follow.p95_mm),
+            );
+        }
+        if let Some(m) = g.max_follow_p95_deg {
+            check(
+                r.follow.p95_deg > m,
+                format!("follow p95 {:.2}° > {m}°", r.follow.p95_deg),
+            );
+        }
+        if let Some(m) = g.max_est_rms_mm {
+            check(
+                r.estimate.rms_mm > m,
+                format!("estimate RMS {:.2} mm > {m} mm", r.estimate.rms_mm),
+            );
+        }
+        if let Some(m) = g.max_est_rms_deg {
+            check(
+                r.estimate.rms_deg > m,
+                format!("estimate RMS {:.2}° > {m}°", r.estimate.rms_deg),
+            );
+        }
+        if let (Some(m), Some(c)) = (g.min_coverage_95_pct, r.coverage_95_pct) {
+            check(c < m, format!("covariance coverage {c:.1} % < {m} %"));
+        }
+    } else if r.lock_time_s.is_some() {
+        check(true, "no steady-state window after lock-on".to_owned());
+    }
+    if let Some(m) = g.max_lost_frame_frac {
+        #[allow(clippy::cast_precision_loss)]
+        let frac = r.frames.lost_after_lock as f64 / r.frames.after_lock.max(1) as f64;
+        check(
+            frac > m,
+            format!("lost frames {:.1} % > {:.1} %", frac * 100.0, m * 100.0),
+        );
+    }
+    if let Some(m) = g.max_symmetry_flips {
+        check(
+            r.symmetry_flips > m,
+            format!("{} symmetry flips > {m}", r.symmetry_flips),
+        );
+    }
+    if let Some(m) = g.max_reacquire_s {
+        check(
+            r.reacquire_s.is_none_or(|t| t > m),
+            format!("re-acquisition {:?} s > {m} s", r.reacquire_s),
+        );
+    }
+    if g.forbid_stop {
+        check(r.stopped, "controller stopped".to_owned());
+    }
+    if let Some(m) = g.max_fov_exit_steps {
+        check(
+            r.fov_exit_steps > m,
+            format!("object left the view for {} steps", r.fov_exit_steps),
+        );
+    }
+    out
+}

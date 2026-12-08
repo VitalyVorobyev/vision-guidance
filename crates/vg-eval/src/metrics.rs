@@ -610,6 +610,7 @@ mod tests {
             recovery_event: None,
             overlay: None,
             laser: LaserStepExt::default(),
+            object_pose: None,
         }
     }
 
