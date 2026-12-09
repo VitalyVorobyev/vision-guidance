@@ -186,6 +186,12 @@ pub struct PhotometricConfig {
     pub enable_emva1288_noise: bool,
     #[serde(default = "default_true")]
     pub enable_arm_occlusion: bool,
+    /// Material of the workpieces of a mesh scene (G7): this preset's BRDF with each model
+    /// material's own diffuse albedo. `None` (default, not serialised): each model material
+    /// as the Blender-convention dielectric of the lit model. The planar renderer ignores it
+    /// (it uses `part_material`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_material: Option<PhotometricMaterialPreset>,
 }
 
 impl Default for PhotometricConfig {
@@ -204,6 +210,7 @@ impl Default for PhotometricConfig {
             enable_dof: true,
             enable_emva1288_noise: true,
             enable_arm_occlusion: true,
+            object_material: None,
         }
     }
 }
