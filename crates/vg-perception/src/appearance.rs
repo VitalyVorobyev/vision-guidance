@@ -25,7 +25,7 @@
 
 use nalgebra::{Isometry3, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{AppearanceScores, AssumedCalibration, DepthRaster, ObjectModel};
+use vg_core::{AppearanceScores, AssumedCalibration, CameraCalibration, DepthRaster, ObjectModel};
 use vision_metrology::Image;
 
 use crate::error::Result;
@@ -142,7 +142,28 @@ pub fn appearance_signature(
     camera_se3_object: &Isometry3<f64>,
     erode_px: usize,
 ) -> Result<AppearanceSignature> {
-    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
+    appearance_signature_in(
+        img,
+        &assumed.inner().eye_in_hand,
+        model,
+        camera_se3_object,
+        erode_px,
+    )
+}
+
+/// [`appearance_signature`] for an arbitrary camera: `camera` is the assumed calibration of
+/// the camera that produced `img`.
+///
+/// # Errors
+/// Camera-model construction errors.
+pub fn appearance_signature_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    camera_se3_object: &Isometry3<f64>,
+    erode_px: usize,
+) -> Result<AppearanceSignature> {
+    let cam = Cam::new(camera)?;
     let intr = cam.raster(1.0);
     let mut raster = DepthRaster::new(intr);
     raster.rasterize(

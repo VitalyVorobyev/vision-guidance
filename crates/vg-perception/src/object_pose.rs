@@ -595,7 +595,29 @@ pub fn track_object_pose(
     prior_cam_se3_obj: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectTrackOutcome> {
-    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
+    track_object_pose_in(
+        img,
+        &assumed.inner().eye_in_hand,
+        model,
+        prior_cam_se3_obj,
+        cfg,
+    )
+}
+
+/// [`track_object_pose`] for an arbitrary camera: `camera` is the *assumed* calibration of
+/// whichever camera produced `img` (wrist or static); `prior_cam_se3_obj` and the result
+/// are in that camera's frame.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn track_object_pose_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    prior_cam_se3_obj: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectTrackOutcome> {
+    let cam = Cam::new(camera)?;
     Ok(track_with_cam(
         img,
         &cam,
@@ -1146,8 +1168,32 @@ pub fn detect_object_pose(
     hint: &SupportPlaneHint,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
-    let search = search_object_hypotheses(img, assumed, model, world_se3_camera, hint, None, cfg)?;
-    refine_and_verify_object_pose(img, assumed, model, world_se3_camera, &search, cfg)
+    detect_object_pose_in(
+        img,
+        &assumed.inner().eye_in_hand,
+        model,
+        world_se3_camera,
+        hint,
+        cfg,
+    )
+}
+
+/// [`detect_object_pose`] for an arbitrary camera (see [`track_object_pose_in`]).
+/// `world_se3_camera` is the assumed pose of that camera at capture.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn detect_object_pose_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectDetectOutcome> {
+    let search =
+        search_object_hypotheses_in(img, camera, model, world_se3_camera, hint, None, cfg)?;
+    refine_and_verify_object_pose_in(img, camera, model, world_se3_camera, &search, cfg)
 }
 
 /// Cold start restricted to an externally supplied image region (ADR 0017): the chamfer
@@ -1167,16 +1213,17 @@ pub fn detect_object_pose_in_proposal(
     proposal: &ObjectProposal,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
-    let search = search_object_hypotheses(
+    let camera = &assumed.inner().eye_in_hand;
+    let search = search_object_hypotheses_in(
         img,
-        assumed,
+        camera,
         model,
         world_se3_camera,
         hint,
         Some(proposal),
         cfg,
     )?;
-    refine_and_verify_object_pose(img, assumed, model, world_se3_camera, &search, cfg)
+    refine_and_verify_object_pose_in(img, camera, model, world_se3_camera, &search, cfg)
 }
 
 /// Pose hypotheses of the oriented chamfer search on the support plane.
@@ -1209,7 +1256,31 @@ pub fn search_object_hypotheses(
     region: Option<&ObjectProposal>,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectSearchResult> {
-    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
+    search_object_hypotheses_in(
+        img,
+        &assumed.inner().eye_in_hand,
+        model,
+        world_se3_camera,
+        hint,
+        region,
+        cfg,
+    )
+}
+
+/// [`search_object_hypotheses`] for an arbitrary camera (see [`track_object_pose_in`]).
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn search_object_hypotheses_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    region: Option<&ObjectProposal>,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectSearchResult> {
+    let cam = Cam::new(camera)?;
     let cam_se3_world = world_se3_camera.inverse();
     let period = std::f64::consts::TAU / f64::from(model.symmetry.order());
 
@@ -1377,9 +1448,31 @@ pub fn refine_and_verify_object_pose(
     search: &ObjectSearchResult,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectDetectOutcome> {
-    refine_and_verify_object_pose_filtered(
+    refine_and_verify_object_pose_in(
         img,
-        assumed,
+        &assumed.inner().eye_in_hand,
+        model,
+        world_se3_camera,
+        search,
+        cfg,
+    )
+}
+
+/// [`refine_and_verify_object_pose`] for an arbitrary camera (see [`track_object_pose_in`]).
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn refine_and_verify_object_pose_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    search: &ObjectSearchResult,
+    cfg: &ObjectTrackerConfig,
+) -> Result<ObjectDetectOutcome> {
+    refine_and_verify_object_pose_filtered_in(
+        img,
+        camera,
         model,
         world_se3_camera,
         search,
@@ -1405,7 +1498,32 @@ pub fn refine_and_verify_object_pose_filtered(
     cfg: &ObjectTrackerConfig,
     accept: &mut dyn FnMut(&ObjectTrackOutcome) -> bool,
 ) -> Result<ObjectDetectOutcome> {
-    let cam = Cam::new(&assumed.inner().eye_in_hand)?;
+    refine_and_verify_object_pose_filtered_in(
+        img,
+        &assumed.inner().eye_in_hand,
+        model,
+        world_se3_camera,
+        search,
+        cfg,
+        accept,
+    )
+}
+
+/// [`refine_and_verify_object_pose_filtered`] for an arbitrary camera (see
+/// [`track_object_pose_in`]).
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn refine_and_verify_object_pose_filtered_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    search: &ObjectSearchResult,
+    cfg: &ObjectTrackerConfig,
+    accept: &mut dyn FnMut(&ObjectTrackOutcome) -> bool,
+) -> Result<ObjectDetectOutcome> {
+    let cam = Cam::new(camera)?;
     let cam_se3_world = world_se3_camera.inverse();
     let hypotheses = search.hypotheses;
     let mut refined: Vec<(ObjectTrackOutcome, usize)> = search
