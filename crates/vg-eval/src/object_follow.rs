@@ -644,6 +644,7 @@ impl<'a> ObjectFollowMode<'a> {
             object_se3_cam_goal,
             symmetry: symmetry.clone(),
             fov_points_obj_m,
+            tool0_se3_controlled: None,
         };
         let start_pose = layout
             .as_ref()

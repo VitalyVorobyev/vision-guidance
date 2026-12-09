@@ -27,7 +27,7 @@ use vg_core::{
 
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-use crate::pbvs::cartesian_pose_error_cam;
+use crate::pbvs::cartesian_pose_error_frame;
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -82,12 +82,18 @@ impl Default for ObjectFollowConfig {
 /// Task knowledge for following one workpiece.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectFollowTask {
-    /// Desired camera pose in the object frame.
+    /// Desired pose of the controlled frame in the object frame (the wrist camera unless
+    /// [`Self::tool0_se3_controlled`] is set).
     pub object_se3_cam_goal: Isometry3<f64>,
     /// Model symmetry transforms (`object_se3_object'`), identity first; empty = none.
     pub symmetry: Vec<Isometry3<f64>>,
     /// Model points (object frame) that must stay in view, for the FOV governor.
     pub fov_points_obj_m: Vec<Vector3<f64>>,
+    /// Assumed pose of the controlled frame in tool0. `None` (the default) controls the
+    /// eye-in-hand camera mount, exactly as before. `Some` controls that frame instead (for
+    /// example the tool tip while a static camera observes the object); the wrist-view FOV
+    /// governor is then off, since it protects the wrist camera view.
+    pub tool0_se3_controlled: Option<Isometry3<f64>>,
 }
 
 /// What the controller did in its last step (for logging and metrics).
@@ -247,7 +253,11 @@ impl ObjectFollowController {
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
-        let cam_now = base_se3_tool0 * assumed.inner().eye_in_hand.parent_se3_camera;
+        let tool0_se3_controlled = self
+            .task
+            .tool0_se3_controlled
+            .unwrap_or(assumed.inner().eye_in_hand.parent_se3_camera);
+        let cam_now = base_se3_tool0 * tool0_se3_controlled;
         let k = match self.goal_symmetry {
             Some(k) => k,
             None => {
@@ -265,7 +275,7 @@ impl ObjectFollowController {
         let goal = est.world_se3_object * sym * self.task.object_se3_cam_goal;
         self.info.goal_world_se3_cam = Some(goal);
 
-        let err = cartesian_pose_error_cam(model, q, assumed, &goal);
+        let err = cartesian_pose_error_frame(model, q, &tool0_se3_controlled, &goal);
         self.info.pos_err_mm = err.p_err.norm() * 1000.0;
         self.info.rot_err_deg = err.r_err.norm().to_degrees();
 
@@ -298,7 +308,10 @@ impl ObjectFollowController {
         cam_now: &Isometry3<f64>,
         cmd: RobotCommand,
     ) -> RobotCommand {
-        if !self.cfg.fov.enabled || self.task.fov_points_obj_m.is_empty() {
+        if !self.cfg.fov.enabled
+            || self.task.fov_points_obj_m.is_empty()
+            || self.task.tool0_se3_controlled.is_some()
+        {
             return cmd;
         }
         let Ok(cam) = CalibrationBridge::to_calib_camera(&assumed.inner().eye_in_hand.params)
@@ -410,6 +423,7 @@ mod tests {
                 object_se3_cam_goal: goal(),
                 symmetry: Vec::new(),
                 fov_points_obj_m: vec![Vector3::zeros()],
+                tool0_se3_controlled: None,
             },
         );
         let dt = 0.004;
@@ -485,6 +499,7 @@ mod tests {
                 object_se3_cam_goal: goal(),
                 symmetry: Vec::new(),
                 fov_points_obj_m: Vec::new(),
+                tool0_se3_controlled: None,
             },
         );
         let cmd = ctl.step(0.0, &robot, &q, &assumed, None);
@@ -524,5 +539,62 @@ mod tests {
             ctl.step(1.2, &robot, &q, &assumed, Some(&env)).status,
             ControllerStatus::Stopped
         );
+    }
+
+    #[test]
+    fn controlled_frame_on_the_goal_has_zero_error() {
+        let robot = robot();
+        let assumed = assumed();
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        // A tool-tip frame, not the wrist camera, observed by a static camera.
+        let tool0_se3_tip = Isometry3::from_parts(
+            Translation3::new(0.01, -0.02, 0.15),
+            UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.3),
+        );
+        let tip_world = robot.tcp_pose(&q) * tool0_se3_tip;
+        // The object sits so that the tip is exactly on the goal.
+        let world_se3_obj = tip_world * goal().inverse();
+        let static_cam = Isometry3::from_parts(
+            Translation3::new(0.4, -0.6, 1.2),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 2.5),
+        );
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::External,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam_ext".to_owned(),
+            assumed_world_se3_camera_at_capture: static_cam,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: ObservationTimings::default(),
+            payload: Some(ObjectPoseObservation {
+                object_id: WorkpieceAssetId::DomeFixture.into(),
+                camera_se3_object: static_cam.inverse() * world_se3_obj,
+                covariance: nalgebra::Matrix6::zeros(),
+                inlier_ratio: 1.0,
+                residual_px: 0.1,
+                n_samples: 200,
+                symmetry_index: 0,
+                track_state: ObjectTrackState::Tracked,
+            }),
+        };
+        let task = |controlled| ObjectFollowTask {
+            object_se3_cam_goal: goal(),
+            symmetry: Vec::new(),
+            fov_points_obj_m: vec![Vector3::zeros()],
+            tool0_se3_controlled: controlled,
+        };
+        let mut on_goal =
+            ObjectFollowController::new(ObjectFollowConfig::default(), task(Some(tool0_se3_tip)));
+        let _ = on_goal.step(0.01, &robot, &q, &assumed, Some(&env));
+        let info = on_goal.last_info();
+        assert!(info.pos_err_mm < 1e-6, "pos {}", info.pos_err_mm);
+        assert!(info.rot_err_deg < 1e-6, "rot {}", info.rot_err_deg);
+
+        // The same scene with the default (wrist camera) frame is far from its goal.
+        let mut wrist = ObjectFollowController::new(ObjectFollowConfig::default(), task(None));
+        let _ = wrist.step(0.01, &robot, &q, &assumed, Some(&env));
+        assert!(wrist.last_info().pos_err_mm > 10.0);
     }
 }

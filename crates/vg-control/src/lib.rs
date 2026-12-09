@@ -36,8 +36,8 @@ pub use object_follow::{
     ObjectFollowConfig, ObjectFollowController, ObjectFollowStepInfo, ObjectFollowTask,
 };
 pub use pbvs::{
-    CameraPoseError, PbvsConfig, PbvsController, cartesian_pose_error_cam, cartesian_pose_twist,
-    estimate_world_se3_object,
+    CameraPoseError, PbvsConfig, PbvsController, cartesian_pose_error_cam,
+    cartesian_pose_error_frame, cartesian_pose_twist, estimate_world_se3_object,
 };
 pub use safety::{SafetyConfig, SafetyMonitor};
 pub use se3_filter::{
