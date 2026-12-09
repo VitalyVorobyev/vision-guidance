@@ -9,19 +9,21 @@
 //! | `step` | the [`StepRecord`] with its arm link poses and the [`LiveStepStats`] |
 //! | `frame` | the image the tracker processed (base64 PNG) with its overlay, at most every [`FRAME_MIN_INTERVAL_MS`] |
 //! | `done` | the finished run's `run_id` (cached like any run) and its summary |
-//! | `error` | a message; the stream ends |
+//! | `run_error` | a message; the stream ends (not `error`, which `EventSource` also uses for dropped connections) |
 //!
 //! Dropping the connection or `DELETE /api/live/{id}` cancels the run through the step sink.
 //!
 //! The simulation never reads the wall clock for anything but logging (AGENTS.md). Pacing only
-//! delays *emission*: after step `i` the sink sleeps until the wall time (excluding PNG
-//! encoding) reaches the end of that step in simulated time, so a pipeline that keeps up streams
-//! at real-time factor 1.0; one that does not streams as fast as it computes and the factor drops.
+//! delays *emission*: after step `i` the sink sleeps until the wall time since the stream started
+//! reaches the end of that step in simulated time, so a pipeline that keeps up streams at
+//! real-time factor 1.0; one that does not streams as fast as it computes and the factor drops.
+//! PNG encoding runs on its own thread (its cost is reported in `frame.encode_ms`) and never
+//! delays a step; the sink's own time is excluded from the run's logged wall times.
 
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -153,7 +155,7 @@ pub(crate) async fn live_events_handler(
         state.lives.lock().expect("lives lock").remove(&id);
         if let Err(message) = outcome {
             let _ = tx.blocking_send(json_event(
-                "error",
+                "run_error",
                 &serde_json::json!({ "error": message }),
             ));
         }
@@ -168,7 +170,7 @@ fn json_event<T: Serialize>(name: &str, data: &T) -> Event {
     Event::default()
         .event(name)
         .json_data(data)
-        .unwrap_or_else(|e| Event::default().event("error").data(e.to_string()))
+        .unwrap_or_else(|e| Event::default().event("run_error").data(e.to_string()))
 }
 
 /// `RunSummary` of a run with no steps yet (the `start` skeleton).
@@ -244,13 +246,16 @@ fn drive(
         clock: Instant::now(),
         dt_s,
         camera_period_ms,
-        encode_total_ms: 0.0,
-        encoded_frames: 0,
+        encode: Arc::new(EncodeStats::default()),
+        encoder: None,
         last_frame_ms: None,
         over_budget_steps: 0,
         last_sim_end_ms: 0.0,
     };
-    match run_and_cache(state, cfg, Some(&mut sink)) {
+    let result = run_and_cache(state, cfg, Some(&mut sink));
+    // A frame still encoding belongs before `done`, not after it.
+    sink.finish_encoding();
+    match result {
         Ok((run_id, cached)) => {
             let done = serde_json::json!({
                 "run_id": run_id,
@@ -258,8 +263,8 @@ fn drive(
                 "steps": cached.log.steps.len(),
                 "rtf": sink.rtf(sink.last_sim_end_ms),
                 "over_budget_steps": sink.over_budget_steps,
-                "encode_total_ms": sink.encode_total_ms,
-                "encoded_frames": sink.encoded_frames,
+                "encode_total_ms": sink.encode.total_ms(),
+                "encoded_frames": sink.encode.frames.load(Ordering::SeqCst),
             });
             let _ = tx.blocking_send(json_event("done", &done));
             Ok(())
@@ -286,8 +291,8 @@ pub fn pipeline_ms(t: &StageWallMs) -> Option<f64> {
 /// Measured real-time standing of the run when a step was emitted.
 #[derive(Debug, Serialize)]
 pub(crate) struct LiveStepStats {
-    /// Simulated seconds per wall second so far (PNG encoding excluded); at most 1.0 because
-    /// a fast pipeline is paced down to real time.
+    /// Simulated seconds per wall second so far, at most 1.0 because a fast pipeline is
+    /// paced down to real time.
     rtf: f64,
     /// How far emission runs behind simulated time (ms); 0 while the run keeps up.
     lag_ms: f64,
@@ -299,7 +304,8 @@ pub(crate) struct LiveStepStats {
     render_ms: Option<f64>,
     /// The step's perception + control time exceeded the camera period.
     over_budget: bool,
-    /// Wall time spent PNG-encoding frames so far (ms), excluded from every figure above.
+    /// Wall time spent PNG-encoding frames so far (ms). Encoding runs on its own thread, so
+    /// it is in none of the figures above; it still shares the host's CPU.
     encode_total_ms: f64,
 }
 
@@ -326,6 +332,19 @@ struct FrameEvent<'a> {
     encode_ms: f64,
 }
 
+/// Frames encoded so far and the time that took, shared with the encoder threads.
+#[derive(Default)]
+struct EncodeStats {
+    micros: AtomicU64,
+    frames: AtomicUsize,
+}
+
+impl EncodeStats {
+    fn total_ms(&self) -> f64 {
+        self.micros.load(Ordering::SeqCst) as f64 / 1000.0
+    }
+}
+
 struct LiveSink {
     tx: mpsc::Sender<Event>,
     cancel: Arc<AtomicBool>,
@@ -334,26 +353,76 @@ struct LiveSink {
     clock: Instant,
     dt_s: f64,
     camera_period_ms: f64,
-    encode_total_ms: f64,
-    encoded_frames: usize,
+    encode: Arc<EncodeStats>,
+    /// The thread encoding the latest frame; a new frame is skipped while it runs.
+    encoder: Option<std::thread::JoinHandle<()>>,
     last_frame_ms: Option<f64>,
     over_budget_steps: usize,
     last_sim_end_ms: f64,
 }
 
 impl LiveSink {
-    /// Wall time since the stream started, without PNG encoding (ms).
-    fn effective_ms(&self) -> f64 {
-        self.clock.elapsed().as_secs_f64() * 1000.0 - self.encode_total_ms
+    fn wall_ms(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64() * 1000.0
     }
 
     fn rtf(&self, sim_end_ms: f64) -> f64 {
-        let wall = self.effective_ms();
+        let wall = self.wall_ms();
         if wall <= 0.0 || sim_end_ms <= 0.0 {
             1.0
         } else {
             (sim_end_ms / wall).min(1.0)
         }
+    }
+
+    fn finish_encoding(&mut self) {
+        if let Some(handle) = self.encoder.take() {
+            let _ = handle.join();
+        }
+    }
+
+    /// Encode `image` on its own thread so the simulation (and its pacing) never waits for
+    /// PNG and base64 work; the thread sends the `frame` event itself.
+    fn spawn_frame(&mut self, step: &StepRecord, image: &Image<u8>) {
+        self.finish_encoding();
+        let (width, height) = (image.width() as u32, image.height() as u32);
+        let image = image.clone();
+        let overlay = step.overlay.clone().unwrap_or(OverlaySnapshot2D {
+            width,
+            height,
+            polylines: Vec::new(),
+            points: Vec::new(),
+        });
+        let (tx, stats, live_id) = (
+            self.tx.clone(),
+            Arc::clone(&self.encode),
+            self.live_id.clone(),
+        );
+        let (step_index, sim_time_s) = (step.step, step.sim_time_s);
+        self.encoder = Some(std::thread::spawn(move || {
+            let t0 = Instant::now();
+            let Ok(png_base64) = encode_gray_png_base64(&image) else {
+                return;
+            };
+            let encode_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            stats
+                .micros
+                .fetch_add((encode_ms * 1000.0) as u64, Ordering::SeqCst);
+            stats.frames.fetch_add(1, Ordering::SeqCst);
+            let frame = FrameEvent {
+                run_id: &live_id,
+                step_index,
+                sim_time_s,
+                camera: "eih",
+                source: "tracker_input",
+                width,
+                height,
+                png_base64,
+                overlay,
+                encode_ms,
+            };
+            let _ = tx.blocking_send(json_event("frame", &frame));
+        }));
     }
 }
 
@@ -365,22 +434,21 @@ impl StepSink for LiveSink {
         // Emission follows simulated time: sleep until this step's simulated end has also
         // elapsed on the wall clock. Behind schedule, emit at once.
         let sim_end_ms = (step.sim_time_s + self.dt_s) * 1000.0;
-        let ahead_ms = sim_end_ms - self.effective_ms();
+        let ahead_ms = sim_end_ms - self.wall_ms();
         if ahead_ms > 0.0 {
             std::thread::sleep(Duration::from_secs_f64(ahead_ms / 1000.0));
         }
         self.last_sim_end_ms = sim_end_ms;
-        let wall = self.effective_ms();
+        let wall = self.wall_ms();
 
         let stages = step.timing.stage_wall_ms.as_ref();
         let pipeline = stages.and_then(pipeline_ms);
         let over_budget = pipeline.is_some_and(|p| p > self.camera_period_ms);
         self.over_budget_steps += usize::from(over_budget);
-        let q = &step.q;
         let event = StepEvent {
             record: step,
-            link_keyframe: link_keyframe(&self.scene, q),
-            link_sample: link_sample(&self.scene, q),
+            link_keyframe: link_keyframe(&self.scene, &step.q),
+            link_sample: link_sample(&self.scene, &step.q),
             live: LiveStepStats {
                 rtf: self.rtf(sim_end_ms),
                 lag_ms: (wall - sim_end_ms).max(0.0),
@@ -388,7 +456,7 @@ impl StepSink for LiveSink {
                 pipeline_ms: pipeline,
                 render_ms: stages.and_then(|t| t.render),
                 over_budget,
-                encode_total_ms: self.encode_total_ms,
+                encode_total_ms: self.encode.total_ms(),
             },
         };
         if self.tx.blocking_send(json_event("step", &event)).is_err() {
@@ -396,40 +464,13 @@ impl StepSink for LiveSink {
         }
 
         if let Some(image) = image {
-            let now_ms = self.clock.elapsed().as_secs_f64() * 1000.0;
-            if self
+            let due = self
                 .last_frame_ms
-                .is_none_or(|last| now_ms - last >= FRAME_MIN_INTERVAL_MS)
-            {
-                let t0 = Instant::now();
-                let Ok(png_base64) = encode_gray_png_base64(image) else {
-                    return ControlFlow::Continue(());
-                };
-                let encode_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                self.encode_total_ms += encode_ms;
-                self.encoded_frames += 1;
-                self.last_frame_ms = Some(self.clock.elapsed().as_secs_f64() * 1000.0);
-                let (width, height) = (image.width() as u32, image.height() as u32);
-                let frame = FrameEvent {
-                    run_id: &self.live_id,
-                    step_index: step.step,
-                    sim_time_s: step.sim_time_s,
-                    camera: "eih",
-                    source: "tracker_input",
-                    width,
-                    height,
-                    png_base64,
-                    overlay: step.overlay.clone().unwrap_or(OverlaySnapshot2D {
-                        width,
-                        height,
-                        polylines: Vec::new(),
-                        points: Vec::new(),
-                    }),
-                    encode_ms,
-                };
-                if self.tx.blocking_send(json_event("frame", &frame)).is_err() {
-                    return ControlFlow::Break(());
-                }
+                .is_none_or(|last| wall - last >= FRAME_MIN_INTERVAL_MS);
+            let busy = self.encoder.as_ref().is_some_and(|h| !h.is_finished());
+            if due && !busy {
+                self.last_frame_ms = Some(wall);
+                self.spawn_frame(step, image);
             }
         }
         ControlFlow::Continue(())

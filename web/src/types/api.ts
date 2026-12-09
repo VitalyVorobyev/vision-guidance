@@ -1702,3 +1702,71 @@ export interface MapMakerReport {
   findings: MapMakerFinding[];
   recommended_actions: SupervisorAction[];
 }
+
+/** Answer of `POST /api/live`. */
+export interface LiveStarted {
+  live_id: string;
+  events_url: string;
+}
+
+/** Measured real-time standing carried by every live `step` event (`vg-server` `LiveStepStats`). */
+export interface LiveStepStats {
+  /** Simulated seconds per wall second so far (PNG encoding excluded), at most 1. */
+  rtf: number;
+  /** How far emission runs behind simulated time (ms). */
+  lag_ms: number;
+  /** Camera frame period of the scenario (ms). */
+  camera_period_ms: number;
+  /** Perception + control wall time of the step (ms); null when the step ran no perception stage. */
+  pipeline_ms: number | null;
+  /** Simulated camera render wall time (ms): simulator cost, not pipeline. */
+  render_ms: number | null;
+  /** Perception + control exceeded the camera period. */
+  over_budget: boolean;
+  /** Wall time spent PNG-encoding frames so far (ms); excluded from the figures above. */
+  encode_total_ms: number;
+}
+
+/** `start` event: the scene skeleton (no steps yet) and the run's timing. */
+export interface LiveStartEvent {
+  live_id: string;
+  response: RunResponse;
+  dt_s: number;
+  n_steps: number;
+  camera_period_ms: number;
+  frame_min_interval_ms: number;
+}
+
+/** `step` event: one step record with the arm poses for the 3D view. */
+export interface LiveStepEvent {
+  record: StepRecord;
+  link_keyframe: [number, number, number][];
+  link_sample: number[];
+  live: LiveStepStats;
+}
+
+/** `frame` event: the image the tracker processed (like `FrameResponse`, plus its encode cost). */
+export interface LiveFrameEvent {
+  run_id: string;
+  step_index: number;
+  sim_time_s: number;
+  camera: "eih";
+  source: FrameSource;
+  width: number;
+  height: number;
+  png_base64: string;
+  overlay: OverlaySnapshot2D;
+  /** PNG encoding and base64 time of this frame (ms). */
+  encode_ms: number;
+}
+
+/** `done` event: the finished run is cached under `run_id` for normal replay. */
+export interface LiveDoneEvent {
+  run_id: string;
+  summary: RunSummary;
+  steps: number;
+  rtf: number;
+  over_budget_steps: number;
+  encode_total_ms: number;
+  encoded_frames: number;
+}
