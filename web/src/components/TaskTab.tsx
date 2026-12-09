@@ -3,6 +3,7 @@ import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
+import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
   TRACK_PHASE_COLOUR,
   TRACK_PHASE_LABEL,
@@ -622,6 +623,50 @@ function GoalCard({ run }: { run: RunResponse }) {
   );
 }
 
+/** Per-stage wall time of the run: p50 / p95 per stage and the rate perception + control would allow. */
+function TimingBlock({ run }: { run: RunResponse }) {
+  const t = summariseTiming(run.log.steps, run.log.config.timing?.camera_fps);
+  if (!t) return null;
+  const rate = rateText(t);
+  return (
+    <Section title="Timing" hint="wall time, ms">
+      <table className="w-full text-[11px]">
+        <thead>
+          <tr className="text-left text-fg-muted">
+            <th className="pb-1 font-normal">Stage</th>
+            <th className="pb-1 text-right font-normal">p50</th>
+            <th className="pb-1 text-right font-normal">p95</th>
+          </tr>
+        </thead>
+        <tbody>
+          {t.stages.map((s) => (
+            <tr key={s.stage} className="border-t border-line/60">
+              <td className="py-1 pr-2 text-fg-muted" title={`${s.n} steps ran this stage`}>
+                {STAGE_LABEL[s.stage]}
+                {s.stage === "render" && " (simulator)"}
+              </td>
+              <td className="py-1 text-right font-mono text-fg">{s.p50.toFixed(2)}</td>
+              <td className="py-1 text-right font-mono text-fg">{s.p95.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rate ? (
+        <p className="mt-1.5 font-mono text-[11px] text-fg" title="Perception (understand + detect + track) plus control, per camera frame">
+          Perception + control: {rate}
+        </p>
+      ) : (
+        <p className="mt-1.5 text-[11px] text-fg-muted">
+          This runner reports render and perception together, so no pipeline rate is derived.
+        </p>
+      )}
+      <p className="mt-1 text-[10px] text-fg-muted">
+        Measured on the host that computed this run. Render is simulator cost, not part of a deployed pipeline.
+      </p>
+    </Section>
+  );
+}
+
 export function TaskTab() {
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -656,6 +701,7 @@ export function TaskTab() {
           />
         </Section>
       )}
+      <TimingBlock run={runData} />
     </div>
   );
 }

@@ -377,6 +377,23 @@ export interface StepRecord {
   cross_sensor_residual_px?: number | null;
   /** G7 object-follow runs only: the filter estimate and its truth scoring. */
   object_pose?: ObjectPoseStep | null;
+  /** Host wall time per pipeline stage of this step. Absent on wasm runs and older logs. */
+  stage_wall_ms?: StageWallMs | null;
+}
+
+/**
+ * Host wall time per pipeline stage (ms), measured on the machine that computed the run.
+ * A stage that did not run in a step is absent, never 0. G7 splits render / understand /
+ * detect / track / control; other runners report their whole capture hook as `capture`
+ * (render plus perception) and the controller as `control`.
+ */
+export interface StageWallMs {
+  render?: number | null;
+  understand?: number | null;
+  detect?: number | null;
+  track?: number | null;
+  capture?: number | null;
+  control?: number | null;
 }
 
 /** Perception state of a G7 object measurement (`vg_core::ObjectTrackState`). */
@@ -536,6 +553,10 @@ export interface RunSummary {
   yaw_coverage_95_ci_pct?: [number, number] | null;
   joint_coverage_95_pct?: number | null;
   hold_fraction?: number;
+  /** Per-stage wall-time median over the steps that ran the stage (ms). */
+  stage_wall_p50_ms?: StageWallMs | null;
+  /** Per-stage wall-time 95th percentile over the steps that ran the stage (ms). */
+  stage_wall_p95_ms?: StageWallMs | null;
   prior_provenance?: string | null;
   lock_time_s?: number | null;
   cross_sensor_residual_px?: number | null;
