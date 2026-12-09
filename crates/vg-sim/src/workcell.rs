@@ -55,6 +55,19 @@ pub struct LinkPose {
     pub world_se3_link: Isometry3<f64>,
 }
 
+/// A static (eye-to-hand) camera that replaces the cell's default external camera (G8,
+/// ADR 0018). It is the *assumed* camera: intrinsics, resolution and its pose on the table; the
+/// true camera is this one moved by `CalibrationMismatch::ext_*`.
+#[derive(Clone, Debug)]
+pub struct ExternalCameraOverride {
+    /// Intrinsics and distortion.
+    pub params: CameraParams,
+    /// Image size (px).
+    pub resolution: [u32; 2],
+    /// Assumed camera pose in the (assumed) table frame: the camera is mounted on the cell.
+    pub table_se3_camera: Isometry3<f64>,
+}
+
 /// Resolved UR5e workcell with eye-in-hand camera, external overhead camera,
 /// and worktable frame.
 #[derive(Clone)]
@@ -242,6 +255,19 @@ impl Workcell {
         laser_mismatch: &LaserCalibrationMismatch,
         stereo_mismatch: &StereoCalibrationMismatch,
     ) -> Result<Self> {
+        Self::new_with_external(mismatch, laser_mismatch, stereo_mismatch, None)
+    }
+
+    /// [`Self::new_with_calibration`] with the monocular external camera replaced by
+    /// `external` (a static eye-to-hand camera, G8) before the true and assumed calibration
+    /// sets and the frame graph are derived. The ceiling stereo rig keeps its default pose.
+    /// `None` is exactly [`Self::new_with_calibration`].
+    pub fn new_with_external(
+        mismatch: &CalibrationMismatch,
+        laser_mismatch: &LaserCalibrationMismatch,
+        stereo_mismatch: &StereoCalibrationMismatch,
+        external: Option<&ExternalCameraOverride>,
+    ) -> Result<Self> {
         let manifest: RobotManifest = serde_json::from_str(UR5E_MANIFEST_JSON)?;
         let model = RobotModel::from_urdf_str(UR5E_URDF, &manifest)?;
 
@@ -254,6 +280,13 @@ impl Workcell {
         ];
 
         let mut assumed_set = default_assumed_calibration(table_centre);
+        if let Some(ext) = external {
+            assumed_set.external = CameraCalibration {
+                params: ext.params.clone(),
+                resolution: ext.resolution,
+                parent_se3_camera: assumed_set.world_se3_table * ext.table_se3_camera,
+            };
+        }
         if laser_mismatch.force_grazing_incidence {
             assumed_set = laser_mismatch.apply_to_set(&assumed_set);
         }

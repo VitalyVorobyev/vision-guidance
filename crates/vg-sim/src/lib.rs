@@ -52,7 +52,7 @@ pub use surface::{
     render_surface_stereo_view,
 };
 pub use workcell::{
-    CEILING_STEREO_BASELINE_M, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M,
-    UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, WRIST_STEREO_BASELINE_M, Workcell,
+    CEILING_STEREO_BASELINE_M, ExternalCameraOverride, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M,
+    TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, WRIST_STEREO_BASELINE_M, Workcell,
     default_assumed_calibration, default_camera_params, default_stereo_rig_layout,
 };

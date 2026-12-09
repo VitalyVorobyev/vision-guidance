@@ -61,6 +61,7 @@ pub(crate) fn pose_reach_calib_mismatch() -> ScenarioConfig {
             eih_dy_mm: -1.5,
             eih_dz_mm: 3.0,
             eih_dyaw_deg: 1.0,
+            ..CalibrationMismatch::default()
         },
         ..base_g1(
             ScenarioId::G1PoseReachCalibMismatch,

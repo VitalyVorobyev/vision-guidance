@@ -183,6 +183,21 @@ impl Motion6Dof {
     /// Minimum clearance between the platform and the work plane (mm).
     pub const MIN_CLEARANCE_MM: f64 = 2.0;
 
+    /// Whether the carrier never moves (no conveyor, turntable, wobble or heave).
+    #[must_use]
+    pub fn is_still(&self) -> bool {
+        [
+            self.conveyor_vx_mm_s,
+            self.conveyor_vy_mm_s,
+            self.turntable_deg_s,
+            self.wobble_roll_deg,
+            self.wobble_pitch_deg,
+            self.heave_amp_mm,
+        ]
+        .iter()
+        .all(|v| *v == 0.0)
+    }
+
     /// Upper bound of the tilt angle between the object `+Z` axis and the table `+Z` (rad).
     #[must_use]
     pub fn max_tilt_rad(&self) -> f64 {
@@ -424,9 +439,41 @@ pub struct CalibrationMismatch {
     pub eih_dz_mm: f64,
     /// True hand-eye yaw offset around tool0 Z relative to assumed (deg).
     pub eih_dyaw_deg: f64,
+    /// True eye-to-hand (external camera) offset relative to the assumed `world_se3_camera`,
+    /// along the assumed camera's X, Y, Z (mm): `true = assumed · Δ` (ADR 0018).
+    #[serde(default, skip_serializing_if = "is_zero3")]
+    pub ext_d_mm: [f64; 3],
+    /// True eye-to-hand rotation offset about the assumed camera's X, Y, Z (deg, applied as
+    /// a rotation vector in the camera frame).
+    #[serde(default, skip_serializing_if = "is_zero3")]
+    pub ext_drot_deg: [f64; 3],
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero3(v: &[f64; 3]) -> bool {
+    v.iter().all(|x| *x == 0.0)
 }
 
 impl CalibrationMismatch {
+    /// Whether an eye-to-hand (external camera) error is set.
+    #[must_use]
+    pub fn has_external(&self) -> bool {
+        !is_zero3(&self.ext_d_mm) || !is_zero3(&self.ext_drot_deg)
+    }
+
+    /// The eye-to-hand error `assumed_camera_se3_true_camera`.
+    #[must_use]
+    pub fn external_delta(&self) -> Isometry3<f64> {
+        Isometry3::from_parts(
+            Translation3::new(
+                mm_to_m(self.ext_d_mm[0]),
+                mm_to_m(self.ext_d_mm[1]),
+                mm_to_m(self.ext_d_mm[2]),
+            ),
+            UnitQuaternion::from_scaled_axis(Vector3::from(self.ext_drot_deg.map(f64::to_radians))),
+        )
+    }
+
     /// Apply this physical mismatch to produce the simulator's `TrueCalibration`
     /// while leaving `AssumedCalibration` untouched.
     #[must_use]
@@ -446,6 +493,10 @@ impl CalibrationMismatch {
                 assumed.eye_in_hand.parent_se3_camera.inverse() * rig.left.parent_se3_camera;
             rig.left.parent_se3_camera = out.eye_in_hand.parent_se3_camera * rig_se3_left;
             rig.right.parent_se3_camera = rig.left.parent_se3_camera * rig.left_se3_right;
+        }
+        if self.has_external() {
+            // Only the monocular external camera moves; the ceiling stereo rig keeps its pose.
+            out.external.parent_se3_camera *= self.external_delta();
         }
         out.version = format!("{}+true-mismatch", assumed.version);
         out

@@ -28,7 +28,7 @@ use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3
 use serde::{Deserialize, Serialize};
 use vg_core::{
     AssumedCalibration, BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel,
-    ObjectPrimitive, ObjectProposal, ObjectTrackState, RasterIntrinsics,
+    ObjectPrimitive, ObjectProposal, ObjectTrackState, Occluders, RasterIntrinsics,
 };
 use vision_metrology::Image;
 
@@ -91,6 +91,63 @@ pub struct ObjectTrackerConfig {
     /// Detection: the runner-up must miss at least this many more verification samples than
     /// the best hypothesis, or the result is ambiguous.
     pub ambiguity_min_miss_gap: usize,
+    /// Detection: drop the chamfer samples that the model hides from the camera at each yaw
+    /// hypothesis (hidden-line removal at the search centre). Off by default (the wrist presets
+    /// look down at the object, where the top-surface samples are all visible); the static
+    /// camera of G8 turns it on (ADR 0018).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detect_hidden_lines: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Image scale (px per mm at the object) the default [`ObjectTrackerConfig`] was tuned at: the
+/// G7 wrist camera (640 × 480, `fx = 1040`) at its 0.32 m stand-off.
+pub const REFERENCE_PX_PER_MM: f64 = 1040.0 / 320.0;
+
+impl ObjectTrackerConfig {
+    /// This configuration with its metric-meaning thresholds moved to an image of
+    /// `px_per_mm` pixels per millimetre at the object (ADR 0018). The normal-search radii
+    /// stand for a prior pose error and the chamfer grid step for a placement step, both of a
+    /// physical size: they scale with the image scale relative to [`REFERENCE_PX_PER_MM`]
+    /// (radii in px grow with it, the metric grid step shrinks so one step keeps its pixel
+    /// footprint). The sampling and noise thresholds (sample spacing, gradient, residual scale,
+    /// verification tolerance) are pixel quantities and stay. At the reference scale this is
+    /// the identity, bit for bit.
+    #[must_use]
+    pub fn for_image_scale(&self, px_per_mm: f64) -> Self {
+        if !(px_per_mm.is_finite() && px_per_mm > 0.0) {
+            return *self;
+        }
+        let s = px_per_mm / REFERENCE_PX_PER_MM;
+        if (s - 1.0).abs() < 1e-12 {
+            return *self;
+        }
+        Self {
+            search_radius_px: (self.search_radius_px * s).max(4.0),
+            refine_radius_px: (self.refine_radius_px * s).max(2.0),
+            detect_step_m: (self.detect_step_m / s).clamp(0.001, 0.010),
+            ..*self
+        }
+    }
+}
+
+/// Predicted occluders of the camera's view and how generously to mask them (G8, ADR 0018).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OcclusionMask {
+    /// Predicted occluders in the camera frame (from measured joints, the nominal robot model
+    /// and the assumed calibration; never the true robot pose).
+    pub occluders: Occluders,
+    /// Metric growth of every occluder (m): camera-position and kinematic error.
+    pub margin_m: f64,
+    /// Image-space growth (px): the normal-search radius plus a camera-orientation error. It
+    /// is applied as an angle (`margin_px / f`) times the distance to the occluder.
+    pub margin_px: f64,
+    /// Below this share of unmasked visible samples the measurement is `Lost` (occluded).
+    pub min_visible_fraction: f64,
 }
 
 impl Default for ObjectTrackerConfig {
@@ -119,6 +176,7 @@ impl Default for ObjectTrackerConfig {
             verify_spacing_px: 2.0,
             verify_tolerance_px: 1.5,
             ambiguity_min_miss_gap: 6,
+            detect_hidden_lines: false,
         }
     }
 }
@@ -132,6 +190,9 @@ pub struct ObjectPoseOverlay {
     pub inliers: Vec<[f32; 2]>,
     /// Samples whose best candidate was rejected (projected model point, px).
     pub outliers: Vec<[f32; 2]>,
+    /// Samples dropped because a predicted occluder hides them (projected model point, px).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<[f32; 2]>,
 }
 
 /// Result of one tracking solve.
@@ -151,6 +212,12 @@ pub struct ObjectTrackOutcome {
     pub n_inliers: usize,
     /// Share of visible samples that project inside the image.
     pub in_view_ratio: f64,
+    /// Samples a predicted occluder hid in the last pass (0 without an [`OcclusionMask`]).
+    pub n_masked: usize,
+    /// Unmasked share of the model-visible samples in the last pass (1 without a mask).
+    pub visible_fraction: f64,
+    /// `Lost` because the predicted occluders hid too much of the object.
+    pub occluded: bool,
     /// Track state from the thresholds in [`ObjectTrackerConfig`].
     pub state: ObjectTrackState,
     /// Studio overlay.
@@ -435,6 +502,22 @@ fn visible_samples(
     cam_se3_obj: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
 ) -> (Vec<Sample>, usize) {
+    let (samples, in_image, _) = visible_samples_masked(model, cam, cam_se3_obj, cfg, None);
+    (samples, in_image)
+}
+
+/// [`visible_samples`] that also drops the samples a predicted occluder hides, returning
+/// their projections (`None`: nothing is masked, exactly [`visible_samples`]).
+#[allow(clippy::too_many_lines)]
+fn visible_samples_masked(
+    model: &ObjectModel,
+    cam: &Cam,
+    cam_se3_obj: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+    mask: Option<&OcclusionMask>,
+) -> (Vec<Sample>, usize, Vec<[f64; 2]>) {
+    let mask_rad = mask.map_or(0.0, |m| m.margin_px / cam.focal_px());
+    let mut masked = Vec::new();
     let mut raster = DepthRaster::new(cam.raster(1.0));
     raster.rasterize(cam_se3_obj, &model.positions_obj_m, &model.triangles, 0.02);
     let to_cam =
@@ -537,6 +620,20 @@ fn visible_samples(
             if !visible(&xc) {
                 continue;
             }
+            if let Some(m) = mask
+                && m.occluders.blocks_line_of_sight(
+                    &Point3::origin(),
+                    &Point3::from(xc),
+                    m.margin_m,
+                    mask_rad,
+                    2e-3,
+                )
+            {
+                if let Some(u) = cam.project(&xc) {
+                    masked.push(u);
+                }
+                continue;
+            }
             if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
                 in_image += 1;
             }
@@ -548,7 +645,7 @@ fn visible_samples(
         }
         next_at -= len;
     }
-    (out, in_image)
+    (out, in_image, masked)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -628,7 +725,116 @@ pub fn track_object_pose_in(
     ))
 }
 
-#[allow(clippy::too_many_lines)]
+/// [`track_object_pose_in`] with predicted occluders (G8, ADR 0018): model-edge samples whose
+/// line of sight passes through an occluder of `mask` (grown by its margins) are dropped
+/// before the normal search. The inlier ratio is over the unmasked samples, the covariance
+/// comes from the reduced normal equations, and the outcome reports the masked count and the
+/// visible fraction. Below `mask.min_visible_fraction` (or `cfg.min_samples` unmasked samples
+/// after masking) the outcome is `Lost` with [`ObjectTrackOutcome::occluded`] set.
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn track_object_pose_masked_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    prior_cam_se3_obj: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+    mask: &OcclusionMask,
+) -> Result<ObjectTrackOutcome> {
+    let cam = Cam::new(camera)?;
+    Ok(track_with_cam_masked(
+        img,
+        &cam,
+        model,
+        prior_cam_se3_obj,
+        cfg,
+        cfg.passes,
+        Some(mask),
+    ))
+}
+
+/// Image outlines of predicted occluders (camera frame) for display: one closed polygon per
+/// capsule (its projected axis widened by the projected radius, with rounded ends) and the
+/// convex hull of each box's projected corners. Parts behind the camera are skipped.
+///
+/// # Errors
+/// The camera calibration cannot be converted.
+pub fn occluder_outlines_px(
+    camera: &CameraCalibration,
+    occluders: &vg_core::Occluders,
+) -> Result<Vec<Vec<[f32; 2]>>> {
+    let cam = Cam::new(camera)?;
+    let mut out = Vec::new();
+    for c in &occluders.capsules {
+        let (Some(a), Some(b)) = (cam.project(&c.a.coords), cam.project(&c.b.coords)) else {
+            continue;
+        };
+        let ra = cam.focal_px() * c.radius_m / c.a.z;
+        let rb = cam.focal_px() * c.radius_m / c.b.z;
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        let base = if len > 1e-9 { dy.atan2(dx) } else { 0.0 };
+        let mut poly = Vec::with_capacity(18);
+        // Cap around b from -90° to +90° of the axis direction, then around a.
+        for (p, r, off) in [(b, rb, -0.5), (a, ra, 0.5)] {
+            for i in 0..=8 {
+                let t = base + std::f64::consts::PI * (off + f64::from(i) / 8.0);
+                poly.push([(p[0] + r * t.cos()) as f32, (p[1] + r * t.sin()) as f32]);
+            }
+        }
+        out.push(poly);
+    }
+    for b in &occluders.boxes {
+        let h = b.half_extents_m;
+        let mut pts: Vec<[f64; 2]> = Vec::with_capacity(8);
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    let p = b.frame_se3_box * Point3::new(sx * h[0], sy * h[1], sz * h[2]);
+                    if let Some(px) = cam.project(&p.coords) {
+                        pts.push(px);
+                    }
+                }
+            }
+        }
+        if pts.len() >= 3 {
+            out.push(
+                convex_hull(pts)
+                    .into_iter()
+                    .map(|p| [p[0] as f32, p[1] as f32])
+                    .collect(),
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Convex hull (Andrew's monotone chain), counter-clockwise.
+fn convex_hull(mut p: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut h: Vec<[f64; 2]> = Vec::with_capacity(p.len() * 2);
+    for pass in 0..2 {
+        let start = h.len();
+        let iter: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(p.iter())
+        } else {
+            Box::new(p.iter().rev())
+        };
+        for &q in iter {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+                h.pop();
+            }
+            h.push(q);
+        }
+        h.pop();
+    }
+    h
+}
+
 fn track_with_cam(
     img: &Image<u8>,
     cam: &Cam,
@@ -637,12 +843,26 @@ fn track_with_cam(
     cfg: &ObjectTrackerConfig,
     passes: usize,
 ) -> ObjectTrackOutcome {
+    track_with_cam_masked(img, cam, model, prior, cfg, passes, None)
+}
+
+#[allow(clippy::too_many_lines)]
+fn track_with_cam_masked(
+    img: &Image<u8>,
+    cam: &Cam,
+    model: &ObjectModel,
+    prior: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+    passes: usize,
+    mask: Option<&OcclusionMask>,
+) -> ObjectTrackOutcome {
     let mut pose = *prior;
     let mut last = None;
     for pass in 0..passes {
         #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
         let radius = (cfg.search_radius_px * 0.5_f64.powi(pass as i32)).max(cfg.refine_radius_px);
-        let (samples, in_image) = visible_samples(model, cam, &pose, cfg);
+        let (samples, in_image, masked_px) = visible_samples_masked(model, cam, &pose, cfg, mask);
+        let n_masked = masked_px.len();
         let to_cam =
             |t: &Isometry3<f64>, p: &Vector3<f64>| t.transform_vector(p) + t.translation.vector;
         let measured: Vec<Measured> = samples
@@ -809,18 +1029,36 @@ fn track_with_cam(
         } else {
             0.0
         };
-        let state = if n_samples < cfg.min_samples || inlier_ratio < cfg.lost_inlier_ratio {
-            ObjectTrackState::Lost
-        } else if inlier_ratio < cfg.degraded_inlier_ratio
-            || residual_px > widen(cfg.degraded_residual_px, tol.px)
-        {
-            ObjectTrackState::Degraded
+        #[allow(clippy::cast_precision_loss)]
+        let visible_fraction = if n_samples + n_masked > 0 {
+            n_samples as f64 / (n_samples + n_masked) as f64
         } else {
-            ObjectTrackState::Tracked
+            1.0
         };
+        let occluded = mask.is_some_and(|m| {
+            n_masked > 0
+                && (visible_fraction < m.min_visible_fraction || n_samples < cfg.min_samples)
+        });
+        let state =
+            if occluded || n_samples < cfg.min_samples || inlier_ratio < cfg.lost_inlier_ratio {
+                ObjectTrackState::Lost
+            } else if inlier_ratio < cfg.degraded_inlier_ratio
+                || residual_px > widen(cfg.degraded_residual_px, tol.px)
+            {
+                ObjectTrackState::Degraded
+            } else {
+                ObjectTrackState::Tracked
+            };
         // Only the last pass's outcome is returned.
         if pass + 1 == passes {
             overlay.model_segments = model_segments(model, cam, &pose);
+            #[allow(clippy::cast_possible_truncation)]
+            overlay.masked.extend(
+                masked_px
+                    .iter()
+                    .take(200)
+                    .map(|u| [u[0] as f32, u[1] as f32]),
+            );
         }
         last = Some(ObjectTrackOutcome {
             camera_se3_object: pose,
@@ -830,6 +1068,9 @@ fn track_with_cam(
             n_samples,
             n_inliers: n_in,
             in_view_ratio,
+            n_masked,
+            visible_fraction,
+            occluded,
             state,
             overlay,
         });
@@ -916,6 +1157,31 @@ impl ModelTolerance {
 /// `base` widened by a tolerance term in quadrature (`base` itself without one).
 fn widen(base: f64, term: Option<f64>) -> f64 {
     term.map_or(base, |t| base.hypot(t))
+}
+
+/// The tracker's covariance re-expressed about the object origin (G8, ADR 0018).
+///
+/// The tracker solves for a left perturbation about the *camera* origin
+/// (`x_c ← Exp(δθ)·x_c + δp`, see `apply_left`), so the position block of
+/// [`ObjectTrackOutcome::covariance`] is not the covariance of the object position: a rotation
+/// about the camera centre moves the object by `δθ × t`, and the solver trades the two. The
+/// [`vg_core::ObjectPoseObservation`] contract and the SE(3) filter use the object-origin
+/// position error `δp' = δp + δθ × t = δp − [t]×·δθ`. This returns `A·Σ·Aᵀ` with
+/// `A = [[I, −[t]×], [0, I]]`, `t` the object position in the camera frame; it is the inverse of
+/// the mapping [`floor_covariance`] applies. At a 0.32 m wrist stand-off the difference is a
+/// fraction of a millimetre; at a 0.85 m static camera it is the dominant term. The G7 wrist
+/// runs keep the tracker's covariance as it was (their logged results do not move); the G8
+/// static-camera runs convert.
+#[must_use]
+pub fn covariance_about_object_origin(
+    camera_se3_object: &Isometry3<f64>,
+    cov: &Matrix6<f64>,
+) -> Matrix6<f64> {
+    let t = camera_se3_object.translation.vector;
+    let mut a = Matrix6::<f64>::identity();
+    a.fixed_view_mut::<3, 3>(0, 3)
+        .copy_from(&(-t.cross_matrix()));
+    a * cov * a.transpose()
 }
 
 /// Object-centred accuracy floor (`σ_p` per axis at the object origin, `σ_r` about it) as a
@@ -1136,6 +1402,29 @@ fn detection_view_samples(
     out
 }
 
+/// Depth raster of the model at the search-centre hypothesis of one yaw, and that
+/// hypothesis as `camera_se3_object`, for hidden-line removal of the chamfer samples.
+fn hidden_line_raster(
+    model: &ObjectModel,
+    cam: &Cam,
+    cam_se3_world: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    rot: &UnitQuaternion<f64>,
+) -> (DepthRaster, Isometry3<f64>) {
+    let cam_se3_hyp = cam_se3_world
+        * Isometry3::from_parts(
+            Translation3::new(
+                hint.search_center_m[0],
+                hint.search_center_m[1],
+                hint.world_z_m,
+            ),
+            *rot,
+        );
+    let mut raster = DepthRaster::new(cam.raster(0.5));
+    raster.rasterize(&cam_se3_hyp, &model.positions_obj_m, &model.triangles, 0.02);
+    (raster, cam_se3_hyp)
+}
+
 fn push_segment_samples(out: &mut Vec<Sample>, a: Vector3<f64>, b: Vector3<f64>, spacing_m: f64) {
     let t = b - a;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1316,9 +1605,18 @@ pub fn search_object_hypotheses_in(
         let yaw = period * k as f64 / cfg.detect_yaw_steps as f64;
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
         let view = detection_view_samples(model, hint, world_se3_camera, &rot, 3e-3);
+        let hidden = cfg
+            .detect_hidden_lines
+            .then(|| hidden_line_raster(model, &cam, &cam_se3_world, hint, &rot));
         let rotated: Vec<(Vector3<f64>, Vector3<f64>)> = samples
             .iter()
             .chain(&view)
+            .filter(|s| {
+                hidden.as_ref().is_none_or(|(raster, cam_se3_hyp)| {
+                    let xc = cam_se3_hyp.transform_point(&Point3::from(s.x_obj)).coords;
+                    raster.is_unoccluded(&xc, 1.5e-3 + 0.004 * xc.z)
+                })
+            })
             .map(|s| (rot * s.x_obj, rot * s.tangent_obj))
             .collect();
         let centre_rot = rot * centre_obj;
@@ -1693,6 +1991,40 @@ mod tests {
         assert!((t.px.unwrap() - f * tol / 0.45).abs() < 1e-12);
         assert_eq!(t.pos_m, Some(tol));
         assert!(t.rot_rad.unwrap() > 0.0 && t.rot_rad.unwrap() < tol / 0.05);
+    }
+
+    #[test]
+    fn object_origin_covariance_undoes_the_floor_mapping() {
+        let pose = Isometry3::from_parts(
+            Translation3::new(0.05, -0.12, 0.85),
+            UnitQuaternion::from_euler_angles(0.3, -0.2, 1.0),
+        );
+        let (sp, sr) = (0.25e-3, 0.1_f64.to_radians());
+        let back = covariance_about_object_origin(&pose, &floor_covariance(&pose, sp, sr));
+        let want = Matrix6::from_diagonal(&Vector6::new(
+            sp * sp,
+            sp * sp,
+            sp * sp,
+            sr * sr,
+            sr * sr,
+            sr * sr,
+        ));
+        assert!((back - want).abs().max() < 1e-18, "{back}");
+        // The camera-origin form inflates the position block by the lever arm.
+        let floor = floor_covariance(&pose, sp, sr);
+        assert!(floor[(0, 0)].sqrt() > 5.0 * sp);
+    }
+
+    #[test]
+    fn image_scale_is_the_identity_at_the_reference_and_scales_metric_thresholds() {
+        let cfg = ObjectTrackerConfig::default();
+        assert_eq!(cfg.for_image_scale(REFERENCE_PX_PER_MM), cfg);
+        let half = cfg.for_image_scale(0.5 * REFERENCE_PX_PER_MM);
+        assert!((half.search_radius_px - 10.0).abs() < 1e-12);
+        assert!((half.refine_radius_px - 2.0).abs() < 1e-12);
+        assert!((half.detect_step_m - 0.008).abs() < 1e-12);
+        assert_eq!(half.sample_spacing_px, cfg.sample_spacing_px);
+        assert_eq!(half.verify_tolerance_px, cfg.verify_tolerance_px);
     }
 
     #[test]

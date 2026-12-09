@@ -36,11 +36,13 @@ pub use laser3d::{
 };
 pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
-    ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
-    detect_object_pose, detect_object_pose_in, detect_object_pose_in_proposal,
+    ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, OcclusionMask,
+    REFERENCE_PX_PER_MM, SupportPlaneHint, covariance_about_object_origin, detect_object_pose,
+    detect_object_pose_in, detect_object_pose_in_proposal, occluder_outlines_px,
     refine_and_verify_object_pose, refine_and_verify_object_pose_filtered,
     refine_and_verify_object_pose_filtered_in, refine_and_verify_object_pose_in,
     search_object_hypotheses, search_object_hypotheses_in, track_object_pose, track_object_pose_in,
+    track_object_pose_masked_in,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{
