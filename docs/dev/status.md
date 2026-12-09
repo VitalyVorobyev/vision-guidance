@@ -76,6 +76,20 @@ Every preset has a `ScenarioCategory` (`vg-cli list` prints `show` or `regr`).
 - **Intended changes** are re-blessed with `cargo run --release -p vg-cli -- regress --bless`, and the diff of `baseline.json` is reviewed with the PR.
 - `vg-cli regress` replaces `vg-cli suite --strict`, which ran the 14 presets of the former `RegressionSuite` category (14/14 passing on 2026-12-06) and compared no metrics.
 
+### Per-stage wall time (`F32`)
+
+Every step of every run logs `StepRecord.stage_wall_ms` (host wall time per stage, ms) and the run summary carries the per-stage `stage_wall_p50_ms` / `stage_wall_p95_ms` (nearest rank over the steps that ran the stage). A stage that did not run in a step is absent, never 0. G7 object follow measures `render` (simulated camera, simulator cost), `understand` (survey frame), `detect` (cold-start detection), `track` (frame-to-frame tracking and the refinement after a detection) and `control` (filter update plus controller). The E0 / image / laser / pose-reach runners measure only `control` and their whole capture hook as one `capture` block (render plus perception, not split). The timer lives in the shared loop kernel (`sim_loop::StageTimer`); timing is `None` on `wasm32` (no clock), in replayed datasets and in logs that predate it. It is host- and load-dependent, never feeds simulated time or any control decision, and the golden-hash / wire-contract scrubs remove its keys, so `log_hashes.json` and `regression/baseline.json` are unchanged. The Studio shows it as a stacked "Stage wall time" card in the timeline dock and a "Timing" block in the Inspector (p50 / p95 per stage and the rate perception + control would allow against the camera rate).
+
+Measured with `vg-cli run <preset>` in release on the 12-core Apple M4 Pro development Mac, 2026-12-09 (one run each, render on all cores, 640 × 480, camera 30 Hz, 100 steps per second of simulated time). Perception + control is the per-frame sum over the frames that ran a perception stage.
+
+| Preset | render p50 / p95 | understand p50 | detect p50 | track p50 / p95 | control p50 / p95 | perception + control p50 / p95 | rate possible (p95) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `g7_dome_conveyor_wobble` | 3.11 / 3.60 | none | 80.3 (once) | 2.59 / 2.76 | 0.003 / 0.014 | 2.60 / 2.78 | 360 Hz |
+| `g7_snowflake_turntable_tilt` | 3.41 / 6.98 | none | 89.7 (once) | 1.84 / 2.01 | 0.003 / 0.017 | 1.86 / 2.03 | 492 Hz |
+| `g7_clutter_proposals` | 8.73 / 20.0 | 148.5 (once) | none | 2.62 / 3.30 | 0.003 / 0.018 | 2.64 / 3.46 | 289 Hz |
+
+Reading: once locked, tracking plus control costs 2 to 3.5 ms per frame on this machine, well inside the 33 ms camera period; the one-off cold start (detection 80 to 90 ms, survey and understand about 150 ms) is what exceeds a frame period, and sits above the p95 because it runs once per run. Render is simulator cost and is excluded from the rate. These are one-machine numbers (not a deployment target such as the i.MX95, `F31`'s per-target re-measure applies) and one run each.
+
 ### G7 hot-path benchmarks
 
 `cargo bench -p vg-eval --bench g7_hot_paths` (criterion 0.8, `crates/vg-eval/benches/g7_hot_paths.rs`; inputs as in `tests/g7_object_tracking.rs`: default workcell, 640 × 480 wrist camera, 2 × 2 supersampling, cast shadows, workpiece on its platform). Release, 12-core Apple M4 Pro (8 performance + 4 efficiency cores), 2026-12-08; each cell is the median of three interleaved criterion runs (each reporting its own median) of the code before and after the G7 performance work, while other jobs used part of the machine, so all-core figures carry a few percent of noise. Every output is bit-for-bit unchanged (golden log hashes, `regress` metrics).
