@@ -19,7 +19,7 @@ mod util;
 
 pub use appearance::{
     AppearanceCheckConfig, AppearanceGate, AppearanceMode, AppearanceSignature, AppearanceVerdict,
-    MaterialAppearance, appearance_signature, compare_appearance,
+    MaterialAppearance, appearance_signature, appearance_signature_in, compare_appearance,
 };
 pub use error::{PerceptionError, Result};
 pub use external::{
@@ -37,8 +37,10 @@ pub use laser3d::{
 pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
     ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, SupportPlaneHint,
-    detect_object_pose, detect_object_pose_in_proposal, refine_and_verify_object_pose,
-    refine_and_verify_object_pose_filtered, search_object_hypotheses, track_object_pose,
+    detect_object_pose, detect_object_pose_in, detect_object_pose_in_proposal,
+    refine_and_verify_object_pose, refine_and_verify_object_pose_filtered,
+    refine_and_verify_object_pose_filtered_in, refine_and_verify_object_pose_in,
+    search_object_hypotheses, search_object_hypotheses_in, track_object_pose, track_object_pose_in,
 };
 pub use part_pose::{PartModel, PartPoseConfig, PartPoseMeasurement, measure_part_pose};
 pub use prior::{
