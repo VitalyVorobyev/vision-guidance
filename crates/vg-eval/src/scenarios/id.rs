@@ -197,6 +197,9 @@ pub enum ScenarioId {
     /// G7: the same cluttered scene, frozen proposals of a real model (SAM 2.1 instances,
     /// DINOv3 one-shot identity) narrow the search.
     G7ClutterLearned,
+    /// G7: the turned housing as machined aluminium in the photometric mesh renderer
+    /// (specular highlights, panel shadows, EMVA 1288 sensor); twin of `G7HousingTurntable`.
+    G7HousingTurntablePhotometric,
     /// G8: a static ceiling camera measures the turned housing's pose; the robot stays parked.
     G8StaticMeasure,
     /// G8: the static camera guides a tool frame to a goal above the part.

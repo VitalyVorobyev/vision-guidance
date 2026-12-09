@@ -2,7 +2,9 @@
 //! `crate::object_follow`). Tier B: mesh renders of the simplified CAD model at 640 × 480.
 
 use vg_core::{FidelityTier, Pose2D, WorkpieceAssetId};
-use vg_sim::{Motion6Dof, ObjectMotion, PlatformSpec};
+use vg_sim::{
+    Motion6Dof, ObjectMotion, PhotometricConfig, PhotometricMaterialPreset, PlatformSpec, Shading,
+};
 
 use super::base;
 use crate::object_follow::{FollowGoal, FollowOccluder, ObjectFollowGates, ObjectFollowSpec};
@@ -281,6 +283,26 @@ pub(crate) fn housing_turntable() -> ScenarioConfig {
             ..ObjectFollowSpec::default()
         },
     )
+}
+
+/// The housing showcase rendered photometrically: machined aluminium under the overhead
+/// panel (the photometric default rig), the lens focused at the 0.45 m stand-off. The
+/// exposure is set for the part, as on a real metal part: 0.4 ms keeps the flat faces that
+/// mirror the panel at about 3 % clipped pixels (the 2 ms photometric default clips 16 % of the
+/// frame, and the blurred, clipped highlights shift the edges enough that the first detection
+/// is rejected as ambiguous). Everything else, seed included, is the lit twin's, so the two
+/// run as a paired comparison.
+pub(crate) fn housing_turntable_photometric() -> ScenarioConfig {
+    let mut cfg = housing_turntable();
+    cfg.id = ScenarioId::G7HousingTurntablePhotometric;
+    cfg.render.shading = Shading::Photometric;
+    cfg.render.photometric = PhotometricConfig {
+        object_material: Some(PhotometricMaterialPreset::MachinedAluminum),
+        exposure_ms: 0.4,
+        focus_distance_m: 0.45,
+        ..PhotometricConfig::default()
+    };
+    cfg
 }
 
 pub(crate) fn clutter_classical() -> ScenarioConfig {
