@@ -233,3 +233,7 @@ starts were confidently wrong, all by 2–11° in yaw.
 The analytic built-ins have neither field and run bit-identically.
 `build_workpiece_models.py --check` recomputes both fields from the committed tracker mesh
 and chains, without Blender.
+
+## Addendum (2026-12-09): robot occluders in the mesh renderer
+
+Decision 6 gains an optional input: `MeshScene.robot` draws the UR5e link capsules and a held box into the same frame (occlusion, Lit shading, cast shadows; ADR 0012 addendum). It is empty for every G7 preset, so G7 images and results are unchanged. It is meant for a static camera that watches the robot; it has not been tried with the wrist camera.
