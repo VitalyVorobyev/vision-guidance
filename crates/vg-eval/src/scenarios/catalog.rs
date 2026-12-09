@@ -195,6 +195,7 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
                 }
             },
             RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => "wrist camera",
+            RunnerKind::ObjectFollow if is_static_camera(cfg) => "static camera",
             RunnerKind::ObjectFollow => "wrist camera",
             RunnerKind::Image if wrist => "wrist camera",
             RunnerKind::Image => "external camera",
@@ -211,7 +212,16 @@ fn tags_for(cfg: &ScenarioConfig) -> Vec<String> {
     if cfg.object_follow.is_some() {
         tags.push("3D object".to_owned());
     }
-    if cfg.object_motion != ObjectMotion::Static {
+    if let Some(sc) = static_camera(cfg) {
+        tags.push("eye-to-hand".to_owned());
+        if sc.held_tool.is_some() {
+            tags.push("hidden by robot".to_owned());
+        }
+    }
+    // A G8 part on a rigid 6-DoF carrier that never moves is a static part.
+    let still_g8 = is_static_camera(cfg)
+        && matches!(cfg.object_motion, ObjectMotion::Rigid6Dof(m) if m.is_still());
+    if cfg.object_motion != ObjectMotion::Static && !still_g8 {
         tags.push("moving part".to_owned());
     }
     if cfg.gate.expect_stopped {
@@ -375,7 +385,19 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     out
 }
 
+/// The static camera of a G8 configuration (ADR 0018).
+fn static_camera(cfg: &ScenarioConfig) -> Option<&crate::static_camera::StaticCameraSpec> {
+    cfg.object_follow.as_ref()?.static_camera.as_ref()
+}
+
+fn is_static_camera(cfg: &ScenarioConfig) -> bool {
+    static_camera(cfg).is_some()
+}
+
 fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
+    if is_static_camera(cfg) {
+        return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the UR5e arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
+    }
     let kind = match runner_kind(cfg) {
         RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
         RunnerKind::PoseReach => RunnerKind::Analytical,
@@ -486,6 +508,53 @@ fn pipeline_for(cfg: &ScenarioConfig) -> Vec<PipelineStage> {
         label: label.to_owned(),
         detail,
     };
+    if let Some(spec) = &cfg.object_follow
+        && let Some(sc) = &spec.static_camera
+    {
+        return vec![
+            stage(
+                PipelineStageKind::Camera,
+                "Static camera (rendered mesh)",
+                format!(
+                    "The {} on its fixture plate, the robot arm at its true joints{} are rendered at {fps} Hz from the true static camera pose ({}×{}, {} px/mm at the part) with {} DN sensor noise{latency}.",
+                    spec.asset.title(),
+                    if sc.held_tool.is_some() {
+                        " and the plate it holds"
+                    } else {
+                        ""
+                    },
+                    sc.resolution[0],
+                    sc.resolution[1],
+                    fmt_num((sc.px_per_mm() * 100.0).round() / 100.0),
+                    fmt_num(cfg.render.noise_std_dn)
+                ),
+            ),
+            stage(
+                PipelineStageKind::Perception,
+                "Model-based 3D detection and masked edge tracking",
+                "Cold start: oriented-chamfer search with hidden-line removal on the table plane around the camera's aim point, refined and verified; thresholds scale with the image scale. Tracking: edge samples behind the robot as predicted from the measured joints, the robot model and the assumed calibration are masked; too few visible samples report occluded by robot, not a pose.".to_owned(),
+            ),
+            stage(
+                PipelineStageKind::Estimator,
+                "SE(3) filter, static part",
+                "Maps each pose to the world through the camera's assumed extrinsics and fuses it with near-zero process noise; coasts on the held estimate while the part is hidden. The reported covariance adds the declared calibration uncertainty.".to_owned(),
+            ),
+            stage(
+                PipelineStageKind::Controller,
+                if sc.guide {
+                    "PBVS on the tool frame"
+                } else {
+                    "Measure only (robot parked)"
+                },
+                if sc.guide {
+                    "Drives the tool frame to the goal relative to the estimated part (feedforward off); finishes on the held estimate when the part is hidden.".to_owned()
+                } else {
+                    "The robot stays parked; the run measures the part's pose.".to_owned()
+                },
+            ),
+            robot_stage(cfg),
+        ];
+    }
     if let Some(spec) = &cfg.object_follow {
         return vec![
             stage(

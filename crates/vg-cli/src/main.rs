@@ -15,8 +15,9 @@ use clap::{Parser, Subcommand};
 
 use cmd::{
     bench, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
-    g7_cold_start, g7_scene, l3_eval, l3_export_seq, l4_eval, l4_export_spec, learned_eval,
-    learned_scenes, list, pose_reach_mc, regress, replay, replay_dataset, run, study, sweep,
+    g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
+    learned_eval, learned_scenes, list, pose_reach_mc, regress, replay, replay_dataset, run, study,
+    sweep,
 };
 
 #[derive(Parser)]
@@ -50,6 +51,9 @@ enum Command {
     /// proposal source, found-correct, wrong-object, ambiguous and not-found rates with Wilson
     /// intervals, pose error and cost.
     G7SceneStudy(g7_scene::G7SceneStudyArgs),
+    /// G8 static-camera guidance study (ADR 0018): seeded placements and calibration errors,
+    /// one closed-loop run each; the pre-registered gates with Wilson intervals.
+    G8Study(g8_study::G8StudyArgs),
     /// Write the survey frames of a cluttered G7 scene set (PNG) and a truth-free
     /// `scenes.json` for the Python sidecar; optionally the simulated proposals as a frozen file.
     G7SceneExport(g7_scene::G7SceneExportArgs),
@@ -104,6 +108,7 @@ fn main() -> Result<()> {
         Command::G7ColdStart(a) => g7_cold_start::run(a),
         Command::G7SceneStudy(a) => g7_scene::run_study(a),
         Command::G7SceneExport(a) => g7_scene::run_export(a),
+        Command::G8Study(a) => g8_study::run(a),
         Command::Compare(a) => compare::run(a),
         Command::Sweep(a) => sweep::run(a),
         Command::Replay(a) => replay::run(a),

@@ -20,7 +20,7 @@ pub enum ScenarioCategory {
     Regression,
 }
 
-/// Experiment family a scenario belongs to (`E0` … `E6`, `G1`, `G7`).
+/// Experiment family a scenario belongs to (`E0` … `E6`, `G1`, `G7`, `G8`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScenarioFamily {
     /// Guidance laws on an analytical model.
@@ -41,6 +41,8 @@ pub enum ScenarioFamily {
     G1,
     /// Following a moving 3D workpiece (run by the object-follow runner).
     G7,
+    /// A static camera guides the tool to a 3D part (run by the object-follow runner).
+    G8,
 }
 
 impl ScenarioFamily {
@@ -57,6 +59,7 @@ impl ScenarioFamily {
             Self::E6 => "E6",
             Self::G1 => "G1",
             Self::G7 => "G7",
+            Self::G8 => "G8",
         }
     }
 
@@ -73,6 +76,7 @@ impl ScenarioFamily {
             Self::E6 => "Acquisition guided by a part prior",
             Self::G1 => "Reaching a pose from a detected part",
             Self::G7 => "Following a moving 3D workpiece",
+            Self::G8 => "A static camera guides the tool to a 3D part",
         }
     }
 }
@@ -193,6 +197,14 @@ pub enum ScenarioId {
     /// G7: the same cluttered scene, frozen proposals of a real model (SAM 2.1 instances,
     /// DINOv3 one-shot identity) narrow the search.
     G7ClutterLearned,
+    /// G8: a static ceiling camera measures the turned housing's pose; the robot stays parked.
+    G8StaticMeasure,
+    /// G8: the static camera guides a tool frame to a goal above the part.
+    G8StaticGuide,
+    /// G8: the robot holds a plate that hides the part as it arrives; the filter coasts.
+    G8StaticGuideOccluded,
+    /// G8: as `G8StaticGuideOccluded` with a deliberate eye-to-hand calibration error.
+    G8StaticGuideCalibError,
 }
 
 impl ScenarioId {

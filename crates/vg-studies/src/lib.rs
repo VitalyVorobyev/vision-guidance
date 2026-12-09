@@ -15,6 +15,7 @@
 //! | `mapmaker` | MEANDER MapMaker truth-free supervisory digest. |
 //! | `object_follow_study` | G7 cold-start detection study. |
 //! | `scene_study` | G7 scene-understanding study (ADR 0017). |
+//! | `static_camera_study` | G8 static-camera guidance study (ADR 0018). |
 
 pub mod benchmark;
 pub mod blender_export;
@@ -24,6 +25,7 @@ pub mod mapmaker;
 pub mod object_follow_study;
 pub mod scene_study;
 pub mod sequence_tracking;
+pub mod static_camera_study;
 pub mod studies;
 pub mod variant_transfer;
 
@@ -60,6 +62,10 @@ pub use sequence_tracking::{
     L3_PROPOSAL_SCHEMA, L3_SEQUENCE_SCHEMA, L3FrameProposal, L3FrameSpec, L3MethodSummary,
     L3ProposalManifest, L3SequenceManifest, L3SequenceReport, evaluate_l3_sequence,
     export_l3_occlusion_sequence, format_l3_markdown,
+};
+pub use static_camera_study::{
+    G8_WRONG_DEG, G8_WRONG_MM, StaticStudyConfig, StaticStudyGate, StaticStudyReport,
+    StaticStudyTrial, format_static_study_markdown, run_static_camera_study,
 };
 pub use studies::{
     PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,

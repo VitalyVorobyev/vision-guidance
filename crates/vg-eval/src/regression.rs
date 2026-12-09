@@ -134,6 +134,18 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
             metrics.insert("scene_found_correct".into(), f64::from(u8::from(correct)));
             metrics.insert("understand_latency_s".into(), sc.modelled_latency_s);
         }
+        // Static-camera runs only (G8, ADR 0018).
+        if let Some(sg) = &r.static_guide {
+            metrics.insert("final_tool_mm".into(), sg.final_tool_mm);
+            metrics.insert("final_tool_deg".into(), sg.final_tool_deg);
+            metrics.insert("blind_fraction".into(), sg.blind_fraction);
+            insert_opt(&mut metrics, "object_pos_mm", sg.measured.map(|m| m.pos_mm));
+            insert_opt(
+                &mut metrics,
+                "object_rot_deg",
+                sg.measured.map(|m| m.rot_deg),
+            );
+        }
         (out.log.summary.success, out.log.summary.total_wall_time_ms)
     } else {
         let log = run_scenario(&cfg)?;
@@ -399,13 +411,13 @@ mod tests {
     }
 
     #[test]
-    fn wall_budget_skips_the_all_core_g7_renders_only() {
+    fn wall_budget_skips_the_all_core_g7_and_g8_renders_only() {
         let tol = RegressionTolerance {
             wall_factor: Some(2.0),
             ..RegressionTolerance::default()
         };
         for id in list_scenarios().iter().map(|d| d.slug.as_str()) {
-            let g7 = id.starts_with("g7_");
+            let g7 = id.starts_with("g7_") || id.starts_with("g8_");
             assert_eq!(wall_time_scales_with_cores(id), g7, "{id}");
             let base = report(vec![case(id, true, 0.4, 1000.0)]);
             let slow = report(vec![case(id, true, 0.4, 9000.0)]);

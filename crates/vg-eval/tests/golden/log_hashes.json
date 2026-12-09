@@ -45,6 +45,10 @@
     "g7_dome_fast_motion": "b876be68d11f6c47",
     "g7_housing_turntable": "9eb38844c0c56f45",
     "g7_occlusion_reacquire": "5d5db36c8456c28f",
-    "g7_snowflake_turntable_tilt": "51170fa97c63f7d3"
+    "g7_snowflake_turntable_tilt": "51170fa97c63f7d3",
+    "g8_static_guide": "9d05158d11641c7a",
+    "g8_static_guide_calib_error": "3e7881c561946f27",
+    "g8_static_guide_occluded": "9097c375dfa096c6",
+    "g8_static_measure": "adfcb58d313e8a88"
   }
 }

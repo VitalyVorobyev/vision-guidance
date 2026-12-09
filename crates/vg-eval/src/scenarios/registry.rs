@@ -9,7 +9,7 @@
 
 use super::config::ScenarioConfig;
 use super::id::{ScenarioCategory, ScenarioFamily, ScenarioId};
-use super::presets::{e0, e1, e2, e3, e4, e5, e6, g1, g7};
+use super::presets::{e0, e1, e2, e3, e4, e5, e6, g1, g7, g8};
 
 /// Hand-written facts about one built-in scenario.
 #[derive(Clone, Copy, Debug)]
@@ -572,5 +572,60 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
             "Lock-on within 2.5 s: the proposer's measured CPU time delays the understand result (the follower's dropout limit is 2.5 s here, so the late survey result is not treated as a lost track)",
         ],
         preset: g7::clutter_learned,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G8StaticMeasure,
+        slug: "g8_static_measure",
+        family: ScenarioFamily::G8,
+        category: Showcase,
+        title: "G8: A Ceiling Camera Measures the Part",
+        description: "The turned housing lies on its fixture plate on the table. A static camera 0.85 m away, 70° above the table (1920 × 1200, 3.2 px/mm at the part), detects it and tracks its 6-DoF pose; the robot stays parked out of view. The pose goes to the world through the camera's assumed extrinsics.",
+        goal: "Measure a CAD-known part's frame from a static (eye-to-hand) camera: cold detection on the table plane over the camera's working area, then edge tracking with thresholds scaled to the camera's image scale. The measured frame is reported with its covariance, the declared systematic error included.",
+        extra_criteria: &[
+            "Measured object pose within 1 mm / 0.5° of the true pose (tilt and yaw reported separately)",
+            "Locks on within 1 s; the robot does not move",
+        ],
+        preset: g8::static_measure,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G8StaticGuide,
+        slug: "g8_static_guide",
+        family: ScenarioFamily::G8,
+        category: Showcase,
+        title: "G8: A Ceiling Camera Guides the Tool",
+        description: "The same static camera measures the turned housing and guides a 100 mm tool on the robot's flange to a pose 40 mm above the part's top, aligned with the part's frame. The arm passes through the camera's view; perception predicts where it is from the measured joints and masks the edges behind it.",
+        goal: "Eye-to-hand guidance: pose in the camera frame → world through the assumed extrinsics → SE(3) filter → tool goal T̂·object_se3_tool → PBVS on the tool frame. The final tool error is scored against the true goal; nothing true enters perception or control.",
+        extra_criteria: &[
+            "Final tool error ≤ 1.5 mm / 0.5° against the true goal",
+            "Edge samples behind the predicted arm are masked, not matched",
+        ],
+        preset: g8::static_guide,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G8StaticGuideOccluded,
+        slug: "g8_static_guide_occluded",
+        family: ScenarioFamily::G8,
+        category: Showcase,
+        title: "G8: Guide a Plate Over the Part, Then Lose Sight of It",
+        description: "The robot holds a 200 × 160 mm calibration plate. The static camera measures the turned housing and guides the plate's face to 30 mm above the part. As the plate arrives it hides the part from the camera: the tracker sees too little of it, says so (occluded by robot), and the filter coasts on the held estimate while the controller finishes the approach blind.",
+        goal: "Show that guidance survives the robot hiding the part it is guided to: the occlusion is predicted from the measured joints and the assumed calibration, masked samples never count as misses or matches, a blind capture is reported as such, and the tool lands on the estimate made while the part was visible.",
+        extra_criteria: &[
+            "The part is hidden by the robot at the end (the last capture is blind)",
+            "Final tool error ≤ 1.5 mm / 0.5° against the true goal with the part hidden",
+        ],
+        preset: g8::static_guide_occluded,
+    },
+    ScenarioSpec {
+        id: ScenarioId::G8StaticGuideCalibError,
+        slug: "g8_static_guide_calib_error",
+        family: ScenarioFamily::G8,
+        category: Showcase,
+        title: "G8: Guide a Plate Over the Part With a Miscalibrated Camera",
+        description: "The occluded plate approach with the static camera 0.9 mm and 0.05° away from where its calibration says it is. Perception and control use the assumed extrinsics; the error goes straight into the tool pose (0.05° at 0.85 m is about 0.7 mm).",
+        goal: "Show what an eye-to-hand calibration error costs: unlike a wrist camera that re-observes the part from the goal, a static camera's extrinsic error is not observable in its own image and lands in the final tool pose.",
+        extra_criteria: &[
+            "Final tool error ≤ 1.5 mm with the part hidden; the error budget is dominated by the calibration error",
+        ],
+        preset: g8::static_guide_calib_error,
     },
 ];
