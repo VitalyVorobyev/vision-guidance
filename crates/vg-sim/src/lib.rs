@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod disturbance;
 pub mod error;
 pub mod lighting;
+pub mod mesh_occluders;
 pub mod mesh_render;
 pub mod observer;
 pub mod photometric;
@@ -23,6 +24,10 @@ pub use disturbance::{
 };
 pub use error::{Result, SimError};
 pub use lighting::{AlbedoRaster, CellRenderContext, TABLE_TEXEL_MM};
+pub use mesh_occluders::{
+    HeldBox, HeldPlateSpec, OccluderSurface, RobotOccluders, box_mesh, capsule_mesh,
+    robot_occluders,
+};
 pub use mesh_render::{
     MeshInstance, MeshRenderConfig, MeshScene, StripeMarking, look_at, render_mesh_scene,
     render_mesh_scene_blurred,

@@ -79,6 +79,7 @@ fn scene(model: &ObjectModel, obj: Isometry3<f64>) -> MeshScene<'_> {
         objects: vec![MeshInstance::new(model, obj)],
         platforms: vec![(PlatformSpec::default(), obj)],
         shadows: true,
+        robot: vg_sim::RobotOccluders::default(),
     }
 }
 

@@ -687,6 +687,7 @@ pub(crate) fn mesh_scene<'a>(
         objects,
         platforms,
         shadows: spec.shadows,
+        robot: vg_sim::RobotOccluders::default(),
     }
 }
 
