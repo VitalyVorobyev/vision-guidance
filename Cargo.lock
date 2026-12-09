@@ -2003,6 +2003,7 @@ dependencies = [
  "base64",
  "clap",
  "etendue-core",
+ "futures-util",
  "http-body-util",
  "nalgebra 0.34.2",
  "png",
