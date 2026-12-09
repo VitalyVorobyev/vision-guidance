@@ -1463,6 +1463,8 @@ export interface PhotometricConfig {
   enable_dof: boolean;
   enable_emva1288_noise: boolean;
   enable_arm_occlusion: boolean;
+  /** Workpiece material of a mesh (G7) scene; absent = each model material's dielectric. */
+  object_material?: PhotometricMaterialPreset;
 }
 
 export interface ScenarioConfig {

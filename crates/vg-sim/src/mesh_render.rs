@@ -59,9 +59,15 @@
 //! and shade each on its own while another thread draws the noise; the image is the same for
 //! every thread count.
 //!
-//! Only the lit model exists here: `Shading::Flat` and `Shading::Photometric` are rejected by
-//! [`MeshRenderConfig::from_render_config`]. The legacy planar knobs (illumination ramp,
-//! procedural textures, glare spots, pixel occluder) are not applied.
+//! Two shading models share the geometry pass: the lit model above (`Shading::Lit`, the
+//! default) and the photometric model (`Shading::Photometric`, ADR 0014 addendum): SI
+//! radiometry, GGX / Fresnel BRDFs and polarisation from `calib-light-physics` per source of
+//! the light rig, per-source cast shadows (the shadow masks above on the tabletop and the
+//! platform tops, per-light shadow maps on the workpieces), then the thin-lens PSF and the
+//! EMVA 1288 sensor readout instead of additive noise. See [`MeshRenderConfig::photometric`].
+//! `Shading::Flat` is rejected by [`MeshRenderConfig::from_render_config`]. The legacy planar
+//! knobs (illumination ramp, procedural textures, glare spots, pixel occluder) are not
+//! applied.
 //!
 //! # Materials
 //!
@@ -85,7 +91,11 @@ use crate::lighting::CellRenderContext;
 use crate::mesh_occluders::{
     OccluderSurface, RobotOccluders, RobotShadow, RobotShadowCasters, box_mesh, capsule_mesh,
 };
+use crate::photometric::PhotometricConfig;
 use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, SUBPIXEL_TILE_PX, Shading};
+
+#[path = "mesh_photometric.rs"]
+mod photometric;
 
 /// Sub-sample owner marker: no primitive.
 const NO_HIT: u32 = u32::MAX;
@@ -196,6 +206,10 @@ pub struct MeshRenderConfig {
     /// thread, `0` = one per available core). The image does not depend on it. Keep `1`
     /// when frames are already rendered in parallel (Monte Carlo workers). Ignored on wasm.
     pub threads: usize,
+    /// `Some`: shade with the photometric model (`Shading::Photometric`) and read the frame
+    /// out through the EMVA 1288 sensor of this configuration; `bg_dn` and `noise_std_dn`
+    /// are then unused. `None` (default): the lit model.
+    pub photometric: Option<PhotometricConfig>,
 }
 
 impl Default for MeshRenderConfig {
@@ -207,29 +221,36 @@ impl Default for MeshRenderConfig {
             exposure_s: 0.0,
             blur_samples: 1,
             threads: 1,
+            photometric: None,
         }
     }
 }
 
 impl MeshRenderConfig {
     /// The mesh-renderer settings matching a planar [`RenderConfig`]: its `bg_dn`, noise and
-    /// motion-blur sample count, with 2 × 2 supersampling and the given exposure.
+    /// motion-blur sample count, with 2 × 2 supersampling and the given exposure; with
+    /// [`Shading::Photometric`], also its [`PhotometricConfig`].
     ///
     /// # Errors
-    /// [`SimError::Unsupported`] unless `cfg.shading` is [`Shading::Lit`], the only model the
-    /// mesh renderer implements.
+    /// [`SimError::Unsupported`] for [`Shading::Flat`], which the mesh renderer does not
+    /// implement.
     pub fn from_render_config(cfg: &RenderConfig, exposure_s: f64) -> Result<Self> {
-        if cfg.shading != Shading::Lit {
-            return Err(SimError::Unsupported(format!(
-                "the mesh renderer implements only Shading::Lit, not {:?}",
-                cfg.shading
-            )));
-        }
+        let photometric = match cfg.shading {
+            Shading::Lit => None,
+            Shading::Photometric => Some(cfg.photometric.clone()),
+            Shading::Flat => {
+                return Err(SimError::Unsupported(format!(
+                    "the mesh renderer implements Shading::Lit and Shading::Photometric, not {:?}",
+                    cfg.shading
+                )));
+            }
+        };
         Ok(Self {
             bg_dn: cfg.bg_dn,
             noise_std_dn: cfg.noise_std_dn,
             exposure_s,
             blur_samples: u8::try_from(cfg.motion_blur_samples.clamp(1, 255)).unwrap_or(u8::MAX),
+            photometric,
             ..Self::default()
         })
     }
@@ -261,6 +282,10 @@ pub fn render_mesh_scene(
     rng: &mut DeterministicRng,
 ) -> Image<u8> {
     let renderer = Renderer::new(cache, cfg);
+    if let Some(p_cfg) = &cfg.photometric {
+        let (linear, info) = renderer.render_linear_with_info(cell, world_se3_cam, scene);
+        return photometric::read_out(cache, p_cfg, &linear, &info, renderer.threads, rng);
+    }
     if renderer.threads == 1 {
         let linear = renderer.render_linear(cell, world_se3_cam, scene);
         return quantise(cache, &linear, cfg.noise_std_dn, rng);
@@ -302,18 +327,24 @@ where
     };
     let renderer = Renderer::new(cache, cfg);
     let mut accum = vec![0.0; cache.width() * cache.height()];
-    for dt in &offsets {
+    // The photometric readout focuses the lens for the middle of the exposure.
+    let mut info = photometric::FrameInfo::default();
+    for (k, dt) in offsets.iter().enumerate() {
         let (cam, scene) = scene_at(*dt);
-        for (a, v) in accum
-            .iter_mut()
-            .zip(renderer.render_linear(cell, &cam, &scene))
-        {
+        let (linear, frame_info) = renderer.render_linear_with_info(cell, &cam, &scene);
+        if k == offsets.len() / 2 {
+            info = frame_info;
+        }
+        for (a, v) in accum.iter_mut().zip(linear) {
             *a += v;
         }
     }
     let inv = 1.0 / offsets.len() as f64;
     for a in &mut accum {
         *a *= inv;
+    }
+    if let Some(p_cfg) = &cfg.photometric {
+        return photometric::read_out(cache, p_cfg, &accum, &info, renderer.threads, rng);
     }
     quantise(cache, &accum, cfg.noise_std_dn, rng)
 }
@@ -355,6 +386,22 @@ struct Renderer<'c> {
     r_lim: f64,
     /// Worker threads per pass (`≥ 1`).
     threads: usize,
+    /// The photometric model's settings (`None`: lit).
+    photometric: Option<PhotometricConfig>,
+    /// Shade every pixel of the photometric model exactly (no lattice interpolation; the
+    /// tests' reference).
+    photo_exact: bool,
+}
+
+/// What a surface belongs to (read by the photometric model).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceKind {
+    /// A workpiece material: receives the per-light shadow maps.
+    Object,
+    /// A platform face.
+    Platform,
+    /// A robot link or the held box.
+    Robot,
 }
 
 /// Material of a group of faces in one frame.
@@ -362,6 +409,12 @@ struct Renderer<'c> {
 struct Surface {
     /// `exposure_dn_per_albedo · albedo · albedo_scale`.
     albedo_dn: f64,
+    /// The material as given (Blender convention), read by the photometric model:
+    /// `albedo · albedo_scale`, perceptual roughness and specular level.
+    albedo: f64,
+    roughness: f64,
+    specular: f64,
+    kind: SurfaceKind,
     /// GGX roughness `α`.
     alpha: f64,
     /// Fresnel reflectance at normal incidence (`0` = matte).
@@ -431,6 +484,8 @@ struct Frame<'r> {
     /// The robot's primitives (read by the tests).
     #[cfg_attr(not(test), allow(dead_code))]
     robot_prims: Range<usize>,
+    /// Light rig, materials and per-light shadow maps of the photometric model (`None`: lit).
+    photo: Option<photometric::PhotoFrame>,
 }
 
 /// Rows per band of [`Renderer::render_linear`].
@@ -444,6 +499,8 @@ struct BandScratch {
     ids: Vec<u32>,
     /// [`vertex_irradiance`] of the primitives seen so far, by primitive index.
     vertex_e: Vec<Option<[f64; 3]>>,
+    /// The photometric model's shading lattice.
+    photo_nodes: Vec<photometric::Node>,
 }
 
 impl<'c> Renderer<'c> {
@@ -468,6 +525,8 @@ impl<'c> Renderer<'c> {
             bg_dn: cfg.bg_dn,
             r_lim: 1.25 * r_max,
             threads: cfg.worker_threads(),
+            photometric: cfg.photometric.clone(),
+            photo_exact: false,
         }
     }
 
@@ -482,7 +541,24 @@ impl<'c> Renderer<'c> {
         world_se3_cam: &Isometry3<f64>,
         scene: &MeshScene<'_>,
     ) -> Vec<f64> {
+        self.render_linear_with_info(cell, world_se3_cam, scene).0
+    }
+
+    /// [`Self::render_linear`] (photo-electrons per pixel under the photometric model) and
+    /// what the photometric readout needs to know about the frame.
+    fn render_linear_with_info(
+        &self,
+        cell: &CellRenderContext,
+        world_se3_cam: &Isometry3<f64>,
+        scene: &MeshScene<'_>,
+    ) -> (Vec<f64>, photometric::FrameInfo) {
         let frame = self.build_frame(cell, world_se3_cam, scene);
+        let info = photometric::FrameInfo::of(scene, world_se3_cam);
+        (self.render_frame(&frame), info)
+    }
+
+    /// Rasterise and shade a built frame, band by band.
+    fn render_frame(&self, frame: &Frame<'_>) -> Vec<f64> {
         let (w, h) = (self.cache.width(), self.cache.height());
         let mut out = vec![0.0; w * h];
         let bands = out.chunks_mut(BAND_ROWS * w).enumerate();
@@ -490,14 +566,13 @@ impl<'c> Renderer<'c> {
         if workers == 1 {
             let mut scratch = BandScratch::default();
             for (i, band) in bands {
-                self.render_band(&frame, i * BAND_ROWS, band, &mut scratch);
+                self.render_band(frame, i * BAND_ROWS, band, &mut scratch);
             }
             return out;
         }
         // Workers take the next band as they finish one (cores differ in speed).
         let bands = std::sync::Mutex::new(bands);
         let next = || bands.lock().expect("band queue").next();
-        let frame = &frame;
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| {
@@ -527,6 +602,20 @@ impl<'c> Renderer<'c> {
         scratch.ids.clear();
         scratch.ids.resize(n_sub, NO_HIT);
         self.rasterise_band(frame, rows.clone(), &mut scratch.depth, &mut scratch.ids);
+        if let Some(photo) = &frame.photo {
+            photometric::shade_rows(
+                self,
+                frame,
+                photo,
+                &scratch.ids,
+                &scratch.depth,
+                rows,
+                out,
+                &mut scratch.photo_nodes,
+                self.photo_exact,
+            );
+            return;
+        }
         // Direct irradiance at the vertices of the triangles seen in these rows (computed
         // once per worker; the same values whichever worker computes them).
         if scratch.vertex_e.len() != frame.prims.len() {
@@ -570,6 +659,10 @@ impl<'c> Renderer<'c> {
             surfaces.extend(model.materials.iter().enumerate().map(|(i, m)| {
                 Surface {
                     albedo_dn: exposure_dn * m.albedo * inst.albedo_scale,
+                    albedo: m.albedo * inst.albedo_scale,
+                    roughness: m.roughness,
+                    specular: m.specular,
+                    kind: SurfaceKind::Object,
                     alpha: m.roughness * m.roughness,
                     f0: SPECULAR_F0_PER_UNIT * m.specular,
                     receiver: None,
@@ -657,6 +750,10 @@ impl<'c> Renderer<'c> {
             let top = surfaces.len();
             let matte = |receiver| Surface {
                 albedo_dn: exposure_dn * spec.albedo,
+                albedo: spec.albedo,
+                roughness: 1.0,
+                specular: 0.0,
+                kind: SurfaceKind::Platform,
                 alpha: 1.0,
                 f0: 0.0,
                 receiver,
@@ -702,6 +799,10 @@ impl<'c> Renderer<'c> {
         if !scene.robot.is_empty() {
             let occluder_surface = |s: &OccluderSurface, robot_shadow| Surface {
                 albedo_dn: exposure_dn * s.albedo,
+                albedo: s.albedo,
+                roughness: s.roughness,
+                specular: s.specular,
+                kind: SurfaceKind::Robot,
                 alpha: s.roughness * s.roughness,
                 f0: SPECULAR_F0_PER_UNIT * s.specular,
                 receiver: None,
@@ -785,6 +886,17 @@ impl<'c> Renderer<'c> {
             masks = ShadowMask::build_all(&receivers, &lights, self.threads);
         }
 
+        let photo = self.photometric.as_ref().map(|p_cfg| {
+            photometric::PhotoFrame::build(
+                self,
+                p_cfg,
+                cell,
+                scene,
+                &surfaces,
+                &table_se3_world,
+                world_se3_cam,
+            )
+        });
         Frame {
             cell,
             table_se3_cam,
@@ -797,6 +909,7 @@ impl<'c> Renderer<'c> {
             table_mask,
             robot_casters,
             robot_prims,
+            photo,
         }
     }
 
@@ -1223,13 +1336,21 @@ fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
     }
 }
 
-/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`; `vertex_e` is its
-/// [`vertex_irradiance`].
-fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f64) -> f64 {
-    let prim = &frame.prims[pid];
-    let surface = &frame.surfaces[prim.surface];
-    let d = Vector3::new(xn, yn, 1.0);
-    let (p_cam, n_tab, e_direct) = match &prim.geom {
+/// Where on a primitive a shaded ray lands: barycentric weights `(w0, w1, w2)` on a
+/// triangle, or the sphere cap.
+enum HitWeights {
+    Tri([f64; 3]),
+    Cap,
+}
+
+/// The point (camera frame) and shading normal (table frame, Phong-interpolated on a render
+/// mesh) of primitive `prim` along the normalised ray `d = (xn, yn, 1)`.
+fn surface_hit(
+    frame: &Frame<'_>,
+    prim: &Prim,
+    d: &Vector3<f64>,
+) -> (Vector3<f64>, Vector3<f64>, HitWeights) {
+    match &prim.geom {
         Geom::Tri {
             a,
             b,
@@ -1238,23 +1359,19 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f
             vn_tab,
             ..
         } => {
-            let (t, w1, w2) = ray_plane_barycentric(a, b, c, &d);
+            let (t, w1, w2) = ray_plane_barycentric(a, b, c, d);
             let (w1, w2) = (w1.clamp(0.0, 1.0), w2.clamp(0.0, 1.0));
             let w0 = (1.0 - w1 - w2).max(0.0);
-            let e = vertex_e;
             // Smooth shading interpolates the vertex normals (Phong).
             let n = vn_tab.map_or(*n_tab, |vn| {
                 (vn[0] * w0 + vn[1] * w1 + vn[2] * w2)
                     .try_normalize(1e-12)
                     .unwrap_or(*n_tab)
             });
-            (d * t, n, w0 * e[0] + w1 * e[1] + w2 * e[2])
+            (d * t, n, HitWeights::Tri([w0, w1, w2]))
         }
         Geom::Cap {
-            centre_cam,
-            radius,
-            lut,
-            ..
+            centre_cam, radius, ..
         } => {
             let a = d.norm_squared();
             let b = d.dot(centre_cam);
@@ -1267,8 +1384,25 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f
                 centre_cam + (q - centre_cam).normalize() * *radius
             };
             let n_tab = frame.tab_rot_cam * ((p - centre_cam) / *radius);
-            (p, n_tab, octa_lookup(lut, &n_tab))
+            (p, n_tab, HitWeights::Cap)
         }
+    }
+}
+
+/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`; `vertex_e` is its
+/// [`vertex_irradiance`].
+fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f64) -> f64 {
+    let prim = &frame.prims[pid];
+    let surface = &frame.surfaces[prim.surface];
+    let d = Vector3::new(xn, yn, 1.0);
+    let (p_cam, n_tab, weights) = surface_hit(frame, prim, &d);
+    let e_direct = match (weights, &prim.geom) {
+        (HitWeights::Tri([w0, w1, w2]), _) => {
+            let e = vertex_e;
+            w0 * e[0] + w1 * e[1] + w2 * e[2]
+        }
+        (HitWeights::Cap, Geom::Cap { lut, .. }) => octa_lookup(lut, &n_tab),
+        (HitWeights::Cap, Geom::Tri { .. }) => unreachable!("a cap hit is on a cap"),
     };
     let p_tab = Point3::from(frame.tab_rot_cam * p_cam + frame.eye_tab.coords);
     let mut visibility = surface
@@ -1599,6 +1733,9 @@ struct ShadowMask {
     texel: f64,
     /// Lit fraction per texel (row-major, `y` rows).
     lit: Vec<f32>,
+    /// Shadowed lights per texel (bit `i` = light `i`), for the photometric model's
+    /// per-source visibility.
+    bits: Vec<u32>,
 }
 
 /// A shadow receiver: `recv_se3_table`, the plane `z = z0` in that frame, the occluding
@@ -1708,6 +1845,7 @@ impl ShadowMask {
                         ny: 0,
                         texel: SHADOW_TEXEL_M,
                         lit: Vec::new(),
+                        bits: Vec::new(),
                     };
                 };
                 let mut all = vec![0u32; l.nx * l.ny];
@@ -1727,6 +1865,7 @@ impl ShadowMask {
                         .iter()
                         .map(|b| 1.0 - b.count_ones() as f32 * inv)
                         .collect(),
+                    bits: all,
                 }
             })
             .collect()
@@ -1752,6 +1891,42 @@ impl ShadowMask {
         let top = at(i0, j0) * (1.0 - tx) + at(i0 + 1, j0) * tx;
         let bottom = at(i0, j0 + 1) * (1.0 - tx) + at(i0 + 1, j0 + 1) * tx;
         top * (1.0 - ty) + bottom * ty
+    }
+
+    /// Bilinear lit fraction of each light at a table-frame point on the plane:
+    /// `out[i]` for light `i` (left at `1` where the mask has no shadow).
+    fn light_visibility(&self, p_tab: &Point3<f64>, out: &mut [f64]) {
+        if self.bits.is_empty() {
+            return;
+        }
+        let q = self.rot * p_tab.coords + self.recv_se3_table.translation.vector;
+        let fx = (q.x - self.origin[0]) / self.texel - 0.5;
+        let fy = (q.y - self.origin[1]) / self.texel - 0.5;
+        if !(fx >= 0.0 && fy >= 0.0) {
+            return;
+        }
+        let (i0, j0) = (fx as usize, fy as usize);
+        if i0 + 1 >= self.nx || j0 + 1 >= self.ny {
+            return;
+        }
+        let (tx, ty) = (fx - i0 as f64, fy - j0 as f64);
+        let corners = [
+            (self.bits[j0 * self.nx + i0], (1.0 - tx) * (1.0 - ty)),
+            (self.bits[j0 * self.nx + i0 + 1], tx * (1.0 - ty)),
+            (self.bits[(j0 + 1) * self.nx + i0], (1.0 - tx) * ty),
+            (self.bits[(j0 + 1) * self.nx + i0 + 1], tx * ty),
+        ];
+        if corners.iter().all(|(b, _)| *b == 0) {
+            return;
+        }
+        for (li, v) in out.iter_mut().enumerate().take(32) {
+            let shadowed: f64 = corners
+                .iter()
+                .filter(|(b, _)| b & (1 << li) != 0)
+                .map(|(_, w)| w)
+                .sum();
+            *v *= 1.0 - shadowed;
+        }
     }
 }
 
@@ -2283,14 +2458,20 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_shading_is_rejected() {
-        for shading in [Shading::Flat, Shading::Photometric] {
-            let cfg = RenderConfig {
-                shading,
-                ..RenderConfig::default()
-            };
-            assert!(MeshRenderConfig::from_render_config(&cfg, 0.0).is_err());
-        }
+    fn flat_shading_is_rejected_and_photometric_carries_its_config() {
+        let flat = RenderConfig {
+            shading: Shading::Flat,
+            ..RenderConfig::default()
+        };
+        assert!(MeshRenderConfig::from_render_config(&flat, 0.0).is_err());
+        let lit = MeshRenderConfig::from_render_config(&RenderConfig::default(), 0.0).unwrap();
+        assert_eq!(lit.photometric, None);
+        let photometric = RenderConfig {
+            shading: Shading::Photometric,
+            ..RenderConfig::default()
+        };
+        let cfg = MeshRenderConfig::from_render_config(&photometric, 0.0).unwrap();
+        assert_eq!(cfg.photometric, Some(photometric.photometric));
     }
 
     /// Mean and max |error| (px) of the rendered silhouette edge of a large triangle against
@@ -3329,5 +3510,369 @@ mod tests {
             );
             write(&format!("mesh_render_{}.png", id.slug()), &img);
         }
+        // The turned housing, lit and photometric (machined aluminium).
+        let (scene_model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&scene_model, pose, true);
+        for (cfg, name) in [
+            (MeshRenderConfig::default(), "mesh_render_housing_lit.png"),
+            (photometric_cfg(true), "mesh_render_housing_photometric.png"),
+        ] {
+            let mut rng = DeterministicRng::new(1);
+            let img = render_mesh_scene(&cache, wc.render_context(), &cam, &scene, &cfg, &mut rng);
+            write(name, &img);
+        }
+    }
+
+    /// The turned housing on its 240 mm dark platform, tilted 5°, from 0.45 m.
+    fn housing_view(wc: &Workcell) -> (ObjectModel, Isometry3<f64>, Isometry3<f64>) {
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing).clone();
+        let pose = object_pose(wc, 5.0, 20.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.45);
+        (model, pose, cam)
+    }
+
+    fn housing_scene(model: &ObjectModel, pose: Isometry3<f64>, shadows: bool) -> MeshScene<'_> {
+        MeshScene {
+            objects: vec![MeshInstance::new(model, pose)],
+            platforms: vec![(
+                PlatformSpec {
+                    half_x_mm: 120.0,
+                    half_y_mm: 120.0,
+                    thickness_mm: 12.0,
+                    albedo: 0.15,
+                },
+                pose,
+            )],
+            shadows,
+            robot: RobotOccluders::default(),
+        }
+    }
+
+    /// Photometric settings of the housing showcase: machined aluminium under the overhead
+    /// panel, focused at the stand-off.
+    fn photometric_cfg(noise: bool) -> MeshRenderConfig {
+        MeshRenderConfig {
+            photometric: Some(PhotometricConfig {
+                object_material: Some(
+                    crate::photometric::PhotometricMaterialPreset::MachinedAluminum,
+                ),
+                focus_distance_m: 0.45,
+                enable_emva1288_noise: noise,
+                ..PhotometricConfig::default()
+            }),
+            ..MeshRenderConfig::default()
+        }
+    }
+
+    #[test]
+    #[ignore = "timing, run with --release --nocapture"]
+    fn photometric_timing() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, true);
+        let best_of = |f: &mut dyn FnMut()| {
+            (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        for threads in [1, 0] {
+            for (name, base) in [
+                ("lit", MeshRenderConfig::default()),
+                ("photometric", photometric_cfg(true)),
+            ] {
+                let cfg = MeshRenderConfig { threads, ..base };
+                let mut rng = DeterministicRng::new(3);
+                let ms = best_of(&mut || {
+                    std::hint::black_box(render_mesh_scene(
+                        &cache,
+                        wc.render_context(),
+                        &cam,
+                        &scene,
+                        &cfg,
+                        &mut rng,
+                    ));
+                });
+                println!("housing {name}, threads {threads}: {ms:.1} ms");
+            }
+            let cfg = MeshRenderConfig {
+                threads,
+                ..photometric_cfg(true)
+            };
+            let r = Renderer::new(&cache, &cfg);
+            let mut exact_r = Renderer::new(&cache, &cfg);
+            exact_r.photo_exact = true;
+            let frame = r.build_frame(wc.render_context(), &cam, &scene);
+            let build = best_of(&mut || {
+                std::hint::black_box(r.build_frame(wc.render_context(), &cam, &scene));
+            });
+            let shade = best_of(&mut || {
+                std::hint::black_box(r.render_frame(&frame));
+            });
+            let exact = best_of(&mut || {
+                std::hint::black_box(exact_r.render_frame(&frame));
+            });
+            println!("  build {build:.1} ms, shade {shade:.1} ms (exact {exact:.1} ms)");
+        }
+    }
+
+    /// The shading lattice stays within a few grey levels of shading every pixel exactly.
+    #[test]
+    fn photometric_lattice_matches_exact_shading() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, true);
+        let cfg = photometric_cfg(false);
+        let r = Renderer::new(&cache, &cfg);
+        let mut exact_r = Renderer::new(&cache, &cfg);
+        exact_r.photo_exact = true;
+        let frame = r.build_frame(wc.render_context(), &cam, &scene);
+        let lattice = r.render_frame(&frame);
+        let exact = exact_r.render_frame(&frame);
+        // Photo-electrons per 8-bit grey level of the default sensor, compared below full well.
+        let spec = crate::photometric::build_camera_spec(
+            640,
+            480,
+            cache.intrinsics(),
+            cfg.photometric.as_ref().unwrap(),
+        );
+        let per_level = 4095.0 / 255.0 / spec.gain_dn_per_e.value;
+        let full = spec.full_well_e.value;
+        let levels: Vec<f64> = lattice
+            .iter()
+            .zip(&exact)
+            .map(|(a, b)| (a.min(full) - b.min(full)).abs() / per_level)
+            .collect();
+        let mean = levels.iter().sum::<f64>() / levels.len() as f64;
+        let max = levels.iter().copied().fold(0.0, f64::max);
+        let over = levels.iter().filter(|&&l| l > 1.0).count();
+        assert!(mean < 0.02, "mean {mean}");
+        assert!(max < 10.0, "max {max}");
+        assert!(over < 500, "{over} pixels off by more than a level");
+    }
+
+    /// Mean photo-electrons over a pixel box of an exactly shaded photometric frame.
+    fn box_mean(img: &[f64], w: usize, (x, y): (usize, usize), r: usize) -> f64 {
+        let mut sum = 0.0;
+        for yy in y - r..=y + r {
+            for xx in x - r..=x + r {
+                sum += img[yy * w + xx];
+            }
+        }
+        sum / ((2 * r + 1) * (2 * r + 1)) as f64
+    }
+
+    /// Photo-electrons of an exactly shaded photometric frame, without readout.
+    fn photo_electrons(
+        wc: &Workcell,
+        cache: &RayCache,
+        cam: &Isometry3<f64>,
+        scene: &MeshScene<'_>,
+    ) -> Vec<f64> {
+        let cfg = photometric_cfg(false);
+        let mut r = Renderer::new(cache, &cfg);
+        r.photo_exact = true;
+        let frame = r.build_frame(wc.render_context(), cam, scene);
+        r.render_frame(&frame)
+    }
+
+    /// The housing's body and bosses shadow its own flange: object pixels there are darker
+    /// with shadows on than off, while the top of the cap, open to the whole panel, is not.
+    #[test]
+    fn photometric_self_shadow_darkens_occluded_geometry() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        // Without the platform and table in the comparison: object pixels only.
+        let scene = |shadows| MeshScene {
+            objects: vec![MeshInstance::new(&model, pose)],
+            platforms: Vec::new(),
+            shadows,
+            robot: RobotOccluders::default(),
+        };
+        let bare = photo_electrons(
+            &wc,
+            &cache,
+            &cam,
+            &MeshScene {
+                objects: Vec::new(),
+                ..scene(true)
+            },
+        );
+        let lit = photo_electrons(&wc, &cache, &cam, &scene(false));
+        let shadowed = photo_electrons(&wc, &cache, &cam, &scene(true));
+        let on_object = |i: usize| (lit[i] - bare[i]).abs() > 1e-9 * bare[i].max(1.0);
+        let darker = (0..lit.len())
+            .filter(|&i| on_object(i) && shadowed[i] < 0.9 * lit[i])
+            .count();
+        assert!(
+            darker > 200,
+            "only {darker} object pixels darkened by self-shadowing"
+        );
+        assert!(
+            shadowed
+                .iter()
+                .zip(&lit)
+                .all(|(s, l)| *s <= *l + 1e-6 * l.max(1.0))
+        );
+        // The top of the cap, at the image centre, is lit by the whole panel either way.
+        let w = cache.width();
+        let c = (w / 2, cache.height() / 2);
+        let (a, b) = (box_mean(&lit, w, c, 2), box_mean(&shadowed, w, c, 2));
+        assert!((a - b).abs() <= 0.02 * a, "{a} vs {b}");
+    }
+
+    /// The object casts a shadow on the table beside it: the table next to the object is
+    /// darker with shadows on, the table far from it is not.
+    #[test]
+    fn photometric_object_casts_shadow_on_table() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing).clone();
+        let pose = object_pose(&wc, 0.0, 0.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.6);
+        let scene = |shadows| MeshScene {
+            objects: vec![MeshInstance::new(&model, pose)],
+            platforms: Vec::new(),
+            shadows,
+            robot: RobotOccluders::default(),
+        };
+        let bare = photo_electrons(
+            &wc,
+            &cache,
+            &cam,
+            &MeshScene {
+                objects: Vec::new(),
+                ..scene(true)
+            },
+        );
+        let lit = photo_electrons(&wc, &cache, &cam, &scene(false));
+        let shadowed = photo_electrons(&wc, &cache, &cam, &scene(true));
+        // Table pixels: those the object does not cover.
+        let on_table = |i: usize| (lit[i] - bare[i]).abs() <= 1e-9 * bare[i].max(1.0);
+        let darker_table = (0..lit.len())
+            .filter(|&i| on_table(i) && shadowed[i] < 0.9 * lit[i])
+            .count();
+        assert!(darker_table > 500, "{darker_table} shadowed table pixels");
+        let w = cache.width();
+        // A table corner of the frame, far from the object, is unchanged.
+        let corner = (20, 20);
+        let (a, b) = (
+            box_mean(&lit, w, corner, 2),
+            box_mean(&shadowed, w, corner, 2),
+        );
+        assert!((a - b).abs() <= 0.01 * a, "{a} vs {b}");
+    }
+
+    /// Shot noise: the grey-level variance of a uniform patch grows with its signal as the
+    /// EMVA 1288 model predicts (`s² (μ_e + σ_r²) + 1/12`).
+    #[test]
+    fn photometric_readout_noise_follows_shot_noise() {
+        let cfg = PhotometricConfig {
+            enable_dof: false,
+            ..PhotometricConfig::default()
+        };
+        let cache = RayCache::build(&g7_camera(), [64, 64]).unwrap();
+        let spec = crate::photometric::build_camera_spec(64, 64, cache.intrinsics(), &cfg);
+        let info = photometric::FrameInfo {
+            focus_depth_m: None,
+        };
+        let s = 255.0 / 4095.0 * spec.gain_dn_per_e.value;
+        let mut last = 0.0;
+        for mu_e in [8_000.0, 16_000.0, 28_000.0] {
+            let electrons = vec![mu_e; 64 * 64];
+            let mut rng = DeterministicRng::new(11);
+            let img = photometric::read_out(&cache, &cfg, &electrons, &info, 1, &mut rng);
+            let v: Vec<f64> = img.data().iter().map(|&g| f64::from(g)).collect();
+            let m = v.iter().sum::<f64>() / v.len() as f64;
+            let var = v.iter().map(|g| (g - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64;
+            let expected = s * s * (mu_e + spec.read_noise_e.value.powi(2)) + 1.0 / 12.0;
+            assert!(
+                (var - expected).abs() < 0.15 * expected,
+                "μ {mu_e}: variance {var}, expected {expected}"
+            );
+            assert!(var > last);
+            last = var;
+        }
+    }
+
+    /// A photometric frame depends only on its seed: equal for equal seeds at any thread
+    /// count, different for different seeds.
+    #[test]
+    fn photometric_frames_are_deterministic_across_threads() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [320, 240]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, true);
+        let render = |threads, seed| {
+            let cfg = MeshRenderConfig {
+                threads,
+                ..photometric_cfg(true)
+            };
+            let mut rng = DeterministicRng::new(seed);
+            render_mesh_scene(&cache, wc.render_context(), &cam, &scene, &cfg, &mut rng)
+        };
+        let one = render(1, 5);
+        for threads in [2, 3, 8] {
+            assert!(render(threads, 5) == one, "threads {threads}");
+        }
+        assert!(render(1, 6) != one);
+    }
+
+    /// In the photometric model the arm and plate are lit surfaces that cast shadows on the
+    /// workpieces and the table, and receive the workpieces' shadows.
+    #[test]
+    fn photometric_arm_is_lit_and_casts_shadows() {
+        let view = arm_view();
+        let cfg = photometric_cfg(false);
+        let render = |arm: bool| {
+            let mut r = Renderer::new(&view.cache, &cfg);
+            r.photo_exact = true;
+            let frame = r.build_frame(view.wc.render_context(), &view.cam, &view.scene(arm, true));
+            let robot = frame.robot_prims.clone();
+            let mut out = vec![0.0; 640 * 480];
+            let mut scratch = BandScratch::default();
+            r.render_band(&frame, 0, &mut out, &mut scratch);
+            (out, scratch.ids, robot)
+        };
+        let (off, off_ids, _) = render(false);
+        let (on, on_ids, robot) = render(true);
+        let is_robot = |id: u32| robot.contains(&(id as usize));
+        let robot_px: Vec<usize> = (0..off.len())
+            .filter(|&i| all_owned(&on_ids, i, is_robot))
+            .collect();
+        assert!(robot_px.len() > 2_000, "{}", robot_px.len());
+        let lit = robot_px.iter().filter(|&&i| on[i] > 100.0).count();
+        assert!(
+            lit * 2 > robot_px.len(),
+            "{lit} of {} arm pixels lit",
+            robot_px.len()
+        );
+        // Pixels that see the same surface either way but are darker with the arm: its shadow.
+        let shadowed = (0..off.len())
+            .filter(|&i| {
+                sole_owner(&off_ids, i).is_some()
+                    && sole_owner(&off_ids, i) == sole_owner(&on_ids, i)
+                    && on[i] < 0.9 * off[i]
+            })
+            .count();
+        assert!(shadowed > 1_000, "{shadowed} pixels in the arm's shadow");
+        // The arm only removes light, up to the resampling of the workpieces' penumbrae on the
+        // table: the shadow mask's 2 mm texel grid follows the casters' extent, which the arm
+        // enlarges (at most 6 % here, at penumbra edges).
+        assert!(
+            (0..off.len())
+                .filter(|&i| {
+                    sole_owner(&off_ids, i).is_some()
+                        && sole_owner(&off_ids, i) == sole_owner(&on_ids, i)
+                })
+                .all(|i| on[i] <= off[i] * 1.1),
+            "the arm only removes light"
+        );
     }
 }

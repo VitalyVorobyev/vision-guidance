@@ -369,23 +369,29 @@ impl RobotShadowCasters {
         if self.lights.is_empty() {
             return 1.0;
         }
+        let blocked = self.blocked_lights(p, which).count_ones();
+        1.0 - f64::from(blocked) / self.lights.len() as f64
+    }
+
+    /// The panel samples (bit `i` = sample `i`, at most 64) whose segment to the table-frame
+    /// point `p` crosses a capsule or, with [`RobotShadow::All`], the held box.
+    pub(crate) fn blocked_lights(&self, p: &Point3<f64>, which: RobotShadow) -> u64 {
         let held_box = self
             .held_box
             .as_ref()
             .filter(|_| which == RobotShadow::All)
             .map(|b| ((b.box_se3_table * p).coords, b));
-        let blocked = self
-            .lights
-            .iter()
-            .enumerate()
-            .filter(|(li, s)| {
-                self.capsules.iter().any(|c| c.blocks(&p.coords, &s.coords))
-                    || held_box.as_ref().is_some_and(|(p_box, b)| {
-                        segment_hits_box(p_box, &b.lights_box[*li], &b.half_extents)
-                    })
-            })
-            .count();
-        1.0 - blocked as f64 / self.lights.len() as f64
+        let mut bits = 0_u64;
+        for (li, s) in self.lights.iter().enumerate().take(64) {
+            if self.capsules.iter().any(|c| c.blocks(&p.coords, &s.coords))
+                || held_box.as_ref().is_some_and(|(p_box, b)| {
+                    segment_hits_box(p_box, &b.lights_box[li], &b.half_extents)
+                })
+            {
+                bits |= 1 << li;
+            }
+        }
+        bits
     }
 }
 
