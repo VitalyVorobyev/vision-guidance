@@ -768,10 +768,16 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
 #[must_use]
 pub fn format_study_markdown(r: &StudyReport) -> String {
     let mut out = String::new();
+    // The photometric study's arms set their own shading.
+    let shading = if r.config.kind == StudyKind::G7Photometric {
+        "Lit vs Photometric".to_owned()
+    } else {
+        format!("{:?}", r.config.shading)
+    };
     out.push_str(&format!(
-        "Study: `{}` | Tier B ({:?}) | N={} (base_seed={}, stride={})\n\n",
+        "Study: `{}` | Tier B ({}) | N={} (base_seed={}, stride={})\n\n",
         r.config.kind.slug(),
-        r.config.shading,
+        shading,
         r.config.seeds,
         r.config.base_seed,
         r.config.seed_stride
