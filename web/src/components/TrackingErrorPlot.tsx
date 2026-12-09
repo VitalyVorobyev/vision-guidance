@@ -26,6 +26,7 @@ import {
 } from "../lib/objectFollow";
 import type { RunResponse } from "../types/api";
 import { ChartCard, type RefLine, type VRule } from "./ChartCard";
+import { StageTimeCard, hasStageTiming } from "./StageTimeCard";
 
 /** Log plots need a floor: errors of exactly zero (or sub-µm) sit on it. */
 const FLOOR = 1e-3;
@@ -225,6 +226,7 @@ export function TrackingErrorPlot({ run }: { run: RunResponse }) {
           readout={[{ label: "inliers", text: `${fmt(model.inliers[idx], 0)} %`, colour: c0 }]}
           {...common}
         />
+        {hasStageTiming(steps) && <StageTimeCard steps={steps} idx={idx} common={common} />}
       </div>
     </>
   );

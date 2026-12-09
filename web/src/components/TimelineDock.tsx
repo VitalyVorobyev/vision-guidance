@@ -23,6 +23,7 @@ import { familyFlags, runFamily } from "../lib/runFamily";
 import type { RunResponse, StepRecord } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ChartCard, type RefLine } from "./ChartCard";
+import { StageTimeCard, hasStageTiming } from "./StageTimeCard";
 import { TrackingErrorPlot } from "./TrackingErrorPlot";
 
 /** Height of the transport row; the dock never shrinks below it so play controls stay reachable. */
@@ -635,6 +636,7 @@ function Plots({ run }: { run: RunResponse }) {
             {manipCard}
           </>
         )}
+        {hasStageTiming(steps) && <StageTimeCard steps={steps} idx={idx} common={common} />}
       </div>
     </div>
   );
