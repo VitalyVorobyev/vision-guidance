@@ -1,0 +1,634 @@
+# Detecting and following 3D objects
+
+## The question, and the answer in one paragraph
+
+Chapters 5 to 7 guide a camera relative to a flat outline, a four-point target or a seam.
+A workpiece in a cell is usually none of these: it is a solid with holes, steps, domes
+and curved shoulders, it lies somewhere in six degrees of freedom, and the only thing the
+system is given about it is a triangle mesh from a CAD tool. How does the system find
+such an object in an image, measure its full pose, say how well it knows it, and keep a
+camera at a fixed place relative to it while it moves?
+
+The answer used here has four parts. The part is known **only by its mesh**; the mesh is
+turned into a small model of the edges that show in an image. A **classical** detector
+places the model in the first frame by searching over position and yaw on the support
+plane, and a classical **edge tracker** refines the pose in every frame and reports a
+$6\times 6$ covariance. A **learned** model, if one is used, may *propose* where in the
+image to look; it never produces a pose, a depth or a covariance. And when the evidence
+is not clear the system **holds** instead of guessing. This is the rule of chapter 11,
+"learned models propose, classical geometry measures", applied to an object in space.
+
+This chapter describes the whole path, the measured numbers at each step with their
+evidence tier, and what is not done. All numbers here are **tier B** (chapter 4,
+preface): the images are drawn by the project's own renderer from the same CAD
+geometry the tracker matches. Section 10 says what that means for how far they carry.
+
+![Pipeline of the G7 task. Five boxes in a row: Survey, Understand, Detect, Track, Follow. Above Understand an optional proposals box with an arrow labelled narrow, order, exclude. Above Detect an optional appearance check box. Below Understand a box, hold at the survey pose, reached when the result is ambiguous or not found. A dashed arrow from Track back to Detect, labelled lost for three frames, detect again locally.](figures/g7_pipeline.svg)
+
+*Figure 13.1 — The five stages of a G7 run (ADR 0016 and 0017). Dashed boxes are
+optional. Every pose that reaches the controller is measured by classical geometry on image
+edges.*
+
+## From mesh to model
+
+The tracker never reads a CAD mesh directly. It reads an **object model**
+(`vg_core::ObjectModel`, schema `vg-object-model/1`, `crates/vg-core/src/object_model.rs`):
+a compact description of the part in its own frame (origin at the centre of the
+underside, $+Z$ up), without a pose. It is task knowledge, like the part model of
+chapter 6, and may therefore reach perception and control. For parts known only as a
+mesh, `scripts/import_workpiece_mesh.py` builds it from an STL or GLB file. The importer
+is deterministic and writes no file name, path or other provenance. What it produces,
+and why each piece exists:
+
+| Piece | What it is | Why it exists |
+|---|---|---|
+| **Tracker mesh** | at most 4,000 triangles by default (the model budget is 5,000), after welding, crack repair, removal of faces no direction sees, and collapse decimation | gives the hidden-line test and the occluding contours; small enough to rasterise many times per frame |
+| **Crease chains** | edges where the faces meet at a dihedral angle above 40° (but not above 150°, which are export folds), taken from the *full-resolution* mesh, chained and simplified to 0.05 mm | an image shows a crease as an intensity step; taking them from the full mesh keeps them exact, which decimation would not |
+| **Occluding contours** | `occluding_contours`: edge adjacency of the tracker mesh, so that for any camera position the edges where the surface turns away can be found | a smooth shoulder or dome has no crease, yet its outline is the strongest edge in the image, and it moves over the surface with the view |
+| **Render mesh** | `render_mesh`: a finer mesh (24,000 triangles by default) with per-vertex normals, split at creases | the simulator draws this one, so the image does not come from the facets the tracker matches. The tracker never reads it |
+| **`model_tolerance_um`** | the RMS two-sided distance between the tracker mesh and the cleaned full-resolution mesh, combined in quadrature with the chain simplification error | a decimated model does not fit its own image exactly; the tracker widens its residual tests and its covariance by this much instead of declaring every frame degraded |
+| **`yaw_edge_fraction`** | the share of crease-chain length that moves farther than 0.5 mm from every chain when the part turns by $\pm 5^{\circ}$ about $+Z$ | a body of revolution scores 0: most of its edges slide along themselves when it turns, so the yaw is pinned only by a few details. The detector searches such parts more closely (below 0.35) |
+| **Symmetry** | exact cyclic order $n$ about $+Z$, or a *near*-cyclic order | a part with exact $n$-fold symmetry has $n$ indistinguishable poses; a near-symmetric one (six arms, one short tip) has $n$ poses that only a small feature tells apart |
+
+Only edges that show in an image are tracking edges. Creases between faces of the same
+dark material have no contrast and are left out, and so is the outline at the contact
+with the support, whose appearance the part's own cast shadow corrupts. Edges that
+carry a material change record their **polarity**: which side is brighter. The tracker
+accepts only an image gradient of the expected sign.
+
+The built-in models are generated analytically
+(`scripts/build_workpiece_models.py`) rather than decimated, so that creases and
+material boundaries are exact: the `dome_fixture` has 992 triangles and 6 edge chains
+(and an analytic spherical cap whose silhouette is sampled exactly), the
+`bead_snowflake` 3,056 triangles and 286 chains. The public `turned_housing` is the one
+asset that goes through the mesh importer: a deliberately messy STL imported like any
+other part, with 4,000 tracker triangles, 24k render triangles, a model tolerance of
+33 µm and a yaw edge fraction of 0.19 (`docs/dev/status.md`, *Mesh-derived
+workpieces*).
+
+## Cold start: an oriented chamfer search
+
+Before tracking there must be a first pose. The detector (`detect_object_pose`) uses
+what the task knows: the object rests on a support plane of known height, so its pose
+is $(x, y, \psi)$, two positions and a yaw about $+Z$. It does not search roll, pitch or
+height.
+
+**The score.** Take the edge image of the frame (gradient magnitude above a floor, thinned by
+non-maximum suppression) and split its edge pixels into four orientation bins of $45^{\circ}$
+(modulo $\pi$). For each bin compute a chamfer **distance transform** $d_b(\mathbf{u})$:
+the distance, capped at 10 px, from pixel $\mathbf{u}$ to the nearest edge pixel of
+orientation $b$. A hypothesis $h = (x, y, \psi)$ projects a set $S$ of model edge samples
+(every 3 mm along the top-surface chains, plus the occluding contours seen from the
+camera) and scores
+
+$$
+C(h) = \frac{1}{\lvert S\rvert}\sum_{s\in S} \min\Bigl( d_{b(\tau_s)}(\pi_h(\mathbf{p}_s)),\; d_{b(\tau_s)\pm 1}(\pi_h(\mathbf{p}_s)) + 2 \Bigr). \tag{13.1}
+$$
+
+Here $\mathbf{p}_s$ is a sample point, $\tau_s$ the image orientation of its tangent
+under the hypothesis, $b(\tau)$ its orientation bin, and $\pi_h$ the projection. A model
+edge only matches an image edge of nearly the same direction: a neighbouring bin is
+accepted at a penalty of 2 px, a perpendicular one is not. Equation (13.1) is chamfer
+matching (Borgefors 1988) with two additions: a cap, which bounds the damage a missing
+edge can do, and an orientation test, which stops a dense field of unrelated edges from
+scoring well.
+
+**The grid.** Positions are visited every 4 mm in a window around the expected place, and
+yaw in 24 steps per symmetry period. With the default $\pm 40$ mm window that is
+$21\times 21\times 24 = 10{,}584$ hypotheses (arithmetic from the default configuration;
+the benchmark below uses a $\pm 30$ mm window, 6,144 hypotheses). A symmetric part
+needs only one period: the dome's four-fold symmetry is searched over $90^{\circ}$.
+The hypotheses are sorted by $C$, and a non-maximum suppression keeps the best five
+that differ by more than 10 mm or 20° in yaw. Those five are the seeds.
+
+**Refinement and the verdict.** Each seed is refined by the edge tracker (next section).
+Each refined pose is then re-checked against *dense* model samples, one every 2 px of
+projected edge: a sample is **explained** if an image edge of the right polarity lies
+within 1.5 px (plus the model tolerance), otherwise it is a **miss**. Poses are ranked
+by their misses. A near-cyclic model (the snowflake) has every near-symmetric copy of
+the best pose refined and checked explicitly, because the chamfer top five need not
+contain the right one; a model with a weak yaw edge fraction has copies of its best pose
+turned by $\pm 3^{\circ}$ to $\pm 12^{\circ}$ refined and checked in the same way.
+
+The cost is a function of the window, not of the model's detail. Measured on the
+workcell's 640 × 480 wrist image (release build, 12-core Apple M4 Pro, criterion
+medians, 2026-12-08, `cargo bench -p vg-eval --bench g7_hot_paths`; a wall time, so
+no evidence tier applies to the time itself, and the image is tier B):
+
+| Cold start, $\pm 30$ mm window | Wall time |
+|---|---:|
+| `dome_cold` (includes refining the best five) | 55.2 ms |
+| `snowflake_cold` (includes the five near-symmetric copies) | 61.5 ms |
+| `housing_cold` (contours per yaw hypothesis; before the weak-yaw and tolerance work: 136.5 ms) | 217 ms, on a busier machine |
+
+**How often is it right?** `vg-cli g7-cold-start <scenario> --trials 50` places the part
+at 50 seeded random positions (seeds 6700 to 6749, within $\pm 25$ mm, any yaw) and
+takes one image from the start camera. *Right* means within 1.5 mm and 1.0°. **Tier B,
+N = 50 per part:**
+
+| Part | Right | Ambiguous | Confidently wrong | One-sided 95 % bound on confidently wrong |
+|---|---:|---:|---:|---:|
+| `bead_snowflake` | 49 | 1 | 0 | 5.1 % |
+| `dome_fixture` | 47 | 3 | 0 | 5.1 % |
+| `turned_housing` | 50 | 0 | 0 | 5.1 % |
+
+The bound is the Wilson upper limit for zero events in 50 trials, $z^{2}/(N + z^{2})$ with
+$z = 1.645$. It is what 50 trials can support; it is not a measured rate of zero. The
+housing row is the instructive one: with the closer yaw search switched off it had 37
+right and **13 confidently wrong**, all within 0.3 mm of the right position and 2° to
+11° off in yaw. A body of revolution fits a slightly wrong yaw almost as well as the
+right one, and the tracker's search radius does not reach the details that would correct
+it. The rule written into the detector is: a competing yaw a few degrees off must be
+either rejected on unexplained edges or reported as ambiguity, never hidden.
+
+## The edge tracker
+
+Given a prior pose $T_{co}$ (the pose of the object in the camera frame), the tracker
+(`track_object_pose`) is a RAPID-style tracker: the method of Harris and Stennett (1990)
+in the form developed by Drummond and Cipolla (2002). It repeats three steps.
+
+**1. Sample visible edges.** The creases, rims, albedo boundaries, the analytic cap
+silhouette and, where the model has them, the occluding contours are sampled every 6 px
+of projected length, at most 400 samples. A sample is kept only if it is visible: the
+**hidden-line test** rasterises the tracker mesh into a depth buffer at full resolution
+and compares the sample's depth with the buffer at its own pixel. A sample behind a
+wall of the part itself is dropped, not matched to whatever edge lies there.
+
+**2. Search along the normal.** For each sample at image point $\mathbf{u}_0$ with unit
+image normal $\mathbf{n}$ (perpendicular to the projected edge), the intensity is read
+along $\mathbf{u}_0 + s\,\mathbf{n}$ for $s \in [-r, r]$, averaged over three parallel lines
+one pixel apart. The gradient along the line is $g(s)$; candidates are local maxima of
+$\lvert g\rvert$ above 6 DN/px, located to a fraction of a pixel by a parabola, at most
+three, strongest first. An edge with known polarity discards candidates whose gradient
+has the wrong sign. The search is **coarse to fine**: three passes, each re-sampling the
+visible edges at the improved pose, with $r = 20$, 10 and 5 px. Figure 13.2 shows one
+sample's search.
+
+![Two panels. Left: a dashed arc, the projected model edge, lies a few pixels from a solid arc, the edge in the image; short blue lines are the search normals through seven samples and red arrows are the residuals. Right: along one normal, the intensity profile has a strong step to the right of the model edge and a weaker one to the left; the gradient magnitude shows two peaks, the strong one kept as candidate 1.](figures/g7_normal_search.svg)
+
+*Figure 13.2 — The normal search. (a) Each model sample looks along its own normal
+for an image edge; the signed distance to the nearest candidate is the residual
+$r_i$. (b) One search: two gradient peaks above the floor; polarity and distance decide
+which is used. A diagram, not a measurement.*
+
+**3. Solve on SE(3).** Let $\mathbf{x}_i$ be the sample's 3D point in the camera frame at the
+current pose, $\mathbf{J}_i$ the Jacobian of the projection, and
+$\mathbf{g}_i = \mathbf{J}_i^{\top}\mathbf{n}_i$. For a left perturbation of the pose
+$(\delta\mathbf{p}, \delta\boldsymbol\theta)$, $\mathbf{x}_i \mapsto \mathbf{x}_i + \delta\mathbf{p} +
+\delta\boldsymbol\theta\times\mathbf{x}_i$, so the residual $r_i$ (distance along
+$\mathbf{n}_i$ to the nearest candidate) is linear in the update with the row
+
+$$
+\mathbf{a}_i = \bigl[\;\mathbf{g}_i^{\top},\;\; (\mathbf{x}_i\times\mathbf{g}_i)^{\top}\;\bigr],
+\qquad
+\Bigl(\sum_i w_i\,\mathbf{a}_i^{\top}\mathbf{a}_i\Bigr)\,\delta\boldsymbol\xi = \sum_i w_i\,\mathbf{a}_i^{\top}r_i. \tag{13.2}
+$$
+
+The weights $w_i$ come from iteratively reweighted least squares with a robust scale
+$\hat\sigma = \max(1.4826\,\mathrm{median}\lvert r_i\rvert,\ 0.35\ \mathrm{px})$: a Huber
+weight on the first iteration (threshold $1.5\hat\sigma$; Huber 1964) and Tukey's
+biweight afterwards ($w = (1 - (r/4.685\hat\sigma)^2)^2$, zero beyond). The biweight
+gives a wrong candidate, such as the edge of a neighbouring part, no influence at all.
+There are six Gauss–Newton iterations per pass, and the step is limited to 2 cm and
+about 10°.
+
+**Hidden-line removal and the state.** The tracker reports `Tracked`, `Degraded` or
+`Lost` from the share of samples with positive weight (the inlier ratio) and the
+weighted residual: below 0.35 inliers, or fewer than 40 visible samples, is `Lost`;
+below 0.6 inliers or above 0.5 px residual (widened by the model tolerance) is
+`Degraded`.
+
+### How honest is the covariance?
+
+The solve also gives $\mathbf{H} = \sum_i w_i \mathbf{a}_i^{\top}\mathbf{a}_i$. If the residuals
+were independent with variance $\hat\sigma^{2}$ the pose covariance would be
+$\hat\sigma^{2}\mathbf{H}^{-1}$. They are not independent: neighbouring samples on one
+edge see the same blur and the same shadow. The reported covariance is therefore
+
+$$
+\boldsymbol\Sigma = \kappa\,\hat\sigma^{2}\,\mathbf{H}^{-1} + \boldsymbol\Sigma_{\text{floor}},
+\qquad \kappa = 4, \tag{13.3}
+$$
+
+in the camera frame with the left-perturbation convention
+$p = \hat p + \delta p$, $R = \mathrm{Exp}(\delta\theta)\hat R$.
+$\hat\sigma^{2}$ is the weighted residual variance on $\sum w - 6$ degrees of freedom, and
+$\boldsymbol\Sigma_{\text{floor}}$ is an accuracy floor at the object's origin of 0.25 mm and
+$0.1^{\circ}$, widened by the model tolerance, for the bias that image noise does not
+reveal. The factor $\kappa$ was calibrated by Monte Carlo NEES, not chosen by hand: the
+mean of $\boldsymbol\epsilon^{\top}\boldsymbol\Sigma^{-1}\boldsymbol\epsilon$ over many noise
+seeds should be near the dimension, 6 (chapter 9).
+
+| Check | Result | Tier, N |
+|---|---|---|
+| Mean pose NEES, tracking from a 3 mm / 3° prior | 4.0 (dome), 6.8 (snowflake); ideal 6 | B, 24 noise seeds |
+| Error of that tracking | dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003° | B, one seed |
+| Mean NEES of the filter during following | 0.54 (dome conveyor), 5.16 (snowflake), 1.06 (occlusion), 1.14 (fast), 0.22 (housing) | B, one seed each |
+
+The dome's tracker covariance is somewhat conservative (4.0 against 6), the snowflake's
+slightly optimistic (6.8). The filter's NEES while following is below 1 for the dome:
+the covariance it is given is larger than the error needs. These are consistent with an
+honest covariance of the right order, not with a calibrated one; the snowflake figure
+says it can err in the other direction. They are the numbers of a simulator that draws
+the image from the model being matched, and the floor is where that would show first on a real
+camera. The depth along the optical axis is the weakest direction from one camera, and
+the covariance reports it as the weakest.
+
+## Verification and ambiguity: when to refuse
+
+The detector returns `ambiguous` unless **all** of the following hold:
+
+- the best refined pose tracks cleanly (`Tracked`, not `Degraded`): a fit that sits in a
+  local minimum near the object is not a confident detection;
+- the best *distinct* runner-up leaves at least $G = 6$ more dense samples unexplained
+  than the best does. Distinct means not related to the best by one of the model's
+  symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw model).
+
+For exact symmetry this is automatic: the four dome poses $90^{\circ}$ apart are the same
+detection, so they are never each other's runner-up. The follower fixes which copy it
+follows at lock-on, and the filter unwraps later measurements to the copy nearest its
+prediction, so the goal does not jump. For the snowflake the near-symmetric copies *are*
+runners-up, and only the short tip separates them. On the snowflake turntable preset
+there were 0 symmetry flips (tier B, one seed).
+
+An ambiguous result is delivered as an observation that carries no pose: the robot holds
+and, depending on the stage, tries again. It never moves on a guess. This is the same
+posture as chapter 10's hold and stop, applied to identity: a wrong pose costs more than
+a late one.
+
+## Clutter: Survey, Understand, Detect, Track, Follow
+
+The cold start above assumes the target is alone and near a known station. On a real
+table several parts lie around, some of them lookalikes, and the target can be anywhere.
+Two questions come before metric tracking: **which part** is the target and **roughly
+where**. These are what learned perception is good at and what CAD-edge matching is weak
+at, and they are exactly where a learned model has the least business in the metric
+loop (ADR 0017). The contract is the five stages of figure 13.1:
+
+1. **Survey.** The run starts at a pose straight above the station, 0.55 m above the
+   support plane, with the assumed hand-eye. The first wrist frame is the survey frame.
+   A straight-down wrist camera reaches about 0.60 m on the UR5e (0.65 m fails inverse
+   kinematics); at 0.55 m the frame covers about $338\times 254$ mm of the support plane.
+   The $600\times 500$ mm table would need about 1.08 m, so **the survey covers the
+   target region and its surroundings, not the table**.
+2. **Understand.** One pass on that frame returns a pose and an outcome `Found`,
+   `Ambiguous` or `NotFound`.
+3. **Detect.** The found pose is refined by the tracker on the survey frame and delivered
+   as an ordinary pose observation; the filter initialises from it.
+4. **Track** and 5. **Follow** are unchanged. Re-detection after a loss stays local.
+
+When the outcome is `Ambiguous` or `NotFound`, the robot **holds at the survey pose**
+and may re-survey. The understand stage is **not free in simulated time**: its result is
+delivered after a modelled latency, `proposer + 4.5 ms per 1000 hypotheses + 4 ms per
+refined hypothesis`, calibrated against single-thread release wall time on the
+development machine. The cost is modelled, not measured per run, so the runs stay
+deterministic; the measured wall time is logged beside it.
+
+**The classical baseline.** With no proposals, the stage runs the chamfer search of the
+previous sections over the whole survey footprint less a 20 mm margin (about
+$\pm 149\times\pm 107$ mm), the same 4 mm grid, 97,200 hypotheses, and refines the top 12
+instead of 5, since the region holds several objects. That takes 463 to 470 ms single
+thread (modelled latency 0.485 s). It is the honest, efficient classical arm, not a
+straw man.
+
+### The proposal plug point
+
+A **proposal** (`vg_core::ObjectProposal`) is one region for one part instance: an
+axis-aligned pixel box, optionally a polygon and a part label, a confidence, and
+provenance (provider, model version, licence, measured wall time). It has no pose.
+
+*What a proposal may do:*
+
+- **restrict the search**: only hypotheses whose projected model centre falls in the
+  central half of the box are scored;
+- **order the search**: proposals are tried in confidence order;
+- **exclude by label**: a proposal labelled as another part is skipped.
+
+*What a proposal may not do:*
+
+- **produce a pose, a depth or a covariance.** The pose always comes from the classical
+  refinement on image edges;
+- **override verification.** A proposal whose best fit fails the dense check or is
+  ambiguous inside it is rejected; when none verifies, the outcome is `Ambiguous` or
+  `NotFound` and the robot holds;
+- **enter the control path.** The controller sees an ordinary pose observation.
+
+Every proposal and its fate (`Chosen`, `RejectedLabel`, `RejectedVerification`,
+`NotTried`) is written to the log. There are three sources: `none` (the classical
+baseline), `simulated` (truth-derived boxes with controlled miss, confusion and noise
+rates, labelled `truth_perturbed_sim` with no model name, so that it can show what a
+proposer of a stated quality would buy and never counts as a model result) and `frozen`
+(replay of a file written by a real model offline, under the protocol of chapter 11; a
+frame with no entry gets no proposals, never a fallback). Distractor truth reaches only the
+renderer, the simulated proposer and the scoring; perception is told neither how many
+parts there are nor what they are.
+
+With proposals configured the stage searches **only** inside them. This is a design
+choice that keeps a proposer's failures visible, and it has a measured cost: without a
+twin in view, a simulated proposer that misses 10 % of instances finds the target in
+178 of 200 scenes against 196 for the classical search (**tier B, N = 200**, paired sign
+test $p = 0.001$), because a missed target is never searched.
+
+### The failure that geometry cannot fix
+
+Tier B, N = 200 survey frames (`vg-cli g7-scene-study --scenes 200 --threads 1`, scenes
+9100 to 9299; right means within 5 mm and 5°, the accuracy of a survey frame at 0.55 m).
+The table is the **dome** among distractors: a 0.85-scale dome, a bead snowflake and,
+in the first row, a **same-geometry twin with a brighter finish** (albedo $\times 1.5$).
+
+| Classical search | Found correct (Wilson 95 %) | Wrong object | Ambiguous |
+|---|---|---:|---:|
+| with the brighter twin in view | 4/200 [0.8, 5.0] % | 53 | 143 |
+| twins dropped (control) | 196/200 [95.0, 99.2] % | 0 | 4 |
+
+The search fails on **identity, not on clutter**. The size variant and the snowflake are
+rejected by verification, since their edges do not fit the model. The twin has the
+target's geometry, so it fits as well as the target does, and it is chosen when its
+edges are stronger. More hypotheses would not help; the information is not in the
+geometry. A cheap way to see this: in a 40-scene pilot with a *darker* twin the same
+search was right on 32 of 40, ambiguous on 8 and wrong on 0, so the twin's finish
+decided between holding and following the wrong part.
+
+### The appearance identity check
+
+What does tell the twin apart is its appearance. `vg_perception::appearance` compares
+the part at a refined pose with a **teach image**: one image of the target alone at the
+station, which is the operator's one-time input. The model is rasterised at the pose
+(z-buffer), each material's region is **eroded by 3 px** so that no edge or material
+boundary is sampled, and the pixels are looked up in the image through the distorted camera
+model. Per material the check keeps the mean intensity $m$, the interquartile spread
+$q$ and the mean gradient magnitude $\gamma$, and compares them with the teach signature
+as log ratios,
+
+$$
+\lvert\ln (m/m^{*})\rvert \le 0.25,\qquad
+\lvert\ln (q/q^{*})\rvert \le 0.5,\qquad
+\lvert\ln (\gamma/\gamma^{*})\rvert \le 0.45, \tag{13.4}
+$$
+
+for every material with at least 150 eroded pixels in the teach image. A candidate that
+shows such a material with fewer pixels fails: it cannot be verified, so the robot must
+not follow it. The check drops refined poses *before* the ranking and the ambiguity gap,
+so a twin that fails the check can no longer make the target ambiguous. The bounds were
+chosen on the development scenes. A *brightness-only* mode keeps just the pooled mean:
+the weakest useful statistic.
+
+The measured result is in the next section, because it is the comparator against which
+the learned proposer was judged.
+
+## What learned proposers bought
+
+The question of the track: **is a learned proposer needed once the classical appearance
+check exists?** The study is pre-registered: the design and the gate were committed
+before any held-out proposal was exported, and the held-out manifests' time stamps say
+the same (`docs/research/g7-scene-identity-study.md`). The order rests on time stamps
+and commit order, as in chapter 11.
+
+**Design.** 400 scenes per condition (seed 9100 upward), split by index parity into 200
+development and 200 held-out scenes. Three conditions with the same seeds: the brighter
+**twin**; the **twins dropped** control; and a **marked** twin with the *target's* finish
+plus printed stripes on the cap (12 mm period), so that mean brightness cannot tell them
+apart. Every method gets the same operator input, the one teach image. The learned
+arms: SAM 2.1 Hiera tiny finds every part instance (a $12\times 9$ grid of points);
+DINOv3 ViT-S/16 or PE-Core-S/16 names the instance most like the teach instance; and an
+**intensity control** names it with the plain statistics of the appearance check, so
+that a gain from the learned feature can be told from a gain from the segmenter. The
+labelled proposals are boxes, and the classical detector still refines and verifies
+inside them.
+
+**Gate**, per learned arm and condition, against the strongest classical method with the
+same input (classical search plus the *full* appearance check): all three must hold.
+(a) Fewer failures, by a paired exact one-sided sign test on the discordant scenes,
+$p < 0.05$. (b) The upper end of the 95 % interval of the mean position error of correct
+finds at most 0.1 mm above the comparator's mean. (c) No more confidently wrong scenes
+than the comparator's one-sided 95 % upper bound (1.3 % of 200, 2.7 scenes). Twelve gate
+tests; a Holm correction is reported and would change nothing.
+
+**Result.** Held-out, found correct of 200 (**tier B, N = 200 per condition**, release,
+2026-12-08; Rust understand stage single thread):
+
+| Arm | brighter twin | twins dropped | marked twin | modelled latency |
+|---|---:|---:|---:|---:|
+| classical search | 3 (57 wrong object) | 197 | 19 (29 wrong object) | 0.485 s |
+| + brightness check | 188 (8 wrong) | 197 | 19 | 0.509 s |
+| **+ full check** (comparator) | **196** (0 wrong) | **198** | **199** | 0.509 s |
+| simulated oracle (truth-derived, not a model) | 197 | 200 | 197 | 0.213 s |
+| SAM 2.1 + DINOv3 | 192 (5 wrong) | 199 | 197 | 1.57 to 1.87 s |
+| SAM 2.1 + PE-Core | 190 (7 wrong) | 199 | 197 | 1.71 to 2.08 s |
+| SAM 2.1 + intensity control | 197 | 199 | 197 | 1.15 to 1.28 s |
+
+![Grouped bar chart of the held-out found-correct count of 200 in three conditions for six arms. Brighter twin: classical 3, brightness check 188, full check 196, SAM 2.1 with DINOv3 192, with PE-Core 190, with intensity control 197. Twins dropped: 197, 197, 198, 199, 199, 199. Marked twin: 19, 19, 199, 197, 197, 197.](figures/g7_identity.svg)
+
+*Figure 13.3 — Found correct of 200 on held-out survey frames, tier B. Typed from
+`docs/dev/status.md` by `book/scripts/make_figures_ch13.py`.*
+
+**All twelve gate tests fail**; the smallest one-sided $p$ is 0.50 (for example 3 failures
+for DINOv3 with the full check against 4 for the comparator: 4 discordant scenes in the
+learned arm's favour, 3 against, $p = 0.50$). Against the classical search alone the
+check is the large effect: from 3 to 196 of 200 with the brighter twin, and from 19 to
+199 with the marked twin. The verdict at tier B:
+
+- **The classical check removes the identity failure.** A brightness-only check fixes
+  the brighter twin (188) but does nothing for the marked one (19): the texture
+  statistics are needed, and three per-material numbers suffice here.
+- **The learned identity feature adds nothing over plain statistics.** On the brighter
+  twin DINOv3 and PE-Core named the twin first in 5 and 7 scenes; the intensity control
+  in none. What the proposer arms do contribute is the segmenter's instance regions:
+  with any identity rule, the classical search inside a region takes 60 to 70 ms instead
+  of about 470 ms.
+- **Learned without the check is confidently wrong more often** than the comparator on
+  the brighter twin (6 and 8 against an upper bound of 2.7), failing the gate on (c)
+  as well as (a). Adding the check repairs that.
+- **Latency.** The proposers' measured CPU time is 1.1 to 2.0 s per frame, larger than the
+  whole classical search it saves (about 0.45 s). Pose error is unchanged by any arm
+  (0.93 to 0.94 mm with a twin, 1.06 to 1.09 mm without). In the closed loop the
+  `g7_clutter_learned` survey result arrives 1.7 s after capture, older than the
+  follower's default 1 s dropout limit, which would stop the controller; the preset
+  raises the limit to 2.5 s.
+
+The study states what would have to be true for a learned proposer to win: a failure of
+the comparator that the proposer does not share (an appearance shift from lighting,
+specular highlights or dirt; a marking whose mean, spread and gradient match, such as
+text; or heavy occlusion, which leaves the chamfer search no candidate on the target);
+a survey the classical search cannot cover cheaply (the search cost grows with the
+area, a segmenter's does not); a proposer cheaper than about 0.4 s end to end; or a
+better identity feature than global descriptors of a masked crop. Each is a different
+condition, at tier C first. **This is a negative result at tier B on one scene
+family**, with models run on a CPU; it does not say that learned proposers are useless,
+only that this one, on these images, is not needed.
+
+## Following: filter, feedforward and loss
+
+The pose observation reaches the controller like any other (chapters 8 and 9). Briefly:
+
+- A **constant-velocity error-state Kalman filter on SE(3)** fuses each measurement at its
+  *capture* time, drops out-of-order frames, gates on the normalised innovation
+  (the $\chi^{2}_{6}$ quantile at 0.999, 22.5) and unwraps symmetric copies. It predicts
+  the pose and twist to the control time.
+- The follower commands **PBVS on the predicted goal plus velocity feedforward**: the
+  twist the camera needs to move rigidly with the object. Without it a proportional law
+  lags by $v/\lambda$. The derivation and the paired study (feedforward wins 10 of 10
+  seeds) are in the section "Following a moving 3D object" of
+  [chapter 5](ch05-visual-servoing.md).
+- On a missing measurement the controller **coasts** on the prediction for at most
+  `max_coast_s` (0.30 s by default), then **holds**, and latches `Stopped` after
+  `max_dropout_s` (1 s). After 3 lost frames the perception goes back to detecting,
+  locally; in a cluttered scene the appearance check is the option that would make that
+  re-detection safe against a nearer lookalike (backlog `U3`, `F5`: not done).
+- The error is scored **at the workpiece**, not at the camera: a camera-position error
+  would multiply any rotation error by the 0.32 m stand-off.
+
+Measured follow errors at the workpiece, **tier B, one seed each** (preset seeds, release,
+`vg-cli regress`, 2026-12-08; steady state from lock-on plus 2 s):
+
+| Scenario | Motion | Follow RMS | NEES |
+|---|---|---|---:|
+| `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.213 mm / 0.231° | 0.54 |
+| `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.580 mm / 0.493° | 5.16 |
+| `g7_occlusion_reacquire` | 60 % of the image covered for 0.6 s | 0.527 mm / 0.286° | 1.06 |
+| `g7_dome_fast_motion` | 60 mm/s, 30°/s | 0.401 mm / 0.207° | 1.14 |
+| `g7_housing_turntable` | imported mesh, 10 mm/s, 10°/s, 4° wobble, 0.45 m | 0.208 mm / 0.198° | 0.22 |
+| `g7_clutter_proposals` | cluttered table, simulated labelled proposal | 0.58 mm / 0.16° | 0.72 |
+| `g7_clutter_learned` | cluttered table, frozen SAM 2.1 + DINOv3 proposal | 0.75 mm / 0.22° | 1.10 |
+| `g7_clutter_classical` | cluttered table, classical search only | 173.6 mm / 35.8° (the wrong part) | — |
+
+In the occlusion preset the occluder hides the part for 18 lost frames; the controller
+coasts at most 0.62 s, the part is re-acquired on the first clear frame, and no false
+lock occurs. The classical clutter preset **fails its gate on purpose**: in this seed
+the search picks the brighter twin and the robot follows the wrong part with a
+confident pose. It is kept as a negative result, like the calibration-mismatch case of
+chapter 5. Other seeds of that preset are ambiguous and hold at the survey pose. Each
+row is a single seed, an illustration of a mechanism, not a statistic.
+
+## Runtime
+
+Measured on one machine: 12-core Apple M4 Pro (8 performance, 4 efficiency cores),
+release build, criterion medians, 2026-12-08, other jobs on the machine so that all-core
+cells carry a few percent of noise. 640 × 480 wrist image with 2 × 2 supersampling and
+cast shadows (`cargo bench -p vg-eval --bench g7_hot_paths`). Wall times are
+measurements, not simulated time (the book keeps the two apart, chapter 8).
+
+| Stage | `dome` | `snowflake` | `housing` |
+|---|---:|---:|---:|
+| Track, one frame | 2.60 ms | 1.61 ms | 4.38 ms (5.08 ms on a busier machine) |
+| Detect, cold start, $\pm 30$ mm window | 55.2 ms | 61.5 ms | 217 ms (busier machine) |
+| Render, one thread | 17.4 ms | 16.2 ms | 90.3 ms (24k render triangles) |
+| Render, all cores (as the presets run) | 2.98 ms | 2.95 ms | 19.2 ms |
+
+A whole 10 s preset run (300 frames, including writing the log) takes 1.93 s for the dome
+and 1.69 s for the snowflake. The classical survey-wide search takes 463 to 470 ms
+single-thread; inside proposals it takes 60 to 70 ms. The tracker is a per-frame CPU
+workload (a hidden-line raster, a few hundred one-dimensional searches and a $6\times 6$
+solve per iteration) that suits the intended embedded processor's budget on paper, **but
+it has not been profiled on that device**, as chapter 12 states for everything else.
+Most of the tracker's time was in the rasteriser testing every pixel of each triangle's
+bounding box; testing each row only over its conservative span made the dome track 82 %
+faster (14.2 to 2.6 ms) with bit-identical output.
+
+## In the Studio
+
+Open the Studio (`vg-server` and the web app) and choose a `g7_*` showcase. A strip
+labelled **Detect · Track · Follow** names the phase and its evidence. What to look at:
+
+- **`g7_dome_conveyor_wobble`.** In the 3D view the detection leaves faint wireframe
+  hypotheses for 0.6 s; the true path is solid and the estimated path dashed; the
+  ellipsoid is the $3\sigma$ position uncertainty drawn $\times 5$; the goal camera
+  and the camera-to-goal error (drawn $\times 10$) show what the follower is chasing.
+  Run it once with and once without feedforward and the other camera path appears as a
+  ghost. The wrist image outlines the hypotheses with their fit.
+- **`g7_snowflake_turntable_tilt`.** Watch the detection margin: the snowflake is the
+  case where the detector says ambiguous or picks one of six arms, and the tip decides.
+- **`g7_occlusion_reacquire`.** The occluder appears as a dark pane in the camera's
+  view. The strip shows the coast time, the controller holding, and the first
+  re-acquired frame.
+- **`g7_housing_turntable`.** A part imported from a mesh: its smooth outline is an
+  occluding contour that moves over the surface as it turns.
+- **`g7_clutter_classical`, `g7_clutter_proposals`, `g7_clutter_learned`.** Run the
+  classical one and its `Understand` cell and the verdict chip say `wrong part` (this
+  seed); the proposals one says `right part`; the learned one shows the proposal
+  outlines with their labels, the model, its version and its licence, and the measured
+  proposer time. The wrist survey frame is held until the result arrives plus 1 s. The
+  verdict chip uses truth for scoring only.
+
+The Studio view is a consumer of the logged run: it does not measure anything. The
+strip, overlays and chip were looked at in a browser, not measured.
+
+## Limitations
+
+- **A known support plane, and a yaw search only.** The cold start searches $(x, y,
+  \psi)$ on a plane of known height. It does not search roll, pitch or height; a part that
+  lies tilted or stacked would not be found. The tracker is 6-DoF once it has a start.
+- **The wrist camera only.** Everything here uses the eye-in-hand camera. A static
+  (eye-to-hand) camera watching the table is the next step in the roadmap, and is not
+  implemented. It is also the way to cover the whole table (backlog `F31`: the survey
+  frame covers 338 × 254 mm of the table, one survey frame's coverage, and a raster of
+  survey poses is not built).
+- **Tier B.** The model that draws the image is the model that is matched. On the
+  imported housing the image comes from a finer mesh than the tracker's, which is the
+  honest part of the test, but manufacturing deviation, real materials, real optics and
+  lighting are outside it. Tier C renders of the full-resolution meshes are the next
+  measurement (backlog `F26`, roadmap `U6`). A real image would test the thresholds of
+  the appearance check, which were chosen on simulated frames.
+- **A cast-shadow bias** in the tracker grows below about 72° camera elevation (`F26`;
+  with shadows off the dome error drops from about 0.2 mm to 0.01 mm). The presets look
+  down at 80°.
+- **No depth sensor, no fiducials.** The pose comes from one monocular image of model
+  edges. The depth along the optical axis is the weakest direction and the covariance
+  says so. Nothing is attached to the part.
+- **Identity beyond the teach image.** The appearance check needs the part in view and
+  one taught image under similar lighting. It is not yet used for re-acquisition after a
+  loss (`U3`, `F5`).
+- **A learned 6D-pose model has not been run** (`F27`). The proposer that was run is a
+  region proposer with a one-shot identity head; the study is on one scene family, CPU
+  float32, with one of the two models (DINOv3) under a custom licence that restricts some uses.
+- **Single seeds in the preset table; single machine in the timings.** The feedforward
+  study (10 seeds) and the cold-start study (N = 50 per part) are multi-seed; the
+  presets are not.
+
+## References
+
+The edge tracker follows Harris and Stennett (1990) and the formulation of Drummond and
+Cipolla (2002). Chamfer matching is due to Borgefors (1988). The robust loss is Huber
+(1964), with Tukey's biweight. NEES and gating: Bar-Shalom, Li and Kirubarajan (2001).
+The models of the proposer study: Ravi et al. (2024, SAM 2) and the DINOv3 and
+Perception Encoder reports; FoundationPose (Wen et al. 2024) is the 6D-pose model that
+the roadmap names as a second proposer and that has not been run. Full entries in
+[chapter 15](ch15-references.md). Project documents:
+`docs/dev/adr/0016-3d-object-model-tracking-and-following.md` (with its addenda on
+workpiece identity, mesh-derived models, model tolerance and weak yaw),
+`docs/dev/adr/0017-scene-understanding-before-metric-tracking.md`,
+`docs/research/g7-scene-identity-study.md` and the G7 sections of `docs/dev/status.md`.
+
+## Exercises
+
+1. Derive the rotational half of the row in equation (13.2): starting from
+   $\mathbf{x}\mapsto\mathbf{x}+\delta\boldsymbol\theta\times\mathbf{x}$, show that
+   $\mathbf{n}^{\top}\mathbf{J}(\delta\boldsymbol\theta\times\mathbf{x}) =
+   (\mathbf{x}\times\mathbf{J}^{\top}\mathbf{n})^{\top}\delta\boldsymbol\theta$.
+2. Count the hypotheses of the cold start for a $\pm 25$ mm window, and for the
+   survey footprint $\pm 149\times\pm 107$ mm. Using 4.5 ms per 1000 hypotheses, what
+   share of the 0.485 s modelled latency is search and what share refinement
+   (12 refinements at 4 ms)?
+3. To first order, and ignoring the floor of equation (13.3), by what factor does the mean
+   NEES change if $\kappa$ is set to 1? If 4.0 was measured for the dome at $\kappa = 4$,
+   what would it have been at $\kappa = 1$, and what does that say about the covariance?
+4. Reproduce the 5.1 % bound for 0 confidently wrong in 50 trials from
+   $z^{2}/(N+z^{2})$. What is it for 0 in 100? Compare with the rule of three, $3/N$.
+5. Verify the one-sided exact sign test of the first gate row: 4 discordant scenes for
+   the learned arm and 3 for the comparator give $p = 0.50$. How many discordant scenes,
+   all in the learned arm's favour, would give $p < 0.05$?
+6. Equation (13.4) bounds three log ratios. The marked twin's spread differs by about
+   $+0.78$ and its texture by about $+0.6$ at a gain near 0 (study, development
+   scenes). Which of the three checks rejects it, and why does a brightness-only
+   check not?
+7. A survey result arrives 1.7 s after capture and the follower's dropout limit is 1 s.
+   Describe what the controller does, and why raising the limit to 2.5 s changes only
+   the learned preset's lock-on. Which assumption of the filter does a 1.7 s old
+   measurement stretch?
+8. Run `vg-cli run g7_clutter_classical --seed 776` and read the log's `scene` record.
+   Which hypothesis won, how many were tried, and how many misses separate the
+   runner-up? Which stage would have to change to avoid the wrong part: the search,
+   the verifier or the identity check?
+9. Design question: the cold start does not search roll and pitch. Describe a part
+   placement on the support plane for which this is wrong, and what the detector would
+   report. What would you add to the verdict so that it refuses rather than follows?

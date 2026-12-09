@@ -427,7 +427,7 @@ Coordinate frames, rotations and rigid transforms: Corke (2017), part I. Twists 
 adjoint: Lynch and Park (2017), chapter 3; note that they order twists angular part
 first, the opposite of this book. Hand-eye calibration as a problem: Tsai and Lenz
 (1989). Camera calibration: Zhang (2000); Hartley and Zisserman (2004). Full entries in
-[chapter 14](ch14-references.md).
+[chapter 15](ch15-references.md).
 
 ## Exercises
 

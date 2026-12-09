@@ -305,7 +305,7 @@ observed; it bounds how long the error lasts.
 
 The baseline run prints `success=false`. That is a defect of the scenario, not a
 finding: the baseline carries the gate of the closed-loop run (1.0 mm RMS) and can
-never pass it (chapter 13).
+never pass it (chapter 14).
 
 ## Following a seam on a curved surface
 
@@ -533,7 +533,7 @@ run completed, not that 14.8 mm is acceptable.
 - An **E5** scenario: the camera view shows the stripe with the detected seam point,
   the 3D scene the triangulated profile at each step and the estimated normal. On the
   E5 scenarios the *Perturb* controls for a dropout window and for a disturbance of
-  the part have **no effect**: the laser runner reads neither (chapter 13).
+  the part have **no effect**: the laser runner reads neither (chapter 14).
 
 ## Limitations and failure modes
 
@@ -575,7 +575,7 @@ Steger (1998). Related constraint-based task specification and bounded-deviation
 path following include eTaSL/eTC (Aertbeliën and De Schutter 2014) and BoundMPC
 (2025); recent industrial seam and surface-scanning work includes TAWP (2026) and
 curvature-adaptive freeform scanning (2026). Full entries in
-[chapter 14](ch14-references.md). Project documents:
+[chapter 15](ch15-references.md). Project documents:
 `docs/dev/adr/0003-visual-control-and-safety-policy.md` and the E5 section of
 `docs/dev/status.md`.
 

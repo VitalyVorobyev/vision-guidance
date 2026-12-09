@@ -410,7 +410,7 @@ The pinhole model, the camera matrix and plane-induced geometry: Hartley and Zis
 (2004). The distortion model: Brown (1971). Calibration of intrinsics from views of a
 plane: Zhang (2000). Signed distance functions as used for the shapes are a standard
 tool of computer graphics; no specific source is needed for the simple forms used here.
-Full entries in [chapter 14](ch14-references.md).
+Full entries in [chapter 15](ch15-references.md).
 
 ## Exercises
 

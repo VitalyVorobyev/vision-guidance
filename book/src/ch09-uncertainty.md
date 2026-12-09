@@ -498,7 +498,7 @@ Propagation of covariance through geometric computations: Hartley and Zisserman
 gain: Kalman (1960). Active view planning and image-quality-driven inspection
 trajectory generation (Zeng et al. 2020; *Int. J. Adv. Manuf. Technol.* 2024) are
 natural extensions once task covariance is calibrated. Full entries in
-[chapter 14](ch14-references.md). Project documents:
+[chapter 15](ch15-references.md). Project documents:
 `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and the "Known
 limitations" section of `docs/dev/status.md`.
 

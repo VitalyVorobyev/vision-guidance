@@ -226,6 +226,27 @@ context.
   feature-following inspection." *Neural Processing Letters* / Springer, 2026.
   [doi:10.1007/s11063-026-11860-3](https://doi.org/10.1007/s11063-026-11860-3).
 
+## 3D object detection and tracking (chapter 13)
+
+Classical model-based methods used by the G7 tracker and detector. DOIs were checked
+against Crossref when this chapter was written. The learned models of the proposer study
+are listed under chapter 11 above (SAM 2.1, DINOv3, Perception Encoder; FoundationPose
+was not run).
+
+- G. Borgefors. "Hierarchical chamfer matching: A parametric edge matching algorithm."
+  *IEEE Transactions on Pattern Analysis and Machine Intelligence* 10(6), 1988,
+  pp. 849–865. DOI [10.1109/34.9107](https://doi.org/10.1109/34.9107).
+  — Distance-transform edge matching, equation (13.1).
+- T. Drummond and R. Cipolla. "Real-time visual tracking of complex structures."
+  *IEEE Transactions on Pattern Analysis and Machine Intelligence* 24(7), 2002,
+  pp. 932–946. DOI [10.1109/TPAMI.2002.1017620](https://doi.org/10.1109/TPAMI.2002.1017620).
+  — Model-based tracking by normal search on projected edges, with robust estimation on
+  the pose manifold.
+- C. Harris and C. Stennett. "RAPID: A video rate object tracker." *Proceedings of the
+  British Machine Vision Conference*, 1990.
+  DOI [10.5244/C.4.15](https://doi.org/10.5244/C.4.15).
+  — The origin of the edge-sample, normal-search, least-squares tracker.
+
 ## Constraint-based control, trajectory generation and predictive visual servoing
 
 Related modern work extending beyond the damped-least-squares and linear feedback
@@ -303,6 +324,10 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
 - `docs/dev/adr/0010-offline-learned-prior-protocol.md` — the offline protocol and
   provenance manifest of chapter 11.
+- `docs/dev/adr/0016-3d-object-model-tracking-and-following.md`,
+  `docs/dev/adr/0017-scene-understanding-before-metric-tracking.md` and
+  `docs/research/g7-scene-identity-study.md` — detecting and following 3D objects, the
+  cluttered-scene contract and the pre-registered identity study (chapter 13).
 - `docs/research/learned-vision-track.md` and
   `docs/research/l1-gate-preregistration.md` — the learned-prior study: results,
   critique, survey of model families, and the gate written before the held-out run.

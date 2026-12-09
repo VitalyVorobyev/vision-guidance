@@ -497,7 +497,7 @@ Steger (2002). Performance and robustness of visual servoing under loss of featu
 Chaumette and Hutchinson (2007). Gating and track maintenance: Bar-Shalom, Li and
 Kirubarajan (2001). Active view planning (Zeng et al. 2020) and untruncated
 self-improvement ledgers for recording negative or confounded results (Yu et al. 2026)
-provide broader methodology context. Full entries in [chapter 14](ch14-references.md).
+provide broader methodology context. Full entries in [chapter 15](ch15-references.md).
 Project documents: `docs/dev/adr/0003-visual-control-and-safety-policy.md`,
 `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and
 `docs/dev/sim-memory.md`.

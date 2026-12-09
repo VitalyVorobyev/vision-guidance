@@ -16,7 +16,7 @@ LIT_DIR = ROOT / "docs" / "literature"
 LIT_INDEX = LIT_DIR / "INDEX.md"
 LIT_PAPERS = LIT_DIR / "papers"
 REFERENCES_MD = ROOT / "docs" / "REFERENCES.md"
-BOOK_REFS_MD = ROOT / "book" / "src" / "ch14-references.md"
+BOOK_REFS_MD = ROOT / "book" / "src" / "ch15-references.md"
 
 BEGIN_MARKER = "<!-- BEGIN SIM-LEDGER-DIGEST -->"
 END_MARKER = "<!-- END SIM-LEDGER-DIGEST -->"
