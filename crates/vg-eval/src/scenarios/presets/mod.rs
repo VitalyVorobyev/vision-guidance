@@ -11,6 +11,7 @@ pub(super) mod e5;
 pub(super) mod e6;
 pub(super) mod g1;
 pub(super) mod g7;
+pub(super) mod g8;
 
 use vg_control::{ContourControlConfig, IbvsConfig, PbvsConfig};
 use vg_core::{FidelityTier, Pose2D, StereoRigMode};

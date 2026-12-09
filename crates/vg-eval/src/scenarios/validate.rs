@@ -128,6 +128,21 @@ impl ScenarioConfig {
             {
                 errors.push("object_follow.occluder: start_s <= end_s".to_owned());
             }
+            if let Some(sc) = &of.static_camera {
+                errors.extend(sc.validation_errors());
+                if of.scene.is_some() {
+                    errors.push(
+                        "object_follow.static_camera and object_follow.scene are exclusive"
+                            .to_owned(),
+                    );
+                }
+                if of.occluder.is_some() {
+                    errors.push(
+                        "object_follow.static_camera has no pixel occluder (the robot occludes)"
+                            .to_owned(),
+                    );
+                }
+            }
         }
         if let Some(surf) = &self.surface_3d {
             match surf {

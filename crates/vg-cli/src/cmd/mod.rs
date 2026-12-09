@@ -9,6 +9,7 @@ pub mod export_blender;
 pub mod export_config;
 pub mod g7_cold_start;
 pub mod g7_scene;
+pub mod g8_study;
 pub mod l3_eval;
 pub mod l3_export_seq;
 pub mod l4_eval;
