@@ -11,7 +11,7 @@ use crate::args::{ShadingArg, parse_study_kind};
 
 #[derive(Args, Debug)]
 pub struct StudyArgs {
-    /// Study kind: `dynamic-estimator`, `stereo-pose-reach`, `stereo-glare`, `photometric-polarization`, `bound-mpc`, `fov-governor`, or `g7-feedforward`.
+    /// Study kind: `dynamic-estimator`, `stereo-pose-reach`, `stereo-glare`, `photometric-polarization`, `bound-mpc`, `fov-governor`, `g7-feedforward`, or `g7-photometric`.
     #[arg(value_parser = parse_study_kind)]
     pub kind: StudyKind,
     /// Number of deterministic seeds (`N`).
