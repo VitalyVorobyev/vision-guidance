@@ -2,8 +2,9 @@
 //!
 //! The cell — tabletop, floor, overhead panel light, room ambient, sensor noise — is the lit
 //! cell of ADR 0012 ([`crate::raster::Shading::Lit`]); this module adds real 3D geometry to
-//! it: [`vg_core::ObjectModel`] meshes in full 6-DoF poses and the box-shaped
-//! [`PlatformSpec`] slabs that carry them.
+//! it: [`vg_core::ObjectModel`] meshes in full 6-DoF poses, the box-shaped
+//! [`PlatformSpec`] slabs that carry them and, optionally, the robot arm and a box it holds
+//! ([`MeshScene::robot`], [`crate::mesh_occluders`]), tessellated into triangles.
 //!
 //! # Passes
 //!
@@ -14,7 +15,7 @@
 //!    Möller–Trumbore test of [`vg_core::ray_triangle_normalized`] (per-triangle terms
 //!    hoisted; 8 × 8-pixel tiles entirely outside or inside the triangle are skipped or
 //!    filled without per-ray edge tests): the nearest hit wins, ties go to the earlier
-//!    primitive (objects in order, then platforms). Silhouettes are therefore exact under
+//!    primitive (objects in order, then platforms, then the robot). Silhouettes are therefore exact under
 //!    lens distortion, up to the sub-sample pattern ([`crate::raster::subpixel_offset`]:
 //!    with 2 × 2 sub-samples an edge is placed to ±⅛ px per row). A model's analytic
 //!    [`ObjectPrimitive::SphereCap`] replaces the mesh faces that approximate it (faces of the
@@ -41,7 +42,14 @@
 //!    samples the occluding faces are projected from the sample onto the receiving plane and
 //!    rasterised into a 2 mm mask (an object with a render mesh casts it from that mesh);
 //!    the visibility is the bilinear lit fraction. Objects do not shadow themselves or the
-//!    floor.
+//!    floor. The robot's capsules and held box cast onto the tabletop and the platform tops
+//!    through the same masks (each is convex, so its shadow from a panel sample is the convex
+//!    hull of its projected vertices, filled row by row). On the workpieces' faces, and on
+//!    the held box's faces from the capsules, the robot's shadow is evaluated per shaded
+//!    point: the share of the same panel samples whose segment to the point misses every
+//!    (exact, untessellated) capsule and the box. The robot receives no other shadow (a link
+//!    is not shadowed by another link or by the box), and nothing shadows the floor or the
+//!    platforms' sides.
 //! 5. **Output.** Sub-samples are box-averaged; optional motion blur averages renders at
 //!    sub-exposure times ([`render_mesh_scene_blurred`]); then seeded Gaussian noise is added
 //!    in row-major order exactly like the planar renderer, and the value is quantised to `u8`.
@@ -74,6 +82,9 @@ use vision_metrology::Image;
 use crate::disturbance::PlatformSpec;
 use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
+use crate::mesh_occluders::{
+    OccluderSurface, RobotOccluders, RobotShadow, RobotShadowCasters, box_mesh, capsule_mesh,
+};
 use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, SUBPIXEL_TILE_PX, Shading};
 
 /// Sub-sample owner marker: no primitive.
@@ -162,6 +173,9 @@ pub struct MeshScene<'a> {
     pub platforms: Vec<(PlatformSpec, Isometry3<f64>)>,
     /// Cast shadows of the panel light onto the tabletop and the platform tops.
     pub shadows: bool,
+    /// The robot arm and a held box, drawn after the platforms (default: none, which renders
+    /// exactly as before robot occluders existed).
+    pub robot: RobotOccluders,
 }
 
 /// Sampling, exposure and noise of [`render_mesh_scene`].
@@ -354,6 +368,8 @@ struct Surface {
     f0: f64,
     /// Index of the shadow mask this surface receives, if any.
     receiver: Option<usize>,
+    /// Robot casters whose exact shadows this surface receives, if any.
+    robot_shadow: Option<RobotShadow>,
     /// Stripe marking and the camera-to-object transform it is evaluated in.
     marking: Option<(StripeMarking, Isometry3<f64>)>,
 }
@@ -410,6 +426,11 @@ struct Frame<'r> {
     masks: Vec<ShadowMask>,
     /// Mask of the tabletop, if shadows are on.
     table_mask: Option<usize>,
+    /// Exact robot casters for surfaces without a mask, if shadows are on and there is a robot.
+    robot_casters: Option<RobotShadowCasters>,
+    /// The robot's primitives (read by the tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    robot_prims: Range<usize>,
 }
 
 /// Rows per band of [`Renderer::render_linear`].
@@ -533,9 +554,12 @@ impl<'c> Renderer<'c> {
         let exposure_dn = cell.appearance().exposure_dn_per_albedo;
         let mut surfaces = Vec::new();
         let mut prims = Vec::new();
-        // Shadow casters in the table frame, wound outwards, and whether each belongs to an
-        // object (or a platform).
+        // Shadow casters in the table frame, wound outwards, and what each belongs to.
         let mut occluders: Vec<Occluder> = Vec::new();
+        // Workpieces receive the robot's exact shadows.
+        let robot_casters = (scene.shadows && !scene.robot.is_empty())
+            .then(|| RobotShadowCasters::new(&scene.robot, &table_se3_world, shadow_lights(cell)));
+        let object_robot_shadow = robot_casters.as_ref().map(|_| RobotShadow::All);
 
         for inst in &scene.objects {
             let model = inst.model;
@@ -549,6 +573,7 @@ impl<'c> Renderer<'c> {
                     alpha: m.roughness * m.roughness,
                     f0: SPECULAR_F0_PER_UNIT * m.specular,
                     receiver: None,
+                    robot_shadow: object_robot_shadow,
                     marking: inst
                         .marking
                         .filter(|k| k.material == i)
@@ -568,7 +593,8 @@ impl<'c> Renderer<'c> {
                     &table_se3_cam,
                     first_surface,
                     &mut prims,
-                    scene.shadows.then_some(&mut occluders),
+                    scene.shadows.then_some((&mut occluders, Caster::Object)),
+                    false,
                 );
             }
             let on_cap = cap_faces(model);
@@ -581,7 +607,10 @@ impl<'c> Renderer<'c> {
                 let [ia, ib, ic] = tri.map(|i| i as usize);
                 let [pa, pb, pc] = [ia, ib, ic].map(|i| model.positions_obj_m[i]);
                 if scene.shadows {
-                    occluders.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), true));
+                    occluders.push((
+                        [pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)),
+                        Caster::Object,
+                    ));
                 }
                 if on_cap[ti] {
                     continue;
@@ -624,13 +653,14 @@ impl<'c> Renderer<'c> {
             let table_se3_obj = table_se3_world * world_se3_object;
             let corners = spec.corners_obj_m();
             let receiver = scene.shadows.then_some(platform_frames.len());
-            platform_frames.push(table_se3_obj.inverse());
+            platform_frames.push((table_se3_obj.inverse(), platform_top_bounds(spec)));
             let top = surfaces.len();
             let matte = |receiver| Surface {
                 albedo_dn: exposure_dn * spec.albedo,
                 alpha: 1.0,
                 f0: 0.0,
                 receiver,
+                robot_shadow: None,
                 marking: None,
             };
             surfaces.push(matte(receiver));
@@ -650,7 +680,10 @@ impl<'c> Renderer<'c> {
                     continue;
                 };
                 if scene.shadows {
-                    occluders.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), false));
+                    occluders.push((
+                        [pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)),
+                        Caster::Platform,
+                    ));
                 }
                 let [a, b, c] = [pa, pb, pc].map(|p| (cam_se3_obj * Point3::from(p)).coords);
                 let mut n_tab = table_se3_obj.rotation * n_obj;
@@ -663,22 +696,92 @@ impl<'c> Renderer<'c> {
             }
         }
 
+        // The robot: tessellated capsules and box, in the world frame, after the platforms.
+        let robot_start = prims.len();
+        let mut robot_hulls: Vec<ConvexCaster> = Vec::new();
+        if !scene.robot.is_empty() {
+            let occluder_surface = |s: &OccluderSurface, robot_shadow| Surface {
+                albedo_dn: exposure_dn * s.albedo,
+                alpha: s.roughness * s.roughness,
+                f0: SPECULAR_F0_PER_UNIT * s.specular,
+                receiver: None,
+                robot_shadow,
+                marking: None,
+            };
+            let arm = surfaces.len();
+            surfaces.push(occluder_surface(&scene.robot.arm_surface, None));
+            let mut meshes: Vec<(RenderMesh, usize)> = scene
+                .robot
+                .capsules
+                .iter()
+                .map(|cap| (capsule_mesh(cap), arm))
+                .collect();
+            if let Some(held) = &scene.robot.held_box {
+                let shadow = robot_casters.as_ref().map(|_| RobotShadow::CapsulesOnly);
+                meshes.push((box_mesh(held), surfaces.len()));
+                surfaces.push(occluder_surface(&held.surface, shadow));
+            }
+            for (mesh, surface) in &meshes {
+                self.push_render_mesh(
+                    mesh,
+                    &cam_se3_world,
+                    &table_se3_world,
+                    &table_se3_cam,
+                    *surface,
+                    &mut prims,
+                    None,
+                    true,
+                );
+            }
+            // Each capsule and the box is convex: its shadow from a panel sample is the
+            // convex hull of its projected vertices.
+            if scene.shadows {
+                robot_hulls = meshes
+                    .into_iter()
+                    .map(|(mesh, _)| ConvexCaster {
+                        pts: mesh
+                            .positions_obj_m
+                            .iter()
+                            .map(|p| table_se3_world * Point3::from(*p))
+                            .collect(),
+                        tris: mesh.triangles,
+                    })
+                    .collect();
+            }
+        }
+        let robot_prims = robot_start..prims.len();
+
         let mut masks = Vec::new();
         let mut table_mask = None;
-        if scene.shadows && !occluders.is_empty() {
+        if scene.shadows && !(occluders.is_empty() && robot_hulls.is_empty()) {
             let lights = shadow_lights(cell);
             let objects: Vec<[Point3<f64>; 3]> = occluders
                 .iter()
-                .filter(|(_, is_object)| *is_object)
+                .filter(|(_, caster)| *caster == Caster::Object)
                 .map(|(t, _)| *t)
                 .collect();
             let all: Vec<[Point3<f64>; 3]> = occluders.iter().map(|(t, _)| *t).collect();
+            // Platform tops receive the shadows of the workpieces and the robot.
             let mut receivers: Vec<Receiver<'_>> = platform_frames
                 .iter()
-                .map(|recv_se3_table| (*recv_se3_table, 0.0, &objects[..]))
+                .map(|(recv_se3_table, top)| {
+                    (
+                        *recv_se3_table,
+                        0.0,
+                        &objects[..],
+                        &robot_hulls[..],
+                        Some(*top),
+                    )
+                })
                 .collect();
             table_mask = Some(receivers.len());
-            receivers.push((Isometry3::identity(), -cell.thickness_m(), &all[..]));
+            receivers.push((
+                Isometry3::identity(),
+                -cell.thickness_m(),
+                &all[..],
+                &robot_hulls[..],
+                None,
+            ));
             masks = ShadowMask::build_all(&receivers, &lights, self.threads);
         }
 
@@ -692,11 +795,14 @@ impl<'c> Renderer<'c> {
             prims,
             masks,
             table_mask,
+            robot_casters,
+            robot_prims,
         }
     }
 
     /// The triangles of a model's render mesh, smooth-shaded with its vertex normals, and
-    /// (with `occluders`) its shadow casters.
+    /// (with `occluders`) its shadow casters of the given kind. With `cull_behind`, triangles
+    /// entirely behind the camera (which no ray can hit) get no primitive.
     #[allow(clippy::too_many_arguments)]
     fn push_render_mesh(
         &self,
@@ -706,7 +812,8 @@ impl<'c> Renderer<'c> {
         table_se3_cam: &Isometry3<f64>,
         first_surface: usize,
         prims: &mut Vec<Prim>,
-        mut occluders: Option<&mut Vec<Occluder>>,
+        mut occluders: Option<(&mut Vec<Occluder>, Caster)>,
+        cull_behind: bool,
     ) {
         let eye_tab = Point3::from(table_se3_cam.translation.vector);
         let verts_cam: Vec<Vector3<f64>> = rm
@@ -722,13 +829,19 @@ impl<'c> Renderer<'c> {
         for (ti, tri) in rm.triangles.iter().enumerate() {
             let [ia, ib, ic] = tri.map(|i| i as usize);
             let [pa, pb, pc] = [ia, ib, ic].map(|i| rm.positions_obj_m[i]);
-            if let Some(occ) = occluders.as_deref_mut() {
-                occ.push(([pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)), true));
+            if let Some((occ, caster)) = occluders.as_mut() {
+                occ.push((
+                    [pa, pb, pc].map(|p| table_se3_obj * Point3::from(p)),
+                    *caster,
+                ));
             }
             let Some(n_obj) = (pb - pa).cross(&(pc - pa)).try_normalize(1e-18) else {
                 continue;
             };
             let (a, b, c) = (verts_cam[ia], verts_cam[ib], verts_cam[ic]);
+            if cull_behind && a.z <= 0.0 && b.z <= 0.0 && c.z <= 0.0 {
+                continue;
+            }
             let mut n_tab = table_se3_obj.rotation * n_obj;
             let mut vn = [normals_tab[ia], normals_tab[ib], normals_tab[ic]];
             if n_tab.dot(&(eye_tab - table_se3_cam * Point3::from(a))) < 0.0 {
@@ -1158,9 +1271,12 @@ fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f
         }
     };
     let p_tab = Point3::from(frame.tab_rot_cam * p_cam + frame.eye_tab.coords);
-    let visibility = surface
+    let mut visibility = surface
         .receiver
         .map_or(1.0, |m| frame.masks[m].visibility(&p_tab));
+    if let (Some(which), Some(casters)) = (surface.robot_shadow, &frame.robot_casters) {
+        visibility *= casters.visibility(&p_tab, which);
+    }
     let albedo_dn = match &surface.marking {
         None => surface.albedo_dn,
         Some((k, obj_se3_cam)) => {
@@ -1356,9 +1472,22 @@ fn cap_faces(model: &ObjectModel) -> Vec<bool> {
     on_cap
 }
 
-/// A shadow-casting triangle in the table frame, wound outwards, and whether it belongs to an
-/// object (or a platform).
-type Occluder = ([Point3<f64>; 3], bool);
+/// What a shadow-casting triangle belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caster {
+    Object,
+    Platform,
+}
+
+/// A convex shadow caster in the table frame: its vertices and its triangles (wound
+/// outwards; used for a panel sample the hull projection does not apply to).
+struct ConvexCaster {
+    pts: Vec<Point3<f64>>,
+    tris: Vec<[u32; 3]>,
+}
+
+/// A shadow-casting triangle in the table frame, wound outwards, and what it belongs to.
+type Occluder = ([Point3<f64>; 3], Caster);
 
 /// Bounds of camera-frame points in normalised coordinates (unbounded if one is near or
 /// behind the camera).
@@ -1383,6 +1512,15 @@ fn normalised_box(pts: &[Vector3<f64>]) -> [f64; 4] {
             [b[0].min(x), b[1].max(x), b[2].min(y), b[3].max(y)]
         },
     )
+}
+
+/// Bounds `[lo, hi]` of a platform's top face in its object frame, grown by two shadow
+/// texels (the bilinear lookup's reach).
+fn platform_top_bounds(spec: &PlatformSpec) -> [[f64; 2]; 2] {
+    let c = spec.corners_obj_m();
+    let m = 2.0 * SHADOW_TEXEL_M;
+    let (x, y) = (c[2].x.abs() + m, c[2].y.abs() + m);
+    [[-x, -y], [x, y]]
 }
 
 /// The five visible faces of a platform slab as triangles over
@@ -1463,13 +1601,23 @@ struct ShadowMask {
     lit: Vec<f32>,
 }
 
-/// A shadow receiver: `recv_se3_table`, the plane `z = z0` in that frame and the occluding
-/// triangles (table frame, wound outwards).
-type Receiver<'a> = (Isometry3<f64>, f64, &'a [[Point3<f64>; 3]]);
+/// A shadow receiver: `recv_se3_table`, the plane `z = z0` in that frame, the occluding
+/// triangles (table frame, wound outwards), the convex casters, and the bounds
+/// `[lo, hi]` (receiver frame) outside which the convex casters' shadows are not needed.
+type Receiver<'a> = (
+    Isometry3<f64>,
+    f64,
+    &'a [[Point3<f64>; 3]],
+    &'a [ConvexCaster],
+    Option<[[f64; 2]; 2]>,
+);
 
 /// Shadow triangles cast from a range of lights: `(light index, projected triangle)` and
 /// the bounds `[lo, hi]` of their vertices.
 type CastShadows = (Vec<(usize, [[f64; 2]; 3])>, [[f64; 2]; 2]);
+
+/// Convex shadow polygons (counter-clockwise) cast from a range of lights, by light index.
+type CastPolygons = Vec<(usize, Vec<[f64; 2]>)>;
 
 impl ShadowMask {
     /// One mask per receiver `(recv_se3_table, z0, occluders)`: project the occluders (table
@@ -1488,26 +1636,42 @@ impl ShadowMask {
         let chunk = |i: usize| i * per..((i + 1) * per).min(n_lights);
         let lights: Vec<Vec<Point3<f64>>> = receivers
             .iter()
-            .map(|(recv, _, _)| lights_tab.iter().map(|s| recv * s).collect())
+            .map(|(recv, ..)| lights_tab.iter().map(|s| recv * s).collect())
             .collect();
         // Round 1: shadow triangles and their bounds, per worker and receiver.
-        let cast: Vec<Vec<CastShadows>> = run_workers(workers, |w| {
+        let cast: Vec<Vec<(CastShadows, CastPolygons)>> = run_workers(workers, |w| {
             receivers
                 .iter()
                 .zip(&lights)
-                .map(|((recv, z0, occ), lights)| cast_shadows(recv, *z0, lights, chunk(w), occ))
+                .map(|((recv, z0, occ, hulls, clip), lights)| {
+                    let mut cast = cast_shadows(recv, *z0, lights, chunk(w), occ);
+                    let polygons = cast_convex_shadows(
+                        recv,
+                        *z0,
+                        lights,
+                        chunk(w),
+                        (hulls, clip.as_ref()),
+                        &mut cast,
+                    );
+                    (cast, polygons)
+                })
                 .collect()
         });
         // The texel grid of each receiver covers the shadows of all lights.
         let layouts: Vec<Option<MaskLayout>> = (0..receivers.len())
-            .map(|r| MaskLayout::covering(cast.iter().map(|c| &c[r])))
+            .map(|r| {
+                MaskLayout::covering(cast.iter().map(|c| {
+                    let ((tris, bounds), polygons) = &c[r];
+                    (!tris.is_empty() || !polygons.is_empty(), bounds)
+                }))
+            })
             .collect();
         // Round 2: every worker rasterises its lights' shadows into its own bit planes.
         let bits: Vec<Vec<Vec<u32>>> = run_workers(workers, |w| {
             layouts
                 .iter()
                 .zip(&cast[w])
-                .map(|(layout, (shadows, _))| {
+                .map(|(layout, ((shadows, _), polygons))| {
                     layout.as_ref().map_or_else(Vec::new, |l| {
                         let mut bits = vec![0u32; l.nx * l.ny];
                         for (li, q) in shadows {
@@ -1521,6 +1685,9 @@ impl ShadowMask {
                                 1 << li,
                             );
                         }
+                        for (li, poly) in polygons {
+                            raster_convex_2d(&mut bits, l, poly, 1 << li);
+                        }
                         bits
                     })
                 })
@@ -1531,7 +1698,7 @@ impl ShadowMask {
             .iter()
             .zip(layouts)
             .enumerate()
-            .map(|(r, ((recv_se3_table, _, _), layout))| {
+            .map(|(r, ((recv_se3_table, ..), layout))| {
                 let Some(l) = layout else {
                     return Self {
                         recv_se3_table: *recv_se3_table,
@@ -1597,14 +1764,15 @@ struct MaskLayout {
 }
 
 impl MaskLayout {
-    /// The grid covering the shadows `cast` (2 mm texels, at most [`SHADOW_MAX_TEXELS`] a
-    /// side, two texels of margin), or `None` when there is no shadow.
+    /// The grid covering the shadows `cast` (whether there is any, and their bounds; 2 mm
+    /// texels, at most [`SHADOW_MAX_TEXELS`] a side, two texels of margin), or `None` when
+    /// there is no shadow.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn covering<'a>(cast: impl Iterator<Item = &'a CastShadows>) -> Option<Self> {
+    fn covering<'a>(cast: impl Iterator<Item = (bool, &'a [[f64; 2]; 2])>) -> Option<Self> {
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         let mut any = false;
-        for (shadows, [l, h]) in cast {
-            any |= !shadows.is_empty();
+        for (non_empty, [l, h]) in cast {
+            any |= non_empty;
             lo = [lo[0].min(l[0]), lo[1].min(l[1])];
             hi = [hi[0].max(h[0]), hi[1].max(h[1])];
         }
@@ -1666,6 +1834,116 @@ fn cast_shadows(
     (shadows, [lo, hi])
 }
 
+/// The shadows of the convex casters `hulls` (table frame) on the plane `z = z0` of
+/// `recv_se3_table` from the lights `lights_recv[light_range]` (receiver frame). When every
+/// vertex of a caster lies between the plane and the light, its shadow is the convex hull of
+/// its projected vertices (returned); otherwise its triangles are added to `cast` one by one
+/// with the rules of [`cast_shadows`]. Shadows that miss `clip` are dropped. The bounds of
+/// `cast` grow to cover the rest (within `clip`).
+fn cast_convex_shadows(
+    recv_se3_table: &Isometry3<f64>,
+    z0: f64,
+    lights_recv: &[Point3<f64>],
+    light_range: Range<usize>,
+    (hulls, clip): (&[ConvexCaster], Option<&[[f64; 2]; 2]>),
+    (shadows, [lo, hi]): &mut CastShadows,
+) -> CastPolygons {
+    let lights = lights_recv.get(light_range.clone()).unwrap_or_default();
+    // Grow the bounds by the shadow `q` (clipped); `false` if it misses `clip`.
+    let mut grow = |q: &[[f64; 2]]| {
+        let (mut l, mut h) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in q {
+            l = [l[0].min(p[0]), l[1].min(p[1])];
+            h = [h[0].max(p[0]), h[1].max(p[1])];
+        }
+        if let Some([cl, ch]) = clip {
+            l = [l[0].max(cl[0]), l[1].max(cl[1])];
+            h = [h[0].min(ch[0]), h[1].min(ch[1])];
+            if l[0] > h[0] || l[1] > h[1] {
+                return false;
+            }
+        }
+        *lo = [lo[0].min(l[0]), lo[1].min(l[1])];
+        *hi = [hi[0].max(h[0]), hi[1].max(h[1])];
+        true
+    };
+    let mut polygons = Vec::new();
+    let mut projected: Vec<[f64; 2]> = Vec::new();
+    for hull in hulls {
+        let v: Vec<Point3<f64>> = hull.pts.iter().map(|p| recv_se3_table * p).collect();
+        let h_min = v.iter().map(|p| p.z - z0).fold(f64::INFINITY, f64::min);
+        let h_max = v.iter().map(|p| p.z - z0).fold(f64::NEG_INFINITY, f64::max);
+        if h_max <= 1e-9 {
+            continue;
+        }
+        for (li, s) in (light_range.start..).zip(lights) {
+            let hs = s.z - z0;
+            if h_min >= -1e-6 && hs > h_max + 1e-9 {
+                projected.clear();
+                projected.extend(v.iter().map(|p| {
+                    let lambda = hs / (s.z - p.z);
+                    [s.x + lambda * (p.x - s.x), s.y + lambda * (p.y - s.y)]
+                }));
+                let outline = convex_hull_2d(&mut projected);
+                if outline.len() >= 3 && grow(&outline) {
+                    polygons.push((li, outline));
+                }
+                continue;
+            }
+            for tri in &hull.tris {
+                let t = tri.map(|i| v[i as usize]);
+                let heights = t.map(|p| p.z - z0);
+                let t_max = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let t_min = heights.iter().copied().fold(f64::INFINITY, f64::min);
+                if t_max <= 1e-9 || t_min < -1e-6 || hs <= t_max + 1e-9 {
+                    continue;
+                }
+                let n = (t[1] - t[0]).cross(&(t[2] - t[0]));
+                let centroid = Point3::from((t[0].coords + t[1].coords + t[2].coords) / 3.0);
+                if n.dot(&(s - centroid)) <= 0.0 {
+                    continue;
+                }
+                let q = t.map(|p| {
+                    let lambda = hs / (s.z - p.z);
+                    [s.x + lambda * (p.x - s.x), s.y + lambda * (p.y - s.y)]
+                });
+                if grow(&q) {
+                    shadows.push((li, q));
+                }
+            }
+        }
+    }
+    polygons
+}
+
+/// Convex hull of 2D points, counter-clockwise without collinear points (Andrew's monotone
+/// chain; sorts `pts`).
+fn convex_hull_2d(pts: &mut [[f64; 2]]) -> Vec<[f64; 2]> {
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut hull: Vec<[f64; 2]> = Vec::with_capacity(pts.len() + 1);
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(pts.iter())
+        } else {
+            Box::new(pts.iter().rev())
+        };
+        for &p in iter {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
+}
+
 /// `job(0..workers)` on `workers` scoped threads (on this thread when `workers == 1`), in
 /// order.
 fn run_workers<T: Send>(workers: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -1680,6 +1958,52 @@ fn run_workers<T: Send>(workers: usize, job: impl Fn(usize) -> T + Sync) -> Vec<
             .map(|h| h.join().expect("shadow worker"))
             .collect()
     })
+}
+
+/// Set `bit` in every texel of the grid `l` whose centre lies in the convex polygon `poly`
+/// (counter-clockwise, edges inclusive), row by row: in each row the centres inside are the
+/// interval where every edge function is non-negative.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn raster_convex_2d(bits: &mut [u32], l: &MaskLayout, poly: &[[f64; 2]], bit: u32) {
+    let (y_min, y_max) = poly
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p[1]), b.max(p[1]))
+        });
+    let j0 = ((y_min - l.origin[1]) / l.texel - 0.5).ceil().max(0.0);
+    let j1 = ((y_max - l.origin[1]) / l.texel - 0.5)
+        .floor()
+        .min(l.ny as f64 - 1.0);
+    if j1 < j0 {
+        return;
+    }
+    for j in j0 as usize..=j1 as usize {
+        let y = l.origin[1] + (j as f64 + 0.5) * l.texel;
+        // Edge `a → b` keeps `(b − a) × (p − a) ≥ 0`, linear in `x`: `c0 + c1·x ≥ 0`.
+        let (mut x_lo, mut x_hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for (k, a) in poly.iter().enumerate() {
+            let b = poly[(k + 1) % poly.len()];
+            let c1 = -(b[1] - a[1]);
+            let c0 = (b[0] - a[0]) * (y - a[1]) + (b[1] - a[1]) * a[0];
+            if c1 > 0.0 {
+                x_lo = x_lo.max(-c0 / c1);
+            } else if c1 < 0.0 {
+                x_hi = x_hi.min(-c0 / c1);
+            } else if c0 < 0.0 {
+                x_hi = f64::NEG_INFINITY;
+            }
+        }
+        let i0 = ((x_lo - l.origin[0]) / l.texel - 0.5).ceil().max(0.0);
+        let i1 = ((x_hi - l.origin[0]) / l.texel - 0.5)
+            .floor()
+            .min(l.nx as f64 - 1.0);
+        if i1 < i0 {
+            continue;
+        }
+        for cell in &mut bits[j * l.nx + i0 as usize..=j * l.nx + i1 as usize] {
+            *cell |= bit;
+        }
+    }
 }
 
 /// Set `bit` in every texel whose centre lies in the 2D triangle `q` (either winding).
@@ -1754,6 +2078,8 @@ pub fn look_at(eye: &Point3<f64>, target: &Point3<f64>, right: &Vector3<f64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mesh_occluders::{HeldPlateSpec, robot_occluders};
+    use crate::photometric::ArmCapsule;
     use crate::raster::render_planar_image;
     use crate::shapes::{PlanarShape, SceneShapeSpec};
     use crate::workcell::{Workcell, default_camera_params};
@@ -1823,6 +2149,7 @@ mod tests {
             objects: vec![MeshInstance::new(model, world_se3_object)],
             platforms: vec![(PlatformSpec::default(), world_se3_object)],
             shadows,
+            robot: RobotOccluders::default(),
         }
     }
 
@@ -2015,6 +2342,7 @@ mod tests {
                 world_se3_object,
             )],
             shadows: false,
+            robot: RobotOccluders::default(),
         };
         let cfg = MeshRenderConfig {
             supersample,
@@ -2374,7 +2702,10 @@ mod tests {
     fn external_camera(wc: &Workcell) -> (CameraParams, Isometry3<f64>) {
         let ext = &wc.true_calibration().inner().external;
         let q = crate::workcell::DEFAULT_INITIAL_Q;
-        (ext.params.clone(), wc.resolve_true_poses(&q).world_se3_cam_ext)
+        (
+            ext.params.clone(),
+            wc.resolve_true_poses(&q).world_se3_cam_ext,
+        )
     }
 
     /// Frames without robot occluders, hashed on the code before robot occluders existed:
@@ -2441,6 +2772,374 @@ mod tests {
             }
         };
         assert_eq!(hashes, expected);
+    }
+
+    /// A 120 × 90 × 6 mm plate held flat on the flange.
+    fn held_plate() -> HeldPlateSpec {
+        HeldPlateSpec {
+            half_extents_m: [0.06, 0.045, 0.003],
+            tool0_se3_plate: Isometry3::translation(0.0, 0.0, 0.003),
+            surface: OccluderSurface::TARGET_PLATE,
+        }
+    }
+
+    /// The external overhead camera of the default workcell with the arm in its default
+    /// posture (wrist straight down, 0.39 m over the table centre) holding [`held_plate`]; a
+    /// dome on its platform under the plate and a snowflake further out.
+    struct ArmView {
+        wc: Workcell,
+        cache: RayCache,
+        camera: CameraModel,
+        cam: Isometry3<f64>,
+        objects: [(&'static ObjectModel, Isometry3<f64>); 2],
+        robot: RobotOccluders,
+    }
+
+    fn arm_view() -> ArmView {
+        let wc = cell();
+        let (params, cam) = external_camera(&wc);
+        let table = *wc.render_context().world_se3_table();
+        let at = |x: f64, y: f64, yaw: f64| {
+            table
+                * Isometry3::from_parts(
+                    Translation3::new(x, y, 0.040),
+                    UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
+                )
+        };
+        let robot = robot_occluders(
+            &wc,
+            &crate::workcell::DEFAULT_INITIAL_Q,
+            Some(&held_plate()),
+        );
+        ArmView {
+            cache: RayCache::build(&params, [640, 480]).unwrap(),
+            camera: CalibrationBridge::to_calib_camera(&params).unwrap(),
+            cam,
+            objects: [
+                (
+                    ObjectModel::builtin(WorkpieceAssetId::DomeFixture),
+                    at(0.02, -0.03, 0.3),
+                ),
+                (
+                    ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake),
+                    at(0.12, 0.10, 0.5),
+                ),
+            ],
+            wc,
+            robot,
+        }
+    }
+
+    impl ArmView {
+        fn scene(&self, arm: bool, shadows: bool) -> MeshScene<'static> {
+            MeshScene {
+                objects: self
+                    .objects
+                    .iter()
+                    .map(|(m, p)| MeshInstance::new(m, *p))
+                    .collect(),
+                platforms: self
+                    .objects
+                    .iter()
+                    .map(|(_, p)| (PlatformSpec::default(), *p))
+                    .collect(),
+                shadows,
+                robot: if arm {
+                    self.robot.clone()
+                } else {
+                    RobotOccluders::default()
+                },
+            }
+        }
+
+        /// Noise-free grey levels and sub-sample owners of the whole image, and the frame.
+        fn render(&self, scene: &MeshScene<'_>) -> (Vec<f64>, Vec<u32>, Frame<'_>) {
+            let r = Renderer::new(&self.cache, &noise_free());
+            let frame = r.build_frame(self.wc.render_context(), &self.cam, scene);
+            let mut out = vec![0.0; 640 * 480];
+            let mut scratch = BandScratch::default();
+            r.render_band(&frame, 0, &mut out, &mut scratch);
+            (out, scratch.ids, frame)
+        }
+
+        /// Owner of the first sub-sample of the pixel nearest a world point, if in view.
+        fn pixel(&self, p_world: &Point3<f64>) -> Option<usize> {
+            let px = self.camera.project_point(&(self.cam.inverse() * p_world))?;
+            let (u, v) = (px.x.round(), px.y.round());
+            (u >= 0.0 && v >= 0.0 && u < 640.0 && v < 480.0).then(|| v as usize * 640 + u as usize)
+        }
+    }
+
+    /// Whether every sub-sample of pixel `i` has the same owner, and that owner.
+    fn sole_owner(ids: &[u32], i: usize) -> Option<u32> {
+        let o = &ids[i * 4..i * 4 + 4];
+        o.iter().all(|&x| x == o[0]).then_some(o[0])
+    }
+
+    /// Whether every sub-sample of pixel `i` is owned by a primitive with `pred`.
+    fn all_owned(ids: &[u32], i: usize, pred: impl Fn(u32) -> bool) -> bool {
+        ids[i * 4..i * 4 + 4].iter().all(|&x| pred(x))
+    }
+
+    #[test]
+    fn arm_and_plate_occlude_and_shadow_the_overhead_view() {
+        let view = arm_view();
+        let (off, off_ids, off_frame) = view.render(&view.scene(false, true));
+        let (on, on_ids, on_frame) = view.render(&view.scene(true, true));
+        assert!(off_frame.robot_prims.is_empty());
+        let robot = on_frame.robot_prims.clone();
+        let is_robot = |id: u32| robot.contains(&(id as usize));
+        let n_materials: usize = view.objects.iter().map(|(m, _)| m.materials.len()).sum();
+        let is_object =
+            |f: &Frame<'_>, id: u32| id != NO_HIT && f.prims[id as usize].surface < n_materials;
+
+        // (a) The arm is drawn where its capsules project: samples along every capsule axis
+        // in view are owned by robot primitives.
+        let (mut in_view, mut on_arm, mut capsules_seen) = (0, 0, 0);
+        for cap in &view.robot.capsules {
+            let mut seen = false;
+            for k in 1..20 {
+                let p = cap.a_world + (cap.b_world - cap.a_world) * (f64::from(k) / 20.0);
+                if let Some(i) = view.pixel(&p) {
+                    seen = true;
+                    in_view += 1;
+                    on_arm += usize::from(all_owned(&on_ids, i, is_robot));
+                }
+            }
+            capsules_seen += usize::from(seen);
+        }
+        println!("arm: {on_arm}/{in_view} axis samples of {capsules_seen} capsules on the arm");
+        assert!(
+            capsules_seen >= 2 && in_view >= 20,
+            "{capsules_seen} {in_view}"
+        );
+        assert_eq!(on_arm, in_view);
+        // The plate's corners show beside the wrist (its upward face is plate −Z: the flange
+        // points down).
+        let held = view.robot.held_box.unwrap();
+        let plate_surface = on_frame.surfaces.len() - 1;
+        let corners_on_plate = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)]
+            .iter()
+            .filter(|(sx, sy)| {
+                let p = held.world_se3_box * Point3::new(sx * 0.055, sy * 0.04, -0.003);
+                let i = view.pixel(&p).expect("plate in view");
+                all_owned(&on_ids, i, |id| {
+                    id != NO_HIT && on_frame.prims[id as usize].surface == plate_surface
+                })
+            })
+            .count();
+        assert!(
+            corners_on_plate >= 2,
+            "{corners_on_plate} plate corners seen"
+        );
+
+        // (b) Workpiece pixels behind the arm and plate are replaced by them.
+        let n = 640 * 480;
+        let hidden: Vec<usize> = (0..n)
+            .filter(|&i| {
+                sole_owner(&off_ids, i).is_some_and(|id| is_object(&off_frame, id))
+                    && all_owned(&on_ids, i, is_robot)
+            })
+            .collect();
+        let dome_centre = view.objects[0].1 * view.objects[0].0.center_obj_m();
+        let dome_px = view.pixel(&dome_centre).unwrap();
+        println!("{} workpiece pixels hidden by the robot", hidden.len());
+        assert!(hidden.len() > 2_000, "{}", hidden.len());
+        assert!(
+            hidden.contains(&dome_px),
+            "the dome centre is behind the plate"
+        );
+        let changed = hidden
+            .iter()
+            .filter(|&&i| (on[i] - off[i]).abs() > 1.0)
+            .count();
+        assert!(
+            changed * 10 > hidden.len() * 9,
+            "{changed} of {}",
+            hidden.len()
+        );
+
+        // (c) The robot shadows the table: background pixels (table) in both frames get
+        // darker. Only the shadow mask's texel grid moves elsewhere (it now covers the arm's
+        // shadow too), which shifts the bilinear edges of the workpieces' own shadows by a
+        // fraction of a 2 mm texel.
+        let table_px: Vec<usize> = (0..n)
+            .filter(|&i| {
+                sole_owner(&off_ids, i) == Some(NO_HIT) && sole_owner(&on_ids, i) == Some(NO_HIT)
+            })
+            .collect();
+        let darker = table_px.iter().filter(|&&i| on[i] < off[i] - 2.0).count();
+        let brighter = table_px.iter().filter(|&&i| on[i] > off[i] + 1.0).count();
+        let mean_drop = table_px
+            .iter()
+            .filter(|&&i| on[i] < off[i] - 2.0)
+            .map(|&i| off[i] - on[i])
+            .sum::<f64>()
+            / darker.max(1) as f64;
+        println!(
+            "table: {darker} px darker (mean {mean_drop:.1} DN), {brighter} brighter by > 1 DN, of {}",
+            table_px.len()
+        );
+        assert!(
+            darker > 5_000,
+            "{darker} table pixels in the robot's shadow"
+        );
+        assert!(brighter * 100 < darker, "{brighter} brighter");
+
+        // Without shadows the arm only occludes: the visible table is unchanged.
+        let (off_ns, off_ns_ids, _) = view.render(&view.scene(false, false));
+        let (on_ns, on_ns_ids, _) = view.render(&view.scene(true, false));
+        for i in 0..n {
+            if sole_owner(&off_ns_ids, i) == Some(NO_HIT)
+                && sole_owner(&on_ns_ids, i) == Some(NO_HIT)
+            {
+                assert_eq!(off_ns[i].to_bits(), on_ns[i].to_bits(), "pixel {i}");
+            }
+        }
+
+        // Workpieces in the robot's shadow get darker, and none get brighter.
+        let obj_px: Vec<usize> = (0..n)
+            .filter(|&i| {
+                sole_owner(&off_ids, i).is_some_and(|id| is_object(&off_frame, id))
+                    && sole_owner(&on_ids, i) == sole_owner(&off_ids, i)
+            })
+            .collect();
+        let obj_darker = obj_px.iter().filter(|&&i| on[i] < off[i] - 2.0).count();
+        let obj_brighter = obj_px.iter().filter(|&&i| on[i] > off[i] + 1e-9).count();
+        println!(
+            "workpieces: {obj_darker} px darker of {} visible",
+            obj_px.len()
+        );
+        assert_eq!(obj_brighter, 0);
+        assert!(obj_darker > 200, "{obj_darker}");
+    }
+
+    /// A convex caster's shadow, filled as the hull of its projected vertices, is the union
+    /// of its light-facing triangles' shadows, up to texel centres on the outline.
+    #[test]
+    fn convex_shadow_matches_the_triangle_shadows() {
+        let wc = cell();
+        let lights = shadow_lights(wc.render_context());
+        let cap = ArmCapsule {
+            name: "test".into(),
+            a_world: Point3::new(-0.10, 0.05, 0.25),
+            b_world: Point3::new(0.15, -0.02, 0.40),
+            radius_m: 0.038,
+        };
+        // Built in the table frame directly.
+        let mesh = capsule_mesh(&cap);
+        let tris: Vec<[Point3<f64>; 3]> = mesh
+            .triangles
+            .iter()
+            .map(|t| t.map(|i| Point3::from(mesh.positions_obj_m[i as usize])))
+            .collect();
+        let hull = [ConvexCaster {
+            pts: mesh
+                .positions_obj_m
+                .iter()
+                .map(|p| Point3::from(*p))
+                .collect(),
+            tris: mesh.triangles.clone(),
+        }];
+        let id = Isometry3::identity();
+        let by_tris = ShadowMask::build_all(&[(id, 0.0, &tris[..], &[], None)], &lights, 1);
+        let by_hull = ShadowMask::build_all(&[(id, 0.0, &[], &hull[..], None)], &lights, 3);
+        let (a, b) = (&by_tris[0], &by_hull[0]);
+        assert_eq!((a.nx, a.ny, a.origin), (b.nx, b.ny, b.origin));
+        let shadowed = a.lit.iter().filter(|&&l| l < 1.0).count();
+        let differ = a.lit.iter().zip(&b.lit).filter(|(x, y)| x != y).count();
+        println!("{differ} of {shadowed} shadowed texels differ");
+        assert!(shadowed > 10_000);
+        assert!(differ * 1000 < shadowed, "{differ} of {shadowed}");
+    }
+
+    #[test]
+    fn convex_hull_2d_drops_interior_and_collinear_points() {
+        let mut pts = vec![
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+            [1.0, 1.0],
+            [0.5, 1.5],
+            [2.0, 2.0],
+        ];
+        let hull = convex_hull_2d(&mut pts);
+        assert_eq!(hull, vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        // Fill: the 4 x 4 texel centres of a 10 x 10 grid inside the square, as two triangles.
+        let l = MaskLayout {
+            origin: [-0.5, -0.5],
+            nx: 10,
+            ny: 10,
+            texel: 0.5,
+        };
+        let mut bits = vec![0u32; 100];
+        raster_convex_2d(&mut bits, &l, &hull, 1);
+        let mut tri_bits = vec![0u32; 100];
+        for t in [[hull[0], hull[1], hull[2]], [hull[0], hull[2], hull[3]]] {
+            raster_triangle_2d(&mut tri_bits, 10, 10, l.origin, l.texel, &t, 1);
+        }
+        assert_eq!(bits, tri_bits);
+        assert_eq!(bits.iter().filter(|&&b| b == 1).count(), 16);
+    }
+
+    #[test]
+    fn arm_frames_are_independent_of_the_thread_count() {
+        let view = arm_view();
+        let scene = view.scene(true, true);
+        let render = |threads: usize| {
+            let mut rng = DeterministicRng::new(21);
+            let img = render_mesh_scene(
+                &view.cache,
+                view.wc.render_context(),
+                &view.cam,
+                &scene,
+                &MeshRenderConfig {
+                    threads,
+                    ..MeshRenderConfig::default()
+                },
+                &mut rng,
+            );
+            (img, rng.uniform_range(0.0, 1.0).to_bits())
+        };
+        let (one, after) = render(1);
+        for threads in [2, 5, 0] {
+            let (many, after_many) = render(threads);
+            assert_eq!(one.data(), many.data(), "threads = {threads}");
+            assert_eq!(after, after_many, "threads = {threads}");
+        }
+    }
+
+    /// An empty `RobotOccluders` (whatever its surface) is no robot: same bytes and RNG state.
+    #[test]
+    fn empty_robot_renders_as_no_robot() {
+        let view = arm_view();
+        let render = |scene: &MeshScene<'_>| {
+            let mut rng = DeterministicRng::new(5);
+            let img = render_mesh_scene(
+                &view.cache,
+                view.wc.render_context(),
+                &view.cam,
+                scene,
+                &MeshRenderConfig::default(),
+                &mut rng,
+            );
+            (img, rng.uniform_range(0.0, 1.0).to_bits())
+        };
+        let plain = view.scene(false, true);
+        let mut empty = view.scene(false, true);
+        empty.robot = RobotOccluders {
+            capsules: Vec::new(),
+            arm_surface: OccluderSurface::TARGET_PLATE,
+            held_box: None,
+        };
+        let (a, ra) = render(&plain);
+        let (b, rb) = render(&empty);
+        assert_eq!(a.data(), b.data());
+        assert_eq!(ra, rb);
+        let (c, _) = render(&view.scene(true, true));
+        assert_ne!(a.data(), c.data());
     }
 
     #[test]
@@ -2580,6 +3279,35 @@ mod tests {
     fn write_example_pngs() {
         let dir = std::env::var("VG_MESH_PNG_DIR")
             .map_or_else(|_| std::env::temp_dir(), std::path::PathBuf::from);
+        let write = |name: &str, img: &Image<u8>| {
+            let path = dir.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 640, 480);
+            enc.set_color(png::ColorType::Grayscale);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(img.data())
+                .unwrap();
+            println!("wrote {}", path.display());
+        };
+        // The external overhead camera with and without the arm holding a plate.
+        let view = arm_view();
+        for (arm, name) in [
+            (false, "mesh_render_overhead.png"),
+            (true, "mesh_render_overhead_arm.png"),
+        ] {
+            let mut rng = DeterministicRng::new(1);
+            let img = render_mesh_scene(
+                &view.cache,
+                view.wc.render_context(),
+                &view.cam,
+                &view.scene(arm, true),
+                &MeshRenderConfig::default(),
+                &mut rng,
+            );
+            write(name, &img);
+        }
         let wc = cell();
         let params = g7_camera();
         let cache = RayCache::build(&params, [640, 480]).unwrap();
@@ -2599,16 +3327,7 @@ mod tests {
                 &MeshRenderConfig::default(),
                 &mut rng,
             );
-            let path = dir.join(format!("mesh_render_{}.png", id.slug()));
-            let file = std::fs::File::create(&path).unwrap();
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 640, 480);
-            enc.set_color(png::ColorType::Grayscale);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header()
-                .unwrap()
-                .write_image_data(img.data())
-                .unwrap();
-            println!("wrote {}", path.display());
+            write(&format!("mesh_render_{}.png", id.slug()), &img);
         }
     }
 }
