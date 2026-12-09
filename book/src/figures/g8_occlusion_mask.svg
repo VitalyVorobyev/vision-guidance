@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" width="720" height="330" font-family="Helvetica, Arial, sans-serif">
+<rect width="720" height="330" fill="#ffffff"/>
+<defs><marker id="ak" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#191919"/></marker><marker id="ab" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#257de0"/></marker><marker id="ao" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#f47230"/></marker><marker id="ag" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#666666"/></marker><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#ec4647"/></marker></defs>
+<line x1="20.0" y1="270.0" x2="700.0" y2="270.0" stroke="#c2c2c2" stroke-width="2" />
+<text x="690.0" y="288.0" font-size="11" fill="#666666" text-anchor="end" font-weight="normal" >table</text>
+<rect x="400.0" y="260.0" width="200.0" height="10.0" fill="#eeeeee" stroke="#c2c2c2" stroke-width="1.0" rx="0" />
+<rect x="430.0" y="200.0" width="140.0" height="60.0" fill="#f4f8fd" stroke="#257de0" stroke-width="1.5" rx="4" />
+<text x="500.0" y="236.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="bold" >part</text>
+<polygon points="212,28 244,28 252,50 212,50" fill="#ffffff" stroke="#191919" stroke-width="1.5"/>
+<text x="206.0" y="44.0" font-size="11" fill="#191919" text-anchor="end" font-weight="normal" >static camera (assumed pose)</text>
+<rect x="410.0" y="138.0" width="220.0" height="22.0" fill="none" stroke="#666666" stroke-width="1.0" rx="3" stroke-dasharray="4 3"/>
+<rect x="420.0" y="146.0" width="200.0" height="8.0" fill="#d9d9d9" stroke="#666666" stroke-width="1.2" rx="0" />
+<line x1="520.0" y1="146.0" x2="560.0" y2="40.0" stroke="#666666" stroke-width="6" stroke-linecap="round"/>
+<text x="575.0" y="34.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >arm and held plate, predicted</text>
+<text x="575.0" y="48.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >from encoder joints</text>
+<text x="634.0" y="148.0" font-size="10" fill="#666666" text-anchor="start" font-weight="normal" >margin</text>
+<text x="634.0" y="161.0" font-size="10" fill="#666666" text-anchor="start" font-weight="normal" >5 mm + 24 px</text>
+<line x1="430.0" y1="200.0" x2="240.0" y2="46.0" stroke="#257de0" stroke-width="1.0" />
+<circle cx="430" cy="200" r="4.5" fill="#257de0"/>
+<line x1="465.0" y1="200.0" x2="240.0" y2="46.0" stroke="#257de0" stroke-width="1.0" />
+<circle cx="465" cy="200" r="4.5" fill="#257de0"/>
+<line x1="500.0" y1="200.0" x2="240.0" y2="46.0" stroke="#9a9a9a" stroke-width="1.0" stroke-dasharray="3 3"/>
+<circle cx="500" cy="200" r="4.5" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<line x1="535.0" y1="200.0" x2="240.0" y2="46.0" stroke="#9a9a9a" stroke-width="1.0" stroke-dasharray="3 3"/>
+<circle cx="535" cy="200" r="4.5" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<line x1="570.0" y1="200.0" x2="240.0" y2="46.0" stroke="#9a9a9a" stroke-width="1.0" stroke-dasharray="3 3"/>
+<circle cx="570" cy="200" r="4.5" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<line x1="430.0" y1="230.0" x2="240.0" y2="46.0" stroke="#257de0" stroke-width="1.0" />
+<circle cx="430" cy="230" r="4.5" fill="#257de0"/>
+<circle cx="40" cy="300" r="4.5" fill="#257de0"/>
+<text x="50.0" y="304.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >searched: matched or missed</text>
+<circle cx="270" cy="300" r="4.5" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="280.0" y="304.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" >masked: neither (counted as hidden)</text>
+<text x="540.0" y="304.0" font-size="11" fill="#ec4647" text-anchor="start" font-weight="normal" >under 40 % visible: blind</text>
+</svg>

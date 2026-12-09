@@ -3,7 +3,7 @@
 
     python3 book/scripts/make_figures_ch13.py
 
-Figures 13.1 and 13.2 are diagrams (no measured values). Figure 13.3 plots the held-out
+Figures 13.1, 13.2 and 13.4 are diagrams (no measured values). Figure 13.3 plots the held-out
 "found correct, of 200" counts of the G7 scene identity study, typed from
 `docs/dev/status.md` ("G7 scene identity", held-out table) and
 `docs/research/g7-scene-identity-study.md`; tier B, N = 200 scenes per condition.
@@ -226,7 +226,67 @@ def fig_identity():
     write("g7_identity.svg", p)
 
 
+def fig_static_occlusion():
+    """Figure 13.4: masking samples behind the predicted robot (a diagram, side view)."""
+    w, h = 720, 330
+    p = svg_open(w, h)
+    # Table and part (side view): the part is a low block with a rim, on a fixture plate.
+    ty = 270
+    p.append(line(20, ty, 700, ty, AXIS, 2))
+    p.append(text(690, ty + 18, "table", 11, INK2, "end"))
+    p.append(rect(400, ty - 10, 200, 10, "#eeeeee", AXIS))
+    part = [(430, ty - 10), (430, ty - 70), (570, ty - 70), (570, ty - 10)]
+    p.append(rect(430, ty - 70, 140, 60, "#f4f8fd", C1, 1.5, 4))
+    p.append(text(500, ty - 34, "part", 12, INK, "middle", "bold"))
+    # Static camera, upper left.
+    cx, cy = 230, 40
+    p.append(f'<polygon points="{cx - 18},{cy - 12} {cx + 14},{cy - 12} {cx + 22},{cy + 10} {cx - 18},{cy + 10}" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>')
+    p.append(text(cx - 24, cy + 4, "static camera (assumed pose)", 11, INK, "end"))
+    # Predicted plate (from encoder joints + nominal model + assumed calibration), dilated.
+    px0, px1, py = 420, 620, 150
+    p.append(rect(px0 - 10, py - 12, px1 - px0 + 20, 22, "none", INK2, 1.0, 3,
+                  'stroke-dasharray="4 3"'))
+    p.append(rect(px0, py - 4, px1 - px0, 8, "#d9d9d9", INK2, 1.2))
+    p.append(line(520, py - 4, 560, 40, INK2, 6, 'stroke-linecap="round"'))
+    p.append(text(575, 34, "arm and held plate, predicted", 11, INK2))
+    p.append(text(575, 48, "from encoder joints", 11, INK2))
+    p.append(text(px1 + 14, py - 2, "margin", 10, INK2, "start"))
+    p.append(text(px1 + 14, py + 11, "5 mm + 24 px", 10, INK2, "start"))
+    # Edge samples on the part's top edge and rim: rays to the camera.
+    samples = [(430, ty - 70), (465, ty - 70), (500, ty - 70), (535, ty - 70), (570, ty - 70),
+               (430, ty - 40)]
+
+    def blocked(sx, sy):
+        # Ray from the sample to the camera, intersect with the dilated plate box.
+        for k in range(1, 400):
+            t = k / 400
+            x = sx + (cx - sx) * t
+            y = sy + (cy - sy) * t
+            if px0 - 10 <= x <= px1 + 10 and py - 12 <= y <= py + 10:
+                return True
+        return False
+
+    for sx, sy in samples:
+        b = blocked(sx, sy)
+        col = GREY if b else C1
+        dash = 'stroke-dasharray="3 3"' if b else ""
+        p.append(line(sx, sy, cx + 10, cy + 6, col, 1.0, dash))
+        if b:
+            p.append(f'<circle cx="{sx}" cy="{sy}" r="4.5" fill="#ffffff" stroke="{GREY}" stroke-width="1.5"/>')
+        else:
+            p.append(f'<circle cx="{sx}" cy="{sy}" r="4.5" fill="{C1}"/>')
+    # Legend.
+    lx, ly = 40, 300
+    p.append(f'<circle cx="{lx}" cy="{ly}" r="4.5" fill="{C1}"/>')
+    p.append(text(lx + 10, ly + 4, "searched: matched or missed", 11, INK))
+    p.append(f'<circle cx="{lx + 230}" cy="{ly}" r="4.5" fill="#ffffff" stroke="{GREY}" stroke-width="1.5"/>')
+    p.append(text(lx + 240, ly + 4, "masked: neither (counted as hidden)", 11, INK))
+    p.append(text(lx + 500, ly + 4, "under 40 % visible: blind", 11, RED))
+    write("g8_occlusion_mask.svg", p)
+
+
 if __name__ == "__main__":
     fig_pipeline()
     fig_normal_search()
     fig_identity()
+    fig_static_occlusion()

@@ -21,7 +21,9 @@ is not clear the system **holds** instead of guessing. This is the rule of chapt
 This chapter describes the whole path, the measured numbers at each step with their
 evidence tier, and what is not done. All numbers here are **tier B** (chapter 4,
 preface): the images are drawn by the project's own renderer from the same CAD
-geometry the tracker matches. Section 10 says what that means for how far they carry.
+geometry the tracker matches. The section "Limitations" says what that means for how far they carry.
+The last method section turns the camera around: a static camera on the ceiling guides
+the robot to a part that the robot then hides.
 
 ![Pipeline of the G7 task. Five boxes in a row: Survey, Understand, Detect, Track, Follow. Above Understand an optional proposals box with an arrow labelled narrow, order, exclude. Above Detect an optional appearance check box. Below Understand a box, hold at the survey pose, reached when the result is ambiguous or not found. A dashed arrow from Track back to Detect, labelled lost for three frames, detect again locally.](figures/g7_pipeline.svg)
 
@@ -500,6 +502,112 @@ confident pose. It is kept as a negative result, like the calibration-mismatch c
 chapter 5. Other seeds of that preset are ambiguous and hold at the survey pose. Each
 row is a single seed, an illustration of a mechanism, not a statistic.
 
+## A static camera guides the robot
+
+Everything above uses the wrist camera. Many cells have the other arrangement: a camera
+fixed above the table (eye-to-hand) measures the part once, and the robot brings a tool,
+or something it holds, to a pose relative to it. G8 (ADR 0018) runs that task in the same
+loop as G7, with the static camera as the cell's external camera. Two things change, and
+both are about the robot.
+
+**The chain.** The camera measures ${}^{C}\mathbf{T}_{O}$. Perception and control know
+only the *assumed* camera pose ${}^{W}\hat{\mathbf{T}}_{C}$, so the part goes to the world
+as ${}^{W}\hat{\mathbf{T}}_{O} = {}^{W}\hat{\mathbf{T}}_{C}\,{}^{C}\mathbf{T}_{O}$, into
+the SE(3) filter, and the tool goal is
+
+$$
+{}^{W}\mathbf{T}_{\text{tool}}^{\star} = {}^{W}\hat{\mathbf{T}}_{O}\;{}^{O}\mathbf{T}_{\text{tool}},
+\tag{13.5}
+$$
+
+which PBVS drives the tool frame (`tool0_se3_controlled`) to. If the true camera is
+${}^{W}\hat{\mathbf{T}}_{C}\,\boldsymbol\Delta$ with a small error
+$\boldsymbol\Delta = (\mathbf{t}_c, \delta\boldsymbol\theta_c)$ in the camera frame, the
+measured part moves by
+
+$$
+\delta\mathbf{p} = -\mathbf{R}\,\mathbf{t}_c + [\mathbf{r}]_{\times}\,\delta\boldsymbol\theta_w ,
+\qquad \delta\boldsymbol\theta_w = \mathbf{R}\,\delta\boldsymbol\theta_c ,
+\tag{13.6}
+$$
+
+with $\mathbf{r}$ the part's position relative to the camera. Nothing in the camera's own
+image reveals $\boldsymbol\Delta$, and repeating the measurement does not average it out:
+the part and the camera are both static. A wrist camera re-observes the part from the
+goal and corrects part of its hand-eye error; a static camera cannot. So the reported
+covariance of the measured pose adds the *declared* calibration uncertainty, propagated by
+(13.6): with isotropic $\sigma_t$ and $\sigma_r$ per camera axis,
+$\boldsymbol\Sigma_{pp} = \sigma_t^{2}\mathbf{I} + \sigma_r^{2}[\mathbf{r}]_{\times}[\mathbf{r}]_{\times}^{\top}$.
+At 0.85 m, $\sigma_r = 0.02°$ contributes 0.30 mm, as much as $\sigma_t = 0.3$ mm. It is
+added for reporting, never fused. One detail had to be fixed on the way: the tracker
+solves for a perturbation about the *camera* origin, so its position block carries the
+same lever arm; at the wrist's 0.32 m that is small, at 0.85 m it dominates. G8 converts it
+to the object origin before the filter sees it (G7 does not yet, backlog `F35`).
+
+**The robot in the way.** The camera sees the arm, and in the hardest case the plate the
+robot holds ends up exactly between the camera and the part. The tracker must not match
+an edge of the plate to the part, must not count a hidden model edge as a miss, and must
+say when it no longer sees the part. Perception predicts the robot without truth: the
+link capsules and the held plate at the **measured** joint angles (the encoder), through
+the nominal robot model and the **assumed** camera pose. Each model edge sample whose line
+of sight to the camera passes through a predicted occluder, dilated by 5 mm plus 24 px of
+angle, is *masked*: it is not searched, it is neither a match nor a miss, and the inlier
+ratio and the normal equations use the rest (Figure 13.4). When less than 40 % of the
+visible samples survive, the frame is reported as `Lost`, "occluded by robot", not as a
+pose. A blind frame does not start a new detection (the part has not gone anywhere): the
+filter coasts on its estimate, with near-zero process noise because the part is static,
+and the controller finishes the approach on it.
+
+![Side view. A static camera at the upper left. A part on a fixture plate on the table. Above the part a thin plate held by the arm, with a dashed box around it labelled margin 5 mm plus 24 px. Lines of sight from six edge samples on the part to the camera: three pass beside the plate and end in filled blue dots, three pass through the dashed box and end in hollow grey dots, drawn dashed.](figures/g8_occlusion_mask.svg)
+
+*Figure 13.4 — Masking by the predicted robot. The arm and the plate are predicted from
+the encoder joints, the robot model and the assumed camera pose, then dilated. Samples
+behind them are masked, not missed. A diagram, not a measurement.*
+
+**The camera.** 1920 × 1200 pixels, $f$ = 2730 px (a 2.3 MP global-shutter sensor with a
+16 mm lens), 0.85 m from the work area at 70° elevation, on the far side of the table
+looking toward the robot. At the part that is 3.21 px/mm, within 2 % of the wrist
+camera's 3.25 px/mm at 0.32 m, so the tracker's pixel thresholds carry over; they are
+scaled with the image scale anyway (`for_image_scale`, the identity at the wrist
+reference). The detector searches ±70 mm around the camera's aim point, which is task
+knowledge, and removes hidden lines from its samples, since an oblique view hides parts
+of the housing from itself.
+
+**Results.** One run per preset, tier B, release, 2026-12-09: parked, the part is measured
+to 0.056 mm / 0.009°; guiding a 100 mm tool to 40 mm above it ends 0.157 mm / 0.022° from
+the true goal; guiding the held plate, which hides the part from 2.6 s on (68 % of the
+captures after lock-on are blind), ends **0.323 mm / 0.071° from the goal with the part
+hidden**. The pre-registered study (ADR 0018, gates committed before it ran) repeats the
+occluded case **N = 50** times with the part anywhere within ±50 mm and at any yaw, and
+the camera's true pose drawn from the declared σ (0.3 mm, 0.02°) in each trial:
+
+| Gate (tier B, N = 50, seeds 8800–8849) | Threshold | Measured |
+|---|---|---|
+| Object position error RMS, last visible frame | ≤ 1.0 mm | 0.656 mm |
+| Object rotation error RMS | ≤ 0.5° | 0.045° (tilt 0.038°, yaw 0.024°) |
+| Confidently wrong cold starts | 0 | 0 of 50 (bound 5.1 %), 0 ambiguous |
+| Mean position NEES, 3 DoF | [1.5, 6] | 2.91 |
+| Part hidden by the robot at the end | 50 of 50 | 50 of 50 |
+| Final tool error, p95, part hidden | ≤ 1.5 mm | 1.09 mm (RMS 0.71, max 1.41) |
+
+All six pass. Read the first and the last row together with the smoke run made before
+pre-registration: without a calibration error the object error was 0.22 mm RMS and the
+final tool p95 0.40 mm. **At this scale eye-to-hand guidance is limited by the camera's
+calibration, not by the image.** The `g8_static_guide_calib_error` preset makes the point
+in one run: a camera 0.92 mm and 0.047° off its calibration, about 2σ, ends 1.31 mm from
+the goal. The NEES of 2.91 says the declared term is about right; without it the same
+estimates would claim a few tenths of a millimetre and be wrong by more. Coasting is not
+free either: over 5 s blind the estimate drifts about 0.2 mm, because the filter's velocity
+estimate is small but not zero.
+
+**Limits.** The model that draws the image is the model matched, as everywhere at tier B.
+The robot model that predicts the occlusion is the robot that is drawn, apart from the
+encoder noise; a real arm's kinematic error and its cables need a larger margin. The part
+is static, and the approach does not try to keep it in view, it finishes blind. Only the
+70° elevation is gated (single frames at 60°, 80° and 90° tracked the housing; the dome on
+a dark platform was not detected at 80–90°). Robot-to-world calibration is exact; only the
+camera errs. Backlog `F36` lists the next steps.
+
 ## Runtime
 
 Measured on one machine: 12-core Apple M4 Pro (8 performance, 4 efficiency cores),
@@ -549,6 +657,13 @@ labelled **Detect · Track · Follow** names the phase and its evidence. What to
   outlines with their labels, the model, its version and its licence, and the measured
   proposer time. The wrist survey frame is held until the result arrives plus 1 s. The
   verdict chip uses truth for scoring only.
+- **`g8_static_guide_occluded`.** The camera view opens on the static camera (a tab
+  switches to the wrist). Masked edge samples are drawn as hollow violet rings and the
+  predicted arm and plate as a dashed outline; the strip reads **Detect · Track ·
+  Guide**, and its Track cell is tagged "occluded by robot" while the plate covers the
+  part; the timeline marks those spans as hidden by robot. The 3D view draws the static camera's frustum and the
+  plate on the flange. `g8_static_guide_calib_error` is the same run with the camera
+  off its calibration: watch the tool land a millimetre off.
 
 The Studio view is a consumer of the logged run: it does not measure anything. The
 strip, overlays and chip were looked at in a browser, not measured.
@@ -558,11 +673,12 @@ strip, overlays and chip were looked at in a browser, not measured.
 - **A known support plane, and a yaw search only.** The cold start searches $(x, y,
   \psi)$ on a plane of known height. It does not search roll, pitch or height; a part that
   lies tilted or stacked would not be found. The tracker is 6-DoF once it has a start.
-- **The wrist camera only.** Everything here uses the eye-in-hand camera. A static
-  (eye-to-hand) camera watching the table is the next step in the roadmap, and is not
-  implemented. It is also the way to cover the whole table (backlog `F31`: the survey
-  frame covers 338 × 254 mm of the table, one survey frame's coverage, and a raster of
-  survey poses is not built).
+- **The static camera does one task.** G8 measures a static part and guides a tool to
+  it (section "A static camera guides the robot"); it does not follow a moving part,
+  does not plan to keep the part in view, and predicts the robot with an exact
+  kinematic model (`F36`). Covering the whole table with a survey is still open
+  (backlog `F31`: the wrist survey frame covers 338 × 254 mm of the table, and a raster
+  of survey poses is not built).
 - **Tier B.** The model that draws the image is the model that is matched. On the
   imported housing the image comes from a finer mesh than the tracker's, which is the
   honest part of the test, but manufacturing deviation, real materials, real optics and
@@ -597,6 +713,7 @@ the roadmap names as a second proposer and that has not been run. Full entries i
 `docs/dev/adr/0016-3d-object-model-tracking-and-following.md` (with its addenda on
 workpiece identity, mesh-derived models, model tolerance and weak yaw),
 `docs/dev/adr/0017-scene-understanding-before-metric-tracking.md`,
+`docs/dev/adr/0018-static-camera-guidance-and-predicted-occlusion.md`,
 `docs/research/g7-scene-identity-study.md` and the G7 sections of `docs/dev/status.md`.
 
 ## Exercises
@@ -629,6 +746,13 @@ workpiece identity, mesh-derived models, model tolerance and weak yaw),
    Which hypothesis won, how many were tried, and how many misses separate the
    runner-up? Which stage would have to change to avoid the wrong part: the search,
    the verifier or the identity check?
-9. Design question: the cold start does not search roll and pitch. Describe a part
+9. Using (13.6), compute the position error a 0.02° camera rotation causes at 0.85 m and
+   at 0.32 m. Why does the static camera need the calibration term in its reported
+   covariance while the G7 wrist camera, re-observing the part at 0.32 m, mostly does
+   not?
+10. In the occluded study the plate hides the part for about two thirds of the captures.
+    Which would hurt the final tool error more: halving the masking margin, or doubling
+    the filter's process noise during the blind phase? Argue from what each changes.
+11. Design question: the cold start does not search roll and pitch. Describe a part
    placement on the support plane for which this is wrong, and what the detector would
    report. What would you add to the verdict so that it refuses rather than follows?

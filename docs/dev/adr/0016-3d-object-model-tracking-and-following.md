@@ -237,3 +237,11 @@ and chains, without Blender.
 ## Addendum (2026-12-09): robot occluders in the mesh renderer
 
 Decision 6 gains an optional input: `MeshScene.robot` draws the UR5e link capsules and a held box into the same frame (occlusion, Lit shading, cast shadows; ADR 0012 addendum). It is empty for every G7 preset, so G7 images and results are unchanged. It is meant for a static camera that watches the robot; it has not been tried with the wrist camera.
+
+## Erratum (2026-12-09): normal-search radii
+
+Decision 4 lists the three normal-search radii as 20, 8 and 4 px. The tracker has always
+used `search_radius_px · 0.5^pass`, floored at `refine_radius_px` (default 4 px): **20, 10
+and 5 px**. The code is unchanged; the text above is kept as written and corrected here.
+ADR 0018 scales these radii with the image scale on a static camera
+(`ObjectTrackerConfig::for_image_scale`); G7 does not.

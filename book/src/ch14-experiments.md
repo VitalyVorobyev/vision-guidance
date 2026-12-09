@@ -19,7 +19,7 @@ after the catalogue was written (lap joint, fillet corner, variable gap, blind s
 overhead-guided lock, cross-sensor watchdog, spatter with moving seam) are listed with
 their measured numbers in `docs/dev/status.md`. Two scenarios that were removed are
 noted at the end of E4. The eight G7 presets (added later) and the G7 studies have their
-own section. One further entry, L1, is the offline study of learned priors, which is not
+own section, and so do the four G8 static-camera presets added after them. One further entry, L1, is the offline study of learned priors, which is not
 a scenario.
 
 Conventions:
@@ -259,6 +259,68 @@ presets). The wrist camera is 640 × 480 at 30 Hz.
 | Cold start | `vg-cli g7-cold-start <scenario> --trials 50` | snowflake 49 right / 1 ambiguous / 0 wrong; dome 47 / 3 / 0; housing 50 / 0 / 0; one-sided 95 % bound on confidently wrong 5.1 %. **Tier B, N = 50 per part**, seeds 6700–6749 |
 | Scene study | `vg-cli g7-scene-study --scenes 200 --threads 1` | classical search right on 4/200 with a brighter twin in view (53 wrong object), 196/200 without; a simulated labelled proposer 196/200. **Tier B, N = 200** |
 | Scene identity study | `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` | classical + appearance check 196/200, 198/200 and 199/200 (brighter twin, twins dropped, marked twin); all twelve gate tests of the learned proposers fail (smallest p = 0.50). **Tier B, N = 200 held-out per condition**, pre-registered |
+
+## G8: a static camera guides the robot (tier B)
+
+Four showcases, added with ADR 0018; chapter 13 ("A static camera guides the robot")
+describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
+(3.21 px/mm at the part), sees the turned housing on a fixture plate on the table at
+15 Hz. Every row is **tier B, one seed (the preset's), release build**, 2026-12-09.
+"Measured" is the object pose at the last frame the camera saw it, against the truth.
+
+### `g8_static_measure`
+
+| | |
+|---|---|
+| **Goal** | Measure the part's 6-DoF frame from the static camera; the robot stays parked |
+| **Setup** | housing at (18, −12) mm, 35° from the aim point; 3 s; seed 881 |
+| **Command** | `vg-cli run g8_static_measure` |
+| **Gate** | lock-on ≤ 1 s; measured pose ≤ 1.0 mm / 0.5° |
+| **Result** | measured 0.056 mm / 0.009°; lock at 0.0 s. **Tier B, seed 881, one run** |
+| **Known defects** | The image is drawn from the model the tracker matches; no calibration error in this preset |
+| **Used in** | chapter 13 |
+
+### `g8_static_guide`
+
+| | |
+|---|---|
+| **Goal** | Guide a 100 mm tool on the flange to 40 mm above the part's top, aligned with its frame, from the static camera's measurement |
+| **Setup** | as above; the arm passes through the view (up to 64 of about 300 edge samples masked as hidden by the predicted arm); 8 s; seed 882 |
+| **Command** | `vg-cli run g8_static_guide` |
+| **Gate** | measured pose ≤ 1.0 mm / 0.5°; final tool error ≤ 1.5 mm / 0.5° against the true goal |
+| **Result** | final tool 0.157 mm / 0.022°; measured 0.138 mm / 0.020°; never blind. **Tier B, seed 882, one run** |
+| **Known defects** | The robot model that predicts the occlusion is exact here |
+| **Used in** | chapter 13 |
+
+### `g8_static_guide_occluded`
+
+| | |
+|---|---|
+| **Goal** | Guide a held 200 × 160 mm plate to 30 mm above the part; the plate hides the part as it arrives and the approach finishes blind |
+| **Setup** | as above, plate on the flange; 8 s; seed 883 |
+| **Command** | `vg-cli run g8_static_guide_occluded` |
+| **Gate** | the last capture is blind (part hidden by the robot); measured pose ≤ 1.0 mm / 0.5°; final tool ≤ 1.5 mm / 0.5° |
+| **Result** | blind from 2.6 s, 68 % of the captures after lock; final tool 0.323 mm / 0.071° with the part hidden; measured 0.120 mm / 0.019°. **Tier B, seed 883, one run**. Study below |
+| **Known defects** | Coasting drifts about 0.2 mm over 5 s (the filter's velocity estimate is not exactly zero) |
+| **Used in** | chapter 13 |
+
+### `g8_static_guide_calib_error`
+
+| | |
+|---|---|
+| **Goal** | Show what an eye-to-hand calibration error costs: the camera is 0.92 mm and 0.047° from where its calibration says |
+| **Setup** | as `g8_static_guide_occluded`; seed 884 |
+| **Command** | `vg-cli run g8_static_guide_calib_error` |
+| **Gate** | final tool ≤ 1.5 mm with the part hidden |
+| **Result** | final tool 1.310 mm / 0.145°; measured 1.153 mm / 0.070°: the calibration error, not perception, sets the result. **Tier B, seed 884, one run** |
+| **Known defects** | One error vector (about 2σ of the declared uncertainty) |
+| **Used in** | chapter 13 |
+
+### G8 study (not a scenario preset)
+
+| Study | Command | Result |
+|---|---|---|
+| Static-camera guidance | `vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800` | object position RMS 0.656 mm, rotation RMS 0.045°; 0/50 confidently wrong cold starts (one-sided 95 % bound 5.1 %); mean position NEES 2.91; part hidden at the end 50/50; final tool error p95 1.093 mm (RMS 0.712, max 1.407) with the part hidden. All six gates pass. **Tier B, N = 50**, placement ±50 mm and any yaw, camera calibration error drawn per trial (σ 0.3 mm, 0.02°), pre-registered in ADR 0018 |
 
 ## E1: a straight line from the overhead camera (tier B)
 
