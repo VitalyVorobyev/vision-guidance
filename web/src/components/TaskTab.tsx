@@ -490,6 +490,8 @@ function GoalCard({ run }: { run: RunResponse }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const dirty = useGuidanceStore((s) => s.paramsDirty);
+  // A streaming run has only a placeholder summary: the verdict comes when it ends.
+  const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
@@ -525,7 +527,11 @@ function GoalCard({ run }: { run: RunResponse }) {
               </Tooltip>
             )}
           </div>
-          <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
+          {streaming ? (
+            <Badge tone="info">Live</Badge>
+          ) : (
+            <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
+          )}
         </div>
 
         {dirty && (
@@ -534,7 +540,9 @@ function GoalCard({ run }: { run: RunResponse }) {
           </p>
         )}
 
-        {run.object_follow ? (
+        {streaming ? (
+          <p className="text-[11px] text-fg-muted">The verdict follows when the run ends.</p>
+        ) : run.object_follow ? (
           <ObjectFollowResult run={run} />
         ) : pose ? (
           <PoseReachResult run={run} />

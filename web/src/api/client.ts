@@ -6,6 +6,7 @@ import type {
   L1StudyCatalog,
   L4SceneInspection,
   L4StudyCatalog,
+  LiveStarted,
   LiveProposeRequest,
   LiveProposeResponse,
   MapMakerReport,
@@ -51,6 +52,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(req),
     }),
+
+  /** Register a live run; its steps then stream from `events_url` (Server-Sent Events). */
+  live: (body: RunRequest | { config: ScenarioConfig }) =>
+    requestJson<LiveStarted>("/api/live", { method: "POST", body: JSON.stringify(body) }),
+
+  /** Stop a live run; the server frees it. Best effort: a run that already ended answers 404. */
+  cancelLive: async (liveId: string): Promise<void> => {
+    await fetch(`/api/live/${encodeURIComponent(liveId)}`, { method: "DELETE" }).catch(() => undefined);
+  },
+
+  /** A cached run as `POST /api/run` returned it (a finished live run). */
+  runById: (runId: string) => requestJson<RunResponse>(`/api/runs/${encodeURIComponent(runId)}`),
 
   runConfig: (config: ScenarioConfig) =>
     requestJson<RunResponse>("/api/run-config", {

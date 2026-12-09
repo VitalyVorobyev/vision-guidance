@@ -5,12 +5,23 @@ import { frameStepFor } from "../lib/g7Story";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
 import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
+import {
+  type LiveStats,
+  appendSteps,
+  initialLiveStats,
+  onStart,
+  reduceStep,
+} from "../lib/liveRun";
 import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
   ControllerMode,
   FrameResponse,
+  LiveDoneEvent,
+  LiveFrameEvent,
+  LiveStartEvent,
+  LiveStepEvent,
   RobotInfo,
   RunRequest,
   RunResponse,
@@ -88,6 +99,16 @@ interface GuidanceState {
   running: boolean;
   error: string | null;
   runSimulation: () => Promise<void>;
+  /**
+   * Run the scenario on screen live (F33): the server streams steps and tracker images while it
+   * computes, paced to simulated time; the run on screen grows with them and, at `done`, is
+   * replaced by the cached run for normal replay.
+   */
+  runLive: () => Promise<void>;
+  /** Stop the live run (the steps received so far stay on screen; they are not replayable). */
+  stopLive: () => void;
+  /** Budget statistics of the live run on screen or just finished; null for normal runs. */
+  live: LiveStats | null;
   runCustomConfig: (config: ScenarioConfig) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
   loadExternalRun: (data: RunResponse) => void;
@@ -354,10 +375,16 @@ const insetScheduler = new FrameScheduler<FrameResponse>({
   onFrame: (frame) => useGuidanceStore.setState({ insetFrame: frame }),
 });
 
+/** A live run is streaming, or ended without a cached run to fetch frames from. */
+function liveFramesOnly(live: LiveStats | null): boolean {
+  return live != null && live.status !== "done";
+}
+
 /** Ask the schedulers for the frames matching the current step: main camera, then the inset. */
 function requestFrame(): void {
-  const { runData, stepIndex, activeCamera, playing, stereoSplit } = useGuidanceStore.getState();
-  if (!runData) return;
+  const { runData, stepIndex, activeCamera, playing, stereoSplit, live } = useGuidanceStore.getState();
+  // A live run has no cached frames to fetch: its tracker images arrive as `frame` events.
+  if (!runData || liveFramesOnly(live)) return;
   const stride = runData.capture_stride_steps;
   const last = runData.log.steps.length - 1;
   // The survey frame stays up while its proposals are held (G7 cluttered scenes).
@@ -389,6 +416,133 @@ function requestFrame(): void {
 useViewStore.subscribe((s, prev) => {
   if (s.insetFolded !== prev.insetFolded && !s.insetFolded) requestFrame();
 });
+
+/** The `POST /api/run` (or `/api/live`) body for the scenario and settings on screen. */
+function buildRunRequest(s: GuidanceState): RunRequest {
+  const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
+  const {
+    poseReach: isPoseReach,
+    laser: isLaser,
+    objectFollow: isObjectFollow,
+  } = familyFlags(scenarioFamily(s.activeScenario, meta));
+  // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
+  // must not be sent (the server rejects the pose-reach ones on every other scenario).
+  const stereoPatch: Partial<RunRequest> = {
+    ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
+    ...(s.partElevationMm !== 0 ? { part_elevation_mm: s.partElevationMm } : {}),
+    ...(s.partTiltRollDeg !== 0 || s.partTiltPitchDeg !== 0
+      ? { part_tilt_deg: [s.partTiltRollDeg, s.partTiltPitchDeg] as [number, number] }
+      : {}),
+  };
+  // Object following (G7) takes only its own switches and the seed; the server answers 400
+  // for the contour, stereo and pose-reach knobs.
+  return isObjectFollow
+    ? {
+        scenario: s.activeScenario,
+        feedforward: s.feedforward,
+        fov_governor: s.fovGovernor,
+        ...(s.seedTouched ? { seed: s.seed } : {}),
+      }
+    : isPoseReach
+    ? {
+        scenario: s.activeScenario,
+        guidance_law: s.guidanceLaw,
+        use_estimator: s.useEstimator,
+        ...(s.fovGovernor ? { fov_governor: true } : {}),
+        ...(s.seedTouched ? { seed: s.seed } : {}),
+        ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
+        ...stereoPatch,
+      }
+    : isLaser
+      ? {
+          scenario: s.activeScenario,
+          seed: s.seed,
+          disturbance_mm: s.disturbanceMm,
+          disturbance_yaw_deg: s.disturbanceYawDeg,
+          delay_ms: s.delayMs,
+          dropout_enabled: s.dropoutEnabled,
+          calib_mismatch_mm: s.calibMismatchMm,
+          calib_mismatch_deg: s.calibMismatchDeg,
+          ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
+        }
+      : {
+          scenario: s.activeScenario,
+          seed: s.seed,
+          shape_preset: s.shapePreset,
+          controller: s.controllerOverride,
+          disturbance_mm: s.disturbanceMm,
+          disturbance_yaw_deg: s.disturbanceYawDeg,
+          delay_ms: s.delayMs,
+          dropout_enabled: s.dropoutEnabled,
+          calib_mismatch_mm: s.calibMismatchMm,
+          calib_mismatch_deg: s.calibMismatchDeg,
+          ...(s.boundMpc && s.controllerOverride === "contour_closed_loop" ? { bound_mpc: true } : {}),
+          ...stereoPatch,
+        };
+}
+
+/** The open event stream of the live run, and what arrived since the last screen update. */
+interface LiveHandle {
+  es: EventSource;
+  liveId: string;
+  steps: LiveStepEvent[];
+  frame: LiveFrameEvent | null;
+  raf: number;
+}
+
+let liveHandle: LiveHandle | null = null;
+
+/** Close the stream and tell the server to stop. The stats keep the reason. */
+function abortLive(status: "stopped" | "failed" = "stopped", error?: string): void {
+  const h = liveHandle;
+  if (!h) return;
+  liveHandle = null;
+  h.es.close();
+  cancelAnimationFrame(h.raf);
+  void api.cancelLive(h.liveId);
+  const live = useGuidanceStore.getState().live;
+  if (live && (live.status === "running" || live.status === "connecting")) {
+    useGuidanceStore.setState({ live: { ...live, status, error } });
+  }
+}
+
+/** Apply the events received since the last animation frame to the screen in one update. */
+function flushLive(h: LiveHandle): void {
+  h.raf = 0;
+  if (h !== liveHandle) return;
+  const steps = h.steps.splice(0);
+  const frame = h.frame;
+  h.frame = null;
+  useGuidanceStore.setState((s) => {
+    if (!s.runData || !s.live) return s;
+    const runData = appendSteps(s.runData, steps);
+    return {
+      runData,
+      live: steps.reduce(reduceStep, s.live),
+      stepIndex: Math.max(0, runData.log.steps.length - 1),
+      ...(frame
+        ? {
+            frameData: {
+              run_id: frame.run_id,
+              step_index: frame.step_index,
+              requested_step_index: frame.step_index,
+              sim_time_s: frame.sim_time_s,
+              source: frame.source,
+              camera: frame.camera,
+              width: frame.width,
+              height: frame.height,
+              png_base64: frame.png_base64,
+              overlay: frame.overlay,
+            },
+          }
+        : {}),
+    };
+  });
+}
+
+function scheduleFlush(h: LiveHandle): void {
+  if (h.raf === 0) h.raf = requestAnimationFrame(() => flushLive(h));
+}
 
 /** Make `slug` the scenario on screen with its defaults, without running it. */
 function applyScenario(slug: string): void {
@@ -471,9 +625,12 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   error: null,
   followHistory: {},
 
+  live: null,
+
   runCustomConfig: async (config) => {
+    abortLive();
     const seq = ++runSeq;
-    set({ running: true, error: null, playing: false });
+    set({ running: true, error: null, playing: false, live: null });
     try {
       const data = await api.runConfig(config);
       if (seq !== runSeq) return;
@@ -516,69 +673,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       await get().runCustomConfig(s.activeCustomConfig);
       return;
     }
+    abortLive();
     const rev = paramsRev;
     const seq = ++runSeq;
-    set({ running: true, error: null, playing: false });
-    const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
-    const {
-      poseReach: isPoseReach,
-      laser: isLaser,
-      objectFollow: isObjectFollow,
-    } = familyFlags(scenarioFamily(s.activeScenario, meta));
-    // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
-    // must not be sent (the server rejects the pose-reach ones on every other scenario).
-    const stereoPatch: Partial<RunRequest> = {
-      ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
-      ...(s.partElevationMm !== 0 ? { part_elevation_mm: s.partElevationMm } : {}),
-      ...(s.partTiltRollDeg !== 0 || s.partTiltPitchDeg !== 0
-        ? { part_tilt_deg: [s.partTiltRollDeg, s.partTiltPitchDeg] as [number, number] }
-        : {}),
-    };
-    // Object following (G7) takes only its own switches and the seed; the server answers 400
-    // for the contour, stereo and pose-reach knobs.
-    const req: RunRequest = isObjectFollow
-      ? {
-          scenario: s.activeScenario,
-          feedforward: s.feedforward,
-          fov_governor: s.fovGovernor,
-          ...(s.seedTouched ? { seed: s.seed } : {}),
-        }
-      : isPoseReach
-      ? {
-          scenario: s.activeScenario,
-          guidance_law: s.guidanceLaw,
-          use_estimator: s.useEstimator,
-          ...(s.fovGovernor ? { fov_governor: true } : {}),
-          ...(s.seedTouched ? { seed: s.seed } : {}),
-          ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
-          ...stereoPatch,
-        }
-      : isLaser
-        ? {
-            scenario: s.activeScenario,
-            seed: s.seed,
-            disturbance_mm: s.disturbanceMm,
-            disturbance_yaw_deg: s.disturbanceYawDeg,
-            delay_ms: s.delayMs,
-            dropout_enabled: s.dropoutEnabled,
-            calib_mismatch_mm: s.calibMismatchMm,
-            calib_mismatch_deg: s.calibMismatchDeg,
-            ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
-          }
-        : {
-            scenario: s.activeScenario,
-            seed: s.seed,
-            shape_preset: s.shapePreset,
-            controller: s.controllerOverride,
-            disturbance_mm: s.disturbanceMm,
-            disturbance_yaw_deg: s.disturbanceYawDeg,
-            delay_ms: s.delayMs,
-            dropout_enabled: s.dropoutEnabled,
-            calib_mismatch_mm: s.calibMismatchMm,
-            calib_mismatch_deg: s.calibMismatchDeg,
-            ...(s.boundMpc && s.controllerOverride === "contour_closed_loop" ? { bound_mpc: true } : {}),
-            ...stereoPatch,
-          };
+    set({ running: true, error: null, playing: false, live: null });
+    const req = buildRunRequest(s);
     try {
       const data = await api.run(req);
       if (seq !== runSeq) return;
@@ -606,7 +705,110 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     }
   },
 
+  runLive: async () => {
+    abortLive();
+    const s = get();
+    const seq = ++runSeq;
+    set({ running: true, error: null, playing: false, live: null });
+    let started;
+    try {
+      started = await api.live(s.activeCustomConfig ? { config: s.activeCustomConfig } : buildRunRequest(s));
+    } catch (err) {
+      if (seq !== runSeq) return;
+      set({ running: false, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    if (seq !== runSeq) {
+      void api.cancelLive(started.live_id);
+      return;
+    }
+    const rev = paramsRev;
+    const es = new EventSource(started.events_url);
+    const h: LiveHandle = { es, liveId: started.live_id, steps: [], frame: null, raf: 0 };
+    liveHandle = h;
+    set({ live: initialLiveStats(started.live_id) });
+    const fail = (message: string) => {
+      if (h !== liveHandle) return;
+      abortLive("failed", message);
+      set({ running: false, error: message });
+    };
+    const json = <T,>(e: Event): T => JSON.parse((e as MessageEvent<string>).data) as T;
+
+    es.addEventListener("start", (e) => {
+      if (h !== liveHandle) return;
+      const ev = json<LiveStartEvent>(e);
+      const meta = get().scenarios.find((d) => d.slug === ev.response.log.scenario_id);
+      frameScheduler.reset();
+      stereoScheduler.reset();
+      insetScheduler.reset();
+      set((st) => ({
+        runData: ev.response,
+        stepIndex: 0,
+        running: false,
+        frameData: null,
+        stereoFrameData: null,
+        insetFrame: null,
+        loadingFrame: false,
+        paramsDirty: paramsRev !== rev,
+        activeCamera: primaryCamera(ev.response.log.scenario_id, meta?.tags),
+        live: st.live ? onStart(st.live, ev) : st.live,
+      }));
+    });
+    es.addEventListener("step", (e) => {
+      if (h !== liveHandle) return;
+      h.steps.push(json<LiveStepEvent>(e));
+      scheduleFlush(h);
+    });
+    es.addEventListener("frame", (e) => {
+      if (h !== liveHandle) return;
+      h.frame = json<LiveFrameEvent>(e);
+      scheduleFlush(h);
+    });
+    es.addEventListener("run_error", (e) => {
+      fail(json<{ error: string }>(e).error);
+    });
+    es.addEventListener("done", (e) => {
+      if (h !== liveHandle) return;
+      const done = json<LiveDoneEvent>(e);
+      cancelAnimationFrame(h.raf);
+      flushLive(h);
+      liveHandle = null;
+      es.close();
+      // The finished run is cached under its own id: from here on it is a normal run.
+      void api
+        .runById(done.run_id)
+        .then((data) => {
+          if (seq !== runSeq) return;
+          frameScheduler.reset();
+          stereoScheduler.reset();
+          insetScheduler.reset();
+          set((st) => ({
+            runData: data,
+            followHistory: recordFollow(st.followHistory, data),
+            stepIndex: Math.max(0, data.log.steps.length - 1),
+            frameData: null,
+            stereoFrameData: null,
+            insetFrame: null,
+            loadingFrame: false,
+            live: st.live ? { ...st.live, status: "done", rtf: done.rtf, overBudget: done.over_budget_steps, encodeTotalMs: done.encode_total_ms } : st.live,
+          }));
+          requestFrame();
+        })
+        .catch((err: unknown) => {
+          if (seq !== runSeq) return;
+          set({ error: err instanceof Error ? err.message : String(err) });
+        });
+    });
+    es.onerror = () => {
+      // EventSource reconnects by itself, which would meet a 409; a stream is one-shot.
+      if (h === liveHandle) fail("lost the live connection to the server");
+    };
+  },
+
+  stopLive: () => abortLive("stopped"),
+
   loadExternalRun: (data) => {
+    abortLive();
     runSeq++;
     const slug = data.log.scenario_id;
     const meta = get().scenarios.find((d) => d.slug === slug);
@@ -617,6 +819,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       activeScenario: slug,
       activeCustomConfig: null,
       runData: data,
+      live: null,
       stepIndex: 0,
       playing: false,
       running: false,

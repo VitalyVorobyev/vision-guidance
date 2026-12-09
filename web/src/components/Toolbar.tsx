@@ -1,5 +1,6 @@
 import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
-import { Play, RefreshCw, RotateCw } from "lucide-react";
+import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
+import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { scenarioMeta } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
@@ -45,12 +46,53 @@ function RunButton() {
   );
 }
 
+/** Compute the run while watching it: steps and tracker images stream in, paced to simulated time. */
+function LiveButton() {
+  const running = useGuidanceStore((s) => s.running);
+  const live = useGuidanceStore((s) => s.live);
+  const runLive = useGuidanceStore((s) => s.runLive);
+  const stopLive = useGuidanceStore((s) => s.stopLive);
+  const scenarios = useGuidanceStore((s) => s.scenarios);
+  const active = useGuidanceStore((s) => s.activeScenario);
+  const streaming = live != null && (live.status === "running" || live.status === "connecting");
+  const poseReach = familyFlags(scenarioFamily(active, scenarios.find((d) => d.slug === active))).poseReach;
+
+  if (streaming) {
+    return (
+      <Tooltip content="Stop the live run. The steps received so far stay on screen but are not replayable.">
+        <Button size="sm" variant="secondary" onClick={stopLive}>
+          <Square className="size-3.5" />
+          Stop live
+        </Button>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip
+      content={
+        poseReach
+          ? "Live mode does not support pose-reach (G1) scenarios: their scene needs the seeded draw, known only after the run."
+          : "Compute the run on the server while you watch it, paced to simulated time, with the measured cost of each frame against the camera period. Measured on this host, not hardware-in-the-loop."
+      }
+    >
+      <span className="inline-flex">
+        <Button size="sm" variant="secondary" onClick={() => void runLive()} disabled={running || poseReach}>
+          <Radio className="size-3.5" />
+          Run live
+        </Button>
+      </span>
+    </Tooltip>
+  );
+}
+
 export function Toolbar() {
   const runData = useGuidanceStore((s) => s.runData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const activeCustomConfig = useGuidanceStore((s) => s.activeCustomConfig);
-  const summary = runData?.log.summary;
+  const live = useGuidanceStore((s) => s.live);
+  const streaming = live != null && live.status !== "done";
+  const summary = streaming ? undefined : runData?.log.summary;
   // Compare and Sweep have their own run buttons; the header's one is for the Studio run.
   const inStudio = useGuidanceStore((s) => s.workspaceTab) === "studio";
 
@@ -102,6 +144,7 @@ export function Toolbar() {
             {summary.total_wall_time_ms.toFixed(0)} ms
           </span>
         )}
+        {inStudio && <LiveButton />}
         {inStudio && <RunButton />}
         <ThemeToggle />
       </div>

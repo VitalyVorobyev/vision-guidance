@@ -12,6 +12,7 @@ import { CameraStage2D } from "./components/CameraStage2D";
 import { CompareWorkspace } from "./components/CompareWorkspace";
 import { MonteCarloPanel } from "./components/MonteCarloPanel";
 import { Inspector } from "./components/Inspector";
+import { LiveBudgetBar } from "./components/LiveBudgetBar";
 import { ScenarioEditor } from "./components/ScenarioEditor";
 import { SweepPanel } from "./components/SweepPanel";
 import { VisionLabPanel } from "./components/VisionLabPanel";
@@ -46,7 +47,9 @@ function StudioMain() {
   };
 
   return (
-    <div className="h-full bg-ground">
+    <div className="flex h-full flex-col bg-ground">
+      <LiveBudgetBar />
+      <div className="min-h-0 flex-1">
       <SplitPane
         orientation="vertical"
         sizedPane="end"
@@ -66,6 +69,7 @@ function StudioMain() {
         </div>
         <TimelineDock open={open} onToggleOpen={() => resize(open ? TRANSPORT_H : lastOpen)} />
       </SplitPane>
+      </div>
     </div>
   );
 }
@@ -92,7 +96,10 @@ export function App() {
     );
   }, [init]);
 
-  const summary = runData?.log.summary;
+  const live = useGuidanceStore((s) => s.live);
+  // A streaming run has no verdict yet: its summary is an empty placeholder.
+  const streaming = live != null && live.status !== "done";
+  const summary = streaming ? undefined : runData?.log.summary;
   const current = runData?.log.steps[stepIndex];
 
   const mainSurface =
@@ -114,11 +121,18 @@ export function App() {
     { label: "Scenario", value: runData?.log.scenario_id },
     { label: "Fidelity", value: runData?.log.fidelity },
     { label: "Seed", value: runData ? String(runData.log.seed) : undefined },
-    { label: "Run", value: runData ? (dirty ? "settings changed" : "up to date") : undefined },
+    {
+      label: "Run",
+      value: runData
+        ? streaming
+          ? live.status === "stopped" ? "live (stopped)" : "live"
+          : dirty ? "settings changed" : "up to date"
+        : undefined,
+    },
   ];
 
   const pr = runData?.pose_reach;
-  const of = runData?.object_follow;
+  const of = streaming ? undefined : runData?.object_follow;
   const statusEnd = of
     ? [
         { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },

@@ -5,7 +5,9 @@
  * Understand stage: strip cell, verdict chip, survey proposals on the image; for the frozen
  * real-model proposals of `g7_clutter_learned` also the model's provenance and licence badge),
  * and checks that the 3D canvas, the camera image and the timeline plots render without console
- * errors.
+ * errors. A last check runs one G7 showcase live (backlog F33): the budget readout appears while steps
+ * stream in, the camera image and the status strip are up, the step count advances, and the run ends
+ * as a normal replayable run.
  *
  * Needs: `bun run build` (web/dist), `cargo build --release -p vg-server`, and Playwright's
  * Chromium (`bunx playwright install chromium`). The UR5e meshes are optional: without them the
@@ -110,6 +112,83 @@ async function checkProvenance(page, slug, provenance) {
   return failures;
 }
 
+/** The budget readout's text, or "" while it is not on screen. */
+const budgetText = (page) =>
+  page
+    .getByTestId("live-budget")
+    .innerText({ timeout: 500 })
+    .catch(() => "");
+
+/** `N` of the readout's "N / total" step counter. */
+const liveSteps = async (page) => Number((await budgetText(page)).match(/(\d+) \/ \d+/)?.[1] ?? -1);
+
+/**
+ * Run the showcase on screen live: the budget readout must appear with its parts, the steps must
+ * advance with the 3D view, camera image and strip up, and the run must end as a normal run
+ * (verdict badge, frames served from the cache, Run live available again).
+ */
+async function checkLive(page, slug) {
+  const failures = [];
+  await page.getByRole("button", { name: "Run live" }).click();
+  try {
+    await page.getByTestId("live-budget").waitFor({ timeout: 30_000 });
+  } catch {
+    return ["budget readout did not appear after Run live"];
+  }
+  // Wait for the first steps, then see them advance while the run is still going.
+  await page.waitForFunction(
+    () => /(\d+) \/ \d+/.test(document.querySelector('[data-testid="live-budget"]')?.innerText ?? ""),
+    null,
+    { timeout: 30_000 },
+  );
+  await page.waitForTimeout(1500);
+  const a = await liveSteps(page);
+  await page.waitForTimeout(1000);
+  const b = await liveSteps(page);
+  const mid = await budgetText(page);
+  if (!(a > 0 && b > a)) failures.push(`steps did not advance while live (${a} -> ${b})`);
+  if (!/Live/.test(mid)) failures.push(`readout is not in the Live state: ${mid}`);
+  for (const part of ["RTF", "over budget", "worst", "not HIL"])
+    if (!mid.includes(part)) failures.push(`readout lacks "${part}": ${mid}`);
+  if (!(await page.getByTestId("live-budget-bar").isVisible())) failures.push("budget bar not visible");
+  if (!(await page.getByTestId("g7-status-strip").isVisible())) failures.push("status strip not shown while live");
+  const img = await page.evaluate(() => {
+    const i = document.querySelector('img[src^="data:image/png"]');
+    return i ? [i.naturalWidth, i.naturalHeight] : null;
+  });
+  if (!img || img[0] < 64) failures.push(`no tracker image while live (${JSON.stringify(img)})`);
+  const canvas = await page.locator("canvas").first().boundingBox();
+  if (!canvas || canvas.width < 100) failures.push("3D canvas missing while live");
+  const shots = process.env.VG_E2E_SHOTS;
+  if (shots) await page.screenshot({ path: join(shots, `${slug}_live.png`) });
+  console.log(`     live readout: ${mid.replace(/\s+/g, " ")}`);
+
+  try {
+    await page.waitForFunction(
+      () => /Done/.test(document.querySelector('[data-testid="live-budget"]')?.innerText ?? ""),
+      null,
+      { timeout: 60_000 },
+    );
+  } catch {
+    failures.push(`live run did not finish: ${await budgetText(page)}`);
+    return failures;
+  }
+  const end = await budgetText(page);
+  console.log(`     live done:    ${end.replace(/\s+/g, " ")}`);
+  // Replayable: the verdict is back, the cached run serves frames, and a new live run can start.
+  await page.waitForSelector('img[src^="data:image/png"]', { timeout: 30_000 });
+  await page.getByLabel("Back to start").click();
+  await page.waitForTimeout(800);
+  if ((await page.getByText(/Gate (passed|failed)/).count()) === 0) failures.push("no verdict after the live run ended");
+  const after = await page.evaluate(() => {
+    const i = document.querySelector('img[src^="data:image/png"]');
+    return i ? [i.naturalWidth, i.naturalHeight] : null;
+  });
+  if (!after || after[0] < 64) failures.push("no frame from the cached run after done");
+  if (await page.getByRole("button", { name: "Run live" }).isDisabled()) failures.push("Run live stays disabled after done");
+  return failures;
+}
+
 /** Collect what failed; an empty list means the showcase rendered. */
 async function check(page, slug, plot, strip, verdict) {
   const failures = [];
@@ -174,6 +253,14 @@ async function main() {
         failed = true;
         console.error(`FAIL ${slug}\n  ${failures.join("\n  ")}`);
       }
+    }
+    const live = SHOWCASES[1];
+    await runShowcase(page, live.slug);
+    const liveFailures = await checkLive(page, live.slug);
+    if (liveFailures.length === 0) console.log(`ok   ${live.slug} (live)`);
+    else {
+      failed = true;
+      console.error(`FAIL ${live.slug} (live)\n  ${liveFailures.join("\n  ")}`);
     }
     if (errors.length > 0) {
       failed = true;
