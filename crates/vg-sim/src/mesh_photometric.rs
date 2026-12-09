@@ -628,16 +628,19 @@ const LATTICE_REL_TOL: f64 = 0.005;
 /// Photo-electrons of the image rows `rows` into `out`, from their sub-sample owners `ids`.
 ///
 /// A pixel whose sub-samples have more than one owner is shaded once per owner at the mean
-/// ray of its sub-samples (the lit model's sampling). The others are shaded at the pixel-centre
-/// ray, exactly on a lattice — even columns and the last one, even rows of the band and its
-/// last one — and in between by interpolating the lattice's diffuse share per unit
-/// reflectance and its specular (the reflectance itself, which carries the table texture and
-/// stripe markings, is evaluated at the pixel). A pixel is interpolated only when its two or
-/// four lattice neighbours were shaded exactly, belong to its surface, lie within
-/// [`LATTICE_DEPTH_TOL_M`] of its depth with normals close to its own
-/// ([`lattice_normal_cos`]),
-/// and agree within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`]; otherwise it is shaded
-/// exactly too. With `exact`, every pixel is shaded exactly.
+/// ray of its sub-samples (the lit model's sampling), unless the owners are triangles of one
+/// surface within [`LATTICE_DEPTH_TOL_M`] in depth and [`PIXEL_NORMAL_COS`] in face normal (a
+/// smooth render mesh crossed by a triangle edge): such a pixel is shaded once, on its first
+/// sub-sample's triangle (barycentrics extrapolated to the pixel-centre ray). The others are
+/// shaded at the pixel-centre ray, exactly on a lattice — even columns and the last one, even
+/// rows of the band and its last one — and in between by interpolating the lattice's diffuse
+/// share per unit reflectance and its specular (the reflectance itself, which carries the
+/// table texture and stripe markings, is evaluated at the pixel). A pixel is interpolated only
+/// when its two or four lattice neighbours were shaded exactly, belong to its surface, lie
+/// within [`LATTICE_DEPTH_TOL_M`] of its depth with normals close to its own
+/// ([`lattice_normal_cos`]), and agree within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`];
+/// otherwise it is shaded exactly too. With `exact`, every pixel is shaded exactly (the
+/// grouping of smooth triangles still applies).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shade_rows(
     r: &Renderer<'_>,

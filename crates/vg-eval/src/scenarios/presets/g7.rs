@@ -287,10 +287,10 @@ pub(crate) fn housing_turntable() -> ScenarioConfig {
 
 /// The housing showcase rendered photometrically: machined aluminium under the overhead
 /// panel (the photometric default rig), the lens focused at the 0.45 m stand-off. The
-/// exposure is set for the part, as on a real metal part: 0.4 ms keeps the flat faces that
-/// mirror the panel at about 3 % clipped pixels (the 2 ms photometric default clips 16 % of the
-/// frame, and the blurred, clipped highlights shift the edges enough that the first detection
-/// is rejected as ambiguous). Everything else, seed included, is the lit twin's, so the two
+/// exposure is set for the part, as on a real metal part: at 0.4 ms the flat faces that
+/// mirror the panel stay below full well on the first frame (the 2 ms photometric default
+/// clips 16 % of the frame, and the blurred, clipped highlights shift the edges enough that
+/// the first detection is rejected as ambiguous). Everything else, seed included, is the lit twin's, so the two
 /// run as a paired comparison.
 pub(crate) fn housing_turntable_photometric() -> ScenarioConfig {
     let mut cfg = housing_turntable();
