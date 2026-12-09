@@ -12,7 +12,7 @@ import { FIDELITY_NAME, experimentOf, shortTitle } from "../lib/scenarioBrowser"
 import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
-import { occluderWindow } from "../lib/objectFollow";
+import { isStaticCamera, occluderWindow, trackerCamera } from "../lib/objectFollow";
 import { Viewport3D } from "./Viewport3D";
 import { G7StatusStrip } from "./G7StatusStrip";
 
@@ -28,6 +28,11 @@ declare global {
 const CAMERA_CAPTION = {
   eih: "Wrist camera",
   ext: "Overhead camera",
+} as const;
+/** G8: the external camera is the static camera that guides the tool. */
+const STATIC_CAMERA_CAPTION = {
+  eih: "Wrist camera",
+  ext: "Static camera",
 } as const;
 
 export function PresentView() {
@@ -56,6 +61,7 @@ export function PresentView() {
 
   const sc = scenarios.find((d) => d.slug === runData?.log.scenario_id);
   const tierB = runData?.log.fidelity === "synthetic_image";
+  const staticCam = isStaticCamera(runData);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-ground" data-present-ready={runData && frame ? "1" : "0"}>
@@ -76,9 +82,10 @@ export function PresentView() {
             <>
               <div className="mt-0.5 text-[11px] text-white/80">
                 Solid part: true pose · cyan wireframe: the tracker's estimate, its 3σ drawn ×{SIGMA_SCALE} · lime
-                arrow: camera-to-goal error ×{ERROR_SCALE}
+                arrow: {staticCam ? "tool" : "camera"}-to-goal error ×{ERROR_SCALE}
                 {occluderWindow(runData) && " · dark pane: the occluder"}
-                {runData.object_follow.follow.n > 0 &&
+                {!staticCam &&
+                  runData.object_follow.follow.n > 0 &&
                   ` · steady follow error ${runData.object_follow.follow.rms_mm.toFixed(2)} mm RMS at the part`}
               </div>
               <div className="mt-1.5">
@@ -98,12 +105,12 @@ export function PresentView() {
             <FrameView
               frame={frame}
               pose={runData?.pose_reach}
-              detect={frame.camera === "eih" ? runData?.log.steps[frame.step_index]?.object_pose?.detect : null}
+              detect={frame.camera === trackerCamera(runData) ? runData?.log.steps[frame.step_index]?.object_pose?.detect : null}
               scene={frameScene(runData, frame)}
             />
           </div>
           <figcaption className="flex items-center justify-between bg-black/80 px-2 py-1 text-[11px] text-white/85">
-            <span>{CAMERA_CAPTION[frame.camera]} · what perception sees</span>
+            <span>{(staticCam ? STATIC_CAMERA_CAPTION : CAMERA_CAPTION)[frame.camera]} · what perception sees</span>
             <span className="font-mono text-white/60">t {(frame.sim_time_s ?? 0).toFixed(2)} s</span>
           </figcaption>
         </figure>

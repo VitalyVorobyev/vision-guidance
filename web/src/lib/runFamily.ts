@@ -6,7 +6,10 @@
 
 import type { RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 
-/** `contour`: E0-E4/E6 contour following; `laser`: E5 triangulation; `pose_reach`: G1; `object_follow`: G7. */
+/**
+ * `contour`: E0-E4/E6 contour following; `laser`: E5 triangulation; `pose_reach`: G1;
+ * `object_follow`: G7, and G8 (the same runner with a static camera, see `isStaticCamera`).
+ */
 export type RunFamily = "contour" | "laser" | "pose_reach" | "object_follow";
 
 export interface FamilyFlags {
@@ -28,15 +31,26 @@ export function scenarioFamily(
   slug: string,
   meta?: Partial<Pick<ScenarioDescriptor, "experiment" | "guidance_laws">> | undefined,
 ): RunFamily {
-  if (meta?.experiment === "G7" || slug.startsWith("g7_")) return "object_follow";
+  if (meta?.experiment === "G7" || slug.startsWith("g7_") || staticCameraScenario(slug, meta)) return "object_follow";
   if ((meta?.guidance_laws?.length ?? 0) > 0 || slug.startsWith("g1_")) return "pose_reach";
   if (slug.startsWith("e5_")) return "laser";
   return "contour";
 }
 
+/**
+ * A G8 catalogue scenario: a static camera guides the tool (ADR 0018). It runs as an object
+ * follower but takes no follower switches: the preset's own tuning is what runs.
+ */
+export function staticCameraScenario(
+  slug: string,
+  meta?: Partial<Pick<ScenarioDescriptor, "experiment">> | undefined,
+): boolean {
+  return meta?.experiment === "G8" || slug.startsWith("g8_");
+}
+
 /** Family of a scenario config being edited. */
 export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach">): RunFamily {
-  if (cfg.id.startsWith("g7_")) return "object_follow";
+  if (cfg.id.startsWith("g7_") || cfg.id.startsWith("g8_")) return "object_follow";
   if (cfg.pose_reach != null) return "pose_reach";
   return cfg.id.startsWith("e5_") ? "laser" : "contour";
 }

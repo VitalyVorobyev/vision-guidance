@@ -85,6 +85,7 @@ fn step_key(step: &Value) -> String {
         &op["update"],
         &op["detection"],
         &Value::Bool(op["scene"].is_object()),
+        &Value::Bool(op["static_view"]["blind"] == true),
     ]
     .iter()
     .map(|v| v.to_string())
@@ -309,6 +310,26 @@ async fn object_follow_run_response_matches_the_typescript_fixture() {
     .await;
     assert!(run["object_follow"].is_object() && run["object_asset"].is_object());
     check_fixture("runResponse.g7.ts", reduce(run, "wire-fixture-g7"));
+}
+
+#[tokio::test]
+async fn static_camera_run_response_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let slug = "g8_static_guide_occluded";
+    let cfg = request(&app, "GET", &format!("/api/scenarios/{slug}/config"), None).await;
+    // The plate starts hiding the part about 2.4 s in; 3.2 s covers detect, track, the
+    // masked approach and the first blind captures.
+    let mut cfg = cfg;
+    cfg["duration_s"] = Value::from(3.2);
+    let run = request(
+        &app,
+        "POST",
+        "/api/run-config",
+        Some(serde_json::json!({ "config": cfg })),
+    )
+    .await;
+    assert!(run["object_follow"]["static_guide"].is_object());
+    check_fixture("runResponse.g8.ts", reduce(run, "wire-fixture-g8"));
 }
 
 #[tokio::test]

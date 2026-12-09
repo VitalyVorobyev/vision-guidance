@@ -436,30 +436,40 @@ pub(crate) fn build_preview_scene(
     if cfg.fidelity == vg_core::FidelityTier::SyntheticImage || cfg.id.is_e5_laser() {
         let mut frame_rng = DeterministicRng::new(cfg.seed);
         if cfg.object_follow.is_some() {
-            let mut view =
-                |params, resolution, pose: &Isometry3<f64>| -> Result<String, ApiError> {
-                    let cache = RayCache::build(params, resolution).map_err(ApiError::internal)?;
-                    let img = vg_eval::render_object_follow_view(
-                        cfg,
-                        &cell,
-                        workpieces,
-                        &cache,
-                        pose,
-                        &initial.world_se3_object,
-                        &mut frame_rng,
-                    )
-                    .map_err(ApiError::internal)?;
-                    encode_gray_png_base64(&img)
-                };
+            let static_cam = cfg
+                .object_follow
+                .as_ref()
+                .is_some_and(|s| s.static_camera.is_some());
+            let mut view = |params,
+                            resolution,
+                            pose: &Isometry3<f64>,
+                            robot: bool|
+             -> Result<String, ApiError> {
+                let cache = RayCache::build(params, resolution).map_err(ApiError::internal)?;
+                let img = vg_eval::render_object_follow_view_with_robot(
+                    cfg,
+                    &cell,
+                    workpieces,
+                    &cache,
+                    pose,
+                    &initial.world_se3_object,
+                    robot.then_some(q_disp.as_slice()),
+                    &mut frame_rng,
+                )
+                .map_err(ApiError::internal)?;
+                encode_gray_png_base64(&img)
+            };
             eih_png_base64 = Some(view(
                 &true_cal.eye_in_hand.params,
                 true_cal.eye_in_hand.resolution,
                 &poses.world_se3_cam_eih,
+                false,
             )?);
             ext_png_base64 = Some(view(
                 &true_cal.external.params,
                 true_cal.external.resolution,
                 &true_cal.external.parent_se3_camera,
+                static_cam,
             )?);
         } else if let Some(ref surf) = initial.surface_3d {
             let origin = surf.origin_world_m();

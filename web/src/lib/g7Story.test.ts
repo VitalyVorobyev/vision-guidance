@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Isometry3Json, ObjectDetectEvidence, ObjectPoseStep, RunResponse, SceneRunReport, StepRecord } from "../types/api";
 import clutter from "../types/__fixtures__/runResponse.g7Clutter";
+import g8 from "../types/__fixtures__/runResponse.g8";
+import { ROBOT_MASK_COLOUR } from "./objectFollow";
 import {
+  hiddenByRobot,
+  hiddenSpans,
+  latestCapture,
+  shownStaticView,
   DETECT_HOLD_S,
   UNDERSTAND_HOLD_S,
   frameStepFor,
@@ -242,5 +248,60 @@ describe("scene understanding (cluttered scenes)", () => {
     expect(instanceTint(1)).toBeLessThan(1);
     expect(instanceTint(1.5)).toBe(2.5);
     expect(instanceTint(0.85)).toBeLessThan(instanceTint(1));
+  });
+});
+
+describe("static camera (G8)", () => {
+  // Trimmed steps of a g8_static_guide_occluded run: 0 detect, 1 between captures, 2 tracked,
+  // 3 a capture the robot made blind, 4 between captures (the blind capture holds).
+  const run = g8 as unknown as RunResponse;
+  const steps = run.log.steps;
+  const latest = latestDetection(steps);
+  const g7 = clutter as unknown as RunResponse;
+
+  it("holds the latest capture between captures", () => {
+    expect([...latestCapture(steps)]).toEqual([0, 0, 2, 3, 3]);
+    expect(shownStaticView(steps, 1)?.captured).toBe(true);
+    expect(shownStaticView(steps, 4)?.blind).toBe(true);
+    expect(shownStaticView(steps, 4)?.blind_reason).toBe("occluded by robot");
+    expect(shownStaticView(g7.log.steps, 0)).toBeUndefined();
+  });
+
+  it("finds the spans hidden by the robot", () => {
+    expect(hiddenByRobot(steps)).toEqual([false, false, false, true, true]);
+    expect(hiddenSpans(steps)).toEqual([[steps[3]!.sim_time_s, steps[4]!.sim_time_s]]);
+  });
+
+  it("reads Detect · Track · Guide, and says when the robot hides the part", () => {
+    const tracked = stripReadout(run, latest, 2);
+    expect(tracked.staticCamera).toBe(true);
+    expect(tracked.hidden).toBeUndefined();
+    expect(tracked.track.value).toBe("96 % inl. · σ 0.3 mm");
+
+    const hidden = stripReadout(run, latest, 4);
+    // The runner's reason, held from the blind capture at step 3.
+    expect(hidden.hidden?.value).toBe("occluded by robot");
+    expect(hidden.hidden?.colour).toBe(ROBOT_MASK_COLOUR);
+    expect(hidden.hidden?.title).toContain("39 % vis.");
+    expect(hidden.hidden?.title).toContain("182 samples masked");
+    expect(hidden.track.value).toBe("coast 0.08 s · σ 0.2 mm");
+    expect(hidden.track.colour).toBe(ROBOT_MASK_COLOUR);
+    // The tool keeps being guided on the held estimate: still the Guide phase.
+    expect(hidden.phase).toBe("follow");
+    // The tool's own error to its goal, from the step record.
+    expect(hidden.follow.value).toBe("48.6 mm · 9.84°");
+  });
+
+  it("keeps G7 runs as they were", () => {
+    const r = stripReadout(g7, latestDetection(g7.log.steps), 0);
+    expect(r.staticCamera).toBeUndefined();
+    expect(r.hidden).toBeUndefined();
+  });
+
+  it("guides through a hidden part only while the controller tracks", () => {
+    const lost = { track_state: "lost" as const, est_world_se3_object: EST };
+    expect(storyPhase(step(0, lost), false, false, true)).toBe("follow");
+    expect(storyPhase(step(0, lost, "hold"), false, false, true)).toBe("track");
+    expect(storyPhase(step(0, { track_state: "tracked" }), false, false, true)).toBe("detect");
   });
 });

@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
-import { otherCamera, primaryCamera, hasStereoPairForCamera } from "../lib/frameOverlay";
+import { otherCamera, primaryCamera, hasStereoPairForCamera, withRunOverlay } from "../lib/frameOverlay";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
 import {
   type LiveStats,
@@ -12,7 +12,7 @@ import {
   onStart,
   reduceStep,
 } from "../lib/liveRun";
-import { familyFlags, scenarioFamily } from "../lib/runFamily";
+import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
@@ -349,7 +349,7 @@ type ScheduledStereoFrame = StereoFrameResponse & { camera: CameraId };
 
 const frameScheduler = new FrameScheduler<FrameResponse>({
   fetchFrame: (k) => api.frame(k.runId, k.step, k.camera),
-  onFrame: (frame) => useGuidanceStore.setState({ frameData: frame }),
+  onFrame: (frame) => useGuidanceStore.setState((s) => ({ frameData: withRunOverlay(s.runData, frame) })),
   onPending: (loadingFrame) => useGuidanceStore.setState({ loadingFrame }),
 });
 
@@ -372,7 +372,7 @@ const stereoScheduler = new FrameScheduler<ScheduledStereoFrame>({
  */
 const insetScheduler = new FrameScheduler<FrameResponse>({
   fetchFrame: (k) => api.frame(k.runId, k.step, k.camera),
-  onFrame: (frame) => useGuidanceStore.setState({ insetFrame: frame }),
+  onFrame: (frame) => useGuidanceStore.setState((s) => ({ insetFrame: withRunOverlay(s.runData, frame) })),
 });
 
 /** A live run is streaming, or ended without a cached run to fetch frames from. */
@@ -435,8 +435,11 @@ function buildRunRequest(s: GuidanceState): RunRequest {
       : {}),
   };
   // Object following (G7) takes only its own switches and the seed; the server answers 400
-  // for the contour, stereo and pose-reach knobs.
-  return isObjectFollow
+  // for the contour, stereo and pose-reach knobs. A static camera (G8) runs its preset's own
+  // follower tuning (no feedforward, no wrist-camera FOV governor): only the seed.
+  return isObjectFollow && staticCameraScenario(s.activeScenario, meta)
+    ? { scenario: s.activeScenario, ...(s.seedTouched ? { seed: s.seed } : {}) }
+    : isObjectFollow
     ? {
         scenario: s.activeScenario,
         feedforward: s.feedforward,

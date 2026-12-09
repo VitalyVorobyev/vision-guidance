@@ -13,6 +13,7 @@ import {
   objectFollowGates,
   trackPhase,
 } from "../lib/objectFollow";
+import { shownStaticView } from "../lib/g7Story";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -134,7 +135,10 @@ function LiveValue({
 
 const fmtV = (v: number | null | undefined, d = 2) => (v != null && Number.isFinite(v) ? v.toFixed(d) : "—");
 
-/** G7 pipeline readouts: track state and fit quality, filter σ and coast, follow error. */
+/**
+ * G7 pipeline readouts: track state and fit quality, filter σ and coast, follow error. G8 adds
+ * how much of the model the robot left visible, and reads the tool's error to its goal.
+ */
 function ObjectFollowLiveValue({
   stage,
   step,
@@ -145,6 +149,10 @@ function ObjectFollowLiveValue({
   follow: [number, number];
 }) {
   const op = step.object_pose!;
+  // G8: the tool's error at this step, and the static capture that holds here (the latest).
+  const sv = op.static_view;
+  const steps = useGuidanceStore((s) => s.runData?.log.steps);
+  const held = sv && steps ? shownStaticView(steps, Math.min(step.step, steps.length - 1)) : undefined;
   const mono = "font-mono text-[11px] text-fg";
   const phase = trackPhase(step);
   switch (stage) {
@@ -163,10 +171,16 @@ function ObjectFollowLiveValue({
             {TRACK_PHASE_LABEL[phase]}
           </span>
           {op.detection && <Badge tone="info">detection</Badge>}
+          {held?.blind && <Badge tone="warning">hidden by robot</Badge>}
           <span className={mono}>
             {op.inlier_ratio != null ? `inliers ${(op.inlier_ratio * 100).toFixed(0)} %` : "no fit"}
             {op.residual_px != null && ` · ${op.residual_px.toFixed(2)} px`}
           </span>
+          {held?.visible_fraction != null && (
+            <span className={mono} title={held.blind_reason ?? "Share of the model's edge samples the predicted robot left visible."}>
+              visible {(held.visible_fraction * 100).toFixed(0)} %{held.n_masked != null && ` · ${held.n_masked} masked`}
+            </span>
+          )}
         </span>
       );
     case "estimator": {
@@ -187,7 +201,7 @@ function ObjectFollowLiveValue({
           <span className="flex flex-wrap items-center gap-1.5">
             <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
             <span className={mono}>
-              at part {fmtV(follow[0])} mm · {fmtV(follow[1])}°
+              {sv ? "tool to goal" : "at part"} {fmtV(sv?.tool_err_mm ?? follow[0])} mm · {fmtV(sv?.tool_err_deg ?? follow[1])}°
             </span>
           </span>
           {step.command.reason && <span className="text-[11px] text-amber-500">reason: {step.command.reason}</span>}
@@ -394,6 +408,126 @@ function InfoRow({ label, value, hint }: { label: string; value: string; hint?: 
   );
 }
 
+/**
+ * G8: what a static camera measured and where it guided the tool, from the run's report:
+ * the object pose error at the last visible frame with its claimed σ and NEES, how often the
+ * robot hid the part, and the final tool error to the goal (ADR 0018).
+ */
+function StaticGuideResult({ run }: { run: RunResponse }) {
+  const rep = run.object_follow!;
+  const sg = rep.static_guide!;
+  const g = run.log.config?.object_follow?.static_camera?.gates ?? {};
+  const lockGate = objectFollowGates(run).max_lock_time_s;
+  const m = sg.measured;
+  const cs = sg.cold_start;
+  const fr = rep.frames;
+  const le = (v: number, lim: number | null | undefined) => (lim != null ? v <= lim : null);
+  const sigma = m ? m.sigma_pos_mm.map((v) => fmtN(v)).join(" / ") : "—";
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+        <span className="font-medium text-fg capitalize">{run.object_asset?.title ?? rep.asset.replace(/_/g, " ")}</span>
+        <Badge tone="info">static camera</Badge>
+        <Badge tone={sg.guide ? "info" : "warning"}>{sg.guide ? "guides the tool" : "measure only"}</Badge>
+        {sg.plate_half_extents_mm && <Badge tone="info">holds a plate</Badge>}
+        <Tooltip
+          content={`Tier B: the static camera's images (${sg.resolution[0]} × ${sg.resolution[1]}, ${fmtN(sg.px_per_mm)} px/mm at the part, ${fmtN(sg.range_m)} m away at ${fmtN(sg.elevation_deg, 0)}° elevation) are rendered from the CAD mesh with the arm and its plate, not taken by a real camera. Errors are scored against the simulator's ground truth, which the tracker and controller never see.`}
+        >
+          <span className="inline-flex cursor-help">
+            <Badge tone="info">Tier B simulation</Badge>
+          </span>
+        </Tooltip>
+      </div>
+      <p className="text-[11px] text-fg-muted">
+        {m
+          ? `Object pose as measured at the last visible frame (t = ${fmtN(m.t_s)} s), in the object frame. The robot hid the part on ${sg.blind_after_lock} of ${sg.captures_after_lock} captures after lock-on; the filter coasted through them.`
+          : "No fused measurement: the static camera never measured the part."}
+      </p>
+      <table className="w-full text-[11px]">
+        <tbody>
+          <GateRow
+            label="Object position (measured)"
+            measured={m?.pos_mm ?? NaN}
+            limit={g.max_object_pos_mm ?? undefined}
+            unit="mm"
+            pass={m ? le(m.pos_mm, g.max_object_pos_mm) : g.max_object_pos_mm != null ? false : null}
+            hint="Estimated vs true object origin at the last fused frame, modulo the model's symmetry."
+          />
+          <GateRow
+            label="Object rotation (measured)"
+            measured={m?.rot_deg ?? NaN}
+            limit={g.max_object_rot_deg ?? undefined}
+            unit="°"
+            pass={m ? le(m.rot_deg, g.max_object_rot_deg) : g.max_object_rot_deg != null ? false : null}
+            hint={m ? `Tilt of the object +Z ${fmtN(m.tilt_deg, 3)}°, yaw about it ${fmtN(m.yaw_deg, 3)}°.` : undefined}
+          />
+          <InfoRow label="Tilt · yaw" value={m ? `${fmtN(m.tilt_deg, 3)}° · ${fmtN(m.yaw_deg, 3)}°` : "—"} hint="Angle between the true and the estimated object +Z, then the rotation about +Z (signed)." />
+          <InfoRow label="Claimed 1σ (x / y / z)" value={m ? `± ${sigma} mm` : "—"} hint="Reported 1σ of the position per world axis: the filter's plus the declared eye-to-hand calibration uncertainty, which repeated frames cannot average out." />
+          <InfoRow
+            label="NEES"
+            value={m ? `${fmtN(m.nees_pos)} (3 DoF) · ${fmtN(m.nees_6)} (6 DoF)` : "—"}
+            hint="Normalised estimation error squared at the last visible frame with the reported covariance: about 3 (or 6) for a consistent claim, far above for an overconfident one."
+          />
+          {sg.guide && (
+            <>
+              <GateRow label="Final tool position" measured={sg.final_tool_mm} limit={g.max_final_tool_mm ?? undefined} unit="mm" pass={le(sg.final_tool_mm, g.max_final_tool_mm)} hint="True tool frame vs the true goal above the part at the end of the run." />
+              <GateRow label="Final tool rotation" measured={sg.final_tool_deg} limit={g.max_final_tool_deg ?? undefined} unit="°" pass={le(sg.final_tool_deg, g.max_final_tool_deg)} />
+            </>
+          )}
+          <GateRow
+            label="Lock-on"
+            measured={rep.lock_time_s ?? NaN}
+            limit={lockGate ?? undefined}
+            unit="s"
+            pass={rep.lock_time_s == null ? false : le(rep.lock_time_s, lockGate)}
+            hint="Time of the first fused measurement."
+          />
+          <InfoRow
+            label="Hidden by robot"
+            value={`${(sg.blind_fraction * 100).toFixed(0)} % of captures (${sg.blind_after_lock}/${sg.captures_after_lock})`}
+            hint="Captures after lock-on on which the predicted robot masked so much of the model that there was no measurement."
+          />
+          <tr className="border-t border-line/60">
+            <td className="py-1 pr-2 text-fg-muted" title="The last capture was blind: the part was hidden by the robot at the end.">
+              Hidden at the end
+            </td>
+            <td colSpan={2} className="py-1 pr-2 text-right font-mono text-fg">
+              {sg.hidden_at_end ? "yes" : "no"}
+              {sg.last_visible_s != null && ` · last seen ${fmtN(sg.last_visible_s)} s`}
+            </td>
+            <td className="w-5 py-1 text-right">
+              {g.require_hidden_at_end ? (
+                sg.hidden_at_end ? (
+                  <Check className="inline size-3.5 text-emerald-500" aria-label="pass" />
+                ) : (
+                  <X className="inline size-3.5 text-rose-500" aria-label="fail" />
+                )
+              ) : null}
+            </td>
+          </tr>
+          <InfoRow
+            label="Cold start"
+            value={cs ? (cs.ambiguous ? "ambiguous" : `${fmtN(cs.pos_mm)} mm · ${fmtN(cs.rot_deg)}°`) : "—"}
+            hint="Error of the first cold-start detection's best hypothesis (truth, for scoring)."
+          />
+          <InfoRow
+            label="Frames"
+            value={`${fr.tracked} tracked · ${fr.degraded} degr. · ${fr.lost} lost · ${fr.ambiguous} amb. / ${fr.total}`}
+            hint={`${fr.detections} cold-start detections; captures hidden by the robot count as lost.`}
+          />
+        </tbody>
+      </table>
+      {rep.failure_reasons.length > 0 && (
+        <ul className="list-disc pl-4 text-[11px] text-rose-500">
+          {rep.failure_reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** G7: steady-state follow, estimate and consistency statistics from the run's report. */
 function ObjectFollowResult({ run }: { run: RunResponse }) {
   const rep = run.object_follow!;
@@ -542,6 +676,8 @@ function GoalCard({ run }: { run: RunResponse }) {
 
         {streaming ? (
           <p className="text-[11px] text-fg-muted">The verdict follows when the run ends.</p>
+        ) : run.object_follow?.static_guide ? (
+          <StaticGuideResult run={run} />
         ) : run.object_follow ? (
           <ObjectFollowResult run={run} />
         ) : pose ? (

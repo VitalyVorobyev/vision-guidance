@@ -4,6 +4,8 @@
  * runs one contour showcase (E1), one G7 showcase and the three cluttered G7 showcases (the
  * Understand stage: strip cell, verdict chip, survey proposals on the image; for the frozen
  * real-model proposals of `g7_clutter_learned` also the model's provenance and licence badge),
+ * and the occluded static-camera showcase (G8: scrubbed to where the robot hides the part, the
+ * Detect · Track · Guide strip with its "hidden by robot" chip and the static camera's image),
  * and checks that the 3D canvas, the camera image and the timeline plots render without console
  * errors. A last check runs one G7 showcase live (backlog F33): the budget readout appears while steps
  * stream in, the camera image and the status strip are up, the step count advances, and the run ends
@@ -16,7 +18,8 @@
  * Usage (from web/):  bun run test:e2e
  * Environment: `VG_E2E_PORT` (default 8802), `VG_ROBOT_ASSETS_DIR`, `VG_CHROMIUM` (a Chromium
  * binary when Playwright's own download does not match its version), `VG_E2E_SHOTS` (a
- * directory: screenshots of the survey frame and the strip of the learned-proposal run).
+ * directory: screenshots of the survey frame and the strip of the learned-proposal run, and of
+ * the page, the static camera and the strip of the G8 run while the part is hidden).
  */
 
 import { spawn } from "node:child_process";
@@ -48,6 +51,13 @@ const SHOWCASES = [
       version: "sam2.1-hiera-tiny@de431c4",
       licence: "DINOv3 License",
     },
+  },
+  // G8: a static camera guides the tool; at the end the plate the robot holds hides the part.
+  {
+    slug: "g8_static_guide_occluded",
+    plot: "Tool error to the goal",
+    strip: true,
+    hidden: { step: 600, trackedStep: 150, resolution: [1920, 1200] },
   },
 ];
 
@@ -189,6 +199,57 @@ async function checkLive(page, slug) {
   return failures;
 }
 
+/**
+ * G8: scrub to a step where the robot hides the part. The strip must read Detect · Track ·
+ * Guide with the "hidden by robot" chip, and the main image must be the static camera's;
+ * optionally screenshot the page, the camera stage and the strip.
+ */
+async function checkHidden(page, slug, hidden) {
+  const failures = [];
+  const shots = process.env.VG_E2E_SHOTS;
+  const seek = async (step) => {
+    await page.getByLabel("Timeline position (simulation step)").fill(String(step));
+    await page
+      .waitForFunction(
+        (s) => [...document.querySelectorAll("span")].some((e) => e.textContent?.startsWith(`step ${s} ·`)),
+        step,
+        { timeout: 60_000 },
+      )
+      .catch(() => failures.push(`the camera never showed step ${step}`));
+    await page.waitForTimeout(800);
+  };
+  // Before the robot arrives: the part in view, the fit and the predicted robot apart.
+  if (shots && hidden.trackedStep != null) {
+    await seek(hidden.trackedStep);
+    await page.getByTestId("camera-stage").screenshot({ path: join(shots, `${slug}_tracked_static_camera.png`) });
+  }
+  await seek(hidden.step);
+  const strip = page.getByTestId("g7-status-strip");
+  const text = (await strip.textContent()) ?? "";
+  if (!text.includes("Guide")) failures.push(`strip lacks the Guide phase (${text})`);
+  if (text.includes("Follow")) failures.push(`strip still says Follow (${text})`);
+  // The Track cell's tag: the runner's blind reason, visible (not cut off by a narrow strip).
+  const tag = page.getByTestId("g8-hidden-by-robot");
+  const reason = (await tag.textContent({ timeout: 1000 }).catch(() => null)) ?? "";
+  if (reason !== "occluded by robot") failures.push(`hidden-by-robot tag "${reason}"`);
+  else if (!(await tag.isVisible())) failures.push("hidden-by-robot tag not visible");
+  else {
+    const [t, v] = await Promise.all([tag.boundingBox(), page.getByTestId("camera-stage").boundingBox()]);
+    if (t && v && t.x + t.width > v.x) failures.push("hidden-by-robot tag runs under the camera view");
+  }
+  const sizes = await page.evaluate(() =>
+    [...document.querySelectorAll('img[src^="data:image/png"]')].map((i) => [i.naturalWidth, i.naturalHeight]),
+  );
+  const [w, h] = hidden.resolution;
+  if (!sizes.some(([iw, ih]) => iw === w && ih === h)) failures.push(`no ${w}×${h} static camera image (${JSON.stringify(sizes)})`);
+  if (shots) {
+    await page.screenshot({ path: join(shots, `${slug}_hidden_page.png`) });
+    await page.getByTestId("camera-stage").screenshot({ path: join(shots, `${slug}_hidden_static_camera.png`) });
+    await strip.screenshot({ path: join(shots, `${slug}_hidden_strip.png`) });
+  }
+  return failures;
+}
+
 /** Collect what failed; an empty list means the showcase rendered. */
 async function check(page, slug, plot, strip, verdict) {
   const failures = [];
@@ -244,10 +305,11 @@ async function main() {
     // The first showcase is picked right after load, while the default run is still in flight:
     // its late response must not replace the picked run (checked via the status bar).
     await page.goto(BASE);
-    for (const { slug, plot, strip, verdict, provenance } of SHOWCASES) {
+    for (const { slug, plot, strip, verdict, provenance, hidden } of SHOWCASES) {
       await runShowcase(page, slug);
       const failures = await check(page, slug, plot, strip, verdict);
       if (provenance) failures.push(...(await checkProvenance(page, slug, provenance)));
+      if (hidden) failures.push(...(await checkHidden(page, slug, hidden)));
       if (failures.length === 0) console.log(`ok   ${slug}`);
       else {
         failed = true;

@@ -13,13 +13,13 @@ import type {
   SceneUnderstandingRecord,
 } from "../types/api";
 import { fmtHyp } from "./g7Story";
-import { TRACK_PHASE_COLOUR } from "./objectFollow";
+import { ROBOT_MASK_COLOUR, TRACK_PHASE_COLOUR, isStaticCamera } from "./objectFollow";
 
 export type CameraId = "eih" | "ext";
 export type InsetCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-/** The overlay families a viewer can switch on and off. */
-export type OverlayLayer = "prior" | "refined" | "offset" | "uncertainty" | "stations";
+/** The overlay families a viewer can switch on and off. `robot`: G8's predicted robot and masked samples. */
+export type OverlayLayer = "prior" | "refined" | "offset" | "uncertainty" | "stations" | "robot";
 export type OverlayVisibility = Record<OverlayLayer, boolean>;
 export const ALL_LAYERS: OverlayVisibility = {
   prior: true,
@@ -27,6 +27,7 @@ export const ALL_LAYERS: OverlayVisibility = {
   offset: true,
   uncertainty: true,
   stations: true,
+  robot: true,
 };
 
 export const LAYER_COLOUR: Record<OverlayLayer, string> = {
@@ -35,7 +36,19 @@ export const LAYER_COLOUR: Record<OverlayLayer, string> = {
   offset: "#10b981",
   uncertainty: "#f43f5e",
   stations: "#84cc16",
+  robot: ROBOT_MASK_COLOUR,
 };
+
+/**
+ * G8: the robot and its held plate as perception predicts them (measured joints, assumed
+ * calibration), one closed outline per link or plate; drawn dashed in the "robot" layer.
+ */
+export const PREDICTED_ROBOT_LABEL = "predicted_robot";
+/**
+ * G8: model-edge samples masked as hidden behind the predicted robot. Not a line: one
+ * unconnected point set, drawn as hollow dots in the "robot" layer.
+ */
+export const MASKED_SAMPLES_LABEL = "masked_samples";
 
 const PRIOR_LABELS = new Set(["semantic_prior", "prior_arc", "raw_mask", "registered_model"]);
 /**
@@ -63,6 +76,7 @@ export function layerOf(label: string): OverlayLayer {
   if (OFFSET_LABELS.has(label)) return "offset";
   if (label === "uncertainty_2sigma") return "uncertainty";
   if (candidateRank(label) != null) return "prior";
+  if (label === PREDICTED_ROBOT_LABEL || label === MASKED_SAMPLES_LABEL) return "robot";
   return "refined";
 }
 
@@ -97,8 +111,9 @@ export function overlayPolylines(
   const seen = new Map<string, number>();
   for (const pl of frame.overlay.polylines) {
     const layer = layerOf(pl.label);
-    // The survey's proposals are drawn from the step's scene record (verdicts, labels), not these boxes.
-    if (!visible[layer] || pl.label.startsWith("proposal_")) continue;
+    // The survey's proposals are drawn from the step's scene record (verdicts, labels), not these
+    // boxes; masked samples are points (`maskedSamples`), not a line.
+    if (!visible[layer] || pl.label.startsWith("proposal_") || pl.label === MASKED_SAMPLES_LABEL) continue;
     const rank = candidateRank(pl.label);
     if (rank != null && (!detect || (!detect.ambiguous && rank === 0))) continue;
     const flat: number[] = [];
@@ -111,6 +126,7 @@ export function overlayPolylines(
       points: flat,
       stroke: rank == null ? LAYER_COLOUR[layer] : detect?.ambiguous ? TRACK_PHASE_COLOUR.ambiguous : CANDIDATE_COLOUR,
       ...(layer === "prior" ? { dash: rank == null ? [5, 4] : [3, 3] } : {}),
+      ...(layer === "robot" ? { dash: [6, 4] } : {}),
     });
   }
   // Pose-reach goal pixels belong to the eye-in-hand camera (including its left stereo channel).
@@ -231,15 +247,41 @@ export function overlayPoints(frame: FrameResponse, visible: OverlayVisibility):
   return frame.overlay.points.map((pt, i) => ({ id: `st_${i}`, x: pt.u, y: pt.v, valid: pt.valid }));
 }
 
+/** G8: the edge samples masked as hidden by the predicted robot (image pixels), if the layer is on. */
+export function maskedSamples(frame: FrameResponse, visible: OverlayVisibility): { id: string; x: number; y: number }[] {
+  if (!visible.robot) return [];
+  return frame.overlay.polylines
+    .filter((pl) => pl.label === MASKED_SAMPLES_LABEL)
+    .flatMap((pl, j) => pl.points.map(([x, y], i) => ({ id: `mask_${j}_${i}`, x, y })));
+}
+
+/**
+ * `frame` with the overlay that belongs to it. For a static-camera run (G8) the tracker's
+ * per-step overlay is in the static (`ext`) camera's pixels: its image gets the overlay of the
+ * latest capture at or before the frame's step from the run's own log, and the wrist image
+ * gets none. Every other run keeps the server's overlay.
+ */
+export function withRunOverlay(run: Pick<RunResponse, "run_id" | "log" | "object_follow"> | null | undefined, frame: FrameResponse): FrameResponse {
+  if (!run || run.run_id !== frame.run_id || !isStaticCamera(run)) return frame;
+  const empty = { width: frame.width, height: frame.height, polylines: [], points: [] };
+  if (frame.camera !== "ext") return { ...frame, overlay: empty };
+  const steps = run.log.steps;
+  for (let k = Math.min(frame.step_index, steps.length - 1); k >= 0; k--) {
+    const ov = steps[k]!.overlay;
+    if (ov) return { ...frame, overlay: ov };
+  }
+  return { ...frame, overlay: empty };
+}
+
 /**
  * The camera whose image drives perception in a scenario, shown large by default: the
  * overhead camera when the server tags the scenario "external camera" (one external image
- * drives an open-loop path: E1, E2), the wrist camera otherwise. Older servers send no tags:
- * then E1 and E2 by slug.
+ * drives an open-loop path: E1, E2) or "static camera" (an eye-to-hand camera guides the tool:
+ * G8), the wrist camera otherwise. Older servers send no tags: then E1, E2 and G8 by slug.
  */
 export function primaryCamera(scenarioSlug: string, tags?: readonly string[]): CameraId {
-  if (tags) return tags.includes("external camera") ? "ext" : "eih";
-  return /^e[12]_/.test(scenarioSlug) ? "ext" : "eih";
+  if (tags) return tags.includes("external camera") || tags.includes("static camera") ? "ext" : "eih";
+  return /^(e[12]|g8)_/.test(scenarioSlug) ? "ext" : "eih";
 }
 
 export function otherCamera(c: CameraId): CameraId {

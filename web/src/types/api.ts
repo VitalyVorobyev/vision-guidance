@@ -517,6 +517,28 @@ export interface ObjectPoseStep {
   object_in_view: boolean;
   /** Scene understanding of a survey step (cluttered scenes only, ADR 0017). */
   scene?: SceneUnderstandingRecord;
+  /** Static-camera (G8) runs only: the eye-to-hand view and the tool goal of this step. */
+  static_view?: StaticViewStep;
+}
+
+/** Per-step record of a static-camera (eye-to-hand) G8 run (`vg_core::StaticViewStep`, ADR 0018). */
+export interface StaticViewStep {
+  /** A frame was captured and processed on this step. */
+  captured: boolean;
+  /** Share of the visible model-edge samples the predicted robot did not mask (captured steps only). */
+  visible_fraction?: number;
+  /** Model-edge samples masked by the predicted robot (captured steps only). */
+  n_masked?: number;
+  /** The robot hid too much of the object to measure it: no measurement, the filter coasts. */
+  blind: boolean;
+  /** Why the capture gave no usable measurement (`occluded by robot`, ...). */
+  blind_reason?: string;
+  /** Commanded goal of the controlled tool frame (assumed world). */
+  goal_world_se3_tool?: Isometry3Json;
+  /** Truth: position error of the controlled tool frame to the true goal (mm). */
+  tool_err_mm?: number;
+  /** Truth: rotation error of the controlled tool frame to the true goal (deg). */
+  tool_err_deg?: number;
 }
 
 export interface RunSummary {
@@ -759,6 +781,73 @@ export interface ObjectFollowReport {
   est_rot_deg: (number | null)[];
   /** Scene-understanding result (cluttered scenes only). */
   scene?: SceneRunReport;
+  /** Static-camera guidance (G8 only): measured object pose, blind fraction, final tool error. */
+  static_guide?: StaticGuideReport;
+}
+
+/** Error of an estimated object pose against the truth, in the object frame (`vg_eval::ObjectFrameError`). */
+export interface ObjectFrameError {
+  /** Time of the estimate (s). */
+  t_s: number;
+  pos_mm: number;
+  rot_deg: number;
+  /** Angle between the true and estimated object `+Z` axes (deg). */
+  tilt_deg: number;
+  /** Rotation about the object `+Z` after the tilt is removed (deg, signed). */
+  yaw_deg: number;
+  /** Reported 1σ of the position, filter plus declared systematic, per world axis (mm). */
+  sigma_pos_mm: [number, number, number];
+  /** Position-block NEES (3 DoF). */
+  nees_pos: number | null;
+  /** Full 6-DoF NEES. */
+  nees_6: number | null;
+}
+
+/** First cold-start detection of a static-camera run, scored against the truth (`vg_eval::StaticColdStart`). */
+export interface StaticColdStart {
+  ambiguous: boolean;
+  pos_mm: number | null;
+  rot_deg: number | null;
+}
+
+/** Truth-side report of a static-camera (G8) run (`vg_eval::StaticGuideReport`, ADR 0018). */
+export interface StaticGuideReport {
+  resolution: [number, number];
+  focal_px: number;
+  /** Image scale at the aim point (px/mm). */
+  px_per_mm: number;
+  range_m: number;
+  elevation_deg: number;
+  azimuth_deg: number;
+  /** Assumed camera pose (world): what perception and control use. */
+  assumed_world_se3_camera: Isometry3Json;
+  /** True camera pose (world): what rendered the image. */
+  true_world_se3_camera: Isometry3Json;
+  /** The controlled tool frame in `tool0`. */
+  tool0_se3_tool: Isometry3Json;
+  /** Goal of the tool frame in the object frame. */
+  object_se3_tool: Isometry3Json;
+  /** Held plate half extents (mm), if a plate is held. */
+  plate_half_extents_mm?: [number, number, number];
+  /** Held plate pose in `tool0`. */
+  tool0_se3_plate?: Isometry3Json;
+  /** The tool was guided (`false`: measurement only). */
+  guide: boolean;
+  cold_start: StaticColdStart | null;
+  /** Measured object pose error at the last fused (visible) frame. */
+  measured: ObjectFrameError | null;
+  /** Time of the last fused frame (s). */
+  last_visible_s: number | null;
+  captures_after_lock: number;
+  /** Of those, captures the robot made blind. */
+  blind_after_lock: number;
+  blind_fraction: number;
+  /** The last capture was blind (the part hidden by the robot at the end). */
+  hidden_at_end: boolean;
+  final_tool_mm: number;
+  final_tool_deg: number;
+  /** Static gate failures (empty = pass); also merged into the report's `failure_reasons`. */
+  failure_reasons: string[];
 }
 
 /** Score of a scene-understanding result against truth (`vg_eval::object_scene::SceneScore`). */
@@ -910,6 +999,69 @@ export interface ObjectFollowSpec {
   gates: ObjectFollowGates;
   /** Cluttered scene with a survey step (ADR 0017); absent for a single part. */
   scene?: SceneSpec;
+  /** G8: a static (eye-to-hand) camera guides a tool frame to the part (ADR 0018); absent for G7. */
+  static_camera?: StaticCameraSpec;
+}
+
+/** A pose as a translation (mm) and roll, pitch, yaw (deg; `Rz(yaw)·Ry(pitch)·Rx(roll)`). */
+export interface PoseMmDeg {
+  xyz_mm: [number, number, number];
+  rpy_deg: [number, number, number];
+}
+
+/** A flat plate held at a fixed pose on the flange (`vg_eval::HeldToolSpec`). */
+export interface HeldToolSpec {
+  half_extents_mm: [number, number, number];
+  /** Pose of the plate centre in `tool0`. */
+  tool0_se3_plate: PoseMmDeg;
+}
+
+/** Pre-registered gates of a static-camera run (`vg_eval::StaticGates`). */
+export interface StaticGates {
+  max_object_pos_mm?: number | null;
+  max_object_rot_deg?: number | null;
+  max_final_tool_mm?: number | null;
+  max_final_tool_deg?: number | null;
+  require_hidden_at_end?: boolean;
+}
+
+/** A static (eye-to-hand) camera and the tool goal of a G8 run (`vg_eval::StaticCameraSpec`). */
+export interface StaticCameraSpec {
+  /** Aim point in the table frame (mm; `z` above the work plane). */
+  aim_mm: [number, number, number];
+  /** About the table `+Z`, from the table `+X` (deg). */
+  azimuth_deg: number;
+  /** Above the table plane (deg, 90 = straight down). */
+  elevation_deg: number;
+  range_m: number;
+  resolution: [number, number];
+  focal_px: number;
+  search_half_extent_mm: number;
+  scale_thresholds: boolean;
+  /** Drive the tool to the goal (`false`: the robot stays parked; measurement only). */
+  guide: boolean;
+  /** The controlled tool frame in `tool0` (assumed). */
+  tool0_se3_tool: PoseMmDeg;
+  /** Goal of the controlled tool frame in the object frame. */
+  object_se3_tool: PoseMmDeg;
+  /** A plate held on the flange, drawn and predicted as an occluder. */
+  held_tool?: HeldToolSpec;
+  /** Eye-to-hand calibration error: translation along the camera's own axes (mm) ... */
+  ext_mismatch_mm: [number, number, number];
+  /** ... and rotation vector in its own frame (deg). */
+  ext_mismatch_deg: [number, number, number];
+  /** Parked start joints (rad); empty = the presets' parked posture. */
+  start_q: number[];
+  mask: {
+    predict: boolean;
+    margin_mm: number;
+    margin_px: number;
+    min_visible_fraction: number;
+  };
+  /** Declared 1σ of the eye-to-hand calibration (mm per camera axis, deg per camera axis). */
+  ext_sigma_mm: number;
+  ext_sigma_deg: number;
+  gates: StaticGates;
 }
 
 /** A distractor kind of a cluttered scene (`vg_eval::object_scene::DistractorSpec`). */
