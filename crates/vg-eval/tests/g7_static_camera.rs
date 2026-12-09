@@ -78,6 +78,7 @@ fn render(
         objects: vec![MeshInstance::new(model, *obj)],
         platforms: vec![(PlatformSpec::default(), *obj)],
         shadows: true,
+        robot: vg_sim::RobotOccluders::default(),
     };
     let mut rng = DeterministicRng::new(seed);
     vg_sim::render_mesh_scene(
