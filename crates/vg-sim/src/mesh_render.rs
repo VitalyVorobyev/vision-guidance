@@ -2364,6 +2364,85 @@ mod tests {
         assert!(darker > 5_000, "{darker} pixels in shadow");
     }
 
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// The external overhead camera of the default workcell (640 × 480) and its true pose.
+    fn external_camera(wc: &Workcell) -> (CameraParams, Isometry3<f64>) {
+        let ext = &wc.true_calibration().inner().external;
+        let q = crate::workcell::DEFAULT_INITIAL_Q;
+        (ext.params.clone(), wc.resolve_true_poses(&q).world_se3_cam_ext)
+    }
+
+    /// Frames without robot occluders, hashed on the code before robot occluders existed:
+    /// the occluders change nothing (primitive order, RNG draws, bytes) when absent. Like the
+    /// golden log hashes, values are per platform (system `libm`); others are skipped.
+    #[test]
+    fn frames_without_robot_occluders_are_unchanged() {
+        let wc = cell();
+        let wrist = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (ext_params, ext_cam) = external_camera(&wc);
+        let ext = RayCache::build(&ext_params, [640, 480]).unwrap();
+        let dome = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let housing = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        let dome_pose = object_pose(&wc, 10.0, 20.0);
+        let housing_pose = object_pose(&wc, 0.0, 30.0);
+        let centre_pose = *wc.render_context().world_se3_table()
+            * Isometry3::from_parts(
+                Translation3::new(0.02, -0.03, 0.040),
+                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.3),
+            );
+        let cases = [
+            (
+                &wrist,
+                camera_over(&(dome_pose * dome.center_obj_m()), 0.30),
+                scene_for(dome, dome_pose, true),
+                11,
+            ),
+            (
+                &wrist,
+                camera_over(&(housing_pose * housing.center_obj_m()), 0.45),
+                scene_for(housing, housing_pose, true),
+                12,
+            ),
+            (&ext, ext_cam, scene_for(dome, centre_pose, true), 13),
+            (&ext, ext_cam, scene_for(dome, centre_pose, false), 14),
+        ];
+        let hashes: Vec<u64> = cases
+            .iter()
+            .map(|(cache, cam, scene, seed)| {
+                let mut rng = DeterministicRng::new(*seed);
+                let img = render_mesh_scene(
+                    cache,
+                    wc.render_context(),
+                    cam,
+                    scene,
+                    &MeshRenderConfig::default(),
+                    &mut rng,
+                );
+                fnv1a64(img.data())
+            })
+            .collect();
+        println!("frame hashes: {hashes:#018x?}");
+        let platform = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
+        let expected: &[u64] = match platform.as_str() {
+            "aarch64-macos" => &[
+                0x6bf1_7698_e1c1_3a3f,
+                0xa007_df42_1fab_49d1,
+                0x68b6_0c25_9703_50ac,
+                0x5887_3e50_fc40_4f1a,
+            ],
+            _ => {
+                println!("no recorded frame hashes for {platform}; skipped");
+                return;
+            }
+        };
+        assert_eq!(hashes, expected);
+    }
+
     #[test]
     fn motion_blur_averages_sub_exposure_poses() {
         let wc = cell();
