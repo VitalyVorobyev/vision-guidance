@@ -269,8 +269,27 @@ pub fn cartesian_pose_error_cam(
     assumed: &AssumedCalibration,
     desired_world_se3_cam: &Isometry3<f64>,
 ) -> CameraPoseError {
+    cartesian_pose_error_frame(
+        model,
+        q,
+        &assumed.inner().eye_in_hand.parent_se3_camera,
+        desired_world_se3_cam,
+    )
+}
+
+/// [`cartesian_pose_error_cam`] for an arbitrary controlled frame rigidly attached to tool0
+/// (`assumed_tool0_se3_frame`): the wrist camera, the tool tip, or anything else. The
+/// `*_cam` fields of the result then refer to that frame.
+#[must_use]
+pub fn cartesian_pose_error_frame(
+    model: &RobotModel,
+    q: &[f64],
+    assumed_tool0_se3_frame: &Isometry3<f64>,
+    desired_world_se3_frame: &Isometry3<f64>,
+) -> CameraPoseError {
     let base_se3_tool0 = model.tcp_pose(q);
-    let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+    let assumed_tool0_se3_cam = *assumed_tool0_se3_frame;
+    let desired_world_se3_cam = desired_world_se3_frame;
     let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
 
     let cam_se3_cam_goal = assumed_world_se3_cam_now.inverse() * desired_world_se3_cam;
