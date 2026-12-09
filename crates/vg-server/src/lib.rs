@@ -7,7 +7,7 @@
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
-//! | `routes::*` | handlers: `runs`, `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `robot`, `workpieces`, `cell` |
+//! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `robot`, `workpieces`, `cell` |
 
 pub mod ml_bridge;
 
@@ -21,7 +21,7 @@ mod wire;
 use std::path::PathBuf;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -46,12 +46,13 @@ use routes::{
         learned_propose_handler, learned_run_guidance_handler, learned_scene_handler,
         learned_studies_handler, ml_status_handler,
     },
+    live::{cancel_live_handler, live_events_handler, start_live_handler},
     mapmaker::mapmaker_handler,
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     robot::{robot_asset_handler, robot_info_handler},
     runs::{
         frame_handler, health, preview_scene_handler, run_config_handler, run_handler,
-        scenario_config_handler, scenarios, stereo_frame_handler,
+        run_response_handler, scenario_config_handler, scenarios, stereo_frame_handler,
     },
     workpieces::{workpiece_asset_handler, workpieces_handler},
 };
@@ -98,6 +99,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/scenarios/{slug}/config", get(scenario_config_handler))
         .route("/api/run", post(run_handler))
         .route("/api/run-config", post(run_config_handler))
+        .route("/api/live", post(start_live_handler))
+        .route("/api/live/{live_id}", delete(cancel_live_handler))
+        .route("/api/live/{live_id}/events", get(live_events_handler))
+        .route("/api/runs/{run_id}", get(run_response_handler))
         .route("/api/preview-scene", post(preview_scene_handler))
         .route("/api/compare", post(compare_handler))
         .route("/api/sweep", post(sweep_handler))

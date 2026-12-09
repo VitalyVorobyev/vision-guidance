@@ -80,6 +80,24 @@ pub(crate) async fn run_config_handler(
     Ok(Json(resp))
 }
 
+/// `GET /api/runs/{run_id}`: the full response of a cached run, as `POST /api/run` returned it.
+/// The Studio fetches it when a live run ends.
+pub(crate) async fn run_response_handler(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Result<Json<RunResponse>, ApiError> {
+    let cached = state
+        .runs
+        .lock()
+        .expect("runs lock")
+        .get(&run_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let resp = tokio::task::spawn_blocking(move || crate::scene::to_run_response(run_id, &cached))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(resp))
+}
+
 pub(crate) async fn preview_scene_handler(
     State(state): State<AppState>,
     Json(req): Json<ConfigPayloadRequest>,

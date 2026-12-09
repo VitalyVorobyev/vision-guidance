@@ -3,12 +3,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
-    ScenarioEvent, ScenarioId, extract_external_overlay_for_run, object_follow_workcell,
+    ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, object_follow_workcell,
     run_object_follow_with, run_pose_reach_with, run_scenario_with, scene_shape_for_config,
     surface_for_scenario,
 };
@@ -222,10 +223,20 @@ impl RunStore {
     }
 }
 
+/// One live run (`POST /api/live`): waiting for its event stream, or running.
+pub(crate) struct LiveSlot {
+    /// The configuration, until the first `GET .../events` takes it and starts the run.
+    pub(crate) pending: Option<ScenarioConfig>,
+    /// Set by `DELETE /api/live/{id}`; the running step sink breaks on it.
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+
 /// Shared application state.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) runs: Arc<Mutex<RunStore>>,
+    /// Live runs by id: present from `POST /api/live` until the run ended or was cancelled.
+    pub(crate) lives: Arc<Mutex<HashMap<String, LiveSlot>>>,
     pub(crate) next_id: Arc<RwLock<u64>>,
     /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
     pub(crate) robot_assets_dir: Arc<PathBuf>,
@@ -257,6 +268,7 @@ impl AppState {
             std::env::var("VG_ML_URL").unwrap_or_else(|_| "http://127.0.0.1:8765".to_owned());
         Self {
             runs: Arc::new(Mutex::new(RunStore::default())),
+            lives: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(RwLock::new(1)),
             robot_assets_dir: Arc::new(default_robot_assets_dir()),
             workpiece_assets_dir: Arc::new(default_workpiece_assets_dir()),
@@ -337,11 +349,16 @@ impl AppState {
         Ok(id)
     }
 
-    fn alloc_run_id(&self) -> String {
+    pub(crate) fn alloc_run_id(&self) -> String {
+        self.alloc_id("run")
+    }
+
+    /// A fresh `<prefix>-<n>` identifier (runs and live runs share the counter).
+    pub(crate) fn alloc_id(&self, prefix: &str) -> String {
         let mut guard = self.next_id.write().expect("id lock");
         let id = *guard;
         *guard += 1;
-        format!("run-{id}")
+        format!("{prefix}-{id}")
     }
 }
 
@@ -493,28 +510,40 @@ pub(crate) fn execute_and_cache(
     state: &AppState,
     cfg: ScenarioConfig,
 ) -> Result<RunResponse, ApiError> {
-    check_workpiece(state, &cfg)?;
+    let (run_id, cached) = run_and_cache(state, cfg, None)?;
+    to_run_response(run_id, &cached)
+}
+
+/// Run `cfg`, cache the result under a fresh run id and return both. `step_sink` (live
+/// streaming) observes every step and may cancel the run ([`RunFailure::Cancelled`]).
+pub(crate) fn run_and_cache(
+    state: &AppState,
+    cfg: ScenarioConfig,
+    step_sink: Option<&mut dyn StepSink>,
+) -> Result<(String, Arc<CachedRun>), RunFailure> {
+    check_workpiece(state, &cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let mut reports = RunReports::default();
+    let mut opts = RunOptions::with_frame_sink(&mut eih_frames).with_workpieces(&workpieces);
+    if let Some(sink) = step_sink {
+        opts = opts.and_step_sink(sink);
+    }
     let log = if cfg.pose_reach.is_some() {
-        let outcome = run_pose_reach_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
-            .map_err(ApiError::internal)?;
+        let outcome = run_pose_reach_with(&cfg, opts).map_err(RunFailure::from_run)?;
         reports.pose_reach = Some(outcome.report);
         outcome.log
     } else if cfg.object_follow.is_some() {
-        let opts = RunOptions::with_frame_sink(&mut eih_frames).with_workpieces(&workpieces);
-        let outcome = run_object_follow_with(&cfg, opts).map_err(ApiError::internal)?;
+        let outcome = run_object_follow_with(&cfg, opts).map_err(RunFailure::from_run)?;
         reports.object_follow = Some(outcome.report);
         outcome.log
     } else {
-        run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut eih_frames))
-            .map_err(ApiError::internal)?
+        run_scenario_with(&cfg, opts).map_err(RunFailure::from_run)?
     };
     let cached = Arc::new(
         build_cached_run_with_report(cfg, log, eih_frames, reports, workpieces)
-            .map_err(ApiError::internal)?,
+            .map_err(|e| RunFailure::Api(ApiError::internal(e)))?,
     );
     let run_id = state.alloc_run_id();
     state
@@ -522,5 +551,32 @@ pub(crate) fn execute_and_cache(
         .lock()
         .expect("runs lock")
         .insert(run_id.clone(), Arc::clone(&cached), false);
-    to_run_response(run_id, &cached)
+    Ok((run_id, cached))
+}
+
+/// Why [`run_and_cache`] produced no run.
+pub(crate) enum RunFailure {
+    /// The step sink stopped the run.
+    Cancelled,
+    /// Anything else, as the HTTP error it maps to.
+    Api(ApiError),
+}
+
+impl RunFailure {
+    fn from_run(err: anyhow::Error) -> Self {
+        if err.downcast_ref::<vg_eval::RunCancelled>().is_some() {
+            Self::Cancelled
+        } else {
+            Self::Api(ApiError::internal(err))
+        }
+    }
+}
+
+impl From<RunFailure> for ApiError {
+    fn from(f: RunFailure) -> Self {
+        match f {
+            RunFailure::Cancelled => ApiError::internal("run cancelled"),
+            RunFailure::Api(e) => e,
+        }
+    }
 }

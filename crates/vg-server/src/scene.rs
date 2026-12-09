@@ -296,27 +296,35 @@ pub(crate) fn bake_link_frames(cached: &CachedRun) -> LinkFrames {
     pack_link_frames(&cached.cell, dt, qs.iter().map(Vec::as_slice))
 }
 
-pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
-    let link_indices: Vec<usize> = UR5E_CHAIN_LINKS
+/// World positions of the drawn arm chain (`UR5E_CHAIN_LINKS`) at encoder angles `q`.
+pub(crate) fn link_keyframe(cached: &CachedRun, q: &[f64]) -> Vec<[f32; 3]> {
+    let q = display_joint_positions(cached, q);
+    let poses = cached.cell.robot().link_poses(&q);
+    UR5E_CHAIN_LINKS
         .iter()
         .filter_map(|name| cached.cell.robot().link_index(name))
-        .collect();
+        .map(|idx| {
+            let t = poses[idx].translation.vector;
+            [t.x as f32, t.y as f32, t.z as f32]
+        })
+        .collect()
+}
 
+/// Packed world pose of every link at encoder angles `q` (one [`LinkFrames`] sample).
+pub(crate) fn link_sample(cached: &CachedRun, q: &[f64]) -> Vec<f32> {
+    let q = display_joint_positions(cached, q);
+    pack_link_frames(&cached.cell, cached.cfg.dt_s, std::iter::once(q.as_slice()))
+        .samples
+        .pop()
+        .unwrap_or_default()
+}
+
+pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunResponse, ApiError> {
     let link_keyframes: Vec<Vec<[f32; 3]>> = cached
         .log
         .steps
         .iter()
-        .map(|s| {
-            let q = display_joint_positions(cached, &s.q);
-            let poses = cached.cell.robot().link_poses(&q);
-            link_indices
-                .iter()
-                .map(|&idx| {
-                    let t = poses[idx].translation.vector;
-                    [t.x as f32, t.y as f32, t.z as f32]
-                })
-                .collect()
-        })
+        .map(|s| link_keyframe(cached, &s.q))
         .collect();
 
     let (true_contour_obj_mm, workpiece, surface_mesh) =
