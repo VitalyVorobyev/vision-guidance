@@ -2,7 +2,10 @@
 //! the G7 wrist-camera resolution (640 × 480, 2 × 2 supersampling, cast shadows), one
 //! frame-to-frame edge-tracker solve, and one cold-start detection. One more render case
 //! measures the robot occluders: the external overhead camera (640 × 480) over the dome, with
-//! and without the UR5e arm and a held plate in the default posture.
+//! and without the UR5e arm and a held plate in the default posture. The photometric cases
+//! (`photometric_*`) render the housing as in `g7_housing_turntable_photometric` (machined
+//! aluminium, 0.4 ms, focus 0.45 m, EMVA 1288 noise) and the overhead dome scene with and
+//! without the arm under the photometric model.
 //!
 //! Inputs are built like `tests/g7_object_tracking.rs`: the default workcell, a 640 × 480
 //! eye-in-hand camera, the workpiece on its default platform 40 mm above the table.
@@ -20,9 +23,9 @@ use vg_core::{
 use vg_perception::{ObjectTrackerConfig, SupportPlaneHint, detect_object_pose, track_object_pose};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
-    HeldPlateSpec, MeshInstance, MeshRenderConfig, MeshScene, OccluderSurface, PlatformSpec,
-    RayCache, RobotOccluders, Workcell, default_camera_params, look_at, render_mesh_scene,
-    robot_occluders,
+    HeldPlateSpec, MeshInstance, MeshRenderConfig, MeshScene, OccluderSurface, PhotometricConfig,
+    PhotometricMaterialPreset, PlatformSpec, RayCache, RobotOccluders, Workcell,
+    default_camera_params, look_at, render_mesh_scene, robot_occluders,
 };
 use vision_metrology::Image;
 
@@ -193,6 +196,103 @@ fn bench_render_arm(c: &mut Criterion) {
     group.finish();
 }
 
+/// Photometric settings of `g7_housing_turntable_photometric`.
+fn photometric(threads: usize) -> MeshRenderConfig {
+    MeshRenderConfig {
+        threads,
+        photometric: Some(PhotometricConfig {
+            object_material: Some(PhotometricMaterialPreset::MachinedAluminum),
+            exposure_ms: 0.4,
+            focus_distance_m: 0.45,
+            ..PhotometricConfig::default()
+        }),
+        ..MeshRenderConfig::default()
+    }
+}
+
+/// The photometric model: the housing on the wrist camera (its preset's platform and
+/// stand-off), and the overhead dome scene with and without the arm.
+fn bench_render_photometric(c: &mut Criterion) {
+    let rig = rig();
+    let mut group = c.benchmark_group("mesh_render_640x480");
+    group.sample_size(20);
+    let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+    let obj = world_se3_object(&rig, 5.0, -8.0, 23.0, 6.0);
+    let cam = camera_over(&rig, model, &obj, 0.45);
+    let platform = PlatformSpec {
+        half_x_mm: 120.0,
+        half_y_mm: 120.0,
+        thickness_mm: 12.0,
+        albedo: 0.15,
+    };
+    let sc = MeshScene {
+        platforms: vec![(platform, obj)],
+        ..scene(model, obj)
+    };
+    for (threads, label) in [(1, "t1"), (0, "all_cores")] {
+        let cfg = photometric(threads);
+        group.bench_function(format!("photometric_housing_{label}"), |b| {
+            b.iter(|| {
+                let mut rng = DeterministicRng::new(7);
+                black_box(render_mesh_scene(
+                    &rig.cache,
+                    rig.wc.render_context(),
+                    &cam,
+                    &sc,
+                    &cfg,
+                    &mut rng,
+                ))
+            });
+        });
+    }
+    let wc = &rig.wc;
+    let ext = &wc.true_calibration().inner().external;
+    let cache = RayCache::build(&ext.params, ext.resolution).expect("ray cache");
+    let cam = wc.resolve_true_poses(&DEFAULT_INITIAL_Q).world_se3_cam_ext;
+    let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+    let obj = *wc.render_context().world_se3_table()
+        * Isometry3::from_parts(
+            Translation3::new(0.02, -0.03, 0.040),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.3),
+        );
+    let plate = HeldPlateSpec {
+        half_extents_m: [0.06, 0.045, 0.003],
+        tool0_se3_plate: Isometry3::translation(0.0, 0.0, 0.003),
+        surface: OccluderSurface::TARGET_PLATE,
+    };
+    for (arm, name) in [(false, "overhead_dome"), (true, "overhead_dome_arm")] {
+        let sc = MeshScene {
+            robot: if arm {
+                robot_occluders(wc, &DEFAULT_INITIAL_Q, Some(&plate))
+            } else {
+                RobotOccluders::default()
+            },
+            ..scene(model, obj)
+        };
+        for (threads, label) in [(1, "t1"), (0, "all_cores")] {
+            let cfg = MeshRenderConfig {
+                threads,
+                photometric: Some(PhotometricConfig::default()),
+                ..MeshRenderConfig::default()
+            };
+            group.bench_function(format!("photometric_{name}_{label}"), |b| {
+                b.iter(|| {
+                    let mut rng = DeterministicRng::new(7);
+                    black_box(render_mesh_scene(
+                        &cache,
+                        wc.render_context(),
+                        &cam,
+                        &sc,
+                        &cfg,
+                        &mut rng,
+                    ))
+                });
+            });
+        }
+    }
+    group.finish();
+}
+
 fn bench_track(c: &mut Criterion) {
     let rig = rig();
     let cfg = ObjectTrackerConfig::default();
@@ -252,6 +352,7 @@ criterion_group!(
     benches,
     bench_render,
     bench_render_arm,
+    bench_render_photometric,
     bench_track,
     bench_detect
 );
