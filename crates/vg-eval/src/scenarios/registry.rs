@@ -560,6 +560,20 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         preset: g7::housing_turntable,
     },
     ScenarioSpec {
+        id: ScenarioId::G7HousingTurntablePhotometric,
+        slug: "g7_housing_turntable_photometric",
+        family: ScenarioFamily::G7,
+        category: Showcase,
+        title: "G7: Follow an Imported CAD Part (Photometric, Machined Metal)",
+        description: "The imported-part showcase rendered photometrically: the turned housing as machined aluminium under the overhead LED panel, with specular highlights, the part's own shadows and its shadow on the platform, thin-lens blur at the working distance and EMVA 1288 sensor noise. Same seed, motion and gates as the lit twin.",
+        goal: "Show the tracker on an image closer to a real metal part: the bright reflection of the light panel moves over the dome and the flange as the part turns, and the steps of the part shadow each other. The paired study against the lit twin measures what the highlights and shadows cost the tracker.",
+        extra_criteria: &[
+            "Locks on within 0.5 s; steady-state follow error at the workpiece ≤ 1 mm / 0.6° RMS",
+            "Pose estimate within 0.8 mm / 0.4° RMS of the true object",
+        ],
+        preset: g7::housing_turntable_photometric,
+    },
+    ScenarioSpec {
         id: ScenarioId::G7ClutterLearned,
         slug: "g7_clutter_learned",
         family: ScenarioFamily::G7,

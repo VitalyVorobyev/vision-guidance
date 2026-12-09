@@ -312,6 +312,31 @@ async fn object_follow_run_response_matches_the_typescript_fixture() {
     check_fixture("runResponse.g7.ts", reduce(run, "wire-fixture-g7"));
 }
 
+/// A photometric mesh scene: the config carries the photometric settings, the
+/// `object_material` override included.
+#[tokio::test]
+async fn photometric_object_follow_run_response_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let slug = "g7_housing_turntable_photometric";
+    let mut cfg = request(&app, "GET", &format!("/api/scenarios/{slug}/config"), None).await;
+    cfg["duration_s"] = Value::from(0.2);
+    let run = request(
+        &app,
+        "POST",
+        "/api/run-config",
+        Some(serde_json::json!({ "config": cfg })),
+    )
+    .await;
+    assert_eq!(
+        run["log"]["config"]["render"]["photometric"]["object_material"],
+        "machined_aluminum"
+    );
+    check_fixture(
+        "runResponse.g7Photometric.ts",
+        reduce(run, "wire-fixture-g7-photometric"),
+    );
+}
+
 #[tokio::test]
 async fn static_camera_run_response_matches_the_typescript_fixture() {
     let app = build_router(AppState::new(), None);

@@ -96,8 +96,10 @@ impl ScenarioConfig {
             if self.fidelity != vg_core::FidelityTier::SyntheticImage {
                 errors.push("object_follow runs on tier B (synthetic_image) only".to_owned());
             }
-            if self.render.shading != vg_sim::Shading::Lit {
-                errors.push("object_follow renders with lit shading only".to_owned());
+            if self.render.shading == vg_sim::Shading::Flat {
+                errors.push(
+                    "object_follow renders with lit or photometric shading, not flat".to_owned(),
+                );
             }
             if self.pose_reach.is_some() {
                 errors.push("object_follow and pose_reach are exclusive".to_owned());
