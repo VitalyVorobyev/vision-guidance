@@ -115,6 +115,14 @@ One task, one law interface, one runner ([ADR 0009](adr/0009-pose-reach-and-guid
 | `ObjectFollowSpec`, `run_object_follow`, `ObjectFollowReport` | `vg-eval/src/object_follow.rs` | `ObjectFollowMode` on the loop core, truth-side scoring at the workpiece, gates. `RunnerKind::ObjectFollow` is selected when `ScenarioConfig::object_follow` is set. Per step it logs `StepRecord.object_pose` (`ObjectPoseStep`, filter update as `vg_core::ObjectPoseUpdate`; on detection steps `detect: ObjectDetectEvidence`, the top hypotheses and the ambiguity margin, with their outlines on the overlay as `candidate_<rank>`). |
 | `RunResponse.{object_asset, object_follow}`, `GET /api/workpieces/{asset}/model.glb` | `vg-server` | The Studio draws the full-resolution GLB at the true pose and the tracking edges at the estimate. |
 
+### Live runs (`F33`, ADR 0005 addendum)
+
+| Piece | Where | Role |
+|---|---|---|
+| `StepSink`, `RunOptions::step_sink`, `RunCancelled` | `vg-eval/src/{frame_sink,sim_loop}.rs` | The shared loop kernel calls the sink after each assembled step with the `StepRecord` and, when the step captured one, the tracker-input image; `ControlFlow::Break` ends the run with `RunCancelled`. Passive: shared references only, its time excluded from the logged wall times, and no sink means byte-identical output. Every runner family passes it through `run_loop`. |
+| `POST /api/live`, `GET /api/live/{id}/events`, `DELETE /api/live/{id}`, `GET /api/runs/{id}` | `vg-server/src/routes/{live,runs}.rs` | Register a run (the body of `/api/run` or `/api/run-config`), stream it as Server-Sent Events (`start`, `step`, `frame`, `done`, `run_error`) from a blocking thread, cancel it, fetch the cached run. Emission is paced to simulated time; the real-time factor, lag and over-budget flag are measured wall time and never feed the simulation. A dropped connection or `DELETE` cancels through the sink; at most two live runs; G1 refused. The compression layer skips `text/event-stream`. |
+| `liveRun.ts`, `LiveBudgetBar` | `web/src/{lib,components}` | Pure reducer of the events (counts, worst step, budget bar) and the one-row readout; the store only appends what the server streamed (no simulation logic in the page). |
+
 ### Scene understanding before metric tracking (G7, ADR 0017)
 
 [ADR 0017](adr/0017-scene-understanding-before-metric-tracking.md): Survey → Understand → Detect → Track → Follow.

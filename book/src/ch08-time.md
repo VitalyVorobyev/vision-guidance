@@ -567,6 +567,36 @@ showed that it sat on the typical E4 value of about 3.0°, and it was raised to 
 - **Compare** workspace, preset *E3: Delayed vs Delay Filter*: overlays the two runs of
   figure 8.2.
 
+## Is it fast enough?
+
+Delay in the simulator is a model parameter; the time the code itself needs is a
+measurement. Every step of a run logs the host wall time of each pipeline stage (render,
+understand, detect, track, control), and the Studio's **Run live** streams a run while the
+server computes it, paced to simulated time, and compares the pipeline's cost of each camera
+frame, perception plus control, with the frame period. Render is the simulated camera and a
+deployed pipeline does not pay it, so it is shown apart.
+
+Measured at tier B on the 12-core Apple M4 Pro development Mac, release build, one live run
+of each showcase (640 x 480 frames, camera 30 Hz, so a 33.3 ms frame period):
+
+| Preset | perception + control p50 / p95 (ms) | over-budget frames | worst step | final real-time factor |
+|---|---:|---:|---|---:|
+| `g7_dome_conveyor_wobble` | 3.2 / 3.7 | 1 of 334 | 77 ms, cold-start detection | 0.997 |
+| `g7_snowflake_turntable_tilt` | 2.4 / 2.8 | 1 of 334 | 87 ms, cold-start detection | 0.996 |
+| `g7_dome_fast_motion` | 3.3 / 3.7 | 1 of 134 | 77 ms, cold-start detection | 0.991 |
+| `g7_clutter_proposals` | 2.8 / 3.1 | 1 of 167 | 72 ms, scene understanding | 0.993 |
+
+Once the part is locked, tracking and control use about a tenth of the frame period. The
+one frame over budget in each run is the first: cold-start detection or scene understanding
+runs once and takes two to four frame periods, during which the real-time factor falls to
+about 0.06 before the loop catches up. A real system hides such a stall by holding the last
+command (the staleness logic above) or by running the detector off the control thread.
+
+Read these numbers for what they are. They are the cost of the same code on one laptop-class
+machine, while it also renders the camera image and encodes PNGs for the browser; they are
+not the latency of a camera, a transport or a target board, and not hardware-in-the-loop.
+The per-stage tables are in `docs/dev/status.md`.
+
 ## Limitations and failure modes
 
 - **Simulation, single seeds.** Every result of this chapter is one run at tier A or
