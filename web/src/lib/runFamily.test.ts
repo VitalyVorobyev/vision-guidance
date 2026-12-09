@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunResponse } from "../types/api";
-import { configFamily, familyFlags, runFamily, scenarioFamily } from "./runFamily";
+import { configFamily, familyFlags, runFamily, scenarioFamily, staticCameraScenario } from "./runFamily";
 
 const run = (over: Record<string, unknown>, id = "e1_x") =>
   ({ log: { scenario_id: id }, ...over }) as unknown as RunResponse;
@@ -13,6 +13,15 @@ describe("scenarioFamily", () => {
     expect(scenarioFamily("custom", { guidance_laws: [{ id: "pbvs" }] as never })).toBe("pose_reach");
     expect(scenarioFamily("e5_tilted_plane_laser")).toBe("laser");
     expect(scenarioFamily("e1_external_line_open_loop", { experiment: "E1" })).toBe("contour");
+  });
+
+  it("runs G8 (static camera) as an object follower without the follower switches", () => {
+    expect(scenarioFamily("g8_static_guide_occluded")).toBe("object_follow");
+    expect(scenarioFamily("custom", { experiment: "G8" })).toBe("object_follow");
+    expect(staticCameraScenario("g8_static_measure")).toBe(true);
+    expect(staticCameraScenario("custom", { experiment: "G8" })).toBe(true);
+    expect(staticCameraScenario("g7_dome_conveyor_wobble", { experiment: "G7" })).toBe(false);
+    expect(configFamily({ id: "g8_static_guide" })).toBe("object_follow");
   });
 });
 

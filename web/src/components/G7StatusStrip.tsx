@@ -2,7 +2,9 @@
  * G7 at the playhead in one line: [Understand ·] Detect · Track · Follow, the current phase
  * highlighted, one key number per phase (source and latency · candidates and margin · inliers
  * and σ · follow error at the part). Cluttered scenes add the Understand cell and, at the end,
- * the run's verdict: right part or wrong part.
+ * the run's verdict: right part or wrong part. A static-camera run (G8) reads Detect · Track ·
+ * Guide; while the robot hides the part from the camera, the Track cell carries the reason
+ * ("occluded by robot") as a tag and says how long the filter has coasted.
  */
 
 import { useMemo } from "react";
@@ -33,6 +35,13 @@ const PHASES: { id: StoryPhase; label: string; hint: string }[] = [
   },
 ];
 
+/** G8: a static camera guides the tool to a pose relative to the part (ADR 0018). */
+const GUIDE_PHASE = {
+  id: "follow" as const,
+  label: "Guide",
+  hint: "Tool error to its goal above the part (truth, for scoring only). While the robot hides the part from the static camera, the tool is guided on the held estimate.",
+};
+
 /** `studio`: on the 3D view in theme tokens; `present`: on the dark presentation caption. */
 export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; variant?: "studio" | "present" }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -40,11 +49,14 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
   const k = Math.min(stepIndex, run.log.steps.length - 1);
   const r = stripReadout(run, latest, k);
   const present = variant === "present";
-  const phases = PHASES.filter((p) => p.id !== "understand" || r.understand);
+  const phases = PHASES.filter((p) => p.id !== "understand" || r.understand).map((p) =>
+    p.id === "follow" && r.staticCamera ? GUIDE_PHASE : p,
+  );
+  const last = r.staticCamera ? "guide" : "follow";
   return (
     <div
       role="status"
-      aria-label={r.understand ? "Understand, detect, track, follow" : "Detect, track, follow"}
+      aria-label={r.understand ? `Understand, detect, track, ${last}` : `Detect, track, ${last}`}
       data-testid="g7-status-strip"
       className={`flex items-stretch gap-px overflow-hidden rounded-control text-[11px] ${
         r.understand ? "flex-wrap" : ""
@@ -79,6 +91,17 @@ export function G7StatusStrip({ run, variant = "studio" }: { run: RunResponse; v
             {cell.badge && (
               <span className="shrink-0 rounded-sm border border-current px-1 text-[9px] leading-tight opacity-80">
                 {cell.badge}
+              </span>
+            )}
+            {/* G8: the robot hides the part; next to the label, so a narrow strip never cuts it off. */}
+            {id === "track" && r.hidden && (
+              <span
+                data-testid="g8-hidden-by-robot"
+                title={r.hidden.title}
+                className="shrink-0 rounded-sm px-1 text-[10px] leading-tight font-semibold whitespace-nowrap text-white"
+                style={{ backgroundColor: r.hidden.colour }}
+              >
+                {r.hidden.value}
               </span>
             )}
             {/* The Understand value (source, model and version) wraps rather than being cut off. */}

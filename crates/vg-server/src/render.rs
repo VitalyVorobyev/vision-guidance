@@ -174,13 +174,22 @@ pub(crate) fn re_render_frame(
             let dn = cached.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8;
             vision_metrology::Image::from_vec(w, h, vec![dn; w * h]).expect("valid image dims")
         } else {
-            vg_eval::render_object_follow_view(
+            // A G8 static camera sees the arm (at the logged encoder angles) and the plate it
+            // holds; the wrist camera never does.
+            let static_cam = is_ext
+                && cached
+                    .cfg
+                    .object_follow
+                    .as_ref()
+                    .is_some_and(|s| s.static_camera.is_some());
+            vg_eval::render_object_follow_view_with_robot(
                 &cached.cfg,
                 &cached.cell,
                 &cached.workpieces,
                 cache,
                 &cam_pose,
                 &step.true_world_se3_object,
+                static_cam.then_some(step.q.as_slice()),
                 &mut frame_rng,
             )
             .map_err(ApiError::internal)?
@@ -340,6 +349,23 @@ pub(crate) fn overlay_for_step(
         polylines: Vec::new(),
         points: Vec::new(),
     };
+    // On a G8 static-camera run the per-step overlays are in the static (external) camera's
+    // pixels: they belong to the `ext` frame, and the wrist frame has none.
+    let static_cam = cached
+        .cfg
+        .object_follow
+        .as_ref()
+        .is_some_and(|s| s.static_camera.is_some());
+    if static_cam {
+        if !is_ext {
+            return empty_overlay();
+        }
+        return cached.log.steps[..=step_index]
+            .iter()
+            .rev()
+            .find_map(|s| s.overlay.clone())
+            .unwrap_or_else(empty_overlay);
+    }
     if !is_ext {
         cached.log.steps[..=step_index]
             .iter()

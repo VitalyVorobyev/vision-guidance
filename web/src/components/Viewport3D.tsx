@@ -13,7 +13,8 @@ import { CAMERA_FRAME, OBJECT_FRAME, TCP_FRAME, bakeRunFrames, fallbackHint, rob
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { familyFlags, runFamily } from "../lib/runFamily";
-import { objectTravelCentre } from "../lib/objectFollow";
+import { isStaticCamera, objectTravelCentre } from "../lib/objectFollow";
+import { applyIso } from "../lib/g7Story";
 import {
   CELL_CANVAS_PROPS,
   CellEnvironment,
@@ -147,7 +148,10 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const asset = runData?.object_asset;
   // Pose reach and object following are about the camera's pose, so their travelled path is
   // the camera's; contour following travels with the tool.
-  const { laser, cameraPath } = familyFlags(runFamily(runData));
+  const { laser, cameraPath: wristPath } = familyFlags(runFamily(runData));
+  // G8: a static camera guides the tool, so the path that matters is the tool's again.
+  const staticGuide = runData?.object_follow?.static_guide;
+  const cameraPath = wristPath && !isStaticCamera(runData);
   const tcpPath = useMemo<[number, number, number][]>(
     () =>
       runData?.log.steps.map((s) =>
@@ -187,7 +191,12 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   // "View from the external camera": the orbit eye at the camera, looking at the table point
   // under it (a hair off-axis so the +Z-up orbit is not degenerate); its vertical FOV.
   const extView = viewpoint === "external" && cell != null;
-  const extFovDeg = 2 * Math.atan(240 / 950) * (180 / Math.PI);
+  // G8: the static camera looks obliquely at its aim point; its own vertical FOV.
+  const extFovDeg =
+    2 * Math.atan(staticGuide ? staticGuide.resolution[1] / 2 / staticGuide.focal_px : 240 / 950) * (180 / Math.PI);
+  const staticAim = staticGuide
+    ? applyIso(staticGuide.true_world_se3_camera, [0, 0, staticGuide.range_m])
+    : null;
   // Bare (presentation) mode frames the table and the arm closer than the Studio's overview.
   const f = objectFocus;
   const eye: [number, number, number] = extView
@@ -200,7 +209,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
         ? [tc[0] * 0.6 + 0.62, tc[1] * 0.6 - 0.92, tc[2] + 0.66]
         : [tc[0] * 0.5 + 0.85, tc[1] * 0.5 - 1.05, tc[2] + 0.85];
   const target: [number, number, number] = extView
-    ? [ext.translation[0], ext.translation[1], tc[2]]
+    ? (staticAim ?? [ext.translation[0], ext.translation[1], tc[2]])
     : f
       ? bare
         ? // A little higher, and right of the part so it sits left of the camera-image inset.
@@ -220,7 +229,11 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           <span className="font-semibold whitespace-nowrap text-fg">3D scene</span>
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[11px] text-fg-muted">
-              {extView ? "As the external camera sees the cell (robot hidden: tier B images do not render it)." : "Drag to orbit. Click a camera frustum to view through it."}
+              {extView
+                ? staticGuide
+                  ? "As the static camera sees the cell (its images render the arm and the plate it holds)."
+                  : "As the external camera sees the cell (robot hidden: tier B images do not render it)."
+                : "Drag to orbit. Click a camera frustum to view through it."}
             </span>
             {cell && (
               <button
@@ -279,8 +292,9 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
 
           {/* Everything that moves with a frame is posed by the frame tree at the playhead */}
           <FrameTree baked={baked} playhead={PLAYHEAD}>
-            {/* The external view matches the tier B image, which has no robot (ADR 0012). */}
-            {!extView && drawing.kind === "meshes" && robotInfo && (
+            {/* The external view matches the tier B image, which has no robot (ADR 0012), except
+                a static camera's (G8), which renders the arm. */}
+            {(!extView || staticGuide) && drawing.kind === "meshes" && robotInfo && (
               <RobotMeshes info={robotInfo} guardFrameRate={!meshHealth.forced} lit={cell != null} />
             )}
 
@@ -339,7 +353,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             </AtFrame>
           </FrameTree>
 
-          {!extView && drawing.kind === "primitives" && <PrimitiveArm run={runData} />}
+          {(!extView || staticGuide) && drawing.kind === "primitives" && <PrimitiveArm run={runData} />}
 
           {plannedPath.length >= 2 && (
             <Line
@@ -399,10 +413,11 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
               quaternion={runData.external_camera_pose.rotation}
             >
               {guides && <FrameAxes size={0.035} />}
-              {guides && runData.ext_border_rays_z1.length >= 12 && (
+              {/* G8: the static camera guides the tool; its frustum reaches its aim point, guides or not. */}
+              {(guides || (staticGuide && !extView)) && runData.ext_border_rays_z1.length >= 12 && (
                 <CameraFrustum
                   borderRays={runData.ext_border_rays_z1}
-                  depth={0.68}
+                  depth={staticGuide?.range_m ?? 0.68}
                   active={activeCamera === "ext"}
                   onSelect={() => setActiveCamera("ext")}
                 />

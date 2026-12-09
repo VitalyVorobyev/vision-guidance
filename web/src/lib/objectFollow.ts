@@ -129,6 +129,26 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
   };
 }
 
+/**
+ * G8 (ADR 0018): a static, eye-to-hand camera measures the part and guides the tool. Same
+ * object-follow run family as G7; only G8 records a static camera in its config.
+ */
+export function isStaticCamera(run: Pick<RunResponse, "log" | "object_follow"> | null | undefined): boolean {
+  return run?.object_follow?.static_guide != null || run?.log.config?.object_follow?.static_camera != null;
+}
+
+/** The camera whose frames the object tracker used: the static camera on G8, else the wrist camera. */
+export function trackerCamera(run: Pick<RunResponse, "log" | "object_follow"> | null | undefined): "eih" | "ext" {
+  return isStaticCamera(run) ? "ext" : "eih";
+}
+
+/**
+ * G8: what the robot hides from the static camera, in one colour everywhere: the predicted
+ * robot outline and the masked edge samples in the image, the "hidden by robot" state in the
+ * strip and on the timeline.
+ */
+export const ROBOT_MASK_COLOUR = "#a78bfa";
+
 /** The gates recorded in the run's own config (all optional). */
 export function objectFollowGates(run: RunResponse | null | undefined): ObjectFollowGates {
   return run?.log.config?.object_follow?.gates ?? {};

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { FrameResponse, ObjectDetectEvidence, RunResponse } from "../types/api";
 import clutter from "../types/__fixtures__/runResponse.g7Clutter";
-import { TRACK_PHASE_COLOUR } from "./objectFollow";
+import g8 from "../types/__fixtures__/runResponse.g8";
+import { ROBOT_MASK_COLOUR, TRACK_PHASE_COLOUR } from "./objectFollow";
 import {
+  MASKED_SAMPLES_LABEL,
+  PREDICTED_ROBOT_LABEL,
+  maskedSamples,
+  withRunOverlay,
   ALL_LAYERS,
   PROPOSAL_COLOUR,
   frameScene,
@@ -223,6 +228,72 @@ describe("survey proposals", () => {
     expect(frameScene(clutter as unknown as RunResponse, { camera: "eih", step_index: 0 })).toBe(rec);
     expect(frameScene(clutter as unknown as RunResponse, { camera: "ext", step_index: 0 })).toBeUndefined();
     expect(frameScene(clutter as unknown as RunResponse, { camera: "eih", step_index: 3 })).toBeUndefined();
+  });
+});
+
+describe("static camera (G8)", () => {
+  const run = g8 as unknown as RunResponse;
+  /** A frame of the G8 fixture run with the robot's overlay labels. */
+  function staticFrame(): FrameResponse {
+    return {
+      run_id: run.run_id,
+      step_index: 4,
+      camera: "ext",
+      width: 1920,
+      height: 1200,
+      overlay: {
+        width: 1920,
+        height: 1200,
+        polylines: [
+          { label: MODEL_FIT_LABEL, points: [[0, 0], [5, 5]], closed: false },
+          { label: MASKED_SAMPLES_LABEL, points: [[10, 11], [12, 13], [14, 15]], closed: false },
+          { label: PREDICTED_ROBOT_LABEL, points: [[100, 100], [200, 100], [200, 200]], closed: true },
+        ],
+        points: [],
+      },
+    } as unknown as FrameResponse;
+  }
+
+  it("puts the predicted robot and the masked samples in their own layer", () => {
+    expect(layerOf(PREDICTED_ROBOT_LABEL)).toBe("robot");
+    expect(layerOf(MASKED_SAMPLES_LABEL)).toBe("robot");
+    expect(LAYER_COLOUR.robot).toBe(ROBOT_MASK_COLOUR);
+  });
+
+  it("draws the predicted robot dashed and closed, the masked samples as points, not a line", () => {
+    const lines = overlayPolylines(staticFrame(), ALL_LAYERS);
+    expect(lines.map((l) => l.id)).toEqual([MODEL_FIT_LABEL, PREDICTED_ROBOT_LABEL]);
+    const robot = lines[1]!;
+    expect(robot.stroke).toBe(ROBOT_MASK_COLOUR);
+    expect(robot.dash).toBeDefined();
+    expect(robot.points).toEqual([100, 100, 200, 100, 200, 200, 100, 100]);
+    expect(maskedSamples(staticFrame(), ALL_LAYERS).map(({ x, y }) => [x, y])).toEqual([[10, 11], [12, 13], [14, 15]]);
+  });
+
+  it("hides both with the robot layer", () => {
+    const off = { ...ALL_LAYERS, robot: false };
+    expect(overlayPolylines(staticFrame(), off).map((l) => l.id)).toEqual([MODEL_FIT_LABEL]);
+    expect(maskedSamples(staticFrame(), off)).toEqual([]);
+  });
+
+  it("gives the static image its capture's overlay from the log, and the wrist image none", () => {
+    const ext = withRunOverlay(run, staticFrame());
+    // Step 4 is between captures: the blind capture at step 3 holds.
+    expect(ext.overlay).toBe(run.log.steps[3]!.overlay);
+    const eih = withRunOverlay(run, { ...staticFrame(), camera: "eih", width: 640, height: 480 });
+    expect(eih.overlay).toEqual({ width: 640, height: 480, polylines: [], points: [] });
+    // Another run's frame, and any G7 frame, keep the server's overlay.
+    const other = { ...staticFrame(), run_id: "other" };
+    expect(withRunOverlay(run, other)).toBe(other);
+    const g7 = clutter as unknown as RunResponse;
+    const g7Frame = { ...staticFrame(), run_id: g7.run_id };
+    expect(withRunOverlay(g7, g7Frame)).toBe(g7Frame);
+  });
+
+  it("leads with the static camera", () => {
+    expect(primaryCamera("g8_static_guide_occluded", ["static camera", "eye-to-hand"])).toBe("ext");
+    expect(primaryCamera("g8_static_guide_occluded")).toBe("ext");
+    expect(primaryCamera("g7_dome_conveyor_wobble", ["wrist camera"])).toBe("eih");
   });
 });
 

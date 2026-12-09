@@ -13,10 +13,11 @@ import type {
   RunResponse,
   SceneRunReport,
   SceneUnderstandingRecord,
+  StaticViewStep,
   StepRecord,
 } from "../types/api";
 import { snapToCapture } from "./frameScheduler";
-import { TRACK_PHASE_COLOUR, finiteOrNaN, trackPhase } from "./objectFollow";
+import { ROBOT_MASK_COLOUR, TRACK_PHASE_COLOUR, finiteOrNaN, isStaticCamera, trackPhase } from "./objectFollow";
 
 /** A detection's candidates stay on screen this long after it ran (s, simulated time). */
 export const DETECT_HOLD_S = 0.6;
@@ -64,6 +65,42 @@ export function shownScene(steps: readonly Pick<StepRecord, "object_pose" | "sim
   return rec && steps[k]!.sim_time_s - steps[d]!.sim_time_s <= rec.modelled_latency_s + holdS + 1e-9 ? d : -1;
 }
 
+const captureIndex = new WeakMap<object, Int32Array>();
+/** G8: per step, the index of the latest static-camera capture at or before it (-1: none yet). */
+export function latestCapture(steps: readonly Pick<StepRecord, "object_pose">[]): Int32Array {
+  let idx = captureIndex.get(steps);
+  if (!idx) captureIndex.set(steps, (idx = latestWhere(steps, (s) => s.object_pose?.static_view?.captured === true)));
+  return idx;
+}
+
+/**
+ * G8: the static view of the capture that holds at step `k` (the latest one at or before it):
+ * whether the robot hid the part on it, and how much of the model stayed visible.
+ */
+export function shownStaticView(steps: readonly Pick<StepRecord, "object_pose">[], k: number): StaticViewStep | undefined {
+  const c = latestCapture(steps)[k] ?? -1;
+  return c >= 0 ? steps[c]!.object_pose?.static_view : undefined;
+}
+
+/** G8: per step, whether the capture that holds there was blind (the part hidden by the robot). */
+export function hiddenByRobot(steps: readonly Pick<StepRecord, "object_pose">[]): boolean[] {
+  return steps.map((_, k) => shownStaticView(steps, k)?.blind === true);
+}
+
+/** Runs of steps hidden by the robot as time spans `[t0, t1]` (to the next step's time). */
+export function hiddenSpans(steps: readonly Pick<StepRecord, "object_pose" | "sim_time_s">[]): [number, number][] {
+  const hidden = hiddenByRobot(steps);
+  const out: [number, number][] = [];
+  hidden.forEach((h, k) => {
+    if (!h) return;
+    const t1 = steps[Math.min(k + 1, steps.length - 1)]!.sim_time_s;
+    const last = out[out.length - 1];
+    if (last && hidden[k - 1]) last[1] = t1;
+    else out.push([steps[k]!.sim_time_s, t1]);
+  });
+  return out;
+}
+
 /** The capture step whose camera frame belongs at step `k`: the survey frame while it is held. */
 export function frameStepFor(steps: readonly Pick<StepRecord, "object_pose" | "sim_time_s">[], k: number, stride: number | undefined): number {
   const held = shownScene(steps, k);
@@ -86,16 +123,20 @@ export function shownDetection(
  * The story phase of a step: `understand` while the survey result is pending (`understanding`);
  * `detect` while there is no estimate, a detection is on screen or
  * the tracker is (re)detecting; `track` while the estimate is coasting or degraded, or the
- * controller is not following; `follow` otherwise.
+ * controller is not following; `follow` otherwise. A static camera's part hidden by the
+ * robot (`hidden`, G8) is expected: the tool keeps being guided on the held estimate, so that
+ * is still `follow` (the "Guide" phase) while the controller tracks.
  */
 export function storyPhase(
   step: Pick<StepRecord, "object_pose" | "observation" | "command"> | undefined,
   detectionShown: boolean,
   understanding = false,
+  hidden = false,
 ): StoryPhase {
   if (understanding) return "understand";
   const phase = trackPhase(step);
   if (detectionShown || !step?.object_pose?.est_world_se3_object) return "detect";
+  if (hidden && step.command.status === "tracking") return "follow";
   if (phase === "detecting" || phase === "ambiguous" || phase === "none") return "detect";
   if (phase !== "tracked" || step.command.status !== "tracking") return "track";
   return "follow";
@@ -124,6 +165,10 @@ export interface StripReadout {
   understand?: StripCell;
   /** The run's verdict on which part was found, scored against truth (cluttered scenes only). */
   score?: StripCell;
+  /** G8: the robot hides the part from the static camera on the capture that holds (value: the reason). */
+  hidden?: StripCell;
+  /** G8: the last phase is "Guide" (the tool to its goal), not "Follow". */
+  staticCamera?: boolean;
   detect: StripCell;
   track: StripCell;
   follow: StripCell;
@@ -215,26 +260,52 @@ export function stripReadout(run: RunResponse, latest: Int32Array, k: number): S
   const tp = trackPhase(step);
   const sg = op?.est_world_se3_object ? op.est_sigma_mm_deg : null;
   const sigma = sg ? `σ ${fmt(Math.hypot(sg[0], sg[1], sg[2]), 1)} mm` : "no estimate";
-  const track: StripCell = {
-    colour: TRACK_PHASE_COLOUR[tp],
-    value:
-      tp === "lost" || tp === "ambiguous" || (op?.coast_s ?? 0) > 0.1
-        ? `${tp === "lost" ? "lost · " : ""}coast ${fmt(op?.coast_s ?? NaN, 2)} s · ${sigma}`
-        : op?.inlier_ratio != null
-          ? `${(op.inlier_ratio * 100).toFixed(0)} % inl. · ${sigma}`
-          : sigma,
-  };
-
+  // G8: the static capture that holds here; blind when the robot hid too much of the part.
   const fol = run.object_follow;
-  const mm = finiteOrNaN(fol?.follow_pos_mm[k]);
-  const deg = finiteOrNaN(fol?.follow_rot_deg[k]);
+  const staticCam = isStaticCamera(run);
+  const view = staticCam ? shownStaticView(steps, k) : undefined;
+  const blind = view?.blind === true;
+  const visPct = view?.visible_fraction != null ? `${(view.visible_fraction * 100).toFixed(0)} % vis.` : null;
+  // Blind: the reason is the cell's `hidden` tag, the value what the filter does meanwhile.
+  const track: StripCell = blind
+    ? { colour: ROBOT_MASK_COLOUR, value: `coast ${fmt(op?.coast_s ?? NaN, 2)} s · ${sigma}` }
+    : {
+        colour: TRACK_PHASE_COLOUR[tp],
+        value:
+          tp === "lost" || tp === "ambiguous" || (op?.coast_s ?? 0) > 0.1
+            ? `${tp === "lost" ? "lost · " : ""}coast ${fmt(op?.coast_s ?? NaN, 2)} s · ${sigma}`
+            : op?.inlier_ratio != null
+              ? `${(op.inlier_ratio * 100).toFixed(0)} % inl. · ${(view?.n_masked ?? 0) > 0 && visPct ? `${visPct} · ` : ""}${sigma}`
+              : sigma,
+      };
+
+  // G8 guides the tool frame: its error to the goal (truth) is the per-step record's own.
+  const mm = finiteOrNaN(op?.static_view?.tool_err_mm ?? fol?.follow_pos_mm[k]);
+  const deg = finiteOrNaN(op?.static_view?.tool_err_deg ?? fol?.follow_rot_deg[k]);
   const status = step?.command.status;
   const follow: StripCell =
-    status === "tracking"
-      ? { value: `${fmt2(mm)} mm · ${fmt2(deg)}°`, colour: FOLLOW_COLOUR }
-      : { value: status ?? "—", colour: HOLD_COLOUR };
+    staticCam && fol?.static_guide?.guide === false
+      ? { value: "measure only · robot parked", colour: HOLD_COLOUR }
+      : status === "tracking"
+        ? { value: `${fmt2(mm)} mm · ${fmt2(deg)}°`, colour: FOLLOW_COLOUR }
+        : { value: status ?? "—", colour: HOLD_COLOUR };
 
-  const out: StripReadout = { phase: storyPhase(step, shown, shownScene(steps, k, 0) >= 0), detect, track, follow };
+  const out: StripReadout = {
+    phase: storyPhase(step, shown, shownScene(steps, k, 0) >= 0, blind),
+    detect,
+    track,
+    follow,
+  };
+  if (staticCam) out.staticCamera = true;
+  if (blind) {
+    out.hidden = {
+      value: view.blind_reason ?? "hidden by robot",
+      colour: ROBOT_MASK_COLOUR,
+      title: `Hidden by the robot: ${visPct ?? "too little"} of the model edges left after masking the predicted robot${
+        view.n_masked != null ? ` (${view.n_masked} samples masked)` : ""
+      }. No measurement: the filter coasts and the tool is guided on the held estimate.`,
+    };
+  }
   const rep = fol?.scene;
   if (rep) {
     const sc = latestScene(steps)[k] ?? -1;

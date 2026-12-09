@@ -12,6 +12,7 @@ import {
   ALL_LAYERS,
   LAYER_COLOUR,
   frameScene,
+  maskedSamples,
   nextCorner,
   otherCamera,
   overlayPoints,
@@ -19,10 +20,13 @@ import {
   sceneMarks,
   type InsetCorner,
 } from "../lib/frameOverlay";
+import { isStaticCamera } from "../lib/objectFollow";
 import { ImageText } from "./CandidateLabels";
 import type { FrameResponse, ObjectDetectEvidence, PoseReachInfo, SceneUnderstandingRecord } from "../types/api";
 
 const CAMERA_LABEL = { eih: "Eye-in-hand", ext: "External" } as const;
+/** G8: the external camera is the static camera that guides the tool. */
+const STATIC_CAMERA_LABEL = { eih: "Wrist", ext: "Static" } as const;
 
 /** Bottom corners sit above the stage toolbar and readout. */
 const CORNER_CLASS: Record<InsetCorner, string> = {
@@ -60,8 +64,9 @@ export function FrameView({
     [frame, pose, detect, marks],
   );
   const points = useMemo(() => overlayPoints(frame, ALL_LAYERS), [frame]);
+  const masked = useMemo(() => maskedSamples(frame, ALL_LAYERS), [frame]);
   // Dense edge matches (G7: a few hundred per frame) get smaller dots than sparse calipers.
-  const r = Math.max(1.5, (frame.width / 110) * (points.length > 60 ? 0.55 : 1));
+  const r = Math.max(1.5, (frame.width / 110) * (points.length > 60 || masked.length > 0 ? 0.55 : 1));
   return (
     <>
       <img
@@ -81,6 +86,19 @@ export function FrameView({
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
             {...(l.dash ? { strokeDasharray: l.dash.join(" ") } : {})}
+          />
+        ))}
+        {/* G8: samples masked behind the predicted robot, hollow */}
+        {masked.map((p) => (
+          <circle
+            key={p.id}
+            cx={p.x}
+            cy={p.y}
+            r={r}
+            fill="none"
+            stroke={LAYER_COLOUR.robot}
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
           />
         ))}
         {points.map((p) => (
@@ -108,7 +126,7 @@ export function CameraInset() {
   const setCorner = useViewStore((s) => s.setInsetCorner);
 
   const camera = otherCamera(activeCamera);
-  const label = CAMERA_LABEL[camera];
+  const label = (isStaticCamera(run) ? STATIC_CAMERA_LABEL : CAMERA_LABEL)[camera];
   // Only ever this camera's frame: during a swap the store may briefly hold the old one.
   const shown = frame && frame.camera === camera ? frame : null;
 

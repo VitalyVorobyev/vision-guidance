@@ -5,7 +5,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/scenarioBrowser";
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
-import { familyFlags, scenarioFamily } from "../lib/runFamily";
+import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
 import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
@@ -42,7 +42,8 @@ function useScenarioContext() {
   );
   const isImageRun =
     /^(e1|e2|e3|e4|e5)_/.test(activeScenario) || meta?.fidelity === "synthetic_image";
-  return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow };
+  const isStaticCamera = isObjectFollow && staticCameraScenario(activeScenario, meta);
+  return { meta, laws, isPoseReach, isLaser, isImageRun, isObjectFollow, isStaticCamera };
 }
 
 function ScenarioHeaderRow() {
@@ -229,6 +230,23 @@ function ObjectFollowControls() {
   );
 }
 
+/** G8: the static camera guides the tool with the preset's own tuning; nothing to switch here. */
+function StaticCameraControls() {
+  return (
+    <div className="flex flex-col gap-1.5 text-[11px]">
+      <div className="flex items-center justify-between">
+        <span className="text-fg-muted">Active policy</span>
+        <Badge tone="info">PBVS on the tool frame</Badge>
+      </div>
+      <p className="leading-snug text-fg-muted">
+        A static camera measures the part; the tool is driven to its goal above it and finishes on the held
+        estimate while the robot hides the part. The camera, the held plate and the occlusion mask are part of
+        the scenario: edit them as JSON in the Scenario Editor.
+      </p>
+    </div>
+  );
+}
+
 function ToggleRow({
   checked,
   onChange,
@@ -271,7 +289,7 @@ function ObjectWorkpieceCard() {
 }
 
 export function SetupTab() {
-  const { isPoseReach, isLaser, isImageRun, isObjectFollow } = useScenarioContext();
+  const { isPoseReach, isLaser, isImageRun, isObjectFollow, isStaticCamera } = useScenarioContext();
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const runSeed = useGuidanceStore((s) => s.runData?.log.seed);
   const seedTouched = useGuidanceStore((s) => s.seedTouched);
@@ -354,7 +372,9 @@ export function SetupTab() {
       </Section>
 
       <Section title="Control">
-        {isObjectFollow ? (
+        {isStaticCamera ? (
+          <StaticCameraControls />
+        ) : isObjectFollow ? (
           <ObjectFollowControls />
         ) : isPoseReach ? (
           <GuidanceLawCompact />

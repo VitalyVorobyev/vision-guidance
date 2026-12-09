@@ -136,7 +136,13 @@ export function App() {
   const statusEnd = of
     ? [
         { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
-        { label: "Follow RMS", value: of.follow.n > 0 ? `${of.follow.rms_mm.toFixed(2)} mm · ${of.follow.rms_deg.toFixed(2)}°` : "—" },
+        // G8 guides the tool to a pose: its final error, not a steady follow RMS.
+        of.static_guide
+          ? {
+              label: "Final tool",
+              value: `${of.static_guide.final_tool_mm.toFixed(2)} mm · ${of.static_guide.final_tool_deg.toFixed(2)}°`,
+            }
+          : { label: "Follow RMS", value: of.follow.n > 0 ? `${of.follow.rms_mm.toFixed(2)} mm · ${of.follow.rms_deg.toFixed(2)}°` : "—" },
         { label: "Estimate RMS", value: of.estimate.n > 0 ? `${of.estimate.rms_mm.toFixed(2)} mm` : "—" },
         { label: "Lock-on", value: of.lock_time_s != null ? `${of.lock_time_s.toFixed(2)} s` : "never" },
         { label: "t_sim", value: current ? `${current.sim_time_s.toFixed(2)} s` : undefined },

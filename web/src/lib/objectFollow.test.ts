@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Isometry3Json, ObjectFollowReport, ObjectPoseStep, RunResponse, StepRecord } from "../types/api";
+import g8 from "../types/__fixtures__/runResponse.g8";
 import {
+  isStaticCamera,
+  trackerCamera,
   CAM_PATH_STRIDE,
   detectionTimes,
   feedforwardCounterpart,
@@ -147,6 +150,18 @@ describe("config readers", () => {
     expect(occluderWindow(run)).toEqual([4, 4.6]);
     expect(objectFollowGates(null)).toEqual({});
     expect(occluderWindow({ log: { config: {} } } as RunResponse)).toBeNull();
+  });
+
+  it("tells a static-camera run (G8) from a wrist-camera one (G7)", () => {
+    const g8Run = g8 as unknown as RunResponse;
+    expect(isStaticCamera(g8Run)).toBe(true);
+    expect(trackerCamera(g8Run)).toBe("ext");
+    // Either the report or the config marks it.
+    expect(isStaticCamera({ log: g8Run.log } as RunResponse)).toBe(true);
+    expect(isStaticCamera({ log: { config: {} }, object_follow: g8Run.object_follow } as RunResponse)).toBe(true);
+    expect(isStaticCamera(run)).toBe(false);
+    expect(trackerCamera(run)).toBe("eih");
+    expect(isStaticCamera(null)).toBe(false);
   });
 });
 

@@ -10,6 +10,8 @@
  *
  * Cluttered scenes (ADR 0017) add the distractors, the true target outlined, a "survey" tag on
  * the camera while it looks down at the table, and the other proposal source's camera path.
+ * A static-camera run (G8, ADR 0018) guides the tool, not the camera: the goal is a tool frame,
+ * the error runs from the true tool frame, and the plate the robot holds is drawn on its flange.
  *
  * Truth is solid, estimates are wireframes or ghosts. Per-step changes are applied in
  * `useFrame` from the playhead, so playback does not re-render React (the trails and the
@@ -21,10 +23,11 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { AtFrame } from "@vitavision/three-react";
-import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, WORLD, type BakedRun } from "../lib/robotScene";
+import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, TCP_FRAME, WORLD, type BakedRun } from "../lib/robotScene";
 import {
   TRACK_PHASE_COLOUR,
   feedforwardCounterpart,
+  isStaticCamera,
   occluderWindow,
   polylineSegments,
   sceneCounterpart,
@@ -59,6 +62,8 @@ const OCCLUDER_COLOUR = "#0f172a";
 const OCCLUDER_DEPTH_M = 0.08;
 const GHOST_PATH_COLOUR = "#fb7185";
 const TWIN_PATH_COLOUR = "#fb923c";
+/** G8: the plate held on the flange. */
+const PLATE_COLOUR = "#cbd5e1";
 
 /** Where the paths are drawn on the part: above its top, so the part does not hide them. */
 function pathPoint(asset: ObjectAssetWire): Vec3 {
@@ -133,17 +138,21 @@ function SigmaEllipsoid({ run, asset }: { run: RunResponse; asset: ObjectAssetWi
   );
 }
 
-/** Camera to commanded goal camera, drawn `ERROR_SCALE` times longer, from the true camera. */
+/**
+ * Camera to commanded goal camera, drawn `ERROR_SCALE` times longer, from the true camera. G8:
+ * the true tool frame (`tool0` · `tool0_se3_tool`) to the commanded goal tool frame.
+ */
 function ErrorArrow({ run }: { run: RunResponse }) {
-  const per = useMemo(
-    () =>
-      run.log.steps.map((s) => {
-        const goal = s.object_pose?.goal_world_se3_cam?.translation;
-        const cam = s.true_world_se3_cam.translation;
-        return goal ? { from: cam, to: scaledEnd(cam, goal) } : null;
-      }),
-    [run],
-  );
+  const per = useMemo(() => {
+    const tool = run.object_follow?.static_guide?.tool0_se3_tool;
+    return run.log.steps.map((s) => {
+      const op = s.object_pose;
+      const goal = (tool ? op?.static_view?.goal_world_se3_tool : null)?.translation ?? op?.goal_world_se3_cam?.translation;
+      // The logged true TCP of a static-camera run is the flange (`tool0`).
+      const from: Vec3 = tool ? applyIso(s.true_world_se3_tcp, tool.translation) : s.true_world_se3_cam.translation;
+      return goal ? { from, to: scaledEnd(from, goal) } : null;
+    });
+  }, [run]);
   const arrow = useMemo(() => new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.01, GOAL_COLOUR), []);
   const shown = useRef(-1);
   const dir = useRef(new THREE.Vector3());
@@ -192,6 +201,30 @@ function OccluderPane({ run, borderRays }: { run: RunResponse; borderRays: numbe
         <meshBasicMaterial color={OCCLUDER_COLOUR} transparent opacity={0.8} side={THREE.DoubleSide} />
       </mesh>
       <Line points={geom.outline} color="#94a3b8" lineWidth={1.2} />
+    </group>
+  );
+}
+
+/**
+ * G8: the plate the robot holds on its flange, a thin box at `tool0_se3_plate` (place inside
+ * the `tool0` frame). It is what hides the part from the static camera at the end.
+ */
+function HeldPlate({ run }: { run: RunResponse }) {
+  const sg = run.object_follow?.static_guide;
+  const half = sg?.plate_half_extents_mm;
+  const pose = sg?.tool0_se3_plate;
+  const size = useMemo(() => (half ? (half.map((h) => (2 * h) / 1000) as Vec3) : null), [half]);
+  const edges = useMemo(() => (size ? new THREE.EdgesGeometry(new THREE.BoxGeometry(...size)) : null), [size]);
+  if (!size || !pose || !edges) return null;
+  return (
+    <group position={pose.translation} quaternion={pose.rotation}>
+      <mesh>
+        <boxGeometry args={size} />
+        <meshStandardMaterial color={PLATE_COLOUR} metalness={0.2} roughness={0.55} />
+      </mesh>
+      <lineSegments geometry={edges}>
+        <lineBasicMaterial color="#475569" />
+      </lineSegments>
     </group>
   );
 }
@@ -292,6 +325,10 @@ export function G7SceneLayer({
 }) {
   const track = baked.objectTrack;
   const clutter = run.object_follow?.scene != null;
+  const staticCam = isStaticCamera(run);
+  // The flange frame the held plate hangs on: the robot's `tool0` link, else the logged TCP
+  // (which is `tool0` on a static-camera run).
+  const flange = baked.robotId && baked.frames.includes(`${baked.robotId}/tool0`) ? `${baked.robotId}/tool0` : TCP_FRAME;
   return (
     <>
       {/* Truth: the real workpiece (full mesh) on its platform */}
@@ -310,9 +347,15 @@ export function G7SceneLayer({
           <EstimateGhost run={run} asset={asset} visible={track.est} playhead={PLAYHEAD} />
         </AtFrame>
       )}
+      {/* Goal: of the wrist camera (G7, with its frustum) or of the tool frame (G8, axes only) */}
       {track && (
         <AtFrame name={GOAL_FRAME}>
-          <GoalCameraMarker visible={track.goal} playhead={PLAYHEAD} borderRays={borderRays} />
+          <GoalCameraMarker visible={track.goal} playhead={PLAYHEAD} borderRays={staticCam ? [] : borderRays} />
+        </AtFrame>
+      )}
+      {staticCam && (
+        <AtFrame name={flange}>
+          <HeldPlate run={run} />
         </AtFrame>
       )}
       <AtFrame name={CAMERA_FRAME}>
@@ -334,6 +377,7 @@ export function G7LegendRows({ run }: { run: RunResponse }) {
   const history = useGuidanceStore((s) => s.followHistory);
   const other = feedforwardCounterpart(history, run);
   const twin = sceneCounterpart(history, run);
+  const sg = run.object_follow?.static_guide;
   return (
     <>
       {run.object_follow?.scene && <LegendRow color={TARGET_MARK_COLOUR} label="Target part (outlined) · others are distractors" />}
@@ -341,8 +385,18 @@ export function G7LegendRows({ run }: { run: RunResponse }) {
       <LegendRow color={TRACK_PHASE_COLOUR.tracked} label="Estimate (wireframe, dashed path)" />
       <LegendRow color={TRACK_PHASE_COLOUR.tracked} dot label={`Estimate 3σ position, drawn ×${SIGMA_SCALE}`} />
       <LegendRow color={CANDIDATE_COLOUR} label="Detection candidates (fit = inliers)" />
-      <LegendRow color={GOAL_COLOUR} label={`Goal camera · error drawn ×${ERROR_SCALE}`} />
-      <LegendRow color={TRAVELLED_COLOR} label="Camera path (so far)" />
+      {sg ? (
+        <>
+          <LegendRow color={GOAL_COLOUR} label={`Goal tool frame · error drawn ×${ERROR_SCALE}`} />
+          <LegendRow color={TRAVELLED_COLOR} label="Tool path (so far)" />
+          {sg.plate_half_extents_mm && <LegendRow color={PLATE_COLOUR} label="Held plate (hides the part from the static camera)" />}
+        </>
+      ) : (
+        <>
+          <LegendRow color={GOAL_COLOUR} label={`Goal camera · error drawn ×${ERROR_SCALE}`} />
+          <LegendRow color={TRAVELLED_COLOR} label="Camera path (so far)" />
+        </>
+      )}
       {occluderWindow(run) && <LegendRow color="#64748b" label="Occluder (blocks part of the view)" />}
       {twin?.record && <LegendRow color={TWIN_PATH_COLOUR} label={`Camera path of ${twin.slug}`} />}
       {twin && !twin.record && <LegendRow color={TWIN_PATH_COLOUR} label={`Run ${twin.slug} to compare its path`} />}
