@@ -754,19 +754,11 @@ is not a free improvement: it exchanges noise robustness for calibration robustn
 ## Following a moving 3D object (G7)
 
 Everything above brings the camera to a goal that does not move. Task G7 keeps the camera
-at a fixed pose relative to a real 3D workpiece (the `dome_fixture` and the
-`bead_snowflake` of `assets/workpieces/`) while the workpiece moves on a conveyor and a
-turntable and wobbles. Three changes to the PBVS loop make this work.
-
-**A 6-DoF measurement with a covariance.** Silhouette registration on a plane (above)
-cannot see tilt or height. A model-based edge tracker projects the edges of a simplified
-CAD model (creases, hole rims, material boundaries, the dome's outline) from the
-predicted pose, searches along each edge normal for the image edge of the expected
-polarity, and solves for the pose that explains the most edges (robust Gauss–Newton on
-SE(3)). Its $6\times 6$ covariance is scaled so that the normalised error has the right
-size (NEES near 6 over noise seeds). A coarse search over position and yaw on the
-support plane gives the first pose; for the snowflake, whose 6 arms look nearly alike,
-the detector says "ambiguous" rather than guess.
+at a fixed pose relative to a real 3D workpiece that moves on a conveyor and a turntable
+and wobbles. Finding the object, measuring its 6-DoF pose with a covariance and
+deciding when to refuse are perception, and are the subject of
+[chapter 13](ch13-3d-objects.md). Two changes to the PBVS loop are specific to the
+control law.
 
 **Predict to now.** An SE(3) constant-velocity Kalman filter fuses each measurement at its
 capture time and predicts the object pose $\hat{T}(t)$ and twist $(\hat{v}, \hat{\omega})$
@@ -791,24 +783,14 @@ $p = 0.002$): 0.235 mm against 7.59 mm on average (`vg-cli study g7-feedforward`
 
 The error is measured **at the workpiece**: where the camera sees the object's centre
 against where the goal camera would see it. A camera-position error would multiply any
-rotation error by the 0.32 m stand-off and show 1–3 mm for the same run.
-
-| Scenario | Motion | Follow RMS at the workpiece |
-|---|---|---|
-| `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.21 mm / 0.23° |
-| `g7_snowflake_turntable_tilt` | 20°/s, 8° wobble | 0.58 mm / 0.49°, no symmetry flip |
-| `g7_occlusion_reacquire` | dome; 60 % of the image covered for 0.6 s | 0.53 mm / 0.29°, re-acquired on the first clear frame |
-| `g7_dome_fast_motion` | 60 mm/s, 30°/s | 0.40 mm / 0.21°, object never leaves the view |
-
-These are tier B results from one seed each, and the image is drawn from the same
-simplified model the tracker uses, so they are an upper bound on what a real camera
-would give. Design record: `docs/dev/adr/0016-3d-object-model-tracking-and-following.md`.
+rotation error by the 0.32 m stand-off and show 1–3 mm for the same run. The scenario
+table, the cold start, the covariance and the clutter stages are in chapter 13.
 
 ## Limitations
 
 - **One part, flat, static, alone.** One shape (the L-bracket), on a plane, not moving,
   with no clutter, occlusion or lighting stress (for G1). Moving parts are the subject of
-  chapter 8 and of the G7 section above.
+  chapter 8 and of the G7 section above and chapter 13.
 - **Kinematic robot** (chapter 3). The overshoot and saturation figures would change
   with real servo dynamics.
 - **Statistics.** Tier B results are 50 trials from one base seed. A 50/50 result
@@ -842,7 +824,7 @@ and Boudet (1999). Homography estimation: Hartley and Zisserman (2004). Recent
 directions for constraint satisfaction and calibration-free deployment include
 reference-governor predictive visual servoing (2023), neural Jacobian fields (Li et al.
 2025) and online composite Jacobian IBVS (Huang, Xu and Fang 2026). Full entries in
-[chapter 14](ch14-references.md); the project's own design record is
+[chapter 15](ch15-references.md); the project's own design record is
 `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md`.
 
 ## Exercises

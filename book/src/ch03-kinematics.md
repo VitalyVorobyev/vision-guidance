@@ -432,7 +432,7 @@ compares the methods. Modern extensions beyond per-step velocity clipping includ
 jerk-limited online trajectory generation (Berscheid and Kröger 2021, Ruckig),
 reactive QP motion control (Haviland and Corke 2021, NEO), geometric motion policies
 (Cheng et al. 2021, RMPflow) and GPU-parallelized collision-free motion generation
-(Sundaralingam et al. 2023, cuRobo). Full entries in [chapter 14](ch14-references.md).
+(Sundaralingam et al. 2023, cuRobo). Full entries in [chapter 15](ch15-references.md).
 
 ## Exercises
 

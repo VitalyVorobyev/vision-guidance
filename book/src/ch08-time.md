@@ -605,7 +605,7 @@ velocity: Chaumette and Hutchinson (2007). Recent work handling perception and A
 inference latency inside real-time robotic loops includes reference-governor
 predictive visual servoing (2023) and latency-aware online trajectory generation for
 robotic laser welding (Moscatelli et al. 2026). Full entries in
-[chapter 14](ch14-references.md).
+[chapter 15](ch15-references.md).
 
 ## Exercises
 

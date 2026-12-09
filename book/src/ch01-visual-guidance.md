@@ -230,7 +230,7 @@ image").
 The standard introductions to the subject are Hutchinson, Hager and Corke (1996) and the
 two-part tutorial by Chaumette and Hutchinson (2006, 2007). Corke's textbook (2017)
 covers the same material with runnable examples. Full entries are in
-[chapter 14](ch14-references.md).
+[chapter 15](ch15-references.md).
 
 ## Exercises
 

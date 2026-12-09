@@ -24,8 +24,9 @@ again.
 |---|---|
 | Preface, 1–11 | written |
 | 12 Embedded deployment | written; short, because no device and no recorded image exist |
-| 13 Experiments catalogue | written for 29 of the 38 scenario presets, the two removed scenarios and the offline learned-prior study |
-| 14 References | written |
+| 13 Detecting and following 3D objects | written (task G7: model from mesh, detection, tracking, clutter, the identity study) |
+| 14 Experiments catalogue | written for 29 of the 38 scenario presets, the eight G7 presets, the two removed scenarios and the offline learned-prior study |
+| 15 References | written |
 
 ## How to read it
 
@@ -40,7 +41,9 @@ following a contour or a seam instead of reaching a pose (7), delay and moving p
 recovery (10). Several results in these chapters are weak or negative, and they are
 reported as measured. Chapter 11 describes the one study in which pretrained models
 (SAM 2.1, SAM 3, DINOv3) were run offline and compared with a strengthened classical
-baseline. Chapter 12 states what exists towards embedded deployment, which is little.
+baseline. Chapter 12 states what exists towards embedded deployment, which is little. Chapter 13
+turns from outlines to solids: how a part known only by its mesh is detected, tracked
+and followed in six degrees of freedom, and what a learned proposer did and did not add.
 
 Read chapter 2 before anything else if you intend to read code: the naming convention
 for transforms (`a_se3_b`) is used on every page and in every source file.
@@ -100,8 +103,10 @@ five *evidence tiers* (defined in `docs/dev/adr/0008-fidelity-vocabulary.md`):
 | **L** | live hardware | a physical camera and robot in the loop | not implemented |
 
 **Every number in this book is tier A or tier B.** No real image has been processed.
-Learned models have run only offline, on tier B images, in the one study of chapter 11;
-none is in any control loop. The robot is a kinematic model with velocity and
+Learned models have run only offline, on tier B images, in the studies of chapters 11
+and 13; the output of one is replayed from a frozen file in a closed-loop preset
+(chapter 13), where it can only name a region to search, and none runs inside a control
+loop or produces a pose. The robot is a kinematic model with velocity and
 acceleration limits, without dynamics, collisions or contact. A result at tier A or B
 does not transfer to a real cell without being measured again there.
 

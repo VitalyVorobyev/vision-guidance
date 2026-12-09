@@ -18,8 +18,9 @@ tier, seed and number of trials, and its known defects. The photometric pair
 after the catalogue was written (lap joint, fillet corner, variable gap, blind search,
 overhead-guided lock, cross-sensor watchdog, spatter with moving seam) are listed with
 their measured numbers in `docs/dev/status.md`. Two scenarios that were removed are
-noted at the end of E4. One further entry, L1, is the offline study of learned priors,
-which is not a scenario.
+noted at the end of E4. The eight G7 presets (added later) and the G7 studies have their
+own section. One further entry, L1, is the offline study of learned priors, which is not
+a scenario.
 
 Conventions:
 
@@ -168,6 +169,96 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 
 The complete tables, with every column, are in `docs/dev/status.md` under "G1 Pose
 Reach with Guidance-Law Comparison".
+
+## G7: detecting and following 3D objects (tier B)
+
+The eight G7 presets were added after the counts at the top of this chapter were
+written; they are all showcases. Chapter 13 describes the method. Every row is
+**tier B, one seed (the preset's), release build**, from `vg-cli regress` on
+2026-12-08 as recorded in `docs/dev/status.md`; the follow error is scored at the
+workpiece (chapter 13), steady state from lock-on plus 2 s (3 s for the cluttered
+presets). The wrist camera is 640 × 480 at 30 Hz.
+
+### `g7_dome_conveyor_wobble`
+
+| | |
+|---|---|
+| **Goal** | Detect the dome fixture from a cold start and hold the camera 0.32 m above it at 80° elevation while it rides a conveyor, turns and wobbles |
+| **Setup** | 15 mm/s conveyor, 6°/s turntable, 4° wobble, 3 mm heave; 10 s; seed 771 |
+| **Command** | `vg-cli run g7_dome_conveyor_wobble` |
+| **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS and ≤ 2.0 mm / 1.0° p95; estimate ≤ 0.8 mm / 0.4° RMS; lost frames ≤ 2 %; no symmetry flip, no stop, no field-of-view exit |
+| **Result** | follow 0.213 mm / 0.231° RMS (p95 0.394 mm); estimate 0.134 mm / 0.148°; NEES 0.54; lock at 0.0 s; 0 lost, 0 exits. **Tier B, seed 771, one run** |
+| **Known defects** | The image is drawn from the model the tracker matches, so the figures overstate a real camera. The tracker has a cast-shadow bias below about 72° elevation (backlog `F26`); the goal looks down at 80° |
+| **Used in** | chapters 5 and 13 |
+
+### `g7_snowflake_turntable_tilt`
+
+| | |
+|---|---|
+| **Goal** | Follow a thin, nearly six-fold symmetric part without jumping to a neighbouring arm |
+| **Setup** | `bead_snowflake` on a 20°/s turntable with an 8° wobble; 10 s; seed 772 |
+| **Command** | `vg-cli run g7_snowflake_turntable_tilt` |
+| **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.5 mm / 1.2° RMS; estimate ≤ 1.0 mm / 1.0°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
+| **Result** | follow 0.580 mm / 0.493° RMS (p95 0.728 mm); estimate 0.526 mm / 0.417°; NEES 5.16; 0 symmetry flips. **Tier B, seed 772, one run** |
+| **Known defects** | The pose is distinguished from its five near-symmetric copies only by a short tip. Same tier B caveat as above |
+| **Used in** | chapter 13 |
+
+### `g7_occlusion_reacquire`
+
+| | |
+|---|---|
+| **Goal** | Coast briefly, then hold, when the part disappears, and re-acquire it without a false lock |
+| **Setup** | the dome on its conveyor; an occluder covers 60 % of the image from 4.0 s to 4.6 s; 8 s; seed 773 |
+| **Command** | `vg-cli run g7_occlusion_reacquire` |
+| **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; re-acquisition ≤ 0.5 s after the occluder leaves; no symmetry flip; never stopped |
+| **Result** | follow 0.527 mm / 0.286° RMS (p95 1.175 mm); NEES 1.06; 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock. **Tier B, seed 773, one run** |
+| **Known defects** | One occluder shape, one position; the part is the only object in view, so re-acquisition does not face a lookalike (`U3`, `F5`) |
+| **Used in** | chapter 13 |
+
+### `g7_dome_fast_motion`
+
+| | |
+|---|---|
+| **Goal** | Show the limit of following: four times the nominal speed, carried by feedforward |
+| **Setup** | 60 mm/s conveyor, 30°/s turntable; 4 s; seed 774 |
+| **Command** | `vg-cli run g7_dome_fast_motion` |
+| **Gate** | lock-on ≤ 0.5 s; follow ≤ 2.0 mm / 1.0° RMS; no symmetry flip; no field-of-view exit |
+| **Result** | follow 0.401 mm / 0.207° RMS (p95 0.610 mm); NEES 1.14; 0 exits. **Tier B, seed 774, one run** |
+| **Known defects** | A kinematic robot (chapter 3): real servo dynamics would lag more |
+| **Used in** | chapter 13 |
+
+### `g7_housing_turntable`
+
+| | |
+|---|---|
+| **Goal** | Track a part known only as an imported triangle mesh, whose smooth outline has no crease edges |
+| **Setup** | `turned_housing` (a deliberately messy STL imported by `scripts/import_workpiece_mesh.py`); 10 mm/s, 10°/s, 4° wobble; 0.45 m stand-off; 10 s; seed 775. The image is drawn from a finer, smooth-shaded 24k-triangle mesh than the 4,000-triangle tracker mesh |
+| **Command** | `vg-cli run g7_housing_turntable` |
+| **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; estimate ≤ 0.8 mm / 0.4°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
+| **Result** | follow 0.208 mm / 0.198° RMS (p95 0.408 mm); estimate 0.158 mm / 0.058°; NEES 0.22; 0 lost. **Tier B, seed 775, one run**. Cold start: 50/50 right, 0 confidently wrong (N = 50, seeds 6700–6749) |
+| **Known defects** | Same geometry draws and is matched; the model tolerance is 33 µm, so the decimation error is small here. Without the weak-yaw search its cold start was 13/50 confidently wrong |
+| **Used in** | chapter 13 |
+
+### `g7_clutter_classical`, `g7_clutter_proposals`, `g7_clutter_learned`
+
+| | |
+|---|---|
+| **Goal** | Survey a cluttered plate, understand which part is the target, then detect, track and follow it. The three presets differ only in the source of proposals: none (a classical survey-wide search), simulated truth-derived boxes, or frozen output of SAM 2.1 + DINOv3 |
+| **Setup** | the dome anywhere in a 160 × 90 mm region of a plate that wobbles 3° and heaves 2 mm; distractors: a same-geometry twin with a brighter finish, a 0.85-scale dome and a bead snowflake on their own plates; survey from 0.55 m; 5 s (6 s for the learned preset); seed 776 |
+| **Command** | `vg-cli run g7_clutter_classical` (and `_proposals`, `_learned`) |
+| **Gate** | lock-on ≤ 1.0 s (2.5 s learned); follow ≤ 1.5 mm / 1.0° RMS; no symmetry flip |
+| **Result** | proposals: found correct (0.75 mm / 0.76° from the survey frame), lock at 0.22 s, follow 0.58 mm / 0.16° RMS (p95 1.22 mm), NEES 0.72, **pass**. Learned: lock at 1.71 s (proposer 1.6 s measured), follow 0.75 mm / 0.22° (p95 1.33 mm), NEES 1.10, **pass**. Classical: picks the brighter twin, lock at 0.49 s, follow 173.6 mm / 35.8°, **fails by design**. **Tier B, seed 776, one run each**; other seeds of the classical preset are ambiguous and hold |
+| **Known defects** | The classical preset is a negative result (identity cannot be read from geometry). The proposals are a simulation standing in for a model; the learned file is one real proposer's output on this one frame; the follower's dropout limit is raised to 2.5 s for it. The survey covers 338 × 254 mm of the table, not the table (`F31`) |
+| **Used in** | chapter 13 |
+
+### G7 studies (not scenario presets)
+
+| Study | Command | Result |
+|---|---|---|
+| Feedforward | `vg-cli study g7-feedforward --seeds 10` | feedforward wins 10/10 (sign test p = 0.002): follow RMS at the workpiece 0.235 mm against 7.588 mm without. **Tier B, N = 10 paired seeds** (base 771) |
+| Cold start | `vg-cli g7-cold-start <scenario> --trials 50` | snowflake 49 right / 1 ambiguous / 0 wrong; dome 47 / 3 / 0; housing 50 / 0 / 0; one-sided 95 % bound on confidently wrong 5.1 %. **Tier B, N = 50 per part**, seeds 6700–6749 |
+| Scene study | `vg-cli g7-scene-study --scenes 200 --threads 1` | classical search right on 4/200 with a brighter twin in view (53 wrong object), 196/200 without; a simulated labelled proposer 196/200. **Tier B, N = 200** |
+| Scene identity study | `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` | classical + appearance check 196/200, 198/200 and 199/200 (brighter twin, twins dropped, marked twin); all twelve gate tests of the learned proposers fail (smallest p = 0.50). **Tier B, N = 200 held-out per condition**, pre-registered |
 
 ## E1: a straight line from the overhead camera (tier B)
 
@@ -464,4 +555,6 @@ images, evaluated by its own command.
 - Single-run results are one seed each; they illustrate mechanisms and are not
   statistics. Several pass their gate by a small margin, as noted in the entries.
 - No learned model runs in any of the 38 scenario presets. The L1 study is offline, on single
-  tier B images, with 36 held-out scenes.
+  tier B images, with 36 held-out scenes. In the G7 presets, one (`g7_clutter_learned`)
+  replays the frozen output of a real model, which can only name a region to search;
+  the G7 identity study is offline, tier B, with 200 held-out scenes per condition.

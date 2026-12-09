@@ -722,8 +722,9 @@ and not a result.
   gated repositories.
 - The licences of two of the three models restrict use and have not been reviewed for a
   product.
-- No learned model is in any control loop, on any real image, or on any embedded
-  device.
+- No learned model runs in any control loop, on any real image, or on any embedded
+  device. (Chapter 13 replays frozen proposals of a real model in a closed-loop preset;
+  the model only names a region, and the pose is measured classically.)
 
 ## References
 
@@ -736,7 +737,7 @@ world-model 3D geometry gaps (Kang et al. 2026, MEANDER; Luo et al. 2026, The Fl
 Test) frame the next stage beyond L1. Moment invariants: Hu (1962). Thresholding and
 polyline simplification as in chapter 6. For SAM 3 and DINOv3 the book cites the model
 repositories whose exact revisions are recorded in the manifest. Full entries in
-[chapter 14](ch14-references.md). Project documents:
+[chapter 15](ch15-references.md). Project documents:
 `docs/dev/adr/0010-offline-learned-prior-protocol.md`,
 `docs/research/learned-vision-track.md` (results, critique and a survey of five further
 model families, none of which was run), `docs/research/l1-gate-preregistration.md` and

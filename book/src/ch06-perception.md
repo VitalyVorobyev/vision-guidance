@@ -530,7 +530,7 @@ are drawn as invalid.
   in orientation; `runner_up_rms_mm` reports this and nothing acts on it.
 - **Offset defects are reported, not repaired.** The scenario
   `e2_unknown_contour_suite` moreover requests a −3 mm offset and then follows the
-  un-offset contour (chapter 13).
+  un-offset contour (chapter 14).
 - **The line detector is LSD-like, not LSD**, and the E1 scene contains exactly one
   edge. Its behaviour among many lines is untested here.
 
@@ -543,7 +543,7 @@ Registration by iterative closest point: Besl and McKay (1992); the closed-form 
 of each iteration: Umeyama (1991). The line segment
 detector that the upstream implementation follows in outline: Grompone von Gioi,
 Jakubowicz, Morel and Randall (2010). Back-projection to a plane: Hartley and Zisserman
-(2004). Full entries in [chapter 14](ch14-references.md); the project's design record
+(2004). Full entries in [chapter 15](ch15-references.md); the project's design record
 is `docs/dev/adr/0004-fast-image-synthesis-and-metrology-pipeline.md`.
 
 ## Exercises

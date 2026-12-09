@@ -22,8 +22,9 @@
 - [Robustness](ch10-robustness.md)
 - [Learned perception](ch11-learned-perception.md)
 - [Embedded deployment and the parity contract](ch12-embedded.md)
+- [Detecting and following 3D objects](ch13-3d-objects.md)
 
 # Reference
 
-- [Experiments catalogue](ch13-experiments.md)
-- [References](ch14-references.md)
+- [Experiments catalogue](ch14-experiments.md)
+- [References](ch15-references.md)
