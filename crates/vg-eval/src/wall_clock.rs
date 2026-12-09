@@ -14,6 +14,9 @@ pub(crate) struct WallClock {
 }
 
 impl WallClock {
+    /// `true` where [`Self::elapsed_ms`] measures real time (`false` on `wasm32-unknown-unknown`).
+    pub(crate) const MEASURES: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+
     /// Start measuring.
     pub(crate) fn start() -> Self {
         Self {

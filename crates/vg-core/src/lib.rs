@@ -34,9 +34,10 @@ pub use types::{
     ObjectDetectCandidate, ObjectDetectEvidence, ObjectPoseObservation, ObjectPoseStep,
     ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope, ObservationStatus, ObservationSummary,
     ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
-    PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StepRecord,
-    StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate, StereoPoint3D, StereoRigCalibration,
-    StereoRigMode, TaskCovariance2D, TaskError, TrueCalibration,
+    PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StageWallMs,
+    StepRecord, StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate, StereoPoint3D,
+    StereoRigCalibration, StereoRigMode, TaskCovariance2D, TaskError, TimingStepExt,
+    TimingSummaryExt, TrueCalibration,
 };
 pub use workpiece::{
     LOCAL_WORKPIECES_DIR_ENV, LocalWorkpieceSlug, WorkpieceEntry, WorkpieceLibrary, WorkpieceRef,

@@ -47,8 +47,8 @@ use crate::object_scene::{
 };
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
-    solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, Stage as TimedStage, StepCtx, StepExtras,
+    base_summary, run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
 
@@ -713,6 +713,7 @@ impl<'a> ObjectFollowMode<'a> {
     }
 
     fn render(&self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Image<u8> {
+        let clock = k.stages.start();
         let distractors = self
             .scene
             .as_ref()
@@ -744,6 +745,7 @@ impl<'a> ObjectFollowMode<'a> {
         {
             paint_occluder(&mut img, &o);
         }
+        k.stages.stop(TimedStage::Render, clock);
         img
     }
 
@@ -789,6 +791,7 @@ impl<'a> ObjectFollowMode<'a> {
             search_center_m: [center.x, center.y],
             search_half_extent_m: [half, half],
         };
+        let clock = k.stages.start();
         let det = detect_object_pose(
             img,
             k.cell.assumed_calibration(),
@@ -797,6 +800,7 @@ impl<'a> ObjectFollowMode<'a> {
             &hint,
             &self.spec.tracker,
         )?;
+        k.stages.stop(TimedStage::Detect, clock);
         self.record_detection(&det, s);
         if det.ambiguous {
             self.frames.ambiguous += 1;
@@ -806,13 +810,16 @@ impl<'a> ObjectFollowMode<'a> {
             return Ok(None);
         };
         // Refine to a tracked state and covariance.
-        Ok(Some(track_object_pose(
+        let clock = k.stages.start();
+        let refined = track_object_pose(
             img,
             k.cell.assumed_calibration(),
             &self.model,
             &best.camera_se3_object,
             &self.spec.tracker,
-        )?))
+        )?;
+        k.stages.stop(TimedStage::Track, clock);
+        Ok(Some(refined))
     }
 
     /// Keep what a detection weighed for the step record and the camera overlay: its ranked
@@ -862,13 +869,18 @@ impl<'a> ObjectFollowMode<'a> {
         img: &Image<u8>,
     ) -> Result<(ObservationStatus, f64, Option<ObjectPoseObservation>)> {
         let outcome = match self.tracking_prior(s) {
-            Some(prior) => Some(track_object_pose(
-                img,
-                k.cell.assumed_calibration(),
-                &self.model,
-                &prior,
-                &self.spec.tracker,
-            )?),
+            Some(prior) => {
+                let clock = k.stages.start();
+                let tracked = track_object_pose(
+                    img,
+                    k.cell.assumed_calibration(),
+                    &self.model,
+                    &prior,
+                    &self.spec.tracker,
+                )?;
+                k.stages.stop(TimedStage::Track, clock);
+                Some(tracked)
+            }
             None => self.detect(k, s, img)?,
         };
         let resolution = k.cell.assumed_calibration().inner().eye_in_hand.resolution;
@@ -1040,6 +1052,10 @@ impl LoopMode for ObjectFollowMode<'_> {
         t_sim: f64,
     ) -> Isometry3<f64> {
         self.true_object(k.cell, k.cfg, t_sim)
+    }
+
+    fn splits_capture_stages(&self) -> bool {
+        true
     }
 
     fn capture(
@@ -1364,6 +1380,7 @@ impl ObjectFollowMode<'_> {
         // their image regions reach perception.
         let instances = scene_instances(&self.model, s.true_world_se3_object, &sc.distractors);
         let mut prng = proposal_rng(k.cfg.seed, attempt);
+        let clock = k.stages.start();
         let (proposals, proposer_latency_s) = proposals_for_frame(
             &source,
             &img,
@@ -1384,6 +1401,7 @@ impl ObjectFollowMode<'_> {
             &self.spec.tracker,
             teach.as_ref(),
         )?;
+        k.stages.stop(TimedStage::Understand, clock);
         let u = &result.understanding;
         if let Some(det) = &u.detection {
             self.record_detection(det, s);
@@ -1403,7 +1421,9 @@ impl ObjectFollowMode<'_> {
         };
         if let Some(chosen) = u.chosen_camera_se3_object() {
             // Refine to a tracked state and covariance, as the cold start does.
+            let clock = k.stages.start();
             let out = track_object_pose(&img, assumed, &self.model, &chosen, &self.spec.tracker)?;
+            k.stages.stop(TimedStage::Track, clock);
             if out.state.is_usable() {
                 quality = out.inlier_ratio;
                 let fit = overlay_of(&out, resolution);

@@ -80,8 +80,12 @@ fn runs_are_deterministic() {
         let mut v = serde_json::to_value(log).unwrap();
         for st in v["steps"].as_array_mut().unwrap() {
             st["wall_step_ms"] = 0.0.into();
+            st.as_object_mut().unwrap().remove("stage_wall_ms");
         }
         v["summary"]["total_wall_time_ms"] = 0.0.into();
+        let summary = v["summary"].as_object_mut().unwrap();
+        summary.remove("stage_wall_p50_ms");
+        summary.remove("stage_wall_p95_ms");
         v.to_string()
     };
     assert_eq!(strip(run(&cfg).0), strip(run(&cfg).0));
@@ -113,4 +117,77 @@ fn feedforward_is_what_keeps_the_camera_on_a_moving_object() {
     print(&r_off);
     assert!(r_off.follow.rms_mm > 5.0 * r_on.follow.rms_mm);
     assert!(r_off.follow.rms_deg > 5.0 * r_on.follow.rms_deg);
+}
+
+/// Every step logs the stages it ran (render + a perception stage + control), each above
+/// zero, and their sum never exceeds the step's wall time. Absent stages are `None`.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[test]
+fn stage_timing_is_logged_per_step() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.5;
+    let (log, _) = run(&cfg);
+    let mut rendered = 0;
+    for st in &log.steps {
+        let t = st
+            .timing
+            .stage_wall_ms
+            .expect("every step runs the controller");
+        assert!(
+            t.control.is_some_and(|c| c > 0.0),
+            "step {}: {t:?}",
+            st.step
+        );
+        assert!(t.capture.is_none(), "G7 splits its capture hook: {t:?}");
+        if let Some(r) = t.render {
+            rendered += 1;
+            assert!(r > 0.0);
+            assert!(
+                t.detect.is_some() || t.track.is_some(),
+                "a rendered frame is perceived: {t:?}"
+            );
+        } else {
+            assert!(t.detect.is_none() && t.track.is_none(), "{t:?}");
+        }
+        for v in [t.render, t.understand, t.detect, t.track, t.control]
+            .into_iter()
+            .flatten()
+        {
+            assert!(v > 0.0, "{t:?}");
+        }
+        assert!(
+            t.sum_ms() <= st.wall_step_ms + 1e-6,
+            "step {}: stages {} ms > step {} ms",
+            st.step,
+            t.sum_ms(),
+            st.wall_step_ms
+        );
+    }
+    assert!(rendered > 0);
+    let s = &log.summary;
+    let (p50, p95) = (
+        s.timing.stage_wall_p50_ms.expect("p50"),
+        s.timing.stage_wall_p95_ms.expect("p95"),
+    );
+    assert!(p50.render.unwrap() <= p95.render.unwrap());
+    assert!(p50.control.unwrap() <= p95.control.unwrap());
+    assert!(p95.understand.is_none(), "no survey stage in this preset");
+}
+
+/// A log written before stage timing existed still parses, with no timing.
+#[test]
+fn log_without_stage_timing_deserializes() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.1;
+    let (log, _) = run(&cfg);
+    let mut v = serde_json::to_value(log).unwrap();
+    for st in v["steps"].as_array_mut().unwrap() {
+        st.as_object_mut().unwrap().remove("stage_wall_ms");
+    }
+    let summary = v["summary"].as_object_mut().unwrap();
+    summary.remove("stage_wall_p50_ms");
+    summary.remove("stage_wall_p95_ms");
+    let back: vg_core::ExperimentLog = serde_json::from_value(v).unwrap();
+    assert!(back.steps.iter().all(|s| s.timing.stage_wall_ms.is_none()));
+    assert!(back.summary.timing.stage_wall_p95_ms.is_none());
 }

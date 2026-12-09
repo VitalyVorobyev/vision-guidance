@@ -3,7 +3,10 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use vg_core::{ControllerStatus, ExperimentLog, LaserSummaryExt, RunSummary, StepRecord};
+use vg_core::{
+    ControllerStatus, ExperimentLog, LaserSummaryExt, RunSummary, StageWallMs, StepRecord,
+    TimingSummaryExt,
+};
 
 use crate::scenarios::AcceptanceGate;
 
@@ -492,8 +495,45 @@ pub fn summarize_run(
             lock_time_s,
             cross_sensor_residual_px,
         },
+        timing: stage_wall_summary(steps),
         success: failure_reasons.is_empty(),
         failure_reasons,
+    }
+}
+
+/// Per-stage p50 / p95 wall time over the steps that ran each stage; empty when no step
+/// carries timing (wasm, replayed datasets).
+fn stage_wall_summary(steps: &[StepRecord]) -> TimingSummaryExt {
+    type Get = fn(&StageWallMs) -> Option<f64>;
+    type Set = fn(&mut StageWallMs, f64);
+    const FIELDS: [(Get, Set); 6] = [
+        (|s| s.render, |s, v| s.render = Some(v)),
+        (|s| s.understand, |s, v| s.understand = Some(v)),
+        (|s| s.detect, |s, v| s.detect = Some(v)),
+        (|s| s.track, |s, v| s.track = Some(v)),
+        (|s| s.capture, |s, v| s.capture = Some(v)),
+        (|s| s.control, |s, v| s.control = Some(v)),
+    ];
+    let (mut p50, mut p95) = (StageWallMs::default(), StageWallMs::default());
+    for (get, set) in FIELDS {
+        let mut v: Vec<f64> = steps
+            .iter()
+            .filter_map(|s| s.timing.stage_wall_ms.as_ref().and_then(get))
+            .collect();
+        if v.is_empty() {
+            continue;
+        }
+        v.sort_by(f64::total_cmp);
+        set(&mut p50, vg_core::stats::percentile_nearest_rank(&v, 0.5));
+        set(&mut p95, vg_core::stats::percentile_nearest_rank(&v, 0.95));
+    }
+    if p50.is_empty() {
+        TimingSummaryExt::default()
+    } else {
+        TimingSummaryExt {
+            stage_wall_p50_ms: Some(p50),
+            stage_wall_p95_ms: Some(p95),
+        }
     }
 }
 
@@ -556,7 +596,9 @@ pub struct SweepPoint {
 #[cfg(test)]
 mod tests {
     use nalgebra::Isometry3;
-    use vg_core::{LaserStepExt, ObservationStatus, ObservationSummary, RobotCommand, TaskError};
+    use vg_core::{
+        LaserStepExt, ObservationStatus, ObservationSummary, RobotCommand, TaskError, TimingStepExt,
+    };
 
     use super::*;
 
@@ -611,6 +653,7 @@ mod tests {
             overlay: None,
             laser: LaserStepExt::default(),
             object_pose: None,
+            timing: TimingStepExt::default(),
         }
     }
 

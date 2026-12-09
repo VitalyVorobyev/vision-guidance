@@ -405,6 +405,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 actuator_saturated: false,
                 manipulability: robot.manipulability(&q),
                 min_joint_margin_rad: std::f64::consts::PI,
+                stage_wall_ms: None,
             },
             StepExtras {
                 observation: ObservationSummary {
