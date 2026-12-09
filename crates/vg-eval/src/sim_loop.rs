@@ -36,8 +36,9 @@ use vg_core::{
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
+use vision_metrology::Image;
 
-use crate::frame_sink::EihFrameSink;
+use crate::frame_sink::{EihFrameSink, RunCancelled, StepSink};
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::ScenarioConfig;
 use crate::wall_clock::WallClock;
@@ -298,6 +299,8 @@ pub(crate) struct LoopKernel<'a> {
     /// Per-stage wall time of the current step.
     pub stages: StageTimer,
     run_clock: WallClock,
+    /// Wall time spent inside the [`StepSink`] (pacing, encoding): not part of the run.
+    sink_wall_ms: f64,
 }
 
 impl<'a> LoopKernel<'a> {
@@ -325,6 +328,7 @@ impl<'a> LoopKernel<'a> {
             n_steps: (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize,
             stages: StageTimer::default(),
             run_clock,
+            sink_wall_ms: 0.0,
         }
     }
 
@@ -339,10 +343,10 @@ impl<'a> LoopKernel<'a> {
         ch.push_with(&self.cfg.timing, &mut self.rng, cap);
     }
 
-    /// Wall-clock time since the run started (ms).
+    /// Wall-clock time since the run started (ms), without the time the step sink took.
     #[must_use]
     pub(crate) fn total_wall_ms(&self) -> f64 {
-        self.run_clock.elapsed_ms()
+        (self.run_clock.elapsed_ms() - self.sink_wall_ms).max(0.0)
     }
 
     /// [`ExperimentLog`] of this scenario run.
@@ -592,12 +596,34 @@ pub(crate) trait LoopMode {
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<Self::Outcome>;
 }
 
-/// Run `mode` over `k` for `k.n_steps` steps, handing captured eye-in-hand frames to `sink`.
+/// Forwards frames to the run's own frame sink and keeps the newest one for the step sink.
+struct ImageTee<'s> {
+    inner: Option<&'s mut dyn EihFrameSink>,
+    last: Option<Image<u8>>,
+}
+
+impl EihFrameSink for ImageTee<'_> {
+    fn on_eih_frame(&mut self, step_index: usize, sim_time_s: f64, image: &Image<u8>) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.on_eih_frame(step_index, sim_time_s, image);
+        }
+        self.last = Some(image.clone());
+    }
+}
+
+/// Run `mode` over `k` for `k.n_steps` steps, handing captured eye-in-hand frames to `sink`
+/// and every finished step to `step_sink`, which may cancel the run ([`RunCancelled`]).
 pub(crate) fn run_loop<M: LoopMode>(
     mut k: LoopKernel<'_>,
     mut mode: M,
-    mut sink: Option<&mut dyn EihFrameSink>,
+    sink: Option<&mut dyn EihFrameSink>,
+    mut step_sink: Option<&mut dyn StepSink>,
 ) -> Result<M::Outcome> {
+    let live = step_sink.is_some();
+    let mut tee = ImageTee {
+        inner: sink,
+        last: None,
+    };
     let cell = k.cell;
     let robot = cell.robot();
     let mut steps = Vec::with_capacity(k.n_steps);
@@ -619,9 +645,16 @@ pub(crate) fn run_loop<M: LoopMode>(
         mode.begin_step(&mut k, &s)?;
         if mode.capture_due(&k, &s) {
             k.next_capture_s += k.cam_period_s;
-            let step_sink = sink.as_mut().map(|x| &mut **x as &mut dyn EihFrameSink);
+            // Only a live run pays for keeping the image; otherwise the sink is passed through.
+            let frame_sink: Option<&mut dyn EihFrameSink> = if live {
+                Some(&mut tee)
+            } else {
+                tee.inner
+                    .as_mut()
+                    .map(|x| &mut **x as &mut dyn EihFrameSink)
+            };
             let clock = k.stages.start();
-            mode.capture(&mut k, &s, step_sink)?;
+            mode.capture(&mut k, &s, frame_sink)?;
             if !mode.splits_capture_stages() {
                 k.stages.stop(Stage::Capture, clock);
             }
@@ -664,7 +697,17 @@ pub(crate) fn run_loop<M: LoopMode>(
             stage_wall_ms,
         };
         k.true_q = act.true_q;
-        steps.push(assemble_step_record(common, extras));
+        let record = assemble_step_record(common, extras);
+        if let Some(observer) = step_sink.as_mut() {
+            let image = tee.last.take();
+            let clock = WallClock::start();
+            let flow = observer.on_step(&record, image.as_ref());
+            k.sink_wall_ms += clock.elapsed_ms();
+            if flow.is_break() {
+                return Err(RunCancelled.into());
+            }
+        }
+        steps.push(record);
     }
     mode.finish(k, steps)
 }

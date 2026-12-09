@@ -693,6 +693,7 @@ pub fn run_pose_reach(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
 /// tier B image fed to perception).
 pub fn run_pose_reach_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<PoseReachOutcome> {
     let frame_sink = opts.frame_sink;
+    let wants_images = frame_sink.is_some() || opts.step_sink.is_some();
     let spec = cfg
         .pose_reach
         .as_ref()
@@ -706,10 +707,10 @@ pub fn run_pose_reach_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.
     let rng = DeterministicRng::new(cfg.seed).fork(0x5E50_0002);
-    let mode = PoseReachMode::new(cfg, spec, &cell, draw, frame_sink.is_some())?;
+    let mode = PoseReachMode::new(cfg, spec, &cell, draw, wants_images)?;
     let q0 = mode.draw.initial_q.clone();
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
-    run_loop(kernel, mode, frame_sink)
+    run_loop(kernel, mode, frame_sink, opts.step_sink)
 }
 
 /// `true` when every model point projects into the true eye-in-hand image.

@@ -187,7 +187,7 @@ pub fn run_laser_scenario_with(
     if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
         mode.localize_from_overhead(&mut kernel)?;
     }
-    run_loop(kernel, mode, frame_sink)
+    run_loop(kernel, mode, frame_sink, opts.step_sink)
 }
 
 /// Coarse seam localisation from the overhead view: start, end, tangent, normal, detail.

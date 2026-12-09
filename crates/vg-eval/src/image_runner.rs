@@ -280,6 +280,7 @@ pub(crate) fn run_image_scenario(
         LoopKernel::new(cfg, &cell, rng, q0, run_clock),
         mode,
         frame_sink,
+        opts.step_sink,
     )
 }
 

@@ -17,7 +17,7 @@ use vg_sim::{
     Workcell, observe_local_edge_mode_a, observe_point_set_mode_a, project_target_points_with_calib,
 };
 
-use crate::frame_sink::{EihFrameSink, RunOptions};
+use crate::frame_sink::{EihFrameSink, RunOptions, StepSink};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
@@ -268,16 +268,24 @@ pub fn run_scenario_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<E
             Ok(crate::object_follow::run_object_follow_with(cfg, opts)?.log)
         }
         RunnerKind::Image => crate::image_runner::run_image_scenario(cfg, opts),
-        RunnerKind::Analytical => run_analytical_scenario(cfg),
+        RunnerKind::Analytical => run_analytical_scenario(cfg, opts.step_sink),
     }
 }
 
-fn run_analytical_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
+fn run_analytical_scenario(
+    cfg: &ScenarioConfig,
+    step_sink: Option<&mut dyn StepSink>,
+) -> Result<ExperimentLog> {
     let run_clock = WallClock::start();
     let cell = Workcell::new(&cfg.calibration_mismatch)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mode, q0) = AnalyticalMode::new(cfg, &cell)?;
-    run_loop(LoopKernel::new(cfg, &cell, rng, q0, run_clock), mode, None)
+    run_loop(
+        LoopKernel::new(cfg, &cell, rng, q0, run_clock),
+        mode,
+        None,
+        step_sink,
+    )
 }
 
 /// The E0 tier A loop: exact feature projections (PBVS/IBVS set-point) or local edge
