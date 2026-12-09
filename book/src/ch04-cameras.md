@@ -298,6 +298,48 @@ algorithms are consistent. It does not show that the perception would work on a 
 image. That is the meaning of "tier B", and it is why the project's roadmap lists
 physically rendered (tier C) and replayed real (tier R) data as open items.
 
+### Photometric mesh scenes
+
+The 3D-object scenarios of chapter 13 can also be drawn with the photometric model
+(`Shading::Photometric`, ADR 0014), which the planar E4 scenes already used. It keeps the
+lit model's geometry (which triangle each sub-sample sees, and its normal) and replaces
+the shading and the sensor:
+
+- **Light in physical units.** Each of the 16 panel samples is a source with a power in
+  watts. The radiance a point sends to the camera comes from the shared
+  `calib-light-physics` crate: a GGX microfacet BRDF with a conductor Fresnel term for
+  metals, converted to photo-electrons for the 6.9 µm pixel, f/4 lens and exposure time.
+- **Shadows on the part itself.** For every panel sample a depth map is rendered from the
+  sample's position. A point on the part is lit by the samples whose map does not see
+  something closer, so the body shadows the flange and one part shadows another. The arm,
+  when present, shadows the same way.
+- **A sensor.** The image is blurred by the lens's point-spread function at the part's
+  distance, and every pixel is read out with Poisson shot noise, read noise, full-well
+  clipping and a 12-bit converter (EMVA 1288). Noise now grows with brightness.
+
+![The turned housing in the lit model: a light grey part, softly shaded, on a dark platform.](figures/g7-housing-lit.png)
+
+*Figure 4.4 — Step 0 of `g7_housing_turntable` (tier B, lit model, seed 775), the image
+the tracker received.*
+
+![The same pose in the photometric model: the flat faces of the machined part are bright, the dome is dark except for a reflection of the light panel, and the platform is nearly black.](figures/g7-housing-photometric.png)
+
+*Figure 4.5 — Step 0 of `g7_housing_turntable_photometric` (same seed and pose):
+machined aluminium, 0.4 ms exposure. A flat metal face mirrors the large panel and is
+bright; the dome mirrors it only in a small region, and the panel's 16 samples show
+there as 16 spots. Both frames were saved from the running server by
+`book/scripts/make_figures_ch04.py` and are unmodified.*
+
+On metal the exposure becomes a perception parameter. At the photometric default of 2 ms,
+16 % of this frame is clipped; blurred and clipped, the edges of the flat faces move far
+enough that the detector rejects its (correct) best pose as ambiguous, and the part is
+never acquired. At 0.4 ms nothing on the part clips, and over 12 paired seeds the tracker
+followed the photometric part as closely as the lit one: 0.226 mm follow RMS in both,
+no lost frame, while the rotation estimate error rose from 0.058° to 0.087° (tier B,
+N = 12, `vg-cli study g7-photometric`). The model still renders no light bounced between
+surfaces, no texture other than the table's, no colour, no rolling shutter and no lens
+flare, and one point-spread function serves the whole frame.
+
 ## Time: capture, arrival and loss
 
 An image describes the scene at the moment of exposure. The controller receives the

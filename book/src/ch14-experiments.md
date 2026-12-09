@@ -172,7 +172,7 @@ Reach with Guidance-Law Comparison".
 
 ## G7: detecting and following 3D objects (tier B)
 
-The eight G7 presets were added after the counts at the top of this chapter were
+The nine G7 presets were added after the counts at the top of this chapter were
 written; they are all showcases. Chapter 13 describes the method. Every row is
 **tier B, one seed (the preset's), release build**, from `vg-cli regress` on
 2026-12-08 as recorded in `docs/dev/status.md`; the follow error is scored at the
@@ -238,6 +238,18 @@ presets). The wrist camera is 640 × 480 at 30 Hz.
 | **Result** | follow 0.208 mm / 0.198° RMS (p95 0.408 mm); estimate 0.158 mm / 0.058°; NEES 0.22; 0 lost. **Tier B, seed 775, one run**. Cold start: 50/50 right, 0 confidently wrong (N = 50, seeds 6700–6749) |
 | **Known defects** | Same geometry draws and is matched; the model tolerance is 33 µm, so the decimation error is small here. Without the weak-yaw search its cold start was 13/50 confidently wrong |
 | **Used in** | chapter 13 |
+
+### `g7_housing_turntable_photometric`
+
+| | |
+|---|---|
+| **Goal** | The same imported part as machined metal: specular reflections of the panel, the part's own shadows and a real sensor |
+| **Setup** | `g7_housing_turntable` with `Shading::Photometric`: machined aluminium BRDF, overhead panel (16 samples, per-light shadow maps), 0.4 ms exposure, f/4 focused at 0.45 m, EMVA 1288 readout; seed 775 |
+| **Command** | `vg-cli run g7_housing_turntable_photometric`; paired study `vg-cli study g7-photometric --seeds 12` |
+| **Gate** | as `g7_housing_turntable` |
+| **Result** | follow 0.192 mm / 0.204° RMS (p95 0.356 mm); estimate 0.135 mm / 0.087°; NEES 0.24; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12): follow 0.226 mm in both arms (sign p = 0.39), estimate 0.141 mm / 0.087° vs 0.157 mm / 0.058°, 0 lost frames in either arm |
+| **Known defects** | At the photometric default exposure (2 ms) the part is never acquired (clipped faces); a convex face mirrors the panel as 16 spots; no interreflection; one PSF per frame |
+| **Used in** | chapter 4 (result from `vg-cli regress` on 2026-12-09) |
 
 ### `g7_clutter_classical`, `g7_clutter_proposals`, `g7_clutter_learned`
 
