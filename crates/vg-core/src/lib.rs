@@ -7,6 +7,7 @@ pub mod frames;
 pub mod mesh_contour;
 pub mod mesh_raster;
 pub mod object_model;
+pub mod occluder;
 pub mod proposal;
 pub mod rng;
 pub mod stats;
@@ -22,6 +23,7 @@ pub use object_model::{
     BrightSide, EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
     RenderMesh, WorkpieceAssetId,
 };
+pub use occluder::{OccluderBox, OccluderCapsule, Occluders};
 pub use proposal::{
     AppearanceRecord, AppearanceScores, ObjectProposal, ProposalRecord, ProposalVerdict,
     SceneUnderstandingRecord, UnderstandOutcome,
@@ -35,8 +37,8 @@ pub use types::{
     ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope, ObservationStatus, ObservationSummary,
     ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,
     PointSetObservation, RecoveryEvent, RecoveryEventKind, RobotCommand, RunSummary, StageWallMs,
-    StepRecord, StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate, StereoPoint3D,
-    StereoRigCalibration, StereoRigMode, TaskCovariance2D, TaskError, TimingStepExt,
+    StaticViewStep, StepRecord, StereoDiagnostics, StereoEyeMode, StereoPlaneEstimate,
+    StereoPoint3D, StereoRigCalibration, StereoRigMode, TaskCovariance2D, TaskError, TimingStepExt,
     TimingSummaryExt, TrueCalibration,
 };
 pub use workpiece::{

@@ -870,6 +870,41 @@ pub struct ObjectPoseStep {
     /// understanding runs only; ADR 0017).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<Box<crate::proposal::SceneUnderstandingRecord>>,
+    /// Static-camera view of a G8 run: how much of the object the predicted robot hid and
+    /// where the controlled tool frame is (static-camera runs only; ADR 0018).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_view: Option<StaticViewStep>,
+}
+
+/// Per-step record of a static-camera (eye-to-hand) G8 run (ADR 0018).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StaticViewStep {
+    /// A frame was captured and processed on this step.
+    #[serde(default)]
+    pub captured: bool,
+    /// Share of the visible model-edge samples that the predicted robot occluders did not mask
+    /// (estimate side, captured steps only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_fraction: Option<f64>,
+    /// Model-edge samples masked by the predicted robot occluders (captured steps only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_masked: Option<usize>,
+    /// The robot hid too much of the object to measure it on this capture: no usable
+    /// measurement, the filter coasts.
+    #[serde(default)]
+    pub blind: bool,
+    /// Why the capture gave no usable measurement (`occluded by robot`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_reason: Option<String>,
+    /// Commanded goal of the controlled tool frame (assumed world).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_world_se3_tool: Option<Isometry3<f64>>,
+    /// Truth: position error of the controlled tool frame to the true goal (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_err_mm: Option<f64>,
+    /// Truth: rotation error of the controlled tool frame to the true goal (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_err_deg: Option<f64>,
 }
 
 /// Complete record of a single simulation step.

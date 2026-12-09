@@ -66,6 +66,7 @@ pub(crate) fn calibration_mismatch() -> ScenarioConfig {
             eih_dy_mm: 3.0,
             eih_dz_mm: 0.0,
             eih_dyaw_deg: 1.5,
+            ..CalibrationMismatch::default()
         },
         ..base(
             ScenarioId::E0CalibrationMismatch,
