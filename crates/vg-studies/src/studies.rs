@@ -33,6 +33,11 @@ pub enum StudyKind {
     /// with a seeded placement of the moving workpiece (`F26`, ADR 0016). The error is the
     /// steady follow RMS at the workpiece.
     G7Feedforward,
+    /// G7 housing follower on the lit model vs the photometric model (machined aluminium,
+    /// panel shadows, EMVA 1288 sensor): `g7_housing_turntable` vs
+    /// `g7_housing_turntable_photometric` with a seeded placement of the workpiece. Besides the
+    /// follow RMS it reports the estimate RMS and the lost frames after lock-on.
+    G7Photometric,
 }
 
 impl StudyKind {
@@ -49,6 +54,7 @@ impl StudyKind {
             "bound-mpc" | "bound_mpc" => Some(Self::BoundMpc),
             "fov-governor" | "fov_governor" => Some(Self::FovGovernor),
             "g7-feedforward" | "g7_feedforward" => Some(Self::G7Feedforward),
+            "g7-photometric" | "g7_photometric" => Some(Self::G7Photometric),
             _ => None,
         }
     }
@@ -64,6 +70,7 @@ impl StudyKind {
             Self::BoundMpc => "bound-mpc",
             Self::FovGovernor => "fov-governor",
             Self::G7Feedforward => "g7-feedforward",
+            Self::G7Photometric => "g7-photometric",
         }
     }
 }
@@ -95,6 +102,7 @@ impl StudyConfig {
             StudyKind::BoundMpc => 401,
             StudyKind::FovGovernor => 705,
             StudyKind::G7Feedforward => 771,
+            StudyKind::G7Photometric => 775,
         }
     }
 }
@@ -189,6 +197,16 @@ pub struct StudyArmSummary {
     pub lat_coverage_95_ci_pct: Option<[f64; 2]>,
     /// Total wall time over all trials (ms).
     pub total_wall_ms: f64,
+    /// Object follow: mean pose-estimate RMS against the true object (mm, deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_rms_mean: Option<[f64; 2]>,
+    /// Object follow: lost or ambiguous frames after lock-on, summed over the trials, and the
+    /// frames after lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_after_lock: Option<[usize; 2]>,
+    /// Object follow: trials that never locked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_locked: Option<usize>,
 }
 
 /// Paired comparison (`baseline` minus `candidate`, positive = candidate has lower error).
@@ -232,6 +250,18 @@ struct TrialAgg {
     covered_frames: usize,
     total_frames: usize,
     wall_ms: f64,
+    /// Object follow only.
+    object: Option<ObjectTrialExtra>,
+}
+
+/// Object-follow columns of a trial.
+#[derive(Clone, Copy)]
+struct ObjectTrialExtra {
+    est_rms_mm: f64,
+    est_rms_deg: f64,
+    lost_after_lock: usize,
+    after_lock: usize,
+    locked: bool,
 }
 
 fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
@@ -253,6 +283,13 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
+            object: Some(ObjectTrialExtra {
+                est_rms_mm: r.estimate.rms_mm,
+                est_rms_deg: r.estimate.rms_deg,
+                lost_after_lock: r.frames.lost_after_lock,
+                after_lock: r.frames.after_lock,
+                locked: r.lock_time_s.is_some(),
+            }),
         });
     }
     if cfg.pose_reach.is_some() {
@@ -283,6 +320,7 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
+            object: None,
         });
     }
     let log = run_scenario(cfg)?;
@@ -315,6 +353,7 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         covered_frames: k_cov,
         total_frames: n_frames,
         wall_ms: s.total_wall_time_ms,
+        object: None,
     })
 }
 
@@ -330,6 +369,7 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
     let nees_v: Vec<f64> = trials.iter().filter_map(|t| t.nees).collect();
     let cov_v: Vec<f64> = trials.iter().filter_map(|t| t.lat_cov_pct).collect();
     let (ct_mean, _, ct_ci) = mean_ci_95(&ct);
+    let object: Option<Vec<ObjectTrialExtra>> = trials.iter().map(|t| t.object).collect();
     let total_frames: usize = trials.iter().map(|t| t.total_frames).sum();
     let covered_frames: usize = trials.iter().map(|t| t.covered_frames).sum();
     let pooled_ci = if total_frames > 0 {
@@ -362,6 +402,20 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
         },
         lat_coverage_95_ci_pct: pooled_ci,
         total_wall_ms: trials.iter().map(|t| t.wall_ms).sum(),
+        est_rms_mean: object.as_ref().map(|o| {
+            let mm: Vec<f64> = o.iter().map(|e| e.est_rms_mm).collect();
+            let deg: Vec<f64> = o.iter().map(|e| e.est_rms_deg).collect();
+            [mean_ci_95(&mm).0, mean_ci_95(&deg).0]
+        }),
+        lost_after_lock: object.as_ref().map(|o| {
+            [
+                o.iter().map(|e| e.lost_after_lock).sum(),
+                o.iter().map(|e| e.after_lock).sum(),
+            ]
+        }),
+        never_locked: object
+            .as_ref()
+            .map(|o| o.iter().filter(|e| !e.locked).count()),
     }
 }
 
@@ -370,10 +424,20 @@ fn pair_arms(
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
 ) -> PairedStudyComparison {
+    pair_arms_by(label, baseline, candidate, |t| t.ct_rms)
+}
+
+/// [`pair_arms`] on another per-trial error (the `ct` fields then hold that error).
+fn pair_arms_by(
+    label: impl Into<String>,
+    baseline: &[TrialAgg],
+    candidate: &[TrialAgg],
+    error: impl Fn(&TrialAgg) -> f64,
+) -> PairedStudyComparison {
     let margins: Vec<f64> = baseline
         .iter()
         .zip(candidate)
-        .map(|(b, c)| b.ct_rms - c.ct_rms)
+        .map(|(b, c)| error(b) - error(c))
         .collect();
     let wins = margins.iter().filter(|&&m| m > 1e-12).count();
     let losses = margins.iter().filter(|&&m| m < -1e-12).count();
@@ -655,6 +719,48 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 )],
             })
         }
+        StudyKind::G7Photometric => {
+            let mut lit_trials = Vec::with_capacity(n);
+            let mut photo_trials = Vec::with_capacity(n);
+            for k in 0..n {
+                let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
+                // Seeded placement of the workpiece at t = 0 (both arms identical), as in
+                // `G7Feedforward`: ±20 mm, ±30° about the preset station. The twins share
+                // the station, the motion and the gates.
+                let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
+                let p0 = ScenarioConfig::preset(ScenarioId::G7HousingTurntable).initial_object_pose;
+                let placed = Pose2D {
+                    x_m: p0.x_m + rng.uniform_range(-0.020, 0.020),
+                    y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
+                    yaw_rad: p0.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
+                };
+                let make = |id: ScenarioId| ScenarioConfig {
+                    seed,
+                    initial_object_pose: placed,
+                    ..ScenarioConfig::preset(id)
+                };
+                lit_trials.push(eval_trial(&make(ScenarioId::G7HousingTurntable))?);
+                photo_trials.push(eval_trial(&make(
+                    ScenarioId::G7HousingTurntablePhotometric,
+                ))?);
+            }
+            Ok(StudyReport {
+                config: *cfg,
+                arms: vec![
+                    summarize_arm("lit", &lit_trials),
+                    summarize_arm("photometric", &photo_trials),
+                ],
+                comparisons: vec![
+                    pair_arms("follow RMS: photometric vs lit", &lit_trials, &photo_trials),
+                    pair_arms_by(
+                        "estimate RMS: photometric vs lit",
+                        &lit_trials,
+                        &photo_trials,
+                        |t| t.object.map_or(0.0, |o| o.est_rms_mm),
+                    ),
+                ],
+            })
+        }
     }
 }
 
@@ -698,6 +804,20 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             cov_str,
             a.total_wall_ms / 1000.0,
         ));
+    }
+    if r.arms.iter().any(|a| a.est_rms_mean.is_some()) {
+        out.push_str("\n| Arm | Estimate RMS (mm / deg) | Lost after lock-on | Never locked |\n");
+        out.push_str("|---|---:|---:|---:|\n");
+        for a in &r.arms {
+            if let (Some(e), Some(l), Some(nl)) =
+                (a.est_rms_mean, a.lost_after_lock, a.never_locked)
+            {
+                out.push_str(&format!(
+                    "| `{}` | {:.3} / {:.3} | {}/{} | {}/{} |\n",
+                    a.label, e[0], e[1], l[0], l[1], nl, a.trials
+                ));
+            }
+        }
     }
     if !r.comparisons.is_empty() {
         out.push_str("\nPaired comparisons (positive margin = candidate lower CT RMS):\n");
