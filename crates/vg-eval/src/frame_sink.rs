@@ -3,7 +3,9 @@
 //! A sink only receives a shared reference to an image the runner has already
 //! rendered: it cannot influence RNG consumption, perception, control, or results.
 
-use vg_core::WorkpieceLibrary;
+use std::ops::ControlFlow;
+
+use vg_core::{StepRecord, WorkpieceLibrary};
 use vision_metrology::Image;
 
 /// Passive observer of the eye-in-hand frames an image-based runner feeds to perception.
@@ -33,6 +35,32 @@ impl EihFrameSink for Vec<CapturedEihFrame> {
     }
 }
 
+/// Passive per-step observer of a run: the live-streaming hook.
+///
+/// Called by the shared loop kernel once per completed step, after its [`StepRecord`] is
+/// assembled and after the step's wall time was measured, so whatever the sink does (encode an
+/// image, sleep to pace a stream, send over a socket) is not counted in `wall_step_ms`, the
+/// per-stage times or the run's `total_wall_time_ms`. It only receives shared references and
+/// cannot influence the simulation. Returning [`ControlFlow::Break`] cancels the run: the
+/// runner then returns an error that downcasts to [`RunCancelled`].
+pub trait StepSink {
+    /// `image` is the tracker-input image of this step when the step captured one (image
+    /// based runners), `None` otherwise.
+    fn on_step(&mut self, step: &StepRecord, image: Option<&Image<u8>>) -> ControlFlow<()>;
+}
+
+/// The error of a run stopped by its [`StepSink`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunCancelled;
+
+impl std::fmt::Display for RunCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("run cancelled by its step sink")
+    }
+}
+
+impl std::error::Error for RunCancelled {}
+
 /// Optional knobs and environment of a run.
 ///
 /// `run_scenario` and `run_pose_reach` use the defaults; their `_with` variants take one of
@@ -45,6 +73,9 @@ pub struct RunOptions<'a> {
     /// Where object-follow (G7) runs resolve their workpiece. `None` = the built-in assets
     /// only; a local slug then fails with a configuration error.
     pub workpieces: Option<&'a WorkpieceLibrary>,
+    /// Per-step observer that may cancel the run (live streaming). `None` leaves behaviour
+    /// and output exactly as without it.
+    pub step_sink: Option<&'a mut dyn StepSink>,
 }
 
 impl<'a> RunOptions<'a> {
@@ -54,7 +85,24 @@ impl<'a> RunOptions<'a> {
         Self {
             frame_sink: Some(sink),
             workpieces: None,
+            step_sink: None,
         }
+    }
+
+    /// Options with `sink` as the per-step observer.
+    #[must_use]
+    pub fn with_step_sink(sink: &'a mut dyn StepSink) -> Self {
+        Self {
+            step_sink: Some(sink),
+            ..Self::default()
+        }
+    }
+
+    /// These options also reporting every step to `sink`.
+    #[must_use]
+    pub fn and_step_sink(mut self, sink: &'a mut dyn StepSink) -> Self {
+        self.step_sink = Some(sink);
+        self
     }
 
     /// These options resolving workpieces through `library`.

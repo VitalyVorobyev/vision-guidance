@@ -16,7 +16,7 @@ pub mod scenarios;
 mod sim_loop;
 mod wall_clock;
 
-pub use frame_sink::{CapturedEihFrame, EihFrameSink, RunOptions};
+pub use frame_sink::{CapturedEihFrame, EihFrameSink, RunCancelled, RunOptions, StepSink};
 pub use hybrid_eval::{
     E2HybridAblationCase, E2HybridAblationReport, PerturbedMaskPriorProvider,
     TRUTH_PERTURBED_SIM_LICENSE, TRUTH_PERTURBED_SIM_PROVIDER, TRUTH_PERTURBED_SIM_VERSION,

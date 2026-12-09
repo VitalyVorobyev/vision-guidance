@@ -396,7 +396,7 @@ pub fn run_object_follow_with(
     let q0 = mode.initial_q(&cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed).fork(LOOP_SALT);
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
-    run_loop(kernel, mode, frame_sink)
+    run_loop(kernel, mode, frame_sink, opts.step_sink)
 }
 
 /// The workcell an object-follow run uses: the scenario calibration with the wrist camera
