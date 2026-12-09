@@ -34,6 +34,8 @@ use vg_server::{AppState, build_router};
 
 /// Host wall-clock fields, zeroed so the fixture is deterministic.
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
+/// Per-stage timing keys: removed (not zeroed) so hashes of logs without them are unchanged.
+const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wall_p95_ms"];
 /// Most steps kept in a fixture.
 const MAX_STEPS: usize = 8;
 /// Longest list of objects or arrays kept anywhere else (scalar arrays are tuples or short
@@ -104,6 +106,7 @@ fn select_in(v: &mut Value, keep: &[usize]) {
 fn trim(v: &mut Value) {
     match v {
         Value::Object(map) => {
+            map.retain(|k, _| !TIMING_KEYS.contains(&k.as_str()));
             for (k, child) in map.iter_mut() {
                 if WALL_KEYS.contains(&k.as_str()) {
                     *child = Value::from(0.0);

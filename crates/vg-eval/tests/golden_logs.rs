@@ -25,6 +25,8 @@ use vg_eval::{
 };
 
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
+/// Per-stage timing keys: removed (not zeroed) so hashes of logs without them are unchanged.
+const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wall_p95_ms"];
 
 fn golden_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/log_hashes.json")
@@ -37,6 +39,7 @@ fn platform_key() -> String {
 fn scrub(v: &mut Value) {
     match v {
         Value::Object(map) => {
+            map.retain(|k, _| !TIMING_KEYS.contains(&k.as_str()));
             for (k, child) in map.iter_mut() {
                 if WALL_KEYS.contains(&k.as_str()) {
                     *child = Value::from(0.0);

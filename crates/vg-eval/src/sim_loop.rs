@@ -24,13 +24,15 @@
 //! A mode must draw from `k.rng` only inside the hook where the runner it replaces drew.
 //! The golden-log guard (`crates/vg-eval/tests/golden_logs.rs`) checks this for every preset.
 
+use std::cell::Cell;
+
 use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, ObservationEnvelope,
     ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand,
-    RunSummary, StepRecord, TaskError,
+    RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
@@ -39,6 +41,65 @@ use crate::frame_sink::EihFrameSink;
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::ScenarioConfig;
 use crate::wall_clock::WallClock;
+
+/// A pipeline stage whose host wall time is logged ([`StageWallMs`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Stage {
+    /// Simulated camera render.
+    Render,
+    /// Survey-frame scene understanding.
+    Understand,
+    /// Cold-start detection.
+    Detect,
+    /// Pose tracking.
+    Track,
+    /// Whole capture hook of a runner that does not split it.
+    Capture,
+    /// Controller step.
+    Control,
+}
+
+/// Per-step wall-time accumulator. Modes bracket a stage with [`Self::start`] and
+/// [`Self::stop`]; [`run_loop`] drains it into the step record. Wall time is only logged:
+/// it never enters simulated time or any control decision (invariant 7). Interior
+/// mutability lets stages inside `&LoopKernel` hooks report.
+#[derive(Debug, Default)]
+pub(crate) struct StageTimer {
+    ms: Cell<[Option<f64>; 6]>,
+}
+
+impl StageTimer {
+    /// Start a stopwatch for one stage.
+    #[must_use]
+    pub(crate) fn start(&self) -> WallClock {
+        WallClock::start()
+    }
+
+    /// Add the time since `clock` to `stage` (a stage hit twice in a step accumulates).
+    pub(crate) fn stop(&self, stage: Stage, clock: WallClock) {
+        let mut a = self.ms.get();
+        let slot = &mut a[stage as usize];
+        *slot = Some(slot.unwrap_or(0.0) + clock.elapsed_ms());
+        self.ms.set(a);
+    }
+
+    /// Drain the stages of this step. `None` when nothing was measured or on wasm, where
+    /// the clock reads zero.
+    fn take(&self) -> Option<StageWallMs> {
+        let a = self.ms.replace([None; 6]);
+        if !WallClock::MEASURES || a.iter().all(Option::is_none) {
+            return None;
+        }
+        Some(StageWallMs {
+            render: a[Stage::Render as usize],
+            understand: a[Stage::Understand as usize],
+            detect: a[Stage::Detect as usize],
+            track: a[Stage::Track as usize],
+            capture: a[Stage::Capture as usize],
+            control: a[Stage::Control as usize],
+        })
+    }
+}
 
 /// Encoder angles plus the hidden per-joint bias of `limits`: the true joint state at start.
 pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
@@ -234,6 +295,8 @@ pub(crate) struct LoopKernel<'a> {
     pub cam_period_s: f64,
     /// Number of simulation steps.
     pub n_steps: usize,
+    /// Per-stage wall time of the current step.
+    pub stages: StageTimer,
     run_clock: WallClock,
 }
 
@@ -260,6 +323,7 @@ impl<'a> LoopKernel<'a> {
             next_capture_s: 0.0,
             cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
             n_steps: (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize,
+            stages: StageTimer::default(),
             run_clock,
         }
     }
@@ -383,8 +447,10 @@ pub(crate) struct StepCommon {
     pub actuator_saturated: bool,
     /// Manipulability at the encoder angles.
     pub manipulability: f64,
-    /// Smallest joint-limit margin (rad).
+    /// Minimum joint-limit margin (rad).
     pub min_joint_margin_rad: f64,
+    /// Per-stage wall time of the step, if measured.
+    pub stage_wall_ms: Option<StageWallMs>,
 }
 
 /// The one place a [`StepRecord`] is put together.
@@ -420,6 +486,9 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
             cross_sensor_residual_px: e.cross_sensor_residual_px,
         },
         object_pose: e.object_pose,
+        timing: TimingStepExt {
+            stage_wall_ms: c.stage_wall_ms,
+        },
     }
 }
 
@@ -490,6 +559,13 @@ pub(crate) trait LoopMode {
         k.camera_due(s.t_sim)
     }
 
+    /// The mode times its own stages inside [`Self::capture`] through
+    /// [`LoopKernel::stages`]. Otherwise the kernel reports the whole hook as
+    /// [`Stage::Capture`].
+    fn splits_capture_stages(&self) -> bool {
+        false
+    }
+
     /// Capture, perceive and enqueue an eye-in-hand observation.
     fn capture(
         &mut self,
@@ -544,10 +620,16 @@ pub(crate) fn run_loop<M: LoopMode>(
         if mode.capture_due(&k, &s) {
             k.next_capture_s += k.cam_period_s;
             let step_sink = sink.as_mut().map(|x| &mut **x as &mut dyn EihFrameSink);
+            let clock = k.stages.start();
             mode.capture(&mut k, &s, step_sink)?;
+            if !mode.splits_capture_stages() {
+                k.stages.stop(Stage::Capture, clock);
+            }
         }
         mode.deliver(&mut k, &s)?;
+        let clock = k.stages.start();
         let command = mode.control(&mut k, &s)?;
+        k.stages.stop(Stage::Control, clock);
         let extras = mode.score(&k, &s, &command)?;
 
         let manipulability = robot.manipulability(&k.q);
@@ -561,6 +643,7 @@ pub(crate) fn run_loop<M: LoopMode>(
             &mut k.rng,
         );
         let assumed_tcp_now = robot.tcp_pose(&k.q);
+        let stage_wall_ms = k.stages.take();
         let common = StepCommon {
             step: step_idx,
             sim_time_s: t_sim,
@@ -578,6 +661,7 @@ pub(crate) fn run_loop<M: LoopMode>(
             actuator_saturated: act.saturated,
             manipulability,
             min_joint_margin_rad: act.min_joint_margin_rad,
+            stage_wall_ms,
         };
         k.true_q = act.true_q;
         steps.push(assemble_step_record(common, extras));

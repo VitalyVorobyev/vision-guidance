@@ -934,6 +934,83 @@ pub struct StepRecord {
     /// G7 object-follow record (estimate side plus truth scoring); omitted on other runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_pose: Option<ObjectPoseStep>,
+    /// Per-stage host wall time of this step; omitted when not measured (wasm, old logs).
+    #[serde(flatten)]
+    pub timing: TimingStepExt,
+}
+
+/// Host wall time per pipeline stage (milliseconds). A stage that did not run is `None`,
+/// never `0`. Measured on the host that computed the run; never feeds simulated time or any
+/// control decision.
+///
+/// G7 object follow fills `render`, `understand` (survey pass), `detect` (cold-start
+/// detection), `track` (frame-to-frame tracking and the refinement after a detection) and
+/// `control` (filter update plus controller). Other runners do not split their capture
+/// hook: its whole wall time (render plus perception) is `capture`; their `control` is
+/// still separate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StageWallMs {
+    /// Simulated camera render (simulator cost, not part of a deployed pipeline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render: Option<f64>,
+    /// Survey-frame scene understanding (ADR 0017).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub understand: Option<f64>,
+    /// Cold-start object detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect: Option<f64>,
+    /// Pose tracking (also the refinement run after a detection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<f64>,
+    /// Whole capture hook (render plus perception) of runners that do not split it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<f64>,
+    /// Controller step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<f64>,
+}
+
+impl StageWallMs {
+    /// Sum of the stages that ran (ms).
+    #[must_use]
+    pub fn sum_ms(&self) -> f64 {
+        [
+            self.render,
+            self.understand,
+            self.detect,
+            self.track,
+            self.capture,
+            self.control,
+        ]
+        .into_iter()
+        .flatten()
+        .sum()
+    }
+
+    /// `true` when no stage was measured.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Per-stage wall time of a [`StepRecord`], serialized flat into the step object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TimingStepExt {
+    /// Per-stage wall time of this step (`None` on wasm and in logs that predate it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_wall_ms: Option<StageWallMs>,
+}
+
+/// Per-stage wall-time percentiles of a [`RunSummary`], serialized flat into the summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TimingSummaryExt {
+    /// Median of each stage over the steps that ran it (ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_wall_p50_ms: Option<StageWallMs>,
+    /// 95th percentile of each stage over the steps that ran it (ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_wall_p95_ms: Option<StageWallMs>,
 }
 
 /// E5 laser-stripe fields of a [`StepRecord`], serialized flat into the step object.
@@ -1046,6 +1123,9 @@ pub struct RunSummary {
     /// runs).
     #[serde(flatten)]
     pub laser: LaserSummaryExt,
+    /// Per-stage wall-time percentiles, flattened (omitted when not measured).
+    #[serde(flatten)]
+    pub timing: TimingSummaryExt,
     /// Overall pass/fail verdict against the scenario's declared gate.
     pub success: bool,
     /// Explicit reasons when `success` is `false` or warnings occurred.
@@ -1178,6 +1258,7 @@ mod tests {
                     cross_sensor_residual_px: Some(0.5),
                 },
                 object_pose: None,
+                timing: TimingStepExt::default(),
             }],
             summary: RunSummary {
                 total_steps: 1,
@@ -1218,6 +1299,7 @@ mod tests {
                     lock_time_s: Some(2.5),
                     cross_sensor_residual_px: Some(0.75),
                 },
+                timing: TimingSummaryExt::default(),
                 success: true,
                 failure_reasons: vec![],
             },
@@ -1256,6 +1338,32 @@ mod tests {
         }
         let plain_back: StepRecord = serde_json::from_str(&plain_json).unwrap();
         assert_eq!(plain_back.laser, LaserStepExt::default());
+    }
+
+    #[test]
+    fn stage_timing_is_optional_and_flat() {
+        // A step or summary without timing carries no timing key (old logs parse unchanged).
+        assert_eq!(
+            serde_json::to_string(&TimingStepExt::default()).unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            serde_json::to_string(&TimingSummaryExt::default()).unwrap(),
+            "{}"
+        );
+        let t = TimingStepExt {
+            stage_wall_ms: Some(StageWallMs {
+                render: Some(1.5),
+                control: Some(0.25),
+                ..StageWallMs::default()
+            }),
+        };
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(json, r#"{"stage_wall_ms":{"render":1.5,"control":0.25}}"#);
+        let back: TimingStepExt = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, t);
+        let sum = back.stage_wall_ms.unwrap().sum_ms();
+        assert!((sum - 1.75).abs() < 1e-12);
     }
 
     #[test]
