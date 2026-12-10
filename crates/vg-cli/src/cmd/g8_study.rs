@@ -27,7 +27,13 @@ pub struct G8StudyArgs {
     /// Keep the static camera exactly where its calibration says (no drawn error).
     #[arg(long)]
     pub no_calibration_error: bool,
-    /// Optional JSON output path for the report.
+    /// Draw a hidden bias of ± this many mrad on every joint per trial (random signs).
+    #[arg(long)]
+    pub joint_bias_mrad: Option<f64>,
+    /// Ablation: turn the predicted-robot mask off in every trial.
+    #[arg(long)]
+    pub no_mask: bool,
+    /// Optional JSON output path for the report (reproducible: wall times are left out).
     #[arg(long)]
     pub out: Option<PathBuf>,
 }
@@ -38,6 +44,8 @@ pub fn run(args: G8StudyArgs) -> Result<()> {
         base_seed: args.base_seed,
         placement_half_mm: args.placement_mm,
         draw_calibration_error: !args.no_calibration_error,
+        joint_bias_mrad: args.joint_bias_mrad,
+        no_mask: args.no_mask,
         ..StaticStudyConfig::new(args.scenario)
     })?;
     println!("{}", format_static_study_markdown(&report));

@@ -66,6 +66,7 @@ pub use scenarios::{
     ScenarioId, ScenarioOverrides, ScenarioSpec, ShapePreset, guidance_law_catalog, list_scenarios,
 };
 pub use static_camera::{
-    G8_PARKED_Q, HeldToolSpec, ObjectFrameError, OcclusionMaskSpec, PoseMmDeg, StaticCameraSpec,
-    StaticColdStart, StaticGates, StaticGuideReport, object_frame_error, predicted_occluders,
+    G8_PARKED_Q, HeldToolSpec, MaskAtEstimate, ObjectFrameError, OcclusionMaskSpec, OcclusionScore,
+    PoseMmDeg, StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport,
+    object_frame_error, predicted_occluders, score_occlusion, true_occluders,
 };

@@ -20,16 +20,17 @@ use vg_control::{
     ObjectFollowConfig, ObjectFollowController, ObjectFollowTask, Se3Estimate, Se3UpdateOutcome,
 };
 use vg_core::{
-    CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, DeterministicRng,
-    FidelityTier, ObjectDetectCandidate, ObjectDetectEvidence, ObjectModel, ObjectPoseObservation,
-    ObjectPoseStep, ObjectTrackState, ObservationStatus, OverlayPoint2D, OverlayPolyline2D,
-    OverlaySnapshot2D, RobotCommand, StaticViewStep, StepRecord, TaskError, WorkpieceAssetId,
-    WorkpieceLibrary, WorkpieceRef,
+    CalibrationBridge, CameraCalibration, CameraId, CameraProjection, ControllerStatus,
+    DeterministicRng, FidelityTier, ObjectDetectCandidate, ObjectDetectEvidence, ObjectModel,
+    ObjectPoseObservation, ObjectPoseStep, ObjectTrackState, ObservationStatus, OverlayPoint2D,
+    OverlayPolyline2D, OverlaySnapshot2D, RobotCommand, StaticViewStep, StepRecord, TaskError,
+    WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
 };
 use vg_perception::{
     ObjectDetectOutcome, ObjectTrackOutcome, ObjectTrackerConfig, OcclusionMask, SupportPlaneHint,
     covariance_about_object_origin, detect_object_pose, detect_object_pose_in,
-    occluder_outlines_px, track_object_pose, track_object_pose_in, track_object_pose_masked_in,
+    detect_object_pose_masked_in, occluder_outlines_px, track_object_pose, track_object_pose_in,
+    track_object_pose_masked_in,
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
@@ -52,8 +53,9 @@ use crate::sim_loop::{
     base_summary, run_loop, solve_camera_ik,
 };
 use crate::static_camera::{
-    ObjectFrameError, StaticCameraSpec, StaticColdStart, StaticGuideReport, object_frame_error,
-    predicted_occluders,
+    MaskAtEstimate, ObjectFrameError, OcclusionScore, StaticCameraSpec, StaticColdStart,
+    StaticGuideReport, object_frame_error, predicted_occluders, score_occlusion, true_edge_samples,
+    true_occluders,
 };
 use crate::wall_clock::WallClock;
 
@@ -645,16 +647,23 @@ struct StaticState {
     /// True camera pose: renders the image, never reaches perception or control.
     true_world_se3_cam: Isometry3<f64>,
     true_cal: CameraCalibration,
+    /// Projection of the true camera (truth-side occlusion scoring only).
+    true_proj: CameraProjection,
     /// Assumed camera pose and calibration: what perception and control use.
     assumed_world_se3_cam: Isometry3<f64>,
     assumed_cal: CameraCalibration,
     plate: Option<HeldPlateSpec>,
     tracker: ObjectTrackerConfig,
+    /// The mask's angular margin (rad): `margin_px` over the assumed camera's focal length, as
+    /// the tracker applies it.
+    mask_margin_rad: f64,
     tool0_se3_tool: Isometry3<f64>,
     object_se3_tool: Isometry3<f64>,
     // Per-step scratch (estimate side).
     view: Option<StaticViewStep>,
     first_detection: Option<(bool, Option<Isometry3<f64>>)>,
+    // Per-step scratch (truth side, scoring only).
+    capture_score: Option<OcclusionScore>,
     // Accumulators.
     cold_start: Option<StaticColdStart>,
     measured: Option<ObjectFrameError>,
@@ -662,6 +671,10 @@ struct StaticState {
     captures_after_lock: usize,
     blind_after_lock: usize,
     last_capture_blind: bool,
+    true_blind_after_lock: usize,
+    last_capture_true_blind: bool,
+    last_hidden: (Option<f64>, Option<f64>),
+    mask_score: OcclusionScore,
     final_tool: (f64, f64),
 }
 
@@ -741,25 +754,34 @@ impl<'a> ObjectFollowMode<'a> {
                     spec.tracker
                 };
                 tracker.detect_hidden_lines = true;
+                let mask_margin_rad =
+                    sc.mask.margin_px / CameraProjection::new(&assumed_cal)?.focal_px();
                 Some(StaticState {
                     cache: RayCache::build(&true_cal.params, true_cal.resolution)?,
                     true_world_se3_cam: true_cal.parent_se3_camera,
                     assumed_world_se3_cam: assumed_cal.parent_se3_camera,
+                    true_proj: CameraProjection::new(&true_cal)?,
                     true_cal,
                     assumed_cal,
                     plate: sc.plate(),
                     tracker,
+                    mask_margin_rad,
                     tool0_se3_tool: sc.tool0_se3_tool.isometry(),
                     object_se3_tool: sc.object_se3_tool.isometry(),
                     spec: sc.clone(),
                     view: None,
                     first_detection: None,
+                    capture_score: None,
                     cold_start: None,
                     measured: None,
                     last_visible_s: None,
                     captures_after_lock: 0,
                     blind_after_lock: 0,
                     last_capture_blind: false,
+                    true_blind_after_lock: 0,
+                    last_capture_true_blind: false,
+                    last_hidden: (None, None),
+                    mask_score: OcclusionScore::default(),
                     final_tool: (f64::NAN, f64::NAN),
                 })
             }
@@ -910,13 +932,14 @@ impl<'a> ObjectFollowMode<'a> {
             .map_or(s.assumed_cam_now, |st| st.assumed_world_se3_cam)
     }
 
-    /// The tracker of this run's camera, with the predicted robot masked out on a static
-    /// camera (measured joints, nominal robot model, assumed calibration).
+    /// The tracker of this run's camera, with the predicted robot of this capture (`mask`, see
+    /// [`static_mask`]) masked out on a static camera.
     fn track(
         &self,
         k: &LoopKernel<'_>,
         img: &Image<u8>,
         prior: &Isometry3<f64>,
+        mask: Option<&OcclusionMask>,
     ) -> Result<ObjectTrackOutcome> {
         let Some(st) = &self.stat else {
             return Ok(track_object_pose(
@@ -927,7 +950,7 @@ impl<'a> ObjectFollowMode<'a> {
                 &self.spec.tracker,
             )?);
         };
-        if !st.spec.mask.predict {
+        let Some(mask) = mask else {
             return Ok(track_object_pose_in(
                 img,
                 &st.assumed_cal,
@@ -935,17 +958,6 @@ impl<'a> ObjectFollowMode<'a> {
                 prior,
                 &st.tracker,
             )?);
-        }
-        let mask = OcclusionMask {
-            occluders: predicted_occluders(
-                k.cell,
-                &k.q,
-                st.plate.as_ref(),
-                &st.assumed_world_se3_cam,
-            ),
-            margin_m: st.spec.mask.margin_mm * 1e-3,
-            margin_px: st.spec.mask.margin_px,
-            min_visible_fraction: st.spec.mask.min_visible_fraction,
         };
         Ok(track_object_pose_masked_in(
             img,
@@ -953,7 +965,7 @@ impl<'a> ObjectFollowMode<'a> {
             &self.model,
             prior,
             &st.tracker,
-            &mask,
+            mask,
         )?)
     }
 
@@ -962,6 +974,7 @@ impl<'a> ObjectFollowMode<'a> {
         k: &LoopKernel<'_>,
         s: &StepCtx,
         img: &Image<u8>,
+        mask: Option<&OcclusionMask>,
     ) -> Result<Option<ObjectTrackOutcome>> {
         self.frames.detections += 1;
         self.detection_this_step = true;
@@ -1009,14 +1022,27 @@ impl<'a> ObjectFollowMode<'a> {
                 let half = st.spec.search_half_extent_mm * 1e-3;
                 hint.search_center_m = [aim.x, aim.y];
                 hint.search_half_extent_m = [half, half];
-                detect_object_pose_in(
-                    img,
-                    &st.assumed_cal,
-                    &self.model,
-                    &st.assumed_world_se3_cam,
-                    &hint,
-                    &st.tracker,
-                )?
+                // A (re-)search must not match the robot's edges either: the predicted arm and
+                // plate are masked in the chamfer search, the refinement and the verification.
+                match mask {
+                    Some(mask) => detect_object_pose_masked_in(
+                        img,
+                        &st.assumed_cal,
+                        &self.model,
+                        &st.assumed_world_se3_cam,
+                        &hint,
+                        &st.tracker,
+                        mask,
+                    )?,
+                    None => detect_object_pose_in(
+                        img,
+                        &st.assumed_cal,
+                        &self.model,
+                        &st.assumed_world_se3_cam,
+                        &hint,
+                        &st.tracker,
+                    )?,
+                }
             }
         };
         k.stages.stop(TimedStage::Detect, clock);
@@ -1040,7 +1066,7 @@ impl<'a> ObjectFollowMode<'a> {
         };
         // Refine to a tracked state and covariance.
         let clock = k.stages.start();
-        let refined = self.track(k, img, &best.camera_se3_object)?;
+        let refined = self.track(k, img, &best.camera_se3_object, mask)?;
         k.stages.stop(TimedStage::Track, clock);
         Ok(Some(refined))
     }
@@ -1092,14 +1118,17 @@ impl<'a> ObjectFollowMode<'a> {
         s: &StepCtx,
         img: &Image<u8>,
     ) -> Result<(ObservationStatus, f64, Option<ObjectPoseObservation>)> {
+        // G8: the predicted robot of this capture, built once for tracking or detection, the
+        // overlay and the scoring.
+        let mask = self.stat.as_ref().and_then(|st| static_mask(st, k));
         let outcome = match self.tracking_prior(s) {
             Some(prior) => {
                 let clock = k.stages.start();
-                let tracked = self.track(k, img, &prior)?;
+                let tracked = self.track(k, img, &prior, mask.as_ref())?;
                 k.stages.stop(TimedStage::Track, clock);
                 Some(tracked)
             }
-            None => self.detect(k, s, img)?,
+            None => self.detect(k, s, img, mask.as_ref())?,
         };
         let resolution = self.stat.as_ref().map_or(
             k.cell.assumed_calibration().inner().eye_in_hand.resolution,
@@ -1118,6 +1147,7 @@ impl<'a> ObjectFollowMode<'a> {
                 ..StaticViewStep::default()
             });
         }
+        self.score_static_occlusion(k, s, mask.as_ref(), outcome.as_ref());
         let candidates = std::mem::take(&mut self.candidate_outlines);
         let Some(out) = outcome else {
             if !candidates.is_empty() {
@@ -1149,10 +1179,8 @@ impl<'a> ObjectFollowMode<'a> {
                     closed: false,
                 });
             }
-            if st.spec.mask.predict {
-                let occ =
-                    predicted_occluders(k.cell, &k.q, st.plate.as_ref(), &st.assumed_world_se3_cam);
-                for poly in occluder_outlines_px(&st.assumed_cal, &occ)? {
+            if let Some(m) = &mask {
+                for poly in occluder_outlines_px(&st.assumed_cal, &m.occluders)? {
                     overlay.polylines.push(OverlayPolyline2D {
                         label: "predicted_robot".to_owned(),
                         points: poly,
@@ -1858,7 +1886,7 @@ impl ObjectFollowMode<'_> {
         {
             let err = est.map(|e| {
                 let cov = Matrix6Ext::identity();
-                object_frame_error(s.t_sim, &e, &cov, &s.true_world_se3_object, &symmetry)
+                object_frame_error(s.t_sim, &e, &cov, None, &s.true_world_se3_object, &symmetry)
             });
             st.cold_start = Some(StaticColdStart {
                 ambiguous,
@@ -1866,14 +1894,29 @@ impl ObjectFollowMode<'_> {
                 rot_deg: err.map(|e| e.rot_deg),
             });
         }
+        let truly_blind = view
+            .true_hidden_fraction
+            .is_some_and(|h| 1.0 - h < st.spec.mask.min_visible_fraction);
         if view.captured && locked {
             st.captures_after_lock += 1;
             if view.blind {
                 st.blind_after_lock += 1;
             }
+            if truly_blind {
+                st.true_blind_after_lock += 1;
+            }
+            if let Some(sc) = st.capture_score {
+                st.mask_score = st.mask_score + sc;
+            }
         }
+        st.capture_score = None;
         if view.captured {
             st.last_capture_blind = view.blind;
+            st.last_capture_true_blind = truly_blind;
+            st.last_hidden = (
+                view.visible_fraction.map(|v| 1.0 - v),
+                view.true_hidden_fraction,
+            );
         }
         let fused = matches!(
             info.update,
@@ -1893,6 +1936,7 @@ impl ObjectFollowMode<'_> {
                 est.t_s,
                 &est.world_se3_object,
                 &cov,
+                Some(&est.pose_covariance()),
                 &truth,
                 &symmetry,
             ));
@@ -1927,6 +1971,51 @@ impl ObjectFollowMode<'_> {
 
 type Matrix6Ext = nalgebra::Matrix6<f64>;
 
+/// The predicted-robot mask of a static-camera capture (G8): the arm and plate at the
+/// **encoder** joints through the nominal model, in the **assumed** camera frame. `None` when
+/// the scenario turns the prediction off (the ablation).
+fn static_mask(st: &StaticState, k: &LoopKernel<'_>) -> Option<OcclusionMask> {
+    st.spec.mask.predict.then(|| OcclusionMask {
+        occluders: predicted_occluders(k.cell, &k.q, st.plate.as_ref(), &st.assumed_world_se3_cam),
+        margin_m: st.spec.mask.margin_mm * 1e-3,
+        margin_px: st.spec.mask.margin_px,
+        min_visible_fraction: st.spec.mask.min_visible_fraction,
+    })
+}
+
+impl ObjectFollowMode<'_> {
+    /// Truth-scored occlusion of this capture (G8 evaluation only; nothing here reaches
+    /// perception or control): the true object's samples in the true camera against the robot
+    /// at its true joints with no margin, and the predicted `mask` of this capture, as the
+    /// tracker applied it, at the tracker's pose.
+    fn score_static_occlusion(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        mask: Option<&OcclusionMask>,
+        outcome: Option<&ObjectTrackOutcome>,
+    ) {
+        let Some(st) = self.stat.as_mut() else {
+            return;
+        };
+        let true_cam_se3_obj = st.true_world_se3_cam.inverse() * s.true_world_se3_object;
+        let samples = true_edge_samples(&st.true_proj, &self.model, &true_cam_se3_obj, &st.tracker);
+        let truth = true_occluders(k.cell, &k.true_q, st.plate.as_ref(), &st.true_world_se3_cam);
+        let at_est = mask.zip(outcome).map(|(m, o)| MaskAtEstimate {
+            occluders: &m.occluders,
+            margin_m: m.margin_m,
+            margin_rad: st.mask_margin_rad,
+            est_cam_se3_obj: o.camera_se3_object,
+        });
+        let score = score_occlusion(&samples, &true_cam_se3_obj, &truth, at_est.as_ref());
+        if let Some(v) = st.view.as_mut() {
+            v.true_hidden_fraction = score.true_hidden_fraction();
+        }
+        // Only a tracked capture has a mask placement to score.
+        st.capture_score = outcome.is_some().then_some(score);
+    }
+}
+
 /// Truth-side report of the static camera (G8).
 fn static_report(st: &StaticState) -> StaticGuideReport {
     #[allow(clippy::cast_precision_loss)]
@@ -1956,6 +2045,18 @@ fn static_report(st: &StaticState) -> StaticGuideReport {
         blind_after_lock: st.blind_after_lock,
         blind_fraction,
         hidden_at_end: st.last_capture_blind,
+        true_blind_after_lock: st.true_blind_after_lock,
+        true_blind_fraction: if st.captures_after_lock > 0 {
+            st.true_blind_after_lock as f64 / st.captures_after_lock as f64
+        } else {
+            0.0
+        },
+        true_hidden_at_end: st.last_capture_true_blind,
+        predicted_hidden_fraction_end: st.last_hidden.0,
+        true_hidden_fraction_end: st.last_hidden.1,
+        mask_score: st.mask_score,
+        mask_recall: st.mask_score.recall(),
+        mask_false_fraction: st.mask_score.false_mask_fraction(),
         final_tool_mm: st.final_tool.0,
         final_tool_deg: st.final_tool.1,
         failure_reasons: Vec::new(),

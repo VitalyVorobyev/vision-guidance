@@ -205,6 +205,9 @@ pub enum ScenarioId {
     G8StaticGuideOccluded,
     /// G8: as `G8StaticGuideOccluded` with a deliberate eye-to-hand calibration error.
     G8StaticGuideCalibError,
+    /// G8: as `G8StaticGuideOccluded` with a hidden joint bias and repeatability, so the
+    /// predicted robot (encoder joints) differs from the drawn one (true joints).
+    G8StaticGuideJointError,
 }
 
 impl ScenarioId {
