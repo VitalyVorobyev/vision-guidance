@@ -421,6 +421,7 @@ fn sample_render(rng: &mut DeterministicRng, family: &str, shading: Shading) -> 
         motion_blur_samples: 1,
         shading,
         photometric: Default::default(),
+        lit_lens_psf: false,
     }
 }
 

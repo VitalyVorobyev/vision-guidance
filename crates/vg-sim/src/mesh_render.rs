@@ -210,6 +210,10 @@ pub struct MeshRenderConfig {
     /// out through the EMVA 1288 sensor of this configuration; `bg_dn` and `noise_std_dn`
     /// are then unused. `None` (default): the lit model.
     pub photometric: Option<PhotometricConfig>,
+    /// Lit model only (`photometric` is `None`): `Some` blurs the frame by the thin-lens PSF
+    /// of this configuration at the first workpiece's depth before the noise, as the
+    /// photometric readout does ([`RenderConfig::lit_lens_psf`]). Default `None`.
+    pub lit_lens_psf: Option<PhotometricConfig>,
 }
 
 impl Default for MeshRenderConfig {
@@ -222,6 +226,7 @@ impl Default for MeshRenderConfig {
             blur_samples: 1,
             threads: 1,
             photometric: None,
+            lit_lens_psf: None,
         }
     }
 }
@@ -250,6 +255,8 @@ impl MeshRenderConfig {
             noise_std_dn: cfg.noise_std_dn,
             exposure_s,
             blur_samples: u8::try_from(cfg.motion_blur_samples.clamp(1, 255)).unwrap_or(u8::MAX),
+            lit_lens_psf: (cfg.shading == Shading::Lit && cfg.lit_lens_psf)
+                .then(|| cfg.photometric.clone()),
             photometric,
             ..Self::default()
         })
@@ -285,6 +292,11 @@ pub fn render_mesh_scene(
     if let Some(p_cfg) = &cfg.photometric {
         let (linear, info) = renderer.render_linear_with_info(cell, world_se3_cam, scene);
         return photometric::read_out(cache, p_cfg, &linear, &info, renderer.threads, rng);
+    }
+    if let Some(lens) = &cfg.lit_lens_psf {
+        let (linear, info) = renderer.render_linear_with_info(cell, world_se3_cam, scene);
+        let blurred = photometric::blur(cache, lens, &linear, &info, renderer.threads);
+        return quantise(cache, &blurred, cfg.noise_std_dn, rng);
     }
     if renderer.threads == 1 {
         let linear = renderer.render_linear(cell, world_se3_cam, scene);
@@ -345,6 +357,10 @@ where
     }
     if let Some(p_cfg) = &cfg.photometric {
         return photometric::read_out(cache, p_cfg, &accum, &info, renderer.threads, rng);
+    }
+    if let Some(lens) = &cfg.lit_lens_psf {
+        let blurred = photometric::blur(cache, lens, &accum, &info, renderer.threads);
+        return quantise(cache, &blurred, cfg.noise_std_dn, rng);
     }
     quantise(cache, &accum, cfg.noise_std_dn, rng)
 }
@@ -3623,6 +3639,49 @@ mod tests {
             });
             println!("  build {build:.1} ms, shade {shade:.1} ms (exact {exact:.1} ms)");
         }
+    }
+
+    /// The lit model with the photometric lens PSF (`lit_lens_psf`, an isolation arm of the
+    /// `g7-photometric` study): the same mean grey level, softer edges.
+    #[test]
+    fn lit_lens_psf_blurs_the_lit_frame() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, true);
+        let render = |lens: Option<PhotometricConfig>| {
+            let cfg = MeshRenderConfig {
+                noise_std_dn: 0.0,
+                lit_lens_psf: lens,
+                ..MeshRenderConfig::default()
+            };
+            let mut rng = DeterministicRng::new(5);
+            render_mesh_scene(&cache, wc.render_context(), &cam, &scene, &cfg, &mut rng)
+        };
+        let sharp = render(None);
+        let soft = render(photometric_cfg(false).photometric);
+        let (w, h) = (sharp.width(), sharp.height());
+        let mean = |img: &Image<u8>| {
+            img.data().iter().map(|&v| f64::from(v)).sum::<f64>() / (w * h) as f64
+        };
+        let max_step = |img: &Image<u8>| {
+            let d = img.data();
+            (0..h)
+                .flat_map(|y| (1..w).map(move |x| (y, x)))
+                .map(|(y, x)| (i32::from(d[y * w + x]) - i32::from(d[y * w + x - 1])).abs())
+                .max()
+                .unwrap()
+        };
+        println!(
+            "lit {:.3} DN, largest step {}; with the lens PSF {:.3} DN, largest step {}",
+            mean(&sharp),
+            max_step(&sharp),
+            mean(&soft),
+            max_step(&soft)
+        );
+        assert_ne!(sharp.data(), soft.data());
+        assert!((mean(&sharp) - mean(&soft)).abs() < 0.5);
+        assert!(max_step(&soft) < max_step(&sharp));
     }
 
     /// The shading lattice against shading every pixel exactly, compared after the lens PSF

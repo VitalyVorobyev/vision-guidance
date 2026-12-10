@@ -194,6 +194,7 @@ pub fn export_l3_occlusion_sequence(out_dir: &Path) -> Result<()> {
             motion_blur_samples: 1,
             shading: Shading::Lit,
             photometric: Default::default(),
+            lit_lens_psf: false,
         };
 
         let mut true_kps_table = Vec::with_capacity(canonical_kps_local.len());
