@@ -229,6 +229,11 @@ impl PhotoFrame {
         let k_e = self
             .cam
             .electrons_per_unit_radiance(cos_cam, z_cam, self.wavelength_nm);
+        // Upstream takes one `cos_theta_cam` for two things: the argument of the electrons
+        // callback (ignored here: the off-axis vignetting is already in `k_e`) and, for the
+        // ambient term, the view cosine of the Fresnel-complement coupling and the cover
+        // transmittance. It gets the view cosine `n · wo`, not the off-axis cosine.
+        let cos_view = at.n_tab.dot(&at.wo).clamp(0.0, 1.0);
         let per_radiance = |_: f64, _: f64, _: f64| k_e;
         let (mut diffuse, mut specular) = (0.0, 0.0);
         for (src, light) in self.sources.iter().zip(&self.source_light) {
@@ -240,7 +245,7 @@ impl PhotoFrame {
                 at.p_tab,
                 at.n_tab,
                 at.wo,
-                cos_cam,
+                cos_view,
                 z_cam,
                 at.white,
                 slice::from_ref(src),
@@ -259,7 +264,7 @@ impl PhotoFrame {
                 at.p_tab,
                 at.n_tab,
                 at.wo,
-                cos_cam,
+                cos_view,
                 z_cam,
                 at.white,
                 &[],
@@ -1179,5 +1184,54 @@ mod tests {
             assert!(lo > 0.0, "{rig:?}: nothing interpolates");
             assert!(cut(lo) <= 0.021, "{rig:?}: peak cut {}", cut(lo));
         }
+    }
+
+    /// The ambient term's Fresnel-complement coupling uses the view cosine `n · wo`: a
+    /// dielectric seen at grazing incidence (`n · wo = 0.1`) on the optical axis gets the
+    /// upstream coupling of that angle, not that of the camera's on-axis ray (which gave it
+    /// about 2.4 times too much ambient light with specular 0.4).
+    #[test]
+    fn ambient_coupling_uses_the_view_cosine() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, false);
+        let cfg = photometric_cfg(false);
+        let r = Renderer::new(&cache, &cfg);
+        let mut frame = r.build_frame(wc.render_context(), &cam, &scene);
+        let photo = frame.photo.as_mut().unwrap();
+        // The ambient alone.
+        photo.sources.clear();
+        photo.source_light.clear();
+        assert!(photo.ambient_w_m2 > 0.0);
+        let mut material = blender_dielectric(0.5, 0.4);
+        material.diffuse_coupling = DiffuseCoupling::FresnelComplement;
+        material.white_diffuse = Tagged::assumed(SpectralCurve::constant(0.8), None);
+        let wo = Vector3::z();
+        let ambient = |n_tab: Vector3<f64>| {
+            let at = Located {
+                key: 0,
+                p_tab: Point3::origin(),
+                n_tab,
+                wo,
+                z_cam: 0.45,
+                cos_cam: 1.0,
+                white: 1.0,
+                material: &material,
+                receiver: Receiver::None,
+            };
+            photo.radiance(&at, &[]).0
+        };
+        let grazing = Vector3::new((1.0_f64 - 0.01).sqrt(), 0.0, 0.1);
+        let ratio = ambient(grazing) / ambient(wo);
+        let wl = photo.wavelength_nm;
+        let expected = material.diffuse_coupling_factor(0.75, 0.1, wl)
+            / material.diffuse_coupling_factor(0.75, 1.0, wl);
+        println!("ambient at n·wo = 0.1 against 1: {ratio:.4} (upstream coupling {expected:.4})");
+        assert!(
+            (ratio - expected).abs() < 1e-12 * expected,
+            "{ratio} vs {expected}"
+        );
+        assert!(expected < 0.5, "{expected}");
     }
 }
