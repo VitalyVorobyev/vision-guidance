@@ -697,6 +697,9 @@ struct ObjectFollowMode<'a> {
     // Per-step scratch.
     overlay: Option<OverlaySnapshot2D>,
     detection_this_step: bool,
+    /// G8: this step's (re-)search found the part only behind the predicted robot (every
+    /// refinement occluded, [`ObjectDetectOutcome::all_refinements_occluded`]).
+    search_blind: bool,
     detect_evidence: Option<ObjectDetectEvidence>,
     candidate_outlines: Vec<OverlayPolyline2D>,
     // Accumulators.
@@ -842,6 +845,7 @@ impl<'a> ObjectFollowMode<'a> {
             max_stale_s: spec.follow.max_coast_s,
             overlay: None,
             detection_this_step: false,
+            search_blind: false,
             detect_evidence: None,
             candidate_outlines: Vec::new(),
             frames: FollowFrameCounts::default(),
@@ -1046,6 +1050,7 @@ impl<'a> ObjectFollowMode<'a> {
             }
         };
         k.stages.stop(TimedStage::Detect, clock);
+        self.search_blind = det.all_refinements_occluded();
         self.record_detection(&det, s);
         if let Some(st) = self.stat.as_mut()
             && st.first_detection.is_none()
@@ -1121,6 +1126,7 @@ impl<'a> ObjectFollowMode<'a> {
         // G8: the predicted robot of this capture, built once for tracking or detection, the
         // overlay and the scoring.
         let mask = self.stat.as_ref().and_then(|st| static_mask(st, k));
+        self.search_blind = false;
         let outcome = match self.tracking_prior(s) {
             Some(prior) => {
                 let clock = k.stages.start();
@@ -1134,16 +1140,14 @@ impl<'a> ObjectFollowMode<'a> {
             k.cell.assumed_calibration().inner().eye_in_hand.resolution,
             |st| st.assumed_cal.resolution,
         );
+        let blind = capture_blind(outcome.as_ref(), self.search_blind);
         if let Some(st) = self.stat.as_mut() {
             st.view = Some(StaticViewStep {
                 captured: true,
                 visible_fraction: outcome.as_ref().map(|o| o.visible_fraction),
                 n_masked: outcome.as_ref().map(|o| o.n_masked),
-                blind: outcome.as_ref().is_some_and(|o| o.occluded),
-                blind_reason: outcome
-                    .as_ref()
-                    .is_some_and(|o| o.occluded)
-                    .then(|| "occluded by robot".to_owned()),
+                blind,
+                blind_reason: blind.then(|| "occluded by robot".to_owned()),
                 ..StaticViewStep::default()
             });
         }
@@ -2016,6 +2020,13 @@ impl ObjectFollowMode<'_> {
     }
 }
 
+/// Whether a static-camera capture is blind ("occluded by robot"): the tracker found the part
+/// behind the predicted robot, or a (re-)search found no pose it could see because every
+/// refinement was behind it (`search_blind`; a plain miss otherwise).
+fn capture_blind(outcome: Option<&ObjectTrackOutcome>, search_blind: bool) -> bool {
+    outcome.is_some_and(|o| o.occluded) || (outcome.is_none() && search_blind)
+}
+
 /// Truth-side report of the static camera (G8).
 fn static_report(st: &StaticState) -> StaticGuideReport {
     #[allow(clippy::cast_precision_loss)]
@@ -2172,4 +2183,103 @@ fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Vec<String> {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+    use vg_core::{ObjectModel, OccluderBox, Occluders, WorkpieceAssetId};
+    use vg_perception::{
+        OcclusionMask, SupportPlaneHint, detect_object_pose_masked_in, track_object_pose_in,
+        track_object_pose_masked_in,
+    };
+    use vision_metrology::Image;
+
+    use super::{capture_blind, object_follow_workcell};
+    use crate::{ScenarioConfig, ScenarioId};
+
+    /// A re-search that finds the part only behind the predicted robot is a blind capture
+    /// ("occluded by robot"), not a plain miss; a search that finds nothing with nothing
+    /// occluded is a plain miss. On a featureless image a mask over the whole view makes every
+    /// refinement occluded.
+    #[test]
+    fn a_search_blind_behind_the_robot_is_a_blind_capture() {
+        let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
+        let cell = object_follow_workcell(&cfg).unwrap();
+        let cal = cell.assumed_calibration().inner().external.clone();
+        let world_se3_cam = cal.parent_se3_camera;
+        let tracker = cfg.object_follow.as_ref().unwrap().tracker;
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        let img = Image::from_fn(
+            cal.resolution[0] as usize,
+            cal.resolution[1] as usize,
+            |_, _| 90_u8,
+        );
+        // The part 0.85 m in front of the camera, its top towards it.
+        let cam_se3_obj = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.85),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        // A plate halfway, wide enough to cover the whole view.
+        let cover = OcclusionMask {
+            occluders: Occluders {
+                capsules: Vec::new(),
+                boxes: vec![OccluderBox {
+                    frame_se3_box: Isometry3::translation(0.0, 0.0, 0.4),
+                    half_extents_m: [1.0, 1.0, 0.003],
+                }],
+            },
+            margin_m: 0.005,
+            margin_px: 24.0,
+            min_visible_fraction: 0.4,
+        };
+        let covered =
+            track_object_pose_masked_in(&img, &cal, model, &cam_se3_obj, &tracker, &cover).unwrap();
+        let free = track_object_pose_in(&img, &cal, model, &cam_se3_obj, &tracker).unwrap();
+        assert!(covered.occluded && !free.occluded);
+        assert!(capture_blind(Some(&covered), false));
+        assert!(!capture_blind(Some(&free), false));
+        // A tracked outcome decides for itself.
+        assert!(!capture_blind(Some(&free), true));
+
+        let aim = world_se3_cam * nalgebra::Point3::from(cam_se3_obj.translation.vector);
+        let hint = SupportPlaneHint {
+            world_z_m: aim.z,
+            search_center_m: [aim.x, aim.y],
+            search_half_extent_m: [0.03, 0.03],
+        };
+        let blind = detect_object_pose_masked_in(
+            &img,
+            &cal,
+            model,
+            &world_se3_cam,
+            &hint,
+            &tracker,
+            &cover,
+        )
+        .unwrap();
+        assert!(blind.best.is_none());
+        assert!(blind.refined > 0);
+        assert_eq!(blind.occluded_refinements, blind.refined);
+        assert!(blind.all_refinements_occluded());
+        assert!(capture_blind(None, blind.all_refinements_occluded()));
+        // With nothing predicted, nothing is occluded: a plain miss.
+        let empty = OcclusionMask {
+            occluders: Occluders::default(),
+            ..cover
+        };
+        let miss = detect_object_pose_masked_in(
+            &img,
+            &cal,
+            model,
+            &world_se3_cam,
+            &hint,
+            &tracker,
+            &empty,
+        )
+        .unwrap();
+        assert_eq!(miss.occluded_refinements, 0);
+        assert!(!miss.all_refinements_occluded());
+        assert!(!capture_blind(None, miss.all_refinements_occluded()));
+    }
 }

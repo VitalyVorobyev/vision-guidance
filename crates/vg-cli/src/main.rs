@@ -54,6 +54,9 @@ enum Command {
     /// G8 static-camera guidance study (ADR 0018): seeded placements and calibration errors,
     /// one closed-loop run each; the pre-registered gates with Wilson intervals.
     G8Study(g8_study::G8StudyArgs),
+    /// Paired comparison of two `g8-study --out` reports at the same seeds: per outcome the
+    /// mean difference with its 95 % interval, worse / better counts and the exact sign test.
+    G8Compare(g8_study::G8CompareArgs),
     /// Write the survey frames of a cluttered G7 scene set (PNG) and a truth-free
     /// `scenes.json` for the Python sidecar; optionally the simulated proposals as a frozen file.
     G7SceneExport(g7_scene::G7SceneExportArgs),
@@ -109,6 +112,7 @@ fn main() -> Result<()> {
         Command::G7SceneStudy(a) => g7_scene::run_study(a),
         Command::G7SceneExport(a) => g7_scene::run_export(a),
         Command::G8Study(a) => g8_study::run(a),
+        Command::G8Compare(a) => g8_study::compare(a),
         Command::Compare(a) => compare::run(a),
         Command::Sweep(a) => sweep::run(a),
         Command::Replay(a) => replay::run(a),

@@ -1,12 +1,16 @@
-//! `vg-cli g8-study`: the pre-registered G8 static-camera guidance study (ADR 0018).
+//! `vg-cli g8-study`: the pre-registered G8 static-camera guidance study (ADR 0018), and
+//! `vg-cli g8-compare`: the paired comparison of two of its JSON reports.
 
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Args;
 use vg_eval::ScenarioId;
-use vg_studies::{StaticStudyConfig, format_static_study_markdown, run_static_camera_study};
+use vg_studies::{
+    StaticStudyConfig, StaticStudyReport, compare_static_studies,
+    format_static_comparison_markdown, format_static_study_markdown, run_static_camera_study,
+};
 
 use crate::args::parse_scenario;
 
@@ -51,6 +55,31 @@ pub fn run(args: G8StudyArgs) -> Result<()> {
     println!("{}", format_static_study_markdown(&report));
     if let Some(path) = args.out {
         fs::write(&path, serde_json::to_string_pretty(&report)?)?;
+        println!("wrote {}", path.display());
+    }
+    Ok(())
+}
+
+#[derive(Args, Debug)]
+pub struct G8CompareArgs {
+    /// `g8-study --out` JSON of the baseline arm.
+    pub baseline: PathBuf,
+    /// `g8-study --out` JSON of the compared arm (same seeds).
+    pub arm: PathBuf,
+    /// Optional JSON output path for the comparison.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+pub fn compare(args: G8CompareArgs) -> Result<()> {
+    let read = |p: &PathBuf| -> Result<StaticStudyReport> {
+        let text = fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", p.display()))
+    };
+    let cmp = compare_static_studies(&read(&args.baseline)?, &read(&args.arm)?)?;
+    println!("{}", format_static_comparison_markdown(&cmp));
+    if let Some(path) = args.out {
+        fs::write(&path, serde_json::to_string_pretty(&cmp)?)?;
         println!("wrote {}", path.display());
     }
     Ok(())
