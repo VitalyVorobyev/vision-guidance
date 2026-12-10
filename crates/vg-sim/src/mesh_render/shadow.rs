@@ -272,7 +272,6 @@ impl MaskLayout {
     /// The grid covering the shadows `cast` (whether there is any, and their bounds; 2 mm
     /// texels, at most [`SHADOW_MAX_TEXELS`] a side, two texels of margin), or `None` when
     /// there is no shadow.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn covering<'a>(cast: impl Iterator<Item = (bool, &'a [[f64; 2]; 2])>) -> Option<Self> {
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         let mut any = false;
@@ -468,7 +467,6 @@ pub(super) fn run_workers<T: Send>(workers: usize, job: impl Fn(usize) -> T + Sy
 /// Set `bit` in every texel of the grid `l` whose centre lies in the convex polygon `poly`
 /// (counter-clockwise, edges inclusive), row by row: in each row the centres inside are the
 /// interval where every edge function is non-negative.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn raster_convex_2d(bits: &mut [u32], l: &MaskLayout, poly: &[[f64; 2]], bit: u32) {
     let (y_min, y_max) = poly
         .iter()

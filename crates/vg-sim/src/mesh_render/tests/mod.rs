@@ -25,7 +25,6 @@ fn stripe_marking_keeps_the_mean_over_a_symmetric_region() {
     };
     // Sample x uniformly over a region symmetric about 0 (not on a stripe boundary).
     let n = 2000;
-    #[allow(clippy::cast_precision_loss)]
     let mean = (0..n)
         .map(|i| {
             k.factor(&Vector3::new(
