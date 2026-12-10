@@ -146,7 +146,16 @@ fn t_crit_95(df: usize) -> f64 {
     }
 }
 
-/// Compute `(mean, std_err, [ci_lo, ci_hi])` for 95% confidence using Student's t.
+/// [`mean_ci_95`] of a sample that may be empty: `None` without a sample, never a mean of 0.
+fn mean_ci_95_of(samples: &[f64]) -> Option<(f64, [f64; 2])> {
+    (!samples.is_empty()).then(|| {
+        let (mean, _, ci) = mean_ci_95(samples);
+        (mean, ci)
+    })
+}
+
+/// Compute `(mean, std_err, [ci_lo, ci_hi])` for 95% confidence using Student's t (all
+/// zeros for an empty sample; see [`mean_ci_95_of`]).
 #[must_use]
 pub(crate) fn mean_ci_95(samples: &[f64]) -> (f64, f64, [f64; 2]) {
     let n = samples.len();
@@ -175,12 +184,13 @@ pub struct StudyArmSummary {
     pub trials: usize,
     /// 95% one-sided Wilson lower bound on pass rate (%).
     pub pass_lower_95_pct: f64,
-    /// Mean cross-track RMS across trials (mm).
-    pub ct_rms_mean_mm: f64,
-    /// 95% CI on mean cross-track RMS (mm).
-    pub ct_rms_ci95_mm: [f64; 2],
-    /// Mean yaw RMS across trials (deg).
-    pub yaw_rms_mean_deg: f64,
+    /// Mean cross-track RMS across the scored trials (mm); `None` when no trial was scored
+    /// (object follow: every trial unscored, see [`Self::unscored`]).
+    pub ct_rms_mean_mm: Option<f64>,
+    /// 95% CI on mean cross-track RMS (mm); `None` as [`Self::ct_rms_mean_mm`].
+    pub ct_rms_ci95_mm: Option<[f64; 2]>,
+    /// Mean yaw RMS across the scored trials (deg); `None` as [`Self::ct_rms_mean_mm`].
+    pub yaw_rms_mean_deg: Option<f64>,
     /// Mean path completion fraction (`final_progress_frac`).
     pub progress_mean: f64,
     /// Mean `Hold` fraction (`hold_fraction`).
@@ -197,7 +207,8 @@ pub struct StudyArmSummary {
     pub lat_coverage_95_ci_pct: Option<[f64; 2]>,
     /// Total wall time over all trials (ms).
     pub total_wall_ms: f64,
-    /// Object follow: mean pose-estimate RMS against the true object (mm, deg).
+    /// Object follow: mean pose-estimate RMS against the true object (mm, deg) over the
+    /// trials with an estimate to score; absent when no trial has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub est_rms_mean: Option<[f64; 2]>,
     /// Object follow: lost or ambiguous frames after lock-on, summed over the trials, and the
@@ -207,6 +218,11 @@ pub struct StudyArmSummary {
     /// Object follow: trials that never locked on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_locked: Option<usize>,
+    /// Object follow: trials without a follow error to score (never locked on, or no frame
+    /// in the steady window). Their errors are infinite: they lose every paired comparison
+    /// and are left out of the means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unscored: Option<usize>,
 }
 
 /// Paired comparison (`baseline` minus `candidate`, positive = candidate has lower error).
@@ -220,10 +236,20 @@ pub struct PairedStudyComparison {
     pub non_ties: usize,
     /// Exact two-sided sign-test p-value.
     pub sign_test_p_value: f64,
-    /// Mean cross-track RMS reduction `baseline - candidate` (mm; positive = candidate lower).
-    pub mean_ct_margin_mm: f64,
-    /// 95% CI on paired cross-track RMS margin (mm).
-    pub mean_ct_margin_ci95_mm: [f64; 2],
+    /// Mean cross-track RMS reduction `baseline - candidate` (mm; positive = candidate lower)
+    /// over the pairs where both trials were scored; `None` when no pair was.
+    pub mean_ct_margin_mm: Option<f64>,
+    /// 95% CI on paired cross-track RMS margin (mm); `None` as [`Self::mean_ct_margin_mm`].
+    pub mean_ct_margin_ci95_mm: Option<[f64; 2]>,
+    /// Pairs left out of the mean margin because an arm has no finite error (an unscored
+    /// trial); the sign test counts them as a loss for that arm (a tie when both are).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unscored_pairs: usize,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Complete reproducible multi-seed study report.
@@ -270,10 +296,22 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         let out = run_object_follow(cfg)?;
         let s = &out.log.summary;
         let r = &out.report;
+        // A trial that never locks on, or has no frame in the steady window, has no error
+        // to score: infinite, never a win (`PoseErrorStats::default()` reads 0).
+        let (ct_rms, yaw_rms) = if r.follow.n == 0 {
+            (f64::INFINITY, f64::INFINITY)
+        } else {
+            (r.follow.rms_mm, r.follow.rms_deg)
+        };
+        let (est_rms_mm, est_rms_deg) = if r.estimate.n == 0 {
+            (f64::INFINITY, f64::INFINITY)
+        } else {
+            (r.estimate.rms_mm, r.estimate.rms_deg)
+        };
         return Ok(TrialAgg {
             passed: s.success,
-            ct_rms: r.follow.rms_mm,
-            yaw_rms: r.follow.rms_deg,
+            ct_rms,
+            yaw_rms,
             progress: s.final_progress_frac,
             hold_frac: s.hold_fraction,
             jerk: s.control_jerk_rms_rad_s3,
@@ -284,8 +322,8 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
             object: Some(ObjectTrialExtra {
-                est_rms_mm: r.estimate.rms_mm,
-                est_rms_deg: r.estimate.rms_deg,
+                est_rms_mm,
+                est_rms_deg,
                 lost_after_lock: r.frames.lost_after_lock,
                 after_lock: r.frames.after_lock,
                 locked: r.lock_time_s.is_some(),
@@ -360,15 +398,17 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
 fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSummary {
     let n = trials.len();
     let pass_count = trials.iter().filter(|t| t.passed).count();
-    let ct: Vec<f64> = trials.iter().map(|t| t.ct_rms).collect();
-    let yaw: Vec<f64> = trials.iter().map(|t| t.yaw_rms).collect();
+    // Means over the scored trials (an unscored object-follow trial has infinite errors).
+    let finite = |v: f64| v.is_finite().then_some(v);
+    let ct: Vec<f64> = trials.iter().filter_map(|t| finite(t.ct_rms)).collect();
+    let yaw: Vec<f64> = trials.iter().filter_map(|t| finite(t.yaw_rms)).collect();
     let prog: Vec<f64> = trials.iter().map(|t| t.progress).collect();
     let hold: Vec<f64> = trials.iter().map(|t| t.hold_frac).collect();
     let jerk: Vec<f64> = trials.iter().map(|t| t.jerk).collect();
     let qual: Vec<f64> = trials.iter().map(|t| t.quality).collect();
     let nees_v: Vec<f64> = trials.iter().filter_map(|t| t.nees).collect();
     let cov_v: Vec<f64> = trials.iter().filter_map(|t| t.lat_cov_pct).collect();
-    let (ct_mean, _, ct_ci) = mean_ci_95(&ct);
+    let ct_stats = mean_ci_95_of(&ct);
     let object: Option<Vec<ObjectTrialExtra>> = trials.iter().map(|t| t.object).collect();
     let total_frames: usize = trials.iter().map(|t| t.total_frames).sum();
     let covered_frames: usize = trials.iter().map(|t| t.covered_frames).sum();
@@ -383,9 +423,9 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
         pass_count,
         trials: n,
         pass_lower_95_pct: wilson_lower_95_one_sided(pass_count, n) * 100.0,
-        ct_rms_mean_mm: ct_mean,
-        ct_rms_ci95_mm: ct_ci,
-        yaw_rms_mean_deg: mean_ci_95(&yaw).0,
+        ct_rms_mean_mm: ct_stats.map(|(m, _)| m),
+        ct_rms_ci95_mm: ct_stats.map(|(_, ci)| ci),
+        yaw_rms_mean_deg: mean_ci_95_of(&yaw).map(|(m, _)| m),
         progress_mean: mean_ci_95(&prog).0,
         hold_fraction_mean: mean_ci_95(&hold).0,
         jerk_mean_rad_s3: mean_ci_95(&jerk).0,
@@ -402,10 +442,10 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
         },
         lat_coverage_95_ci_pct: pooled_ci,
         total_wall_ms: trials.iter().map(|t| t.wall_ms).sum(),
-        est_rms_mean: object.as_ref().map(|o| {
-            let mm: Vec<f64> = o.iter().map(|e| e.est_rms_mm).collect();
-            let deg: Vec<f64> = o.iter().map(|e| e.est_rms_deg).collect();
-            [mean_ci_95(&mm).0, mean_ci_95(&deg).0]
+        est_rms_mean: object.as_ref().and_then(|o| {
+            let mm: Vec<f64> = o.iter().filter_map(|e| finite(e.est_rms_mm)).collect();
+            let deg: Vec<f64> = o.iter().filter_map(|e| finite(e.est_rms_deg)).collect();
+            Some([mean_ci_95_of(&mm)?.0, mean_ci_95_of(&deg)?.0])
         }),
         lost_after_lock: object.as_ref().map(|o| {
             [
@@ -416,6 +456,9 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
         never_locked: object
             .as_ref()
             .map(|o| o.iter().filter(|e| !e.locked).count()),
+        unscored: object
+            .as_ref()
+            .map(|_| trials.iter().filter(|t| !t.ct_rms.is_finite()).count()),
     }
 }
 
@@ -427,30 +470,40 @@ fn pair_arms(
     pair_arms_by(label, baseline, candidate, |t| t.ct_rms)
 }
 
-/// [`pair_arms`] on another per-trial error (the `ct` fields then hold that error).
+/// [`pair_arms`] on another per-trial error (the `ct` fields then hold that error). An
+/// infinite error (an unscored trial) loses to any finite one and ties another infinite one;
+/// such pairs are left out of the mean margin.
 fn pair_arms_by(
     label: impl Into<String>,
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
     error: impl Fn(&TrialAgg) -> f64,
 ) -> PairedStudyComparison {
-    let margins: Vec<f64> = baseline
+    let pairs: Vec<(f64, f64)> = baseline
         .iter()
         .zip(candidate)
-        .map(|(b, c)| error(b) - error(c))
+        .map(|(b, c)| (error(b), error(c)))
         .collect();
-    let wins = margins.iter().filter(|&&m| m > 1e-12).count();
-    let losses = margins.iter().filter(|&&m| m < -1e-12).count();
+    // `b - c` is `+inf` when only the baseline is unscored, `-inf` when only the candidate
+    // is, and NaN (a tie) when both are.
+    let wins = pairs.iter().filter(|(b, c)| b - c > 1e-12).count();
+    let losses = pairs.iter().filter(|(b, c)| b - c < -1e-12).count();
     let non_ties = wins + losses;
     let p_val = exact_sign_test_p_value(wins, non_ties);
-    let (mean_m, _, ci) = mean_ci_95(&margins);
+    let margins: Vec<f64> = pairs
+        .iter()
+        .filter(|(b, c)| b.is_finite() && c.is_finite())
+        .map(|(b, c)| b - c)
+        .collect();
+    let stats = mean_ci_95_of(&margins);
     PairedStudyComparison {
         label: label.into(),
         candidate_wins: wins,
         non_ties,
         sign_test_p_value: p_val,
-        mean_ct_margin_mm: mean_m,
-        mean_ct_margin_ci95_mm: ci,
+        mean_ct_margin_mm: stats.map(|(m, _)| m),
+        mean_ct_margin_ci95_mm: stats.map(|(_, ci)| ci),
+        unscored_pairs: pairs.len() - margins.len(),
     }
 }
 
@@ -756,13 +809,16 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                         "estimate RMS: photometric vs lit",
                         &lit_trials,
                         &photo_trials,
-                        |t| t.object.map_or(0.0, |o| o.est_rms_mm),
+                        |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_mm),
                     ),
                 ],
             })
         }
     }
 }
+
+/// What the Markdown shows for a mean over no scored trial.
+const NO_SCORED_TRIALS: &str = "no scored trials (n = 0)";
 
 /// Format [`StudyReport`] as a Markdown summary table with T9 confidence bounds and paired tests.
 #[must_use]
@@ -793,16 +849,21 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             (Some(c), None) => format!("{c:.1}"),
             _ => "—".to_owned(),
         };
+        let ct_str = match (a.ct_rms_mean_mm, a.ct_rms_ci95_mm) {
+            (Some(m), Some(ci)) => format!("{m:.3} [{:.3}, {:.3}]", ci[0], ci[1]),
+            _ => NO_SCORED_TRIALS.to_owned(),
+        };
+        let yaw_str = a
+            .yaw_rms_mean_deg
+            .map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
         out.push_str(&format!(
-            "| `{}` | {}/{} ({:.1}%) | {:.3} [{:.3}, {:.3}] | {:.2} | {:.3} | {:.3} | {:.1} | {} | {} | {:.2} |\n",
+            "| `{}` | {}/{} ({:.1}%) | {} | {} | {:.3} | {:.3} | {:.1} | {} | {} | {:.2} |\n",
             a.label,
             a.pass_count,
             a.trials,
             a.pass_lower_95_pct,
-            a.ct_rms_mean_mm,
-            a.ct_rms_ci95_mm[0],
-            a.ct_rms_ci95_mm[1],
-            a.yaw_rms_mean_deg,
+            ct_str,
+            yaw_str,
             a.progress_mean,
             a.hold_fraction_mean,
             a.jerk_mean_rad_s3,
@@ -811,32 +872,54 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             a.total_wall_ms / 1000.0,
         ));
     }
-    if r.arms.iter().any(|a| a.est_rms_mean.is_some()) {
-        out.push_str("\n| Arm | Estimate RMS (mm / deg) | Lost after lock-on | Never locked |\n");
-        out.push_str("|---|---:|---:|---:|\n");
+    if r.arms.iter().any(|a| a.never_locked.is_some()) {
+        out.push_str(
+            "\n| Arm | Estimate RMS (mm / deg) | Lost after lock-on | Never locked | Unscored |\n",
+        );
+        out.push_str("|---|---:|---:|---:|---:|\n");
         for a in &r.arms {
-            if let (Some(e), Some(l), Some(nl)) =
-                (a.est_rms_mean, a.lost_after_lock, a.never_locked)
-            {
+            if let (Some(l), Some(nl)) = (a.lost_after_lock, a.never_locked) {
+                let est = a.est_rms_mean.map_or_else(
+                    || NO_SCORED_TRIALS.to_owned(),
+                    |e| format!("{:.3} / {:.3}", e[0], e[1]),
+                );
                 out.push_str(&format!(
-                    "| `{}` | {:.3} / {:.3} | {}/{} | {}/{} |\n",
-                    a.label, e[0], e[1], l[0], l[1], nl, a.trials
+                    "| `{}` | {est} | {}/{} | {}/{} | {}/{} |\n",
+                    a.label,
+                    l[0],
+                    l[1],
+                    nl,
+                    a.trials,
+                    a.unscored.unwrap_or(0),
+                    a.trials
                 ));
             }
         }
+        out.push_str(
+            "\nUnscored: never locked on or no frame in the steady window; errors infinite (a loss in every pair), left out of the means.\n",
+        );
     }
     if !r.comparisons.is_empty() {
-        out.push_str("\nPaired comparisons (positive margin = candidate lower CT RMS):\n");
+        out.push_str("\nPaired comparisons (positive margin = candidate lower error):\n");
         for c in &r.comparisons {
+            let margin = match (c.mean_ct_margin_mm, c.mean_ct_margin_ci95_mm) {
+                (Some(m), Some(ci)) => format!(
+                    "mean margin {m:+.3} mm (95% CI [{:+.3}, {:+.3}])",
+                    ci[0], ci[1]
+                ),
+                _ => "no scored pairs".to_owned(),
+            };
+            let unscored = if c.unscored_pairs > 0 {
+                format!(
+                    " ({} unscored pairs left out of the mean)",
+                    c.unscored_pairs
+                )
+            } else {
+                String::new()
+            };
             out.push_str(&format!(
-                "- `{}`: wins {}/{} (two-sided sign p = {:.4}), mean margin {:+.3} mm (95% CI [{:+.3}, {:+.3}])\n",
-                c.label,
-                c.candidate_wins,
-                c.non_ties,
-                c.sign_test_p_value,
-                c.mean_ct_margin_mm,
-                c.mean_ct_margin_ci95_mm[0],
-                c.mean_ct_margin_ci95_mm[1],
+                "- `{}`: wins {}/{} (two-sided sign p = {:.4}), {margin}{unscored}\n",
+                c.label, c.candidate_wins, c.non_ties, c.sign_test_p_value,
             ));
         }
     }
@@ -862,5 +945,106 @@ mod tests {
         let (m, _, mci) = mean_ci_95(&[1.0, 2.0, 3.0, 4.0]);
         assert!((m - 2.5).abs() < 1e-9);
         assert!(mci[0] < 2.5 && mci[1] > 2.5);
+    }
+
+    /// An object-follow trial with follow RMS `ct` (mm) and estimate rotation RMS `deg`.
+    fn object_trial(ct: f64, deg: f64) -> TrialAgg {
+        TrialAgg {
+            passed: ct.is_finite(),
+            ct_rms: ct,
+            yaw_rms: ct,
+            progress: 1.0,
+            hold_frac: 0.0,
+            jerk: 0.0,
+            quality: 1.0,
+            nees: None,
+            lat_cov_pct: None,
+            covered_frames: 0,
+            total_frames: 0,
+            wall_ms: 1.0,
+            object: Some(ObjectTrialExtra {
+                est_rms_mm: ct,
+                est_rms_deg: deg,
+                lost_after_lock: 0,
+                after_lock: 10,
+                locked: ct.is_finite(),
+            }),
+        }
+    }
+
+    fn report(arms: Vec<StudyArmSummary>, comparisons: Vec<PairedStudyComparison>) -> String {
+        format_study_markdown(&StudyReport {
+            config: StudyConfig {
+                kind: StudyKind::G7Photometric,
+                seeds: 4,
+                base_seed: 1,
+                seed_stride: 1,
+                shading: Shading::Lit,
+            },
+            arms,
+            comparisons,
+        })
+    }
+
+    /// A trial without a steady window (infinite error) never wins: it loses to a scored
+    /// trial, ties another unscored one, and stays out of the means and margins.
+    #[test]
+    fn unscored_trials_lose_and_stay_out_of_the_means() {
+        let inf = f64::INFINITY;
+        let base = [
+            object_trial(0.2, 0.1),
+            object_trial(0.3, 0.1),
+            object_trial(inf, inf),
+            object_trial(inf, inf),
+        ];
+        let cand = [
+            object_trial(0.1, 0.2),
+            object_trial(inf, inf),
+            object_trial(0.5, 0.2),
+            object_trial(inf, inf),
+        ];
+        let c = pair_arms("follow", &base, &cand);
+        assert_eq!((c.candidate_wins, c.non_ties, c.unscored_pairs), (2, 3, 3));
+        assert!((c.mean_ct_margin_mm.unwrap() - 0.1).abs() < 1e-12);
+        let d = pair_arms_by("rotation", &base, &cand, |t| {
+            t.object.map_or(inf, |o| o.est_rms_deg)
+        });
+        assert_eq!((d.candidate_wins, d.non_ties), (1, 3));
+        assert!((d.mean_ct_margin_mm.unwrap() + 0.1).abs() < 1e-12);
+        let a = summarize_arm("cand", &cand);
+        assert_eq!(a.unscored, Some(2));
+        assert!((a.ct_rms_mean_mm.unwrap() - 0.3).abs() < 1e-12);
+        assert!(a.est_rms_mean.unwrap().iter().all(|v| v.is_finite()));
+        let md = report(vec![summarize_arm("base", &base), a], vec![c, d]);
+        assert!(md.contains("| 2/4 |"), "{md}");
+        assert!(md.contains("+0.100 mm"), "{md}");
+    }
+
+    /// An arm in which no trial was scored reports no mean (not a perfect 0), in the JSON
+    /// and in the Markdown, and a comparison without a scored pair reports no margin.
+    #[test]
+    fn an_arm_without_scored_trials_reports_no_mean() {
+        let inf = f64::INFINITY;
+        let none = [object_trial(inf, inf), object_trial(inf, inf)];
+        let some = [object_trial(0.2, 0.1), object_trial(inf, inf)];
+        let a = summarize_arm("none", &none);
+        assert_eq!(a.unscored, Some(2));
+        assert_eq!(a.ct_rms_mean_mm, None);
+        assert_eq!(a.ct_rms_ci95_mm, None);
+        assert_eq!(a.yaw_rms_mean_deg, None);
+        assert_eq!(a.est_rms_mean, None);
+        let json = serde_json::to_value(&a).expect("serialize");
+        assert!(json["ct_rms_mean_mm"].is_null(), "{json}");
+        assert_eq!(json["unscored"], 2);
+        let c = pair_arms("follow", &some, &none);
+        assert_eq!((c.candidate_wins, c.non_ties, c.unscored_pairs), (0, 1, 2));
+        assert_eq!(c.mean_ct_margin_mm, None);
+        let md = report(vec![summarize_arm("some", &some), a], vec![c]);
+        assert!(
+            md.contains("| `none` | 0/2 (0.0%) | no scored trials (n = 0) |"),
+            "{md}"
+        );
+        assert!(md.contains("no scored pairs"), "{md}");
+        assert!(!md.contains("0.000 [0.000, 0.000]"), "{md}");
     }
 }
