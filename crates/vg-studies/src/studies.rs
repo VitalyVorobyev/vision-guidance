@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
-use vg_sim::{ObjectMotion, PhotometricMaterialPreset, PhotometricPolarization, Shading};
+use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
 use vg_core::{DeterministicRng, Pose2D};
 use vg_eval::run_object_follow;
@@ -788,12 +788,21 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
             })
         }
         StudyKind::G7Photometric => {
-            let mut lit_trials = Vec::with_capacity(n);
-            let mut photo_trials = Vec::with_capacity(n);
-            let mut dark_trials = Vec::with_capacity(n);
+            // Arms: the lit and photometric presets, and three isolation arms on the lit
+            // preset: the photometric preset's lens PSF, noise matched to the photometric
+            // sensor at the part, and both.
+            const ARMS: [&str; 5] = [
+                "lit",
+                "photometric",
+                "lit_lens_psf",
+                "lit_photometric_noise",
+                "lit_lens_psf_photometric_noise",
+            ];
+            let mut trials: Vec<Vec<TrialAgg>> =
+                ARMS.iter().map(|_| Vec::with_capacity(n)).collect();
             for k in 0..n {
                 let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
-                // Seeded placement of the workpiece at t = 0 (both arms identical), as in
+                // Seeded placement of the workpiece at t = 0 (every arm identical), as in
                 // `G7Feedforward`: ±20 mm, ±30° about the preset station. The twins share
                 // the station, the motion and the gates.
                 let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
@@ -808,48 +817,75 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     initial_object_pose: placed,
                     ..ScenarioConfig::preset(id)
                 };
-                lit_trials.push(eval_trial(&make(ScenarioId::G7HousingTurntable))?);
+                let lit = make(ScenarioId::G7HousingTurntable);
                 let photo = make(ScenarioId::G7HousingTurntablePhotometric);
-                // The third arm: the photometric preset on the default dark anodised table
-                // (about 3 grey levels at 0.4 ms) instead of matte ceramic (about 14).
-                let mut dark = photo.clone();
-                dark.render.photometric.table_material = PhotometricMaterialPreset::AnodizedDark;
-                photo_trials.push(eval_trial(&photo)?);
-                dark_trials.push(eval_trial(&dark)?);
+                let mut lit_psf = lit.clone();
+                lit_psf.render.lit_lens_psf = true;
+                lit_psf.render.photometric = photo.render.photometric.clone();
+                let quiet = |mut c: ScenarioConfig| {
+                    c.render.noise_std_dn = PHOTOMETRIC_MATCHED_NOISE_DN;
+                    c
+                };
+                let configs = [
+                    lit.clone(),
+                    photo,
+                    lit_psf.clone(),
+                    quiet(lit),
+                    quiet(lit_psf),
+                ];
+                for (arm, c) in trials.iter_mut().zip(&configs) {
+                    arm.push(eval_trial(c)?);
+                }
             }
-            let compare = |label: &str, trials: &[TrialAgg]| {
+            let (lit_trials, photo_trials) = (&trials[0], &trials[1]);
+            let position = |t: &TrialAgg| t.object.map_or(f64::INFINITY, |o| o.est_rms_mm);
+            let compare = |label: &str, arm: &[TrialAgg]| {
                 vec![
-                    pair_arms(format!("follow RMS: {label} vs lit"), &lit_trials, trials),
+                    pair_arms(format!("follow RMS: {label} vs lit"), lit_trials, arm),
                     pair_arms_by(
                         format!("estimate RMS (position): {label} vs lit"),
-                        &lit_trials,
-                        trials,
+                        lit_trials,
+                        arm,
                         "mm",
-                        |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_mm),
+                        position,
                     ),
                     pair_arms_by(
                         format!("estimate RMS (rotation): {label} vs lit"),
-                        &lit_trials,
-                        trials,
+                        lit_trials,
+                        arm,
                         "deg",
                         |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_deg),
                     ),
                 ]
             };
-            let mut comparisons = compare("photometric", &photo_trials);
-            comparisons.extend(compare("photometric_dark_table", &dark_trials));
+            let mut comparisons = compare(ARMS[1], photo_trials);
+            for (&label, arm) in ARMS.iter().zip(&trials).skip(2) {
+                comparisons.extend(compare(label, arm));
+                comparisons.push(pair_arms_by(
+                    format!("estimate RMS (position): {label} vs photometric"),
+                    photo_trials,
+                    arm,
+                    "mm",
+                    position,
+                ));
+            }
             Ok(StudyReport {
                 config: *cfg,
-                arms: vec![
-                    summarize_arm("lit", &lit_trials),
-                    summarize_arm("photometric", &photo_trials),
-                    summarize_arm("photometric_dark_table", &dark_trials),
-                ],
+                arms: ARMS
+                    .iter()
+                    .zip(&trials)
+                    .map(|(&label, arm)| summarize_arm(label, arm))
+                    .collect(),
                 comparisons,
             })
         }
     }
 }
+
+/// Gaussian noise (DN) of the `g7-photometric` isolation arms: the photometric sensor's noise
+/// on the part at the preset's 0.4 ms exposure (about 48 grey levels, 6.2 ke⁻: shot noise
+/// 79 e⁻ and read noise 3.1 e⁻ at 129 e⁻ per level, 0.61 levels; the lit preset adds 2.0).
+const PHOTOMETRIC_MATCHED_NOISE_DN: f64 = 0.6;
 
 /// What the Markdown shows for a mean over no scored trial.
 const NO_SCORED_TRIALS: &str = "no scored trials (n = 0)";

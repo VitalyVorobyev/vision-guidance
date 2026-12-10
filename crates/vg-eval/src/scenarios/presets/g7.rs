@@ -289,10 +289,12 @@ pub(crate) fn housing_turntable() -> ScenarioConfig {
 /// panel (the photometric default rig), the lens focused at the 0.45 m stand-off. The
 /// exposure is set for the part, as on a real metal part: at 0.4 ms the flat faces that
 /// mirror the panel stay below full well on the first frame (the 2 ms photometric default
-/// clips about 12 % of it). The table is matte ceramic: at 0.4 ms the default dark anodised
-/// table reads about 3 grey levels and the ceramic one about 14 (the part about 48), so the
-/// table is seen and its shadows count. Everything else, seed included, is the lit twin's,
-/// so the two run as a paired comparison.
+/// clips about 12 % of it). The table is matte ceramic (about 14 grey levels at 0.4 ms, the
+/// default dark anodised one about 3, the part about 48). The table is visible only outside
+/// the 240 × 240 mm platform, which keeps it out of the detector's window and the
+/// tracker's edge samples: with the dark table every logged number is identical
+/// (2026-12-10). It stays ceramic so the frame shows a lit room instead of a black one.
+/// Everything else, seed included, is the lit twin's, so the two run as a paired comparison.
 pub(crate) fn housing_turntable_photometric() -> ScenarioConfig {
     let mut cfg = housing_turntable();
     cfg.id = ScenarioId::G7HousingTurntablePhotometric;
