@@ -3770,6 +3770,101 @@ mod tests {
         assert!((a - b).abs() <= 0.01 * a, "{a} vs {b}");
     }
 
+    /// No material the photometric mesh renderer builds reflects more light than it receives:
+    /// diffuse plus specular directional albedo (upstream
+    /// [`calib_light_physics::material::TargetMaterial::directional_albedo`], white state,
+    /// 525 nm) at most 1 (plus the upstream quadrature tolerance 2e-3) for views from 0° to
+    /// 85° in 5° steps, for a point source and a 0.25 rad emitter. Checked: every surface of
+    /// every built-in workpiece with each object material preset and with the model's own
+    /// materials, the platforms, the robot links and the held plate, and every material preset
+    /// as it is (the table and the floor). The metal presets the planar renderer still uses
+    /// (`planar_legacy_material`, backlog `F38`) fail the same check (negative control).
+    #[test]
+    fn photometric_mesh_materials_conserve_energy() {
+        use crate::photometric::PhotometricMaterialPreset as M;
+        use calib_light_physics::material::TargetMaterial;
+        let presets = [
+            M::BrushedSteel,
+            M::MachinedAluminum,
+            M::AnodizedDark,
+            M::CeramicMatte,
+            M::GlossyGlass,
+        ];
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [64, 48]).unwrap();
+        let view = arm_view();
+        let mut materials = std::collections::BTreeMap::new();
+        for object_material in std::iter::once(None).chain(presets.map(Some)) {
+            let pcfg = PhotometricConfig {
+                object_material,
+                ..PhotometricConfig::default()
+            };
+            let mut add_scene = |cache: &RayCache,
+                                 ctx: &CellRenderContext,
+                                 cam: &Isometry3<f64>,
+                                 scene: &MeshScene<'_>| {
+                let r = Renderer::new(cache, &noise_free());
+                let frame = r.build_frame(ctx, cam, scene);
+                for s in &frame.surfaces {
+                    let m = photometric::surface_material(s, &pcfg);
+                    materials.insert(format!("{m:?}"), m);
+                }
+            };
+            for id in WorkpieceAssetId::ALL {
+                let model = ObjectModel::builtin(id);
+                let pose = object_pose(&wc, 10.0, 20.0);
+                let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+                add_scene(
+                    &cache,
+                    wc.render_context(),
+                    &cam,
+                    &scene_for(model, pose, true),
+                );
+            }
+            add_scene(
+                &view.cache,
+                view.wc.render_context(),
+                &view.cam,
+                &view.scene(true, true),
+            );
+        }
+        for preset in presets {
+            let m = preset.to_target_material();
+            materials.insert(format!("{m:?}"), m);
+        }
+        assert!(materials.len() > 12, "{} materials", materials.len());
+        let worst = |m: &TargetMaterial| {
+            (0..=17)
+                .flat_map(|i| [(5.0 * f64::from(i), 0.0), (5.0 * f64::from(i), 0.25)])
+                .map(|(deg, half_angle)| {
+                    let a = m.directional_albedo(1.0, f64::to_radians(deg), 525.0, half_angle);
+                    (a.total(), deg)
+                })
+                .fold(
+                    (f64::NEG_INFINITY, 0.0),
+                    |a, b| if b.0 > a.0 { b } else { a },
+                )
+        };
+        for m in materials.values() {
+            let (a, deg) = worst(m);
+            let at0 = m.directional_albedo(1.0, 0.0, 525.0, 0.0).total();
+            println!(
+                "{:<40} albedo at 0°: {at0:.3}; worst {a:.3} at {deg}°",
+                m.name
+            );
+            assert!(a <= 1.0 + 2e-3, "{} at {deg}°: albedo {a:.4}", m.name);
+        }
+        // Negative control: the planar renderer's metals (backlog `F38`).
+        for preset in [M::BrushedSteel, M::MachinedAluminum] {
+            let a = preset
+                .planar_legacy_material()
+                .directional_albedo(1.0, 0.0, 525.0, 0.0)
+                .total();
+            println!("planar {preset:?}: albedo at 0°: {a:.3}");
+            assert!(a > 1.04, "planar {preset:?}: {a}");
+        }
+    }
+
     /// With more panel samples than shadow lights (8 × 8 = 64 > 32: every other sample is a
     /// shadow light), every panel source still takes the shadow of its nearest shadow light:
     /// none shines through the housing's shadow on the table.

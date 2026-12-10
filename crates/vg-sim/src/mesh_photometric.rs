@@ -22,21 +22,27 @@
 //!   reflectance itself (table texture, stripe markings) is evaluated per pixel. On the
 //!   housing showcase the lattice changes a mean of 0.005 grey levels and at most a few
 //!   levels at highlight edges, below the shot noise there.
-//! - **Materials.** A workpiece material keeps its diffuse albedo (`albedo · albedo_scale`);
-//!   its BRDF is the scene's [`PhotometricConfig::object_material`] preset when one is set
-//!   (conductor Fresnel `(n, k)`, GGX roughness, polarisation factors), otherwise the
-//!   Blender-convention dielectric the lit model uses (`EmpiricalDielectric`, Schlick
-//!   `F0 = 0.08 · specular`, upstream `α = roughness²`). Platforms are matte, robot links and
-//!   the held box are Blender dielectrics from their [`crate::OccluderSurface`]. The tabletop
-//!   and the floor use [`PhotometricConfig::table_material`] with the planar photometric
-//!   path's white fractions (`0.75 · relative albedo`).
+//! - **Materials.** A workpiece's BRDF is the scene's [`PhotometricConfig::object_material`]
+//!   preset when one is set (conductor Fresnel `(n, k)`, GGX roughness, polarisation
+//!   factors), otherwise the Blender-convention dielectric the lit model uses
+//!   (`EmpiricalDielectric`, Schlick `F0 = 0.08 · specular`, upstream `α = roughness²`).
+//!   Platforms are matte, robot links and the held box are Blender dielectrics from their
+//!   [`crate::OccluderSurface`]. Every material reflects at most what it receives, at every
+//!   angle: a dielectric keeps the model's diffuse albedo (`albedo · albedo_scale`) with
+//!   upstream [`DiffuseCoupling::FresnelComplement`] (the diffuse lobe gets only the light
+//!   the specular interface transmits, as in Blender's Principled BSDF); a metal has no
+//!   subsurface diffuse, so its diffuse is the preset's sheen (0.09 for machined aluminium),
+//!   darker only where the model's albedo is lower. The tabletop and the floor use
+//!   [`PhotometricConfig::table_material`] as it is, with the planar photometric path's
+//!   white fractions (`0.75 · relative albedo`).
 //! - **Shadows** (with `MeshScene::shadows`, for the overhead panel rig). The panel is the
 //!   cell's stratified samples (16 by default); each is one source. The shadow lights are
 //!   the samples the lit masks use (all of them up to 32, else every `⌈n / 32⌉`-th); each
 //!   source takes the shadows of its nearest shadow light ([`panel_source_lights`]). Per
-//!   source: the tabletop and the platform tops read the lit model's shadow masks bit by bit (bilinear per light); workpiece faces read one shadow map per
-//!   light ([`vg_core::DepthRaster`] from the light sample, over the workpieces' bounding
-//!   sphere, about 1 mm texels, cast by every workpiece's tracker mesh and the platforms;
+//!   source: the tabletop and the platform tops read the lit model's shadow masks bit by
+//!   bit (bilinear per light); workpiece faces read one shadow map per light
+//!   ([`vg_core::DepthRaster`] from the light sample, over the workpieces' bounding sphere,
+//!   about 1 mm texels, cast by every workpiece's tracker mesh and the platforms;
 //!   2 × 2 bilinear percentage-closer filtering) — this is the self-shadowing and
 //!   object-to-object shadowing the lit model lacks; the robot's capsules and held box shadow
 //!   workpieces and the box exactly per light. The penumbra is therefore the sum of 16 hard
@@ -45,17 +51,17 @@
 //! - **Readout.** Photo-electrons are blurred by the thin-lens PSF at the depth of the first
 //!   workpiece ([`CameraSpec::effective_psf_aniso_px`]; [`convolve_separable_aniso_banded`],
 //!   the upstream convolution split into row bands over the render threads, bit-identical to
-//!   the serial one), then each pixel is read out by [`readout_pixel_emva1288`] (Poisson shot noise, Gaussian
-//!   read noise, dark current, full-well clipping, gain, black level, 12-bit ADC, 8-bit
-//!   output). Each image row draws from its own `ChaCha8` stream forked from the frame's
-//!   generator in row order, so the rows can be read out in parallel and the image does not
-//!   depend on the thread count.
+//!   the serial one), then each pixel is read out by [`readout_pixel_emva1288`] (Poisson shot
+//!   noise, Gaussian read noise, dark current, full-well clipping, gain, black level, 12-bit
+//!   ADC, 8-bit output). Each image row draws from its own `ChaCha8` stream forked from the
+//!   frame's generator in row order, so the rows can be read out in parallel and the image does
+//!   not depend on the thread count.
 
 use std::ops::Range;
 use std::slice;
 
 use calib_light_physics::camera::CameraSpec;
-use calib_light_physics::material::{SurfaceModel, TargetMaterial};
+use calib_light_physics::material::{DiffuseCoupling, SurfaceModel, TargetMaterial};
 use calib_light_physics::radiometry::evaluate_surface_electrons_with_occluder_fn;
 use calib_light_physics::sensor::{convolve_separable_aniso_banded, readout_pixel_emva1288};
 use calib_light_physics::source::{PolarizationState, ResolvedSource};
@@ -430,14 +436,25 @@ fn diffuse_reflectance(at: &Located<'_>, wavelength_nm: f64) -> f64 {
 }
 
 /// The photometric material of a surface (see the module documentation).
-fn surface_material(s: &Surface, cfg: &PhotometricConfig) -> TargetMaterial {
+pub(super) fn surface_material(s: &Surface, cfg: &PhotometricConfig) -> TargetMaterial {
     let albedo_max = (s.albedo * s.marking.map_or(1.0, |(k, _)| 1.0 + k.amplitude)).max(0.0);
     let mut material = match (s.kind, cfg.object_material) {
         (SurfaceKind::Object, Some(preset)) => preset.to_target_material(),
         _ => blender_dielectric(s.roughness, s.specular),
     };
+    let diffuse = if matches!(material.surface_model, SurfaceModel::Conductor { .. }) {
+        // A metal has no subsurface diffuse: its sheen is the preset's, never the model's
+        // paint-like albedo (only darker where the model is darker).
+        let sheen = material.white_diffuse.value.sample(cfg.wavelength_nm);
+        albedo_max.min(sheen)
+    } else {
+        // The diffuse lobe takes only the light the specular interface does not reflect, so
+        // a model albedo up to one stays energy-conserving at every angle.
+        material.diffuse_coupling = DiffuseCoupling::FresnelComplement;
+        albedo_max
+    };
     material.white_diffuse = Tagged::assumed(
-        SpectralCurve::constant(albedo_max.min(1.0)),
+        SpectralCurve::constant(diffuse.clamp(0.0, 1.0)),
         Some("model albedo".into()),
     );
     material.black_diffuse = Tagged::assumed(SpectralCurve::constant(0.0), None);
