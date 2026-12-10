@@ -311,6 +311,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_contour_turns_with_the_eye_and_a_top_view_has_none() {
+        // The outline generators are the ones perpendicular to the viewing direction: seen
+        // from +Y they sit at x = ±r. From straight above, the side is never seen edge-on.
+        let (r, h, n) = (0.05, 0.03, 64);
+        let (p, t) = cylinder(r, h, n);
+        let c = ContourEdges::build(&p, &t, 40.0, true);
+        let eye = Vector3::new(0.0, 2.0, 0.015);
+        let segs: Vec<_> = c.segments_seen_from(&eye).collect();
+        assert!(!segs.is_empty());
+        for (a, _) in &segs {
+            assert!(a.y.abs() < r * 0.1 && a.x.abs() > r * 0.99, "{a:?}");
+        }
+        let above = Vector3::new(0.0, 0.0, 2.0);
+        assert_eq!(c.segments_seen_from(&above).count(), 0);
+    }
+
     /// Closed cylinder (radius `r`, height `h`, `n` sides) standing on `z = 0`.
     pub(crate) fn cylinder(r: f64, h: f64, n: u32) -> (Vec<Vector3<f64>>, Vec<[u32; 3]>) {
         let mut p = Vec::new();
