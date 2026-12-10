@@ -107,6 +107,7 @@ pub(crate) fn harsh_photometric() -> ScenarioConfig {
             motion_blur_samples: 3,
             shading: Shading::Lit,
             photometric: Default::default(),
+            lit_lens_psf: false,
         },
         ..eye_in_hand_contour_follow()
     }
@@ -182,6 +183,7 @@ pub(crate) fn specular_glare() -> ScenarioConfig {
         motion_blur_samples: 2,
         shading: Shading::Lit,
         photometric: Default::default(),
+        lit_lens_psf: false,
     };
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(0.90),

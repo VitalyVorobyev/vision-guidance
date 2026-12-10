@@ -61,6 +61,7 @@ pub(crate) fn hybrid_textured_ablation() -> ScenarioConfig {
         motion_blur_samples: 1,
         shading: Shading::Lit,
         photometric: Default::default(),
+        lit_lens_psf: false,
     };
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(0.55),

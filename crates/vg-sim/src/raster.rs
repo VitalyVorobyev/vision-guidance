@@ -102,6 +102,12 @@ pub struct RenderConfig {
     /// Physical radiometric, polarization, optics, and sensor settings for [`Shading::Photometric`].
     #[serde(default)]
     pub photometric: PhotometricConfig,
+    /// Mesh renderer, [`Shading::Lit`] only: blur the frame by the thin-lens PSF of
+    /// `photometric` (aperture, focus, wavelength; at the first workpiece's depth) before the
+    /// noise, as the photometric readout does. An isolation knob of the `g7-photometric`
+    /// study; the planar renderers ignore it. Not serialised when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lit_lens_psf: bool,
 }
 
 impl Default for RenderConfig {
@@ -120,6 +126,7 @@ impl Default for RenderConfig {
             motion_blur_samples: default_motion_blur_samples(),
             shading: Shading::Lit,
             photometric: PhotometricConfig::default(),
+            lit_lens_psf: false,
         }
     }
 }
