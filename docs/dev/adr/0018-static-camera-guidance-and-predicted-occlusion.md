@@ -197,17 +197,33 @@ The same 50 trials with `mask.predict = false` (identical placements and calibra
 so the comparison is paired). All six gates still pass: object position RMS 0.659 mm,
 rotation RMS 0.045°, 0 / 50 wrong, mean NEES 2.88, final tool p95 1.121 mm (RMS 0.701,
 max 1.292), hidden at the end on truth 50 / 50 (the tracker's verdict 0 / 50: without a
-prediction it never says it is blind). Paired, without the mask minus with it: final tool
-error −0.011 mm (95 % CI −0.030 to +0.007 mm; 26 trials worse, 24 better; sign test p = 0.89),
-measured object position +0.004 mm (95 % CI −0.001 to +0.008 mm; 33 worse, 17 better,
-p = 0.03). **At N = 50 the mask does not measurably improve accuracy.** The tracker's robust
-weights and its lost-frame verdict already keep the plate's edges out of the fused estimate.
+prediction it never says it is blind). Paired by seed, without the mask minus with it (two
+outcomes tested, `vg-cli g8-compare`, command below):
+
+| Outcome | Mean difference | 95 % CI | Worse / better | Exact sign test p | Bonferroni (× 2) |
+|---|---|---|---|---|---|
+| Final tool position error | −0.011 mm | −0.029 to +0.007 mm | 26 / 24 | 0.89 | 1.0 |
+| Measured object position error | +0.004 mm | −0.001 to +0.008 mm | 33 / 17 | 0.033 | 0.066 |
+
+**Final tool error: no detectable effect of the mask.** Measured object position: without
+the mask the error is larger in 33 of 50 trials (sign test p = 0.033), but the mean
+difference is about 4 µm with an interval that includes 0, and the sign test does not
+survive a Bonferroni correction for the two outcomes tested (0.066). At most a few
+micrometres of measurement accuracy, against an object RMS of 0.656 mm; not shown at this
+N. The tracker's robust weights and its lost-frame verdict already keep most of the plate's
+edges out of the fused estimate.
 What the mask does change: the tracker knows it is blind and the filter coasts, where without
 it the covered frames come out `Lost` and every few of them start a new cold search (72
 searches against 1 on the preset seed), which took the median run from 8.4 s to 49.3 s wall
 (both on a machine shared with other builds). The preset seed's earlier gap (final tool
 0.483 mm without the mask against 0.323 mm with it) is that seed's luck, not the effect; the
 ablation test no longer asserts it.
+
+The paired numbers come from the two study JSON outputs:
+
+```bash
+vg-cli g8-compare study_main.json study_nomask.json   # the --out of the two arms above
+```
 
 ### Joint error (`g8_static_guide_joint_error`, `--joint-bias-mrad 5`)
 
@@ -255,7 +271,15 @@ conservative, as expected). The rest of that arm: object position RMS 0.204 mm, 
 - The detector masks the predicted robot too (`detect_object_pose_masked_in`): the chamfer
   search skips samples behind an occluder depth map of the predicted occluders (4 px cells,
   about 6 ms at 1920 × 1200, counted in the detect stage), seeds are refined by the masked
-  tracker and verified on unmasked samples, blind refinements are dropped.
+  tracker and verified on unmasked samples, blind refinements are dropped and counted
+  (`ObjectDetectOutcome::occluded_refinements`). A re-search whose every refinement is blind
+  marks the capture blind ("occluded by robot"), not a plain miss. In the ranking, the hidden
+  samples of a partly masked pose are charged the upper end of the 95 % Wilson interval of
+  its visible miss rate (`misses + ⌈n_masked · p⁺⌉`; exactly `misses` with nothing masked),
+  so a mostly hidden hypothesis cannot outrank a visible one on a few lucky samples. These
+  review follow-ups moved no result: the golden log hashes are unchanged, and the main,
+  joint-bias and no-calibration-error study arms re-run with them came out identical trial
+  by trial (the `--no-mask` arm does not take the masked path).
 
 Commands of the re-run (release, 2026-12-10, a machine shared with other builds, so wall
 times are inflated; raw outputs were kept outside the repository):
