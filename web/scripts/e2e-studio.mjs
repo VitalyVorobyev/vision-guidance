@@ -5,7 +5,8 @@
  * Understand stage: strip cell, verdict chip, survey proposals on the image; for the frozen
  * real-model proposals of `g7_clutter_learned` also the model's provenance and licence badge),
  * and the occluded static-camera showcase (G8: scrubbed to where the robot hides the part, the
- * Detect · Track · Guide strip with its "hidden by robot" chip and the static camera's image),
+ * Detect · Track · Guide strip with its "hidden by robot" chip, the static camera's image and the
+ * Live tab's truth-scored mask rows, which no other showcase shows),
  * and checks that the 3D canvas, the camera image and the timeline plots render without console
  * errors. A last check runs one G7 showcase live (backlog F33): the budget readout appears while steps
  * stream in, the camera image and the status strip are up, the step count advances, and the run ends
@@ -237,6 +238,11 @@ async function checkHidden(page, slug, hidden) {
     const [t, v] = await Promise.all([tag.boundingBox(), page.getByTestId("camera-stage").boundingBox()]);
     if (t && v && t.x + t.width > v.x) failures.push("hidden-by-robot tag runs under the camera view");
   }
+  // The Live tab's mask-vs-truth rows: a percentage each, computed by the runner.
+  for (const id of ["g8-mask-recall", "g8-over-masked"]) {
+    const row = (await page.getByTestId(id).textContent({ timeout: 1000 }).catch(() => null)) ?? "";
+    if (!/\d+\.\d %$/.test(row)) failures.push(`${id} row "${row}"`);
+  }
   const sizes = await page.evaluate(() =>
     [...document.querySelectorAll('img[src^="data:image/png"]')].map((i) => [i.naturalWidth, i.naturalHeight]),
   );
@@ -251,7 +257,7 @@ async function checkHidden(page, slug, hidden) {
 }
 
 /** Collect what failed; an empty list means the showcase rendered. */
-async function check(page, slug, plot, strip, verdict) {
+async function check(page, slug, plot, strip, verdict, hidden) {
   const failures = [];
   const shown = await page.evaluate(() => document.body.innerText.match(/Scenario\n(\S+)\n/)?.[1]);
   if (shown !== slug) failures.push(`run on screen is ${shown}, not the picked showcase`);
@@ -275,6 +281,8 @@ async function check(page, slug, plot, strip, verdict) {
   if (Boolean(verdict) !== understand > 0) failures.push(`Understand cell ${verdict ? "missing" : "shown"}`);
   if (verdict && !chip.startsWith(verdict)) failures.push(`verdict chip "${chip}", expected "${verdict}"`);
   if (!verdict && chip) failures.push(`verdict chip "${chip}" on a single-part run`);
+  // The truth-scored mask rows belong to the static camera (G8) only.
+  if (!hidden && (await page.getByTestId("g8-mask-recall").count()) > 0) failures.push("G8 mask rows on a non-G8 run");
   const plots = await page.evaluate(
     () =>
       [...document.querySelectorAll("svg")].filter(
@@ -307,7 +315,7 @@ async function main() {
     await page.goto(BASE);
     for (const { slug, plot, strip, verdict, provenance, hidden } of SHOWCASES) {
       await runShowcase(page, slug);
-      const failures = await check(page, slug, plot, strip, verdict);
+      const failures = await check(page, slug, plot, strip, verdict, hidden);
       if (provenance) failures.push(...(await checkProvenance(page, slug, provenance)));
       if (hidden) failures.push(...(await checkHidden(page, slug, hidden)));
       if (failures.length === 0) console.log(`ok   ${slug}`);

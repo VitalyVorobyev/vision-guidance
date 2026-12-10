@@ -533,6 +533,11 @@ export interface StaticViewStep {
   blind: boolean;
   /** Why the capture gave no usable measurement (`occluded by robot`, ...). */
   blind_reason?: string;
+  /**
+   * Truth (scoring only): share of the true object's samples the robot at its true joints hides
+   * from the true camera, no margin (captured steps only). Compare with `1 − visible_fraction`.
+   */
+  true_hidden_fraction?: number;
   /** Commanded goal of the controlled tool frame (assumed world). */
   goal_world_se3_tool?: Isometry3Json;
   /** Truth: position error of the controlled tool frame to the true goal (mm). */
@@ -799,6 +804,8 @@ export interface ObjectFrameError {
   sigma_pos_mm: [number, number, number];
   /** Position-block NEES (3 DoF). */
   nees_pos: number | null;
+  /** Position-block NEES with the filter's covariance alone (no declared systematic term). */
+  nees_pos_filter?: number;
   /** Full 6-DoF NEES. */
   nees_6: number | null;
 }
@@ -808,6 +815,17 @@ export interface StaticColdStart {
   ambiguous: boolean;
   pos_mm: number | null;
   rot_deg: number | null;
+}
+
+/** The predicted mask against the true robot, over the true object's samples (`vg_eval::OcclusionScore`). */
+export interface OcclusionScore {
+  n_samples: number;
+  /** Hidden by the robot at its true joints from the true camera (no margin). */
+  n_true_hidden: number;
+  /** Removed by the predicted mask at the tracker's pose. */
+  n_masked: number;
+  /** Both masked and truly hidden. */
+  n_masked_true_hidden: number;
 }
 
 /** Truth-side report of a static-camera (G8) run (`vg_eval::StaticGuideReport`, ADR 0018). */
@@ -842,8 +860,23 @@ export interface StaticGuideReport {
   /** Of those, captures the robot made blind. */
   blind_after_lock: number;
   blind_fraction: number;
-  /** The last capture was blind (the part hidden by the robot at the end). */
+  /** The last capture was blind by the tracker's own verdict (predicted mask). */
   hidden_at_end: boolean;
+  /** Truth: captures after lock-on on which the true robot hid the part (zero margin). */
+  true_blind_after_lock?: number;
+  true_blind_fraction?: number;
+  /** Truth: the true robot hid the part at the last capture (what the gate scores). */
+  true_hidden_at_end?: boolean;
+  /** Share of the samples the predicted mask removed at the last capture. */
+  predicted_hidden_fraction_end?: number;
+  /** Truth: share of the true object's samples the true robot hid at the last capture. */
+  true_hidden_fraction_end?: number;
+  /** The mask against truth, summed over the tracked captures after lock-on. */
+  mask_score?: OcclusionScore;
+  /** Share of the truly hidden samples the predicted mask removed (`OcclusionScore::recall`). */
+  mask_recall?: number;
+  /** Share of the masked samples that were truly visible (`OcclusionScore::false_mask_fraction`). */
+  mask_false_fraction?: number;
   final_tool_mm: number;
   final_tool_deg: number;
   /** Static gate failures (empty = pass); also merged into the report's `failure_reasons`. */

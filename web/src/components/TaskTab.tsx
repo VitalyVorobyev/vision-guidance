@@ -395,9 +395,9 @@ function PoseReachResult({ run }: { run: RunResponse }) {
   );
 }
 
-function InfoRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function InfoRow({ label, value, hint, testId }: { label: string; value: string; hint?: string; testId?: string }) {
   return (
-    <tr className="border-t border-line/60">
+    <tr className="border-t border-line/60" data-testid={testId}>
       <td className="py-1 pr-2 text-fg-muted" title={hint}>
         {label}
       </td>
@@ -484,20 +484,38 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
           />
           <InfoRow
             label="Hidden by robot"
-            value={`${(sg.blind_fraction * 100).toFixed(0)} % of captures (${sg.blind_after_lock}/${sg.captures_after_lock})`}
-            hint="Captures after lock-on on which the predicted robot masked so much of the model that there was no measurement."
+            value={`${(sg.blind_fraction * 100).toFixed(0)} % of captures (${sg.blind_after_lock}/${sg.captures_after_lock})${
+              sg.true_blind_fraction != null ? ` · truth ${(sg.true_blind_fraction * 100).toFixed(0)} %` : ""
+            }`}
+            hint="Captures after lock-on on which the predicted robot masked so much of the model that there was no measurement; truth: on which the robot at its true joints hid as much of the true part."
           />
+          {sg.mask_recall != null && (
+            <InfoRow
+              label="Mask recall (truth)"
+              value={`${(sg.mask_recall * 100).toFixed(1)} %`}
+              hint="Scoring only, over the tracked captures after lock-on: of the true part's edge samples that the robot at its true joints hid from the true camera, the share the predicted mask removed. Below 100 % the tracker could match the robot's edges."
+              testId="g8-mask-recall"
+            />
+          )}
+          {sg.mask_false_fraction != null && (
+            <InfoRow
+              label="Over-masked (truth)"
+              value={`${(sg.mask_false_fraction * 100).toFixed(1)} %`}
+              hint="Scoring only, over the tracked captures after lock-on: of the samples the predicted mask removed (grown by its metric and angular margins), the share the true robot did not hide: visible edges given up for safety."
+              testId="g8-over-masked"
+            />
+          )}
           <tr className="border-t border-line/60">
-            <td className="py-1 pr-2 text-fg-muted" title="The last capture was blind: the part was hidden by the robot at the end.">
+            <td className="py-1 pr-2 text-fg-muted" title="Scored on truth: at the last capture the robot at its true joints hid the part from the true camera.">
               Hidden at the end
             </td>
             <td colSpan={2} className="py-1 pr-2 text-right font-mono text-fg">
-              {sg.hidden_at_end ? "yes" : "no"}
+              {(sg.true_hidden_at_end ?? sg.hidden_at_end) ? "yes" : "no"}
               {sg.last_visible_s != null && ` · last seen ${fmtN(sg.last_visible_s)} s`}
             </td>
             <td className="w-5 py-1 text-right">
               {g.require_hidden_at_end ? (
-                sg.hidden_at_end ? (
+                (sg.true_hidden_at_end ?? sg.hidden_at_end) ? (
                   <Check className="inline size-3.5 text-emerald-500" aria-label="pass" />
                 ) : (
                   <X className="inline size-3.5 text-rose-500" aria-label="fail" />
