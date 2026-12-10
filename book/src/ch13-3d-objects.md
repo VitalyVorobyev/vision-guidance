@@ -587,12 +587,11 @@ the camera's true pose drawn from the declared σ (0.3 mm, 0.02°) in each trial
 | Object rotation error RMS | ≤ 0.5° | 0.045° (tilt 0.038°, yaw 0.024°) |
 | Confidently wrong cold starts | 0 | 0 of 50 (bound 5.1 %), 0 ambiguous |
 | Mean position NEES, 3 DoF | [1.5, 6] | 2.91 |
-| Part hidden by the robot at the end | 50 of 50 | 50 of 50 |
+| Part hidden by the robot at the end (on truth, see below) | 50 of 50 | 50 of 50 |
 | Final tool error, p95, part hidden | ≤ 1.5 mm | 1.09 mm (RMS 0.71, max 1.41) |
 
-All six pass. Read the first and the last row together with the smoke run made before
-pre-registration: without a calibration error the object error was 0.22 mm RMS and the
-final tool p95 0.40 mm. **At this scale eye-to-hand guidance is limited by the camera's
+All six pass. Read the first and the last row together with the same 50 trials without a
+calibration error: the object error is then 0.204 mm RMS and the final tool p95 0.580 mm. **At this scale eye-to-hand guidance is limited by the camera's
 calibration, not by the image.** The `g8_static_guide_calib_error` preset makes the point
 in one run: a camera 0.92 mm and 0.047° off its calibration, about 2σ, ends 1.31 mm from
 the goal. The NEES of 2.91 says the declared term is about right; without it the same
@@ -600,9 +599,38 @@ estimates would claim a few tenths of a millimetre and be wrong by more. Coastin
 free either: over 5 s blind the estimate drifts about 0.2 mm, because the filter's velocity
 estimate is small but not zero.
 
+**Who decides the part is hidden.** In the first run of the study, "hidden at the end"
+was the tracker's own verdict: fewer than 40 % of the samples left after the *predicted*
+mask. That is circular, since a mask that over-predicted the plate would pass with the
+part in plain view. A review caught it, and the gate was changed **after** that run (the
+ADR's amendment says so and gives both results): now the robot at its **true** joints,
+seen from the **true** camera with no margin, must hide more than 60 % of the true part's
+edge samples at the last capture. The re-run passes 50 of 50, with 77–100 % hidden.
+Scored the same way, the mask removed 99.98 % of the samples the robot truly hid, and
+11.6 % of what it removed was in fact visible: the price of the 5 mm + 24 px margin.
+
+**What the mask buys.** The same 50 trials with the prediction off (`--no-mask`) pass all
+six gates too, and the paired difference in final tool error is −0.011 mm (95 % CI −0.030
+to +0.007 mm). On the preset's own seed the run without the mask looked worse (0.48 mm
+against 0.32 mm); over 50 trials that was luck. The tracker's robust weights and its
+lost-frame verdict already keep the plate's edges out of the estimate. What changes is
+what the tracker *says*: without the mask it never reports "occluded by robot", calls the
+covered frames lost, and starts a new cold search every few frames. Knowing it is blind is
+worth having, but at this scene it is not an accuracy gain.
+
+**A wrong robot model.** `g8_static_guide_joint_error` gives every joint a hidden 5 mrad
+bias, so the robot predicted from the encoders is not the one drawn. The margin absorbs it
+(recall 99.8 %), and the part is measured as well as before (0.123 mm), but the tool ends
+3.7 mm from the goal: the same joint error moves the tool, and the static camera does not
+look at the tool. Over 50 trials with ±5 mrad per joint the final tool p95 is 6.5 mm.
+
 **Limits.** The model that draws the image is the model matched, as everywhere at tier B.
 The robot model that predicts the occlusion is the robot that is drawn, apart from the
-encoder noise; a real arm's kinematic error and its cables need a larger margin. The part
+encoder noise and the joint bias of one preset; link-length error and cables would need a
+larger margin. The mask
+removes what the robot hides, not the shadow it casts on the part; a shadow edge next to a
+model edge can still be matched. The Studio redraws the arm at the logged encoder angles,
+so it shows the predicted robot and cannot show where the prediction was wrong. The part
 is static, and the approach does not try to keep it in view, it finishes blind. Only the
 70° elevation is gated (single frames at 60°, 80° and 90° tracked the housing; the dome on
 a dark platform was not detected at 80–90°). Robot-to-world calibration is exact; only the
