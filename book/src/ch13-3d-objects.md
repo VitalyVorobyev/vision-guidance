@@ -610,10 +610,14 @@ Scored the same way, the mask removed 99.98 % of the samples the robot truly hid
 11.6 % of what it removed was in fact visible: the price of the 5 mm + 24 px margin.
 
 **What the mask buys.** The same 50 trials with the prediction off (`--no-mask`) pass all
-six gates too, and the paired difference in final tool error is −0.011 mm (95 % CI −0.030
-to +0.007 mm). On the preset's own seed the run without the mask looked worse (0.48 mm
-against 0.32 mm); over 50 trials that was luck. The tracker's robust weights and its
-lost-frame verdict already keep the plate's edges out of the estimate. What changes is
+six gates too. Paired by seed, the final tool error differs by −0.011 mm (95 % CI −0.029
+to +0.007 mm, sign test p = 0.89): no detectable effect. The measured part is worse without
+the mask in 33 of 50 trials (sign test p = 0.033), but by about 4 µm on average with an
+interval that includes zero, and with two outcomes tested the Bonferroni-corrected p is
+0.066: a few micrometres at most, not shown at this N. On the preset's own seed the run
+without the mask looked clearly worse (0.48 mm against 0.32 mm final tool error); over 50
+trials that was luck. The tracker's robust weights and its lost-frame verdict already keep
+most of the plate's edges out of the estimate. What changes is
 what the tracker *says*: without the mask it never reports "occluded by robot", calls the
 covered frames lost, and starts a new cold search every few frames. Knowing it is blind is
 worth having, but at this scene it is not an accuracy gain.
