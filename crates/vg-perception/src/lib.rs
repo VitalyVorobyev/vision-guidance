@@ -7,7 +7,6 @@ pub mod external;
 pub mod eye_in_hand;
 pub mod keypoints;
 pub mod laser3d;
-mod object_contour;
 pub mod object_pose;
 pub mod part_pose;
 pub mod prior;
@@ -38,8 +37,8 @@ pub use object_pose::{
     DETECT_CANDIDATES, DetectHypothesis, ObjectDetectOutcome, ObjectPoseOverlay,
     ObjectSearchResult, ObjectTrackOutcome, ObjectTrackerConfig, OcclusionMask,
     REFERENCE_PX_PER_MM, SupportPlaneHint, covariance_about_object_origin, detect_object_pose,
-    detect_object_pose_in, detect_object_pose_in_proposal, occluder_outlines_px,
-    refine_and_verify_object_pose, refine_and_verify_object_pose_filtered,
+    detect_object_pose_in, detect_object_pose_in_proposal, detect_object_pose_masked_in,
+    occluder_outlines_px, refine_and_verify_object_pose, refine_and_verify_object_pose_filtered,
     refine_and_verify_object_pose_filtered_in, refine_and_verify_object_pose_in,
     search_object_hypotheses, search_object_hypotheses_in, track_object_pose, track_object_pose_in,
     track_object_pose_masked_in,

@@ -35,6 +35,12 @@ pub struct OccluderBox {
     pub half_extents_m: [f64; 3],
 }
 
+/// End clearance of a line-of-sight test from a camera to a sample on the object's surface
+/// (m): the last 2 mm before the sample are not tested
+/// ([`Occluders::blocks_line_of_sight`]). The tracker's mask, the detector's occluder depth map
+/// and the truth-side scoring of G8 all use this one value.
+pub const LINE_OF_SIGHT_END_CLEARANCE_M: f64 = 2e-3;
+
 /// Predicted occluders in one frame.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Occluders {
