@@ -1,6 +1,6 @@
 //! G7: detect, track and follow a moving 3D workpiece ([ADR 0016]).
 //!
-//! [`ObjectFollowMode`] runs on the shared loop core ([`crate::sim_loop`]). Each camera frame
+//! `ObjectFollowMode` runs on the shared loop core (`crate::sim_loop`). Each camera frame
 //! is a Tier B mesh render (`vg_sim::render_mesh_scene`) of the posed workpiece and its carrier
 //! platform at the wrist camera's **true** pose. Perception sees only the image, the nominal
 //! [`ObjectModel`], the assumed calibration and task knowledge (the nominal support height

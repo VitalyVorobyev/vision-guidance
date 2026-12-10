@@ -1,7 +1,7 @@
 //! E2 coarse-prior-to-subpixel ablation and E6 prior-guided acquisition evaluation.
 //!
 //! No learned model runs anywhere in this module. The "coarse prior" is produced by
-//! [`simulate_truth_perturbed_prior`], which projects the true workpiece boundary and
+//! `simulate_truth_perturbed_prior`, which projects the true workpiece boundary and
 //! degrades it; the frozen files under `assets/priors/` store that same simulated output.
 //! These experiments measure the classical subpixel refinement given a coarse boundary of
 //! a chosen error level, at evidence tier B (synthetic image). They say nothing about
@@ -573,7 +573,7 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
 /// Generate the canonical frozen JSON prior fixtures into `assets/priors/`.
 ///
 /// The files are the simulated truth-perturbed prior (see
-/// [`simulate_truth_perturbed_prior`]) written to disk, labelled as such. They exist to
+/// `simulate_truth_perturbed_prior`) written to disk, labelled as such. They exist to
 /// exercise the frozen-file replay path deterministically; no model produced them.
 pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;

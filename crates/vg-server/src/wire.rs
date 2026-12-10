@@ -352,7 +352,7 @@ pub const LINK_POSE_STRIDE: usize = 7;
 /// sample's poses packed as `f32` to keep the response small.
 ///
 /// Visualisation only. The poses are forward kinematics
-/// ([`Workcell::link_poses_world`]) of the true joint state as far as the log holds it:
+/// ([`Workcell::link_poses_world`](vg_sim::Workcell::link_poses_world)) of the true joint state as far as the log holds it:
 /// the logged joint positions plus the scenario's hidden joint bias. Per-step
 /// repeatability jitter is not logged and is therefore not included.
 #[derive(Clone, Debug, Serialize)]
@@ -432,7 +432,7 @@ pub struct PoseReachMonteCarloRequest {
     /// Scenario and perturbation overrides shared by every trial.
     #[serde(flatten)]
     pub run: RunRequest,
-    /// Trials per law variant (1 ..= [`MAX_MC_TRIALS_TIER_A`] / [`MAX_MC_TRIALS_TIER_B`]).
+    /// Trials per law variant (1 ..= [`MAX_MC_TRIALS_TIER_A`](crate::MAX_MC_TRIALS_TIER_A) / [`MAX_MC_TRIALS_TIER_B`](crate::MAX_MC_TRIALS_TIER_B)).
     pub trials: usize,
     /// Seed of trial 0 (default 1000); trial `k` uses `base_seed + k`.
     pub base_seed: Option<u64>,

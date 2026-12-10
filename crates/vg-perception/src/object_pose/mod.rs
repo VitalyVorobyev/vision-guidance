@@ -265,7 +265,7 @@ pub const DETECT_CANDIDATES: usize = 4;
 
 /// A model whose [`ObjectModel::yaw_edge_fraction`] is below this has a weakly pinned yaw:
 /// the detector tests yaw-turned copies of its best pose and counts poses more than
-/// [`WEAK_YAW_DISTINCT_DEG`] apart as distinct.
+/// `WEAK_YAW_DISTINCT_DEG` apart as distinct.
 pub const WEAK_YAW_EDGE_FRACTION: f64 = 0.35;
 /// Yaw step of the weak-yaw sweep (deg); [`WEAK_YAW_SWEEP_STEPS`] steps each way reach ±12°,
 /// beyond half the chamfer search's default yaw step (15°).

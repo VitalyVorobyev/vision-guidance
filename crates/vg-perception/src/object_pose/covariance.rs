@@ -52,7 +52,7 @@ pub(super) fn widen(base: f64, term: Option<f64>) -> f64 {
 /// [`vg_core::ObjectPoseObservation`] contract and the SE(3) filter use the object-origin
 /// position error `δp' = δp + δθ × t = δp − [t]×·δθ`. This returns `A·Σ·Aᵀ` with
 /// `A = [[I, −[t]×], [0, I]]`, `t` the object position in the camera frame; it is the inverse of
-/// the mapping [`floor_covariance`] applies. At a 0.32 m wrist stand-off the difference is a
+/// the mapping `floor_covariance` applies. At a 0.32 m wrist stand-off the difference is a
 /// fraction of a millimetre; at a 0.85 m static camera it is the dominant term. The G7 wrist
 /// runs keep the tracker's covariance as it was (their logged results do not move); the G8
 /// static-camera runs convert.

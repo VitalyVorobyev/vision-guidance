@@ -936,7 +936,7 @@ fn sample_photometric_ray(
     }
 }
 
-/// Render a physical [`Shading::Photometric`](super::raster::Shading::Photometric) frame using
+/// Render a physical [`Shading::Photometric`] frame using
 /// shared `calib-light-physics` optics/radiometry/sensor models and optional UR5e arm capsules,
 /// returning both the deterministic `Image<u8>` and radiometric diagnostics.
 #[must_use]
