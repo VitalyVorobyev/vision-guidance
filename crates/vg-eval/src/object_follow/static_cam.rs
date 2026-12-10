@@ -1,0 +1,194 @@
+//! The G8 static camera: the predicted-robot mask of a capture, the per-step static-view
+//! record, truth-scored occlusion and the truth-side report.
+
+use vg_control::Se3UpdateOutcome;
+use vg_core::StaticViewStep;
+use vg_perception::{ObjectTrackOutcome, OcclusionMask};
+
+use crate::sim_loop::{LoopKernel, StepCtx};
+use crate::static_camera::{
+    MaskAtEstimate, StaticColdStart, StaticGuideReport, object_frame_error, predicted_occluders,
+    score_occlusion, true_edge_samples, true_occluders,
+};
+
+use super::{ObjectFollowMode, StaticState};
+
+type Matrix6Ext = nalgebra::Matrix6<f64>;
+
+/// The predicted-robot mask of a static-camera capture (G8): the arm and plate at the
+/// **encoder** joints through the nominal model, in the **assumed** camera frame. `None` when
+/// the scenario turns the prediction off (the ablation).
+pub(super) fn static_mask(st: &StaticState, k: &LoopKernel<'_>) -> Option<OcclusionMask> {
+    st.spec.mask.predict.then(|| OcclusionMask {
+        occluders: predicted_occluders(k.cell, &k.q, st.plate.as_ref(), &st.assumed_world_se3_cam),
+        margin_m: st.spec.mask.margin_mm * 1e-3,
+        margin_px: st.spec.mask.margin_px,
+        min_visible_fraction: st.spec.mask.min_visible_fraction,
+    })
+}
+
+impl ObjectFollowMode<'_> {
+    /// The static-view record of this step and the run's static bookkeeping (G8). Truth is
+    /// used here for scoring only.
+    pub(super) fn static_step(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        info: &vg_control::ObjectFollowStepInfo,
+        tool_mm: f64,
+        tool_deg: f64,
+        locked: bool,
+    ) -> Option<StaticViewStep> {
+        let symmetry = self.symmetry.clone();
+        let truth_at = |t: f64| self.true_object(k.cell, k.cfg, t);
+        let est_truth = info.estimate.map(|e| (e, truth_at(e.t_s)));
+        let st = self.stat.as_mut()?;
+        let mut view = st.view.take().unwrap_or_default();
+        view.goal_world_se3_tool = info.goal_world_se3_cam;
+        view.tool_err_mm = Some(tool_mm);
+        view.tool_err_deg = Some(tool_deg);
+        st.final_tool = (tool_mm, tool_deg);
+        if let Some((ambiguous, est)) = st.first_detection
+            && st.cold_start.is_none()
+        {
+            let err = est.map(|e| {
+                let cov = Matrix6Ext::identity();
+                object_frame_error(s.t_sim, &e, &cov, None, &s.true_world_se3_object, &symmetry)
+            });
+            st.cold_start = Some(StaticColdStart {
+                ambiguous,
+                pos_mm: err.map(|e| e.pos_mm),
+                rot_deg: err.map(|e| e.rot_deg),
+            });
+        }
+        let truly_blind = view
+            .true_hidden_fraction
+            .is_some_and(|h| 1.0 - h < st.spec.mask.min_visible_fraction);
+        if view.captured && locked {
+            st.captures_after_lock += 1;
+            if view.blind {
+                st.blind_after_lock += 1;
+            }
+            if truly_blind {
+                st.true_blind_after_lock += 1;
+            }
+            if let Some(sc) = st.capture_score {
+                st.mask_score = st.mask_score + sc;
+            }
+        }
+        st.capture_score = None;
+        if view.captured {
+            st.last_capture_blind = view.blind;
+            st.last_capture_true_blind = truly_blind;
+            st.last_hidden = (
+                view.visible_fraction.map(|v| 1.0 - v),
+                view.true_hidden_fraction,
+            );
+        }
+        let fused = matches!(
+            info.update,
+            Some(
+                Se3UpdateOutcome::Accepted { .. }
+                    | Se3UpdateOutcome::Initialized
+                    | Se3UpdateOutcome::Reinitialized { .. }
+            )
+        );
+        if fused && let Some((est, truth)) = est_truth {
+            let cov = est.pose_covariance()
+                + st.spec.systematic_covariance(
+                    &st.assumed_world_se3_cam,
+                    &est.world_se3_object.translation.vector,
+                );
+            st.measured = Some(object_frame_error(
+                est.t_s,
+                &est.world_se3_object,
+                &cov,
+                Some(&est.pose_covariance()),
+                &truth,
+                &symmetry,
+            ));
+            st.last_visible_s = Some(s.t_sim);
+        }
+        Some(view)
+    }
+
+    /// Truth-scored occlusion of this capture (G8 evaluation only; nothing here reaches
+    /// perception or control): the true object's samples in the true camera against the robot
+    /// at its true joints with no margin, and the predicted `mask` of this capture, as the
+    /// tracker applied it, at the tracker's pose.
+    pub(super) fn score_static_occlusion(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        mask: Option<&OcclusionMask>,
+        outcome: Option<&ObjectTrackOutcome>,
+    ) {
+        let Some(st) = self.stat.as_mut() else {
+            return;
+        };
+        let true_cam_se3_obj = st.true_world_se3_cam.inverse() * s.true_world_se3_object;
+        let samples = true_edge_samples(&st.true_proj, &self.model, &true_cam_se3_obj, &st.tracker);
+        let truth = true_occluders(k.cell, &k.true_q, st.plate.as_ref(), &st.true_world_se3_cam);
+        let at_est = mask.zip(outcome).map(|(m, o)| MaskAtEstimate {
+            occluders: &m.occluders,
+            margin_m: m.margin_m,
+            margin_rad: st.mask_margin_rad,
+            est_cam_se3_obj: o.camera_se3_object,
+        });
+        let score = score_occlusion(&samples, &true_cam_se3_obj, &truth, at_est.as_ref());
+        if let Some(v) = st.view.as_mut() {
+            v.true_hidden_fraction = score.true_hidden_fraction();
+        }
+        // Only a tracked capture has a mask placement to score.
+        st.capture_score = outcome.is_some().then_some(score);
+    }
+}
+
+/// Truth-side report of the static camera (G8).
+pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
+    #[allow(clippy::cast_precision_loss)]
+    let blind_fraction = if st.captures_after_lock > 0 {
+        st.blind_after_lock as f64 / st.captures_after_lock as f64
+    } else {
+        0.0
+    };
+    let mut r = StaticGuideReport {
+        resolution: st.spec.resolution,
+        focal_px: st.spec.focal_px,
+        px_per_mm: st.spec.px_per_mm(),
+        range_m: st.spec.range_m,
+        elevation_deg: st.spec.elevation_deg,
+        azimuth_deg: st.spec.azimuth_deg,
+        assumed_world_se3_camera: st.assumed_world_se3_cam,
+        true_world_se3_camera: st.true_world_se3_cam,
+        tool0_se3_tool: st.tool0_se3_tool,
+        object_se3_tool: st.object_se3_tool,
+        plate_half_extents_mm: st.spec.held_tool.map(|h| h.half_extents_mm),
+        tool0_se3_plate: st.plate.map(|p| p.tool0_se3_plate),
+        guide: st.spec.guide,
+        cold_start: st.cold_start,
+        measured: st.measured,
+        last_visible_s: st.last_visible_s,
+        captures_after_lock: st.captures_after_lock,
+        blind_after_lock: st.blind_after_lock,
+        blind_fraction,
+        hidden_at_end: st.last_capture_blind,
+        true_blind_after_lock: st.true_blind_after_lock,
+        true_blind_fraction: if st.captures_after_lock > 0 {
+            st.true_blind_after_lock as f64 / st.captures_after_lock as f64
+        } else {
+            0.0
+        },
+        true_hidden_at_end: st.last_capture_true_blind,
+        predicted_hidden_fraction_end: st.last_hidden.0,
+        true_hidden_fraction_end: st.last_hidden.1,
+        mask_score: st.mask_score,
+        mask_recall: st.mask_score.recall(),
+        mask_false_fraction: st.mask_score.false_mask_fraction(),
+        final_tool_mm: st.final_tool.0,
+        final_tool_deg: st.final_tool.1,
+        failure_reasons: Vec::new(),
+    };
+    r.failure_reasons = r.gate_failures(&st.spec.gates);
+    r
+}
