@@ -296,7 +296,9 @@ This list matters more than the list of what it does.
 A measurement made on these images shows that the geometry, the timing and the
 algorithms are consistent. It does not show that the perception would work on a real
 image. That is the meaning of "tier B", and it is why the project's roadmap lists
-physically rendered (tier C) and replayed real (tier R) data as open items.
+replayed real (tier R) data as open items. Physically rendered (tier C) frames exist only
+as a few offline datasets that are replayed in tests (`docs/dev/status.md`), and no
+simulation loop runs on them.
 
 ### Photometric mesh scenes
 

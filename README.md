@@ -27,9 +27,9 @@ Each clip is a deterministic run replayed in the Studio's presentation mode. The
 
 ## What exists today
 
-- **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image). The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). No real image, no physically based rendering, no hardware and no embedded device yet.
+- **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image), plus a few offline tier C datasets (Blender Cycles renders, replayed in tests). The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). No real image, no closed-loop run on physically rendered images, no hardware and no embedded device yet.
 - **In simulation:** a deterministic closed-loop UR5e workcell. Pose reach to a detected part with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo. Planar contour following with a wrist camera. A delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and following a moving 3D workpiece (the real dome fixture and bead snowflake) in 6-DoF with a model-based edge tracker.
-- **Learned models** (SAM 3, SAM 2.1, DINOv3) have run only offline, on synthetic images, in one acquisition study. None is in a closed loop.
+- **Learned models** (SAM 3, SAM 2.1, DINOv3, PE-Core) run offline in a Python sidecar on rendered images. None runs inside a control loop. Their output enters a closed-loop run only as one proposal that names a region to search, replayed from a frozen file (the `g7_clutter_learned` preset) or, optionally, requested live once at the start of a Studio run.
 
 ## Read the book
 
