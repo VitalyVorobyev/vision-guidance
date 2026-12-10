@@ -1671,7 +1671,8 @@ fn platform_faces() -> [[usize; 3]; 10] {
     faces
 }
 
-/// Panel samples used for shadows (the cell's stratified samples, at most 32).
+/// Panel samples used for shadows: the cell's stratified samples, every `⌈n / 32⌉`-th when
+/// there are more than 32 (the photometric model maps each sample to its nearest one).
 fn shadow_lights(cell: &CellRenderContext) -> Vec<Point3<f64>> {
     let all = cell.light_samples();
     let step = all.len().div_ceil(32).max(1);
@@ -3767,6 +3768,79 @@ mod tests {
             box_mean(&shadowed, w, corner, 2),
         );
         assert!((a - b).abs() <= 0.01 * a, "{a} vs {b}");
+    }
+
+    /// With more panel samples than shadow lights (8 × 8 = 64 > 32: every other sample is a
+    /// shadow light), every panel source still takes the shadow of its nearest shadow light:
+    /// none shines through the housing's shadow on the table.
+    #[test]
+    fn photometric_shadows_hold_with_more_samples_than_shadow_lights() {
+        let wc = cell();
+        let base = wc.render_context();
+        let mut appearance = wc.appearance().clone();
+        appearance.light.samples = [8, 8];
+        let ctx = CellRenderContext::new(
+            *base.world_se3_table(),
+            base.table_size_m(),
+            crate::workcell::FLOOR_Z_WORLD_M,
+            appearance,
+        );
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing).clone();
+        let pose = object_pose(&wc, 0.0, 0.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.6);
+        let cfg = photometric_cfg(false);
+        // The light the housing's shadow takes from the table: the same with 64 samples as
+        // with 16 (with half the samples shining through, it would halve).
+        let deficit = |ctx: &CellRenderContext| {
+            let render = |objects: Vec<MeshInstance<'_>>, shadows: bool| {
+                let mut r = Renderer::new(&cache, &cfg);
+                r.photo_exact = true;
+                let scene = MeshScene {
+                    objects,
+                    shadows,
+                    ..MeshScene::default()
+                };
+                let frame = r.build_frame(ctx, &cam, &scene);
+                r.render_frame(&frame)
+            };
+            let one = || vec![MeshInstance::new(&model, pose)];
+            let bare = render(Vec::new(), true);
+            let (lit, shadowed) = (render(one(), false), render(one(), true));
+            (0..lit.len())
+                .filter(|&i| (lit[i] - bare[i]).abs() <= 1e-9 * bare[i].max(1.0))
+                .map(|i| lit[i] - shadowed[i])
+                .sum::<f64>()
+        };
+        let (d16, d64) = (deficit(base), deficit(&ctx));
+        println!("table shadow deficit: 16 samples {d16:.4e} e-, 64 samples {d64:.4e} e-");
+        assert!(
+            (d64 / d16 - 1.0).abs() < 0.15,
+            "shadow deficit: 64 samples {d64}, 16 samples {d16}"
+        );
+        // Every panel source has a shadow light, within one sample spacing of it.
+        let lights = shadow_lights(&ctx);
+        assert_eq!(lights.len(), 32);
+        let table_se3_world = ctx.world_se3_table().inverse();
+        let sources: Vec<_> = crate::photometric::resolve_photometric_sources(
+            &ctx,
+            &cam,
+            cfg.photometric.as_ref().unwrap(),
+        )
+        .into_iter()
+        .map(|mut s| {
+            let p = table_se3_world * Point3::from(s.position_world_m);
+            s.position_world_m = [p.x, p.y, p.z];
+            s
+        })
+        .collect();
+        assert_eq!(sources.len(), 64);
+        let map = photometric::panel_source_lights(&sources, &lights);
+        for (s, l) in sources.iter().zip(&map) {
+            let l = l.expect("every panel source has a shadow light");
+            let d = (lights[l] - Point3::from(s.position_world_m)).norm();
+            assert!(d <= 0.101, "source {} is {d} m from its shadow light", s.id);
+        }
     }
 
     /// Shot noise: the grey-level variance of a uniform patch grows with its signal as the

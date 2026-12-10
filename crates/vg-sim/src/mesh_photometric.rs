@@ -31,9 +31,10 @@
 //!   and the floor use [`PhotometricConfig::table_material`] with the planar photometric
 //!   path's white fractions (`0.75 · relative albedo`).
 //! - **Shadows** (with `MeshScene::shadows`, for the overhead panel rig). The panel is the
-//!   cell's stratified samples (16 by default, the same at most 32 the lit masks use); each
-//!   is one source. Per source: the tabletop and the platform tops read the lit model's
-//!   shadow masks bit by bit (bilinear per light); workpiece faces read one shadow map per
+//!   cell's stratified samples (16 by default); each is one source. The shadow lights are
+//!   the samples the lit masks use (all of them up to 32, else every `⌈n / 32⌉`-th); each
+//!   source takes the shadows of its nearest shadow light ([`panel_source_lights`]). Per
+//!   source: the tabletop and the platform tops read the lit model's shadow masks bit by bit (bilinear per light); workpiece faces read one shadow map per
 //!   light ([`vg_core::DepthRaster`] from the light sample, over the workpieces' bounding
 //!   sphere, about 1 mm texels, cast by every workpiece's tracker mesh and the platforms;
 //!   2 × 2 bilinear percentage-closer filtering) — this is the self-shadowing and
@@ -171,14 +172,7 @@ impl PhotoFrame {
             Vec::new()
         };
         let lights = &lights[..lights.len().min(MAX_LIGHTS)];
-        // A source casts shadows when it sits on a shadow light (the overhead panel rig).
-        let source_light = sources
-            .iter()
-            .map(|s| {
-                let p = Point3::from(s.position_world_m);
-                lights.iter().position(|l| (l - p).norm() < 1e-9)
-            })
-            .collect();
+        let source_light = panel_source_lights(&sources, lights);
         let materials = surfaces.iter().map(|s| surface_material(s, cfg)).collect();
         let maps = if lights.is_empty() || scene.objects.is_empty() {
             Vec::new()
@@ -368,6 +362,31 @@ impl PhotoFrame {
         let rho = diffuse_reflectance(at, self.wavelength_nm);
         (d + s, (rho > 1e-9).then(|| d / rho), s)
     }
+}
+
+/// The shadow light of each source: a panel sample reads the visibility of the nearest
+/// shadow light (itself when the panel has at most [`MAX_LIGHTS`] samples; with more, the
+/// shadow lights are a subset of the samples and each sample takes its nearest one's
+/// shadow, so no sample shines through a shadow). Other rigs' sources cast no shadow.
+pub(super) fn panel_source_lights(
+    sources: &[ResolvedSource],
+    lights: &[Point3<f64>],
+) -> Vec<Option<usize>> {
+    sources
+        .iter()
+        .map(|s| {
+            if s.group_id != PANEL_GROUP {
+                return None;
+            }
+            let p = Point3::from(s.position_world_m);
+            lights
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (i, (l - p).norm_squared()))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        })
+        .collect()
 }
 
 /// Background keys of [`Located::key`] (surfaces use their index).
