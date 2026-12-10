@@ -26,6 +26,9 @@ fn orientation_bin(angle: f64) -> usize {
     b % 4
 }
 
+// Kept out of line: inlined (four times) into `search_hypotheses` the passes run ~2.8 ms
+// slower per 640 × 480 frame (g7_hot_paths detect cases), as they did before the split.
+#[inline(never)]
 fn distance_transform(edges: &[bool], w: usize, h: usize) -> Vec<f32> {
     let mut d: Vec<f32> = edges
         .iter()
