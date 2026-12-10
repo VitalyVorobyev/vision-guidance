@@ -108,7 +108,7 @@ const MAP_BIAS_M: f64 = 0.5e-3;
 /// planar photometric renderer.
 const SKY_DISTANCE_M: f64 = 0.6;
 /// A shadow caster: vertices (table frame) and triangles.
-type Caster = (Vec<Vector3<f64>>, Vec<[u32; 3]>);
+type Caster<'m> = (Vec<Vector3<f64>>, &'m [[u32; 3]]);
 
 /// Source group of the overhead panel rig ([`resolve_photometric_sources`]).
 const PANEL_GROUP: &str = "overhead_panel";
@@ -565,7 +565,7 @@ fn build_light_maps(
     threads: usize,
 ) -> Vec<LightMap> {
     // Casters in the table frame.
-    let mut casters: Vec<Caster> = Vec::new();
+    let mut casters: Vec<Caster<'_>> = Vec::new();
     let (mut lo, mut hi) = (
         Vector3::repeat(f64::INFINITY),
         Vector3::repeat(f64::NEG_INFINITY),
@@ -582,7 +582,7 @@ fn build_light_maps(
             lo = lo.inf(p);
             hi = hi.sup(p);
         }
-        casters.push((pts, inst.model.triangles.clone()));
+        casters.push((pts, &inst.model.triangles));
     }
     let faces: Vec<[u32; 3]> = platform_faces()
         .iter()
@@ -595,7 +595,7 @@ fn build_light_maps(
             .iter()
             .map(|p| (table_se3_obj * Point3::from(*p)).coords)
             .collect();
-        casters.push((pts, faces.clone()));
+        casters.push((pts, &faces));
     }
     let centre = Point3::from(0.5 * (lo + hi));
     let radius = casters[..scene.objects.len()]
