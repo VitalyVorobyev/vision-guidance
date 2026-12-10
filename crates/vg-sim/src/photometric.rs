@@ -27,6 +27,12 @@ use crate::shapes::{PlanarShape, SceneShapeSpec};
 use crate::workcell::{LinkPose, Workcell};
 
 /// Physical material presets shared via `calib-light-physics`.
+///
+/// [`Self::to_target_material`] reflects at most the light it receives (diffuse plus specular
+/// directional albedo ≤ 1 from 0° to 85°, `photometric_mesh_materials_conserve_energy`): the
+/// two metals have no subsurface diffuse, their diffuse lobe is a sheen of Fresnel-reflected
+/// light the finish scatters out of the GGX lobe, at most `(1 − specular_scale) · R(0°)`. The
+/// planar renderer still uses [`Self::planar_legacy_material`] (backlog `F38`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhotometricMaterialPreset {
@@ -40,18 +46,23 @@ pub enum PhotometricMaterialPreset {
 
 impl PhotometricMaterialPreset {
     /// Convert preset into a `calib-light-physics` [`TargetMaterial`].
+    ///
+    /// - `BrushedSteel`: upstream [`TargetMaterial::brushed_steel_default`] (iron `(n, k)`,
+    ///   Johnson & Christy 1974; `R(0°)` 0.51 at 525 nm, GGX roughness 0.22, specular scale
+    ///   0.85, sheen 0.07). Until 2026-12-10 it was upstream brushed *aluminium* constants
+    ///   with a paint-like diffuse 0.28: directional albedo 1.055 at 0°.
+    /// - `MachinedAluminum`: aluminium `(n, k)` at 525 nm (`R(0°)` 0.923), GGX roughness 0.14;
+    ///   the turned finish scatters 10 % of the mirror reflection (specular scale 0.9) into a
+    ///   sheen of 0.09 ≤ `0.1 · R(0°)`. Until 2026-12-10: specular scale 1.0 and diffuse 0.24,
+    ///   directional albedo 1.162 at 0°.
+    /// - `AnodizedDark`: dark dielectric (diffuse 0.065, Schlick `F0` 0.04 at scale 0.35).
+    /// - `CeramicMatte`, `GlossyGlass`: the upstream presets.
+    ///
+    /// Used by the photometric mesh renderer.
     #[must_use]
     pub fn to_target_material(self) -> TargetMaterial {
         match self {
-            Self::BrushedSteel => {
-                let mut m = TargetMaterial::brushed_metal_default();
-                m.name = "Brushed Steel Workpiece".into();
-                m.white_diffuse = Tagged::assumed(
-                    SpectralCurve::constant(0.28),
-                    Some("Diffuse brushed steel base reflectance".into()),
-                );
-                m
-            }
+            Self::BrushedSteel => TargetMaterial::brushed_steel_default(),
             Self::MachinedAluminum => TargetMaterial {
                 name: "Machined Aluminum".into(),
                 surface_model: SurfaceModel::Conductor {
@@ -64,11 +75,17 @@ impl PhotometricMaterialPreset {
                         Some("Nominal aluminum extinction coefficient at 525 nm".into()),
                     ),
                 },
-                white_diffuse: Tagged::assumed(SpectralCurve::constant(0.24), None),
+                white_diffuse: Tagged::assumed(
+                    SpectralCurve::constant(0.09),
+                    Some("Turning-mark sheen: at most (1 - specular_scale) * R0 = 0.092".into()),
+                ),
                 black_diffuse: Tagged::assumed(SpectralCurve::constant(0.025), None),
                 specular_f0: Tagged::assumed(SpectralCurve::constant(0.88), None),
                 ggx_roughness: Tagged::assumed(0.14, None),
-                specular_scale: Tagged::assumed(1.0, None),
+                specular_scale: Tagged::assumed(
+                    0.9,
+                    Some("10 % of the mirror reflection scattered by the turning marks".into()),
+                ),
                 cross_pol_diffuse_factor: Tagged::assumed(0.42, None),
                 cross_pol_specular_factor: Tagged::assumed(0.06, None),
                 parallel_pol_specular_factor: Tagged::assumed(1.0, None),
@@ -90,6 +107,34 @@ impl PhotometricMaterialPreset {
             Self::CeramicMatte => TargetMaterial::ceramic_matte_default(),
             Self::GlossyGlass => TargetMaterial::glossy_glass_display_default(),
         }
+    }
+
+    /// The material the planar photometric renderer (`render_planar_image_photometric*`) uses:
+    /// [`Self::to_target_material`] except for the two metals, which keep their values from
+    /// before 2026-12-10 so that the planar E4 results (ADR 0014, `SIM-0010`, `SIM-0011`) stay
+    /// bit-identical. Those values are not energy-conserving: `BrushedSteel` is upstream
+    /// brushed aluminium with diffuse 0.28 (directional albedo 1.055 at 0°, 525 nm),
+    /// `MachinedAluminum` has specular scale 1.0 and diffuse 0.24 (1.162). Correcting them
+    /// moves the E4 photometric presets and studies and is backlog `F38`.
+    #[must_use]
+    pub fn planar_legacy_material(self) -> TargetMaterial {
+        let mut m = self.to_target_material();
+        match self {
+            Self::BrushedSteel => {
+                m = TargetMaterial::brushed_metal_default();
+                m.name = "Brushed Steel Workpiece".into();
+                m.white_diffuse = Tagged::assumed(
+                    SpectralCurve::constant(0.28),
+                    Some("Diffuse brushed steel base reflectance".into()),
+                );
+            }
+            Self::MachinedAluminum => {
+                m.white_diffuse = Tagged::assumed(SpectralCurve::constant(0.24), None);
+                m.specular_scale = Tagged::assumed(1.0, None);
+            }
+            Self::AnodizedDark | Self::CeramicMatte | Self::GlossyGlass => {}
+        }
+        m
     }
 }
 
@@ -910,8 +955,8 @@ pub fn render_planar_image_photometric_with_diagnostics(
     let h = cache.height();
     let p_cfg = &cfg.photometric;
     let cam_spec = build_camera_spec(w, h, cache.intrinsics(), p_cfg);
-    let part_mat = p_cfg.part_material.to_target_material();
-    let table_mat = p_cfg.table_material.to_target_material();
+    let part_mat = p_cfg.part_material.planar_legacy_material();
+    let table_mat = p_cfg.table_material.planar_legacy_material();
 
     let layers =
         (!scene_shape.distractor_styles.is_empty()).then(|| build_photometric_layers(scene_shape));
