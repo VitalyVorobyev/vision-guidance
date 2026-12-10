@@ -9,10 +9,16 @@
 //!   source of the light rig ([`resolve_photometric_sources`]) so that each source carries its
 //!   own visibility, plus once for the room ambient. The camera's electrons per unit radiance
 //!   ([`CameraSpec::electrons_per_unit_radiance`]) are computed once per point and passed in.
-//!   Nothing of the physics is re-implemented here. A panel sample stands for its share of
-//!   the panel: its emitter radius is that of a disk of equal area (about 98 mm for 16
-//!   samples of the 0.8 × 0.6 m panel), so a glossy face mirrors a continuous panel; a convex
-//!   face still mirrors the 16 disks as separate spots.
+//!   Nothing of the physics is re-implemented here. The panel is not an area emitter
+//!   upstream: it is its stratified samples, each a point source whose emitter radius `r`
+//!   only widens the GGX lobe (`α_eff = √(α² + (δ/2)²)`, `δ = atan(r / d)`) while its
+//!   irradiance stays inverse-square, so the energy per sample is kept. Disks of the area of
+//!   a sample's share on a square grid cover only π/4 of the panel, and a convex glossy face
+//!   mirrored the 16 samples as separate spots (ripple 22 % on the housing's dome). The
+//!   emitter radius is therefore [`PANEL_DISK_SPREAD`] times that of the equal-area disk
+//!   (about 196 mm for 16 samples of the 0.8 × 0.6 m panel): neighbouring highlights overlap
+//!   (ripple 2 %), at the price of a mirrored panel about one sample spacing blurrier than
+//!   its true outline. A heuristic, not an area light (backlog `F40`).
 //! - **Sampling.** As in the lit model, a pixel whose sub-samples see one smooth surface is
 //!   shaded once, at its centre ray, and a pixel on a silhouette once per owner. To save
 //!   about half of the upstream evaluations, pixels between the nodes of a 2-pixel lattice
@@ -99,6 +105,11 @@ type Caster = (Vec<Vector3<f64>>, Vec<[u32; 3]>);
 
 /// Source group of the overhead panel rig ([`resolve_photometric_sources`]).
 const PANEL_GROUP: &str = "overhead_panel";
+/// Emitter radius of a panel sample over that of the disk of its equal share of the panel
+/// (see the module documentation). At 2 the 16 samples' highlights on the housing's dome
+/// merge: the peak-to-valley ripple of the highlight falls from 22 % (equal-area disks) to
+/// 2 % (`photometric_dome_highlight_has_no_sample_grid`).
+const PANEL_DISK_SPREAD: f64 = 2.0;
 /// Salt of the per-row readout streams.
 const READOUT_SALT: u64 = 0x454D_5641_1288;
 
@@ -152,8 +163,10 @@ impl PhotoFrame {
         world_se3_cam: &Isometry3<f64>,
     ) -> Self {
         let cam = build_camera_spec(r.cache.width(), r.cache.height(), r.cache.intrinsics(), cfg);
-        // A panel sample stands for its share of the panel: an emitter disk of equal area, so
-        // that a glossy workpiece mirrors one continuous panel instead of a grid of spots.
+        // A panel sample stands for its share of the panel: [`PANEL_DISK_SPREAD`] times the
+        // emitter disk of equal area, so that the neighbouring samples' lobes overlap and a
+        // glossy workpiece mirrors one continuous panel instead of a grid of spots. Upstream
+        // the disk only widens the GGX lobe; the irradiance stays that of a point source.
         let panel = cell.appearance().light.size_m;
         let panel_disk_mm = 1e3
             * (panel[0] * panel[1]
@@ -164,7 +177,8 @@ impl PhotoFrame {
             .into_iter()
             .map(|mut s| {
                 if s.group_id == PANEL_GROUP {
-                    s.emitter_radius_mm = s.emitter_radius_mm.max(panel_disk_mm);
+                    s.emitter_radius_mm =
+                        s.emitter_radius_mm.max(PANEL_DISK_SPREAD * panel_disk_mm);
                 }
                 let p = table_se3_world * Point3::from(s.position_world_m);
                 let a = table_se3_world.rotation * Vector3::from(s.aim_world);
