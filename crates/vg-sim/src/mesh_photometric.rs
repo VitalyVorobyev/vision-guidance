@@ -23,11 +23,17 @@
 //!   shaded once, at its centre ray, and a pixel on a silhouette once per owner. To save
 //!   about half of the upstream evaluations, pixels between the nodes of a 2-pixel lattice
 //!   interpolate the lattice's diffuse irradiance per unit reflectance and its specular term
-//!   when the neighbours lie on the same surface, at nearly the same depth, with normals
-//!   within half the material's specular lobe, and agree in value ([`shade_rows`]); the
-//!   reflectance itself (table texture, stripe markings) is evaluated per pixel. On the
-//!   housing showcase the lattice changes a mean of 0.005 grey levels and at most a few
-//!   levels at highlight edges, below the shot noise there.
+//!   when the neighbours lie on the same surface, at nearly the same depth, with half vectors
+//!   within a tenth of the effective lobe width (roughness and source size; a highlight peak
+//!   is cut by at most about 2 %, [`LATTICE_LOBE_FRACTION`]), and agree in value
+//!   ([`shade_rows`]); the reflectance itself (table texture, stripe markings) is evaluated
+//!   per pixel; the matte background uses a 4-pixel lattice. Measured against shading every
+//!   pixel, after the lens PSF and without clipping (`photometric_lattice_matches_exact_shading`,
+//!   8-bit grey levels of the default sensor): on the housing showcase view at 0.4 ms a mean
+//!   of 0.0021 levels and at most 0.63 (0.47 near image edges); at 2 ms a mean of 0.0061 and
+//!   at most 1.57 (72 pixels above one level), largest relative error 3.0 % where brighter
+//!   than 10 levels. One level is about 129 e⁻; the shot noise at full well (33 ke⁻, 255
+//!   levels) is about 182 e⁻, 1.4 levels, so the largest errors at 2 ms exceed it.
 //! - **Materials.** A workpiece's BRDF is the scene's [`PhotometricConfig::object_material`]
 //!   preset when one is set (conductor Fresnel `(n, k)`, GGX roughness, polarisation
 //!   factors), otherwise the Blender-convention dielectric the lit model uses
@@ -63,6 +69,7 @@
 //!   frame's generator in row order, so the rows can be read out in parallel and the image does
 //!   not depend on the thread count.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::slice;
 
@@ -636,15 +643,55 @@ fn build_light_maps(
     maps
 }
 
-/// Least cosine between the normals of a pixel and its lattice neighbours for interpolation
-/// on `m`: half the GGX `α = roughness²` of its specular lobe, at most
-/// [`LATTICE_MAX_NORMAL_RAD`].
-fn lattice_normal_cos(m: &TargetMaterial) -> f64 {
-    if m.specular_scale.value <= 0.0 {
-        return LATTICE_MAX_NORMAL_RAD.cos();
-    }
+/// GGX width of `m`'s specular lobe lit by a source of angular radius `half_angle_rad`: the
+/// upstream `TargetMaterial::ggx_alpha` (private upstream, mirrored here only to bound the
+/// lattice; the shading itself is upstream's): `roughness²` (roughness clamped to
+/// `0.02..=1`) widened in quadrature by half the angular radius (capped at 0.75 rad), at
+/// most 1.
+fn lobe_alpha(m: &TargetMaterial, half_angle_rad: f64) -> f64 {
     let rough = m.ggx_roughness.value.clamp(0.02, 1.0);
-    (0.5 * rough * rough).min(LATTICE_MAX_NORMAL_RAD).cos()
+    let base = rough * rough;
+    let half = (0.5 * half_angle_rad.max(0.0)).min(0.75);
+    (base * base + half * half).sqrt().min(1.0)
+}
+
+/// How far the half vectors at a pixel `at` may move for a lattice node to stand in for it
+/// (see [`LATTICE_LOBE_FRACTION`]).
+struct AngleTol {
+    /// The largest angle (radians) by which the half vector of any source may move.
+    tol: f64,
+    /// Distance to the nearest source (metres).
+    d_min: f64,
+    /// The least `|wi + wo| / 2` over the sources: a half vector moves by at most
+    /// `(|Δwi| + |Δwo|) / (2 · this)`.
+    bisector: f64,
+}
+
+/// The [`AngleTol`] of a pixel at `at`.
+fn lattice_angle_tol(photo: &PhotoFrame, at: &Located<'_>) -> AngleTol {
+    let m = at.material;
+    if m.specular_scale.value <= 0.0 {
+        return AngleTol {
+            tol: LATTICE_MAX_NORMAL_RAD,
+            d_min: f64::INFINITY,
+            bisector: 1.0,
+        };
+    }
+    // The narrowest lobe over the sources: the smallest angular radius `atan(r / d)`.
+    let (mut ratio, mut d_min, mut bisector) = (f64::INFINITY, f64::INFINITY, 1.0_f64);
+    for src in &photo.sources {
+        let to_src = Point3::from(src.position_world_m) - at.p_tab;
+        let d = to_src.norm().max(1e-6);
+        ratio = ratio.min(src.emitter_radius_mm.max(0.0) * 1e-3 / d);
+        d_min = d_min.min(d);
+        bisector = bisector.min(0.5 * (to_src / d + at.wo).norm());
+    }
+    let half = if ratio.is_finite() { ratio.atan() } else { 0.0 };
+    AngleTol {
+        tol: (LATTICE_LOBE_FRACTION * lobe_alpha(m, half)).min(LATTICE_MAX_NORMAL_RAD),
+        d_min,
+        bisector,
+    }
 }
 
 /// A shading-lattice sample of [`shade_rows`].
@@ -656,7 +703,10 @@ pub(super) struct Node {
     valid: bool,
     key: u32,
     z_cam: f64,
+    p_tab: Point3<f64>,
     n_tab: Vector3<f64>,
+    /// Unit direction to the camera.
+    wo: Vector3<f64>,
     /// Diffuse plus ambient photo-electrons per unit diffuse reflectance.
     g: f64,
     /// Specular photo-electrons.
@@ -667,8 +717,20 @@ pub(super) struct Node {
 
 /// Lattice neighbours are on one smooth surface: depth within this (metres) ...
 const LATTICE_DEPTH_TOL_M: f64 = 2e-3;
-/// ... and normals within half the GGX `α` of the material's specular lobe, at most 0.1 rad
-/// (about 6°): a mirror-like finish interpolates only across nearly flat regions.
+/// ... and, for a material with a specular lobe, the half vector of every source within
+/// this fraction of the lobe's GGX width `α_eff` (roughness widened by the source's angular
+/// size, [`lobe_alpha`] of the narrowest source) of the pixel's own: the normals' angle plus
+/// `(|Δwo| + |Δwi|) / |wi + wo|`, the most the bisector of the view direction `wo` and the
+/// direction to a source `wi` turns when they turn by `|Δwo|` (the angle between the view
+/// directions) and `|Δwi| ≤ atan(|Δp| / (d_min − |Δp|))`. The neighbour's specular then
+/// stands in for the pixel's even at the peak of the lobe: GGX
+/// `D(θ_h) / D(0) = 1 / (cos⁴θ_h (1 + tan²θ_h / α²)²) ≥ 1 / (1 + k²)²` for
+/// `tan θ_h ≤ k · α`, so a highlight peak on an interpolated pixel is cut by at most
+/// `1 − 1 / (1 + 0.1²)² ≈ 2 %` (to first order in the slowly varying Fresnel and geometry
+/// terms). Off the peak the value test below bounds the error: neighbours on a flank differ
+/// by far more than [`LATTICE_REL_TOL`].
+const LATTICE_LOBE_FRACTION: f64 = 0.1;
+/// At most 0.1 rad (about 6°), also the normal tolerance of a matte material.
 const LATTICE_MAX_NORMAL_RAD: f64 = 0.1;
 /// Triangles of one surface whose face normals are within about 18° share a pixel's shading.
 const PIXEL_NORMAL_COS: f64 = 0.95;
@@ -682,15 +744,32 @@ const LATTICE_REL_TOL: f64 = 0.005;
 const COARSE_PITCH: usize = 4;
 
 /// Whether a pixel at `at` may interpolate the lattice nodes `near`: all shaded exactly on its
-/// surface, within [`LATTICE_DEPTH_TOL_M`] of its depth, with normals close to its own
-/// ([`lattice_normal_cos`]), and agreeing within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`].
-fn lattice_agrees(near: &[Node], at: &Located<'_>) -> bool {
-    let cos_tol = lattice_normal_cos(at.material);
+/// surface, within [`LATTICE_DEPTH_TOL_M`] of its depth, with half vectors close to its own
+/// ([`LATTICE_LOBE_FRACTION`], [`lattice_angle_tol`]), and agreeing within
+/// [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`].
+fn lattice_agrees(photo: &PhotoFrame, near: &[Node], at: &Located<'_>) -> bool {
+    let AngleTol {
+        tol,
+        d_min,
+        bisector,
+    } = lattice_angle_tol(photo, at);
+    let specular = at.material.specular_scale.value > 0.0;
     let smooth = near.iter().all(|nd| {
-        nd.valid
-            && nd.key == at.key
-            && (nd.z_cam - at.z_cam).abs() <= LATTICE_DEPTH_TOL_M
-            && nd.n_tab.dot(&at.n_tab) >= cos_tol
+        nd.valid && nd.key == at.key && (nd.z_cam - at.z_cam).abs() <= LATTICE_DEPTH_TOL_M && {
+            let normal = nd.n_tab.angle(&at.n_tab);
+            let moved = if specular {
+                let dp = (nd.p_tab - at.p_tab).norm();
+                if d_min > dp && bisector > 0.05 {
+                    let source = (dp / (d_min - dp)).atan();
+                    (nd.wo.angle(&at.wo) + source) / (2.0 * bisector)
+                } else {
+                    std::f64::consts::PI
+                }
+            } else {
+                0.0
+            };
+            normal + moved <= tol
+        }
     });
     smooth && {
         let spread = |f: &dyn Fn(&Node) -> f64| {
@@ -718,8 +797,8 @@ fn lattice_agrees(near: &[Node], at: &Located<'_>) -> bool {
 /// share per unit reflectance and its specular (the reflectance itself, which carries the
 /// table texture and stripe markings, is evaluated at the pixel). A pixel is interpolated only
 /// when its two or four lattice neighbours were shaded exactly, belong to its surface, lie
-/// within [`LATTICE_DEPTH_TOL_M`] of its depth with normals close to its own
-/// ([`lattice_normal_cos`]), and agree within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`];
+/// within [`LATTICE_DEPTH_TOL_M`] of its depth with half vectors close to its own
+/// ([`LATTICE_LOBE_FRACTION`]), and agree within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`];
 /// otherwise it is shaded exactly too. The matte background (tabletop, floor, sky and
 /// platforms), whose light varies slowly, uses a coarser lattice: every [`COARSE_PITCH`]-th
 /// column and row of the band and the last ones, bilinear in between, under the same
@@ -839,7 +918,9 @@ pub(super) fn shade_rows(
                     valid: true,
                     key: at.key,
                     z_cam: at.z_cam,
+                    p_tab: at.p_tab,
                     n_tab: at.n_tab,
+                    wo: at.wo,
                     g,
                     s,
                     rho_white: at.material.white_diffuse.value.sample(photo.wavelength_nm),
@@ -889,7 +970,7 @@ pub(super) fn shade_rows(
                         k += 1;
                     }
                 }
-                out[i] = if lattice_agrees(&near, &at) {
+                out[i] = if lattice_agrees(photo, &near, &at) {
                     let g: f64 = near.iter().zip(&weight).map(|(nd, wt)| wt * nd.g).sum();
                     let s: f64 = near.iter().zip(&weight).map(|(nd, wt)| wt * nd.s).sum();
                     g * diffuse_reflectance(&at, photo.wavelength_nm) + s
@@ -911,7 +992,7 @@ pub(super) fn shade_rows(
                 }
             }
             let near = &near[..k];
-            out[i] = if lattice_agrees(near, &at) {
+            out[i] = if lattice_agrees(photo, near, &at) {
                 let inv = 1.0 / k as f64;
                 let g = near.iter().map(|nd| nd.g).sum::<f64>() * inv;
                 let s = near.iter().map(|nd| nd.s).sum::<f64>() * inv;
@@ -923,17 +1004,15 @@ pub(super) fn shade_rows(
     }
 }
 
-/// The 8-bit image of the photo-electrons `electrons` (row-major): thin-lens PSF at the
-/// frame's focus depth, then the EMVA 1288 readout of every pixel, row `y` drawing from the
-/// `y`-th stream forked from `rng`.
-pub(super) fn read_out(
+/// The photo-electrons `electrons` (row-major) blurred by the thin-lens PSF at the frame's
+/// focus depth (unchanged when the blur is off or below 0.05 px), on `threads` row bands.
+pub(super) fn blur<'e>(
     cache: &RayCache,
     cfg: &PhotometricConfig,
-    electrons: &[f64],
+    electrons: &'e [f64],
     info: &FrameInfo,
     threads: usize,
-    rng: &mut DeterministicRng,
-) -> Image<u8> {
+) -> Cow<'e, [f64]> {
     let (w, h) = (cache.width(), cache.height());
     let cam = build_camera_spec(w, h, cache.intrinsics(), cfg);
     let (sx, sy) = if cfg.enable_dof {
@@ -946,14 +1025,13 @@ pub(super) fn read_out(
     } else {
         (0.0, 0.0)
     };
-    let workers = if cfg!(target_arch = "wasm32") {
-        1
-    } else {
-        threads.clamp(1, h.max(1))
-    };
-    let blurred;
-    let signal = if sx > 0.05 || sy > 0.05 {
-        blurred = convolve_separable_aniso_banded(
+    if sx > 0.05 || sy > 0.05 {
+        let workers = if cfg!(target_arch = "wasm32") {
+            1
+        } else {
+            threads.clamp(1, h.max(1))
+        };
+        Cow::Owned(convolve_separable_aniso_banded(
             electrons,
             w,
             h,
@@ -961,11 +1039,31 @@ pub(super) fn read_out(
             sy,
             cam.dof_model.psf_kernel,
             workers,
-        );
-        &blurred[..]
+        ))
     } else {
-        electrons
+        Cow::Borrowed(electrons)
+    }
+}
+
+/// The 8-bit image of the photo-electrons `electrons` (row-major): thin-lens PSF at the
+/// frame's focus depth ([`blur`]), then the EMVA 1288 readout of every pixel, row `y` drawing
+/// from the `y`-th stream forked from `rng`.
+pub(super) fn read_out(
+    cache: &RayCache,
+    cfg: &PhotometricConfig,
+    electrons: &[f64],
+    info: &FrameInfo,
+    threads: usize,
+    rng: &mut DeterministicRng,
+) -> Image<u8> {
+    let (w, h) = (cache.width(), cache.height());
+    let cam = build_camera_spec(w, h, cache.intrinsics(), cfg);
+    let workers = if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        threads.clamp(1, h.max(1))
     };
+    let signal = blur(cache, cfg, electrons, info, threads);
     let streams: Vec<DeterministicRng> =
         (0..h).map(|y| rng.fork(READOUT_SALT ^ y as u64)).collect();
     let noise = cfg.enable_emva1288_noise;
@@ -987,4 +1085,99 @@ pub(super) fn read_out(
     });
     let data = bands.concat();
     Image::from_vec(w, h, data).expect("matching buffer size")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{cell, g7_camera, housing_scene, housing_view, photometric_cfg};
+    use super::*;
+    use crate::photometric::PhotometricLightRig;
+    use nalgebra::UnitQuaternion;
+
+    /// A pixel at the specular peak of one source whose two lattice neighbours have normals
+    /// tilted symmetrically by the most [`lattice_agrees`] accepts: the neighbours' mean
+    /// specular (upstream BRDF) is at most about 2 % below the pixel's, under the coaxial
+    /// ring (3 mm emitters, `α_eff ≈ α`) as under the panel. With the former tolerance
+    /// (half the roughness-only `α`, whatever the source) the coaxial peak was cut by a third.
+    #[test]
+    fn lattice_cuts_a_highlight_peak_by_at_most_two_percent() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let scene = housing_scene(&model, pose, false);
+        for rig in [
+            PhotometricLightRig::CoaxialRing,
+            PhotometricLightRig::OverheadPanel,
+        ] {
+            let mut cfg = photometric_cfg(false);
+            cfg.photometric.as_mut().unwrap().light_rig = rig;
+            let r = Renderer::new(&cache, &cfg);
+            let frame = r.build_frame(wc.render_context(), &cam, &scene);
+            let photo = frame.photo.as_ref().unwrap();
+            let obj = frame
+                .surfaces
+                .iter()
+                .position(|s| s.kind == SurfaceKind::Object)
+                .unwrap();
+            let material = &photo.materials[obj];
+            // A point 0.45 m along the optical axis, normal on the bisector of the view
+            // direction and the first source: the peak of that source's lobe.
+            let p_tab = frame.eye_tab + frame.tab_rot_cam * Vector3::new(0.0, 0.0, 0.45);
+            let wo = (frame.eye_tab - p_tab).normalize();
+            let wi = (Point3::from(photo.sources[0].position_world_m) - p_tab).normalize();
+            let n = (wi + wo).normalize();
+            let axis = nalgebra::Unit::new_normalize(n.cross(&Vector3::x()));
+            let at = |n_tab: Vector3<f64>| Located {
+                key: obj as u32,
+                p_tab,
+                n_tab,
+                wo,
+                z_cam: 0.45,
+                cos_cam: 1.0,
+                white: 1.0,
+                material,
+                receiver: Receiver::None,
+            };
+            let tilt = |t: f64| UnitQuaternion::from_axis_angle(&axis, t) * n;
+            let node = |n_tab: Vector3<f64>| Node {
+                done: true,
+                valid: true,
+                key: obj as u32,
+                z_cam: 0.45,
+                p_tab,
+                n_tab,
+                wo,
+                g: 1.0,
+                s: 1.0,
+                rho_white: 1.0,
+            };
+            let accepts = |t: f64| lattice_agrees(photo, &[node(tilt(t)), node(tilt(-t))], &at(n));
+            assert!(accepts(0.0));
+            // The largest accepted tilt, to 1 µrad.
+            let (mut lo, mut hi) = (0.0, 0.2);
+            assert!(!accepts(hi));
+            while hi - lo > 1e-6 {
+                let mid = 0.5 * (lo + hi);
+                if accepts(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let specular = |n_tab: Vector3<f64>| photo.radiance(&at(n_tab), &[]).1;
+            let cut = |t: f64| 1.0 - 0.5 * (specular(tilt(t)) + specular(tilt(-t))) / specular(n);
+            let rough = material.ggx_roughness.value;
+            let former = 0.5 * rough * rough;
+            println!(
+                "{rig:?}: largest accepted tilt {:.2} mrad, peak cut {:.2} %; at the former \
+                 tolerance ({:.2} mrad) {:.1} %",
+                1e3 * lo,
+                100.0 * cut(lo),
+                1e3 * former,
+                100.0 * cut(former)
+            );
+            assert!(lo > 0.0, "{rig:?}: nothing interpolates");
+            assert!(cut(lo) <= 0.021, "{rig:?}: peak cut {}", cut(lo));
+        }
+    }
 }

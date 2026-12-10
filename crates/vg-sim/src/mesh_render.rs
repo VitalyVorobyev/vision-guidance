@@ -2290,11 +2290,11 @@ mod tests {
     use vg_core::{ObjectMaterial, ObjectSymmetry, WorkpieceAssetId};
 
     /// The G7 wrist camera: the workcell's eye-in-hand lens at 640 × 480.
-    fn g7_camera() -> CameraParams {
+    pub(super) fn g7_camera() -> CameraParams {
         default_camera_params(1040.0, [640, 480])
     }
 
-    fn cell() -> Workcell {
+    pub(super) fn cell() -> Workcell {
         Workcell::new(&Default::default()).unwrap()
     }
 
@@ -3525,14 +3525,18 @@ mod tests {
     }
 
     /// The turned housing on its 240 mm dark platform, tilted 5°, from 0.45 m.
-    fn housing_view(wc: &Workcell) -> (ObjectModel, Isometry3<f64>, Isometry3<f64>) {
+    pub(super) fn housing_view(wc: &Workcell) -> (ObjectModel, Isometry3<f64>, Isometry3<f64>) {
         let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing).clone();
         let pose = object_pose(wc, 5.0, 20.0);
         let cam = camera_over(&(pose * model.center_obj_m()), 0.45);
         (model, pose, cam)
     }
 
-    fn housing_scene(model: &ObjectModel, pose: Isometry3<f64>, shadows: bool) -> MeshScene<'_> {
+    pub(super) fn housing_scene(
+        model: &ObjectModel,
+        pose: Isometry3<f64>,
+        shadows: bool,
+    ) -> MeshScene<'_> {
         MeshScene {
             objects: vec![MeshInstance::new(model, pose)],
             platforms: vec![(
@@ -3551,7 +3555,7 @@ mod tests {
 
     /// Photometric settings of the housing showcase: machined aluminium under the overhead
     /// panel, focused at the stand-off.
-    fn photometric_cfg(noise: bool) -> MeshRenderConfig {
+    pub(super) fn photometric_cfg(noise: bool) -> MeshRenderConfig {
         MeshRenderConfig {
             photometric: Some(PhotometricConfig {
                 object_material: Some(
@@ -3621,26 +3625,51 @@ mod tests {
         }
     }
 
-    /// The shading lattice stays within a few grey levels of shading every pixel exactly: on
-    /// the housing showcase view (workpiece, platform and table) and on the overhead view of
-    /// the dome and the snowflake, where the matte background on the coarse 4-pixel lattice
-    /// (tabletop, floor, platforms) fills most of the frame.
+    /// The shading lattice against shading every pixel exactly, compared after the lens PSF
+    /// and without clipping at full well, in 8-bit grey levels of the default sensor: on the
+    /// housing showcase view (workpiece, platform and table) at the default 2 ms and at the
+    /// preset's 0.4 ms exposure, under the coaxial ring (3 mm emitters: the narrowest
+    /// specular lobes, `α_eff ≈ α`), and on the overhead view of the dome and the snowflake,
+    /// where the matte background on the coarse 4-pixel lattice (tabletop, floor, platforms)
+    /// fills most of the frame. Separately bounded: pixels near image edges (within 2 px of an
+    /// exact-image gradient of at least 6 grey levels per pixel, the tracker's
+    /// `min_gradient`), where the tracker samples.
     #[test]
     fn photometric_lattice_matches_exact_shading() {
-        let cfg = photometric_cfg(false);
-        let check = |name: &str,
+        struct Case<'a> {
+            name: &'a str,
+            exposure_ms: f64,
+            rig: crate::photometric::PhotometricLightRig,
+            /// Bounds: mean and max error over the frame, pixels off by more than a level,
+            /// max error near edges (grey levels), largest relative error where the exact
+            /// image is brighter than 10 levels.
+            mean: f64,
+            max: f64,
+            over: usize,
+            edge_max: f64,
+            rel: f64,
+        }
+        let check = |case: &Case<'_>,
                      cache: &RayCache,
                      ctx: &CellRenderContext,
                      cam: &Isometry3<f64>,
                      scene: &MeshScene<'_>|
          -> f64 {
+            let mut cfg = photometric_cfg(false);
+            let p_cfg = cfg.photometric.as_mut().unwrap();
+            p_cfg.exposure_ms = case.exposure_ms;
+            p_cfg.light_rig = case.rig;
+            let p_cfg = p_cfg.clone();
             let (w, h) = (cache.width(), cache.height());
             let r = Renderer::new(cache, &cfg);
             let mut exact_r = Renderer::new(cache, &cfg);
             exact_r.photo_exact = true;
             let frame = r.build_frame(ctx, cam, scene);
-            let lattice = r.render_frame(&frame);
-            let exact = exact_r.render_frame(&frame);
+            let info = photometric::FrameInfo::of(scene, cam);
+            let lattice =
+                photometric::blur(cache, &p_cfg, &r.render_frame(&frame), &info, 0).into_owned();
+            let exact = photometric::blur(cache, &p_cfg, &exact_r.render_frame(&frame), &info, 0)
+                .into_owned();
             // Share of pixels whose first sub-sample sees the matte background.
             let mut out = vec![0.0; w * h];
             let mut scratch = BandScratch::default();
@@ -3655,42 +3684,128 @@ mod tests {
                 })
                 .count() as f64
                 / (w * h) as f64;
-            // Photo-electrons per 8-bit grey level of the default sensor, compared below full
-            // well.
-            let spec = crate::photometric::build_camera_spec(
-                w,
-                h,
-                cache.intrinsics(),
-                cfg.photometric.as_ref().unwrap(),
-            );
+            // Photo-electrons per 8-bit grey level of the default sensor.
+            let spec = crate::photometric::build_camera_spec(w, h, cache.intrinsics(), &p_cfg);
             let per_level = 4095.0 / 255.0 / spec.gain_dn_per_e.value;
             let full = spec.full_well_e.value;
             let levels: Vec<f64> = lattice
                 .iter()
                 .zip(&exact)
-                .map(|(a, b)| (a.min(full) - b.min(full)).abs() / per_level)
+                .map(|(a, b)| (a - b).abs() / per_level)
+                .collect();
+            // Edge pixels: the exact image as the sensor clips it, central differences.
+            let grey = |i: usize| exact[i].min(full) / per_level;
+            let mut strong = vec![false; w * h];
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let i = y * w + x;
+                    let gx = 0.5 * (grey(i + 1) - grey(i - 1));
+                    let gy = 0.5 * (grey(i + w) - grey(i - w));
+                    strong[i] = gx.hypot(gy) >= 6.0;
+                }
+            }
+            let near_edge = |i: usize| {
+                let (x, y) = (i % w, i / w);
+                (y.saturating_sub(2)..(y + 3).min(h))
+                    .any(|yy| (x.saturating_sub(2)..(x + 3).min(w)).any(|xx| strong[yy * w + xx]))
+            };
+            let edge: Vec<f64> = (0..w * h)
+                .filter(|&i| near_edge(i))
+                .map(|i| levels[i])
                 .collect();
             let mean = levels.iter().sum::<f64>() / levels.len() as f64;
             let max = levels.iter().copied().fold(0.0, f64::max);
             let over = levels.iter().filter(|&&l| l > 1.0).count();
+            let edge_max = edge.iter().copied().fold(0.0, f64::max);
+            let edge_mean = edge.iter().sum::<f64>() / edge.len().max(1) as f64;
+            let peak = exact.iter().copied().fold(0.0, f64::max) / per_level;
+            // Relative error where the exact image is brighter than 10 grey levels.
+            let rel = levels
+                .iter()
+                .zip(&exact)
+                .filter(|&(_, &e)| e >= 10.0 * per_level)
+                .map(|(l, &e)| l * per_level / e)
+                .fold(0.0, f64::max);
             println!(
-                "{name}: background {:.1} % of pixels; lattice vs exact: mean {mean:.4} levels, \
-                 max {max:.2}, {over} pixels off by more than a level",
-                100.0 * background
+                "{}: background {:.1} % of pixels; lattice vs exact after the PSF, unclipped: \
+                 mean {mean:.4} levels, max {max:.2}, {over} pixels off by more than a level; \
+                 {} edge pixels: mean {edge_mean:.4}, max {edge_max:.2}; brightest pixel \
+                 {peak:.0} levels; largest relative error above 10 levels {:.2} %",
+                case.name,
+                100.0 * background,
+                edge.len(),
+                100.0 * rel,
             );
-            assert!(mean < 0.02, "{name}: mean {mean}");
-            assert!(max < 10.0, "{name}: max {max}");
-            assert!(over < 500, "{name}: {over} pixels off by more than a level");
+            assert!(mean < case.mean, "{}: mean {mean}", case.name);
+            assert!(max < case.max, "{}: max {max}", case.name);
+            assert!(
+                over <= case.over,
+                "{}: {over} pixels off by more than a level",
+                case.name
+            );
+            assert!(!edge.is_empty(), "{}: no edge pixels", case.name);
+            assert!(
+                edge_max < case.edge_max,
+                "{}: edge max {edge_max}",
+                case.name
+            );
+            assert!(rel < case.rel, "{}: relative {rel}", case.name);
             background
         };
+        use crate::photometric::PhotometricLightRig::{CoaxialRing, OverheadPanel};
         let wc = cell();
         let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
         let (model, pose, cam) = housing_view(&wc);
         let scene = housing_scene(&model, pose, true);
-        check("housing", &cache, wc.render_context(), &cam, &scene);
+        // Bounds about 1.5 times the errors measured on 2026-12-10 (in brackets).
+        for case in [
+            Case {
+                name: "housing, panel, 2 ms",
+                exposure_ms: 2.0,
+                rig: OverheadPanel,
+                mean: 0.01,    // 0.0061
+                max: 2.5,      // 1.57
+                over: 120,     // 72
+                edge_max: 2.0, // 1.26
+                rel: 0.045,    // 3.0 %
+            },
+            Case {
+                name: "housing, panel, 0.4 ms",
+                exposure_ms: 0.4,
+                rig: OverheadPanel,
+                mean: 0.004,   // 0.0021
+                max: 1.0,      // 0.63
+                over: 5,       // 0
+                edge_max: 0.8, // 0.47
+                rel: 0.04,     // 2.5 %
+            },
+            // The coaxial highlights reach about 40,000 levels (160 times full well), so the
+            // absolute errors are large where the sensor clips; the relative bound is the test.
+            Case {
+                name: "housing, coaxial ring, 0.4 ms",
+                exposure_ms: 0.4,
+                rig: CoaxialRing,
+                mean: 0.06,     // 0.0362
+                max: 1000.0,    // 647
+                over: 1200,     // 801
+                edge_max: 40.0, // 24.7
+                rel: 0.04,      // 2.7 %
+            },
+        ] {
+            check(&case, &cache, wc.render_context(), &cam, &scene);
+        }
         let view = arm_view();
         let background = check(
-            "overhead",
+            &Case {
+                name: "overhead, panel, 2 ms",
+                exposure_ms: 2.0,
+                rig: OverheadPanel,
+                mean: 0.004,   // 0.0020
+                max: 1.5,      // 0.98
+                over: 5,       // 0
+                edge_max: 1.5, // 0.98
+                rel: 0.03,     // 1.8 %
+            },
             &view.cache,
             view.wc.render_context(),
             &view.cam,
