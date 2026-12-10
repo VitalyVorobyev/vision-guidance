@@ -1052,6 +1052,7 @@ export default {
             "n_masked": 0,
             "tool_err_deg": 118.02535745263901,
             "tool_err_mm": 578.3442138940073,
+            "true_hidden_fraction": 0.0,
             "visible_fraction": 1.0
           },
           "track_state": "tracked",
@@ -1287,6 +1288,7 @@ export default {
             "n_masked": 0,
             "tool_err_deg": 117.06340656804865,
             "tool_err_mm": 574.8490449494727,
+            "true_hidden_fraction": 0.0,
             "visible_fraction": 1.0
           },
           "track_state": "tracked",
@@ -1417,6 +1419,7 @@ export default {
             "n_masked": 182,
             "tool_err_deg": 9.986771295370122,
             "tool_err_mm": 49.30421881288031,
+            "true_hidden_fraction": 0.5050505050505051,
             "visible_fraction": 0.38926174496644295
           },
           "track_state": "lost"
@@ -1738,9 +1741,13 @@ export default {
       "guide": true,
       "hidden_at_end": true,
       "last_visible_s": 2.47,
+      "mask_false_fraction": 0.20096930533117932,
+      "mask_recall": 1.0,
+      "mask_score": {"n_masked":3095,"n_masked_true_hidden":2473,"n_samples":14256,"n_true_hidden":2473},
       "measured": {
         "nees_6": 0.38133259470080416,
         "nees_pos": 0.14488135270055283,
+        "nees_pos_filter": 1.6679143327146055,
         "pos_mm": 0.11953061922212876,
         "rot_deg": 0.018679692107055338,
         "sigma_pos_mm": [0.4233725518186378,0.436588380646907,0.33165934216627485],
@@ -1750,11 +1757,16 @@ export default {
       },
       "object_se3_tool": {"rotation":[1.0,0.0,0.0,6.123233995736766e-17],"translation":[0.0,0.0,0.1]},
       "plate_half_extents_mm": [100.0,80.0,3.0],
+      "predicted_hidden_fraction_end": 0.8282828282828283,
       "px_per_mm": 3.211764705882353,
       "range_m": 0.85,
       "resolution": [1920,1200],
       "tool0_se3_plate": {"rotation":[0.0,0.0,0.0,1.0],"translation":[0.0,0.0,0.003]},
       "tool0_se3_tool": {"rotation":[0.0,0.0,0.0,1.0],"translation":[0.0,0.0,0.006]},
+      "true_blind_after_lock": 5,
+      "true_blind_fraction": 0.10416666666666667,
+      "true_hidden_at_end": true,
+      "true_hidden_fraction_end": 0.7138047138047138,
       "true_world_se3_camera": {
         "rotation": [-0.6963642403200189,0.696364240320019,-0.12278780396897292,0.12278780396897288],
         "translation": [-0.7826171218063902,-0.13330000004629186,0.9366387276406817]
