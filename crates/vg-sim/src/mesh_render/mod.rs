@@ -94,7 +94,6 @@ use crate::mesh_occluders::{
 use crate::photometric::PhotometricConfig;
 use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, SUBPIXEL_TILE_PX, Shading};
 
-#[path = "mesh_photometric.rs"]
 mod photometric;
 
 /// Sub-sample owner marker: no primitive.
