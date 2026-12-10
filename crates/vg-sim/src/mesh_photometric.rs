@@ -650,6 +650,8 @@ fn lattice_normal_cos(m: &TargetMaterial) -> f64 {
 /// A shading-lattice sample of [`shade_rows`].
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Node {
+    /// The pixel was shaded on the lattice (exactly, or per owner on a silhouette).
+    done: bool,
     /// Shaded exactly on one owner, with a non-zero diffuse reflectance.
     valid: bool,
     key: u32,
@@ -675,6 +677,34 @@ const PIXEL_NORMAL_COS: f64 = 0.95;
 /// grey level of the default sensor is about 16 e⁻).
 const LATTICE_ABS_TOL_E: f64 = 64.0;
 const LATTICE_REL_TOL: f64 = 0.005;
+/// Pitch (pixels) of the coarse lattice of the matte background: tabletop, floor, sky and
+/// platforms.
+const COARSE_PITCH: usize = 4;
+
+/// Whether a pixel at `at` may interpolate the lattice nodes `near`: all shaded exactly on its
+/// surface, within [`LATTICE_DEPTH_TOL_M`] of its depth, with normals close to its own
+/// ([`lattice_normal_cos`]), and agreeing within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`].
+fn lattice_agrees(near: &[Node], at: &Located<'_>) -> bool {
+    let cos_tol = lattice_normal_cos(at.material);
+    let smooth = near.iter().all(|nd| {
+        nd.valid
+            && nd.key == at.key
+            && (nd.z_cam - at.z_cam).abs() <= LATTICE_DEPTH_TOL_M
+            && nd.n_tab.dot(&at.n_tab) >= cos_tol
+    });
+    smooth && {
+        let spread = |f: &dyn Fn(&Node) -> f64| {
+            let (lo, hi) = near
+                .iter()
+                .map(f)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                    (a.min(v), b.max(v))
+                });
+            hi - lo <= LATTICE_ABS_TOL_E.max(LATTICE_REL_TOL * hi.abs())
+        };
+        spread(&|nd| nd.g * nd.rho_white) && spread(&|nd| nd.s)
+    }
+}
 
 /// Photo-electrons of the image rows `rows` into `out`, from their sub-sample owners `ids`.
 ///
@@ -690,8 +720,11 @@ const LATTICE_REL_TOL: f64 = 0.005;
 /// when its two or four lattice neighbours were shaded exactly, belong to its surface, lie
 /// within [`LATTICE_DEPTH_TOL_M`] of its depth with normals close to its own
 /// ([`lattice_normal_cos`]), and agree within [`LATTICE_ABS_TOL_E`] or [`LATTICE_REL_TOL`];
-/// otherwise it is shaded exactly too. With `exact`, every pixel is shaded exactly (the
-/// grouping of smooth triangles still applies).
+/// otherwise it is shaded exactly too. The matte background (tabletop, floor, sky and
+/// platforms), whose light varies slowly, uses a coarser lattice: every [`COARSE_PITCH`]-th
+/// column and row of the band and the last ones, bilinear in between, under the same
+/// conditions. With `exact`, every pixel is shaded exactly (the grouping of smooth triangles
+/// still applies).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shade_rows(
     r: &Renderer<'_>,
@@ -766,6 +799,19 @@ pub(super) fn shade_rows(
     };
     let lattice_row = |ly: usize| exact || ly.is_multiple_of(2) || ly + 1 == n_rows;
     let lattice_col = |x: usize| exact || x.is_multiple_of(2) || x + 1 == w;
+    // The matte background and its coarse lattice (a subset of the fine one).
+    let coarse_owner = |id: u32| {
+        id == NO_HIT
+            || frame.surfaces[frame.prims[id as usize].surface].kind == SurfaceKind::Platform
+    };
+    let coarse_span = |v: usize, n: usize| -> (usize, usize) {
+        if v.is_multiple_of(COARSE_PITCH) || v + 1 == n {
+            (v, v)
+        } else {
+            let a = v - v % COARSE_PITCH;
+            (a, (a + COARSE_PITCH).min(n - 1))
+        }
+    };
     nodes.clear();
     nodes.resize(w * n_rows, Node::default());
     // The lattice, shaded exactly.
@@ -774,13 +820,22 @@ pub(super) fn shade_rows(
             let i = ly * w + x;
             let Some(id) = owner(i) else {
                 out[i] = mixed(i);
+                nodes[i].done = true;
                 continue;
             };
+            if !exact
+                && coarse_owner(id)
+                && (coarse_span(ly, n_rows).0 != ly || coarse_span(x, w).0 != x)
+            {
+                continue;
+            }
             let at = photo.locate(frame, id, rays[i][0], rays[i][1]);
             let (e, g, s) = photo.shade(frame, &at);
             out[i] = e;
+            nodes[i].done = true;
             if let Some(g) = g {
                 nodes[i] = Node {
+                    done: true,
                     valid: true,
                     key: at.key,
                     z_cam: at.z_cam,
@@ -797,6 +852,7 @@ pub(super) fn shade_rows(
     }
     // Between the lattice points.
     let mut near = [Node::default(); 4];
+    let mut weight = [0.0_f64; 4];
     for ly in 0..n_rows {
         let ys: &[usize] = if lattice_row(ly) {
             &[ly][..]
@@ -804,15 +860,44 @@ pub(super) fn shade_rows(
             &[ly - 1, ly + 1][..]
         };
         for x in 0..w {
-            if lattice_row(ly) && lattice_col(x) {
+            let i = ly * w + x;
+            if nodes[i].done {
                 continue;
             }
-            let i = ly * w + x;
             let Some(id) = owner(i) else {
                 out[i] = mixed(i);
                 continue;
             };
             let at = photo.locate(frame, id, rays[i][0], rays[i][1]);
+            if coarse_owner(id) {
+                // Bilinear on the coarse lattice.
+                let (y0, y1) = coarse_span(ly, n_rows);
+                let (x0, x1) = coarse_span(x, w);
+                let frac = |v: usize, a: usize, b: usize| {
+                    if b == a {
+                        0.0
+                    } else {
+                        (v - a) as f64 / (b - a) as f64
+                    }
+                };
+                let (ty, tx) = (frac(ly, y0, y1), frac(x, x0, x1));
+                let mut k = 0;
+                for (yy, wy) in [(y0, 1.0 - ty), (y1, ty)] {
+                    for (xx, wx) in [(x0, 1.0 - tx), (x1, tx)] {
+                        near[k] = nodes[yy * w + xx];
+                        weight[k] = wy * wx;
+                        k += 1;
+                    }
+                }
+                out[i] = if lattice_agrees(&near, &at) {
+                    let g: f64 = near.iter().zip(&weight).map(|(nd, wt)| wt * nd.g).sum();
+                    let s: f64 = near.iter().zip(&weight).map(|(nd, wt)| wt * nd.s).sum();
+                    g * diffuse_reflectance(&at, photo.wavelength_nm) + s
+                } else {
+                    photo.shade(frame, &at).0
+                };
+                continue;
+            }
             let xs: &[usize] = if lattice_col(x) {
                 &[x][..]
             } else {
@@ -826,26 +911,7 @@ pub(super) fn shade_rows(
                 }
             }
             let near = &near[..k];
-            let cos_tol = lattice_normal_cos(at.material);
-            let smooth = near.iter().all(|nd| {
-                nd.valid
-                    && nd.key == at.key
-                    && (nd.z_cam - at.z_cam).abs() <= LATTICE_DEPTH_TOL_M
-                    && nd.n_tab.dot(&at.n_tab) >= cos_tol
-            });
-            let agree = smooth && {
-                let spread = |f: &dyn Fn(&Node) -> f64| {
-                    let (lo, hi) = near
-                        .iter()
-                        .map(f)
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
-                            (a.min(v), b.max(v))
-                        });
-                    hi - lo <= LATTICE_ABS_TOL_E.max(LATTICE_REL_TOL * hi.abs())
-                };
-                spread(&|nd| nd.g * nd.rho_white) && spread(&|nd| nd.s)
-            };
-            out[i] = if agree {
+            out[i] = if lattice_agrees(near, &at) {
                 let inv = 1.0 / k as f64;
                 let g = near.iter().map(|nd| nd.g).sum::<f64>() * inv;
                 let s = near.iter().map(|nd| nd.s).sum::<f64>() * inv;
