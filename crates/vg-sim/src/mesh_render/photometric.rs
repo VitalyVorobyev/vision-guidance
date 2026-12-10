@@ -85,9 +85,10 @@ use nalgebra::{Isometry3, Matrix3, Point3, Vector3};
 use vg_core::{DepthRaster, DeterministicRng, RasterIntrinsics};
 use vision_metrology::Image;
 
+use super::shadow::{run_workers, shadow_lights};
 use super::{
     Frame, Geom, MAX_SUPERSAMPLE, MeshScene, NO_HIT, Renderer, Surface, SurfaceKind, look_at,
-    platform_faces, run_workers, shadow_lights, surface_hit,
+    platform_faces, surface_hit,
 };
 use crate::lighting::CellRenderContext;
 use crate::photometric::{
