@@ -27,14 +27,23 @@
 use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    AssumedCalibration, CameraCalibration, DepthRaster, LINE_OF_SIGHT_END_CLEARANCE_M,
-    ModelEdgeSample, ObjectModel, ObjectProposal, ObjectTrackState, Occluders,
-    visible_model_edge_samples,
+    AssumedCalibration, CameraCalibration, DepthRaster, LINE_OF_SIGHT_END_CLEARANCE_M, ObjectModel,
+    ObjectProposal, ObjectTrackState, Occluders,
 };
 use vision_metrology::Image;
 
 use crate::error::Result;
 use crate::util::upper_median_in_place;
+
+mod covariance;
+mod edges;
+
+pub use covariance::covariance_about_object_origin;
+use covariance::{ModelTolerance, floor_covariance, widen};
+use edges::{
+    Sample, expected_polarity, image_normal, pixel_jacobian, search_normal, visible_samples_masked,
+    with_polarity,
+};
 
 /// Tuning of the edge tracker and detector.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -311,179 +320,11 @@ impl ObjectDetectOutcome {
 /// evaluation's truth-side scoring).
 pub(crate) use vg_core::CameraProjection as Cam;
 
-/// Pixel Jacobian `∂u/∂X_c` (2×3) of `cam` at the camera-frame point `p`, by central
-/// differences.
-fn pixel_jacobian(cam: &Cam, p: &Vector3<f64>) -> Option<[[f64; 3]; 2]> {
-    let h = 1e-6 * p.z.max(0.05);
-    let mut j = [[0.0; 3]; 2];
-    for k in 0..3 {
-        let mut e = Vector3::zeros();
-        e[k] = h;
-        let a = cam.project(&(p + e))?;
-        let b = cam.project(&(p - e))?;
-        j[0][k] = (a[0] - b[0]) / (2.0 * h);
-        j[1][k] = (a[1] - b[1]) / (2.0 * h);
-    }
-    Some(j)
-}
-
-// ------------------------------------------------------------------------------------------
-// Image helpers
-
-fn bilinear(img: &Image<u8>, x: f64, y: f64) -> Option<f64> {
-    let (w, h) = (img.width(), img.height());
-    #[allow(clippy::cast_precision_loss)]
-    if x < 0.0 || y < 0.0 || x > (w - 1) as f64 || y > (h - 1) as f64 {
-        return None;
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
-    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-    #[allow(clippy::cast_precision_loss)]
-    let (fx, fy) = (x - x0 as f64, y - y0 as f64);
-    let d = img.data();
-    let p = |xx: usize, yy: usize| f64::from(d[yy * w + xx]);
-    Some(
-        (p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx) * (1.0 - fy)
-            + (p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx) * fy,
-    )
-}
-
-/// Gradient extrema along `n` through `u0`: up to three `(offset_px, strength)` candidates.
-fn search_normal(
-    img: &Image<u8>,
-    u0: [f64; 2],
-    n: [f64; 2],
-    radius: f64,
-    min_grad: f64,
-) -> Vec<(f64, f64)> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let r = radius.ceil() as usize + 1;
-    let t = [-n[1], n[0]];
-    let mut prof = Vec::with_capacity(2 * r + 1);
-    for i in 0..=(2 * r) {
-        #[allow(clippy::cast_precision_loss)]
-        let s = i as f64 - r as f64;
-        let mut acc = 0.0;
-        for k in [-1.0, 0.0, 1.0] {
-            match bilinear(
-                img,
-                u0[0] + s * n[0] + k * t[0],
-                u0[1] + s * n[1] + k * t[1],
-            ) {
-                Some(v) => acc += v,
-                None => return Vec::new(),
-            }
-        }
-        prof.push(acc / 3.0);
-    }
-    let g: Vec<f64> = (1..prof.len() - 1)
-        .map(|i| 0.5 * (prof[i + 1] - prof[i - 1]))
-        .collect();
-    let mut cands = Vec::new();
-    for i in 1..g.len().saturating_sub(1) {
-        let (a, b, c) = (g[i - 1].abs(), g[i].abs(), g[i + 1].abs());
-        if b >= min_grad && b >= a && b > c {
-            let denom = a - 2.0 * b + c;
-            let delta = if denom.abs() > 1e-12 {
-                (0.5 * (a - c) / denom).clamp(-0.5, 0.5)
-            } else {
-                0.0
-            };
-            // g[i] sits at profile index i + 1, i.e. offset (i + 1) − r.
-            #[allow(clippy::cast_precision_loss)]
-            let off = (i + 1) as f64 - r as f64 + delta;
-            if off.abs() <= radius {
-                cands.push((off, g[i]));
-            }
-        }
-    }
-    cands.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
-    cands.truncate(3);
-    cands
-}
-
-// ------------------------------------------------------------------------------------------
-// Edge sampling
-
-/// A model-edge sample (object frame; `vg_core::model_edges`).
-type Sample = ModelEdgeSample;
-
-/// Expected sign of the intensity derivative along the image normal `n` at `xc` (`+1` when
-/// the bright side lies along `+n`), or `None` for edges without a known polarity.
-fn expected_polarity(
-    cam: &Cam,
-    xc: &Vector3<f64>,
-    bright_c: Option<Vector3<f64>>,
-    u: [f64; 2],
-    n: [f64; 2],
-) -> Option<f64> {
-    let b = bright_c?;
-    let v = cam.project(&(xc + b * 0.5e-3))?;
-    let d = n[0] * (v[0] - u[0]) + n[1] * (v[1] - u[1]);
-    (d.abs() > 1e-6).then_some(d.signum())
-}
-
-/// Keep only candidates whose gradient sign matches the expected polarity.
-fn with_polarity(cands: Vec<(f64, f64)>, polarity: Option<f64>) -> Vec<(f64, f64)> {
-    match polarity {
-        Some(sign) => cands.into_iter().filter(|c| c.1 * sign > 0.0).collect(),
-        None => cands,
-    }
-}
-
 fn skew_mul(v: &Vector3<f64>, row: &[f64; 3]) -> [f64; 3] {
     // row · (−[v]×) = (v × row)ᵀ … returned as the coefficients on δθ.
     let r = Vector3::new(row[0], row[1], row[2]);
     let c = v.cross(&r);
     [c.x, c.y, c.z]
-}
-
-/// Visible edge samples of `model` at `cam_se3_obj` (at most about `cfg.max_samples`, see
-/// [`visible_model_edge_samples`]) without the samples a predicted occluder of `mask` hides,
-/// the count of kept samples inside the image, and the projections of the masked samples
-/// (`mask = None`: nothing is masked).
-fn visible_samples_masked(
-    model: &ObjectModel,
-    cam: &Cam,
-    cam_se3_obj: &Isometry3<f64>,
-    cfg: &ObjectTrackerConfig,
-    mask: Option<&OcclusionMask>,
-) -> (Vec<Sample>, usize, Vec<[f64; 2]>) {
-    let mask_rad = mask.map_or(0.0, |m| m.margin_px / cam.focal_px());
-    let to_cam =
-        |p: &Vector3<f64>| cam_se3_obj.transform_vector(p) + cam_se3_obj.translation.vector;
-    let mut masked = Vec::new();
-    let mut in_image = 0;
-    let mut out = visible_model_edge_samples(
-        model,
-        cam,
-        cam_se3_obj,
-        cfg.sample_spacing_px,
-        cfg.max_samples,
-    );
-    out.retain(|s| {
-        let xc = to_cam(&s.x_obj);
-        if let Some(m) = mask
-            && m.occluders.blocks_line_of_sight(
-                &Point3::origin(),
-                &Point3::from(xc),
-                m.margin_m,
-                mask_rad,
-                LINE_OF_SIGHT_END_CLEARANCE_M,
-            )
-        {
-            if let Some(u) = cam.project(&xc) {
-                masked.push(u);
-            }
-            return false;
-        }
-        if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
-            in_image += 1;
-        }
-        true
-    });
-    (out, in_image, masked)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -494,22 +335,6 @@ struct Measured {
     u0: [f64; 2],
     normal: [f64; 2],
     cands: Vec<(f64, f64)>,
-}
-
-fn image_normal(
-    cam: &Cam,
-    xc: &Vector3<f64>,
-    tangent_c: &Vector3<f64>,
-) -> Option<([f64; 2], [f64; 2])> {
-    let u = cam.project(xc)?;
-    let step = 1e-3 / tangent_c.norm().max(1e-12);
-    let v = cam.project(&(xc + tangent_c * step))?;
-    let (tx, ty) = (v[0] - u[0], v[1] - u[1]);
-    let l = tx.hypot(ty);
-    if l < 1e-9 {
-        return None;
-    }
-    Some((u, [-ty / l, tx / l]))
 }
 
 fn apply_left(t: &Isometry3<f64>, d: &Vector6<f64>) -> Isometry3<f64> {
@@ -961,81 +786,6 @@ fn verify_misses_masked(
         }
     }
     (n, misses, n_masked)
-}
-
-/// A model's tolerance ([`ObjectModel::tolerance_m`]) at a pose: as an image distance at the
-/// object's range (px), an object position (m) and an orientation over the model's radius
-/// (rad). Every field is `None` for a model without a tolerance.
-#[derive(Clone, Copy, Debug)]
-struct ModelTolerance {
-    px: Option<f64>,
-    pos_m: Option<f64>,
-    rot_rad: Option<f64>,
-}
-
-impl ModelTolerance {
-    fn of(model: &ObjectModel, focal_px: f64, cam_se3_obj: &Isometry3<f64>) -> Self {
-        let Some(t) = model.tolerance_m else {
-            return Self {
-                px: None,
-                pos_m: None,
-                rot_rad: None,
-            };
-        };
-        let range = cam_se3_obj.translation.vector.z.max(0.05);
-        let radius = model
-            .positions_obj_m
-            .iter()
-            .map(|p| p.norm())
-            .fold(0.0_f64, f64::max)
-            .max(0.01);
-        Self {
-            px: Some(focal_px * t / range),
-            pos_m: Some(t),
-            rot_rad: Some(t / radius),
-        }
-    }
-}
-
-/// `base` widened by a tolerance term in quadrature (`base` itself without one).
-fn widen(base: f64, term: Option<f64>) -> f64 {
-    term.map_or(base, |t| base.hypot(t))
-}
-
-/// The tracker's covariance re-expressed about the object origin (G8, ADR 0018).
-///
-/// The tracker solves for a left perturbation about the *camera* origin
-/// (`x_c ← Exp(δθ)·x_c + δp`, see `apply_left`), so the position block of
-/// [`ObjectTrackOutcome::covariance`] is not the covariance of the object position: a rotation
-/// about the camera centre moves the object by `δθ × t`, and the solver trades the two. The
-/// [`vg_core::ObjectPoseObservation`] contract and the SE(3) filter use the object-origin
-/// position error `δp' = δp + δθ × t = δp − [t]×·δθ`. This returns `A·Σ·Aᵀ` with
-/// `A = [[I, −[t]×], [0, I]]`, `t` the object position in the camera frame; it is the inverse of
-/// the mapping [`floor_covariance`] applies. At a 0.32 m wrist stand-off the difference is a
-/// fraction of a millimetre; at a 0.85 m static camera it is the dominant term. The G7 wrist
-/// runs keep the tracker's covariance as it was (their logged results do not move); the G8
-/// static-camera runs convert.
-#[must_use]
-pub fn covariance_about_object_origin(
-    camera_se3_object: &Isometry3<f64>,
-    cov: &Matrix6<f64>,
-) -> Matrix6<f64> {
-    let t = camera_se3_object.translation.vector;
-    let mut a = Matrix6::<f64>::identity();
-    a.fixed_view_mut::<3, 3>(0, 3)
-        .copy_from(&(-t.cross_matrix()));
-    a * cov * a.transpose()
-}
-
-/// Object-centred accuracy floor (`σ_p` per axis at the object origin, `σ_r` about it) as a
-/// camera-frame left-perturbation covariance: `δθ = b`, `δp = a + [t]×·b`.
-fn floor_covariance(cam_se3_obj: &Isometry3<f64>, sigma_p: f64, sigma_r: f64) -> Matrix6<f64> {
-    let t = cam_se3_obj.translation.vector;
-    let mut m = Matrix6::<f64>::identity();
-    m.fixed_view_mut::<3, 3>(0, 3).copy_from(&t.cross_matrix());
-    let (vp, vr) = (sigma_p * sigma_p, sigma_r * sigma_r);
-    let d = Matrix6::from_diagonal(&Vector6::new(vp, vp, vp, vr, vr, vr));
-    m * d * m.transpose()
 }
 
 fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<[[f32; 2]; 2]> {
@@ -2235,60 +1985,6 @@ mod tests {
             },
         );
         assert!(none.entry_z.iter().all(|z| z.is_infinite()));
-    }
-
-    #[test]
-    fn normal_search_finds_a_step_edge_with_subpixel_accuracy() {
-        // Vertical step at x = 20.3 (smoothed by a 1-px linear ramp).
-        let img = Image::from_fn(40, 20, |x, _| {
-            #[allow(clippy::cast_precision_loss)]
-            let t = (x as f64 - 19.8).clamp(0.0, 1.0);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let v = (40.0 + 150.0 * t).round() as u8;
-            v
-        });
-        let c = search_normal(&img, [18.0, 10.0], [1.0, 0.0], 8.0, 5.0);
-        assert!(!c.is_empty());
-        assert!((18.0 + c[0].0 - 20.3).abs() < 0.3, "{c:?}");
-        assert!(c[0].1 > 0.0, "dark-to-bright polarity");
-    }
-
-    #[test]
-    fn model_tolerance_widens_thresholds_in_quadrature_only_when_present() {
-        assert_eq!(widen(0.5, None).to_bits(), 0.5_f64.to_bits());
-        assert!((widen(0.5, Some(1.2)) - 1.3).abs() < 1e-12);
-        let (f, pose) = (1040.0, Isometry3::translation(0.0, 0.0, 0.45));
-        let dome = ObjectModel::builtin(vg_core::WorkpieceAssetId::DomeFixture);
-        let t = ModelTolerance::of(dome, f, &pose);
-        assert!(t.px.is_none() && t.pos_m.is_none() && t.rot_rad.is_none());
-        let housing = ObjectModel::builtin(vg_core::WorkpieceAssetId::TurnedHousing);
-        let tol = housing.tolerance_m.unwrap();
-        let t = ModelTolerance::of(housing, f, &pose);
-        assert!((t.px.unwrap() - f * tol / 0.45).abs() < 1e-12);
-        assert_eq!(t.pos_m, Some(tol));
-        assert!(t.rot_rad.unwrap() > 0.0 && t.rot_rad.unwrap() < tol / 0.05);
-    }
-
-    #[test]
-    fn object_origin_covariance_undoes_the_floor_mapping() {
-        let pose = Isometry3::from_parts(
-            Translation3::new(0.05, -0.12, 0.85),
-            UnitQuaternion::from_euler_angles(0.3, -0.2, 1.0),
-        );
-        let (sp, sr) = (0.25e-3, 0.1_f64.to_radians());
-        let back = covariance_about_object_origin(&pose, &floor_covariance(&pose, sp, sr));
-        let want = Matrix6::from_diagonal(&Vector6::new(
-            sp * sp,
-            sp * sp,
-            sp * sp,
-            sr * sr,
-            sr * sr,
-            sr * sr,
-        ));
-        assert!((back - want).abs().max() < 1e-18, "{back}");
-        // The camera-origin form inflates the position block by the lever arm.
-        let floor = floor_covariance(&pose, sp, sr);
-        assert!(floor[(0, 0)].sqrt() > 5.0 * sp);
     }
 
     #[test]
