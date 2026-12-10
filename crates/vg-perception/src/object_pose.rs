@@ -289,6 +289,19 @@ pub struct ObjectDetectOutcome {
     pub hypotheses: usize,
     /// Hypotheses refined by the tracker (search seeds plus near-symmetric copies).
     pub refined: usize,
+    /// Refined hypotheses dropped because the predicted occluders left them blind (`occluded`;
+    /// G8 masked search, always 0 without a mask). When it equals `refined` (and that is not 0)
+    /// the search found no pose it could see: the part is hidden by the robot, not absent.
+    pub occluded_refinements: usize,
+}
+
+impl ObjectDetectOutcome {
+    /// Every refined hypothesis was blind behind the predicted occluders (see
+    /// [`Self::occluded_refinements`]).
+    #[must_use]
+    pub fn all_refinements_occluded(&self) -> bool {
+        self.refined > 0 && self.occluded_refinements == self.refined
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1646,15 +1659,12 @@ fn search_hypotheses(
                     cost += c;
                     used += 1;
                 }
-                #[allow(clippy::cast_precision_loss)]
-                let too_hidden = mask
-                    .is_some_and(|m| (used as f64) < m.min_visible_fraction * rotated.len() as f64);
-                #[allow(clippy::cast_precision_loss)]
-                let mean = if too_hidden {
-                    DT_CAP
-                } else {
-                    cost / used.max(1) as f32
-                };
+                let mean = hypothesis_mean_cost(
+                    cost,
+                    used,
+                    rotated.len(),
+                    mask.map(|m| m.min_visible_fraction),
+                );
                 scored.push((mean, x, y, yaw));
             }
         }
@@ -1832,10 +1842,10 @@ pub fn refine_and_verify_object_pose_filtered_in(
 /// The refinement and verification of [`refine_and_verify_object_pose_filtered_in`]. With
 /// predicted occluders (`frame.mask`, G8) each seed is refined by the masked tracker and
 /// verified on the unmasked dense samples only: a refined pose the occluders make blind
-/// (`occluded`) cannot be verified and is dropped, and the misses of a partly masked pose are
-/// scaled to its full sample count (masked samples assumed to miss at the visible rate) so a
-/// hypothesis does not win by hiding behind the robot. Without a mask this is exactly the
-/// unmasked refinement.
+/// (`occluded`) cannot be verified and is dropped (and counted in
+/// [`ObjectDetectOutcome::occluded_refinements`]), and the hidden samples of a partly masked
+/// pose are charged a pessimistic miss rate ([`masked_rank_misses`]) so a hypothesis does not
+/// win by hiding behind the robot. Without a mask this is exactly the unmasked refinement.
 #[allow(clippy::too_many_lines)]
 fn refine_and_verify(
     frame: &DetectFrame<'_>,
@@ -1857,26 +1867,23 @@ fn refine_and_verify(
     };
     let misses_of = |pose: &Isometry3<f64>| -> usize {
         let (n, misses, n_masked) = verify_misses_masked(img, cam, model, pose, cfg, mask);
-        if n_masked == 0 {
-            misses
-        } else if n == 0 {
-            usize::MAX / 2
-        } else {
-            (misses * (n + n_masked)).div_ceil(n)
-        }
+        masked_rank_misses(n, misses, n_masked)
     };
-    let mut refined: Vec<(ObjectTrackOutcome, usize)> = search
-        .seeds_world_se3_object
-        .iter()
-        .map(|world_se3_obj| {
-            let prior = cam_se3_world * world_se3_obj;
-            let out = track(&prior, cfg, cfg.passes);
+    // A refinement the occluders leave blind cannot be verified: it is counted and dropped
+    // before the (dense, costly) verification.
+    let mut n_occluded = 0_usize;
+    let mut refined: Vec<(ObjectTrackOutcome, usize)> = Vec::new();
+    for world_se3_obj in &search.seeds_world_se3_object {
+        let prior = cam_se3_world * world_se3_obj;
+        let out = track(&prior, cfg, cfg.passes);
+        if out.occluded {
+            n_occluded += 1;
+        } else {
             let misses = misses_of(&out.camera_se3_object);
-            (out, misses)
-        })
-        .collect();
-    let mut n_refined = refined.len();
-    refined.retain(|(o, _)| !o.occluded);
+            refined.push((out, misses));
+        }
+    }
+    let mut n_refined = search.seeds_world_se3_object.len();
     // Rank by unexplained model edges (dense), then by the tracker score.
     let rank = |v: &mut Vec<(ObjectTrackOutcome, usize)>| {
         v.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.score().total_cmp(&a.0.score())));
@@ -1903,8 +1910,10 @@ fn refine_and_verify(
             let prior =
                 best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
             let out = track(&prior, &tight, 2);
-            let misses = misses_of(&out.camera_se3_object);
-            if !out.occluded {
+            if out.occluded {
+                n_occluded += 1;
+            } else {
+                let misses = misses_of(&out.camera_se3_object);
                 refined.push((out, misses));
             }
             n_refined += 1;
@@ -1932,8 +1941,10 @@ fn refine_and_verify(
                 let prior =
                     best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
                 let out = track(&prior, &tight, 2);
-                let misses = misses_of(&out.camera_se3_object);
-                if !out.occluded {
+                if out.occluded {
+                    n_occluded += 1;
+                } else {
+                    let misses = misses_of(&out.camera_se3_object);
                     refined.push((out, misses));
                 }
                 n_refined += 1;
@@ -1953,6 +1964,7 @@ fn refine_and_verify(
             ambiguous: false,
             hypotheses,
             refined: n_refined,
+            occluded_refinements: n_occluded,
         };
     };
     let sym = model.symmetry_transforms();
@@ -2000,12 +2012,230 @@ fn refine_and_verify(
         ambiguous,
         hypotheses,
         refined: n_refined,
+        occluded_refinements: n_occluded,
+    }
+}
+
+/// Two-sided 95 % normal quantile of the Wilson bound in [`masked_rank_misses`].
+const MASKED_MISS_RATE_Z: f64 = 1.96;
+
+/// Upper end of the Wilson score interval (`z` = [`MASKED_MISS_RATE_Z`]) of a miss rate with
+/// `misses` of `n` samples (`n > 0`).
+#[allow(clippy::cast_precision_loss)]
+fn wilson_upper(misses: usize, n: usize) -> f64 {
+    let (k, n) = (misses as f64, n as f64);
+    let z2 = MASKED_MISS_RATE_Z * MASKED_MISS_RATE_Z;
+    let p = k / n;
+    let centre = p + z2 / (2.0 * n);
+    let half = MASKED_MISS_RATE_Z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    ((centre + half) / (1.0 + z2 / n)).min(1.0)
+}
+
+/// Rank key of a verified pose with `n` checked samples, `misses` of them without an image
+/// edge, and `n_masked` samples a predicted occluder hid (not checked):
+///
+/// `key = misses + ⌈n_masked · p⁺⌉`, with `p⁺` the upper end of the 95 % Wilson interval of
+/// the visible miss rate `misses / n`.
+///
+/// Every hidden sample is charged a *pessimistic* miss rate: what the visible samples allow
+/// at most, not their point estimate. Scaling the misses to the full count at the point
+/// estimate (`misses · (n + n_masked) / n`) turns the key into a noisy rate and favours the
+/// least visible hypothesis: a true pose with 1000 visible samples and 30 misses scores 30,
+/// a wrong pose with 450 visible (550 hidden) and 10 clutter misses scores 23 and would win.
+/// With the bound it scores 10 + ⌈550 · 0.040⌉ = 33 and the true pose ranks first; the fewer
+/// samples a hypothesis shows, the wider its bound and the more its hidden part costs.
+/// Without masked samples the key is exactly `misses` (the unmasked ranking); a pose with
+/// nothing visible ranks last.
+fn masked_rank_misses(n: usize, misses: usize, n_masked: usize) -> usize {
+    if n_masked == 0 {
+        misses
+    } else if n == 0 {
+        usize::MAX / 2
+    } else {
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        let charge = (n_masked as f64 * wilson_upper(misses, n)).ceil() as usize;
+        misses + charge
+    }
+}
+
+/// Mean chamfer cost of one search hypothesis: `cost` summed over the `used` (unmasked)
+/// samples of `total`. With a mask (`min_visible_fraction` set) a hypothesis that shows fewer
+/// than that share of its samples gets the worst cost ([`DT_CAP`]), so a pose cannot win the
+/// search by hiding behind the predicted robot.
+#[allow(clippy::cast_precision_loss)]
+fn hypothesis_mean_cost(
+    cost: f32,
+    used: usize,
+    total: usize,
+    min_visible_fraction: Option<f64>,
+) -> f32 {
+    let too_hidden = min_visible_fraction.is_some_and(|f| (used as f64) < f * total as f64);
+    if too_hidden {
+        DT_CAP
+    } else {
+        cost / used.max(1) as f32
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review's example: a true pose with 1000 visible samples and 30 misses against a
+    /// wrong one with 450 visible, 550 hidden behind the predicted robot and 10 clutter misses.
+    /// Scaling the misses at the point estimate ranked the wrong one first (23 < 30); the
+    /// Wilson-bound charge ranks the true one first.
+    #[test]
+    fn a_mostly_hidden_hypothesis_does_not_outrank_a_visible_one() {
+        let truth = masked_rank_misses(1000, 30, 0);
+        let wrong = masked_rank_misses(450, 10, 550);
+        assert_eq!(truth, 30);
+        let point_estimate = (10_usize * (450 + 550)).div_ceil(450);
+        assert_eq!(point_estimate, 23, "the old key");
+        assert!(wrong > truth, "{wrong} vs {truth}");
+        assert_eq!(wrong, 10 + 23, "10 + ⌈550 · 0.0404⌉");
+        // Without masked samples the key is the plain count (the unmasked ranking).
+        for (n, m) in [(0, 0), (1, 0), (100, 7), (4000, 4000)] {
+            assert_eq!(masked_rank_misses(n, m, 0), m);
+        }
+        // Nothing visible: last.
+        assert_eq!(masked_rank_misses(0, 0, 100), usize::MAX / 2);
+        // The fewer samples a pose shows, the more each hidden one costs.
+        assert!(masked_rank_misses(100, 0, 900) > masked_rank_misses(900, 0, 100));
+    }
+
+    #[test]
+    fn wilson_upper_bound_of_a_miss_rate() {
+        // 10 of 450: 2.2 % observed, 4.0 % at most.
+        let u = wilson_upper(10, 450);
+        assert!((u - 0.0404).abs() < 5e-4, "{u}");
+        assert!(wilson_upper(0, 50) > 0.05 && wilson_upper(0, 50) < 0.08);
+        assert!((wilson_upper(50, 50) - 1.0).abs() < 1e-12);
+        assert!(wilson_upper(30, 1000) > 0.03);
+    }
+
+    #[test]
+    fn a_hypothesis_showing_too_little_gets_the_worst_chamfer_cost() {
+        // 39 of 100 samples unmasked with a 40 % floor: the worst cost, however good they fit.
+        assert_eq!(hypothesis_mean_cost(0.0, 39, 100, Some(0.4)), DT_CAP);
+        assert!((hypothesis_mean_cost(4.0, 40, 100, Some(0.4)) - 0.1).abs() < 1e-6);
+        // Without a mask there is no floor; the mean is over the samples used.
+        assert!((hypothesis_mean_cost(3.9, 39, 100, None) - 0.1).abs() < 1e-6);
+        assert!((hypothesis_mean_cost(0.0, 0, 0, None)).abs() < 1e-9);
+    }
+
+    /// The cold search's occluder depth map agrees with the exact line-of-sight test the
+    /// tracker uses, on seeded random pixels and depths, except where the 4 px cell straddles
+    /// an occluder's outline or the depth is within the bisection and end-clearance tolerance
+    /// of where the ray enters the occluder.
+    #[test]
+    fn occluder_depth_map_agrees_with_the_line_of_sight_test() {
+        use etendue_core::calibration::{
+            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+        };
+        let cam = Cam::new(&CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 2730.0,
+                    fy: 2730.0,
+                    cx: 959.5,
+                    cy: 599.5,
+                },
+            ),
+            resolution: [1920, 1200],
+            parent_se3_camera: Isometry3::identity(),
+        })
+        .unwrap();
+        let mask = OcclusionMask {
+            occluders: Occluders {
+                capsules: vec![vg_core::OccluderCapsule {
+                    a: Point3::new(-0.15, -0.10, 0.55),
+                    b: Point3::new(0.05, 0.12, 0.70),
+                    radius_m: 0.04,
+                }],
+                boxes: vec![vg_core::OccluderBox {
+                    frame_se3_box: Isometry3::from_parts(
+                        Translation3::new(0.06, 0.02, 0.45),
+                        UnitQuaternion::from_euler_angles(0.3, -0.2, 0.5),
+                    ),
+                    half_extents_m: [0.10, 0.08, 0.003],
+                }],
+            },
+            margin_m: 0.005,
+            margin_px: 24.0,
+            min_visible_fraction: 0.4,
+        };
+        let rad = mask.margin_px / cam.focal_px();
+        let map = OccluderDepthMap::build(&cam, &mask);
+        let eye = Point3::origin();
+        let ray =
+            |u: [f64; 2]| Vector3::new((u[0] - cam.cx) / cam.fx, (u[1] - cam.cy) / cam.fy, 1.0);
+        let exact = |u: [f64; 2], z: f64| {
+            mask.occluders.blocks_line_of_sight(
+                &eye,
+                &Point3::from(ray(u) * z),
+                mask.margin_m,
+                rad,
+                LINE_OF_SIGHT_END_CLEARANCE_M,
+            )
+        };
+        let mut rng = vg_core::DeterministicRng::new(20_261_210);
+        let (mut hidden, mut boundary, mut near_entry) = (0, 0, 0);
+        let n = 20_000;
+        for _ in 0..n {
+            let u = [
+                rng.uniform_range(0.0, 1919.999),
+                rng.uniform_range(0.0, 1199.999),
+            ];
+            let z = rng.uniform_range(0.2, 1.2);
+            let truth = exact(u, z);
+            hidden += usize::from(truth);
+            if map.hides(u, z) == truth {
+                continue;
+            }
+            // Where they disagree, the cell must straddle an outline at this depth, or the
+            // depth must be at the ray's entry into the occluder.
+            let c = OccluderDepthMap::CELL_PX;
+            let (i, j) = ((u[0] / c).floor(), (u[1] / c).floor());
+            let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]]
+                .map(|[a, b]| exact([(i + a) * c, (j + b) * c], z));
+            if corners.iter().any(|&b| b != truth) {
+                boundary += 1;
+                continue;
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let entry = map.entry_z[j as usize * map.w + i as usize];
+            assert!(
+                (z - LINE_OF_SIGHT_END_CLEARANCE_M - entry).abs() < 1.5e-3,
+                "u {u:?} z {z}: map {} exact {truth}, entry {entry}",
+                map.hides(u, z)
+            );
+            near_entry += 1;
+        }
+        // The occluders cover a good share of the rays, and the tolerances are rare (measured:
+        // 10401 of 20000 hidden, 28 disagreements, all in outline cells, none at an entry).
+        assert!(hidden > n / 4, "{hidden} of {n} hidden");
+        assert!(
+            boundary + near_entry < n / 200,
+            "{boundary} + {near_entry} of {n}"
+        );
+        // No occluder: nothing is hidden.
+        let none = OccluderDepthMap::build(
+            &cam,
+            &OcclusionMask {
+                occluders: Occluders::default(),
+                ..mask
+            },
+        );
+        assert!(none.entry_z.iter().all(|z| z.is_infinite()));
+    }
 
     #[test]
     fn normal_search_finds_a_step_edge_with_subpixel_accuracy() {

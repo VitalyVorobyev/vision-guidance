@@ -157,3 +157,134 @@ pub fn visible_model_edge_samples(
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+
+    use super::visible_model_edge_samples;
+    use crate::object_model::{ObjectModel, ObjectPrimitive, WorkpieceAssetId};
+    use crate::projection::tests::pinhole;
+
+    /// The camera `dist` m above the object frame's origin, looking down its `-Z` (the object's
+    /// top faces the camera), or below it looking up (`from_below`).
+    fn view(dist: f64, from_below: bool) -> Isometry3<f64> {
+        let rot = if from_below {
+            UnitQuaternion::identity()
+        } else {
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI)
+        };
+        Isometry3::from_parts(Translation3::new(0.0, 0.0, dist), rot)
+    }
+
+    fn cap_of(model: &ObjectModel) -> (Vector3<f64>, f64, f64) {
+        model
+            .primitives
+            .iter()
+            .map(
+                |ObjectPrimitive::SphereCap {
+                     center_obj_m,
+                     radius_m,
+                     z_min_m,
+                     ..
+                 }| (*center_obj_m, *radius_m, *z_min_m),
+            )
+            .next()
+            .expect("the dome fixture has a spherical cap")
+    }
+
+    #[test]
+    fn samples_are_in_view_spaced_and_capped_by_the_budget() {
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let cam = pinhole();
+        let pose = view(0.3, false);
+        let dense = visible_model_edge_samples(model, &cam, &pose, 4.0, 4000);
+        assert!(dense.len() > 100, "{}", dense.len());
+        for s in &dense {
+            let u = cam
+                .project(&(pose.transform_vector(&s.x_obj) + pose.translation.vector))
+                .unwrap();
+            assert!(cam.inside(u, 0.0), "{u:?}");
+            assert!(s.tangent_obj.norm() > 0.0);
+        }
+        // A wider spacing gives fewer samples; a small budget caps them (plus at most one
+        // sample per chain from the half-spacing phase).
+        let sparse = visible_model_edge_samples(model, &cam, &pose, 12.0, 4000);
+        assert!(
+            sparse.len() * 2 < dense.len(),
+            "{} vs {}",
+            sparse.len(),
+            dense.len()
+        );
+        let capped = visible_model_edge_samples(model, &cam, &pose, 4.0, 60);
+        let chains = model.edges.len() + model.primitives.len() + 1;
+        assert!(
+            capped.len() <= 60 + chains,
+            "{} > 60 + {chains}",
+            capped.len()
+        );
+        // Deterministic, in a stable order.
+        assert_eq!(
+            dense,
+            visible_model_edge_samples(model, &cam, &pose, 4.0, 4000)
+        );
+    }
+
+    #[test]
+    fn the_cap_silhouette_lies_on_the_sphere_and_the_plate_hides_it_from_below() {
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let cam = pinhole();
+        let (c, r, z_min) = cap_of(model);
+        // The silhouette is walked along chords of a 96-gon: within the chord sag of the sphere,
+        // above the cap's base rim (a crease chain of its own).
+        let sag = r * (1.0 - (std::f64::consts::PI / 96.0).cos()) + 1e-9;
+        let on_cap = |s: &super::ModelEdgeSample| {
+            let d = (s.x_obj - c).norm();
+            d <= r + 1e-9 && d >= r - sag && s.x_obj.z >= z_min + 1e-3
+        };
+        // From above (slightly off-axis so the silhouette is not the cap's base circle).
+        let above = Isometry3::from_parts(
+            Translation3::new(0.02, -0.01, 0.3),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let top = visible_model_edge_samples(model, &cam, &above, 4.0, 4000);
+        let n_cap = top.iter().filter(|s| on_cap(s)).count();
+        assert!(n_cap > 10, "{n_cap} cap silhouette samples from above");
+        // From below, the opaque plate hides the cap and every top-face chain.
+        let below = visible_model_edge_samples(model, &cam, &view(0.3, true), 4.0, 4000);
+        assert_eq!(below.iter().filter(|s| on_cap(s)).count(), 0);
+        let z_top = top
+            .iter()
+            .map(|s| s.x_obj.z)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let z_below = below
+            .iter()
+            .map(|s| s.x_obj.z)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(z_below < z_top - 1e-3, "{z_below} vs {z_top}");
+    }
+
+    #[test]
+    fn occluding_contours_add_samples_on_a_mesh_derived_model() {
+        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
+        assert!(model.occluding_contours.is_some());
+        let cam = pinhole();
+        // An oblique view, so the round body has an outline that is not a crease.
+        let pose = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 2.3),
+        );
+        let with = visible_model_edge_samples(model, &cam, &pose, 6.0, 4000);
+        let mut bare = model.clone();
+        bare.occluding_contours = None;
+        let without = visible_model_edge_samples(&bare, &cam, &pose, 6.0, 4000);
+        assert!(
+            with.len() > without.len() + 10,
+            "{} with contours, {} without",
+            with.len(),
+            without.len()
+        );
+        // The crease samples come first, unchanged by the contours.
+        assert_eq!(with[..without.len()], without[..]);
+    }
+}

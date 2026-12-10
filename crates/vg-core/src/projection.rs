@@ -15,6 +15,7 @@ use crate::mesh_raster::RasterIntrinsics;
 use crate::types::CameraCalibration;
 
 /// A camera model ready to project camera-frame points to pixels.
+#[derive(Clone, Debug)]
 pub struct CameraProjection {
     /// The camera model (projection, distortion, sensor).
     pub model: CameraModel,
@@ -91,5 +92,85 @@ impl CameraProjection {
             cy: self.cy,
         }
         .scaled(scale)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use etendue_core::calibration::CameraParams;
+    use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
+    use nalgebra::{Isometry3, Vector3};
+
+    use super::CameraProjection;
+    use crate::types::CameraCalibration;
+
+    /// A distortion-free 640 × 480 pinhole camera (`fx` 600, `fy` 610).
+    pub(crate) fn pinhole() -> CameraProjection {
+        CameraProjection::new(&CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 600.0,
+                    fy: 610.0,
+                    cx: 319.5,
+                    cy: 239.5,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::translation(1.0, 2.0, 3.0),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pinhole_projects_like_the_intrinsics_say() {
+        let cam = pinhole();
+        assert_eq!((cam.width, cam.height), (640.0, 480.0));
+        assert!((cam.focal_px() - 605.0).abs() < 1e-12);
+        let u = cam.project(&Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        assert!(
+            (u[0] - 319.5).abs() < 1e-9 && (u[1] - 239.5).abs() < 1e-9,
+            "{u:?}"
+        );
+        let u = cam.project(&Vector3::new(0.1, -0.05, 0.5)).unwrap();
+        assert!((u[0] - (319.5 + 600.0 * 0.2)).abs() < 1e-9, "{u:?}");
+        assert!((u[1] - (239.5 - 610.0 * 0.1)).abs() < 1e-9, "{u:?}");
+        // The parent pose plays no part; behind or at the camera there is no pixel.
+        assert!(cam.project(&Vector3::new(0.0, 0.0, 1e-5)).is_none());
+        assert!(cam.project(&Vector3::new(0.0, 0.0, -1.0)).is_none());
+        // A clone projects the same.
+        let copy = cam.clone();
+        assert_eq!(copy.project(&Vector3::new(0.1, -0.05, 0.5)), Some(u));
+        assert!(format!("{copy:?}").contains("CameraProjection"));
+    }
+
+    #[test]
+    fn inside_counts_the_margin_from_the_border_pixels() {
+        let cam = pinhole();
+        assert!(cam.inside([0.0, 0.0], 0.0));
+        assert!(cam.inside([639.0, 479.0], 0.0));
+        assert!(!cam.inside([639.5, 10.0], 0.0));
+        assert!(!cam.inside([-0.1, 10.0], 0.0));
+        assert!(cam.inside([2.0, 477.0], 2.0));
+        assert!(!cam.inside([1.9, 100.0], 2.0));
+        assert!(!cam.inside([100.0, 477.1], 2.0));
+    }
+
+    #[test]
+    fn raster_intrinsics_scale_about_pixel_centres() {
+        let cam = pinhole();
+        let full = cam.raster(1.0);
+        assert_eq!((full.width, full.height), (640, 480));
+        assert_eq!(
+            (full.fx, full.fy, full.cx, full.cy),
+            (600.0, 610.0, 319.5, 239.5)
+        );
+        let half = cam.raster(0.5);
+        assert_eq!((half.width, half.height), (320, 240));
+        assert!((half.fx - 300.0).abs() < 1e-12 && (half.fy - 305.0).abs() < 1e-12);
+        // The image centre stays the image centre.
+        assert!((half.cx - 159.5).abs() < 1e-12 && (half.cy - 119.5).abs() < 1e-12);
     }
 }
