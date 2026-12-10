@@ -19,7 +19,7 @@ after the catalogue was written (lap joint, fillet corner, variable gap, blind s
 overhead-guided lock, cross-sensor watchdog, spatter with moving seam) are listed with
 their measured numbers in `docs/dev/status.md`. Two scenarios that were removed are
 noted at the end of E4. The eight G7 presets (added later) and the G7 studies have their
-own section, and so do the four G8 static-camera presets added after them. One further entry, L1, is the offline study of learned priors, which is not
+own section, and so do the five G8 static-camera presets added after them. One further entry, L1, is the offline study of learned priors, which is not
 a scenario.
 
 Conventions:
@@ -262,11 +262,14 @@ presets). The wrist camera is 640 × 480 at 30 Hz.
 
 ## G8: a static camera guides the robot (tier B)
 
-Four showcases, added with ADR 0018; chapter 13 ("A static camera guides the robot")
-describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
+Five showcases, added with ADR 0018 (the fifth, `g8_static_guide_joint_error`, with its
+review amendment); chapter 13 ("A static camera guides the robot") describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
 (3.21 px/mm at the part), sees the turned housing on a fixture plate on the table at
-15 Hz. Every row is **tier B, one seed (the preset's), release build**, 2026-12-09.
-"Measured" is the object pose at the last frame the camera saw it, against the truth.
+15 Hz. Every row is **tier B, one seed (the preset's), release build**, re-run 2026-12-10
+(unchanged from 2026-12-09 apart from the truth-scored rows). "Measured" is the object pose
+at the last frame the camera saw it, against the truth. "Hidden at the end" is scored on
+truth: at the last capture the robot at its true joints hides more than 60 % of the true
+part's edge samples from the true camera.
 
 ### `g8_static_measure`
 
@@ -288,7 +291,7 @@ describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
 | **Setup** | as above; the arm passes through the view (up to 64 of about 300 edge samples masked as hidden by the predicted arm); 8 s; seed 882 |
 | **Command** | `vg-cli run g8_static_guide` |
 | **Gate** | measured pose ≤ 1.0 mm / 0.5°; final tool error ≤ 1.5 mm / 0.5° against the true goal |
-| **Result** | final tool 0.157 mm / 0.022°; measured 0.138 mm / 0.020°; never blind. **Tier B, seed 882, one run** |
+| **Result** | final tool 0.157 mm / 0.022°; measured 0.138 mm / 0.020°; never blind (on truth either). The mask removed every sample the arm truly hid, and 47.0 % of what it removed was visible: the arm only grazes the view, so the margin is most of the mask. **Tier B, seed 882, one run** |
 | **Known defects** | The robot model that predicts the occlusion is exact here |
 | **Used in** | chapter 13 |
 
@@ -299,8 +302,8 @@ describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
 | **Goal** | Guide a held 200 × 160 mm plate to 30 mm above the part; the plate hides the part as it arrives and the approach finishes blind |
 | **Setup** | as above, plate on the flange; 8 s; seed 883 |
 | **Command** | `vg-cli run g8_static_guide_occluded` |
-| **Gate** | the last capture is blind (part hidden by the robot); measured pose ≤ 1.0 mm / 0.5°; final tool ≤ 1.5 mm / 0.5° |
-| **Result** | blind from 2.6 s, 68 % of the captures after lock; final tool 0.323 mm / 0.071° with the part hidden; measured 0.120 mm / 0.019°. **Tier B, seed 883, one run**. Study below |
+| **Gate** | part hidden by the robot at the end (truth); measured pose ≤ 1.0 mm / 0.5°; final tool ≤ 1.5 mm / 0.5° |
+| **Result** | blind from 2.6 s, 68 % of the captures after lock by the tracker's verdict, 64 % by truth; final tool 0.323 mm / 0.071° with the part hidden; measured 0.120 mm / 0.019°; the mask removed 100 % of the samples the true robot hid, and 12.4 % of what it removed was in fact visible. **Tier B, seed 883, one run**. Study below |
 | **Known defects** | Coasting drifts about 0.2 mm over 5 s (the filter's velocity estimate is not exactly zero) |
 | **Used in** | chapter 13 |
 
@@ -316,11 +319,26 @@ describes the method. A static camera, 1920 × 1200 at 0.85 m and 70° elevation
 | **Known defects** | One error vector (about 2σ of the declared uncertainty) |
 | **Used in** | chapter 13 |
 
+### `g8_static_guide_joint_error`
+
+| | |
+|---|---|
+| **Goal** | Make the occlusion prediction wrong the way a real arm's is: the encoder angles that predict the robot are not the angles the robot is drawn at |
+| **Setup** | as `g8_static_guide_occluded`, plus a hidden bias of 5 mrad on every joint (alternating signs) and 0.2 mrad (1σ) of per-step repeatability; seed 885 |
+| **Command** | `vg-cli run g8_static_guide_joint_error` |
+| **Gate** | measured pose ≤ 1.0 mm / 0.5°; part hidden by the robot at the end (truth). The final tool error is reported, not gated |
+| **Result** | measured 0.123 mm / 0.019°; the mask removed 99.8 % of the samples the true robot hid and 15.6 % of what it removed was visible (12.4 % without the bias); blind 68 % of the captures after lock (truth 63 %); hidden at the end. Final tool 3.699 mm / 0.694°: the joint bias moves the tool, and the static camera does not see the tool. **Tier B, seed 885, one run** |
+| **Known defects** | One bias vector. The Studio redraws the arm at the encoder angles, so it shows the predicted robot, not the drawn one |
+| **Used in** | chapter 13 |
+
 ### G8 study (not a scenario preset)
 
 | Study | Command | Result |
 |---|---|---|
-| Static-camera guidance | `vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800` | object position RMS 0.656 mm, rotation RMS 0.045°; 0/50 confidently wrong cold starts (one-sided 95 % bound 5.1 %); mean position NEES 2.91; part hidden at the end 50/50; final tool error p95 1.093 mm (RMS 0.712, max 1.407) with the part hidden. All six gates pass. **Tier B, N = 50**, placement ±50 mm and any yaw, camera calibration error drawn per trial (σ 0.3 mm, 0.02°), pre-registered in ADR 0018 |
+| Static-camera guidance | `vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800` | object position RMS 0.656 mm, rotation RMS 0.045°; 0/50 confidently wrong cold starts (one-sided 95 % bound 5.1 %); mean position NEES 2.91; part hidden at the end 50/50; final tool error p95 1.093 mm (RMS 0.712, max 1.407) with the part hidden. All six gates pass. **Tier B, N = 50**, placement ±50 mm and any yaw, camera calibration error drawn per trial (σ 0.3 mm, 0.02°), pre-registered in ADR 0018. Re-run 2026-12-10 after the review amendment, which moved the hidden-at-end gate from the tracker's verdict to truth after this run: same numbers, hidden at the end 50/50 on truth; mask recall 99.98 %, false-mask fraction 11.6 % |
+| Without the mask (ablation) | the same with `--no-mask` | all six gates pass; paired with the main arm, final tool error −0.011 mm (95 % CI −0.030 to +0.007 mm), measured object +0.004 mm: no measurable accuracy gain from the mask; the tracker never reports blind (0/50). **Tier B, N = 50**, same seeds |
+| Joint error | the same with `--joint-bias-mrad 5` | measured object RMS 0.656 mm (unchanged); mask recall 99.99 %, false-mask 11.9 %; hidden at the end 50/50; final tool p95 6.505 mm (not gated: the joint error moves the tool). **Tier B, N = 50**, same seeds, ±5 mrad per joint drawn per trial |
+| No calibration error | the same with `--no-calibration-error` | object position RMS 0.204 mm; final tool p95 0.580 mm; reported NEES 0.42 (the declared calibration term with no error drawn), filter-only NEES 5.19. Not gated. **Tier B, N = 50**, same seeds |
 
 ## E1: a straight line from the overhead camera (tier B)
 

@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-09
 - **Status:** Accepted (pre-registration: the gates in §8 were fixed and committed before the
-  N = 50 study ran)
+  N = 50 study ran). Amended 2026-12-10 after review: the hidden-at-end gate is now scored on
+  ground truth, a change made after the first study had run (see *Amendment (review)*).
 - **Related Items:** ADR 0002 (truth isolation), ADR 0012 (lit cell, mesh renderer robot
   occluders), ADR 0015 (simulation loop core), ADR 0016 (G7 object model, tracking and
   following), ADR 0017 (scene understanding), `F16` (robot occluders in the renderer)
@@ -131,7 +132,7 @@ plate hides the part) and at the end of the run.
 | Object rotation error, RMS | ≤ 0.5° | brief; tilt and yaw reported separately (the housing is near-symmetric in yaw) |
 | Confidently wrong cold starts | 0 / 50 | brief. *Wrong* = not ambiguous and > 5 mm or > 2° from the truth modulo symmetry; G7's 1.5 mm / 1° "right" bound is inside the calibration error drawn here, so wrong is defined by basin, not by accuracy |
 | Mean position NEES (3 DoF) | [1.5, 6] | brief: [0.5×, 2×] of the dimension |
-| Part hidden by the robot at the end | 50 / 50 | the study must test the occluded case it claims to |
+| Part hidden by the robot at the end | 50 / 50 | the study must test the occluded case it claims to (scored on ground truth since the amendment; it was the tracker's verdict when pre-registered) |
 | Final tool error with the part hidden, p95 | ≤ 1.5 mm | brief's 1.5 mm, read as the 95th percentile: the drawn calibration error is Gaussian, so a per-trial maximum over 50 draws has an ~10 % chance of a 3σ tail even when the system is right. RMS and maximum are reported |
 
 Wilson intervals are reported for the rates. The thresholds above were fixed before the
@@ -139,6 +140,132 @@ study ran. Exploration before pre-registration: the four preset runs (seeds 881�
 the preset placement) and one N = 4 smoke run of the study command at seeds 100–103
 (object position RMS 1.06 mm, mean NEES 6.4, final tool p95 1.19 mm with drawn calibration
 error; 0.22 mm, 0.49 and 0.40 mm without). Seeds 8800–8849 were not run before this commit.
+
+## Amendment (review), 2026-12-10
+
+### What changed in the gates, and when
+
+The gate "part hidden by the robot at the end" (§8) was **redefined after the first N = 50
+study had run**. In the first study (2026-12-09, seeds 8800–8849, code of commit `208ebd3`)
+it was scored by the tracker's own verdict: the last capture was blind because the
+*predicted* mask left less than 40 % of the samples. A review pointed out that this is
+circular: the tracker judges its own occlusion with the same prediction the gate is meant to
+test, so a mask that over-predicted the plate would pass the gate with the part in plain view.
+The gate is now scored on ground truth: at the last capture, the robot at its **true** joints,
+seen from the **true** camera, hides more than 1 − 0.4 = 60 % of the true part's model-edge
+samples (those the part does not hide from itself and that fall inside the image), with **no
+margin** (`StaticGuideReport.true_hidden_at_end`; the per-preset `require_hidden_at_end` gate
+uses the same flag). The threshold (all trials) is unchanged. This is a change to a
+pre-registered gate made with the first result known; both results are given below. No other
+gate or threshold changed.
+
+The re-run uses the amended code (truth-scored occlusion, the masked cold re-search below,
+the mask built once per capture). Same command, same seeds, tier B, release:
+
+| Gate | Threshold | First study, 2026-12-09 (hidden-at-end by the tracker's verdict) | Re-run, 2026-12-10 (hidden-at-end on truth) |
+|---|---|---|---|
+| Object position error, RMS | ≤ 1.0 mm | 0.656 mm | 0.656 mm |
+| Object rotation error, RMS | ≤ 0.5° | 0.045° (tilt 0.038°, yaw 0.024°) | 0.045° (tilt 0.038°, yaw 0.024°) |
+| Confidently wrong cold starts | 0 / 50 | 0 / 50 (0 ambiguous) | 0 / 50 (0 ambiguous) |
+| Mean position NEES (3 DoF) | [1.5, 6] | 2.91 | 2.91 |
+| Part hidden by the robot at the end | 50 / 50 | 50 / 50 (tracker's verdict) | 50 / 50 on truth (tracker's verdict also 50 / 50) |
+| Final tool error with the part hidden, p95 | ≤ 1.5 mm | 1.093 mm (RMS 0.712, max 1.407) | 1.093 mm (RMS 0.712, max 1.407) |
+
+All six gates pass in both. Every number except the hidden-at-end row is identical to the
+printed digit: in these runs the only cold start is at t = 0 with the arm parked away from the
+part, and a blind capture after lock-on does not start a new search, so the masked re-search
+never changes a result here. On truth the part was hidden at the last capture by 76.6–100 %
+of its samples (median 89.9 %) against the 60 % threshold. The true blind share after
+lock-on was 0.59–0.68 (mean 0.638); the tracker called 0.677 of the captures blind.
+
+### The mask against truth
+
+`score_occlusion` compares, on every tracked capture after lock-on, the predicted mask as the
+tracker applied it (encoder joints, assumed camera, 5 mm + 24 px, placed at the tracker's
+pose) with the truth (true joints, true camera, no margin), over the true part's samples.
+Pooled over the re-run's 50 trials: 1,837,080 samples, 1,084,559 truly hidden, 1,226,465
+masked. **Recall** (truly hidden samples the mask removed) **99.98 %**: 249 truly hidden
+samples were left in, in 4 of 50 trials (per trial at least 99.47 %). **False-mask fraction**
+(masked samples that were truly visible) **11.6 %** (5.2–19.0 % per trial): the margins give
+up that share of visible edges for safety. On the presets: 100 % / 12.4 % (occluded),
+100 % / 12.0 % (calibration error), 100 % / 47.0 % (`g8_static_guide`, where the arm only
+grazes the view and its margin is most of what is masked).
+
+### Ablation: without the mask (`--no-mask`)
+
+The same 50 trials with `mask.predict = false` (identical placements and calibration draws,
+so the comparison is paired). All six gates still pass: object position RMS 0.659 mm,
+rotation RMS 0.045°, 0 / 50 wrong, mean NEES 2.88, final tool p95 1.121 mm (RMS 0.701,
+max 1.292), hidden at the end on truth 50 / 50 (the tracker's verdict 0 / 50: without a
+prediction it never says it is blind). Paired, without the mask minus with it: final tool
+error −0.011 mm (95 % CI −0.030 to +0.007 mm; 26 trials worse, 24 better; sign test p = 0.89),
+measured object position +0.004 mm (95 % CI −0.001 to +0.008 mm; 33 worse, 17 better,
+p = 0.03). **At N = 50 the mask does not measurably improve accuracy.** The tracker's robust
+weights and its lost-frame verdict already keep the plate's edges out of the fused estimate.
+What the mask does change: the tracker knows it is blind and the filter coasts, where without
+it the covered frames come out `Lost` and every few of them start a new cold search (72
+searches against 1 on the preset seed), which took the median run from 8.4 s to 49.3 s wall
+(both on a machine shared with other builds). The preset seed's earlier gap (final tool
+0.483 mm without the mask against 0.323 mm with it) is that seed's luck, not the effect; the
+ablation test no longer asserts it.
+
+### Joint error (`g8_static_guide_joint_error`, `--joint-bias-mrad 5`)
+
+A new Showcase preset, seed 885: the occluded guide with a hidden bias of 5 mrad on every
+joint (alternating signs) and 0.2 mrad (1σ) of per-step repeatability, so the robot predicted
+from the encoders is not the robot drawn. Gates: measured pose ≤ 1.0 mm / 0.5° and hidden at
+the end on truth; the final tool error is reported, not gated, because the same joint error
+moves the tool and the static camera does not see the tool. Result: measured 0.123 mm /
+0.019°, mask recall 99.84 %, false-mask fraction 15.6 %, hidden at the end, final tool
+3.699 mm / 0.694°. The study arm `--joint-bias-mrad 5` draws ±5 mrad with random signs per
+joint and trial (after the placement and calibration draws, which stay paired with the main
+arm): object position RMS 0.656 mm, rotation RMS 0.044°, 0 / 50 wrong, mean NEES 2.91,
+hidden at the end 50 / 50 on truth, mask recall 99.99 % (86 truly hidden samples left in,
+in 2 of 50 trials), false-mask fraction 11.9 %. The 5 mm + 24 px margins absorb a 5 mrad
+joint error with room to spare. The final tool error is 6.505 mm p95 (RMS 4.627, max 6.956;
+0 / 50 within 1.5 mm): the pre-registered tool gate does not apply to this arm (the arm is not
+part of the pre-registration, and the error is the uncorrected kinematic error, not
+perception's).
+
+### Filter-only NEES
+
+`ObjectFrameError.nees_pos_filter` is the position NEES on the filter's covariance alone,
+without the declared calibration term. With the calibration error drawn (the gated study) it
+is meaningless as a consistency check, mean 65.7 (median 44.4), and shows how overconfident
+the filter's own covariance would be as a claim about the world once the camera is off its
+calibration (about 20× in NEES).
+With the calibration error off (`--no-calibration-error`, same seeds, not gated) the filter's
+own covariance is the right one to test: mean filter-only position NEES **5.19** (median
+4.44, max 11.7, n = 50) against 3 for a consistent 3-DoF estimate, i.e. the filter alone is
+about 1.7× overconfident; the reported NEES, which still adds the declared calibration term
+although no calibration error was drawn, is 0.42 (it would fail the [1.5, 6] gate as too
+conservative, as expected). The rest of that arm: object position RMS 0.204 mm, rotation RMS
+0.029°, 0 / 50 wrong, final tool p95 0.580 mm (RMS 0.359, max 0.685), hidden at the end
+50 / 50 on truth, mask recall 99.98 % and false-mask fraction 11.5 %.
+
+### Other changes with the amendment
+
+- A configuration that sets the config-level eye-to-hand error
+  (`calibration_mismatch.ext_*`) together with a static camera is refused by validation; the
+  static camera's error is `static_camera.ext_mismatch_*` and the other one would be
+  overwritten silently.
+- The truth-side scoring calls no perception function: the model-edge sample geometry is in
+  `vg-core` (`CameraProjection`, `visible_model_edge_samples`), used by the tracker with the
+  assumed camera and by the evaluator with the true camera.
+- The detector masks the predicted robot too (`detect_object_pose_masked_in`): the chamfer
+  search skips samples behind an occluder depth map of the predicted occluders (4 px cells,
+  about 6 ms at 1920 × 1200, counted in the detect stage), seeds are refined by the masked
+  tracker and verified on unmasked samples, blind refinements are dropped.
+
+Commands of the re-run (release, 2026-12-10, a machine shared with other builds, so wall
+times are inflated; raw outputs were kept outside the repository):
+
+```bash
+vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800                 # gated
+vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800 --no-mask
+vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800 --joint-bias-mrad 5
+vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800 --no-calibration-error
+```
 
 ## Limits
 
@@ -151,16 +278,29 @@ error; 0.22 mm, 0.49 and 0.40 mm without). Seeds 8800–8849 were not run before
   dark platform was not detected at 80–90° (too little contrast). Only 70° is run closed loop
   and gated.
 - **Encoder-only occluder prediction.** The nominal kinematic model is also the true one in
-  simulation; a real arm's kinematic error and cable dress need a larger margin.
+  simulation, apart from the joint bias of `g8_static_guide_joint_error` and the
+  `--joint-bias-mrad` arm (amendment; 5 mrad is absorbed by the margins). Link-length error
+  and cable dress are not modelled and would need a larger margin.
 - **Static part only.** The part does not move while it is hidden; a moving part needs the
   G7 filter settings and a bounded coast.
 - Robot-to-world calibration is exact in simulation; only the camera's extrinsics err.
+- **Robot shadows are not masked** (added with the review amendment). The mask removes the
+  samples behind the predicted arm and plate, not the shadows they cast on the part and its
+  fixture plate; a shadow edge near a model edge can still be matched.
+- **The Studio cannot show the prediction error** (added with the review amendment). It
+  re-renders the static frame with the arm at the logged encoder angles (the log does not
+  carry the true joints), so the arm it draws is the predicted one; a joint bias that made
+  the mask miss shows no gap there.
 
 ## Consequences
 
-- G8 presets (Showcase): `g8_static_measure`, `g8_static_guide`, `g8_static_guide_occluded`,
-  `g8_static_guide_calib_error`.
+- Five G8 presets (Showcase): `g8_static_measure`, `g8_static_guide`,
+  `g8_static_guide_occluded`, `g8_static_guide_calib_error` and, with the amendment,
+  `g8_static_guide_joint_error`.
 - `ObjectPoseStep.static_view` logs per step the visible fraction, masked count, blind flag
-  and reason, the tool goal and tool error; `ObjectFollowReport.static_guide` the summary.
-- The occluder types live in `vg-core` so perception can use them without depending on the
-  simulator.
+  and reason, the tool goal and tool error, and (amendment) the true hidden fraction;
+  `ObjectFollowReport.static_guide` the summary, with the truth-scored blind share,
+  hidden-at-end flag and mask recall / false-mask fraction.
+- The occluder types and the model-edge sample geometry live in `vg-core` so perception can
+  use them without depending on the simulator, and the evaluator can score truth without
+  calling perception.
