@@ -47,7 +47,7 @@ pub const UPSTREAM_GIT_PINS: [(&str, &str); 3] = [
         "vision-metrology",
         "74faeee364c224157bedd55f5e2b4fac999c64e2",
     ),
-    ("calib-light", "d9c4e32a0ae15a95e23780001ed8a190f4ceadc0"),
+    ("calib-light", "c821bcf0c090bada90763dcf140071b1b068f73e"),
 ];
 
 fn setpoint_target_points_m() -> Vec<[f64; 3]> {

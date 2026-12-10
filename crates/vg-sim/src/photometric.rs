@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::f64::consts::{PI, SQRT_2};
 
 use calib_light_physics::camera::{CameraSpec, imx287_with_8mm_smount};
-use calib_light_physics::material::{SurfaceModel, TargetMaterial};
+use calib_light_physics::material::{DiffuseCoupling, SurfaceModel, TargetMaterial};
 use calib_light_physics::radiometry::evaluate_surface_electrons_with_occluder_fn;
 use calib_light_physics::sensor::{convolve_separable_aniso_serial, readout_pixel_emva1288};
 use calib_light_physics::source::{BeamProfile, MountFrame, PolarizationState, ResolvedSource};
@@ -72,6 +72,7 @@ impl PhotometricMaterialPreset {
                 cross_pol_diffuse_factor: Tagged::assumed(0.42, None),
                 cross_pol_specular_factor: Tagged::assumed(0.06, None),
                 parallel_pol_specular_factor: Tagged::assumed(1.0, None),
+                diffuse_coupling: DiffuseCoupling::Independent,
             },
             Self::AnodizedDark => TargetMaterial {
                 name: "Anodized Dark Optical Table".into(),
@@ -84,6 +85,7 @@ impl PhotometricMaterialPreset {
                 cross_pol_diffuse_factor: Tagged::assumed(0.50, None),
                 cross_pol_specular_factor: Tagged::assumed(0.12, None),
                 parallel_pol_specular_factor: Tagged::assumed(1.0, None),
+                diffuse_coupling: DiffuseCoupling::Independent,
             },
             Self::CeramicMatte => TargetMaterial::ceramic_matte_default(),
             Self::GlossyGlass => TargetMaterial::glossy_glass_display_default(),

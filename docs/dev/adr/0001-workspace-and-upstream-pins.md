@@ -35,6 +35,6 @@ Committing `Cargo.lock` was backlog item H4. It was done in the planning pass of
 ## Amendment (2026-12-08, workspace cleanup B11)
 
 - **`Cargo.lock` is committed.** The statement above that it is listed in `.gitignore` is history. CI builds with `--locked`, so every crates.io dependency is pinned by the lockfile and "zero duplicated crates in the lockfile" can be checked from the repository.
-- A third upstream is pinned to a Git revision: `calib-light-physics` (`calib-light` at `d9c4e32a0ae15a95e23780001ed8a190f4ceadc0`), used by the tier B photometric renderer in `vg-sim`.
+- A third upstream is pinned to a Git revision: `calib-light-physics` (`calib-light` at `c821bcf0c090bada90763dcf140071b1b068f73e` since 2026-12-10, `d9c4e32a` before), used by the tier B photometric renderers in `vg-sim`.
 - `vg_eval::UPSTREAM_GIT_PINS` lists all three pins with full revisions; `crates/vg-eval/tests/upstream_pins.rs` checks it against `Cargo.lock` and the root `Cargo.toml`.
 - The `upstream_pins` string recorded in every `ExperimentLog` (`vg_eval::UPSTREAM_PINS`) still names only `etendue` and `vision-metrology`. Adding `calib-light-physics` to it changes every log and every golden log hash, so it is left for a change that re-blesses the golden hashes on purpose.
