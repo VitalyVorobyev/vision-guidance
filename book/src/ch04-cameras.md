@@ -340,11 +340,13 @@ far enough that the detector rejects its (correct) best pose as ambiguous, and t
 never acquired. At 0.4 ms nothing on the part clips, and over 12 paired seeds the tracker
 followed the photometric part as closely as the lit one (0.219 against 0.226 mm follow
 RMS, no lost frame). The photometric estimate was better in position (0.112 against
-0.157 mm, better in all 12 pairs) and worse in rotation (0.081° against 0.058°, worse in
-all 12 pairs); the position result was not what we expected before the run (tier B,
-N = 12, `vg-cli study g7-photometric`). A dark table instead of the ceramic one changed
-no number: the platform under the part keeps the table out of everything the tracker
-looks at. The model still renders no light bounced between
+0.157 mm, better in all 12 pairs) and worse in rotation (0.082° against 0.058°, worse in
+all 12 pairs). The position result was not what we expected before the run, and it does
+not mean the photometric model is the more faithful one: the two models differ in more
+than shading. Giving the lit model the same lens blur closed about half of the position
+gap (0.137 mm) and raised its rotation error even more (0.093°); giving it the
+photometric sensor's lower noise changed nothing. The other half is unexplained (tier B,
+N = 12, `vg-cli study g7-photometric`). The model still renders no light bounced between
 surfaces, no texture other than the table's, no colour, no rolling shutter and no lens
 flare, and one point-spread function serves the whole frame.
 
