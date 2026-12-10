@@ -164,7 +164,7 @@ pub(super) fn surface_hit(
 }
 
 /// The five visible faces of a platform slab as triangles over
-/// [`PlatformSpec::corners_obj_m`]: the top first, then the four sides (no bottom).
+/// [`PlatformSpec::corners_obj_m`](crate::PlatformSpec::corners_obj_m): the top first, then the four sides (no bottom).
 pub(super) fn platform_faces() -> [[usize; 3]; 10] {
     let mut faces = [[0; 3]; 10];
     faces[0] = [0, 1, 2];

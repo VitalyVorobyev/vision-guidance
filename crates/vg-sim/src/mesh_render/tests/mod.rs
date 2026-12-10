@@ -287,6 +287,62 @@ fn motion_blur_averages_sub_exposure_poses() {
     assert!(changed > 5_000, "{changed} pixels changed by blur");
 }
 
+#[test]
+#[ignore = "timing, run with --release --nocapture"]
+fn photometric_timing() {
+    let wc = cell();
+    let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+    let (model, pose, cam) = housing_view(&wc);
+    let scene = housing_scene(&model, pose, true);
+    let best_of = |f: &mut dyn FnMut()| {
+        (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    for threads in [1, 0] {
+        for (name, base) in [
+            ("lit", MeshRenderConfig::default()),
+            ("photometric", photometric_cfg(true)),
+        ] {
+            let cfg = MeshRenderConfig { threads, ..base };
+            let mut rng = DeterministicRng::new(3);
+            let ms = best_of(&mut || {
+                std::hint::black_box(render_mesh_scene(
+                    &cache,
+                    wc.render_context(),
+                    &cam,
+                    &scene,
+                    &cfg,
+                    &mut rng,
+                ));
+            });
+            println!("housing {name}, threads {threads}: {ms:.1} ms");
+        }
+        let cfg = MeshRenderConfig {
+            threads,
+            ..photometric_cfg(true)
+        };
+        let r = Renderer::new(&cache, &cfg);
+        let mut exact_r = Renderer::new(&cache, &cfg);
+        exact_r.photo_exact = true;
+        let frame = r.build_frame(wc.render_context(), &cam, &scene);
+        let build = best_of(&mut || {
+            std::hint::black_box(r.build_frame(wc.render_context(), &cam, &scene));
+        });
+        let shade = best_of(&mut || {
+            std::hint::black_box(r.render_frame(&frame));
+        });
+        let exact = best_of(&mut || {
+            std::hint::black_box(exact_r.render_frame(&frame));
+        });
+        println!("  build {build:.1} ms, shade {shade:.1} ms (exact {exact:.1} ms)");
+    }
+}
+
 /// Timing in release:
 /// `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
 #[test]
