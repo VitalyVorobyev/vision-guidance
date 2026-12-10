@@ -39,21 +39,26 @@ Trust `docs/dev/status.md` and `docs/dev/system-design.md` over reconstructing s
 
 ## Verification Gates
 
-Run all applicable gates before committing or opening a PR:
+CI (`.github/workflows/ci.yml`) is the authority; a PR that passes these locally passes CI. Run all applicable gates before committing or opening a PR:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates \
+  --skip mesh_render::tests::timing --skip mesh_render::tests::photometric_timing \
+  --skip mesh_render::tests::write_example_pngs
 ```
 
-When `web/` exists, also run:
+`regress --check` and the release `--ignored` run are the slow gates (minutes); run them whenever Rust code that changes a result is touched. If a result moves on purpose, re-bless (`regress --bless`) and say why in `status.md`.
 
-```bash
-cd web && bun run typecheck && bun run build && bun run test
-```
+Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
-When `ml/` changes: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests`. When `book/` or `crates/vg-wasm` changes: see [`book/README.md`](book/README.md) (build, demos, parity check).
+- `web/`: `cd web && bun run typecheck && bun run test && bun run build`.
+- `ml/`, `docs/dev/sim-memory.*`, `scripts/sim_ledger.py`: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests` (this runs `python3 scripts/sim_ledger.py --check`).
+- `assets/workpieces`, `scripts/*.py`: `python3 scripts/build_workpiece_models.py --check` and `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+- `book/` or `crates/vg-wasm`: `book/build-demos.sh`, `book/check-demo-parity.sh`, `mdbook build book` (see [`book/README.md`](book/README.md)).
 
 ## Tools
 

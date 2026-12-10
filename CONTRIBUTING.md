@@ -18,21 +18,59 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 
 ## Quality Gates
 
-Every PR must pass:
+Every PR must pass the jobs of [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the same commands locally before opening it.
+
+**Rust (job `rust`)**
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+python3 scripts/build_workpiece_models.py --check        # tracking models are current
+python3 -m unittest discover -s scripts -p 'test_*.py'   # mesh importer core
 ```
 
-When `web/` is present:
+`--locked` makes a stale `Cargo.lock` an error, as in CI. The job also fails if anything under `assets/privatepieces/` is tracked by git (local workpieces are never committed).
+
+**Performance-regression set and whole-study tests (job `regress`, release build, slow)**
 
 ```bash
-cd web && bun run typecheck && bun run build
+cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates \
+  --skip mesh_render::tests::timing --skip mesh_render::tests::photometric_timing \
+  --skip mesh_render::tests::write_example_pngs
 ```
 
-`cd web && bun run test` runs the web unit tests.
+`regress --check` runs the gate of every preset and the fixed-seed pose-reach Monte Carlo cases and compares them with `crates/vg-eval/regression/baseline.json`; re-bless with `regress --bless` only when a change is intended, and explain it in `docs/dev/status.md`. The `--ignored` run holds the whole-study tests. Four ignored tests are left out of CI and stay runnable locally: `stereo_glare_win_rates` (the multi-seed, print-only study in `seed_studies`), the mesh renderer's `timing` and `photometric_timing` (a wall-clock assertion on a shared runner is not a correctness gate) and `write_example_pngs` (writes example images). Run one with, for example, `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
+
+**Golden log hashes.** `crates/vg-eval/tests/golden_logs.rs` (part of the `--ignored` run) compares a hash of every preset's log with `tests/golden/log_hashes.json`. Floating-point results differ between platforms, so the file is keyed by `<arch>-<os>` and has only `aarch64-macos`. The hashes are therefore checked on Apple-silicon macOS only. On any other platform, including the Linux CI runner, the test prints "no golden hashes recorded for <key>; skipping" (visible with `--nocapture`) and compares nothing; CI relies on `regress --check`, whose tolerances are not platform-exact. Re-bless on a Mac with `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`. A Linux key is backlog `C26`.
+
+**Web Studio (job `web`)**, when `web/` changes:
+
+```bash
+cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && bun run build
+```
+
+`bun run test:e2e` (a browser smoke test of the Studio) is not in CI; run it locally after Studio changes (it needs `cargo build --release -p vg-server`, `bun run build` and Playwright's Chromium; backlog `C3`).
+
+**ML sidecar and simulation ledger (job `ml`)**
+
+```bash
+uv run --project ml --locked --with pytest --with httpx pytest ml/tests
+python3 scripts/sim_ledger.py --check
+```
+
+The pytest run includes the ledger check (`ml/tests/test_sim_and_literature.py`); run `python3 scripts/sim_ledger.py --render` first after editing `docs/dev/sim-memory.jsonl`. No model is downloaded and no credentials are needed.
+
+**Book (job `book`; the Pages workflow builds the same way)**, when `book/`, `crates/vg-wasm` or a quoted number changes:
+
+```bash
+book/build-demos.sh            # WebAssembly demos (wasm32 target and wasm-pack)
+book/check-demo-parity.sh      # wasm against the native runner (Node)
+mdbook build book              # fails on broken links; needs mdbook-linkcheck
+```
+
+The pinned tool versions are in `.github/actions/book-tools/action.yml`.
 
 Never commit `.DS_Store`, `target/`, `node_modules/`, or `runs/`.
 
@@ -51,7 +89,7 @@ The script starts its own server on port 8799, steps the playhead frame by frame
 
 Whenever reporting numerical results in `docs/dev/status.md`, PR descriptions, or commit messages:
 
-- State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. Only A and B exist today. Do not use "Mode A/B/C/D".
+- State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. A, B and (as offline Blender Cycles datasets) C exist today; R and L do not. Do not use "Mode A/B/C/D".
 - State the **prior source** when a region prior is involved: classical, simulated (`truth_perturbed_sim`), or a named learned model with its weights version and licence. A simulated prior is never reported as a learned-model result.
 - Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration** (from `--release` builds for performance/timing numbers).
 - Report failures, saturation, dropped/stale frames, and limitations alongside nominal successes.
