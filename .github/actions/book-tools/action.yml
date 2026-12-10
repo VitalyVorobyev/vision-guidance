@@ -1,0 +1,72 @@
+name: Book toolchain
+description: >
+  Rust (with the wasm32 target), Node, and the pinned mdbook, mdbook-katex, mdbook-linkcheck
+  and wasm-pack binaries, cached under ~/.book-tools. Shared by ci.yml (book job) and
+  book-pages.yml so that both build the book with the same tools.
+
+inputs:
+  mdbook-version:
+    description: mdbook version
+    default: "0.4.52"
+  mdbook-katex-version:
+    description: mdbook-katex version
+    default: "0.9.4"
+  mdbook-linkcheck-version:
+    description: mdbook-linkcheck version
+    default: "0.7.7"
+  # wasm-pack downloads the wasm-bindgen CLI matching the exact wasm-bindgen version
+  # pinned in crates/vg-wasm/Cargo.toml and the binaryen release it ships with.
+  wasm-pack-version:
+    description: wasm-pack version
+    default: "0.15.1"
+  node-version:
+    description: Node version (runs the demo parity check)
+    default: "22"
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Cache book tools
+      id: book-tools
+      uses: actions/cache@v4
+      with:
+        path: ~/.book-tools
+        key: book-tools-${{ runner.os }}-mdbook-${{ inputs.mdbook-version }}-katex-${{ inputs.mdbook-katex-version }}-linkcheck-${{ inputs.mdbook-linkcheck-version }}-wasmpack-${{ inputs.wasm-pack-version }}
+    - name: Install mdbook, mdbook-katex, mdbook-linkcheck and wasm-pack (pinned)
+      if: steps.book-tools.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        MDBOOK_VERSION: ${{ inputs.mdbook-version }}
+        MDBOOK_KATEX_VERSION: ${{ inputs.mdbook-katex-version }}
+        MDBOOK_LINKCHECK_VERSION: ${{ inputs.mdbook-linkcheck-version }}
+        WASM_PACK_VERSION: ${{ inputs.wasm-pack-version }}
+      run: |
+        cargo install mdbook --version "$MDBOOK_VERSION" --locked --root "$HOME/.book-tools"
+        cargo install mdbook-katex --version "$MDBOOK_KATEX_VERSION" --locked --root "$HOME/.book-tools"
+        cargo install mdbook-linkcheck --version "$MDBOOK_LINKCHECK_VERSION" --locked --root "$HOME/.book-tools"
+        cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked --root "$HOME/.book-tools"
+    - name: Put book tools on PATH
+      shell: bash
+      run: echo "$HOME/.book-tools/bin" >> "$GITHUB_PATH"
+    # book.toml marks the linkcheck renderer optional so that a local build works
+    # without it. CI must therefore prove the tool is present, or a missing binary
+    # would silently skip the check.
+    - name: Verify tool versions
+      shell: bash
+      env:
+        MDBOOK_VERSION: ${{ inputs.mdbook-version }}
+        MDBOOK_KATEX_VERSION: ${{ inputs.mdbook-katex-version }}
+        MDBOOK_LINKCHECK_VERSION: ${{ inputs.mdbook-linkcheck-version }}
+        WASM_PACK_VERSION: ${{ inputs.wasm-pack-version }}
+      run: |
+        export PATH="$HOME/.book-tools/bin:$PATH"
+        mdbook --version | grep -F "$MDBOOK_VERSION"
+        mdbook-katex --version | grep -F "$MDBOOK_KATEX_VERSION"
+        mdbook-linkcheck --version | grep -F "$MDBOOK_LINKCHECK_VERSION"
+        wasm-pack --version | grep -F "$WASM_PACK_VERSION"

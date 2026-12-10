@@ -52,9 +52,17 @@ jobs:
       - name: Regression check
         run: cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
       # Whole-study tests kept out of the debug `cargo test` run; the multi-seed print-only
-      # study (`seed_studies`) stays on demand.
+      # study (`seed_studies`) stays on demand. Also skipped: the two timing tests and the
+      # PNG-writing test of the mesh renderer. A wall-clock assertion on a shared runner is not a
+      # correctness gate, and the PNG writer only produces example images. All three stay
+      # runnable locally (see CONTRIBUTING.md).
       - name: Ignored whole-study tests
-        run: cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates
+        run: >
+          cargo test --release --locked --workspace -- --ignored
+          --skip stereo_glare_win_rates
+          --skip mesh_render::tests::timing
+          --skip mesh_render::tests::photometric_timing
+          --skip mesh_render::tests::write_example_pngs
 
   web:
     name: Web Studio typecheck, test and build
@@ -96,45 +104,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      MDBOOK_VERSION: "0.4.52"
-      MDBOOK_KATEX_VERSION: "0.9.4"
-      MDBOOK_LINKCHECK_VERSION: "0.7.7"
-      # wasm-pack downloads the wasm-bindgen CLI matching the exact wasm-bindgen version
-      # pinned in crates/vg-wasm/Cargo.toml and the binaryen release it ships with.
-      WASM_PACK_VERSION: "0.15.1"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Cache book tools
-        id: book-tools
-        uses: actions/cache@v4
-        with:
-          path: ~/.book-tools
-          key: book-tools-${{ runner.os }}-mdbook-${{ env.MDBOOK_VERSION }}-katex-${{ env.MDBOOK_KATEX_VERSION }}-linkcheck-${{ env.MDBOOK_LINKCHECK_VERSION }}-wasmpack-${{ env.WASM_PACK_VERSION }}
-      - name: Install mdbook, mdbook-katex, mdbook-linkcheck and wasm-pack (pinned)
-        if: steps.book-tools.outputs.cache-hit != 'true'
-        run: |
-          cargo install mdbook --version "$MDBOOK_VERSION" --locked --root "$HOME/.book-tools"
-          cargo install mdbook-katex --version "$MDBOOK_KATEX_VERSION" --locked --root "$HOME/.book-tools"
-          cargo install mdbook-linkcheck --version "$MDBOOK_LINKCHECK_VERSION" --locked --root "$HOME/.book-tools"
-          cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked --root "$HOME/.book-tools"
-      - name: Put book tools on PATH
-        run: echo "$HOME/.book-tools/bin" >> "$GITHUB_PATH"
-      # book.toml marks the linkcheck renderer optional so that a local build works
-      # without it. CI must therefore prove the tool is present, or a missing binary
-      # would silently skip the check.
-      - name: Verify tool versions
-        run: |
-          mdbook --version | grep -F "$MDBOOK_VERSION"
-          mdbook-katex --version | grep -F "$MDBOOK_KATEX_VERSION"
-          mdbook-linkcheck --version | grep -F "$MDBOOK_LINKCHECK_VERSION"
-          wasm-pack --version | grep -F "$WASM_PACK_VERSION"
+      # Rust + wasm32 target, Node, and the pinned mdbook / katex / linkcheck / wasm-pack
+      # (also used by book-pages.yml).
+      - uses: ./.github/actions/book-tools
       - name: Build the live demos (WebAssembly)
         run: book/build-demos.sh
       - name: Demo parity (WebAssembly against the native runner)
