@@ -59,7 +59,9 @@
 //!   object-to-object shadowing the lit model lacks; the robot's capsules and held box shadow
 //!   workpieces and the box exactly per light. The penumbra is therefore the sum of 16 hard
 //!   shadows from the panel's sample points, each softened over one map texel: its width
-//!   follows the panel size, its profile is a 16-step staircase.
+//!   follows the panel size, its profile is a 16-step staircase. The shadow-map test's depth
+//!   bias (two map texels plus [`MAP_BIAS_M`], about 2.5 mm at the housing) is a known limit:
+//!   a feature that stands less than that above the face behind it casts no self-shadow.
 //! - **Readout.** Photo-electrons are blurred by the thin-lens PSF at the depth of the first
 //!   workpiece ([`CameraSpec::effective_psf_aniso_px`]; [`convolve_separable_aniso_banded`],
 //!   the upstream convolution split into row bands over the render threads, bit-identical to
