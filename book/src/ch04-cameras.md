@@ -309,6 +309,10 @@ the shading and the sensor:
   watts. The radiance a point sends to the camera comes from the shared
   `calib-light-physics` crate: a GGX microfacet BRDF with a conductor Fresnel term for
   metals, converted to photo-electrons for the 6.9 µm pixel, f/4 lens and exposure time.
+  Every material reflects at most the light it receives, at any angle from 0° to 85°.
+  The samples are points, not an area light: each is given a disk twice the size of its
+  share of the panel, which only widens its highlight, so that a curved face mirrors one
+  panel instead of 16 spots.
 - **Shadows on the part itself.** For every panel sample a depth map is rendered from the
   sample's position. A point on the part is lit by the samples whose map does not see
   something closer, so the body shadows the flange and one part shadows another. The arm,
@@ -322,21 +326,25 @@ the shading and the sensor:
 *Figure 4.4 — Step 0 of `g7_housing_turntable` (tier B, lit model, seed 775), the image
 the tracker received.*
 
-![The same pose in the photometric model: the flat faces of the machined part are bright, the dome is dark except for a reflection of the light panel, and the platform is nearly black.](figures/g7-housing-photometric.png)
+![The same pose in the photometric model: the flat faces of the machined part are bright, the dome is dark except for one soft reflection of the light panel, the platform is nearly black and the table around it is grey.](figures/g7-housing-photometric.png)
 
 *Figure 4.5 — Step 0 of `g7_housing_turntable_photometric` (same seed and pose):
-machined aluminium, 0.4 ms exposure. A flat metal face mirrors the large panel and is
-bright; the dome mirrors it only in a small region, and the panel's 16 samples show
-there as 16 spots. Both frames were saved from the running server by
+machined aluminium on a matte ceramic table, 0.4 ms exposure. A flat metal face mirrors
+the large panel and is bright; the dome mirrors it only in a small region, as one soft
+patch slightly blurrier than the panel's outline. Both frames were saved from the running server by
 `book/scripts/make_figures_ch04.py` and are unmodified.*
 
 On metal the exposure becomes a perception parameter. At the photometric default of 2 ms,
-16 % of this frame is clipped; blurred and clipped, the edges of the flat faces move far
-enough that the detector rejects its (correct) best pose as ambiguous, and the part is
+about 12 % of this frame is clipped; blurred and clipped, the edges of the flat faces move
+far enough that the detector rejects its (correct) best pose as ambiguous, and the part is
 never acquired. At 0.4 ms nothing on the part clips, and over 12 paired seeds the tracker
-followed the photometric part as closely as the lit one: 0.226 mm follow RMS in both,
-no lost frame, while the rotation estimate error rose from 0.058° to 0.087° (tier B,
-N = 12, `vg-cli study g7-photometric`). The model still renders no light bounced between
+followed the photometric part as closely as the lit one (0.219 against 0.226 mm follow
+RMS, no lost frame). The photometric estimate was better in position (0.112 against
+0.157 mm, better in all 12 pairs) and worse in rotation (0.081° against 0.058°, worse in
+all 12 pairs); the position result was not what we expected before the run (tier B,
+N = 12, `vg-cli study g7-photometric`). A dark table instead of the ceramic one changed
+no number: the platform under the part keeps the table out of everything the tracker
+looks at. The model still renders no light bounced between
 surfaces, no texture other than the table's, no colour, no rolling shutter and no lens
 flare, and one point-spread function serves the whole frame.
 

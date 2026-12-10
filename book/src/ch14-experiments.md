@@ -244,12 +244,12 @@ presets). The wrist camera is 640 × 480 at 30 Hz.
 | | |
 |---|---|
 | **Goal** | The same imported part as machined metal: specular reflections of the panel, the part's own shadows and a real sensor |
-| **Setup** | `g7_housing_turntable` with `Shading::Photometric`: machined aluminium BRDF, overhead panel (16 samples, per-light shadow maps), 0.4 ms exposure, f/4 focused at 0.45 m, EMVA 1288 readout; seed 775 |
+| **Setup** | `g7_housing_turntable` with `Shading::Photometric`: machined aluminium BRDF (energy-conserving), matte ceramic table, overhead panel (16 samples with widened disks, per-light shadow maps), 0.4 ms exposure, f/4 focused at 0.45 m, EMVA 1288 readout; seed 775 |
 | **Command** | `vg-cli run g7_housing_turntable_photometric`; paired study `vg-cli study g7-photometric --seeds 12` |
 | **Gate** | as `g7_housing_turntable` |
-| **Result** | follow 0.192 mm / 0.204° RMS (p95 0.356 mm); estimate 0.135 mm / 0.087°; NEES 0.24; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12): follow 0.226 mm in both arms (sign p = 0.39), estimate 0.141 mm / 0.087° vs 0.157 mm / 0.058°, 0 lost frames in either arm |
-| **Known defects** | At the photometric default exposure (2 ms) the part is never acquired (clipped faces); a convex face mirrors the panel as 16 spots; no interreflection; one PSF per frame |
-| **Used in** | chapter 4 (result from `vg-cli regress` on 2026-12-09) |
+| **Result** | follow 0.173 mm / 0.205° RMS (p95 0.358 mm); estimate 0.110 mm / 0.080°; NEES 0.19; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12, expectation stated first): follow 0.219 vs 0.226 mm (sign p = 0.15), estimate 0.112 mm / 0.081° vs 0.157 mm / 0.058° (position better and rotation worse in 12/12 pairs, p = 0.0005 each), 0 lost frames in either arm; a dark-table arm gives identical numbers |
+| **Known defects** | At the photometric default exposure (2 ms) the part is never acquired (clipped faces); the panel is 16 point samples with widened highlights, not an area light; no interreflection; one PSF per frame |
+| **Used in** | chapter 4 (result from `vg-cli regress` on 2026-12-10) |
 
 ### `g7_clutter_classical`, `g7_clutter_proposals`, `g7_clutter_learned`
 
