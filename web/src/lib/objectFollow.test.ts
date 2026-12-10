@@ -11,6 +11,7 @@ import {
   followKey,
   followSeries,
   heldPoses,
+  hiddenAtEnd,
   objectFollowGates,
   objectTravelCentre,
   occluderWindow,
@@ -245,5 +246,26 @@ describe("cluttered showcases compared", () => {
     expect(sceneCounterpart(h, classical)?.record?.camPath).toEqual([[0, 0, 0.5]]);
     expect(sceneCounterpart(h, run("g7_clutter_proposals"))?.slug).toBe("g7_clutter_classical");
     expect(sceneCounterpart(h, run("g7_dome_conveyor_wobble"))).toBeNull();
+  });
+});
+
+describe("hiddenAtEnd", () => {
+  it("is scored on truth when the log has it, and says so", () => {
+    expect(hiddenAtEnd({ hidden_at_end: false, true_hidden_at_end: true })).toEqual({
+      hidden: true,
+      onTruth: true,
+      label: "Hidden at the end (truth)",
+    });
+  });
+  it("falls back to the tracker's verdict on older logs, labelled as the tracker's", () => {
+    expect(hiddenAtEnd({ hidden_at_end: true })).toEqual({
+      hidden: true,
+      onTruth: false,
+      label: "Hidden at the end (tracker's verdict)",
+    });
+  });
+  it("reads the truth field of the G8 fixture", () => {
+    const sg = g8.object_follow!.static_guide!;
+    expect(hiddenAtEnd(sg).onTruth).toBe(true);
   });
 });

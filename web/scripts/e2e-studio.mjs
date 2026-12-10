@@ -243,6 +243,9 @@ async function checkHidden(page, slug, hidden) {
     const row = (await page.getByTestId(id).textContent({ timeout: 1000 }).catch(() => null)) ?? "";
     if (!/\d+\.\d %$/.test(row)) failures.push(`${id} row "${row}"`);
   }
+  // The hidden-at-end row of a current log is scored on truth, and says so.
+  const atEnd = (await page.getByTestId("g8-hidden-at-end").textContent({ timeout: 1000 }).catch(() => null)) ?? "";
+  if (!atEnd.startsWith("Hidden at the end (truth)")) failures.push(`hidden-at-end row "${atEnd}"`);
   const sizes = await page.evaluate(() =>
     [...document.querySelectorAll('img[src^="data:image/png"]')].map((i) => [i.naturalWidth, i.naturalHeight]),
   );

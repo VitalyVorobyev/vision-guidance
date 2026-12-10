@@ -11,6 +11,7 @@ import type {
   ObjectFollowReport,
   PoseErrorStats,
   RunResponse,
+  StaticGuideReport,
   StepRecord,
 } from "../types/api";
 
@@ -135,6 +136,24 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
  */
 export function isStaticCamera(run: Pick<RunResponse, "log" | "object_follow"> | null | undefined): boolean {
   return run?.object_follow?.static_guide != null || run?.log.config?.object_follow?.static_camera != null;
+}
+
+/**
+ * "Part hidden by the robot at the end" of a static-camera (G8) run: scored on truth when the
+ * log carries it (ADR 0018 amendment), else the tracker's own verdict from the predicted mask
+ * (older logs), labelled as such.
+ */
+export function hiddenAtEnd(sg: Pick<StaticGuideReport, "hidden_at_end" | "true_hidden_at_end">): {
+  hidden: boolean;
+  onTruth: boolean;
+  label: string;
+} {
+  const onTruth = sg.true_hidden_at_end != null;
+  return {
+    hidden: sg.true_hidden_at_end ?? sg.hidden_at_end,
+    onTruth,
+    label: onTruth ? "Hidden at the end (truth)" : "Hidden at the end (tracker's verdict)",
+  };
 }
 
 /** The camera whose frames the object tracker used: the static camera on G8, else the wrist camera. */

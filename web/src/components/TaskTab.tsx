@@ -10,6 +10,7 @@ import {
   feedforwardCounterpart,
   finiteOrNaN,
   followSwitches,
+  hiddenAtEnd as hiddenAtEndOf,
   objectFollowGates,
   trackPhase,
 } from "../lib/objectFollow";
@@ -423,6 +424,8 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
   const fr = rep.frames;
   const le = (v: number, lim: number | null | undefined) => (lim != null ? v <= lim : null);
   const sigma = m ? m.sigma_pos_mm.map((v) => fmtN(v)).join(" / ") : "—";
+  // Logs from before ADR 0018's amendment carry only the tracker's own verdict.
+  const { hidden: hiddenAtEnd, onTruth, label: hiddenAtEndLabel } = hiddenAtEndOf(sg);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
@@ -505,17 +508,24 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
               testId="g8-over-masked"
             />
           )}
-          <tr className="border-t border-line/60">
-            <td className="py-1 pr-2 text-fg-muted" title="Scored on truth: at the last capture the robot at its true joints hid the part from the true camera.">
-              Hidden at the end
+          <tr className="border-t border-line/60" data-testid="g8-hidden-at-end">
+            <td
+              className="py-1 pr-2 text-fg-muted"
+              title={
+                onTruth
+                  ? "Scored on truth: at the last capture the robot at its true joints hid more than 60 % of the true part's edge samples from the true camera."
+                  : "This log has no truth-scored occlusion (recorded before ADR 0018's amendment): the tracker's own verdict from the predicted mask is shown."
+              }
+            >
+              {hiddenAtEndLabel}
             </td>
             <td colSpan={2} className="py-1 pr-2 text-right font-mono text-fg">
-              {(sg.true_hidden_at_end ?? sg.hidden_at_end) ? "yes" : "no"}
+              {hiddenAtEnd ? "yes" : "no"}
               {sg.last_visible_s != null && ` · last seen ${fmtN(sg.last_visible_s)} s`}
             </td>
             <td className="w-5 py-1 text-right">
               {g.require_hidden_at_end ? (
-                (sg.true_hidden_at_end ?? sg.hidden_at_end) ? (
+                hiddenAtEnd ? (
                   <Check className="inline size-3.5 text-emerald-500" aria-label="pass" />
                 ) : (
                   <X className="inline size-3.5 text-rose-500" aria-label="fail" />
