@@ -25,7 +25,7 @@ again.
 | Preface, 1–11 | written |
 | 12 Embedded deployment | written; short, because no device and no recorded image exist |
 | 13 Detecting and following 3D objects | written (task G7: model from mesh, detection, tracking, clutter, the identity study) |
-| 14 Experiments catalogue | written for 29 of the 38 scenario presets, the eight G7 presets, the two removed scenarios and the offline learned-prior study |
+| 14 Experiments catalogue | written for 29 of the 38 scenario presets that existed before G7 and G8, the nine G7 presets, the five G8 presets, the two removed scenarios and the offline learned-prior study |
 | 15 References | written |
 
 ## How to read it
@@ -98,15 +98,18 @@ five *evidence tiers* (defined in `docs/dev/adr/0008-fidelity-vocabulary.md`):
 |---|---|---|---|
 | **A** | analytical | exact projected features with injected noise, delay and dropouts; no image is formed | implemented, measured |
 | **B** | synthetic image | images from the fast in-process rasteriser, processed by the real perception code | implemented, measured |
-| **C** | physically rendered | images from an offline physically based renderer | not implemented; no data |
+| **C** | physically rendered | images from an offline physically based renderer (Blender Cycles) | implemented as offline datasets replayed in tests; not used in this book's numbers |
 | **R** | replayed real | recorded images from a real camera | ingestion path exists; no real data exists |
 | **L** | live hardware | a physical camera and robot in the loop | not implemented |
 
-**Every number in this book is tier A or tier B.** No real image has been processed.
-Learned models have run only offline, on tier B images, in the studies of chapters 11
-and 13; the output of one is replayed from a frozen file in a closed-loop preset
-(chapter 13), where it can only name a region to search, and none runs inside a control
-loop or produces a pose. The robot is a kinematic model with velocity and
+**Every number in this book is tier A or tier B.** A few physically rendered (tier C)
+datasets exist and are replayed in tests; their results are in `docs/dev/status.md`, not
+in this book. No real image has been processed.
+Learned models have run only offline, in a Python sidecar on rendered images, in the
+studies of chapters 11 and 13; the output of one is replayed from a frozen file in a
+closed-loop preset (chapter 13), where it can only name a region to search. The Studio can
+also request one proposal live, once at the start of a run. No model runs inside a
+control loop or produces a pose. The robot is a kinematic model with velocity and
 acceleration limits, without dynamics, collisions or contact. A result at tier A or B
 does not transfer to a real cell without being measured again there.
 

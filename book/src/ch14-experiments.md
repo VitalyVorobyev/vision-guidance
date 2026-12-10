@@ -1,8 +1,10 @@
 # Experiments catalogue
 
-The repository has 38 scenario presets (`vg-cli list`). 19 are *showcases*, listed in
+The repository has 52 scenario presets (`vg-cli list`). 33 are *showcases*, listed in
 the Studio: practical guidance tasks. 19 are *regression presets*, hidden from the
-Studio: baselines, gates, ablations and stress cases. `vg-cli regress` runs the gate of
+Studio: baselines, gates, ablations and stress cases. The two tables below list the 38
+presets that existed before the G7 and G8 families (19 showcases, 19 regression); the
+nine G7 and five G8 presets are all showcases and have their own sections. `vg-cli regress` runs the gate of
 every preset, showcase or regression, and compares the results with a committed
 baseline.
 
@@ -18,7 +20,7 @@ tier, seed and number of trials, and its known defects. The photometric pair
 after the catalogue was written (lap joint, fillet corner, variable gap, blind search,
 overhead-guided lock, cross-sensor watchdog, spatter with moving seam) are listed with
 their measured numbers in `docs/dev/status.md`. Two scenarios that were removed are
-noted at the end of E4. The eight G7 presets (added later) and the G7 studies have their
+noted at the end of E4. The nine G7 presets (added later) and the G7 studies have their
 own section, and so do the five G8 static-camera presets added after them. One further entry, L1, is the offline study of learned priors, which is not
 a scenario.
 
@@ -638,7 +640,7 @@ images, evaluated by its own command.
 ## What these experiments do not establish
 
 - Nothing here is tier C, R or L: no physically rendered image, no real image and no
-  hardware.
+  hardware. (Offline tier C datasets exist; they are reported in `docs/dev/status.md`.)
 - Plates of a few fixed shapes, 3 mm thick, on a plain lit table (or a mildly textured
   background); one light; no robot in the image; two surfaces for the laser.
 - A kinematic robot without dynamics.
@@ -646,7 +648,7 @@ images, evaluated by its own command.
   seeds (the benchmark).
 - Single-run results are one seed each; they illustrate mechanisms and are not
   statistics. Several pass their gate by a small margin, as noted in the entries.
-- No learned model runs in any of the 38 scenario presets. The L1 study is offline, on single
+- No learned model runs inside a control loop in any of the 52 scenario presets. The L1 study is offline, on single
   tier B images, with 36 held-out scenes. In the G7 presets, one (`g7_clutter_learned`)
   replays the frozen output of a real model, which can only name a region to search;
   the G7 identity study is offline, tier B, with 200 held-out scenes per condition.

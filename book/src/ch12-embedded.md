@@ -179,8 +179,8 @@ has been taken:
 
 1. Record images from a real camera with synchronised joint data, with calibration
    performed on that camera (tier R), or render physically based images (tier C). The
-   project has neither; the earlier plan for a tier C renderer was withdrawn (see the
-   amendment to ADR 0007).
+   project has no real data. It has a few offline tier C datasets (Blender Cycles, replayed
+   in tests), none of them from a device camera.
 2. Build the perception and control crates for the embedded target and run a replay
    dataset there, writing an `ExperimentLog`.
 3. Compare that log with the desktop log of the same dataset.
