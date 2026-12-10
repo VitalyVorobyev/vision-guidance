@@ -3621,40 +3621,82 @@ mod tests {
         }
     }
 
-    /// The shading lattice stays within a few grey levels of shading every pixel exactly.
+    /// The shading lattice stays within a few grey levels of shading every pixel exactly: on
+    /// the housing showcase view (workpiece, platform and table) and on the overhead view of
+    /// the dome and the snowflake, where the matte background on the coarse 4-pixel lattice
+    /// (tabletop, floor, platforms) fills most of the frame.
     #[test]
     fn photometric_lattice_matches_exact_shading() {
+        let cfg = photometric_cfg(false);
+        let check = |name: &str,
+                     cache: &RayCache,
+                     ctx: &CellRenderContext,
+                     cam: &Isometry3<f64>,
+                     scene: &MeshScene<'_>|
+         -> f64 {
+            let (w, h) = (cache.width(), cache.height());
+            let r = Renderer::new(cache, &cfg);
+            let mut exact_r = Renderer::new(cache, &cfg);
+            exact_r.photo_exact = true;
+            let frame = r.build_frame(ctx, cam, scene);
+            let lattice = r.render_frame(&frame);
+            let exact = exact_r.render_frame(&frame);
+            // Share of pixels whose first sub-sample sees the matte background.
+            let mut out = vec![0.0; w * h];
+            let mut scratch = BandScratch::default();
+            r.render_band(&frame, 0, &mut out, &mut scratch);
+            let n_sub = scratch.ids.len() / (w * h);
+            let background = (0..w * h)
+                .filter(|&i| {
+                    let id = scratch.ids[i * n_sub];
+                    id == NO_HIT
+                        || frame.surfaces[frame.prims[id as usize].surface].kind
+                            == SurfaceKind::Platform
+                })
+                .count() as f64
+                / (w * h) as f64;
+            // Photo-electrons per 8-bit grey level of the default sensor, compared below full
+            // well.
+            let spec = crate::photometric::build_camera_spec(
+                w,
+                h,
+                cache.intrinsics(),
+                cfg.photometric.as_ref().unwrap(),
+            );
+            let per_level = 4095.0 / 255.0 / spec.gain_dn_per_e.value;
+            let full = spec.full_well_e.value;
+            let levels: Vec<f64> = lattice
+                .iter()
+                .zip(&exact)
+                .map(|(a, b)| (a.min(full) - b.min(full)).abs() / per_level)
+                .collect();
+            let mean = levels.iter().sum::<f64>() / levels.len() as f64;
+            let max = levels.iter().copied().fold(0.0, f64::max);
+            let over = levels.iter().filter(|&&l| l > 1.0).count();
+            println!(
+                "{name}: background {:.1} % of pixels; lattice vs exact: mean {mean:.4} levels, \
+                 max {max:.2}, {over} pixels off by more than a level",
+                100.0 * background
+            );
+            assert!(mean < 0.02, "{name}: mean {mean}");
+            assert!(max < 10.0, "{name}: max {max}");
+            assert!(over < 500, "{name}: {over} pixels off by more than a level");
+            background
+        };
         let wc = cell();
         let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
         let (model, pose, cam) = housing_view(&wc);
         let scene = housing_scene(&model, pose, true);
-        let cfg = photometric_cfg(false);
-        let r = Renderer::new(&cache, &cfg);
-        let mut exact_r = Renderer::new(&cache, &cfg);
-        exact_r.photo_exact = true;
-        let frame = r.build_frame(wc.render_context(), &cam, &scene);
-        let lattice = r.render_frame(&frame);
-        let exact = exact_r.render_frame(&frame);
-        // Photo-electrons per 8-bit grey level of the default sensor, compared below full well.
-        let spec = crate::photometric::build_camera_spec(
-            640,
-            480,
-            cache.intrinsics(),
-            cfg.photometric.as_ref().unwrap(),
+        check("housing", &cache, wc.render_context(), &cam, &scene);
+        let view = arm_view();
+        let background = check(
+            "overhead",
+            &view.cache,
+            view.wc.render_context(),
+            &view.cam,
+            &view.scene(false, true),
         );
-        let per_level = 4095.0 / 255.0 / spec.gain_dn_per_e.value;
-        let full = spec.full_well_e.value;
-        let levels: Vec<f64> = lattice
-            .iter()
-            .zip(&exact)
-            .map(|(a, b)| (a.min(full) - b.min(full)).abs() / per_level)
-            .collect();
-        let mean = levels.iter().sum::<f64>() / levels.len() as f64;
-        let max = levels.iter().copied().fold(0.0, f64::max);
-        let over = levels.iter().filter(|&&l| l > 1.0).count();
-        assert!(mean < 0.02, "mean {mean}");
-        assert!(max < 10.0, "max {max}");
-        assert!(over < 500, "{over} pixels off by more than a level");
+        assert!(background > 0.8, "background share {background}");
     }
 
     /// Mean photo-electrons over a pixel box of an exactly shaded photometric frame.
