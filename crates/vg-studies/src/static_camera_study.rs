@@ -16,6 +16,8 @@ use vg_eval::{
     wilson_lower_95_one_sided,
 };
 
+use crate::studies::{exact_sign_test_p_value, mean_ci_95};
+
 /// A cold start is confidently wrong when it is not flagged ambiguous and is further than
 /// this from the truth (modulo symmetry). Wider than G7's 1.5 mm because the declared
 /// calibration error moves a right detection by up to ~1.5 mm (ADR 0018).
@@ -398,19 +400,24 @@ fn summarize(
         gates: Vec::new(),
         trials,
     };
-    let measured_all = r.trials.iter().all(|t| t.object_mm_rot_tilt_yaw.is_some());
+    let n_measured = r
+        .trials
+        .iter()
+        .filter(|t| t.object_mm_rot_tilt_yaw.is_some())
+        .count();
+    let measured_all = n_measured == n;
     r.gates = vec![
         StaticStudyGate {
             name: "object position RMS (last visible frame)".into(),
             threshold: "≤ 1.0 mm".into(),
-            measured: format!("{:.3} mm", r.object_pos_rms_mm),
+            measured: format!("{:.3} mm (n = {n_measured})", r.object_pos_rms_mm),
             pass: measured_all && r.object_pos_rms_mm <= 1.0,
         },
         StaticStudyGate {
             name: "object rotation RMS".into(),
             threshold: "≤ 0.5°".into(),
             measured: format!(
-                "{:.3}° (tilt {:.3}°, yaw {:.3}°)",
+                "{:.3}° (tilt {:.3}°, yaw {:.3}°; n = {n_measured})",
                 r.object_rot_rms_deg, r.object_tilt_rms_deg, r.object_yaw_rms_deg
             ),
             pass: measured_all && r.object_rot_rms_deg <= 0.5,
@@ -457,6 +464,11 @@ fn summarize(
 pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
     let c = &r.config;
     let n = r.trials.len();
+    let n_nees_filter = r
+        .trials
+        .iter()
+        .filter(|t| t.nees_pos_filter.is_some())
+        .count();
     let mut out = format!(
         "G8 study: `{}` | tier B | N={n} (seeds {}..{}) | placement ±{} mm, any yaw | calibration error {} (σ {} mm, {}°){}\n\n",
         c.scenario.slug(),
@@ -488,7 +500,7 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
         ));
     }
     out.push_str(&format!(
-        "\nAmbiguous cold starts: {}/{n}. Hidden at end (truth): {}/{n}, 95 % CI [{:.1}, {:.1}] %; by the tracker's verdict {}/{n}. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction after lock: tracker {:.3}, truth {:.3}. Mean position NEES with the filter covariance alone {:.2}. Median wall time {:.2} s per run.\n",
+        "\nAmbiguous cold starts: {}/{n}. Hidden at end (truth): {}/{n}, 95 % CI [{:.1}, {:.1}] %; by the tracker's verdict {}/{n}. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction after lock: tracker {:.3}, truth {:.3}. Mean position NEES with the filter covariance alone {:.2} (n = {n_nees_filter}). Median wall time {:.2} s per run.\n",
         r.cold_ambiguous,
         r.hidden_at_end,
         r.hidden_ci95_pct[0],
@@ -539,9 +551,257 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
     out
 }
 
+/// One outcome of a paired comparison of two G8 study arms ([`compare_static_studies`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PairedOutcome {
+    /// Outcome name.
+    pub name: String,
+    /// Unit of the differences.
+    pub unit: String,
+    /// Pairs with the outcome in both arms.
+    pub n: usize,
+    /// Mean of `arm − baseline` (positive: the arm's error is larger).
+    pub mean_diff: f64,
+    /// 95 % interval of the mean difference (Student t, the normal quantile beyond 30 degrees
+    /// of freedom, as every study here).
+    pub ci95: [f64; 2],
+    /// Pairs where the arm's error is larger.
+    pub worse: usize,
+    /// Pairs where the arm's error is smaller.
+    pub better: usize,
+    /// Pairs with equal errors (left out of the sign test).
+    pub ties: usize,
+    /// Exact two-sided sign-test p-value over `worse + better` pairs.
+    pub sign_p: f64,
+    /// `sign_p` times the number of outcomes compared (Bonferroni), at most 1.
+    pub sign_p_bonferroni: f64,
+}
+
+/// Paired comparison of two G8 study arms run at the same seeds ([`compare_static_studies`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StaticStudyComparison {
+    /// What the baseline arm was (scenario, calibration error, mask, joint bias).
+    pub baseline: String,
+    /// What the compared arm was.
+    pub arm: String,
+    /// Seeds present in both arms.
+    pub n_paired: usize,
+    /// Seeds present in one arm only (left out).
+    pub n_unpaired: usize,
+    /// The compared outcomes: final tool position error, then measured object position error.
+    pub outcomes: Vec<PairedOutcome>,
+}
+
+fn arm_label(c: &StaticStudyConfig) -> String {
+    let mut out = format!(
+        "{}, calibration error {}",
+        c.scenario.slug(),
+        if c.draw_calibration_error {
+            "drawn"
+        } else {
+            "off"
+        }
+    );
+    if c.no_mask {
+        out.push_str(", no mask");
+    }
+    if let Some(b) = c.joint_bias_mrad {
+        out.push_str(&format!(", joint bias ±{b} mrad"));
+    }
+    out
+}
+
+/// Paired comparison of two `g8-study` reports, trial by trial keyed by seed: for the final
+/// tool position error and the measured object position error, the mean of `arm − baseline`
+/// with its Student-t 95 % interval, the worse / better / tied counts and the exact two-sided
+/// sign test, with a Bonferroni correction over the two outcomes.
+///
+/// # Errors
+/// A seed present in both reports with a different placement or calibration draw: the arms
+/// are not paired.
+pub fn compare_static_studies(
+    baseline: &StaticStudyReport,
+    arm: &StaticStudyReport,
+) -> Result<StaticStudyComparison> {
+    let mut pairs = Vec::new();
+    for b in &arm.trials {
+        let Some(a) = baseline.trials.iter().find(|a| a.seed == b.seed) else {
+            continue;
+        };
+        if a.placement_mm_deg != b.placement_mm_deg || a.ext_error_mm_deg != b.ext_error_mm_deg {
+            bail!(
+                "seed {}: placement or calibration draw differs between the arms (not paired)",
+                a.seed
+            );
+        }
+        pairs.push((a, b));
+    }
+    let n_paired = pairs.len();
+    let n_unpaired = baseline.trials.len() + arm.trials.len() - 2 * n_paired;
+    type Pick = fn(&StaticStudyTrial) -> Option<f64>;
+    let picks: [(&str, Pick); 2] = [
+        ("final tool position error", |t| {
+            Some(t.final_tool_mm_deg[0])
+        }),
+        ("measured object position error", |t| {
+            t.object_mm_rot_tilt_yaw.map(|e| e[0])
+        }),
+    ];
+    let m = picks.len();
+    let outcomes = picks
+        .iter()
+        .map(|(name, pick)| {
+            let d: Vec<f64> = pairs
+                .iter()
+                .filter_map(|(a, b)| Some(pick(b)? - pick(a)?))
+                .collect();
+            let (mean_diff, _, ci95) = mean_ci_95(&d);
+            let worse = d.iter().filter(|&&v| v > 0.0).count();
+            let better = d.iter().filter(|&&v| v < 0.0).count();
+            let sign_p = exact_sign_test_p_value(worse, worse + better);
+            #[allow(clippy::cast_precision_loss)]
+            let sign_p_bonferroni = (sign_p * m as f64).min(1.0);
+            PairedOutcome {
+                name: (*name).to_owned(),
+                unit: "mm".to_owned(),
+                n: d.len(),
+                mean_diff,
+                ci95,
+                worse,
+                better,
+                ties: d.len() - worse - better,
+                sign_p,
+                sign_p_bonferroni,
+            }
+        })
+        .collect();
+    Ok(StaticStudyComparison {
+        baseline: arm_label(&baseline.config),
+        arm: arm_label(&arm.config),
+        n_paired,
+        n_unpaired,
+        outcomes,
+    })
+}
+
+/// Markdown summary of a [`StaticStudyComparison`].
+#[must_use]
+pub fn format_static_comparison_markdown(c: &StaticStudyComparison) -> String {
+    let mut out = format!(
+        "G8 paired comparison: arm `{}` against baseline `{}` | {} pairs by seed ({} unpaired, left out) | differences are arm − baseline (positive: the arm's error is larger)\n\n",
+        c.arm, c.baseline, c.n_paired, c.n_unpaired
+    );
+    out.push_str(
+        "| Outcome | n | Mean difference | 95 % CI (t; normal beyond 30 df) | Worse / better / tied | Sign test p | Bonferroni p |\n|---|---|---|---|---|---|---|\n",
+    );
+    for o in &c.outcomes {
+        out.push_str(&format!(
+            "| {} | {} | {:+.4} {u} | [{:+.4}, {:+.4}] {u} | {} / {} / {} | {:.3} | {:.3} |\n",
+            o.name,
+            o.n,
+            o.mean_diff,
+            o.ci95[0],
+            o.ci95[1],
+            o.worse,
+            o.better,
+            o.ties,
+            o.sign_p,
+            o.sign_p_bonferroni,
+            u = o.unit,
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trial(seed: u64, tool_mm: f64, obj_mm: Option<f64>) -> StaticStudyTrial {
+        StaticStudyTrial {
+            trial: 0,
+            seed,
+            placement_mm_deg: [seed as f64, 0.0, 0.0],
+            ext_error_mm_deg: [[0.0; 3]; 2],
+            joint_bias_rad: Vec::new(),
+            cold_ambiguous: false,
+            cold_error_mm_deg: None,
+            cold_wrong: false,
+            object_mm_rot_tilt_yaw: obj_mm.map(|v| [v, 0.0, 0.0, 0.0]),
+            nees_pos: None,
+            nees_pos_filter: None,
+            final_tool_mm_deg: [tool_mm, 0.0],
+            blind_fraction: 0.0,
+            true_blind_fraction: 0.0,
+            hidden_at_end: false,
+            true_hidden_at_end: false,
+            hidden_fraction_end_pred_true: [None, None],
+            mask_score: OcclusionScore::default(),
+            wall_s: 0.0,
+            failure_reasons: Vec::new(),
+        }
+    }
+
+    fn report(trials: Vec<StaticStudyTrial>, no_mask: bool) -> StaticStudyReport {
+        let config = StaticStudyConfig {
+            no_mask,
+            ..StaticStudyConfig::new(ScenarioId::G8StaticGuideOccluded)
+        };
+        summarize(&config, [0.3, 0.02], trials)
+    }
+
+    #[test]
+    fn paired_comparison_is_keyed_by_seed() {
+        // Baseline at seeds 1..=10; the arm in reverse order, plus seed 99 that has no pair.
+        // Tool: the arm is 0.1 mm worse on 8 seeds, 0.1 mm better on 2. Object: tied on seed
+        // 3, not measured on seed 4 in the arm.
+        let base: Vec<_> = (1..=10).map(|s| trial(s, 1.0, Some(0.5))).collect();
+        let mut arm: Vec<_> = (1..=10)
+            .rev()
+            .map(|s| {
+                let d = if s <= 8 { 0.1 } else { -0.1 };
+                let obj = match s {
+                    3 => Some(0.5),
+                    4 => None,
+                    _ => Some(0.5 + d),
+                };
+                trial(s, 1.0 + d, obj)
+            })
+            .collect();
+        arm.push(trial(99, 5.0, Some(5.0)));
+        let c = compare_static_studies(&report(base, false), &report(arm, true)).unwrap();
+        assert_eq!((c.n_paired, c.n_unpaired), (10, 1));
+        assert!(c.arm.ends_with("no mask"), "{}", c.arm);
+        let tool = &c.outcomes[0];
+        assert_eq!((tool.n, tool.worse, tool.better, tool.ties), (10, 8, 2, 0));
+        assert!((tool.mean_diff - 0.06).abs() < 1e-12, "{}", tool.mean_diff);
+        assert!(tool.ci95[0] < tool.mean_diff && tool.mean_diff < tool.ci95[1]);
+        // Exact two-sided sign test, 8 of 10: 2 · 56 / 1024.
+        assert!(
+            (tool.sign_p - 112.0 / 1024.0).abs() < 1e-12,
+            "{}",
+            tool.sign_p
+        );
+        assert!((tool.sign_p_bonferroni - 224.0 / 1024.0).abs() < 1e-12);
+        let obj = &c.outcomes[1];
+        assert_eq!((obj.n, obj.worse, obj.better, obj.ties), (9, 6, 2, 1));
+        let md = format_static_comparison_markdown(&c);
+        assert!(
+            md.contains("| final tool position error | 10 | +0.0600 mm"),
+            "{md}"
+        );
+
+        // A seed whose placement differs between the arms is not a pair.
+        let mut moved = trial(1, 1.0, Some(0.5));
+        moved.placement_mm_deg[1] = 3.0;
+        assert!(
+            compare_static_studies(
+                &report(vec![trial(1, 1.0, Some(0.5))], false),
+                &report(vec![moved], true)
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn nearest_rank_quantile_and_rms() {

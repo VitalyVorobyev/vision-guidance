@@ -207,7 +207,9 @@ fn predicted_occluders_follow_the_measured_joints() {
 /// nor verifies samples behind the plate and finds the part. (The unmasked detector also finds
 /// it in this frame: the test pins that masking keeps detection right with the part partly
 /// hidden, not that the unmasked one fails.) With no occluder the masked detector is the
-/// unmasked one.
+/// unmasked one. A predicted plate over the whole search area makes every refinement blind
+/// (reported, not a plain miss); a plate predicted 25 mm off the drawn one still yields the
+/// part, not a confident wrong pose.
 #[test]
 fn masked_detection_ignores_a_plate_over_the_part() {
     let cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
@@ -318,6 +320,69 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         detect_object_pose_masked_in(&img, &cal, model, &world_se3_cam, &hint, &tracker, &empty)
             .unwrap();
     assert_eq!(same, unmasked);
+    assert_eq!(same.occluded_refinements, 0);
+
+    // Some refinements of the partly hidden part may be blind, not all of them.
+    assert!(!masked.all_refinements_occluded());
+    eprintln!(
+        "plate mask: {} of {} refinements occluded",
+        masked.occluded_refinements, masked.refined
+    );
+
+    // A predicted plate over the whole search area: every refinement is blind and dropped,
+    // and the outcome says so (the part is hidden, not absent).
+    let cover = OcclusionMask {
+        occluders: Occluders {
+            capsules: Vec::new(),
+            boxes: vec![OccluderBox {
+                frame_se3_box: world_se3_cam.inverse() * plate_pose,
+                half_extents_m: [0.4, 0.4, 0.003],
+            }],
+        },
+        ..mask.clone()
+    };
+    let blind =
+        detect_object_pose_masked_in(&img, &cal, model, &world_se3_cam, &hint, &tracker, &cover)
+            .unwrap();
+    assert!(blind.best.is_none(), "{blind:?}");
+    assert!(blind.refined > 0);
+    assert!(blind.all_refinements_occluded(), "{blind:?}");
+
+    // A mispredicted plate: the mask 25 mm off the drawn plate along x (more than the
+    // 5 mm + 24 px margin, about 12 mm here), so the plate's real edge across the part is
+    // unmasked and part of the visible part is masked. The detector must not return a
+    // confident wrong pose: either it finds the part or it says it cannot.
+    let off = OcclusionMask {
+        occluders: Occluders {
+            capsules: Vec::new(),
+            boxes: vec![OccluderBox {
+                frame_se3_box: world_se3_cam.inverse()
+                    * plate_pose
+                    * Isometry3::translation(0.025, 0.0, 0.0),
+                half_extents_m,
+            }],
+        },
+        ..mask.clone()
+    };
+    let wrong_mask =
+        detect_object_pose_masked_in(&img, &cal, model, &world_se3_cam, &hint, &tracker, &off)
+            .unwrap();
+    eprintln!(
+        "mispredicted mask: ambiguous {} best {:?} misses {} runner-up {:?} occluded {}/{}",
+        wrong_mask.ambiguous,
+        wrong_mask.best.as_ref().map(err),
+        wrong_mask.best_misses,
+        wrong_mask.runner_up_misses,
+        wrong_mask.occluded_refinements,
+        wrong_mask.refined
+    );
+    // Measured (2026-12-10): found, not ambiguous, 0.02 mm / 0.06° (the same pose the unmasked
+    // detector finds), 375 misses against 569 for the runner-up. The verification's misses
+    // carry it: the plate's edges explain no model edge.
+    let found = wrong_mask.best.as_ref().expect("a detection");
+    assert!(!wrong_mask.ambiguous);
+    let (mm, deg) = err(found);
+    assert!(mm < 1.5 && deg < 1.0, "{mm} mm, {deg}°");
 }
 
 /// A short measure run: cold detection from the static camera, then tracking; the robot
@@ -425,7 +490,9 @@ fn the_plate_hides_the_part_and_the_tool_lands_blind() {
 /// it is (release, 2026-12-10: measured object 0.120 mm with the mask, 0.195 mm without; final
 /// tool 0.323 mm with, 0.483 mm without), but the paired N = 50 study arm of the ADR 0018
 /// amendment shows that gap is this seed's luck: final tool error without the mask minus with
-/// it, mean −0.011 mm (95 % CI −0.030 to +0.007 mm, 26 worse / 24 better). The robust weights
+/// it, mean −0.011 mm (95 % CI −0.029 to +0.007 mm, 26 worse / 24 better, sign test p = 0.89;
+/// the measured object position differs by +0.004 mm, CI −0.001 to +0.008 mm, sign test
+/// p = 0.033, 0.066 after Bonferroni over the two outcomes). The robust weights
 /// and the lost-frame verdict already keep the plate's edges out of the fused estimate; the
 /// mask's measurable effect is that the tracker knows it is blind and does not search again.
 #[test]

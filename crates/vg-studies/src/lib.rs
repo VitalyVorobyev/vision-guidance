@@ -64,8 +64,9 @@ pub use sequence_tracking::{
     export_l3_occlusion_sequence, format_l3_markdown,
 };
 pub use static_camera_study::{
-    G8_WRONG_DEG, G8_WRONG_MM, StaticStudyConfig, StaticStudyGate, StaticStudyReport,
-    StaticStudyTrial, format_static_study_markdown, run_static_camera_study,
+    G8_WRONG_DEG, G8_WRONG_MM, PairedOutcome, StaticStudyComparison, StaticStudyConfig,
+    StaticStudyGate, StaticStudyReport, StaticStudyTrial, compare_static_studies,
+    format_static_comparison_markdown, format_static_study_markdown, run_static_camera_study,
 };
 pub use studies::{
     PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,
