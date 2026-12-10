@@ -146,7 +146,6 @@ impl ObjectFollowMode<'_> {
 
 /// Truth-side report of the static camera (G8).
 pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
-    #[allow(clippy::cast_precision_loss)]
     let blind_fraction = if st.captures_after_lock > 0 {
         st.blind_after_lock as f64 / st.captures_after_lock as f64
     } else {

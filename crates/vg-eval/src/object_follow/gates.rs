@@ -63,7 +63,6 @@ pub(super) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Ve
         check(true, "no steady-state window after lock-on".to_owned());
     }
     if let Some(m) = g.max_lost_frame_frac {
-        #[allow(clippy::cast_precision_loss)]
         let frac = r.frames.lost_after_lock as f64 / r.frames.after_lock.max(1) as f64;
         check(
             frac > m,

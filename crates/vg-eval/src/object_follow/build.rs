@@ -220,7 +220,6 @@ impl<'a> ObjectFollowMode<'a> {
                 start_s: s.t_sim,
                 end_s: s.t_sim,
                 rect_frac: [0.0, 0.0, 1.0, 1.0],
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 dn: k.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8,
             });
         if let Some(o) = full.or(self.spec.occluder)
@@ -238,11 +237,6 @@ impl<'a> ObjectFollowMode<'a> {
 fn paint_occluder(img: &mut Image<u8>, o: &FollowOccluder) {
     let (w, h) = (img.width(), img.height());
     let data = img.data_mut();
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     let px = |f: f64, n: usize| ((f.clamp(0.0, 1.0) * n as f64).round() as usize).min(n);
     let (u0, v0, u1, v1) = (
         px(o.rect_frac[0], w),
