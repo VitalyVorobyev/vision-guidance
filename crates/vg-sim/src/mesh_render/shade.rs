@@ -85,6 +85,7 @@ impl Renderer<'_> {
 }
 
 /// Direct irradiance at the three vertices of primitive `pid` (zeros for a sphere cap).
+#[inline]
 pub(super) fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
     match &frame.prims[pid].geom {
         Geom::Tri {
@@ -114,6 +115,7 @@ pub(super) fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
 
 /// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`; `vertex_e` is its
 /// [`vertex_irradiance`].
+#[inline]
 fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f64) -> f64 {
     let prim = &frame.prims[pid];
     let surface = &frame.surfaces[prim.surface];

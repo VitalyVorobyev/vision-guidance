@@ -37,6 +37,7 @@ impl FastTri {
     };
 
     /// `None` for a degenerate triangle or one whose plane contains the camera centre.
+    #[inline]
     pub(super) fn new(a: &Vector3<f64>, b: &Vector3<f64>, c: &Vector3<f64>) -> Option<Self> {
         let (e1, e2) = (b - a, c - a);
         let m = e2.cross(&e1);
@@ -77,6 +78,7 @@ impl FastTri {
 
     /// Classify a box `[x0, x1, y0, y1]` of normalised rays from the extremes of the three
     /// (linear) edge functions over it.
+    #[inline]
     pub(super) fn classify(&self, b: &[f64; 4]) -> TileCover {
         let third = [
             self.m[0] - self.g1[0] - self.q[0],
@@ -113,6 +115,7 @@ impl FastTri {
 
 /// Möller–Trumbore without the inside tests: `(t, w1, w2)` of the ray `t·d` on the plane of
 /// the triangle (used to shade a pixel at the mean ray of the sub-samples that hit it).
+#[inline]
 pub(super) fn ray_plane_barycentric(
     a: &Vector3<f64>,
     b: &Vector3<f64>,

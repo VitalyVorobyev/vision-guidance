@@ -202,6 +202,7 @@ pub(super) fn octa_decode(u: f64, v: f64) -> Vector3<f64> {
 }
 
 /// Bilinear lookup of an octahedral table at unit vector `n`.
+#[inline]
 pub(super) fn octa_lookup(lut: &[f64], n: &Vector3<f64>) -> f64 {
     let [u, v] = octa_encode(n);
     let scale = 0.5 * (CAP_LUT_N - 1) as f64;
