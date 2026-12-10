@@ -3728,6 +3728,89 @@ mod tests {
         assert!((a - b).abs() <= 0.02 * a, "{a} vs {b}");
     }
 
+    /// Peak-to-valley ripple of the brightest highlight within `radius` pixels of the image
+    /// centre: along the row and the column through its peak, over the run of pixels above a
+    /// quarter of the peak, `1 − mean(valleys) / mean(peaks)` of the profile's local extrema
+    /// (0 for a single smooth peak). Also returns the peak and the summed electrons of the
+    /// highlight's 121 × 121 window.
+    fn highlight_ripple(img: &[f64], w: usize, h: usize, radius: usize) -> (f64, f64, f64) {
+        let (cx, cy) = (w / 2, h / 2);
+        let mut best = (0, 0, f64::NEG_INFINITY);
+        for y in cy - radius..cy + radius {
+            for x in cx - radius..cx + radius {
+                if img[y * w + x] > best.2 {
+                    best = (x, y, img[y * w + x]);
+                }
+            }
+        }
+        let (px, py, peak) = best;
+        let ripple_of = |profile: &[f64], at: usize| -> (Vec<f64>, Vec<f64>) {
+            let floor = 0.25 * peak;
+            let (mut lo, mut hi) = (at, at);
+            while lo > 0 && profile[lo - 1] > floor {
+                lo -= 1;
+            }
+            while hi + 1 < profile.len() && profile[hi + 1] > floor {
+                hi += 1;
+            }
+            let (mut peaks, mut valleys) = (Vec::new(), Vec::new());
+            for i in lo + 1..hi {
+                let (a, b, c) = (profile[i - 1], profile[i], profile[i + 1]);
+                if b > a && b >= c {
+                    peaks.push(b);
+                } else if b < a && b <= c {
+                    valleys.push(b);
+                }
+            }
+            (peaks, valleys)
+        };
+        let row: Vec<f64> = (0..w).map(|x| img[py * w + x]).collect();
+        let col: Vec<f64> = (0..h).map(|y| img[y * w + px]).collect();
+        let (mut peaks, mut valleys) = ripple_of(&row, px);
+        let (p2, v2) = ripple_of(&col, py);
+        peaks.extend(p2);
+        valleys.extend(v2);
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let ripple = if valleys.is_empty() {
+            0.0
+        } else {
+            1.0 - mean(&valleys) / mean(&peaks)
+        };
+        let mut sum = 0.0;
+        for y in py.saturating_sub(60)..(py + 61).min(h) {
+            for x in px.saturating_sub(60)..(px + 61).min(w) {
+                sum += img[y * w + x];
+            }
+        }
+        (ripple, peak, sum)
+    }
+
+    /// The highlight of the panel on the housing's dome, and on the dome fixture, is one
+    /// smooth spot, not the grid of the panel's 4 × 4 samples.
+    #[test]
+    fn photometric_dome_highlight_has_no_sample_grid() {
+        let wc = cell();
+        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
+        let (model, pose, cam) = housing_view(&wc);
+        let e = photo_electrons(&wc, &cache, &cam, &housing_scene(&model, pose, true));
+        let (ripple, peak, sum) = highlight_ripple(&e, 640, 480, 80);
+        println!(
+            "housing dome highlight: ripple {ripple:.3}, peak {peak:.0} e-, window sum {sum:.4e} e-"
+        );
+        // The dome fixture, as machined aluminium too.
+        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+        let pose = object_pose(&wc, 10.0, 20.0);
+        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
+        let e = photo_electrons(&wc, &cache, &cam, &scene_for(model, pose, true));
+        let (r2, peak2, sum2) = highlight_ripple(&e, 640, 480, 120);
+        println!(
+            "dome fixture highlight: ripple {r2:.3}, peak {peak2:.0} e-, window sum {sum2:.4e} e-"
+        );
+        // Equal-area sample disks left 22 % and 23 %.
+        assert!(ripple < 0.05, "housing dome ripple {ripple}");
+        assert!(r2 < 0.05, "dome fixture ripple {r2}");
+    }
+
     /// The object casts a shadow on the table beside it: the table next to the object is
     /// darker with shadows on, the table far from it is not.
     #[test]
