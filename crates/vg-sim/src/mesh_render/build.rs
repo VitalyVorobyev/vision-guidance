@@ -37,6 +37,15 @@ const EDGE_SAMPLE_PX: f64 = 8.0;
 /// Mesh vertices within this distance of a sphere-cap primitive belong to it (metres).
 const SPHERE_TOL_M: f64 = 5e-6;
 
+/// Where a mesh is posed for one frame: its object frame in the camera and table frames, and
+/// the camera in the table frame.
+#[derive(Clone, Copy)]
+struct MeshPose<'a> {
+    cam_se3_obj: &'a Isometry3<f64>,
+    table_se3_obj: &'a Isometry3<f64>,
+    table_se3_cam: &'a Isometry3<f64>,
+}
+
 impl Renderer<'_> {
     /// Pose the scene, build its primitives and shadow masks.
     pub(super) fn build_frame<'r>(
@@ -63,6 +72,11 @@ impl Renderer<'_> {
             let model = inst.model;
             let cam_se3_obj = cam_se3_world * inst.world_se3_object;
             let table_se3_obj = table_se3_world * inst.world_se3_object;
+            let pose = MeshPose {
+                cam_se3_obj: &cam_se3_obj,
+                table_se3_obj: &table_se3_obj,
+                table_se3_cam: &table_se3_cam,
+            };
             let first_surface = surfaces.len();
             let obj_se3_cam = cam_se3_obj.inverse();
             surfaces.extend(model.materials.iter().enumerate().map(|(i, m)| {
@@ -90,9 +104,7 @@ impl Renderer<'_> {
             if let Some(rm) = &model.render_mesh {
                 self.push_render_mesh(
                     rm,
-                    &cam_se3_obj,
-                    &table_se3_obj,
-                    &table_se3_cam,
+                    pose,
                     first_surface,
                     &mut prims,
                     scene.shadows.then_some((&mut occluders, Caster::Object)),
@@ -139,8 +151,7 @@ impl Renderer<'_> {
                 } = prim;
                 prims.push(self.cap_prim(
                     cell,
-                    &cam_se3_obj,
-                    &table_se3_cam,
+                    pose,
                     center_obj_m,
                     *radius_m,
                     *z_min_m,
@@ -231,17 +242,13 @@ impl Renderer<'_> {
                 meshes.push((box_mesh(held), surfaces.len()));
                 surfaces.push(occluder_surface(&held.surface, shadow));
             }
+            let pose = MeshPose {
+                cam_se3_obj: &cam_se3_world,
+                table_se3_obj: &table_se3_world,
+                table_se3_cam: &table_se3_cam,
+            };
             for (mesh, surface) in &meshes {
-                self.push_render_mesh(
-                    mesh,
-                    &cam_se3_world,
-                    &table_se3_world,
-                    &table_se3_cam,
-                    *surface,
-                    &mut prims,
-                    None,
-                    true,
-                );
+                self.push_render_mesh(mesh, pose, *surface, &mut prims, None, true);
             }
             // Each capsule and the box is convex: its shadow from a panel sample is the
             // convex hull of its projected vertices.
@@ -325,18 +332,20 @@ impl Renderer<'_> {
     /// The triangles of a model's render mesh, smooth-shaded with its vertex normals, and
     /// (with `occluders`) its shadow casters of the given kind. With `cull_behind`, triangles
     /// entirely behind the camera (which no ray can hit) get no primitive.
-    #[allow(clippy::too_many_arguments)]
     fn push_render_mesh(
         &self,
         rm: &RenderMesh,
-        cam_se3_obj: &Isometry3<f64>,
-        table_se3_obj: &Isometry3<f64>,
-        table_se3_cam: &Isometry3<f64>,
+        pose: MeshPose<'_>,
         first_surface: usize,
         prims: &mut Vec<Prim>,
         mut occluders: Option<(&mut Vec<Occluder>, Caster)>,
         cull_behind: bool,
     ) {
+        let MeshPose {
+            cam_se3_obj,
+            table_se3_obj,
+            table_se3_cam,
+        } = pose;
         let eye_tab = Point3::from(table_se3_cam.translation.vector);
         let verts_cam: Vec<Vector3<f64>> = rm
             .positions_obj_m
@@ -406,17 +415,20 @@ impl Renderer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn cap_prim(
         &self,
         cell: &CellRenderContext,
-        cam_se3_obj: &Isometry3<f64>,
-        table_se3_cam: &Isometry3<f64>,
+        pose: MeshPose<'_>,
         centre_obj: &Vector3<f64>,
         radius: f64,
         z_min: f64,
         surface: usize,
     ) -> Prim {
+        let MeshPose {
+            cam_se3_obj,
+            table_se3_cam,
+            ..
+        } = pose;
         // Bounding box of the cap in the object frame.
         let half = if centre_obj.z >= z_min {
             radius
