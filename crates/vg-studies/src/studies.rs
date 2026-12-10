@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
-use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
+use vg_sim::{ObjectMotion, PhotometricMaterialPreset, PhotometricPolarization, Shading};
 
 use vg_core::{DeterministicRng, Pose2D};
 use vg_eval::run_object_follow;
@@ -35,8 +35,10 @@ pub enum StudyKind {
     G7Feedforward,
     /// G7 housing follower on the lit model vs the photometric model (machined aluminium,
     /// panel shadows, EMVA 1288 sensor): `g7_housing_turntable` vs
-    /// `g7_housing_turntable_photometric` with a seeded placement of the workpiece. Besides the
-    /// follow RMS it reports the estimate RMS and the lost frames after lock-on.
+    /// `g7_housing_turntable_photometric` (matte ceramic table) with a seeded placement of the
+    /// workpiece, and a third arm with the photometric default dark anodised table. Besides
+    /// the follow RMS it reports the estimate RMS (position and rotation), the lost frames
+    /// after lock-on and the unscored trials.
     G7Photometric,
 }
 
@@ -236,15 +238,26 @@ pub struct PairedStudyComparison {
     pub non_ties: usize,
     /// Exact two-sided sign-test p-value.
     pub sign_test_p_value: f64,
-    /// Mean cross-track RMS reduction `baseline - candidate` (mm; positive = candidate lower)
-    /// over the pairs where both trials were scored; `None` when no pair was.
-    pub mean_ct_margin_mm: Option<f64>,
-    /// 95% CI on paired cross-track RMS margin (mm); `None` as [`Self::mean_ct_margin_mm`].
-    pub mean_ct_margin_ci95_mm: Option<[f64; 2]>,
+    /// Mean paired margin `baseline - candidate` of the compared error (cross-track RMS
+    /// unless the label says otherwise), in [`Self::unit`]; positive = candidate lower. Over
+    /// the pairs where both trials were scored; `None` when no pair was. Read from the former
+    /// name `mean_ct_margin_mm` too.
+    #[serde(alias = "mean_ct_margin_mm")]
+    pub mean_margin: Option<f64>,
+    /// 95% CI on [`Self::mean_margin`], in [`Self::unit`]; `None` as the mean.
+    #[serde(alias = "mean_ct_margin_ci95_mm")]
+    pub mean_margin_ci95: Option<[f64; 2]>,
+    /// Unit of the margin: `mm` (follow or position RMS) or `deg` (rotation RMS).
+    #[serde(default = "unit_mm")]
+    pub unit: String,
     /// Pairs left out of the mean margin because an arm has no finite error (an unscored
     /// trial); the sign test counts them as a loss for that arm (a tie when both are).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unscored_pairs: usize,
+}
+
+fn unit_mm() -> String {
+    "mm".to_owned()
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -467,16 +480,17 @@ fn pair_arms(
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
 ) -> PairedStudyComparison {
-    pair_arms_by(label, baseline, candidate, |t| t.ct_rms)
+    pair_arms_by(label, baseline, candidate, "mm", |t| t.ct_rms)
 }
 
-/// [`pair_arms`] on another per-trial error (the `ct` fields then hold that error). An
-/// infinite error (an unscored trial) loses to any finite one and ties another infinite one;
-/// such pairs are left out of the mean margin.
+/// [`pair_arms`] on another per-trial error, in `unit`. An infinite error (an unscored trial)
+/// loses to any finite one and ties another infinite one; such pairs are left out of the
+/// mean margin.
 fn pair_arms_by(
     label: impl Into<String>,
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
+    unit: &str,
     error: impl Fn(&TrialAgg) -> f64,
 ) -> PairedStudyComparison {
     let pairs: Vec<(f64, f64)> = baseline
@@ -501,8 +515,9 @@ fn pair_arms_by(
         candidate_wins: wins,
         non_ties,
         sign_test_p_value: p_val,
-        mean_ct_margin_mm: stats.map(|(m, _)| m),
-        mean_ct_margin_ci95_mm: stats.map(|(_, ci)| ci),
+        mean_margin: stats.map(|(m, _)| m),
+        mean_margin_ci95: stats.map(|(_, ci)| ci),
+        unit: unit.to_owned(),
         unscored_pairs: pairs.len() - margins.len(),
     }
 }
@@ -775,6 +790,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
         StudyKind::G7Photometric => {
             let mut lit_trials = Vec::with_capacity(n);
             let mut photo_trials = Vec::with_capacity(n);
+            let mut dark_trials = Vec::with_capacity(n);
             for k in 0..n {
                 let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
                 // Seeded placement of the workpiece at t = 0 (both arms identical), as in
@@ -793,25 +809,43 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     ..ScenarioConfig::preset(id)
                 };
                 lit_trials.push(eval_trial(&make(ScenarioId::G7HousingTurntable))?);
-                photo_trials.push(eval_trial(&make(
-                    ScenarioId::G7HousingTurntablePhotometric,
-                ))?);
+                let photo = make(ScenarioId::G7HousingTurntablePhotometric);
+                // The third arm: the photometric preset on the default dark anodised table
+                // (about 3 grey levels at 0.4 ms) instead of matte ceramic (about 14).
+                let mut dark = photo.clone();
+                dark.render.photometric.table_material = PhotometricMaterialPreset::AnodizedDark;
+                photo_trials.push(eval_trial(&photo)?);
+                dark_trials.push(eval_trial(&dark)?);
             }
+            let compare = |label: &str, trials: &[TrialAgg]| {
+                vec![
+                    pair_arms(format!("follow RMS: {label} vs lit"), &lit_trials, trials),
+                    pair_arms_by(
+                        format!("estimate RMS (position): {label} vs lit"),
+                        &lit_trials,
+                        trials,
+                        "mm",
+                        |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_mm),
+                    ),
+                    pair_arms_by(
+                        format!("estimate RMS (rotation): {label} vs lit"),
+                        &lit_trials,
+                        trials,
+                        "deg",
+                        |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_deg),
+                    ),
+                ]
+            };
+            let mut comparisons = compare("photometric", &photo_trials);
+            comparisons.extend(compare("photometric_dark_table", &dark_trials));
             Ok(StudyReport {
                 config: *cfg,
                 arms: vec![
                     summarize_arm("lit", &lit_trials),
                     summarize_arm("photometric", &photo_trials),
+                    summarize_arm("photometric_dark_table", &dark_trials),
                 ],
-                comparisons: vec![
-                    pair_arms("follow RMS: photometric vs lit", &lit_trials, &photo_trials),
-                    pair_arms_by(
-                        "estimate RMS: photometric vs lit",
-                        &lit_trials,
-                        &photo_trials,
-                        |t| t.object.map_or(f64::INFINITY, |o| o.est_rms_mm),
-                    ),
-                ],
+                comparisons,
             })
         }
     }
@@ -902,10 +936,10 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
     if !r.comparisons.is_empty() {
         out.push_str("\nPaired comparisons (positive margin = candidate lower error):\n");
         for c in &r.comparisons {
-            let margin = match (c.mean_ct_margin_mm, c.mean_ct_margin_ci95_mm) {
+            let margin = match (c.mean_margin, c.mean_margin_ci95) {
                 (Some(m), Some(ci)) => format!(
-                    "mean margin {m:+.3} mm (95% CI [{:+.3}, {:+.3}])",
-                    ci[0], ci[1]
+                    "mean margin {m:+.3} {} (95% CI [{:+.3}, {:+.3}])",
+                    c.unit, ci[0], ci[1]
                 ),
                 _ => "no scored pairs".to_owned(),
             };
@@ -1005,19 +1039,32 @@ mod tests {
         ];
         let c = pair_arms("follow", &base, &cand);
         assert_eq!((c.candidate_wins, c.non_ties, c.unscored_pairs), (2, 3, 3));
-        assert!((c.mean_ct_margin_mm.unwrap() - 0.1).abs() < 1e-12);
-        let d = pair_arms_by("rotation", &base, &cand, |t| {
+        assert!((c.mean_margin.unwrap() - 0.1).abs() < 1e-12);
+        let d = pair_arms_by("rotation", &base, &cand, "deg", |t| {
             t.object.map_or(inf, |o| o.est_rms_deg)
         });
         assert_eq!((d.candidate_wins, d.non_ties), (1, 3));
-        assert!((d.mean_ct_margin_mm.unwrap() + 0.1).abs() < 1e-12);
+        assert!((d.mean_margin.unwrap() + 0.1).abs() < 1e-12);
         let a = summarize_arm("cand", &cand);
         assert_eq!(a.unscored, Some(2));
         assert!((a.ct_rms_mean_mm.unwrap() - 0.3).abs() < 1e-12);
         assert!(a.est_rms_mean.unwrap().iter().all(|v| v.is_finite()));
+        let json = serde_json::to_value(&d).expect("serialize");
+        assert_eq!(json["unit"], "deg");
+        assert!(json.get("mean_ct_margin_mm").is_none(), "{json}");
         let md = report(vec![summarize_arm("base", &base), a], vec![c, d]);
         assert!(md.contains("| 2/4 |"), "{md}");
-        assert!(md.contains("+0.100 mm"), "{md}");
+        assert!(
+            md.contains("+0.100 mm") && md.contains("-0.100 deg"),
+            "{md}"
+        );
+        // The margin's unit is in the JSON; a report written before the rename still reads.
+        let old: PairedStudyComparison = serde_json::from_str(
+            r#"{"label":"a vs b","candidate_wins":3,"non_ties":4,"sign_test_p_value":0.625,
+                "mean_ct_margin_mm":0.5,"mean_ct_margin_ci95_mm":[0.1,0.9]}"#,
+        )
+        .expect("former field names");
+        assert_eq!((old.mean_margin, old.unit.as_str()), (Some(0.5), "mm"));
     }
 
     /// An arm in which no trial was scored reports no mean (not a perfect 0), in the JSON
@@ -1038,7 +1085,7 @@ mod tests {
         assert_eq!(json["unscored"], 2);
         let c = pair_arms("follow", &some, &none);
         assert_eq!((c.candidate_wins, c.non_ties, c.unscored_pairs), (0, 1, 2));
-        assert_eq!(c.mean_ct_margin_mm, None);
+        assert_eq!(c.mean_margin, None);
         let md = report(vec![summarize_arm("some", &some), a], vec![c]);
         assert!(
             md.contains("| `none` | 0/2 (0.0%) | no scored trials (n = 0) |"),
