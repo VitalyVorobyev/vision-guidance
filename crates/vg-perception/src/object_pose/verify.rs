@@ -64,7 +64,7 @@ fn verify_misses_masked(
     (n, misses, n_masked)
 }
 
-/// The verification half of [`detect_object_pose`]: refine every seed with the tracker,
+/// The verification half of [`detect_object_pose`](super::detect_object_pose): refine every seed with the tracker,
 /// re-check each refined pose against dense model-edge samples, test the near-symmetric
 /// copies of the best pose of a near-cyclic model, rank, and decide whether the best is a
 /// clear winner (see the module docs).
@@ -89,7 +89,7 @@ pub fn refine_and_verify_object_pose(
     )
 }
 
-/// [`refine_and_verify_object_pose`] for an arbitrary camera (see [`track_object_pose_in`]).
+/// [`refine_and_verify_object_pose`] for an arbitrary camera (see [`track_object_pose_in`](super::track_object_pose_in)).
 ///
 /// # Errors
 /// Propagates camera-model construction errors.
@@ -141,7 +141,7 @@ pub fn refine_and_verify_object_pose_filtered(
 }
 
 /// [`refine_and_verify_object_pose_filtered`] for an arbitrary camera (see
-/// [`track_object_pose_in`]).
+/// [`track_object_pose_in`](super::track_object_pose_in)).
 ///
 /// # Errors
 /// Propagates camera-model construction errors.

@@ -236,13 +236,13 @@ pub struct ObjectSearchResult {
     pub hypotheses: usize,
 }
 
-/// The search half of [`detect_object_pose`]: an oriented chamfer search over `(x, y, yaw)` on
+/// The search half of [`detect_object_pose`](super::detect_object_pose): an oriented chamfer search over `(x, y, yaw)` on
 /// the support plane of `hint`, optionally restricted to an image-space `region`.
 ///
 /// With a region, the hint area is first clipped to the back-projection of the region's
 /// outline onto the support plane, and only positions whose projected model centre lies
 /// inside the region are scored. Without one, the search is exactly the one
-/// [`detect_object_pose`] has always run.
+/// [`detect_object_pose`](super::detect_object_pose) has always run.
 ///
 /// # Errors
 /// Propagates camera-model construction errors.
@@ -266,7 +266,7 @@ pub fn search_object_hypotheses(
     )
 }
 
-/// [`search_object_hypotheses`] for an arbitrary camera (see [`track_object_pose_in`]).
+/// [`search_object_hypotheses`] for an arbitrary camera (see [`track_object_pose_in`](super::track_object_pose_in)).
 ///
 /// # Errors
 /// Propagates camera-model construction errors.

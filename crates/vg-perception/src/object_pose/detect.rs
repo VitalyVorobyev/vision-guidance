@@ -16,8 +16,8 @@ use crate::error::Result;
 /// the `assumed` eye-in-hand camera calibration.
 ///
 /// `world_se3_camera` is the *assumed* camera pose at capture; the returned pose is
-/// `camera_se3_object`. Equivalent to [`search_object_hypotheses`] over the whole hint area
-/// followed by [`refine_and_verify_object_pose`].
+/// `camera_se3_object`. Equivalent to [`search_object_hypotheses`](super::search_object_hypotheses) over the whole hint area
+/// followed by [`refine_and_verify_object_pose`](super::refine_and_verify_object_pose).
 ///
 /// # Errors
 /// Propagates camera-model construction errors.
@@ -39,7 +39,7 @@ pub fn detect_object_pose(
     )
 }
 
-/// [`detect_object_pose`] for an arbitrary camera (see [`track_object_pose_in`]).
+/// [`detect_object_pose`] for an arbitrary camera (see [`track_object_pose_in`](super::track_object_pose_in)).
 /// `world_se3_camera` is the assumed pose of that camera at capture.
 ///
 /// # Errors

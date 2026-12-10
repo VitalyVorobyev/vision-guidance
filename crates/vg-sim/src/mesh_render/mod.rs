@@ -18,7 +18,7 @@
 //!    primitive (objects in order, then platforms, then the robot). Silhouettes are therefore exact under
 //!    lens distortion, up to the sub-sample pattern ([`crate::raster::subpixel_offset`]:
 //!    with 2 × 2 sub-samples an edge is placed to ±⅛ px per row). A model's analytic
-//!    [`ObjectPrimitive::SphereCap`] replaces the mesh faces that approximate it (faces of the
+//!    [`ObjectPrimitive::SphereCap`](vg_core::ObjectPrimitive::SphereCap) replaces the mesh faces that approximate it (faces of the
 //!    cap's material whose vertices lie on the sphere): the dome is ray-traced as a true
 //!    sphere, so its silhouette and rim are the analytic curves a model-based tracker uses.
 //!    A mesh-derived model with a [`vg_core::RenderMesh`] is drawn from that finer mesh

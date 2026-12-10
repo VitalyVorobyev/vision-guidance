@@ -47,7 +47,7 @@ pub(super) fn widen(base: f64, term: Option<f64>) -> f64 {
 ///
 /// The tracker solves for a left perturbation about the *camera* origin
 /// (`x_c ← Exp(δθ)·x_c + δp`, see `apply_left`), so the position block of
-/// [`ObjectTrackOutcome::covariance`] is not the covariance of the object position: a rotation
+/// [`ObjectTrackOutcome::covariance`](super::ObjectTrackOutcome::covariance) is not the covariance of the object position: a rotation
 /// about the camera centre moves the object by `δθ × t`, and the solver trades the two. The
 /// [`vg_core::ObjectPoseObservation`] contract and the SE(3) filter use the object-origin
 /// position error `δp' = δp + δθ × t = δp − [t]×·δθ`. This returns `A·Σ·Aᵀ` with
