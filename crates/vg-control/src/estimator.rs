@@ -16,7 +16,7 @@ fn default_max_predict_s() -> f64 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EdgeFilterConfig {
     /// Maximum horizon (s) for predicting state across brief frame dropouts before holding.
-    /// Automatically coupled to at least `SafetyConfig::max_stale_s` by [`ContourFollowerController`].
+    /// Automatically coupled to at least `SafetyConfig::max_stale_s` by [`ContourFollowerController`](crate::ContourFollowerController).
     #[serde(default = "default_max_predict_s")]
     pub max_predict_s: f64,
     /// Process acceleration std dev on workpiece normal velocity (mm/s^2).

@@ -1,0 +1,469 @@
+//! The [`LoopMode`] hooks of the run (capture, deliver, control, score, finish) and the
+//! per-step truth scoring they use.
+
+use anyhow::Result;
+use nalgebra::{Isometry3, Point3, Vector3};
+use vg_control::{Se3Estimate, Se3UpdateOutcome};
+use vg_core::{
+    CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, ObjectModel, ObjectPoseStep,
+    ObservationStatus, RobotCommand, StepRecord, TaskError,
+};
+use vg_sim::workcell::ResolvedCellPoses;
+
+use crate::frame_sink::EihFrameSink;
+use crate::metrics::summarize_run;
+use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras, base_summary};
+
+use super::gates::gate_failures;
+use super::static_cam::static_report;
+use super::{
+    FollowFrameCounts, ObjectFollowMode, ObjectFollowOutcome, ObjectFollowReport, PoseErrorStats,
+    Stage,
+};
+
+/// χ²₆ 95 % quantile, for the 6-DoF covariance coverage.
+const CHI2_6_95: f64 = 12.591_587;
+
+impl LoopMode for ObjectFollowMode<'_> {
+    type Outcome = ObjectFollowOutcome;
+
+    fn true_world_se3_object(
+        &self,
+        k: &LoopKernel<'_>,
+        _poses: &ResolvedCellPoses,
+        t_sim: f64,
+    ) -> Isometry3<f64> {
+        self.true_object(k.cell, k.cfg, t_sim)
+    }
+
+    fn splits_capture_stages(&self) -> bool {
+        true
+    }
+
+    fn capture(
+        &mut self,
+        k: &mut LoopKernel<'_>,
+        s: &StepCtx,
+        sink: Option<&mut dyn EihFrameSink>,
+    ) -> Result<()> {
+        match self.scene.as_ref().map(|sc| sc.stage) {
+            // The understand stage is busy, or there is nothing left to try: the frame is not
+            // processed and the robot holds.
+            Some(Stage::Understanding(..) | Stage::GaveUp) => return Ok(()),
+            Some(Stage::Survey(attempt)) => return self.survey(k, s, sink, attempt),
+            Some(Stage::Following) | None => {}
+        }
+        self.frames.total += 1;
+        if self.lock_time_s.is_some() {
+            self.frames.after_lock += 1;
+        }
+        let img = self.render(k, s);
+        // The frame sink holds wrist-camera frames; a G8 static-camera frame (1920 × 1200) is
+        // re-rendered on demand instead of kept for every capture.
+        if let Some(sink) = sink
+            && self.stat.is_none()
+        {
+            sink.on_eih_frame(s.step_idx, s.t_sim, &img);
+        }
+        let (status, quality, payload) = self.perceive(k, s, &img)?;
+        let capture = match &self.stat {
+            None => Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+            Some(st) => Capture {
+                camera: CameraId::External,
+                capture_time_s: s.t_sim,
+                assumed_world_se3_camera: st.assumed_world_se3_cam,
+                status,
+                quality,
+                payload,
+            },
+        };
+        k.push(&mut self.channel, capture);
+        Ok(())
+    }
+
+    fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
+        self.channel.poll(s.t_sim);
+        // The understand result arrives like any observation; its arrival ends the stage.
+        if let Some(sc) = self.scene.as_mut()
+            && let Stage::Understanding(attempt, t_cap) = sc.stage
+            && let Some(env) = self.channel.latest()
+            && (env.capture_time_s - t_cap).abs() < 1e-9
+        {
+            sc.result_arrival_s = Some(s.t_sim);
+            if env.payload.is_some() && env.status.is_usable() {
+                sc.stage = Stage::Following;
+                self.perception.locked = true;
+                self.perception.consecutive_lost = 0;
+            } else if attempt + 1 < sc.spec.survey_attempts {
+                sc.stage = Stage::Survey(attempt + 1);
+            } else {
+                sc.stage = Stage::GaveUp;
+            }
+        }
+        Ok(())
+    }
+
+    fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
+        let cmd = self.controller.step(
+            s.t_sim,
+            k.cell.robot(),
+            &k.q,
+            k.cell.assumed_calibration(),
+            self.channel.latest(),
+        );
+        if self.stat.as_ref().is_some_and(|st| !st.spec.guide) {
+            // Measurement only: the filter fused the frame above; the robot stays parked.
+            return Ok(vg_control::DlsVelocityResolver::zero_command(
+                k.cell.robot().dof(),
+                ControllerStatus::Hold,
+                "measuring (robot parked)",
+            ));
+        }
+        Ok(cmd)
+    }
+
+    fn score(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        command: &RobotCommand,
+    ) -> Result<StepExtras> {
+        let info = *self.controller.last_info();
+        let latest = self.channel.latest();
+        let observation = base_summary(s.t_sim, latest, self.max_stale_s);
+
+        // Follow error: the achieved true camera against the nearest symmetric true goal.
+        // Follow error, measured at the workpiece: where the true camera sees the object
+        // centre against where the nearest symmetric true goal would see it (goal camera
+        // axes), plus the relative rotation. The camera-side position error is kept too.
+        let true_cam = s.poses.world_se3_cam_eih;
+        let centre_w = s.true_world_se3_object * self.model.center_obj_m();
+        let (mut rot_deg, mut d_goal, mut cam_mm) = (f64::INFINITY, Vector3::zeros(), 0.0);
+        if let Some(st) = &self.stat {
+            // G8: the controlled tool frame (true joints, nominal mount) against the true goal,
+            // in the goal frame's axes.
+            let true_tool = s.poses.world_se3_tcp * st.tool0_se3_tool;
+            for sym in &self.symmetry {
+                let goal = s.true_world_se3_object * sym * st.object_se3_tool;
+                let e = goal.inverse() * true_tool;
+                let d = e.rotation.angle().to_degrees();
+                if d < rot_deg {
+                    rot_deg = d;
+                    d_goal = e.translation.vector;
+                    cam_mm = d_goal.norm() * 1e3;
+                }
+            }
+        } else {
+            for sym in &self.symmetry {
+                let goal = s.true_world_se3_object * sym * self.object_se3_cam_goal;
+                let e = goal.inverse() * true_cam;
+                let d = e.rotation.angle().to_degrees();
+                if d < rot_deg {
+                    rot_deg = d;
+                    d_goal = (goal.inverse() * centre_w) - (true_cam.inverse() * centre_w);
+                    cam_mm = e.translation.vector.norm() * 1e3;
+                }
+            }
+        }
+        self.follow_cam_mm.push(cam_mm);
+        let error = TaskError {
+            cross_track_mm: d_goal.y * 1e3,
+            along_track_mm: d_goal.x * 1e3,
+            standoff_mm: d_goal.z * 1e3,
+            yaw_deg: 0.0,
+            pose_pos_mm: d_goal.norm() * 1e3,
+            pose_rot_deg: rot_deg,
+            progress_frac: s.t_sim / k.cfg.duration_s.max(1e-9),
+        };
+
+        if self.lock_time_s.is_none()
+            && matches!(
+                info.update,
+                Some(Se3UpdateOutcome::Initialized | Se3UpdateOutcome::Reinitialized { .. })
+            )
+        {
+            self.lock_time_s = Some(s.t_sim);
+        }
+        let locked = self.lock_time_s.is_some();
+        if locked {
+            self.max_coast_s = self.max_coast_s.max(info.coast_s);
+        }
+        if command.status == ControllerStatus::Stopped {
+            self.stopped = true;
+        }
+
+        // Re-acquisition after the occluder leaves: first fused update after its end.
+        if let Some(o) = self.spec.occluder
+            && self.reacquire_s.is_none()
+            && s.t_sim > o.end_s
+            && matches!(
+                info.update,
+                Some(
+                    Se3UpdateOutcome::Accepted { .. }
+                        | Se3UpdateOutcome::Initialized
+                        | Se3UpdateOutcome::Reinitialized { .. }
+                )
+            )
+        {
+            self.reacquire_s = Some(s.t_sim - o.end_s);
+        }
+
+        // Is the object in the true view? (Model FOV points through the true camera.)
+        let in_view = match &self.stat {
+            None => object_in_view(
+                &self.true_eih,
+                &(true_cam.inverse() * s.true_world_se3_object),
+                &self.model,
+            ),
+            Some(st) => object_in_view(
+                &st.true_cal,
+                &(st.true_world_se3_cam.inverse() * s.true_world_se3_object),
+                &self.model,
+            ),
+        };
+        if !in_view && command.status == ControllerStatus::Tracking {
+            self.fov_exit_steps += 1;
+        }
+
+        let mut rec = ObjectPoseStep {
+            track_state: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.track_state),
+            detection: std::mem::take(&mut self.detection_this_step),
+            detect: self.detect_evidence.take(),
+            goal_world_se3_cam: info.goal_world_se3_cam,
+            coast_s: info.coast_s,
+            inlier_ratio: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.inlier_ratio),
+            residual_px: latest
+                .and_then(|e| e.payload.as_ref())
+                .map(|o| o.residual_px),
+            object_in_view: in_view,
+            scene: self.scene.as_mut().and_then(|sc| sc.record.take()),
+            static_view: self.static_step(k, s, &info, error.pose_pos_mm, rot_deg, locked),
+            ..ObjectPoseStep::default()
+        };
+        if let Some(u) = info.update {
+            rec.update = Some(u.kind());
+            rec.nis = u.nis();
+        }
+        let mut nees = None;
+        if let Some(est) = info.estimate {
+            let truth = self.true_object(k.cell, k.cfg, est.t_s);
+            let (sym_idx, ep, er, err6) = self.error_to_truth(&est.world_se3_object, &truth);
+            rec.est_world_se3_object = Some(est.world_se3_object);
+            rec.est_sigma_mm_deg = Some(sigma_mm_deg(&est));
+            rec.est_pos_err_mm = Some(ep);
+            rec.est_rot_err_deg = Some(er);
+            if locked {
+                if self.est_symmetry.is_some_and(|k0| k0 != sym_idx) {
+                    self.symmetry_flips += 1;
+                }
+                self.est_symmetry = Some(sym_idx);
+            }
+            nees = nees_of(&est, &err6);
+            if let Some(n) = nees {
+                self.nees.push((s.t_sim, n));
+            }
+        }
+        Ok(StepExtras {
+            nees,
+            overlay: self.overlay.take(),
+            object_pose: Some(rec),
+            ..StepExtras::new(observation, error)
+        })
+    }
+
+    fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ObjectFollowOutcome> {
+        let cfg = k.cfg;
+        let spec = self.spec;
+        let steady_from = self.lock_time_s.map(|t| t + spec.steady_after_lock_s);
+        let occluded = |t: f64| {
+            spec.occluder
+                .is_some_and(|o| t >= o.start_s && t <= o.end_s + 0.5)
+        };
+        let in_window = |t: f64| steady_from.is_some_and(|t0| t >= t0) && !occluded(t);
+        let (mut fp, mut fr, mut ep, mut er, mut cp) = (vec![], vec![], vec![], vec![], vec![]);
+        for (st, cam_mm) in steps.iter().zip(&self.follow_cam_mm) {
+            if !in_window(st.sim_time_s) {
+                continue;
+            }
+            cp.push(*cam_mm);
+            fp.push(st.error.pose_pos_mm);
+            fr.push(st.error.pose_rot_deg);
+            if let Some(op) = &st.object_pose
+                && let (Some(a), Some(b)) = (op.est_pos_err_mm, op.est_rot_err_deg)
+            {
+                ep.push(a);
+                er.push(b);
+            }
+        }
+        let steady_nees: Vec<f64> = self
+            .nees
+            .iter()
+            .filter(|(t, _)| in_window(*t))
+            .map(|(_, n)| *n)
+            .collect();
+        let (nees_mean, coverage_95_pct) = if steady_nees.is_empty() {
+            (None, None)
+        } else {
+            let n = steady_nees.len() as f64;
+            (
+                Some(steady_nees.iter().sum::<f64>() / n),
+                Some(100.0 * steady_nees.iter().filter(|&&x| x <= CHI2_6_95).count() as f64 / n),
+            )
+        };
+        let frames = FollowFrameCounts {
+            lost_after_lock: self.lost_after_lock(&steps),
+            ..self.frames
+        };
+        let mut report = ObjectFollowReport {
+            scenario: cfg.id.slug().to_owned(),
+            seed: cfg.seed,
+            asset: spec.asset.clone(),
+            feedforward: spec.follow.feedforward,
+            object_se3_cam_goal: self.object_se3_cam_goal,
+            platform: spec.platform,
+            lock_time_s: self.lock_time_s,
+            steady_from_s: steady_from,
+            follow: PoseErrorStats::of(&fp, &fr),
+            follow_camera: PoseErrorStats::of(&cp, &fr),
+            estimate: PoseErrorStats::of(&ep, &er),
+            nees_mean,
+            coverage_95_pct,
+            frames,
+            symmetry_flips: self.symmetry_flips,
+            reacquire_s: self.reacquire_s,
+            max_coast_s: self.max_coast_s,
+            fov_exit_steps: self.fov_exit_steps,
+            stopped: self.stopped,
+            failure_reasons: Vec::new(),
+            time_s: steps.iter().map(|s| s.sim_time_s).collect(),
+            follow_pos_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
+            follow_rot_deg: steps.iter().map(|s| s.error.pose_rot_deg).collect(),
+            est_pos_mm: steps
+                .iter()
+                .map(|s| {
+                    s.object_pose
+                        .as_ref()
+                        .and_then(|o| o.est_pos_err_mm)
+                        .unwrap_or(f64::NAN)
+                })
+                .collect(),
+            est_rot_deg: steps
+                .iter()
+                .map(|s| {
+                    s.object_pose
+                        .as_ref()
+                        .and_then(|o| o.est_rot_err_deg)
+                        .unwrap_or(f64::NAN)
+                })
+                .collect(),
+            scene: None,
+            static_guide: None,
+        };
+        report.scene = self.scene_report(k.cell, cfg);
+        report.failure_reasons = gate_failures(&report, &spec.gates);
+        if let Some(st) = &self.stat {
+            let sg = static_report(st);
+            report
+                .failure_reasons
+                .extend(sg.failure_reasons.iter().cloned());
+            report.static_guide = Some(sg);
+        }
+
+        let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
+        for r in &report.failure_reasons {
+            if !summary.failure_reasons.contains(r) {
+                summary.failure_reasons.push(r.clone());
+            }
+        }
+        summary.success = summary.failure_reasons.is_empty();
+        summary.laser.lock_time_s = report.lock_time_s;
+        summary.nees_mean = report.nees_mean;
+        let log = k.experiment_log(steps, summary, Vec::new())?;
+        Ok(ObjectFollowOutcome { log, report })
+    }
+}
+
+impl ObjectFollowMode<'_> {
+    /// Index of the symmetric copy of the truth nearest `est`, and the error to it
+    /// `(mm, deg, 6-vector [δp; δθ] in the world frame)`.
+    fn error_to_truth(
+        &self,
+        est: &Isometry3<f64>,
+        truth: &Isometry3<f64>,
+    ) -> (usize, f64, f64, [f64; 6]) {
+        let mut best = (0, f64::INFINITY, f64::INFINITY, [0.0; 6]);
+        for (i, sym) in self.symmetry.iter().enumerate() {
+            let t = truth * sym;
+            let dp = t.translation.vector - est.translation.vector;
+            let dth = (t.rotation * est.rotation.inverse()).scaled_axis();
+            let deg = dth.norm().to_degrees();
+            if deg < best.2 {
+                best = (
+                    i,
+                    dp.norm() * 1e3,
+                    deg,
+                    [dp.x, dp.y, dp.z, dth.x, dth.y, dth.z],
+                );
+            }
+        }
+        best
+    }
+
+    fn lost_after_lock(&self, steps: &[StepRecord]) -> usize {
+        let Some(t0) = self.lock_time_s else {
+            return 0;
+        };
+        let mut seen = None;
+        let mut lost = 0;
+        for st in steps.iter().filter(|s| s.sim_time_s >= t0) {
+            let o = &st.observation;
+            if o.seq.is_some() && o.seq != seen {
+                seen = o.seq;
+                if !matches!(
+                    o.status,
+                    ObservationStatus::Valid
+                        | ObservationStatus::Delayed
+                        | ObservationStatus::Stale
+                ) {
+                    lost += 1;
+                }
+            }
+        }
+        lost
+    }
+}
+
+fn sigma_mm_deg(est: &Se3Estimate) -> [f64; 6] {
+    let c = est.pose_covariance();
+    std::array::from_fn(|i| {
+        let s = c[(i, i)].max(0.0).sqrt();
+        if i < 3 { s * 1e3 } else { s.to_degrees() }
+    })
+}
+
+fn nees_of(est: &Se3Estimate, err: &[f64; 6]) -> Option<f64> {
+    let inv = est.pose_covariance().try_inverse()?;
+    let e = nalgebra::Vector6::from_column_slice(err);
+    Some((e.transpose() * inv * e)[(0, 0)])
+}
+
+fn object_in_view(
+    cal: &CameraCalibration,
+    cam_se3_obj: &Isometry3<f64>,
+    model: &ObjectModel,
+) -> bool {
+    let Ok(cam) = CalibrationBridge::to_calib_camera(&cal.params) else {
+        return false;
+    };
+    let c = cam_se3_obj * model.center_obj_m();
+    if c.z <= 1e-3 {
+        return false;
+    }
+    let [w, h] = cal.resolution.map(f64::from);
+    cam.project_point(&Point3::from(c.coords))
+        .is_some_and(|p| p.x >= 0.0 && p.y >= 0.0 && p.x < w && p.y < h)
+}

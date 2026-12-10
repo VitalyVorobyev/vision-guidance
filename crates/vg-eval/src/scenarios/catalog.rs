@@ -45,7 +45,7 @@ pub struct ScenarioDescriptor {
     /// Plain-language statement of what the robot is trying to achieve and why it is hard.
     #[serde(default)]
     pub goal: String,
-    /// Human-readable pass criteria generated from the preset [`AcceptanceGate`].
+    /// Human-readable pass criteria generated from the preset [`AcceptanceGate`](crate::AcceptanceGate).
     #[serde(default)]
     pub success_criteria: Vec<String>,
     /// Ordered processing chain the scenario actually runs.
