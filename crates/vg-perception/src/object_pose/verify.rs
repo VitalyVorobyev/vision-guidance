@@ -340,7 +340,6 @@ const MASKED_MISS_RATE_Z: f64 = 1.96;
 
 /// Upper end of the Wilson score interval (`z` = [`MASKED_MISS_RATE_Z`]) of a miss rate with
 /// `misses` of `n` samples (`n > 0`).
-#[allow(clippy::cast_precision_loss)]
 fn wilson_upper(misses: usize, n: usize) -> f64 {
     let (k, n) = (misses as f64, n as f64);
     let z2 = MASKED_MISS_RATE_Z * MASKED_MISS_RATE_Z;
@@ -371,11 +370,6 @@ fn masked_rank_misses(n: usize, misses: usize, n_masked: usize) -> usize {
     } else if n == 0 {
         usize::MAX / 2
     } else {
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
         let charge = (n_masked as f64 * wilson_upper(misses, n)).ceil() as usize;
         misses + charge
     }

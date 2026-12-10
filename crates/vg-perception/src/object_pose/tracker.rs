@@ -132,7 +132,6 @@ pub(super) fn track_with_cam_masked(
     let mut pose = *prior;
     let mut last = None;
     for pass in 0..passes {
-        #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
         let radius = (cfg.search_radius_px * 0.5_f64.powi(pass as i32)).max(cfg.refine_radius_px);
         let (samples, in_image, masked_px) = visible_samples_masked(model, cam, &pose, cfg, mask);
         let n_masked = masked_px.len();
@@ -260,14 +259,12 @@ pub(super) fn track_with_cam_masked(
                 wsum += weights[i];
                 wr2 += weights[i] * residuals[i] * residuals[i];
                 if overlay.inliers.len() < 200 {
-                    #[allow(clippy::cast_possible_truncation)]
                     overlay.inliers.push([
                         (u[0] + residuals[i] * m.normal[0]) as f32,
                         (u[1] + residuals[i] * m.normal[1]) as f32,
                     ]);
                 }
             } else if overlay.outliers.len() < 200 {
-                #[allow(clippy::cast_possible_truncation)]
                 overlay.outliers.push([u[0] as f32, u[1] as f32]);
             }
         }
@@ -287,7 +284,6 @@ pub(super) fn track_with_cam_masked(
             || Matrix6::repeat(1.0),
             |inv| inv * (cfg.covariance_scale * sigma2) + floor,
         );
-        #[allow(clippy::cast_precision_loss)]
         let inlier_ratio = if n_samples > 0 {
             n_in as f64 / n_samples as f64
         } else {
@@ -298,13 +294,11 @@ pub(super) fn track_with_cam_masked(
         } else {
             f64::INFINITY
         };
-        #[allow(clippy::cast_precision_loss)]
         let in_view_ratio = if n_samples > 0 {
             in_image as f64 / n_samples as f64
         } else {
             0.0
         };
-        #[allow(clippy::cast_precision_loss)]
         let visible_fraction = if n_samples + n_masked > 0 {
             n_samples as f64 / (n_samples + n_masked) as f64
         } else {
@@ -327,7 +321,6 @@ pub(super) fn track_with_cam_masked(
         // Only the last pass's outcome is returned.
         if pass + 1 == passes {
             overlay.model_segments = model_segments(model, cam, &pose);
-            #[allow(clippy::cast_possible_truncation)]
             overlay.masked.extend(
                 masked_px
                     .iter()
@@ -365,7 +358,6 @@ fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<
                 continue;
             }
             if let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) {
-                #[allow(clippy::cast_possible_truncation)]
                 out.push([[ua[0] as f32, ua[1] as f32], [ub[0] as f32, ub[1] as f32]]);
             }
             if out.len() >= 800 {

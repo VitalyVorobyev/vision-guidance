@@ -111,7 +111,6 @@ impl OccluderDepthMap {
 
     pub(super) fn build(cam: &Cam, mask: &OcclusionMask) -> Self {
         let rad = mask.margin_px / cam.focal_px();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let (w, h) = (
             (cam.width / Self::CELL_PX).ceil() as usize,
             (cam.height / Self::CELL_PX).ceil() as usize,
@@ -124,7 +123,6 @@ impl OccluderDepthMap {
         let mut entry_z = vec![f64::INFINITY; w * h];
         for j in 0..h {
             for i in 0..w {
-                #[allow(clippy::cast_precision_loss)]
                 let (u, v) = (
                     (i as f64 + 0.5) * Self::CELL_PX,
                     (j as f64 + 0.5) * Self::CELL_PX,
@@ -159,7 +157,6 @@ impl OccluderDepthMap {
         if !(u[0] >= 0.0 && u[1] >= 0.0) {
             return false;
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let (i, j) = (
             (u[0] / self.cell_px) as usize,
             (u[1] / self.cell_px) as usize,
@@ -256,7 +253,6 @@ mod tests {
                 boundary += 1;
                 continue;
             }
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let entry = map.entry_z[j as usize * map.w + i as usize];
             assert!(
                 (z - LINE_OF_SIGHT_END_CLEARANCE_M - entry).abs() < 1.5e-3,

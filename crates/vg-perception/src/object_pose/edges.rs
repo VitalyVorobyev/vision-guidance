@@ -28,14 +28,11 @@ pub(super) fn pixel_jacobian(cam: &Cam, p: &Vector3<f64>) -> Option<[[f64; 3]; 2
 
 fn bilinear(img: &Image<u8>, x: f64, y: f64) -> Option<f64> {
     let (w, h) = (img.width(), img.height());
-    #[allow(clippy::cast_precision_loss)]
     if x < 0.0 || y < 0.0 || x > (w - 1) as f64 || y > (h - 1) as f64 {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (x0, y0) = (x.floor() as usize, y.floor() as usize);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-    #[allow(clippy::cast_precision_loss)]
     let (fx, fy) = (x - x0 as f64, y - y0 as f64);
     let d = img.data();
     let p = |xx: usize, yy: usize| f64::from(d[yy * w + xx]);
@@ -53,12 +50,10 @@ pub(super) fn search_normal(
     radius: f64,
     min_grad: f64,
 ) -> Vec<(f64, f64)> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let r = radius.ceil() as usize + 1;
     let t = [-n[1], n[0]];
     let mut prof = Vec::with_capacity(2 * r + 1);
     for i in 0..=(2 * r) {
-        #[allow(clippy::cast_precision_loss)]
         let s = i as f64 - r as f64;
         let mut acc = 0.0;
         for k in [-1.0, 0.0, 1.0] {
@@ -87,7 +82,6 @@ pub(super) fn search_normal(
                 0.0
             };
             // g[i] sits at profile index i + 1, i.e. offset (i + 1) − r.
-            #[allow(clippy::cast_precision_loss)]
             let off = (i + 1) as f64 - r as f64 + delta;
             if off.abs() <= radius {
                 cands.push((off, g[i]));
@@ -196,11 +190,8 @@ mod tests {
     fn normal_search_finds_a_step_edge_with_subpixel_accuracy() {
         // Vertical step at x = 20.3 (smoothed by a 1-px linear ramp).
         let img = Image::from_fn(40, 20, |x, _| {
-            #[allow(clippy::cast_precision_loss)]
             let t = (x as f64 - 19.8).clamp(0.0, 1.0);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let v = (40.0 + 150.0 * t).round() as u8;
-            v
+            (40.0 + 150.0 * t).round() as u8
         });
         let c = search_normal(&img, [18.0, 10.0], [1.0, 0.0], 8.0, 5.0);
         assert!(!c.is_empty());

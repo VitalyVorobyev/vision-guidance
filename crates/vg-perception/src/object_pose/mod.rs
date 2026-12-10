@@ -244,7 +244,6 @@ impl ObjectTrackOutcome {
     /// Detection/refinement score: inliers discounted by the residual.
     #[must_use]
     pub fn score(&self) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
         let n = self.n_inliers as f64;
         n / (1.0 + self.residual_px)
     }

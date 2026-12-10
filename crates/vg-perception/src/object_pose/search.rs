@@ -22,7 +22,6 @@ const DT_CAP: f32 = 10.0;
 
 fn orientation_bin(angle: f64) -> usize {
     let a = angle.rem_euclid(std::f64::consts::PI);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let b = ((a / (std::f64::consts::PI / 4.0)) + 0.5).floor() as usize;
     b % 4
 }
@@ -130,7 +129,6 @@ fn oriented_distance(img: &Image<u8>, min_grad: f64) -> OrientedDistance {
 
 impl OrientedDistance {
     fn cost(&self, u: [f64; 2], edge_angle: f64) -> f32 {
-        #[allow(clippy::cast_precision_loss)]
         if u[0] < 0.0
             || u[1] < 0.0
             || u[0] > (self.width - 1) as f64
@@ -138,7 +136,6 @@ impl OrientedDistance {
         {
             return DT_CAP;
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let i = (u[1].round() as usize) * self.width + u[0].round() as usize;
         let b = orientation_bin(edge_angle);
         self.bins[b][i]
@@ -217,10 +214,8 @@ fn hidden_line_raster(
 
 fn push_segment_samples(out: &mut Vec<Sample>, a: Vector3<f64>, b: Vector3<f64>, spacing_m: f64) {
     let t = b - a;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let n = ((t.norm() / spacing_m).floor() as usize).max(1);
     for i in 0..n {
-        #[allow(clippy::cast_precision_loss)]
         let f = (i as f64 + 0.5) / n as f64;
         out.push(Sample {
             x_obj: a + t * f,
@@ -336,13 +331,10 @@ pub(super) fn search_hypotheses(
     let samples = detection_samples(model, 3e-3);
     let centre_obj = model.center_obj_m().coords;
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let nx = ((2.0 * half[0] / cfg.detect_step_m).floor() as usize) + 1;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let ny = ((2.0 * half[1] / cfg.detect_step_m).floor() as usize) + 1;
     let mut scored: Vec<(f32, f64, f64, f64)> = Vec::with_capacity(nx * ny * cfg.detect_yaw_steps);
     for k in 0..cfg.detect_yaw_steps {
-        #[allow(clippy::cast_precision_loss)]
         let yaw = period * k as f64 / cfg.detect_yaw_steps as f64;
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
         let view = detection_view_samples(model, hint, world_se3_camera, &rot, 3e-3);
@@ -362,10 +354,8 @@ pub(super) fn search_hypotheses(
             .collect();
         let centre_rot = rot * centre_obj;
         for iy in 0..ny {
-            #[allow(clippy::cast_precision_loss)]
             let y = center[1] - half[1] + iy as f64 * cfg.detect_step_m;
             for ix in 0..nx {
-                #[allow(clippy::cast_precision_loss)]
                 let x = center[0] - half[0] + ix as f64 * cfg.detect_step_m;
                 let origin = Vector3::new(x, y, hint.world_z_m);
                 if let Some(r) = region {
@@ -486,7 +476,6 @@ fn region_footprint(
 /// samples of `total`. With a mask (`min_visible_fraction` set) a hypothesis that shows fewer
 /// than that share of its samples gets the worst cost ([`DT_CAP`]), so a pose cannot win the
 /// search by hiding behind the predicted robot.
-#[allow(clippy::cast_precision_loss)]
 fn hypothesis_mean_cost(
     cost: f32,
     used: usize,
