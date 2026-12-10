@@ -43,8 +43,9 @@
 //!   shadows from the panel's sample points, each softened over one map texel: its width
 //!   follows the panel size, its profile is a 16-step staircase.
 //! - **Readout.** Photo-electrons are blurred by the thin-lens PSF at the depth of the first
-//!   workpiece ([`CameraSpec::effective_psf_aniso_px`], [`convolve_separable_aniso_serial`]),
-//!   then each pixel is read out by [`readout_pixel_emva1288`] (Poisson shot noise, Gaussian
+//!   workpiece ([`CameraSpec::effective_psf_aniso_px`]; [`convolve_separable_aniso_banded`],
+//!   the upstream convolution split into row bands over the render threads, bit-identical to
+//!   the serial one), then each pixel is read out by [`readout_pixel_emva1288`] (Poisson shot noise, Gaussian
 //!   read noise, dark current, full-well clipping, gain, black level, 12-bit ADC, 8-bit
 //!   output). Each image row draws from its own `ChaCha8` stream forked from the frame's
 //!   generator in row order, so the rows can be read out in parallel and the image does not
@@ -56,7 +57,7 @@ use std::slice;
 use calib_light_physics::camera::CameraSpec;
 use calib_light_physics::material::{SurfaceModel, TargetMaterial};
 use calib_light_physics::radiometry::evaluate_surface_electrons_with_occluder_fn;
-use calib_light_physics::sensor::{convolve_separable_aniso_serial, readout_pixel_emva1288};
+use calib_light_physics::sensor::{convolve_separable_aniso_banded, readout_pixel_emva1288};
 use calib_light_physics::source::{PolarizationState, ResolvedSource};
 use calib_light_physics::units::{SpectralCurve, Tagged};
 use nalgebra::{Isometry3, Matrix3, Point3, Vector3};
@@ -848,48 +849,45 @@ pub(super) fn read_out(
     } else {
         (0.0, 0.0)
     };
-    let blurred;
-    let signal = if sx > 0.05 || sy > 0.05 {
-        blurred =
-            convolve_separable_aniso_serial(electrons, w, h, sx, sy, cam.dof_model.psf_kernel);
-        &blurred[..]
-    } else {
-        electrons
-    };
-    let mut streams: Vec<DeterministicRng> =
-        (0..h).map(|y| rng.fork(READOUT_SALT ^ y as u64)).collect();
-    let mut data = vec![0_u8; w * h];
-    let noise = cfg.enable_emva1288_noise;
-    let read_rows = |rows: &mut [u8], signal: &[f64], streams: &mut [DeterministicRng]| {
-        for ((row, sig), stream) in rows
-            .chunks_mut(w)
-            .zip(signal.chunks(w))
-            .zip(streams.iter_mut())
-        {
-            for (px, &e) in row.iter_mut().zip(sig) {
-                *px = readout_pixel_emva1288(e, &cam, noise, stream.inner_mut()).gray_u8;
-            }
-        }
-    };
     let workers = if cfg!(target_arch = "wasm32") {
         1
     } else {
         threads.clamp(1, h.max(1))
     };
-    if workers == 1 {
-        read_rows(&mut data, signal, &mut streams);
+    let blurred;
+    let signal = if sx > 0.05 || sy > 0.05 {
+        blurred = convolve_separable_aniso_banded(
+            electrons,
+            w,
+            h,
+            sx,
+            sy,
+            cam.dof_model.psf_kernel,
+            workers,
+        );
+        &blurred[..]
     } else {
-        let rows_per = h.div_ceil(workers);
-        std::thread::scope(|scope| {
-            for ((rows, sig), st) in data
-                .chunks_mut(rows_per * w)
-                .zip(signal.chunks(rows_per * w))
-                .zip(streams.chunks_mut(rows_per))
-            {
-                let read_rows = &read_rows;
-                scope.spawn(move || read_rows(rows, sig, st));
-            }
-        });
-    }
+        electrons
+    };
+    let streams: Vec<DeterministicRng> =
+        (0..h).map(|y| rng.fork(READOUT_SALT ^ y as u64)).collect();
+    let noise = cfg.enable_emva1288_noise;
+    // Row band `k` of the image, each row from its own stream (a clone: every stream is used
+    // once), so the bands can be read out on any number of threads.
+    let rows_per = h.div_ceil(workers).max(1);
+    let bands = run_workers(h.div_ceil(rows_per), |k| {
+        let rows = k * rows_per..((k + 1) * rows_per).min(h);
+        let mut band = Vec::with_capacity(rows.len() * w);
+        for y in rows {
+            let mut stream = streams[y].clone();
+            band.extend(
+                signal[y * w..(y + 1) * w]
+                    .iter()
+                    .map(|&e| readout_pixel_emva1288(e, &cam, noise, stream.inner_mut()).gray_u8),
+            );
+        }
+        band
+    });
+    let data = bands.concat();
     Image::from_vec(w, h, data).expect("matching buffer size")
 }
