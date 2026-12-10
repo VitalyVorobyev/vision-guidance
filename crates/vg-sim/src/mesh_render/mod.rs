@@ -77,8 +77,6 @@
 //! albedo `ρ` renders at `ρ · exposure_dn_per_albedo` DN under the nominal irradiance of the
 //! table centre, the same scale as the table (`bg_dn`) and the floor. Platforms are matte.
 
-use std::ops::Range;
-
 use etendue_core::calibration::CameraModel;
 use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
@@ -90,18 +88,18 @@ use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
 use crate::mesh_occluders::RobotOccluders;
 use crate::photometric::PhotometricConfig;
-use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, SUBPIXEL_TILE_PX, Shading};
+use crate::raster::{MAX_SUPERSAMPLE, RayCache, RenderConfig, Shading};
 
 mod build;
 mod frame;
 mod intersect;
 mod photometric;
+mod rasterise;
+mod shade;
 mod shadow;
 
-use frame::{
-    Frame, Geom, HitWeights, Prim, Surface, SurfaceKind, octa_lookup, platform_faces, surface_hit,
-};
-use intersect::{FastTri, TileCover, ray_cap};
+use frame::Frame;
+use shade::vertex_irradiance;
 
 /// Sub-sample owner marker: no primitive.
 const NO_HIT: u32 = u32::MAX;
@@ -536,261 +534,6 @@ impl<'c> Renderer<'c> {
         }
         self.shade_rows(frame, &scratch.ids, &scratch.vertex_e, rows, out);
     }
-
-    /// Rasterise every primitive into the image rows `rows`, whose sub-samples `depth` and
-    /// `ids` hold.
-    fn rasterise_band(
-        &self,
-        frame: &Frame<'_>,
-        rows: Range<usize>,
-        depth: &mut [f64],
-        ids: &mut [u32],
-    ) {
-        let offset = rows.start * self.cache.width() * self.ss2;
-        for (pid, prim) in frame.prims.iter().enumerate() {
-            let Some(mut pbox) = prim.pbox else {
-                continue;
-            };
-            pbox[2] = pbox[2].max(rows.start);
-            pbox[3] = pbox[3].min(rows.end - 1);
-            if pbox[2] > pbox[3] {
-                continue;
-            }
-            let target = (&mut depth[..], &mut ids[..]);
-            match &prim.geom {
-                Geom::Tri { fast, .. } => {
-                    self.raster_tri(fast, prim.bias, pbox, pid, offset, target);
-                }
-                Geom::Cap {
-                    centre_cam,
-                    radius,
-                    up_cam,
-                    origin_cam,
-                    z_min,
-                    ..
-                } => self.raster_prim(prim, pbox, pid, offset, target, |xn, yn| {
-                    ray_cap(centre_cam, *radius, up_cam, origin_cam, *z_min, xn, yn)
-                }),
-            }
-        }
-    }
-
-    /// Rasterise one triangle tile by tile: tiles whose sub-sample rays all lie outside an
-    /// edge are skipped, tiles entirely inside need only the depth. `offset` is the index of
-    /// the first sub-sample held by `depth` and `ids`.
-    fn raster_tri(
-        &self,
-        tri: &FastTri,
-        bias: f64,
-        pbox: [usize; 4],
-        pid: usize,
-        offset: usize,
-        (depth, ids): (&mut [f64], &mut [u32]),
-    ) {
-        let w = self.cache.width();
-        let tiles_x = w.div_ceil(SUBPIXEL_TILE_PX);
-        for ty in pbox[2] / SUBPIXEL_TILE_PX..=pbox[3] / SUBPIXEL_TILE_PX {
-            let v0 = (ty * SUBPIXEL_TILE_PX).max(pbox[2]);
-            let v1 = (ty * SUBPIXEL_TILE_PX + SUBPIXEL_TILE_PX - 1).min(pbox[3]);
-            for tx in pbox[0] / SUBPIXEL_TILE_PX..=pbox[1] / SUBPIXEL_TILE_PX {
-                let full = match tri.classify(&self.tiles[ty * tiles_x + tx]) {
-                    TileCover::Outside => continue,
-                    TileCover::Inside => true,
-                    TileCover::Partial => false,
-                };
-                let u0 = (tx * SUBPIXEL_TILE_PX).max(pbox[0]);
-                let u1 = (tx * SUBPIXEL_TILE_PX + SUBPIXEL_TILE_PX - 1).min(pbox[1]);
-                for v in v0..=v1 {
-                    let start = (v * w + u0) * self.ss2;
-                    let end = (v * w + u1 + 1) * self.ss2;
-                    for (i, &[xn, yn]) in self.sub_rays[start..end].iter().enumerate() {
-                        let det = tri.det(xn, yn);
-                        if !full && !tri.inside(xn, yn, det) {
-                            continue;
-                        }
-                        // `tn/det + bias < depth` without the division (`det > 0`).
-                        let j = start + i - offset;
-                        if tri.tn + bias * det < depth[j] * det {
-                            depth[j] = tri.tn / det + bias;
-                            ids[j] = pid as u32;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Test the sub-samples in `pbox` against one primitive and keep the nearest hits.
-    fn raster_prim(
-        &self,
-        prim: &Prim,
-        pbox: [usize; 4],
-        pid: usize,
-        offset: usize,
-        (depth, ids): (&mut [f64], &mut [u32]),
-        hit: impl Fn(f64, f64) -> Option<f64>,
-    ) {
-        let w = self.cache.width();
-        let [x0, x1, y0, y1] = prim.nbox;
-        for v in pbox[2]..=pbox[3] {
-            for u in pbox[0]..=pbox[1] {
-                let base = (v * w + u) * self.ss2;
-                for (i, &[xn, yn]) in self.sub_rays[base..base + self.ss2].iter().enumerate() {
-                    if xn < x0 || xn > x1 || yn < y0 || yn > y1 {
-                        continue;
-                    }
-                    if let Some(t) = hit(xn, yn) {
-                        let t = t + prim.bias;
-                        let j = base + i - offset;
-                        if t < depth[j] {
-                            depth[j] = t;
-                            ids[j] = pid as u32;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Box-averaged grey levels of the image rows `rows` into `out`, from their sub-sample
-    /// owners `ids` and the vertex irradiance of the triangles they hit.
-    fn shade_rows(
-        &self,
-        frame: &Frame<'_>,
-        ids: &[u32],
-        vertex_e: &[Option<[f64; 3]>],
-        rows: Range<usize>,
-        out: &mut [f64],
-    ) {
-        let w = self.cache.width();
-        let rays = &self.cache.rays_cam()[rows.start * w..rows.end * w];
-        let inv_ss2 = 1.0 / self.ss2 as f64;
-        let mut done = [false; MAX_SUPERSAMPLE * MAX_SUPERSAMPLE];
-        let shade = |id: u32, xn: f64, yn: f64| {
-            if id == NO_HIT {
-                self.background(frame, xn, yn)
-            } else {
-                let e = vertex_e[id as usize].unwrap_or([0.0; 3]);
-                shade_prim(frame, id as usize, &e, xn, yn)
-            }
-        };
-        for ((i, ray), px) in rays.iter().enumerate().zip(out.iter_mut()) {
-            let local = i * self.ss2;
-            let base = rows.start * w * self.ss2 + local;
-            let owners = &ids[local..local + self.ss2];
-            let first = owners[0];
-            if owners.iter().all(|&id| id == first) {
-                // One owner: shade once along the pixel-centre ray (the sub-sample pattern
-                // is centred on it).
-                *px = shade(first, ray[0], ray[1]);
-                continue;
-            }
-            done[..self.ss2].fill(false);
-            let mut acc = 0.0;
-            for k in 0..self.ss2 {
-                if done[k] {
-                    continue;
-                }
-                let id = owners[k];
-                let (mut sx, mut sy, mut count) = (0.0, 0.0, 0usize);
-                for k2 in k..self.ss2 {
-                    if owners[k2] == id {
-                        done[k2] = true;
-                        let [xn, yn] = self.sub_rays[base + k2];
-                        sx += xn;
-                        sy += yn;
-                        count += 1;
-                    }
-                }
-                let (xn, yn) = (sx / count as f64, sy / count as f64);
-                acc += shade(id, xn, yn) * count as f64;
-            }
-            *px = acc * inv_ss2;
-        }
-    }
-
-    /// The lit planar renderer's tabletop / floor along the normalised ray `(xn, yn)`.
-    fn background(&self, frame: &Frame<'_>, xn: f64, yn: f64) -> f64 {
-        let o = frame.eye_tab;
-        let d = frame.table_se3_cam.rotation * Vector3::new(xn, yn, 1.0);
-        if d.z >= -1e-9 || o.z <= 0.0 {
-            return self.bg_dn;
-        }
-        frame.cell.table_or_floor_dn(&o, &d, self.bg_dn, |p_tab| {
-            let visibility = frame
-                .table_mask
-                .map_or(1.0, |m| frame.masks[m].visibility(p_tab));
-            (visibility, 1.0)
-        })
-    }
-}
-
-/// Direct irradiance at the three vertices of primitive `pid` (zeros for a sphere cap).
-fn vertex_irradiance(frame: &Frame<'_>, pid: usize) -> [f64; 3] {
-    match &frame.prims[pid].geom {
-        Geom::Tri {
-            a,
-            b,
-            c,
-            n_tab,
-            vn_tab: None,
-            ..
-        } => [a, b, c].map(|v| {
-            let p = frame.table_se3_cam * Point3::from(*v);
-            frame.cell.irradiance_oriented(&p, n_tab)
-        }),
-        Geom::Tri {
-            a,
-            b,
-            c,
-            vn_tab: Some(vn),
-            ..
-        } => [(a, &vn[0]), (b, &vn[1]), (c, &vn[2])].map(|(v, n)| {
-            let p = frame.table_se3_cam * Point3::from(*v);
-            frame.cell.irradiance_oriented(&p, n)
-        }),
-        Geom::Cap { .. } => [0.0; 3],
-    }
-}
-
-/// Grey level of the primitive `pid` along the normalised ray `(xn, yn)`; `vertex_e` is its
-/// [`vertex_irradiance`].
-fn shade_prim(frame: &Frame<'_>, pid: usize, vertex_e: &[f64; 3], xn: f64, yn: f64) -> f64 {
-    let prim = &frame.prims[pid];
-    let surface = &frame.surfaces[prim.surface];
-    let d = Vector3::new(xn, yn, 1.0);
-    let (p_cam, n_tab, weights) = surface_hit(frame, prim, &d);
-    let e_direct = match (weights, &prim.geom) {
-        (HitWeights::Tri([w0, w1, w2]), _) => {
-            let e = vertex_e;
-            w0 * e[0] + w1 * e[1] + w2 * e[2]
-        }
-        (HitWeights::Cap, Geom::Cap { lut, .. }) => octa_lookup(lut, &n_tab),
-        (HitWeights::Cap, Geom::Tri { .. }) => unreachable!("a cap hit is on a cap"),
-    };
-    let p_tab = Point3::from(frame.tab_rot_cam * p_cam + frame.eye_tab.coords);
-    let mut visibility = surface
-        .receiver
-        .map_or(1.0, |m| frame.masks[m].visibility(&p_tab));
-    if let (Some(which), Some(casters)) = (surface.robot_shadow, &frame.robot_casters) {
-        visibility *= casters.visibility(&p_tab, which);
-    }
-    let albedo_dn = match &surface.marking {
-        None => surface.albedo_dn,
-        Some((k, obj_se3_cam)) => {
-            surface.albedo_dn * k.factor(&(obj_se3_cam * Point3::from(p_cam)).coords)
-        }
-    };
-    let mut dn = albedo_dn * frame.cell.shade_from_direct(e_direct, &n_tab, visibility);
-    if surface.f0 > 0.0 {
-        dn += frame.exposure_dn
-            * surface.f0
-            * visibility
-            * frame
-                .cell
-                .specular_shade_n(&p_tab, &frame.eye_tab, &n_tab, surface.alpha);
-    }
-    dn
 }
 
 /// A camera pose at `eye` looking at `target` (OpenCV axes: `+Z` forward, `+Y` down in the
@@ -812,13 +555,14 @@ pub fn look_at(eye: &Point3<f64>, target: &Point3<f64>, right: &Vector3<f64>) ->
 
 #[cfg(test)]
 mod tests {
+    use super::frame::SurfaceKind;
     use super::shadow::shadow_lights;
     use super::*;
     use crate::mesh_occluders::{HeldPlateSpec, OccluderSurface, robot_occluders};
     use crate::raster::render_planar_image;
     use crate::shapes::{PlanarShape, SceneShapeSpec};
     use crate::workcell::{Workcell, default_camera_params};
-    use etendue_core::calibration::{BrownConrady5, CameraParams, DistortionParams};
+    use etendue_core::calibration::CameraParams;
     use nalgebra::Translation3;
 
     #[test]
@@ -845,8 +589,7 @@ mod tests {
         assert!((k.factor(&Vector3::new(0.003, 0.0, 0.0)) - 1.4).abs() < 1e-12);
         assert!((k.factor(&Vector3::new(-0.003, 0.0, 0.0)) - 0.6).abs() < 1e-12);
     }
-    use std::collections::BTreeMap;
-    use vg_core::{ObjectMaterial, ObjectSymmetry, WorkpieceAssetId};
+    use vg_core::WorkpieceAssetId;
 
     /// The G7 wrist camera: the workcell's eye-in-hand lens at 640 × 480.
     pub(super) fn g7_camera() -> CameraParams {
@@ -989,133 +732,6 @@ mod tests {
         assert_eq!(cfg.photometric, Some(photometric.photometric));
     }
 
-    /// Mean and max |error| (px) of the rendered silhouette edge of a large triangle against
-    /// the analytic projection of its 3D edge, over the image rows it crosses.
-    fn silhouette_error(params: &CameraParams, supersample: u8) -> (f64, f64, usize) {
-        let wc = cell();
-        let cache = RayCache::build(params, [640, 480]).unwrap();
-        let camera = CalibrationBridge::to_calib_camera(params).unwrap();
-        let table = *wc.render_context().world_se3_table();
-        let world_se3_object = table * Translation3::new(0.0, 0.0, 0.05);
-        let cam = look_at(
-            &(world_se3_object * Point3::new(0.0, 0.0, 0.30)),
-            &(world_se3_object * Point3::origin()),
-            &Vector3::x(),
-        );
-        // A bright triangle 2 mm above a matte platform; its edge `a → b` runs nearly
-        // vertically through the right half of the image, where distortion bends it.
-        let a = Vector3::new(0.072, -0.10, 0.002);
-        let b = Vector3::new(0.082, 0.10, 0.002);
-        let model = ObjectModel {
-            id: WorkpieceAssetId::DomeFixture.into(),
-            materials: vec![ObjectMaterial {
-                name: "white".into(),
-                albedo: 0.7,
-                roughness: 0.9,
-                specular: 0.0,
-            }],
-            positions_obj_m: vec![a, b, Vector3::new(-0.10, 0.0, 0.002)],
-            triangles: vec![[0, 1, 2]],
-            face_material: vec![0],
-            edges: Vec::new(),
-            primitives: Vec::new(),
-            landmarks: BTreeMap::new(),
-            symmetry: ObjectSymmetry::None { near_cyclic: None },
-            occluding_contours: None,
-            render_mesh: None,
-            tolerance_m: None,
-            yaw_edge_fraction: None,
-        };
-        let scene = MeshScene {
-            objects: vec![MeshInstance::new(&model, world_se3_object)],
-            platforms: vec![(
-                PlatformSpec {
-                    half_x_mm: 200.0,
-                    half_y_mm: 200.0,
-                    thickness_mm: 10.0,
-                    albedo: 0.2,
-                },
-                world_se3_object,
-            )],
-            shadows: false,
-            robot: RobotOccluders::default(),
-        };
-        let cfg = MeshRenderConfig {
-            supersample,
-            ..noise_free()
-        };
-        let img = linear(&cache, &wc, &cam, &scene, &cfg);
-        let project = |p: &Vector3<f64>| {
-            camera
-                .project_point(&(cam.inverse() * (world_se3_object * Point3::from(*p))))
-                .unwrap()
-        };
-        let (pa, pb) = (project(&a), project(&b));
-        let (mut sum, mut max, mut n) = (0.0, 0.0_f64, 0usize);
-        let v_lo = pa.y.min(pb.y).ceil() as usize + 3;
-        let v_hi = pa.y.max(pb.y).floor() as usize - 3;
-        for v in v_lo.max(2)..=v_hi.min(477) {
-            // Analytic crossing of the projected edge with the row centre (bisection on s).
-            let (mut s0, mut s1) = (0.0, 1.0);
-            let row = v as f64;
-            let below = |s: f64| project(&(a + (b - a) * s)).y < row;
-            let increasing = project(&a).y < project(&b).y;
-            for _ in 0..60 {
-                let m = 0.5 * (s0 + s1);
-                if below(m) == increasing {
-                    s0 = m;
-                } else {
-                    s1 = m;
-                }
-            }
-            let u_true = project(&(a + (b - a) * (0.5 * (s0 + s1)))).x;
-            // Coverage integral over a window across the edge: the bright side is on the left.
-            let uc = u_true.round() as usize;
-            let at = |u: usize| img[v * 640 + u];
-            let i_in = (5..8).map(|k| at(uc - k)).sum::<f64>() / 3.0;
-            let i_out = (5..8).map(|k| at(uc + k)).sum::<f64>() / 3.0;
-            let (start, end) = (uc - 4, uc + 4);
-            let cov: f64 = (start..=end)
-                .map(|u| (at(u) - i_out) / (i_in - i_out))
-                .sum();
-            let u_meas = start as f64 - 0.5 + cov;
-            let err = (u_meas - u_true).abs();
-            sum += err;
-            max = max.max(err);
-            n += 1;
-        }
-        (sum / n as f64, max, n)
-    }
-
-    #[test]
-    fn silhouette_matches_the_analytic_projection_under_distortion() {
-        let mut strong = g7_camera();
-        strong.distortion = DistortionParams::BrownConrady5 {
-            params: BrownConrady5 {
-                k1: -0.25,
-                k2: 0.06,
-                k3: 0.0,
-                p1: 0.002,
-                p2: -0.001,
-                iters: 20,
-            },
-        };
-        for (name, params) in [("g7", g7_camera()), ("strong", strong)] {
-            for ss in [2u8, 4] {
-                let (mean, max, rows) = silhouette_error(&params, ss);
-                println!(
-                    "silhouette {name} ss={ss}: mean {mean:.4} px, max {max:.4} px over {rows} rows"
-                );
-                assert!(rows > 300, "{rows} rows measured");
-                // The coverage of an `n × n` sheared grid is quantised in steps of `1/n²`
-                // of a pixel: the row error is about `1/(2n²)` at most, `1/(4n²)` on average.
-                let (mean_gate, max_gate) = if ss == 2 { (0.09, 0.2) } else { (0.03, 0.08) };
-                assert!(mean < mean_gate, "{name} ss={ss}: mean error {mean} px");
-                assert!(max < max_gate, "{name} ss={ss}: max error {max} px");
-            }
-        }
-    }
-
     #[test]
     fn same_seed_is_identical_and_seeds_differ_only_by_noise() {
         let wc = cell();
@@ -1175,185 +791,6 @@ mod tests {
         assert!(d_mean.abs() < 0.05, "mean difference {d_mean}");
         // Two independent N(0, 2²) draws (plus rounding): std ≈ 2·√2.
         assert!((d_std - 2.0 * 2.0_f64.sqrt()).abs() < 0.15, "std {d_std}");
-    }
-
-    #[test]
-    fn dome_cap_is_brighter_than_the_plate_and_holes_show_the_platform() {
-        let wc = cell();
-        let params = g7_camera();
-        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
-        let cache = RayCache::build(&params, [640, 480]).unwrap();
-        let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
-        let pose = object_pose(&wc, 10.0, 20.0);
-        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
-        let img = linear(
-            &cache,
-            &wc,
-            &cam,
-            &scene_for(model, pose, true),
-            &noise_free(),
-        );
-        let sample = |p: Vector3<f64>| {
-            let (u, v) = pixel_of(&camera, &cam, &pose, &p).expect("in view");
-            img[v * 640 + u]
-        };
-        let cap: f64 = [[0.0, 0.0], [12.0, 5.0], [-10.0, -12.0], [-15.0, 14.0]]
-            .iter()
-            .map(|[x, y]| {
-                let r = 0.039_584_f64;
-                let (x, y) = (x * 1e-3, y * 1e-3);
-                sample(Vector3::new(
-                    x,
-                    y,
-                    0.004_416 + (r * r - x * x - y * y).sqrt(),
-                ))
-            })
-            .sum::<f64>()
-            / 4.0;
-        let plate: f64 = [[45.0, 0.0], [0.0, -45.0], [-55.0, 10.0], [10.0, 55.0]]
-            .iter()
-            .map(|[x, y]| {
-                let z = if f64::abs(*x).max(f64::abs(*y)) > 51.0 {
-                    0.0035
-                } else {
-                    0.007
-                };
-                sample(Vector3::new(x * 1e-3, y * 1e-3, z))
-            })
-            .sum::<f64>()
-            / 4.0;
-        // Through-holes: the matte platform top shows at the bottom of each hole.
-        let hole: f64 = [[50.0, 50.0], [-50.0, 50.0], [50.0, -50.0], [-50.0, -50.0]]
-            .iter()
-            .map(|[x, y]| sample(Vector3::new(x * 1e-3, y * 1e-3, 0.0)))
-            .sum::<f64>()
-            / 4.0;
-        println!("dome: cap {cap:.1} DN, plate {plate:.1} DN, hole bottom {hole:.1} DN");
-        assert!(cap > 3.0 * plate, "cap {cap} vs plate {plate}");
-        assert!(cap > 60.0 && plate < 40.0, "cap {cap}, plate {plate}");
-        assert!(hole > 2.0 * plate, "hole {hole} vs plate {plate}");
-    }
-
-    /// A mesh-derived model is drawn from its finer render mesh with interpolated normals: its
-    /// curved surfaces shade smoothly where the tracker mesh's facets would show as steps,
-    /// and the frames stay independent of the thread count.
-    #[test]
-    fn render_mesh_shades_smoothly_and_replaces_the_tracker_facets() {
-        let wc = cell();
-        let params = g7_camera();
-        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
-        let cache = RayCache::build(&params, [640, 480]).unwrap();
-        let smooth = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
-        assert!(smooth.render_mesh.is_some());
-        let faceted = ObjectModel {
-            render_mesh: None,
-            tolerance_m: None,
-            yaw_edge_fraction: None,
-            ..smooth.clone()
-        };
-        let pose = object_pose(&wc, 0.0, 30.0);
-        let cam = camera_over(&(pose * smooth.center_obj_m()), 0.45);
-        let render = |m: &ObjectModel, threads: usize| {
-            let cfg = MeshRenderConfig {
-                threads,
-                ..noise_free()
-            };
-            linear(&cache, &wc, &cam, &scene_for(m, pose, true), &cfg)
-        };
-        let img_smooth = render(smooth, 0);
-        assert_eq!(
-            img_smooth,
-            render(smooth, 1),
-            "thread count changes the frame"
-        );
-        let img_faceted = render(&faceted, 0);
-        assert_ne!(img_smooth, img_faceted);
-        // Roughness of the shading along a line over the spherical cap (r ≤ 24 mm of 30).
-        let roughness = |img: &[f64]| {
-            let (r, z_top, z_apex) = (0.030_f64, 0.058_f64, 0.070_f64);
-            let h = z_apex - z_top;
-            let rs = (r * r + h * h) / (2.0 * h);
-            let line: Vec<f64> = (0..=96)
-                .filter_map(|k| {
-                    let x = -0.024 + 0.048 * f64::from(k) / 96.0;
-                    let z = z_apex - rs + (rs * rs - x * x).sqrt();
-                    pixel_of(&camera, &cam, &pose, &Vector3::new(x, 0.0, z))
-                        .map(|(u, v)| img[v * 640 + u])
-                })
-                .collect();
-            assert_eq!(line.len(), 97, "cap in view");
-            line.windows(3)
-                .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
-                .sum::<f64>()
-        };
-        let (rs, rf) = (roughness(&img_smooth), roughness(&img_faceted));
-        println!("cap shading roughness: render mesh {rs:.1}, tracker facets {rf:.1}");
-        assert!(rs < 0.5 * rf, "render mesh {rs} vs facets {rf}");
-    }
-
-    /// A stripe marking is a property of the material, so it is printed on a render mesh as on
-    /// the tracker facets: the frame changes, an unmarked instance renders as before.
-    #[test]
-    fn stripe_marking_is_printed_on_a_render_mesh() {
-        let wc = cell();
-        let cache = RayCache::build(&g7_camera(), [640, 480]).unwrap();
-        let model = ObjectModel::builtin(WorkpieceAssetId::TurnedHousing);
-        assert!(model.render_mesh.is_some());
-        let pose = object_pose(&wc, 0.0, 30.0);
-        let cam = camera_over(&(pose * model.center_obj_m()), 0.45);
-        let plain = scene_for(model, pose, false);
-        let mut marked = scene_for(model, pose, false);
-        marked.objects[0].marking = Some(StripeMarking {
-            material: 0,
-            period_m: 0.012,
-            amplitude: 0.4,
-        });
-        let a = linear(&cache, &wc, &cam, &plain, &noise_free());
-        let b = linear(&cache, &wc, &cam, &marked, &noise_free());
-        let changed = a
-            .iter()
-            .zip(&b)
-            .filter(|(x, y)| (*x - *y).abs() > 1.0)
-            .count();
-        assert!(changed > 1000, "{changed} pixels changed");
-        let again = linear(&cache, &wc, &cam, &plain, &noise_free());
-        assert_eq!(a, again);
-    }
-
-    #[test]
-    fn snowflake_white_beads_are_brighter_than_blue_and_apertures_darkest() {
-        let wc = cell();
-        let params = g7_camera();
-        let camera = CalibrationBridge::to_calib_camera(&params).unwrap();
-        let cache = RayCache::build(&params, [640, 480]).unwrap();
-        let model = ObjectModel::builtin(WorkpieceAssetId::BeadSnowflake);
-        let pose = object_pose(&wc, 6.0, -15.0);
-        let cam = camera_over(&(pose * model.center_obj_m()), 0.30);
-        let img = linear(
-            &cache,
-            &wc,
-            &cam,
-            &scene_for(model, pose, true),
-            &noise_free(),
-        );
-        let mut sums = [0.0; 3];
-        let mut counts = [0usize; 3];
-        for (tri, &mat) in model.triangles.iter().zip(&model.face_material) {
-            let [a, b, c] = tri.map(|i| model.positions_obj_m[i as usize]);
-            if a.z < 0.004 || b.z < 0.004 || c.z < 0.004 {
-                continue; // top faces only
-            }
-            let centroid = (a + b + c) / 3.0;
-            if let Some((u, v)) = pixel_of(&camera, &cam, &pose, &centroid) {
-                sums[usize::from(mat)] += img[v * 640 + u];
-                counts[usize::from(mat)] += 1;
-            }
-        }
-        let [blue, white, aperture] = [0, 1, 2].map(|m| sums[m] / counts[m] as f64);
-        println!("snowflake: white {white:.1} DN, blue {blue:.1} DN, aperture {aperture:.1} DN");
-        assert!(counts.iter().all(|&c| c > 50), "{counts:?}");
-        assert!(white > 4.0 * blue, "white {white} vs blue {blue}");
-        assert!(aperture < blue, "aperture {aperture} vs blue {blue}");
     }
 
     fn fnv1a64(bytes: &[u8]) -> u64 {

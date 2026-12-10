@@ -85,16 +85,14 @@ use nalgebra::{Isometry3, Matrix3, Point3, Vector3};
 use vg_core::{DepthRaster, DeterministicRng, RasterIntrinsics};
 use vision_metrology::Image;
 
+use super::frame::{Frame, Geom, Surface, SurfaceKind, platform_faces, surface_hit};
 use super::shadow::{run_workers, shadow_lights};
-use super::{
-    Frame, Geom, MAX_SUPERSAMPLE, MeshScene, NO_HIT, Renderer, Surface, SurfaceKind, look_at,
-    platform_faces, surface_hit,
-};
+use super::{MeshScene, NO_HIT, Renderer, look_at};
 use crate::lighting::CellRenderContext;
 use crate::photometric::{
     PhotometricConfig, PhotometricMaterialPreset, build_camera_spec, resolve_photometric_sources,
 };
-use crate::raster::RayCache;
+use crate::raster::{MAX_SUPERSAMPLE, RayCache};
 
 /// Most shadow lights (bits of a shadow-mask texel).
 const MAX_LIGHTS: usize = 32;
