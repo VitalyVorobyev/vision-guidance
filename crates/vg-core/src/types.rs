@@ -896,6 +896,12 @@ pub struct StaticViewStep {
     /// Why the capture gave no usable measurement (`occluded by robot`, ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blind_reason: Option<String>,
+    /// Truth (scoring only, never seen by perception or control): share of the true object's
+    /// visible model-edge samples that the robot at its true joints hides from the true
+    /// camera, with no margin (captured steps only). Compare with `1 − visible_fraction`, the
+    /// share the predicted mask removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_hidden_fraction: Option<f64>,
     /// Commanded goal of the controlled tool frame (assumed world).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_world_se3_tool: Option<Isometry3<f64>>,

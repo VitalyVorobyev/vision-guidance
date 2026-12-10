@@ -139,6 +139,7 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
             metrics.insert("final_tool_mm".into(), sg.final_tool_mm);
             metrics.insert("final_tool_deg".into(), sg.final_tool_deg);
             metrics.insert("blind_fraction".into(), sg.blind_fraction);
+            metrics.insert("true_blind_fraction".into(), sg.true_blind_fraction);
             insert_opt(&mut metrics, "object_pos_mm", sg.measured.map(|m| m.pos_mm));
             insert_opt(
                 &mut metrics,

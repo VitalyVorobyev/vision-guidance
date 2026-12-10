@@ -166,6 +166,33 @@ pub(crate) fn static_guide_occluded() -> ScenarioConfig {
     )
 }
 
+/// Hidden per-joint encoder bias of `g8_static_guide_joint_error` (rad): 5 mrad on every
+/// joint, alternating signs.
+pub const G8_JOINT_BIAS_RAD: [f64; 6] = [5e-3, -5e-3, 5e-3, -5e-3, 5e-3, -5e-3];
+/// Per-step joint repeatability jitter of `g8_static_guide_joint_error` (rad, 1σ).
+pub const G8_JOINT_REPEATABILITY_RAD: f64 = 2e-4;
+
+/// The occluded guide with a hidden joint bias and repeatability: the occluders predicted
+/// from the encoder angles are not where the robot is drawn (ADR 0018 amendment). The mask
+/// is gated through the measured pose and the true hidden-at-end; the final tool error carries
+/// the joint error itself (the static camera does not see the tool) and is reported, not gated.
+pub(crate) fn static_guide_joint_error() -> ScenarioConfig {
+    let mut cfg = base_g8(
+        ScenarioId::G8StaticGuideJointError,
+        885,
+        8.0,
+        plate_camera(StaticGates {
+            max_object_pos_mm: Some(1.0),
+            max_object_rot_deg: Some(0.5),
+            require_hidden_at_end: true,
+            ..StaticGates::default()
+        }),
+    );
+    cfg.actuator.joint_bias_rad = G8_JOINT_BIAS_RAD.to_vec();
+    cfg.actuator.repeatability_std_rad = G8_JOINT_REPEATABILITY_RAD;
+    cfg
+}
+
 /// The occluded guide with the static camera 0.9 mm and 0.05° off its calibration (true vs
 /// assumed), about 2σ of the declared calibration uncertainty. The error passes straight into
 /// the tool pose: 0.05° at 0.85 m is 0.7 mm.

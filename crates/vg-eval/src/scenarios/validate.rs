@@ -130,6 +130,14 @@ impl ScenarioConfig {
             }
             if let Some(sc) = &of.static_camera {
                 errors.extend(sc.validation_errors());
+                // The static camera's error is `static_camera.ext_mismatch_*`; the config-level
+                // one would be overwritten silently, so it is refused instead.
+                if self.calibration_mismatch.has_external() {
+                    errors.push(
+                        "calibration_mismatch.ext_d_mm / ext_drot_deg must be zero with object_follow.static_camera (set static_camera.ext_mismatch_mm / ext_mismatch_deg instead)"
+                            .to_owned(),
+                    );
+                }
                 if of.scene.is_some() {
                     errors.push(
                         "object_follow.static_camera and object_follow.scene are exclusive"

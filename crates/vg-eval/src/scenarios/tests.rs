@@ -127,7 +127,7 @@ fn all_presets_pass_validation_and_category_partitions() {
             ScenarioCategory::Regression => n_regression += 1,
         }
     }
-    assert_eq!((n_showcase, n_regression), (31, 19));
+    assert_eq!((n_showcase, n_regression), (32, 19));
     assert_eq!(
         ScenarioId::E5TiltedPlaneLaser.category(),
         ScenarioCategory::Showcase
@@ -159,6 +159,25 @@ fn validation_rejects_bad_intervals_bounds_and_surface() {
     assert!(errs.iter().any(|e| e.contains("dt_s")));
     assert!(errs.iter().any(|e| e.contains("render_occlusion_window")));
     assert!(errs.iter().any(|e| e.contains("radius_m")));
+}
+
+/// A static camera's calibration error lives in `static_camera.ext_mismatch_*`; a config-level
+/// eye-to-hand error would be overwritten by it, so it is refused (ADR 0018 amendment).
+#[test]
+fn validation_refuses_a_config_level_external_error_with_a_static_camera() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded);
+    assert!(cfg.validate().is_ok());
+    cfg.calibration_mismatch.ext_drot_deg = [0.0, 0.05, 0.0];
+    let errs = cfg
+        .validate()
+        .expect_err("config-level ext error with a static camera");
+    assert!(
+        errs.iter().any(|e| e.contains("ext_mismatch_mm")),
+        "{errs:?}"
+    );
+    cfg.calibration_mismatch.ext_drot_deg = [0.0; 3];
+    cfg.calibration_mismatch.ext_d_mm = [0.5, 0.0, 0.0];
+    assert!(cfg.validate().is_err());
 }
 
 #[test]

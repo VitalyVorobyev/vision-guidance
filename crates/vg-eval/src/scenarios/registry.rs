@@ -628,4 +628,19 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         ],
         preset: g8::static_guide_calib_error,
     },
+    ScenarioSpec {
+        id: ScenarioId::G8StaticGuideJointError,
+        slug: "g8_static_guide_joint_error",
+        family: ScenarioFamily::G8,
+        category: Showcase,
+        title: "G8: Guide a Plate Over the Part With Joint Errors",
+        description: "The occluded plate approach with a hidden 5 mrad bias on every joint (alternating signs) and 0.2 mrad of per-step repeatability jitter. Perception predicts the arm and the plate from the encoder angles, so the predicted robot is no longer the drawn one: the 5 mm + 24 px mask margins have to absorb the difference. The same joint error moves the tool, which the static camera does not observe.",
+        goal: "Exercise the occlusion mask with a prediction that is wrong in the way a real arm's is: the measured part pose must stay clean while the arm and plate are mispredicted, and the part must still be hidden at the end. The final tool error carries the arm's kinematic error, which eye-to-hand guidance without observing the tool cannot correct.",
+        extra_criteria: &[
+            "Measured object pose within 1 mm / 0.5° of the truth at the last visible frame",
+            "The part is hidden by the robot at the end (scored on truth)",
+            "Final tool error reported, not gated: it carries the uncorrected joint error",
+        ],
+        preset: g8::static_guide_joint_error,
+    },
 ];

@@ -864,7 +864,8 @@
         "nees_mean": 0.4197343416721649,
         "object_pos_mm": 0.056115935962853816,
         "object_rot_deg": 0.009366947373824342,
-        "symmetry_flips": 0.0
+        "symmetry_flips": 0.0,
+        "true_blind_fraction": 0.0
       }
     },
     {
@@ -888,7 +889,8 @@
         "nees_mean": 4.392364372302786,
         "object_pos_mm": 0.1377884327596349,
         "object_rot_deg": 0.020028335457925376,
-        "symmetry_flips": 0.0
+        "symmetry_flips": 0.0,
+        "true_blind_fraction": 0.0
       }
     },
     {
@@ -912,7 +914,8 @@
         "nees_mean": 0.9013926608340398,
         "object_pos_mm": 0.11953061922212876,
         "object_rot_deg": 0.018679692107055338,
-        "symmetry_flips": 0.0
+        "symmetry_flips": 0.0,
+        "true_blind_fraction": 0.6416666666666667
       }
     },
     {
@@ -936,7 +939,33 @@
         "nees_mean": 72.96359018952776,
         "object_pos_mm": 1.1526674888822797,
         "object_rot_deg": 0.0700016345928712,
-        "symmetry_flips": 0.0
+        "symmetry_flips": 0.0,
+        "true_blind_fraction": 0.65
+      }
+    },
+    {
+      "id": "g8_static_guide_joint_error",
+      "category": "showcase",
+      "seed": 885,
+      "passed": true,
+      "wall_ms": 7475.564667000001,
+      "metrics": {
+        "blind_fraction": 0.6833333333333333,
+        "estimate_rms_deg": 0.04402089999366619,
+        "estimate_rms_mm": 0.20607832519007951,
+        "final_tool_deg": 0.693976624133573,
+        "final_tool_mm": 3.699214109936342,
+        "follow_p95_mm": 385.23520810899777,
+        "follow_rms_deg": 28.64859021746851,
+        "follow_rms_mm": 141.50852664276647,
+        "fov_exit_steps": 0.0,
+        "lock_time_s": 0.0,
+        "lost_after_lock": 82.0,
+        "nees_mean": 0.964625651933885,
+        "object_pos_mm": 0.1228210859647908,
+        "object_rot_deg": 0.019067797689777625,
+        "symmetry_flips": 0.0,
+        "true_blind_fraction": 0.6333333333333333
       }
     },
     {

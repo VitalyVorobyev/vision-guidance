@@ -13,7 +13,11 @@
 
 use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{OccluderBox, OccluderCapsule, Occluders};
+use vg_core::{
+    CameraProjection, LINE_OF_SIGHT_END_CLEARANCE_M, ObjectModel, OccluderBox, OccluderCapsule,
+    Occluders, visible_model_edge_samples,
+};
+use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
     CalibrationMismatch, ExternalCameraOverride, HeldPlateSpec, OccluderSurface, Workcell,
     default_camera_params, look_at, robot_occluders,
@@ -112,7 +116,9 @@ pub struct StaticGates {
     pub max_final_tool_mm: Option<f64>,
     /// Final rotation error of the controlled tool frame (deg).
     pub max_final_tool_deg: Option<f64>,
-    /// The object must be hidden by the robot at the end (the last capture blind).
+    /// The object must be hidden by the robot at the end: at the last capture the true robot
+    /// hides more than `1 − mask.min_visible_fraction` of the true object's samples (scored
+    /// on truth, not on the tracker's own verdict).
     pub require_hidden_at_end: bool,
 }
 
@@ -389,7 +395,29 @@ pub fn predicted_occluders(
     plate: Option<&HeldPlateSpec>,
     assumed_world_se3_camera: &Isometry3<f64>,
 ) -> Occluders {
-    let robot = robot_occluders(cell, q_measured, plate);
+    occluders_in_camera(cell, q_measured, plate, assumed_world_se3_camera)
+}
+
+/// The robot as the renderer draws it, in the **true** camera frame: the same capsules and
+/// plate at the **true** joints (encoder angles plus the hidden bias and repeatability) through
+/// the true camera pose. Evaluation only (truth-scored occlusion); never reaches perception.
+#[must_use]
+pub fn true_occluders(
+    cell: &Workcell,
+    q_true: &[f64],
+    plate: Option<&HeldPlateSpec>,
+    true_world_se3_camera: &Isometry3<f64>,
+) -> Occluders {
+    occluders_in_camera(cell, q_true, plate, true_world_se3_camera)
+}
+
+fn occluders_in_camera(
+    cell: &Workcell,
+    q: &[f64],
+    plate: Option<&HeldPlateSpec>,
+    world_se3_camera: &Isometry3<f64>,
+) -> Occluders {
+    let robot = robot_occluders(cell, q, plate);
     let world = Occluders {
         capsules: robot
             .capsules
@@ -409,7 +437,155 @@ pub fn predicted_occluders(
             })
             .collect(),
     };
-    world.transformed(&assumed_world_se3_camera.inverse())
+    world.transformed(&world_se3_camera.inverse())
+}
+
+/// The truth-side occlusion of one capture, and how the predicted mask compares (evaluation
+/// only, ADR 0018 amendment). Every count is over the **true** object's model-edge samples:
+/// those visible (not hidden by the object itself) and inside the image at the true pose in
+/// the true camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcclusionScore {
+    /// Samples of the true object.
+    pub n_samples: usize,
+    /// Of those, hidden by the robot at its true joints from the true camera (no margin).
+    pub n_true_hidden: usize,
+    /// Of those, removed by the predicted mask as configured (encoder joints, assumed camera,
+    /// its margins) when placed at the tracker's pose estimate.
+    pub n_masked: usize,
+    /// Samples both masked and truly hidden.
+    pub n_masked_true_hidden: usize,
+}
+
+impl OcclusionScore {
+    /// Truly hidden share of the samples.
+    #[must_use]
+    pub fn true_hidden_fraction(&self) -> Option<f64> {
+        #[allow(clippy::cast_precision_loss)]
+        (self.n_samples > 0).then(|| self.n_true_hidden as f64 / self.n_samples as f64)
+    }
+
+    /// Share of the truly hidden samples that the mask removed (recall).
+    #[must_use]
+    pub fn recall(&self) -> Option<f64> {
+        #[allow(clippy::cast_precision_loss)]
+        (self.n_true_hidden > 0)
+            .then(|| self.n_masked_true_hidden as f64 / self.n_true_hidden as f64)
+    }
+
+    /// Share of the masked samples that were truly visible (over-masking, `1 − precision`).
+    #[must_use]
+    pub fn false_mask_fraction(&self) -> Option<f64> {
+        #[allow(clippy::cast_precision_loss)]
+        (self.n_masked > 0)
+            .then(|| (self.n_masked - self.n_masked_true_hidden) as f64 / self.n_masked as f64)
+    }
+
+    /// Truly hidden samples the mask left in (where the tracker may match the robot's edges).
+    #[must_use]
+    pub fn n_unmasked_true_hidden(&self) -> usize {
+        self.n_true_hidden - self.n_masked_true_hidden
+    }
+}
+
+impl std::ops::Add for OcclusionScore {
+    type Output = Self;
+
+    /// Element-wise sum.
+    fn add(self, o: Self) -> Self {
+        Self {
+            n_samples: self.n_samples + o.n_samples,
+            n_true_hidden: self.n_true_hidden + o.n_true_hidden,
+            n_masked: self.n_masked + o.n_masked,
+            n_masked_true_hidden: self.n_masked_true_hidden + o.n_masked_true_hidden,
+        }
+    }
+}
+
+/// The predicted mask as perception applies it, for [`score_occlusion`]: the predicted
+/// occluders in the assumed camera frame, its margins, and where the tracker put the object.
+#[derive(Clone, Copy, Debug)]
+pub struct MaskAtEstimate<'a> {
+    /// Predicted occluders (encoder joints, nominal model, assumed camera), camera frame.
+    pub occluders: &'a Occluders,
+    /// Metric margin (m).
+    pub margin_m: f64,
+    /// Angular margin (rad): `margin_px / f`.
+    pub margin_rad: f64,
+    /// The tracker's pose of the object in the (assumed) camera frame.
+    pub est_cam_se3_obj: Isometry3<f64>,
+}
+
+/// The true object's model-edge samples for truth-side scoring (evaluation only): those the
+/// model does not hide from the **true** camera at the **true** pose and that fall inside the
+/// image, as object-frame points. Same geometry, spacing and budget as the tracker's samples
+/// (`vg_core::model_edges`), so the shares compare with the tracker's visible fraction; nothing
+/// here passes through `vg-perception`.
+#[must_use]
+pub fn true_edge_samples(
+    true_cam: &CameraProjection,
+    model: &ObjectModel,
+    true_cam_se3_obj: &Isometry3<f64>,
+    tracker: &ObjectTrackerConfig,
+) -> Vec<Point3<f64>> {
+    visible_model_edge_samples(
+        model,
+        true_cam,
+        true_cam_se3_obj,
+        tracker.sample_spacing_px,
+        tracker.max_samples,
+    )
+    .into_iter()
+    .map(|s| Point3::from(s.x_obj))
+    .filter(|p| {
+        true_cam
+            .project(&(true_cam_se3_obj * p).coords)
+            .is_some_and(|u| true_cam.inside(u, 2.0))
+    })
+    .collect()
+}
+
+/// Score one capture's occlusion against truth (evaluation only).
+///
+/// `samples_obj` are the true object's model-edge samples ([`true_edge_samples`]);
+/// `true_occluders` the robot at its true joints in the **true** camera frame. A sample is
+/// truly hidden when its line of sight from the true camera passes through a true occluder
+/// with no margin. With `mask`, each sample is also tested as the tracker would test it: at
+/// the tracker's pose, against the predicted occluders grown by the mask's margins.
+#[must_use]
+pub fn score_occlusion(
+    samples_obj: &[Point3<f64>],
+    true_cam_se3_obj: &Isometry3<f64>,
+    true_occluders: &Occluders,
+    mask: Option<&MaskAtEstimate<'_>>,
+) -> OcclusionScore {
+    let eye = Point3::origin();
+    let mut s = OcclusionScore {
+        n_samples: samples_obj.len(),
+        ..OcclusionScore::default()
+    };
+    for p in samples_obj {
+        let hidden = true_occluders.blocks_line_of_sight(
+            &eye,
+            &(true_cam_se3_obj * p),
+            0.0,
+            0.0,
+            LINE_OF_SIGHT_END_CLEARANCE_M,
+        );
+        let masked = mask.is_some_and(|m| {
+            m.occluders.blocks_line_of_sight(
+                &eye,
+                &(m.est_cam_se3_obj * p),
+                m.margin_m,
+                m.margin_rad,
+                LINE_OF_SIGHT_END_CLEARANCE_M,
+            )
+        });
+        s.n_true_hidden += usize::from(hidden);
+        s.n_masked += usize::from(masked);
+        s.n_masked_true_hidden += usize::from(hidden && masked);
+    }
+    s
 }
 
 /// Error of an estimated object pose against the truth, in the object frame, modulo the
@@ -430,16 +606,22 @@ pub struct ObjectFrameError {
     pub sigma_pos_mm: [f64; 3],
     /// Position-block NEES (3 DoF) with the reported covariance.
     pub nees_pos: Option<f64>,
+    /// Position-block NEES with the filter's covariance alone (no declared systematic term):
+    /// the filter's own consistency, meaningful when the camera is exactly calibrated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nees_pos_filter: Option<f64>,
     /// Full 6-DoF NEES with the reported covariance.
     pub nees_6: Option<f64>,
 }
 
-/// [`ObjectFrameError`] of `est` (with its reported world covariance `cov`) against `truth`.
+/// [`ObjectFrameError`] of `est` (with its reported world covariance `cov`) against `truth`;
+/// with `filter_cov` (the filter's covariance alone) also the position NEES on it.
 #[must_use]
 pub fn object_frame_error(
     t_s: f64,
     est: &Isometry3<f64>,
     cov: &Matrix6<f64>,
+    filter_cov: Option<&Matrix6<f64>>,
     truth: &Isometry3<f64>,
     symmetry: &[Isometry3<f64>],
 ) -> ObjectFrameError {
@@ -468,10 +650,11 @@ pub fn object_frame_error(
     let yaw = 2.0 * q.k.atan2(q.w);
     let yaw = (yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
     let sigma = |i: usize| cov[(i, i)].max(0.0).sqrt() * 1e3;
-    let p3: Matrix3<f64> = cov.fixed_view::<3, 3>(0, 0).into_owned();
-    let nees_pos = p3
-        .try_inverse()
-        .map(|inv| (dp.transpose() * inv * dp)[(0, 0)]);
+    let nees_pos_of = |c: &Matrix6<f64>| {
+        let p3: Matrix3<f64> = c.fixed_view::<3, 3>(0, 0).into_owned();
+        p3.try_inverse()
+            .map(|inv| (dp.transpose() * inv * dp)[(0, 0)])
+    };
     let e6 = nalgebra::Vector6::new(dp.x, dp.y, dp.z, dth.x, dth.y, dth.z);
     let nees_6 = cov
         .try_inverse()
@@ -483,7 +666,8 @@ pub fn object_frame_error(
         tilt_deg: tilt.to_degrees(),
         yaw_deg: yaw.to_degrees(),
         sigma_pos_mm: [sigma(0), sigma(1), sigma(2)],
-        nees_pos,
+        nees_pos: nees_pos_of(cov),
+        nees_pos_filter: filter_cov.and_then(nees_pos_of),
         nees_6,
     }
 }
@@ -540,10 +724,39 @@ pub struct StaticGuideReport {
     pub captures_after_lock: usize,
     /// Of those, captures the robot made blind.
     pub blind_after_lock: usize,
-    /// `blind_after_lock / captures_after_lock`.
+    /// `blind_after_lock / captures_after_lock` (predicted: the tracker's own verdict).
     pub blind_fraction: f64,
-    /// The last capture was blind (the part hidden by the robot at the end).
+    /// The last capture was blind by the tracker's verdict (predicted mask).
     pub hidden_at_end: bool,
+    /// Truth: captures after lock-on on which the true robot hid more than
+    /// `1 − mask.min_visible_fraction` of the true object's samples (zero margin).
+    #[serde(default)]
+    pub true_blind_after_lock: usize,
+    /// `true_blind_after_lock / captures_after_lock`.
+    #[serde(default)]
+    pub true_blind_fraction: f64,
+    /// Truth: the true robot hid the part at the last capture (same criterion). The
+    /// `require_hidden_at_end` gate and the study's hidden-at-end statistic use this.
+    #[serde(default)]
+    pub true_hidden_at_end: bool,
+    /// Share of the visible samples the predicted mask removed at the last capture
+    /// (`1 − visible_fraction`, estimate side).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_hidden_fraction_end: Option<f64>,
+    /// Truth: share of the true object's samples the true robot hid at the last capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_hidden_fraction_end: Option<f64>,
+    /// Mask against truth, summed over the tracked captures after lock-on.
+    #[serde(default)]
+    pub mask_score: OcclusionScore,
+    /// [`OcclusionScore::recall`] of `mask_score`: share of the truly hidden samples the
+    /// predicted mask removed (`None`: nothing was truly hidden on a tracked capture).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_recall: Option<f64>,
+    /// [`OcclusionScore::false_mask_fraction`] of `mask_score`: share of the masked samples
+    /// that were truly visible (`None`: nothing was masked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_false_fraction: Option<f64>,
     /// Final position error of the controlled tool frame to the true goal (mm).
     pub final_tool_mm: f64,
     /// Final rotation error (deg).
@@ -591,8 +804,8 @@ impl StaticGuideReport {
                 self.final_tool_deg
             ));
         }
-        if g.require_hidden_at_end && !self.hidden_at_end {
-            out.push("the part was still visible at the end".to_owned());
+        if g.require_hidden_at_end && !self.true_hidden_at_end {
+            out.push("the part was still visible at the end (truth)".to_owned());
         }
         out
     }
@@ -609,10 +822,10 @@ mod tests {
             UnitQuaternion::from_euler_angles(0.0, 0.0, 0.4),
         );
         let yawed = truth * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), 0.01);
-        let e = object_frame_error(0.0, &yawed, &Matrix6::identity(), &truth, &[]);
+        let e = object_frame_error(0.0, &yawed, &Matrix6::identity(), None, &truth, &[]);
         assert!(e.tilt_deg < 1e-9 && (e.yaw_deg.abs() - 0.01f64.to_degrees()).abs() < 1e-9);
         let tilted = truth * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.02);
-        let e = object_frame_error(0.0, &tilted, &Matrix6::identity(), &truth, &[]);
+        let e = object_frame_error(0.0, &tilted, &Matrix6::identity(), None, &truth, &[]);
         assert!((e.tilt_deg - 0.02f64.to_degrees()).abs() < 1e-9 && e.yaw_deg.abs() < 1e-9);
         assert!(e.pos_mm < 1e-9);
     }
@@ -673,6 +886,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Truth-scored occlusion: a box half-way to a grid of samples hides those behind it; a
+    /// mask placed exactly on it masks exactly those, a shifted mask misses some and masks
+    /// visible ones, and no mask masks nothing.
+    #[test]
+    fn occlusion_score_compares_the_mask_with_the_true_occluders() {
+        let samples: Vec<Point3<f64>> = (-30..30)
+            .flat_map(|i| {
+                (-10..10).map(move |j| Point3::new(f64::from(i) * 0.01, f64::from(j) * 0.01, 0.0))
+            })
+            .collect();
+        let cam_se3_obj = Isometry3::translation(0.0, 0.0, 1.0);
+        // A box over x in [0, 0.1] at half the depth of the samples.
+        let hide = |dx: f64| Occluders {
+            capsules: Vec::new(),
+            boxes: vec![OccluderBox {
+                frame_se3_box: Isometry3::translation(0.05 + dx, 0.0, 0.5),
+                half_extents_m: [0.05, 0.2, 0.005],
+            }],
+        };
+        let truth = hide(0.0);
+        let none = score_occlusion(&samples, &cam_se3_obj, &truth, None);
+        assert_eq!(none.n_samples, 1200);
+        // Hidden: x_sample / 2 in [0, 0.1], the 21 columns x = 0 .. 0.2 of 20 samples each.
+        assert_eq!(none.n_true_hidden, 420);
+        assert_eq!(none.n_masked, 0);
+        assert_eq!(none.recall(), Some(0.0));
+        assert_eq!(none.false_mask_fraction(), None);
+        fn at(occ: &Occluders, est_cam_se3_obj: Isometry3<f64>) -> MaskAtEstimate<'_> {
+            MaskAtEstimate {
+                occluders: occ,
+                margin_m: 0.0,
+                margin_rad: 0.0,
+                est_cam_se3_obj,
+            }
+        }
+        let exact = score_occlusion(
+            &samples,
+            &cam_se3_obj,
+            &truth,
+            Some(&at(&truth, cam_se3_obj)),
+        );
+        assert_eq!(exact.recall(), Some(1.0));
+        assert_eq!(exact.false_mask_fraction(), Some(0.0));
+        let shifted = hide(0.01);
+        let off = score_occlusion(
+            &samples,
+            &cam_se3_obj,
+            &truth,
+            Some(&at(&shifted, cam_se3_obj)),
+        );
+        assert!(
+            off.recall().unwrap() < 1.0 && off.recall().unwrap() > 0.5,
+            "{off:?}"
+        );
+        assert!(off.false_mask_fraction().unwrap() > 0.0, "{off:?}");
+        assert_eq!(
+            off.n_unmasked_true_hidden(),
+            off.n_true_hidden - off.n_masked_true_hidden
+        );
+        // A margin covers the shift.
+        let grown = MaskAtEstimate {
+            margin_m: 0.011,
+            ..at(&shifted, cam_se3_obj)
+        };
+        let covered = score_occlusion(&samples, &cam_se3_obj, &truth, Some(&grown));
+        assert_eq!(covered.recall(), Some(1.0), "{covered:?}");
     }
 
     #[test]

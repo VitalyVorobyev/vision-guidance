@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use vg_core::{DeterministicRng, Pose2D};
 use vg_eval::{
-    ScenarioConfig, ScenarioId, run_object_follow, wilson_interval_95, wilson_lower_95_one_sided,
+    OcclusionScore, ScenarioConfig, ScenarioId, run_object_follow, wilson_interval_95,
+    wilson_lower_95_one_sided,
 };
 
 /// A cold start is confidently wrong when it is not flagged ambiguous and is further than
@@ -35,6 +36,15 @@ pub struct StaticStudyConfig {
     pub placement_half_mm: f64,
     /// Draw the static camera's true pose from its declared calibration σ in each trial.
     pub draw_calibration_error: bool,
+    /// Hidden joint bias drawn per trial (mrad): every joint gets `±joint_bias_mrad` with a
+    /// random sign, replacing the scenario's own bias (the scenario's repeatability is kept).
+    /// `None`: the scenario's actuator as it is. Drawn after the placement and the calibration
+    /// error, so those are the same as in an arm without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint_bias_mrad: Option<f64>,
+    /// Ablation: turn the occluder prediction off (`mask.predict = false`) in every trial.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mask: bool,
 }
 
 impl StaticStudyConfig {
@@ -48,6 +58,8 @@ impl StaticStudyConfig {
             base_seed: 8800,
             placement_half_mm: 50.0,
             draw_calibration_error: true,
+            joint_bias_mrad: None,
+            no_mask: false,
         }
     }
 }
@@ -63,6 +75,9 @@ pub struct StaticStudyTrial {
     pub placement_mm_deg: [f64; 3],
     /// Drawn calibration error: translation (mm) and rotation vector (deg), camera frame.
     pub ext_error_mm_deg: [[f64; 3]; 2],
+    /// Hidden joint bias of the run (rad; empty: none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joint_bias_rad: Vec<f64>,
     /// The first detection was ambiguous (or found nothing).
     pub cold_ambiguous: bool,
     /// Error of the first detection (mm, deg), if any.
@@ -72,15 +87,31 @@ pub struct StaticStudyTrial {
     /// Measured object pose error at the last visible frame: position (mm), rotation, tilt
     /// and yaw (deg).
     pub object_mm_rot_tilt_yaw: Option<[f64; 4]>,
-    /// Position-block NEES there.
+    /// Position-block NEES there (filter plus declared systematic covariance).
     pub nees_pos: Option<f64>,
+    /// Position-block NEES with the filter's covariance alone.
+    #[serde(default)]
+    pub nees_pos_filter: Option<f64>,
     /// Final tool error against the true goal (mm, deg).
     pub final_tool_mm_deg: [f64; 2],
-    /// Blind share of the captures after lock.
+    /// Blind share of the captures after lock, by the tracker's verdict (predicted mask).
     pub blind_fraction: f64,
-    /// The last capture was blind (the part was hidden at the end).
+    /// Truth: share of the captures after lock on which the true robot hid the part.
+    #[serde(default)]
+    pub true_blind_fraction: f64,
+    /// The last capture was blind by the tracker's verdict (predicted mask).
     pub hidden_at_end: bool,
-    /// Wall time of the run (s).
+    /// Truth: the true robot hid the part at the last capture (the gated statistic).
+    #[serde(default)]
+    pub true_hidden_at_end: bool,
+    /// Hidden share of the samples at the last capture: predicted mask, truth.
+    #[serde(default)]
+    pub hidden_fraction_end_pred_true: [Option<f64>; 2],
+    /// Mask against truth over the tracked captures after lock.
+    #[serde(default)]
+    pub mask_score: OcclusionScore,
+    /// Wall time of the run (s). Not reproducible: left out of the JSON.
+    #[serde(skip)]
     pub wall_s: f64,
     /// Run-level gate failures.
     pub failure_reasons: Vec<String>,
@@ -116,14 +147,22 @@ pub struct StaticStudyReport {
     pub object_yaw_rms_deg: f64,
     /// Mean position-block NEES and its count.
     pub nees_pos_mean: f64,
+    /// Mean position-block NEES with the filter's covariance alone (no systematic term).
+    #[serde(default)]
+    pub nees_pos_filter_mean: f64,
     /// Confidently wrong cold starts.
     pub cold_wrong: usize,
     /// Ambiguous cold starts.
     pub cold_ambiguous: usize,
     /// One-sided Wilson 95 % upper bound of the confidently-wrong rate (%).
     pub cold_wrong_upper_95_pct: f64,
-    /// Trials with the part hidden at the end, and its Wilson 95 % interval (%).
+    /// Trials with the part hidden at the end by **truth** (the true robot hides more than
+    /// `1 − min_visible_fraction` of the true object's samples at the last capture), and its
+    /// Wilson 95 % interval (%). The gated statistic.
     pub hidden_at_end: usize,
+    /// Trials the tracker itself called blind at the last capture (predicted mask).
+    #[serde(default)]
+    pub predicted_hidden_at_end: usize,
     /// See `hidden_at_end`.
     pub hidden_ci95_pct: [f64; 2],
     /// Final tool error: RMS, p95 and max (mm) and p95 rotation (deg).
@@ -138,9 +177,16 @@ pub struct StaticStudyReport {
     pub final_tool_within: usize,
     /// See `final_tool_within`.
     pub final_tool_within_ci95_pct: [f64; 2],
-    /// Mean blind fraction.
+    /// Mean blind fraction (the tracker's verdict).
     pub blind_fraction_mean: f64,
-    /// Median wall time per run (s).
+    /// Mean true blind fraction.
+    #[serde(default)]
+    pub true_blind_fraction_mean: f64,
+    /// Mask against truth, pooled over every trial's tracked captures after lock.
+    #[serde(default)]
+    pub mask_score: OcclusionScore,
+    /// Median wall time per run (s). Not reproducible: left out of the JSON.
+    #[serde(skip)]
     pub wall_median_s: f64,
     /// Gates of ADR 0018.
     pub gates: Vec<StaticStudyGate>,
@@ -183,6 +229,12 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
     if config.trials == 0 {
         bail!("the static-camera study needs at least one trial");
     }
+    if config
+        .joint_bias_mrad
+        .is_some_and(|b| !(b.is_finite() && (0.0..=50.0).contains(&b)))
+    {
+        bail!("joint_bias_mrad must be within [0, 50] mrad");
+    }
     let base = ScenarioConfig::preset(config.scenario);
     let sc = base
         .object_follow
@@ -190,6 +242,7 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         .and_then(|s| s.static_camera.as_ref())
         .with_context(|| format!("`{}` is not a static-camera scenario", base.id.slug()))?
         .clone();
+    let n_joints = sc.start_joints().len();
     let mut trials = Vec::with_capacity(config.trials);
     for k in 0..config.trials {
         let seed = config.base_seed + k as u64;
@@ -208,6 +261,19 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             }
         }
         let mut cfg = base.clone();
+        if let Some(b) = config.joint_bias_mrad {
+            // One bias per joint of the robot the scenario starts (its start joint vector).
+            cfg.actuator.joint_bias_rad = (0..n_joints)
+                .map(|_| {
+                    let sign = if rng.uniform_range(0.0, 1.0) < 0.5 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    sign * b * 1e-3
+                })
+                .collect();
+        }
         cfg.seed = seed;
         cfg.initial_object_pose = Pose2D::from_mm_deg(sc.aim_mm[0] + dx, sc.aim_mm[1] + dy, yaw);
         if let Some(s) = cfg
@@ -217,6 +283,9 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
         {
             s.ext_mismatch_mm = ext[0];
             s.ext_mismatch_deg = ext[1];
+            if config.no_mask {
+                s.mask.predict = false;
+            }
         }
         let t0 = Instant::now();
         let out = run_object_follow(&cfg)?;
@@ -234,6 +303,11 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             seed,
             placement_mm_deg: [dx, dy, yaw],
             ext_error_mm_deg: ext,
+            joint_bias_rad: if cfg.actuator.joint_bias_rad.iter().any(|b| *b != 0.0) {
+                cfg.actuator.joint_bias_rad.clone()
+            } else {
+                Vec::new()
+            },
             cold_ambiguous: cold.ambiguous,
             cold_error_mm_deg: cold_err,
             cold_wrong,
@@ -241,9 +315,17 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
                 .measured
                 .map(|m| [m.pos_mm, m.rot_deg, m.tilt_deg, m.yaw_deg]),
             nees_pos: r.measured.and_then(|m| m.nees_pos),
+            nees_pos_filter: r.measured.and_then(|m| m.nees_pos_filter),
             final_tool_mm_deg: [r.final_tool_mm, r.final_tool_deg],
             blind_fraction: r.blind_fraction,
+            true_blind_fraction: r.true_blind_fraction,
             hidden_at_end: r.hidden_at_end,
+            true_hidden_at_end: r.true_hidden_at_end,
+            hidden_fraction_end_pred_true: [
+                r.predicted_hidden_fraction_end,
+                r.true_hidden_fraction_end,
+            ],
+            mask_score: r.mask_score,
             wall_s,
             failure_reasons: out.report.failure_reasons.clone(),
         });
@@ -266,17 +348,22 @@ fn summarize(
             .iter()
             .filter_map(move |t| t.object_mm_rot_tilt_yaw.map(|e| e[i]))
     };
-    let nees: Vec<f64> = trials.iter().filter_map(|t| t.nees_pos).collect();
-    let nees_pos_mean = if nees.is_empty() {
-        f64::NAN
-    } else {
-        nees.iter().sum::<f64>() / nees.len() as f64
+    let mean = |v: &[f64]| {
+        if v.is_empty() {
+            f64::NAN
+        } else {
+            v.iter().sum::<f64>() / v.len() as f64
+        }
     };
+    let nees: Vec<f64> = trials.iter().filter_map(|t| t.nees_pos).collect();
+    let nees_pos_mean = mean(&nees);
+    let nees_filter: Vec<f64> = trials.iter().filter_map(|t| t.nees_pos_filter).collect();
     let tool_mm: Vec<f64> = trials.iter().map(|t| t.final_tool_mm_deg[0]).collect();
     let tool_deg: Vec<f64> = trials.iter().map(|t| t.final_tool_mm_deg[1]).collect();
     let cold_wrong = trials.iter().filter(|t| t.cold_wrong).count();
     let cold_ambiguous = trials.iter().filter(|t| t.cold_ambiguous).count();
-    let hidden_at_end = trials.iter().filter(|t| t.hidden_at_end).count();
+    let hidden_at_end = trials.iter().filter(|t| t.true_hidden_at_end).count();
+    let predicted_hidden_at_end = trials.iter().filter(|t| t.hidden_at_end).count();
     let within = tool_mm.iter().filter(|&&v| v <= 1.5).count();
     let hci = wilson_interval_95(hidden_at_end, n);
     let wci = wilson_interval_95(within, n);
@@ -288,10 +375,12 @@ fn summarize(
         object_tilt_rms_deg: rms(obj(2)),
         object_yaw_rms_deg: rms(obj(3)),
         nees_pos_mean,
+        nees_pos_filter_mean: mean(&nees_filter),
         cold_wrong,
         cold_ambiguous,
         cold_wrong_upper_95_pct: (1.0 - wilson_lower_95_one_sided(n - cold_wrong, n)) * 100.0,
         hidden_at_end,
+        predicted_hidden_at_end,
         hidden_ci95_pct: [hci[0] * 100.0, hci[1] * 100.0],
         final_tool_rms_mm: rms(tool_mm.iter().copied()),
         final_tool_p95_mm: quantile(tool_mm.clone(), 0.95),
@@ -300,6 +389,11 @@ fn summarize(
         final_tool_within: within,
         final_tool_within_ci95_pct: [wci[0] * 100.0, wci[1] * 100.0],
         blind_fraction_mean: trials.iter().map(|t| t.blind_fraction).sum::<f64>() / n as f64,
+        true_blind_fraction_mean: trials.iter().map(|t| t.true_blind_fraction).sum::<f64>()
+            / n as f64,
+        mask_score: trials
+            .iter()
+            .fold(OcclusionScore::default(), |a, t| a + t.mask_score),
         wall_median_s: quantile(trials.iter().map(|t| t.wall_s).collect(), 0.5),
         gates: Vec::new(),
         trials,
@@ -337,9 +431,12 @@ fn summarize(
             pass: (1.5..=6.0).contains(&r.nees_pos_mean),
         },
         StaticStudyGate {
-            name: "part hidden by the robot at the end".into(),
+            name: "part hidden by the robot at the end (truth)".into(),
             threshold: "all trials".into(),
-            measured: format!("{}/{n}", r.hidden_at_end),
+            measured: format!(
+                "{}/{n} (tracker's own verdict {}/{n})",
+                r.hidden_at_end, r.predicted_hidden_at_end
+            ),
             pass: r.hidden_at_end == n,
         },
         StaticStudyGate {
@@ -361,7 +458,7 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
     let c = &r.config;
     let n = r.trials.len();
     let mut out = format!(
-        "G8 study: `{}` | tier B | N={n} (seeds {}..{}) | placement ±{} mm, any yaw | calibration error {} (σ {} mm, {}°)\n\n",
+        "G8 study: `{}` | tier B | N={n} (seeds {}..{}) | placement ±{} mm, any yaw | calibration error {} (σ {} mm, {}°){}\n\n",
         c.scenario.slug(),
         c.base_seed,
         c.base_seed + n as u64 - 1,
@@ -373,7 +470,13 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
         },
         r.ext_sigma_mm_deg[0],
         r.ext_sigma_mm_deg[1],
+        c.joint_bias_mrad.map_or_else(String::new, |b| format!(
+            " | joint bias ±{b} mrad drawn per trial"
+        )),
     );
+    if c.no_mask {
+        out.push_str("Ablation: occluder prediction off (`mask.predict = false`).\n\n");
+    }
     out.push_str("| Gate | Threshold | Measured | Pass |\n|---|---|---|---|\n");
     for g in &r.gates {
         out.push_str(&format!(
@@ -385,25 +488,41 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
         ));
     }
     out.push_str(&format!(
-        "\nAmbiguous cold starts: {}/{n}. Hidden at end: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction {:.3}. Median wall time {:.2} s per run.\n",
+        "\nAmbiguous cold starts: {}/{n}. Hidden at end (truth): {}/{n}, 95 % CI [{:.1}, {:.1}] %; by the tracker's verdict {}/{n}. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction after lock: tracker {:.3}, truth {:.3}. Mean position NEES with the filter covariance alone {:.2}. Median wall time {:.2} s per run.\n",
         r.cold_ambiguous,
         r.hidden_at_end,
         r.hidden_ci95_pct[0],
         r.hidden_ci95_pct[1],
+        r.predicted_hidden_at_end,
         r.final_tool_within,
         r.final_tool_within_ci95_pct[0],
         r.final_tool_within_ci95_pct[1],
         r.final_tool_p95_deg,
         r.blind_fraction_mean,
+        r.true_blind_fraction_mean,
+        r.nees_pos_filter_mean,
         r.wall_median_s,
     ));
-    for t in r
-        .trials
-        .iter()
-        .filter(|t| t.cold_wrong || !t.hidden_at_end || t.final_tool_mm_deg[0] > 1.5)
-    {
+    let m = &r.mask_score;
+    let pct =
+        |v: Option<f64>| v.map_or_else(|| "n/a".to_owned(), |x| format!("{:.1} %", x * 100.0));
+    out.push_str(&format!(
+        "Mask against truth (tracked captures after lock, pooled): {} samples, {} truly hidden, {} masked; truly hidden samples masked (recall) {}; masked samples truly visible {}; truly hidden samples left unmasked {}.\n",
+        m.n_samples,
+        m.n_true_hidden,
+        m.n_masked,
+        pct(m.recall()),
+        pct(m.false_mask_fraction()),
+        m.n_unmasked_true_hidden(),
+    ));
+    for t in r.trials.iter().filter(|t| {
+        t.cold_wrong
+            || !t.true_hidden_at_end
+            || t.hidden_at_end != t.true_hidden_at_end
+            || t.final_tool_mm_deg[0] > 1.5
+    }) {
         out.push_str(&format!(
-            "\nnote: trial {} (seed {}) placement [{:.1} mm, {:.1} mm, {:.1}°] cold {:?} wrong {} hidden {} tool {:.3} mm / {:.3}°",
+            "\nnote: trial {} (seed {}) placement [{:.1} mm, {:.1} mm, {:.1}°] cold {:?} wrong {} hidden (truth) {} hidden (tracker) {} tool {:.3} mm / {:.3}°",
             t.trial,
             t.seed,
             t.placement_mm_deg[0],
@@ -411,6 +530,7 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
             t.placement_mm_deg[2],
             t.cold_error_mm_deg,
             t.cold_wrong,
+            t.true_hidden_at_end,
             t.hidden_at_end,
             t.final_tool_mm_deg[0],
             t.final_tool_mm_deg[1],
