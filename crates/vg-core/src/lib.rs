@@ -6,8 +6,10 @@ pub mod error;
 pub mod frames;
 pub mod mesh_contour;
 pub mod mesh_raster;
+pub mod model_edges;
 pub mod object_model;
 pub mod occluder;
+pub mod projection;
 pub mod proposal;
 pub mod rng;
 pub mod stats;
@@ -17,13 +19,15 @@ pub mod workpiece;
 pub use bridge::CalibrationBridge;
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
-pub use mesh_contour::{ContourEdge, ContourEdges};
+pub use mesh_contour::{CONTOUR_GRAZING_DEG, ContourEdge, ContourEdges};
 pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
+pub use model_edges::{ModelEdgeSample, visible_model_edge_samples};
 pub use object_model::{
     BrightSide, EdgeChain, EdgeKind, ObjectMaterial, ObjectModel, ObjectPrimitive, ObjectSymmetry,
     RenderMesh, WorkpieceAssetId,
 };
-pub use occluder::{OccluderBox, OccluderCapsule, Occluders};
+pub use occluder::{LINE_OF_SIGHT_END_CLEARANCE_M, OccluderBox, OccluderCapsule, Occluders};
+pub use projection::CameraProjection;
 pub use proposal::{
     AppearanceRecord, AppearanceScores, ObjectProposal, ProposalRecord, ProposalVerdict,
     SceneUnderstandingRecord, UnderstandOutcome,

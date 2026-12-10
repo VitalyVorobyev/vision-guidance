@@ -27,13 +27,13 @@
 use nalgebra::{Isometry3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    AssumedCalibration, BrightSide, CalibrationBridge, CameraCalibration, DepthRaster, ObjectModel,
-    ObjectPrimitive, ObjectProposal, ObjectTrackState, Occluders, RasterIntrinsics,
+    AssumedCalibration, CameraCalibration, DepthRaster, LINE_OF_SIGHT_END_CLEARANCE_M,
+    ModelEdgeSample, ObjectModel, ObjectProposal, ObjectTrackState, Occluders,
+    visible_model_edge_samples,
 };
 use vision_metrology::Image;
 
 use crate::error::Result;
-use crate::object_contour::contour_segments;
 use crate::util::upper_median_in_place;
 
 /// Tuning of the edge tracker and detector.
@@ -294,79 +294,24 @@ pub struct ObjectDetectOutcome {
 // ------------------------------------------------------------------------------------------
 // Camera helpers
 
-pub(crate) struct Cam {
-    model: etendue_core::calibration::CameraModel,
-    width: f64,
-    height: f64,
-    fx: f64,
-    fy: f64,
-    cx: f64,
-    cy: f64,
-}
+/// The camera projection the tracker and detector work with (`vg_core`, shared with the
+/// evaluation's truth-side scoring).
+pub(crate) use vg_core::CameraProjection as Cam;
 
-impl Cam {
-    pub(crate) fn new(cal: &CameraCalibration) -> Result<Self> {
-        let model = CalibrationBridge::to_calib_camera(&cal.params)?;
-        let k = cal.params.intrinsics;
-        Ok(Self {
-            model,
-            width: f64::from(cal.resolution[0]),
-            height: f64::from(cal.resolution[1]),
-            fx: k.fx,
-            fy: k.fy,
-            cx: k.cx,
-            cy: k.cy,
-        })
+/// Pixel Jacobian `∂u/∂X_c` (2×3) of `cam` at the camera-frame point `p`, by central
+/// differences.
+fn pixel_jacobian(cam: &Cam, p: &Vector3<f64>) -> Option<[[f64; 3]; 2]> {
+    let h = 1e-6 * p.z.max(0.05);
+    let mut j = [[0.0; 3]; 2];
+    for k in 0..3 {
+        let mut e = Vector3::zeros();
+        e[k] = h;
+        let a = cam.project(&(p + e))?;
+        let b = cam.project(&(p - e))?;
+        j[0][k] = (a[0] - b[0]) / (2.0 * h);
+        j[1][k] = (a[1] - b[1]) / (2.0 * h);
     }
-
-    /// Mean focal length (px).
-    fn focal_px(&self) -> f64 {
-        0.5 * (self.fx + self.fy)
-    }
-
-    pub(crate) fn project(&self, p: &Vector3<f64>) -> Option<[f64; 2]> {
-        if p.z <= 1e-4 {
-            return None;
-        }
-        self.model
-            .project_point(&Point3::from(*p))
-            .map(|px| [px.x, px.y])
-    }
-
-    /// Pixel Jacobian `∂u/∂X_c` (2×3) by central differences.
-    fn jacobian(&self, p: &Vector3<f64>) -> Option<[[f64; 3]; 2]> {
-        let h = 1e-6 * p.z.max(0.05);
-        let mut j = [[0.0; 3]; 2];
-        for k in 0..3 {
-            let mut e = Vector3::zeros();
-            e[k] = h;
-            let a = self.project(&(p + e))?;
-            let b = self.project(&(p - e))?;
-            j[0][k] = (a[0] - b[0]) / (2.0 * h);
-            j[1][k] = (a[1] - b[1]) / (2.0 * h);
-        }
-        Some(j)
-    }
-
-    fn inside(&self, u: [f64; 2], margin: f64) -> bool {
-        u[0] >= margin
-            && u[1] >= margin
-            && u[0] <= self.width - 1.0 - margin
-            && u[1] <= self.height - 1.0 - margin
-    }
-
-    pub(crate) fn raster(&self, scale: f64) -> RasterIntrinsics {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        RasterIntrinsics {
-            width: self.width as usize,
-            height: self.height as usize,
-            fx: self.fx,
-            fy: self.fy,
-            cx: self.cx,
-            cy: self.cy,
-        }
-        .scaled(scale)
-    }
+    Some(j)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -448,22 +393,8 @@ fn search_normal(
 // ------------------------------------------------------------------------------------------
 // Edge sampling
 
-#[derive(Clone, Copy, Debug)]
-struct Sample {
-    x_obj: Vector3<f64>,
-    tangent_obj: Vector3<f64>,
-    /// Object-frame direction towards the brighter material of an albedo edge.
-    bright_obj: Option<Vector3<f64>>,
-}
-
-/// Object-frame direction towards the bright side of a chain segment (seen from `+Z`).
-fn bright_direction(side: Option<BrightSide>, tangent: &Vector3<f64>) -> Option<Vector3<f64>> {
-    let left = Vector3::new(-tangent.y, tangent.x, 0.0).try_normalize(1e-12)?;
-    side.map(|s| match s {
-        BrightSide::Left => left,
-        BrightSide::Right => -left,
-    })
-}
+/// A model-edge sample (object frame; `vg_core::model_edges`).
+type Sample = ModelEdgeSample;
 
 /// Expected sign of the intensity derivative along the image normal `n` at `xc` (`+1` when
 /// the bright side lies along `+n`), or `None` for edges without a known polarity.
@@ -495,20 +426,10 @@ fn skew_mul(v: &Vector3<f64>, row: &[f64; 3]) -> [f64; 3] {
     [c.x, c.y, c.z]
 }
 
-/// Visible edge samples of `model` at `cam_se3_obj`, at most `cfg.max_samples`.
-fn visible_samples(
-    model: &ObjectModel,
-    cam: &Cam,
-    cam_se3_obj: &Isometry3<f64>,
-    cfg: &ObjectTrackerConfig,
-) -> (Vec<Sample>, usize) {
-    let (samples, in_image, _) = visible_samples_masked(model, cam, cam_se3_obj, cfg, None);
-    (samples, in_image)
-}
-
-/// [`visible_samples`] that also drops the samples a predicted occluder hides, returning
-/// their projections (`None`: nothing is masked, exactly [`visible_samples`]).
-#[allow(clippy::too_many_lines)]
+/// Visible edge samples of `model` at `cam_se3_obj` (at most about `cfg.max_samples`, see
+/// [`visible_model_edge_samples`]) without the samples a predicted occluder of `mask` hides,
+/// the count of kept samples inside the image, and the projections of the masked samples
+/// (`mask = None`: nothing is masked).
 fn visible_samples_masked(
     model: &ObjectModel,
     cam: &Cam,
@@ -517,134 +438,38 @@ fn visible_samples_masked(
     mask: Option<&OcclusionMask>,
 ) -> (Vec<Sample>, usize, Vec<[f64; 2]>) {
     let mask_rad = mask.map_or(0.0, |m| m.margin_px / cam.focal_px());
-    let mut masked = Vec::new();
-    let mut raster = DepthRaster::new(cam.raster(1.0));
-    raster.rasterize(cam_se3_obj, &model.positions_obj_m, &model.triangles, 0.02);
     let to_cam =
         |p: &Vector3<f64>| cam_se3_obj.transform_vector(p) + cam_se3_obj.translation.vector;
-    let tol = |z: f64| 1.0e-3 + 0.002 * z;
-    let visible = |xc: &Vector3<f64>| raster.is_unoccluded(xc, tol(xc.z));
-
-    // Total projected length, to spread the sample budget.
-    type Seg = (Vector3<f64>, Vector3<f64>, f64, usize, Option<BrightSide>);
-    let mut segs: Vec<Seg> = Vec::new();
-    let mut total_px = 0.0;
-    for (chain_id, chain) in model.edges.iter().enumerate() {
-        for (a, b) in chain.segments() {
-            let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) else {
-                continue;
-            };
-            let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
-            total_px += len;
-            segs.push((a, b, len, chain_id, chain.bright_side));
-        }
-    }
-    // Silhouette of spherical caps: a circle on the sphere, recomputed for this pose.
-    let obj_se3_cam = cam_se3_obj.inverse();
-    for (prim_id, prim) in model.primitives.iter().enumerate() {
-        let chain_id = model.edges.len() + prim_id;
-        let ObjectPrimitive::SphereCap {
-            center_obj_m,
-            radius_m,
-            z_min_m,
-            ..
-        } = prim;
-        let c = to_cam(center_obj_m);
-        let d = c.norm();
-        if d <= *radius_m * 1.01 {
-            continue;
-        }
-        let k = radius_m * radius_m / (d * d);
-        let s = c * (1.0 - k);
-        let rho = radius_m * (1.0 - k).sqrt();
-        let a = c / d;
-        let e1 = a
-            .cross(&Vector3::x())
-            .try_normalize(1e-9)
-            .unwrap_or_else(|| a.cross(&Vector3::y()).normalize());
-        let e2 = a.cross(&e1);
-        let n = 96;
-        let mut prev: Option<Vector3<f64>> = None;
-        for i in 0..=n {
-            let phi = std::f64::consts::TAU * f64::from(i) / f64::from(n);
-            let p_cam = s + (e1 * phi.cos() + e2 * phi.sin()) * rho;
-            let p_obj = obj_se3_cam.transform_vector(&p_cam) + obj_se3_cam.translation.vector;
-            if p_obj.z < z_min_m + 0.5e-3 {
-                prev = None;
-                continue;
-            }
-            if let Some(q) = prev
-                && let (Some(ua), Some(ub)) =
-                    (cam.project(&to_cam(&q)), cam.project(&to_cam(&p_obj)))
-            {
-                let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
-                total_px += len;
-                segs.push((q, p_obj, len, chain_id, None));
-            }
-            prev = Some(p_obj);
-        }
-    }
-    // Occluding contours of a mesh-derived model's smooth surfaces, for this pose (one chain:
-    // the sampling phase carries across its edges).
-    if let Some(contours) = &model.occluding_contours {
-        let chain_id = model.edges.len() + model.primitives.len();
-        let eye = obj_se3_cam.translation.vector;
-        for (a, b) in contour_segments(contours, &eye) {
-            if let (Some(ua), Some(ub)) = (cam.project(&to_cam(&a)), cam.project(&to_cam(&b))) {
-                let len = (ua[0] - ub[0]).hypot(ua[1] - ub[1]);
-                total_px += len;
-                segs.push((a, b, len, chain_id, None));
-            }
-        }
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let spacing = cfg
-        .sample_spacing_px
-        .max(total_px / cfg.max_samples.max(1) as f64);
-    // Walk each chain at a fixed image arc length, carrying the phase across its segments so
-    // short segments (small hole rims) are sampled too.
-    let mut out = Vec::new();
+    let mut masked = Vec::new();
     let mut in_image = 0;
-    let mut current_chain = usize::MAX;
-    let mut next_at = 0.0;
-    for (a, b, len, chain, side) in segs {
-        if chain != current_chain {
-            current_chain = chain;
-            next_at = 0.5 * spacing;
+    let mut out = visible_model_edge_samples(
+        model,
+        cam,
+        cam_se3_obj,
+        cfg.sample_spacing_px,
+        cfg.max_samples,
+    );
+    out.retain(|s| {
+        let xc = to_cam(&s.x_obj);
+        if let Some(m) = mask
+            && m.occluders.blocks_line_of_sight(
+                &Point3::origin(),
+                &Point3::from(xc),
+                m.margin_m,
+                mask_rad,
+                LINE_OF_SIGHT_END_CLEARANCE_M,
+            )
+        {
+            if let Some(u) = cam.project(&xc) {
+                masked.push(u);
+            }
+            return false;
         }
-        let tangent = b - a;
-        while next_at < len {
-            let x = a + tangent * (next_at / len);
-            next_at += spacing;
-            let xc = to_cam(&x);
-            if !visible(&xc) {
-                continue;
-            }
-            if let Some(m) = mask
-                && m.occluders.blocks_line_of_sight(
-                    &Point3::origin(),
-                    &Point3::from(xc),
-                    m.margin_m,
-                    mask_rad,
-                    2e-3,
-                )
-            {
-                if let Some(u) = cam.project(&xc) {
-                    masked.push(u);
-                }
-                continue;
-            }
-            if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
-                in_image += 1;
-            }
-            out.push(Sample {
-                x_obj: x,
-                tangent_obj: tangent,
-                bright_obj: bright_direction(side, &tangent),
-            });
+        if cam.project(&xc).is_some_and(|u| cam.inside(u, 2.0)) {
+            in_image += 1;
         }
-        next_at -= len;
-    }
+        true
+    });
     (out, in_image, masked)
 }
 
@@ -904,7 +729,9 @@ fn track_with_cam_masked(
                 }
                 let xc = to_cam(&pose, &m.sample.x_obj);
                 let Some(u) = cam.project(&xc) else { continue };
-                let Some(j) = cam.jacobian(&xc) else { continue };
+                let Some(j) = pixel_jacobian(cam, &xc) else {
+                    continue;
+                };
                 let best = m
                     .cands
                     .iter()
@@ -1079,20 +906,23 @@ fn track_with_cam_masked(
 }
 
 /// Dense check of a solved pose: `(visible samples, samples without an image edge within
-/// `verify_tolerance_px`)`.
-fn verify_misses(
+/// `verify_tolerance_px`, samples inside the image that a predicted occluder of `mask` hides
+/// and that are therefore not checked)`.
+fn verify_misses_masked(
     img: &Image<u8>,
     cam: &Cam,
     model: &ObjectModel,
     pose: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
-) -> (usize, usize) {
+    mask: Option<&OcclusionMask>,
+) -> (usize, usize, usize) {
     let dense = ObjectTrackerConfig {
         sample_spacing_px: cfg.verify_spacing_px,
         max_samples: 4000,
         ..*cfg
     };
-    let (samples, _) = visible_samples(model, cam, pose, &dense);
+    let (samples, _, masked) = visible_samples_masked(model, cam, pose, &dense, mask);
+    let n_masked = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
     let tol = ModelTolerance::of(model, cam.focal_px(), pose);
     let tolerance_px = widen(cfg.verify_tolerance_px, tol.px);
     let mut misses = 0;
@@ -1117,7 +947,7 @@ fn verify_misses(
             misses += 1;
         }
     }
-    (n, misses)
+    (n, misses, n_masked)
 }
 
 /// A model's tolerance ([`ObjectModel::tolerance_m`]) at a pose: as an image distance at the
@@ -1229,6 +1059,86 @@ struct OrientedDistance {
 }
 
 const DT_CAP: f32 = 10.0;
+
+/// Where predicted occluders begin along each pixel ray, on a coarse pinhole grid, for the
+/// cold-start search (G8, ADR 0018). A chamfer sample at depth `z` projecting into a cell is
+/// hidden when an occluder (grown by the mask's margins) starts in front of it along that
+/// cell's ray. The search projects with the pinhole model, so the grid does too. Built once per
+/// masked search: about 6 ms for a 1920 × 1200 image (480 × 300 cells, release, 12-core M4 Pro,
+/// 2026-12-10, machine shared with other builds), about 1 % of the cold start; it is part of
+/// the detect stage's wall time.
+struct OccluderDepthMap {
+    cell_px: f64,
+    w: usize,
+    h: usize,
+    /// Camera-frame depth at which the cell's ray enters an occluder (`INFINITY`: never).
+    entry_z: Vec<f64>,
+}
+
+impl OccluderDepthMap {
+    /// Cell size (px) of the grid.
+    const CELL_PX: f64 = 4.0;
+    /// Far end of the tested ray segment (m of depth).
+    const FAR_Z_M: f64 = 4.0;
+
+    fn build(cam: &Cam, mask: &OcclusionMask) -> Self {
+        let rad = mask.margin_px / cam.focal_px();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (w, h) = (
+            (cam.width / Self::CELL_PX).ceil() as usize,
+            (cam.height / Self::CELL_PX).ceil() as usize,
+        );
+        let eye = Point3::origin();
+        let blocked = |p: &Point3<f64>| {
+            mask.occluders
+                .blocks_line_of_sight(&eye, p, mask.margin_m, rad, 0.0)
+        };
+        let mut entry_z = vec![f64::INFINITY; w * h];
+        for j in 0..h {
+            for i in 0..w {
+                #[allow(clippy::cast_precision_loss)]
+                let (u, v) = (
+                    (i as f64 + 0.5) * Self::CELL_PX,
+                    (j as f64 + 0.5) * Self::CELL_PX,
+                );
+                let dir = Vector3::new((u - cam.cx) / cam.fx, (v - cam.cy) / cam.fy, 1.0);
+                if !blocked(&Point3::from(dir * Self::FAR_Z_M)) {
+                    continue;
+                }
+                // The segment from the eye is blocked from some depth on: bisect for it.
+                let (mut lo, mut hi) = (0.0, Self::FAR_Z_M);
+                for _ in 0..14 {
+                    let mid = 0.5 * (lo + hi);
+                    if blocked(&Point3::from(dir * mid)) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                entry_z[j * w + i] = hi;
+            }
+        }
+        Self {
+            cell_px: Self::CELL_PX,
+            w,
+            h,
+            entry_z,
+        }
+    }
+
+    /// A point at depth `z` projecting to pinhole pixel `u` is behind an occluder.
+    fn hides(&self, u: [f64; 2], z: f64) -> bool {
+        if !(u[0] >= 0.0 && u[1] >= 0.0) {
+            return false;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (i, j) = (
+            (u[0] / self.cell_px) as usize,
+            (u[1] / self.cell_px) as usize,
+        );
+        i < self.w && j < self.h && z - LINE_OF_SIGHT_END_CLEARANCE_M > self.entry_z[j * self.w + i]
+    }
+}
 
 fn orientation_bin(angle: f64) -> usize {
     let a = angle.rem_euclid(std::f64::consts::PI);
@@ -1395,7 +1305,7 @@ fn detection_view_samples(
         let eye_obj = world_se3_hypothesis
             .inverse_transform_point(&Point3::from(world_se3_camera.translation.vector))
             .coords;
-        for (a, b) in contour_segments(contours, &eye_obj) {
+        for (a, b) in contours.segments_seen_from(&eye_obj) {
             push_segment_samples(&mut out, a, b, spacing_m);
         }
     }
@@ -1485,6 +1395,29 @@ pub fn detect_object_pose_in(
     refine_and_verify_object_pose_in(img, camera, model, world_se3_camera, &search, cfg)
 }
 
+/// [`detect_object_pose_in`] with predicted occluders (G8, ADR 0018): the chamfer search skips
+/// the samples the occluders hide at each hypothesis, every seed is refined by the masked
+/// tracker and verified on its unmasked samples, and a refined pose the occluders make blind is
+/// dropped. A cold re-search therefore neither scores nor verifies against the edges of the
+/// predicted arm or the plate it holds. With no occluder in `mask` it equals
+/// [`detect_object_pose_in`].
+///
+/// # Errors
+/// Propagates camera-model construction errors.
+pub fn detect_object_pose_masked_in(
+    img: &Image<u8>,
+    camera: &CameraCalibration,
+    model: &ObjectModel,
+    world_se3_camera: &Isometry3<f64>,
+    hint: &SupportPlaneHint,
+    cfg: &ObjectTrackerConfig,
+    mask: &OcclusionMask,
+) -> Result<ObjectDetectOutcome> {
+    let frame = DetectFrame::new(img, camera, model, world_se3_camera, cfg, Some(mask))?;
+    let search = search_hypotheses(&frame, hint, None);
+    Ok(refine_and_verify(&frame, &search, &mut |_| true))
+}
+
 /// Cold start restricted to an externally supplied image region (ADR 0017): the chamfer
 /// search runs only over support-plane positions whose projected model centre lies inside
 /// `proposal` (and inside the hint area), then goes through the same refinement, dense
@@ -1569,7 +1502,65 @@ pub fn search_object_hypotheses_in(
     region: Option<&ObjectProposal>,
     cfg: &ObjectTrackerConfig,
 ) -> Result<ObjectSearchResult> {
-    let cam = Cam::new(camera)?;
+    let frame = DetectFrame::new(img, camera, model, world_se3_camera, cfg, None)?;
+    Ok(search_hypotheses(&frame, hint, region))
+}
+
+/// What every stage of a cold-start detection works on: the image, the projection of the
+/// camera that took it and its assumed pose at capture, the model, the tuning, and the
+/// predicted occluders of a static camera (G8, ADR 0018; `None` elsewhere).
+struct DetectFrame<'a> {
+    img: &'a Image<u8>,
+    cam: Cam,
+    model: &'a ObjectModel,
+    world_se3_camera: &'a Isometry3<f64>,
+    cfg: &'a ObjectTrackerConfig,
+    mask: Option<&'a OcclusionMask>,
+}
+
+impl<'a> DetectFrame<'a> {
+    fn new(
+        img: &'a Image<u8>,
+        camera: &CameraCalibration,
+        model: &'a ObjectModel,
+        world_se3_camera: &'a Isometry3<f64>,
+        cfg: &'a ObjectTrackerConfig,
+        mask: Option<&'a OcclusionMask>,
+    ) -> Result<Self> {
+        Ok(Self {
+            img,
+            cam: Cam::new(camera)?,
+            model,
+            world_se3_camera,
+            cfg,
+            mask,
+        })
+    }
+}
+
+/// The oriented chamfer search of [`search_object_hypotheses_in`]. With predicted occluders
+/// (`frame.mask`, G8) it skips, at every hypothesis, the chamfer samples they hide: those are
+/// neither scored against an image edge nor counted in the hypothesis' mean cost, so the edges
+/// of the arm or a held plate cannot pull a hypothesis onto them, and a hypothesis with less
+/// than `mask.min_visible_fraction` of its samples unmasked gets the worst cost. Without a mask
+/// this is exactly the unmasked search.
+#[allow(clippy::too_many_lines)]
+fn search_hypotheses(
+    frame: &DetectFrame<'_>,
+    hint: &SupportPlaneHint,
+    region: Option<&ObjectProposal>,
+) -> ObjectSearchResult {
+    let &DetectFrame {
+        img,
+        ref cam,
+        model,
+        world_se3_camera,
+        cfg,
+        mask,
+    } = frame;
+    let depth_map = mask
+        .filter(|m| !m.occluders.is_empty())
+        .map(|m| OccluderDepthMap::build(cam, m));
     let cam_se3_world = world_se3_camera.inverse();
     let period = std::f64::consts::TAU / f64::from(model.symmetry.order());
 
@@ -1580,14 +1571,14 @@ pub fn search_object_hypotheses_in(
     // The search box on the support plane: the hint area, clipped to the region's footprint.
     let (center, half) = match region {
         None => (hint.search_center_m, hint.search_half_extent_m),
-        Some(r) => match region_footprint(&cam, world_se3_camera, hint, r) {
+        Some(r) => match region_footprint(cam, world_se3_camera, hint, r) {
             Some(b) => b,
             // The region does not meet the support plane inside the hint area.
             None => {
-                return Ok(ObjectSearchResult {
+                return ObjectSearchResult {
                     seeds_world_se3_object: Vec::new(),
                     hypotheses: 0,
-                });
+                };
             }
         },
     };
@@ -1607,7 +1598,7 @@ pub fn search_object_hypotheses_in(
         let view = detection_view_samples(model, hint, world_se3_camera, &rot, 3e-3);
         let hidden = cfg
             .detect_hidden_lines
-            .then(|| hidden_line_raster(model, &cam, &cam_se3_world, hint, &rot));
+            .then(|| hidden_line_raster(model, cam, &cam_se3_world, hint, &rot));
         let rotated: Vec<(Vector3<f64>, Vector3<f64>)> = samples
             .iter()
             .chain(&view)
@@ -1637,21 +1628,34 @@ pub fn search_object_hypotheses_in(
                     }
                 }
                 let mut cost = 0.0_f32;
+                let mut used = 0_usize;
                 for (p, t) in &rotated {
                     let pw = origin + p;
                     let pc = cam_se3_world * Point3::from(pw);
                     let tc = cam_se3_world.rotation * t;
-                    let c = match (
-                        pinhole(&pc.coords),
-                        pinhole(&(pc.coords + tc * (1e-3 / t.norm().max(1e-12)))),
-                    ) {
+                    let u = pinhole(&pc.coords);
+                    if let (Some(map), Some(u)) = (&depth_map, u)
+                        && map.hides(u, pc.z)
+                    {
+                        continue;
+                    }
+                    let c = match (u, pinhole(&(pc.coords + tc * (1e-3 / t.norm().max(1e-12))))) {
                         (Some(u), Some(v)) => dt.cost(u, (v[1] - u[1]).atan2(v[0] - u[0])),
                         _ => DT_CAP,
                     };
                     cost += c;
+                    used += 1;
                 }
                 #[allow(clippy::cast_precision_loss)]
-                scored.push((cost / rotated.len().max(1) as f32, x, y, yaw));
+                let too_hidden = mask
+                    .is_some_and(|m| (used as f64) < m.min_visible_fraction * rotated.len() as f64);
+                #[allow(clippy::cast_precision_loss)]
+                let mean = if too_hidden {
+                    DT_CAP
+                } else {
+                    cost / used.max(1) as f32
+                };
+                scored.push((mean, x, y, yaw));
             }
         }
     }
@@ -1673,7 +1677,7 @@ pub fn search_object_hypotheses_in(
             }
         }
     }
-    Ok(ObjectSearchResult {
+    ObjectSearchResult {
         seeds_world_se3_object: picked
             .iter()
             .map(|&(x, y, yaw)| {
@@ -1684,7 +1688,7 @@ pub fn search_object_hypotheses_in(
             })
             .collect(),
         hypotheses,
-    })
+    }
 }
 
 /// Axis-aligned support-plane box (centre, half extents) of `region`'s outline back-projected
@@ -1821,20 +1825,58 @@ pub fn refine_and_verify_object_pose_filtered_in(
     cfg: &ObjectTrackerConfig,
     accept: &mut dyn FnMut(&ObjectTrackOutcome) -> bool,
 ) -> Result<ObjectDetectOutcome> {
-    let cam = Cam::new(camera)?;
+    let frame = DetectFrame::new(img, camera, model, world_se3_camera, cfg, None)?;
+    Ok(refine_and_verify(&frame, search, accept))
+}
+
+/// The refinement and verification of [`refine_and_verify_object_pose_filtered_in`]. With
+/// predicted occluders (`frame.mask`, G8) each seed is refined by the masked tracker and
+/// verified on the unmasked dense samples only: a refined pose the occluders make blind
+/// (`occluded`) cannot be verified and is dropped, and the misses of a partly masked pose are
+/// scaled to its full sample count (masked samples assumed to miss at the visible rate) so a
+/// hypothesis does not win by hiding behind the robot. Without a mask this is exactly the
+/// unmasked refinement.
+#[allow(clippy::too_many_lines)]
+fn refine_and_verify(
+    frame: &DetectFrame<'_>,
+    search: &ObjectSearchResult,
+    accept: &mut dyn FnMut(&ObjectTrackOutcome) -> bool,
+) -> ObjectDetectOutcome {
+    let &DetectFrame {
+        img,
+        ref cam,
+        model,
+        world_se3_camera,
+        cfg,
+        mask,
+    } = frame;
     let cam_se3_world = world_se3_camera.inverse();
     let hypotheses = search.hypotheses;
+    let track = |prior: &Isometry3<f64>, cfg: &ObjectTrackerConfig, passes: usize| {
+        track_with_cam_masked(img, cam, model, prior, cfg, passes, mask)
+    };
+    let misses_of = |pose: &Isometry3<f64>| -> usize {
+        let (n, misses, n_masked) = verify_misses_masked(img, cam, model, pose, cfg, mask);
+        if n_masked == 0 {
+            misses
+        } else if n == 0 {
+            usize::MAX / 2
+        } else {
+            (misses * (n + n_masked)).div_ceil(n)
+        }
+    };
     let mut refined: Vec<(ObjectTrackOutcome, usize)> = search
         .seeds_world_se3_object
         .iter()
         .map(|world_se3_obj| {
             let prior = cam_se3_world * world_se3_obj;
-            let out = track_with_cam(img, &cam, model, &prior, cfg, cfg.passes);
-            let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
+            let out = track(&prior, cfg, cfg.passes);
+            let misses = misses_of(&out.camera_se3_object);
             (out, misses)
         })
         .collect();
     let mut n_refined = refined.len();
+    refined.retain(|(o, _)| !o.occluded);
     // Rank by unexplained model edges (dense), then by the tracker score.
     let rank = |v: &mut Vec<(ObjectTrackOutcome, usize)>| {
         v.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.score().total_cmp(&a.0.score())));
@@ -1860,9 +1902,11 @@ pub fn refine_and_verify_object_pose_filtered_in(
             );
             let prior =
                 best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
-            let out = track_with_cam(img, &cam, model, &prior, &tight, 2);
-            let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
-            refined.push((out, misses));
+            let out = track(&prior, &tight, 2);
+            let misses = misses_of(&out.camera_se3_object);
+            if !out.occluded {
+                refined.push((out, misses));
+            }
             n_refined += 1;
         }
         rank(&mut refined);
@@ -1887,9 +1931,11 @@ pub fn refine_and_verify_object_pose_filtered_in(
                 );
                 let prior =
                     best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
-                let out = track_with_cam(img, &cam, model, &prior, &tight, 2);
-                let (_, misses) = verify_misses(img, &cam, model, &out.camera_se3_object, cfg);
-                refined.push((out, misses));
+                let out = track(&prior, &tight, 2);
+                let misses = misses_of(&out.camera_se3_object);
+                if !out.occluded {
+                    refined.push((out, misses));
+                }
                 n_refined += 1;
             }
         }
@@ -1898,7 +1944,7 @@ pub fn refine_and_verify_object_pose_filtered_in(
     refined.retain(|(o, _)| accept(o));
 
     let Some((mut best, best_misses)) = refined.first().cloned() else {
-        return Ok(ObjectDetectOutcome {
+        return ObjectDetectOutcome {
             best: None,
             candidates: Vec::new(),
             runner_up_score: 0.0,
@@ -1907,7 +1953,7 @@ pub fn refine_and_verify_object_pose_filtered_in(
             ambiguous: false,
             hypotheses,
             refined: n_refined,
-        });
+        };
     };
     let sym = model.symmetry_transforms();
     // Two poses a few degrees apart are the same detection, unless the yaw is weakly pinned:
@@ -1945,7 +1991,7 @@ pub fn refine_and_verify_object_pose_filtered_in(
     let ambiguous = best.state != ObjectTrackState::Tracked
         || runner_up_misses.is_some_and(|rm| rm < best_misses + cfg.ambiguity_min_miss_gap);
     best.state = ObjectTrackState::Detecting;
-    Ok(ObjectDetectOutcome {
+    ObjectDetectOutcome {
         best: Some(best),
         candidates,
         runner_up_score,
@@ -1954,7 +2000,7 @@ pub fn refine_and_verify_object_pose_filtered_in(
         ambiguous,
         hypotheses,
         refined: n_refined,
-    })
+    }
 }
 
 #[cfg(test)]
