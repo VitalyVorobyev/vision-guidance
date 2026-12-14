@@ -8,7 +8,7 @@
 //! [`crate::MeshScene::shadows`], cast the panel's shadows. [`robot_occluders`] builds the list
 //! for a [`Workcell`] at a joint state.
 //!
-//! The shadow test used on curved receivers ([`RobotShadowCasters`]) works on the exact
+//! The shadow test used on curved receivers (`RobotShadowCasters`) works on the exact
 //! capsules and box rather than their tessellation: the panel samples that a segment from the
 //! shaded point reaches without crossing an occluder are the lit share.
 

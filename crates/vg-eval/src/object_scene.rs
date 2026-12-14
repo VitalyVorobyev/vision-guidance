@@ -63,7 +63,7 @@ pub const SURVEY_FINGERPRINT_TOL_DN: f32 = 0.05;
 const LAYOUT_SALT: u64 = 0x6700_5CE0;
 /// RNG salt of the simulated proposals of survey attempt 0 (attempt `k` adds `k`).
 const PROPOSAL_SALT: u64 = 0x6700_5013;
-/// RNG salt of the loop kernel of an object-follow run (`object_follow.rs`).
+/// RNG salt of the loop kernel of an object-follow run (`object_follow`).
 pub(crate) const LOOP_SALT: u64 = 0x6700_0001;
 /// RNG salt of the teach image's sensor noise.
 const TEACH_SALT: u64 = 0x6700_7EAC;

@@ -37,7 +37,7 @@ Copying those equations into `vision-guidance` would violate clean ecosystem bou
 
 ## Addendum (2026-12-09): photometric shading of mesh scenes
 
-`Shading::Photometric` now also drives the G7 mesh renderer (`vg_sim::mesh_render`, its `mesh_photometric` module); before, G7 accepted only `Shading::Lit`.
+`Shading::Photometric` now also drives the G7 mesh renderer (`vg_sim::mesh_render`, its `photometric` submodule); before, G7 accepted only `Shading::Lit`.
 
 - **Same physics, one geometry pass.** Visibility, normals and sub-sample silhouettes are the lit model's (ADR 0012 addendum). Each shaded point is evaluated with `evaluate_surface_electrons_with_occluder_fn` per source of the configured rig, then the frame goes through `effective_psf_aniso_px` + `convolve_separable_aniso_serial` (one PSF for the frame, at the first workpiece's depth; *superseded 2026-12-10: upstream `convolve_separable_aniso_banded`, see the next addendum*) and `readout_pixel_emva1288`. No radiometric equation is re-implemented; the local additions (per-source fractional visibility, per-row readout streams, equal-area panel disks — *superseded 2026-12-10: twice the equal-area radius, see the next addendum*) are listed in `docs/dev/upstream-gaps.md`.
 - **Materials.** A workpiece keeps its model albedo. `PhotometricConfig::object_material` (optional, not serialised when unset, so existing configs and hashes are unchanged) replaces the BRDF by a preset (conductor `(n, k)`, GGX); without it each model material becomes a Blender-convention dielectric (`F0 = 0.08 · specular`, `α = roughness²`). Platforms are matte; robot links and the held box are dielectrics from their `OccluderSurface`; table and floor use `table_material`.

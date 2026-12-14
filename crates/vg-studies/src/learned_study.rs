@@ -1963,7 +1963,7 @@ pub struct L1MethodInspection {
     pub coarse_boundary_px: Vec<[f32; 2]>,
     /// Subpixel refined metric contour projected back to external camera pixels.
     pub refined_boundary_px: Vec<[f32; 2]>,
-    /// Raw proposal ready for closed-loop handoff via [`ExternalPriorMode::InlinePrior`].
+    /// Raw proposal ready for closed-loop handoff via [`ExternalPriorMode::InlinePrior`](vg_eval::ExternalPriorMode::InlinePrior).
     pub proposal: Option<PriorProposal>,
 }
 
