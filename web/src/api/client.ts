@@ -75,8 +75,10 @@ export const api = {
       body: JSON.stringify({ config }),
     }),
 
-  /** A configuration of unknown shape as the server reads it: complete, but not validated. */
-  /** `text` is JSON and goes out as written: parsing it here could already change a number. */
+  /**
+   * The configuration in `text` as the server reads it: complete, but not validated. `text` is
+   * JSON and goes out as written: parsing it here could already change a number.
+   */
   readConfig: (text: string) =>
     requestJson<ScenarioConfig>("/api/read-config", {
       method: "POST",

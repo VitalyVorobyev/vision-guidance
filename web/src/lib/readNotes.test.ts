@@ -34,6 +34,39 @@ describe("what the server did not take as written", () => {
     ]);
   });
 
+  it("compares the items of a list", () => {
+    expect(readNotes('{"tilt":[0,7]}', read)).toEqual(["tilt[1] was read as 0 instead of 7."]);
+  });
+
+  it("does not report a single-precision value that the server writes shorter", () => {
+    // As in a Vision Lab run's log, and as the server answers.
+    const logged = { confidence: Math.fround(0.3), polygon_px: [[Math.fround(123.456), 0.5]] };
+    expect(JSON.stringify(logged)).toContain("0.30000001192092896");
+    expect(readNotes(JSON.stringify(logged), { confidence: 0.3, polygon_px: [[123.456, 0.5]] })).toEqual([]);
+  });
+
+  it("reports a change below single precision in any other number", () => {
+    for (const [written, now] of [
+      [0.3000000001, 0.3],
+      [0.3, Math.fround(0.3)],
+      [0.5, 0.500000001],
+      [Math.fround(0.3), 0.31],
+    ]) {
+      expect(readNotes(`{"dt_s":${written}}`, { dt_s: now })).toEqual([`dt_s was read as ${now} instead of ${written}.`]);
+    }
+  });
+
+  it("says that a field has a new name, and still compares its value", () => {
+    const now = { contour: { use_delay_filter: true, delay_filter: { chi2_gate: 36 } } };
+    expect(readNotes('{"contour":{"use_ekf_delay_comp":true,"ekf":{"chi2_gate":36,"typo":1}}}', now)).toEqual([
+      "contour.use_ekf_delay_comp is the former name of use_delay_filter; its value was used.",
+      "contour.ekf is the former name of delay_filter; its value was used.",
+      "contour.ekf.typo was ignored: the server knows no such field here.",
+    ]);
+    // Elsewhere the same key means nothing to the server.
+    expect(readNotes('{"ekf":1}', read)).toEqual(["ekf was ignored: the server knows no such field here."]);
+  });
+
   it("reports numbers this page or the server cannot hold", () => {
     expect(readNotes('{"seed":9007199254740993}', { seed: 9007199254740992 })).toEqual([
       "seed was read as 9007199254740992 instead of 9007199254740993.",

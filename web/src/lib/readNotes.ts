@@ -14,6 +14,12 @@ const LEFT_OUT_WHEN_EMPTY = new Set([
   "distractor_styles",
 ]);
 
+/** Former names of fields, which the server still accepts and answers with the new ones. */
+const RENAMED = new Map([
+  ["use_ekf_delay_comp", "use_delay_filter"],
+  ["ekf", "delay_filter"],
+]);
+
 /** Marks a number that `JSON.parse` would change, kept as it was written. */
 const LITERAL = "\u0000number:";
 
@@ -45,6 +51,21 @@ function sameNumber(written: string, read: unknown): boolean {
   );
 }
 
+/**
+ * A run's log holds a single-precision setting with all its double-precision digits
+ * (0.30000001192092896); the server answers with the shortest text for the same value (0.3). Any
+ * other difference, also a tiny one in a double-precision setting, is a change.
+ */
+function sameSinglePrecision(written: unknown, read: unknown): boolean {
+  return (
+    typeof written === "number" &&
+    typeof read === "number" &&
+    !Number.isInteger(written) &&
+    Math.fround(read) === written &&
+    String(read).length < String(written).length
+  );
+}
+
 function short(v: unknown): string {
   const text = typeof v === "string" && v.startsWith(LITERAL) ? v.slice(LITERAL.length) : (JSON.stringify(v) ?? "nothing");
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
@@ -54,7 +75,12 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
   if (isObject(written) && isObject(read)) {
     for (const [key, value] of Object.entries(written)) {
       const at = path ? `${path}.${key}` : key;
+      const now = RENAMED.get(key);
       if (key in read) compare(value, read[key], at, notes);
+      else if (now !== undefined && now in read) {
+        notes.push(`${at} is the former name of ${now}; its value was used.`);
+        compare(value, read[now], at, notes);
+      }
       // An optional field set to null is left out of the answer too.
       else if (value !== null && !(LEFT_OUT_WHEN_EMPTY.has(key) && isEmpty(value))) {
         notes.push(`${at} was ignored: the server knows no such field here.`);
@@ -69,7 +95,7 @@ function compare(written: unknown, read: unknown, path: string, notes: string[])
   const same =
     typeof written === "string" && written.startsWith(LITERAL)
       ? sameNumber(written.slice(LITERAL.length), read)
-      : written === read;
+      : written === read || sameSinglePrecision(written, read);
   if (!same) notes.push(`${path} was read as ${short(read)} instead of ${short(written)}.`);
 }
 
