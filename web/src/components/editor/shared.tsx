@@ -105,7 +105,9 @@ export function RangeField({
   }
   return (
     <Field label={label}>
+      {/* The label element of a Field does not name a slider. */}
       <Slider
+        aria-label={label}
         value={shown}
         min={min}
         max={max}

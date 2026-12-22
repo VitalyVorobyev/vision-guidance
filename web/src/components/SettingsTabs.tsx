@@ -55,7 +55,8 @@ function ScenarioHeaderRow() {
   const openText = useEditorStore((s) => s.openText);
   const loadPreset = useEditorStore((s) => s.loadPreset);
   const setBrowserOpen = useViewStore((s) => s.setBrowserOpen);
-  if (!meta) return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
+  // A Vision Lab run belongs to no scenario of the catalogue; its configuration opens all the same.
+  if (!meta && !runData) return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
 
   const handleOpenInEditor = () => {
     const raw = runData?.log.config;
@@ -71,14 +72,22 @@ function ScenarioHeaderRow() {
     <div className="flex items-center justify-between gap-1.5 rounded-control border border-line bg-ground/50 px-2 py-1.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="font-mono text-[10px] text-fg-muted">{experimentOf(meta)}</span>
-          <span className="truncate text-xs font-semibold text-fg">{shortTitle(meta)}</span>
-          <span
-            className="shrink-0 font-mono text-[10px] text-fg-muted"
-            title={FIDELITY_NAME[meta.fidelity]}
-          >
-            {FIDELITY_TAG[meta.fidelity] ?? meta.fidelity}
-          </span>
+          {meta ? (
+            <>
+              <span className="font-mono text-[10px] text-fg-muted">{experimentOf(meta)}</span>
+              <span className="truncate text-xs font-semibold text-fg">{shortTitle(meta)}</span>
+              <span
+                className="shrink-0 font-mono text-[10px] text-fg-muted"
+                title={FIDELITY_NAME[meta.fidelity]}
+              >
+                {FIDELITY_TAG[meta.fidelity] ?? meta.fidelity}
+              </span>
+            </>
+          ) : (
+            <span className="truncate font-mono text-xs text-fg" title={activeScenario}>
+              {activeScenario}
+            </span>
+          )}
         </div>
       </div>
       <Tooltip content="Open full parameters, 3D surface geometry, and JSON in Scenario Editor">

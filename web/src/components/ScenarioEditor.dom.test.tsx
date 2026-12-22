@@ -152,6 +152,7 @@ describe("a slider", () => {
   it("shows the value it has, also between its steps", async () => {
     await show(field(0.0325));
     expect(page.querySelector('[role="slider"]')!.getAttribute("aria-valuenow")).toBe("32.5");
+    expect(page.querySelector('[role="slider"]')!.getAttribute("aria-label")).toBe("Speed");
     expect(page.textContent).toContain("32.5 mm/s");
   });
 
@@ -359,6 +360,24 @@ describe("a configuration from elsewhere is read by the server first", () => {
     await act(async () => button("Edit in Scenario Editor").click());
     expect(JSON.parse(reads[0]!.sent as string)).toEqual(laserRun);
     expect(useEditorStore.getState().draft).toBeNull();
+  });
+
+  it("opens a run that belongs to no scenario of the catalogue, and names it", async () => {
+    const id = "e6_prior_guided_acquisition_moved";
+    const scenarios = [{ slug: laser.id, id: laser.id, title: "x", fidelity: "synthetic_image" } as ScenarioDescriptor];
+    useGuidanceStore.setState({
+      runData: { log: { config: { ...planar, id } } } as unknown as RunResponse,
+      activeScenario: id,
+      scenarios,
+    });
+    await show(<SetupTab />);
+    expect(page.textContent).toContain(id);
+    await act(async () => button("Edit in Scenario Editor").click());
+    expect(JSON.parse(reads[0]!.sent as string)).toEqual({ ...planar, id });
+
+    await openEditor({ ...planar, id });
+    const list = page.querySelector<HTMLSelectElement>("#editor-preset-select")!;
+    expect(list.selectedOptions[0]!.textContent).toBe(id);
   });
 });
 
