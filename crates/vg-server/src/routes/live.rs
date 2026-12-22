@@ -200,7 +200,7 @@ fn skeleton(
     cfg: &vg_eval::ScenarioConfig,
 ) -> Result<(Arc<CachedRun>, RunResponse), ApiError> {
     let log = ExperimentLog {
-        schema_version: 1,
+        schema_version: ExperimentLog::SCHEMA_VERSION,
         scenario_id: cfg.id.slug().to_owned(),
         fidelity: cfg.fidelity,
         seed: cfg.seed,

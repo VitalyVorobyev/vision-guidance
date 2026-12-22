@@ -613,7 +613,7 @@ pub(crate) fn build_experiment_log(
     planned_path_world_m: Vec<[f64; 3]>,
 ) -> ExperimentLog {
     ExperimentLog {
-        schema_version: 1,
+        schema_version: ExperimentLog::SCHEMA_VERSION,
         scenario_id,
         fidelity,
         seed,

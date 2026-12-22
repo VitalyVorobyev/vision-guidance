@@ -1,9 +1,9 @@
 //! Golden log hashes: a bit-exact fingerprint of every preset's seeded run.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed input `config` and the `upstream_pins` string removed (a schema or version change
-//! is not a result change; `tests/upstream_pins.rs` checks the pins), plus the pose-reach report
-//! or the laser diagnostics. Floating-point results can differ between platforms (system
+//! the echoed input `config` and the `upstream_pins` string removed and a fixed schema version
+//! (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
+//! pins), plus the pose-reach report or the laser diagnostics. Floating-point results can differ between platforms (system
 //! `libm`), so [`GoldenHashes`] stores them per platform key (`<arch>-<os>`).
 //!
 //! `vg-cli regress` hashes the runs it measures anyway; `tests/golden_logs.rs` hashes the
@@ -120,6 +120,10 @@ fn canonical<T: Serialize>(x: &T) -> Result<String> {
     if let Value::Object(map) = &mut v {
         map.remove("config");
         map.remove("upstream_pins");
+        // The recorded hashes hold a 1 here, so a new schema version alone changes no hash.
+        if let Some(version) = map.get_mut("schema_version") {
+            *version = Value::from(1);
+        }
     }
     scrub(&mut v);
     Ok(serde_json::to_string(&v)?)
@@ -197,6 +201,16 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_new_schema_version_changes_no_hash_and_new_content_does() {
+        let log = |version: u32, seed: u32| {
+            let log = serde_json::json!({"schema_version": version, "seed": seed});
+            canonical(&log).unwrap()
+        };
+        assert_eq!(log(1, 7), log(ExperimentLog::SCHEMA_VERSION, 7));
+        assert_ne!(log(1, 7), log(1, 8));
     }
 
     #[test]

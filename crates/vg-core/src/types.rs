@@ -1276,7 +1276,8 @@ pub struct LaserSummaryExt {
 /// Complete, replayable experiment log emitted by `vg-eval`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExperimentLog {
-    /// Log schema version (`1`).
+    /// Log schema version, [`Self::SCHEMA_VERSION`].
+    #[serde(deserialize_with = "crate::log_version::current_version")]
     pub schema_version: u32,
     /// Scenario identifier.
     pub scenario_id: String,
@@ -1297,6 +1298,11 @@ pub struct ExperimentLog {
     /// path (image contour runs). Not truth. Empty for runs without an acquired path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub planned_path_world_m: Vec<[f64; 3]>,
+}
+
+impl ExperimentLog {
+    /// Schema version of the logs written today, and the only one that can be read.
+    pub const SCHEMA_VERSION: u32 = 2;
 }
 
 #[cfg(test)]
@@ -1336,7 +1342,7 @@ mod tests {
         let assumed = AssumedCalibration::new(cal_set);
 
         let log = ExperimentLog {
-            schema_version: 1,
+            schema_version: ExperimentLog::SCHEMA_VERSION,
             scenario_id: "unit-roundtrip".to_owned(),
             fidelity: FidelityTier::Analytical,
             seed: 7,

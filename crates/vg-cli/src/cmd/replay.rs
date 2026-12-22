@@ -16,7 +16,7 @@ pub struct ReplayArgs {
 }
 
 pub fn run(args: ReplayArgs) -> Result<()> {
-    let parsed: ExperimentLog = serde_json::from_str(&fs::read_to_string(&args.log)?)?;
+    let parsed = ExperimentLog::from_json(&fs::read_to_string(&args.log)?)?;
     print_summary(&parsed);
     Ok(())
 }
