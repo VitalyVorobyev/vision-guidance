@@ -8,14 +8,10 @@ use etendue_core::calibration::{
     BrownConrady5, CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
 };
 use etendue_kinematics::RobotModel;
-use etendue_scene::{CameraTemplate, FrameGraph, FrameRef, ImageX, RigLayout, SceneSpec};
-use nalgebra::{Isometry3, Translation3, UnitQuaternion};
+use etendue_scene::{FrameGraph, FrameRef, SceneSpec};
+use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_core::frames::downward_camera_pose;
-use vg_core::{
-    AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration,
-    StereoRigCalibration, TrueCalibration,
-};
+use vg_core::{AssumedCalibration, CalibrationSet, CameraCalibration, TrueCalibration};
 
 use crate::appearance::CellAppearance;
 use crate::cell::{Cell, StereoRole, true_scene};
@@ -113,116 +109,6 @@ pub fn default_camera_params(fx: f64, resolution: [u32; 2]) -> CameraParams {
             cy: f64::from(resolution[1]) * 0.5,
         },
     )
-}
-
-/// Nominal wrist stereo baseline in SI metres (`80 mm`).
-pub const WRIST_STEREO_BASELINE_M: f64 = 0.080;
-/// Nominal overhead ceiling stereo baseline in SI metres (`240 mm`).
-pub const CEILING_STEREO_BASELINE_M: f64 = 0.240;
-
-/// Build an `etendue_scene::RigLayout` for a calibrated two-camera stereo rig.
-///
-/// Uses `phase_rad = π` and `ImageX::Common` so `cam0` sits at `-baseline_m / 2` along
-/// rig `+X` (left) and `cam1` sits at `+baseline_m / 2` (right), both verged toward
-/// `(0, 0, working_distance_m)` with aligned horizontal image rows (`+Y`).
-#[must_use]
-pub fn default_stereo_rig_layout(
-    baseline_m: f64,
-    working_distance_m: f64,
-    params: CameraParams,
-    resolution: [u32; 2],
-) -> RigLayout {
-    RigLayout {
-        count: 2,
-        radius_m: 0.5 * baseline_m,
-        phase_rad: std::f64::consts::PI,
-        working_distance_m,
-        tilt_rad: None,
-        image_x: ImageX::Common,
-        camera: CameraTemplate {
-            params,
-            resolution,
-            optics: None,
-        },
-        lasers: None,
-    }
-}
-
-fn stereo_rig_from_layout(
-    parent_se3_rig: &Isometry3<f64>,
-    layout: &RigLayout,
-    rig_name: &str,
-) -> StereoRigCalibration {
-    let (mut cams, _) = layout.expand(rig_name);
-    assert_eq!(cams.len(), 2, "stereo RigLayout must expand to 2 cameras");
-    let cam0 = cams.remove(0);
-    let cam1 = cams.remove(0);
-    let left_pose = parent_se3_rig * cam0.parent_se3_self;
-    let right_pose = parent_se3_rig * cam1.parent_se3_self;
-    let left_se3_right = left_pose.inverse() * right_pose;
-    StereoRigCalibration {
-        left: CameraCalibration {
-            params: cam0.params,
-            resolution: cam0.resolution,
-            parent_se3_camera: left_pose,
-        },
-        right: CameraCalibration {
-            params: cam1.params,
-            resolution: cam1.resolution,
-            parent_se3_camera: right_pose,
-        },
-        left_se3_right,
-        baseline_sigma_mm: 0.05,
-        vergence_sigma_deg: 0.02,
-    }
-}
-
-/// Construct the nominal (unperturbed) calibration bundle for the UR5e cell,
-/// including calibrated wrist (`80 mm`) and ceiling (`240 mm`) stereo rigs.
-#[must_use]
-pub fn default_assumed_calibration(table_centre_world_m: [f64; 3]) -> CalibrationSet {
-    let eih_res = [320, 240];
-    let ext_res = [640, 480];
-    let eih_params = default_camera_params(520.0, eih_res);
-    let ext_params = default_camera_params(950.0, ext_res);
-    let eih_mount = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, 0.04),
-        UnitQuaternion::identity(),
-    );
-    let ext_mount = downward_camera_pose(
-        table_centre_world_m[0],
-        table_centre_world_m[1],
-        table_centre_world_m[2] + 0.72,
-    );
-    let eih_layout =
-        default_stereo_rig_layout(WRIST_STEREO_BASELINE_M, 0.35, eih_params.clone(), eih_res);
-    let ext_layout =
-        default_stereo_rig_layout(CEILING_STEREO_BASELINE_M, 0.72, ext_params.clone(), ext_res);
-    CalibrationSet {
-        eye_in_hand: CameraCalibration {
-            params: eih_params,
-            resolution: eih_res,
-            parent_se3_camera: eih_mount,
-        },
-        external: CameraCalibration {
-            params: ext_params,
-            resolution: ext_res,
-            parent_se3_camera: ext_mount,
-        },
-        stereo_eih: Some(stereo_rig_from_layout(&eih_mount, &eih_layout, "rig_eih")),
-        stereo_ext: Some(stereo_rig_from_layout(&ext_mount, &ext_layout, "rig_ext")),
-        world_se3_table: Isometry3::from_parts(
-            Translation3::new(
-                table_centre_world_m[0],
-                table_centre_world_m[1],
-                table_centre_world_m[2],
-            ),
-            UnitQuaternion::identity(),
-        ),
-        uncertainty: CalibrationUncertainty::default(),
-        laser_plane: Some(vg_core::LaserPlaneCalibration::default()),
-        version: "nominal-v1".to_owned(),
-    }
 }
 
 /// How the true cell differs from its cell file. The errors of the joint encoders act in the
@@ -645,8 +531,8 @@ mod tests {
         let ext_baseline = (poses.world_se3_cam_ext_stereo.unwrap().1.translation.vector
             - poses.world_se3_cam_ext_stereo.unwrap().0.translation.vector)
             .norm();
-        assert_relative_eq!(eih_baseline, WRIST_STEREO_BASELINE_M, epsilon = 1e-9);
-        assert_relative_eq!(ext_baseline, CEILING_STEREO_BASELINE_M, epsilon = 1e-9);
+        assert_relative_eq!(eih_baseline, 0.080, epsilon = 1e-9);
+        assert_relative_eq!(ext_baseline, 0.240, epsilon = 1e-9);
 
         // Both eyes converge tightly on the table centre (x ≈ 0, y ≈ 0 in camera frames).
         for cam in [
@@ -726,8 +612,8 @@ mod tests {
         let truth = cell.true_calibration().inner();
         let a_eih = assumed.stereo_eih.as_ref().unwrap();
         let t_eih = truth.stereo_eih.as_ref().unwrap();
-        assert_relative_eq!(a_eih.baseline_m(), WRIST_STEREO_BASELINE_M, epsilon = 1e-9);
-        assert!(t_eih.baseline_m() > WRIST_STEREO_BASELINE_M + 0.0005);
+        assert_relative_eq!(a_eih.baseline_m(), 0.080, epsilon = 1e-9);
+        assert!(t_eih.baseline_m() > 0.080 + 0.0005);
         // True FrameGraph left/right poses match TruthCalibration::stereo_eih.
         let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
         let rel_poses = poses.world_se3_cam_eih_stereo.unwrap().0.inverse()
