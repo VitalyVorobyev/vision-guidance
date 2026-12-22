@@ -33,6 +33,19 @@ class ProcessNotes(unittest.TestCase):
             ("https://github.com/a/b/issues/7", "/issues/7"),
             ("measured 2026-12-22", "2026-12-22"),
             ("in Phase 4b", "Phase 4b"),
+            ("the pre-H42 code", "H42"),
+            ("H42-style", "H42"),
+            ("the test `case_H42_corner`", "H42"),
+            ("the M7-only path", "M7"),
+            ("closed by #7", "#7"),
+            ("see issue 77", "issue 77"),
+            ("Issue #77 has the data", "Issue #77"),
+            ("in pull request 5", "pull request 5"),
+            ("since 2026/12/22", "2026/12/22"),
+            ("since 22/12/2026", "22/12/2026"),
+            ("measured on 22 December 2026", "22 December 2026"),
+            ("measured on Dec 22, 2026", "Dec 22, 2026"),
+            ("measured on 22 December", "22 December"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(docs.process_notes(text), [note])
@@ -47,6 +60,11 @@ class ProcessNotes(unittest.TestCase):
             "ADR 0012, EMVA 1288, UR5e, i.MX95",
             "colour #191919 and &#39;",
             "page 2026-1",
+            "Chaumette and Hutchinson, 2006, and Hartley, December 2003",
+            "rule `AGENTS.md` #1",
+            "PE-Core-S/16, ViT-S/16, SAM2_L8",
+            "a ratio of 3/4 and 1/2/3",
+            "it may 3 times",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(docs.process_notes(text), [])
@@ -91,6 +109,14 @@ class Links(unittest.TestCase):
     def test_skips_code(self):
         source = "[a](x.md) `[b](y.md)`\n```\n[c](z.md)\n```\n[d]: w.md\n<img src=\"p.png\">\n"
         self.assertEqual(docs.markdown_links(source), [(1, "x.md"), (5, "w.md"), (6, "p.png")])
+
+    def test_reads_links_around_images_and_single_quotes(self):
+        source = "[![alt](p.png)](a.md)\n<a href='b.md'>b</a>\n"
+        self.assertEqual(docs.markdown_links(source), [(1, "p.png"), (1, "a.md"), (2, "b.md")])
+
+    def test_reports_references_without_a_target(self):
+        source = "[a][One] [b][two] [three][]\n`[c][four]`\n\n[one]: a.md\n"
+        self.assertEqual(docs.undefined_references(source), [(1, "two"), (1, "three")])
 
     def test_relative_targets(self):
         self.assertTrue(docs.is_relative("../a.md#b"))
