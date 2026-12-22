@@ -20,6 +20,7 @@ use crate::disturbance::{
 };
 use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
+use crate::raster::{MAX_IMAGE_PIXELS, image_fits};
 
 /// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
 /// built from. Its `visuals` name the per-link meshes (`meshes/<link>.glb`, link frame) that
@@ -267,7 +268,8 @@ impl Workcell {
     /// scenarios that need a finer wrist camera (G7 object tracking runs at 640×480).
     ///
     /// # Errors
-    /// Returns an error unless `factor` is positive and the scaled resolution is whole.
+    /// Returns an error unless `factor` is positive and the scaled resolution is whole and
+    /// within [`MAX_IMAGE_PIXELS`].
     pub fn with_eye_in_hand_scale(mut self, factor: f64) -> Result<Self> {
         if (factor - 1.0).abs() < 1e-12 {
             return Ok(self);
@@ -283,9 +285,15 @@ impl Workcell {
                 )));
             }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            {
-                cal.resolution = res.map(|r| r.round() as u32);
+            let resolution = res.map(|r| r.round() as u32);
+            if !image_fits(resolution) {
+                let [w, h] = resolution;
+                return Err(SimError::InvalidConfig(format!(
+                    "eye-in-hand scale {factor} gives {w} x {h} pixels, more than \
+                     {MAX_IMAGE_PIXELS} pixels"
+                )));
             }
+            cal.resolution = resolution;
             let k = &mut cal.params.intrinsics;
             k.fx *= factor;
             k.fy *= factor;
