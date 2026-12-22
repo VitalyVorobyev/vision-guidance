@@ -2,6 +2,7 @@
 //! and parameter sweeps for `vision-guidance`.
 
 pub mod frame_sink;
+pub mod golden;
 pub mod hybrid_eval;
 pub mod image_runner;
 pub mod laser_runner;
@@ -48,7 +49,8 @@ pub use pose_reach::{
 };
 pub use regression::{
     REGRESSION_SCHEMA, RegressionCase, RegressionDiff, RegressionOptions, RegressionReport,
-    RegressionTolerance, compare_regression, format_regression_markdown, run_regression,
+    RegressionRun, RegressionTolerance, compare_regression, format_regression_markdown,
+    run_regression, shard_cases,
 };
 pub use replay_dataset::{
     ReplayComparisonSummary, ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry,

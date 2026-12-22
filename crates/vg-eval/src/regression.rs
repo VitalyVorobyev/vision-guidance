@@ -4,14 +4,18 @@
 //! Showcases (listed in the Studio) and regression presets (hidden from it) are both run.
 //! A case regresses when its pass/fail outcome differs from the baseline, when a tracked
 //! metric leaves its tolerance band, or (opt-in) when its wall time exceeds the budget.
+//! Each preset runs once and that run also yields its golden log hash ([`crate::golden`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::pose_reach::{LawVariant, run_pose_reach, run_pose_reach_monte_carlo};
-use crate::runner::{UPSTREAM_PINS, run_scenario};
+use crate::golden::{PlatformHashes, ScenarioRun};
+use crate::pose_reach::{LawVariant, run_pose_reach_monte_carlo};
+use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{ScenarioCategory, ScenarioConfig, ScenarioId, list_scenarios};
 
 /// Schema tag written into every regression report.
@@ -54,13 +58,60 @@ pub struct RegressionReport {
     pub cases: Vec<RegressionCase>,
 }
 
-/// Which cases to run.
+/// Which cases to run, and how.
 #[derive(Clone, Debug, Default)]
 pub struct RegressionOptions {
     /// Only run cases whose id contains this substring.
     pub filter: Option<String>,
     /// Skip the Monte Carlo cases.
     pub skip_monte_carlo: bool,
+    /// Only run these cases, e.g. one shard of the set ([`shard_cases`]).
+    pub only: Option<BTreeSet<String>>,
+    /// Run the single-threaded cases on all cores at once. Results are the same, but wall times
+    /// are then upper bounds: confirm a case that exceeds its budget with
+    /// [`RegressionRun::remeasure`]. The cases that use every core themselves
+    /// ([`wall_time_scales_with_cores`]) always run one after another.
+    pub parallel: bool,
+}
+
+impl RegressionOptions {
+    /// Whether these options run the case `id`.
+    #[must_use]
+    pub fn selects(&self, id: &str) -> bool {
+        self.filter.as_deref().is_none_or(|f| id.contains(f))
+            && !(self.skip_monte_carlo && id.starts_with(MC_CASE_PREFIX))
+            && self.only.as_ref().is_none_or(|ids| ids.contains(id))
+    }
+}
+
+/// A measured regression set with the golden log hash of every preset in it.
+#[derive(Clone, Debug)]
+pub struct RegressionRun {
+    /// Measured cases.
+    pub report: RegressionReport,
+    /// Golden log hash per preset (Monte Carlo cases have none).
+    pub log_hashes: PlatformHashes,
+}
+
+impl RegressionRun {
+    /// Run the case `id` again with nothing beside it and replace its measurement.
+    ///
+    /// # Errors
+    /// Returns an error if the case is not part of this run or fails to run.
+    pub fn remeasure(&mut self, id: &str) -> Result<()> {
+        let job = all_jobs()
+            .into_iter()
+            .find(|j| j.id == id)
+            .with_context(|| format!("no regression case {id}"))?;
+        let slot = self
+            .report
+            .cases
+            .iter_mut()
+            .find(|c| c.id == id)
+            .with_context(|| format!("case {id} is not part of this run"))?;
+        *slot = job.run()?.0;
+        Ok(())
+    }
 }
 
 /// Absolute tolerance of a metric in millimetres or degrees (`_mm`, `_deg`). The general
@@ -112,20 +163,22 @@ fn insert_opt(m: &mut BTreeMap<String, f64>, key: &str, v: Option<f64>) {
     }
 }
 
-fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<RegressionCase> {
+/// Metrics of one preset run and its golden log hash.
+fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<(RegressionCase, String)> {
     let cfg = ScenarioConfig::preset(id);
+    let run = ScenarioRun::run(&cfg)?;
+    let summary = &run.log().summary;
     let mut metrics = BTreeMap::new();
-    let (passed, wall_ms) = if cfg.pose_reach.is_some() {
-        let out = run_pose_reach(&cfg)?;
+    let mut passed = summary.success;
+    if let ScenarioRun::PoseReach(out) = &run {
         let m = &out.report.metrics;
         metrics.insert("final_pos_err_mm".into(), m.final_pos_err_mm);
         metrics.insert("final_rot_err_deg".into(), m.final_rot_err_deg);
         insert_opt(&mut metrics, "time_to_converge_s", m.time_to_converge_s);
         metrics.insert("lost_frames".into(), m.lost_frames as f64);
         metrics.insert("fov_exit_steps".into(), m.fov_exit_steps as f64);
-        (m.success, out.log.summary.total_wall_time_ms)
-    } else if cfg.object_follow.is_some() {
-        let out = crate::object_follow::run_object_follow(&cfg)?;
+        passed = m.success;
+    } else if let ScenarioRun::ObjectFollow(out) = &run {
         let r = &out.report;
         metrics.insert("follow_rms_mm".into(), r.follow.rms_mm);
         metrics.insert("follow_rms_deg".into(), r.follow.rms_deg);
@@ -157,10 +210,8 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
                 sg.measured.map(|m| m.rot_deg),
             );
         }
-        (out.log.summary.success, out.log.summary.total_wall_time_ms)
     } else {
-        let log = run_scenario(&cfg)?;
-        let s = &log.summary;
+        let s = summary;
         metrics.insert("cross_track_rms_mm".into(), s.cross_track_rms_mm);
         metrics.insert("cross_track_p95_mm".into(), s.cross_track_p95_mm);
         metrics.insert("yaw_rms_deg".into(), s.yaw_rms_deg);
@@ -176,16 +227,16 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<Regressio
             s.uncertainty_coverage_95_pct,
         );
         insert_opt(&mut metrics, "lock_time_s", s.laser.lock_time_s);
-        (s.success, s.total_wall_time_ms)
-    };
-    Ok(RegressionCase {
+    }
+    let case = RegressionCase {
         id: id.slug().to_owned(),
         category,
         seed: cfg.seed,
         passed,
-        wall_ms,
+        wall_ms: summary.total_wall_time_ms,
         metrics,
-    })
+    };
+    Ok((case, run.golden_hash()?))
 }
 
 /// Id prefix of the Monte Carlo cases (`mc:<scenario>`).
@@ -243,29 +294,129 @@ pub const REGRESSION_MC_SCENARIOS: [ScenarioId; 2] = [
     ScenarioId::G1PoseReachCalibMismatch,
 ];
 
-/// Run the regression set.
+/// One case to run.
+struct Job {
+    id: String,
+    scenario: ScenarioId,
+    monte_carlo: bool,
+}
+
+impl Job {
+    /// The measured case, with the golden log hash of a preset.
+    fn run(&self) -> Result<(RegressionCase, Option<String>)> {
+        if self.monte_carlo {
+            return Ok((monte_carlo_case(self.scenario)?, None));
+        }
+        let (case, hash) = scenario_case(self.scenario, self.scenario.category())?;
+        Ok((case, Some(hash)))
+    }
+}
+
+/// Every regression case, in catalogue order.
+fn all_jobs() -> Vec<Job> {
+    let presets = list_scenarios().into_iter().map(|d| Job {
+        id: d.slug,
+        scenario: d.id,
+        monte_carlo: false,
+    });
+    let monte_carlo = REGRESSION_MC_SCENARIOS.into_iter().map(|id| Job {
+        id: format!("{MC_CASE_PREFIX}{}", id.slug()),
+        scenario: id,
+        monte_carlo: true,
+    });
+    presets.chain(monte_carlo).collect()
+}
+
+/// Cores assumed when shards are balanced: single-threaded cases share them.
+const SHARD_CORES: f64 = 4.0;
+
+/// The cases of shard `index` (from 1) of `count`, for machines that split the set.
+///
+/// Every case that the code defines or `baseline` records is in exactly one shard, so a case
+/// missing from either side is reported by the shard that holds it. The split puts the case
+/// with the longest baseline wall time first, always into the shard with the least time so far.
+///
+/// # Errors
+/// Returns an error unless `1 <= index <= count`.
+pub fn shard_cases(
+    baseline: &RegressionReport,
+    index: usize,
+    count: usize,
+) -> Result<BTreeSet<String>> {
+    ensure!(
+        (1..=count).contains(&index),
+        "no shard {index} of {count}: shards are numbered from 1"
+    );
+    // A case that the baseline does not know has no measured time.
+    let mut cost: BTreeMap<String, f64> = all_jobs().into_iter().map(|j| (j.id, 0.0)).collect();
+    for case in &baseline.cases {
+        let share = if wall_time_scales_with_cores(&case.id) {
+            1.0
+        } else {
+            1.0 / SHARD_CORES
+        };
+        cost.insert(case.id.clone(), case.wall_ms * share);
+    }
+    let mut by_cost: Vec<(String, f64)> = cost.into_iter().collect();
+    by_cost.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut shards = vec![(0.0_f64, BTreeSet::new()); count];
+    for (id, ms) in by_cost {
+        let shortest = shards
+            .iter_mut()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .context("at least one shard")?;
+        shortest.0 += ms;
+        shortest.1.insert(id);
+    }
+    Ok(shards.swap_remove(index - 1).1)
+}
+
+/// Run the cases that `opts` selects.
 ///
 /// # Errors
 /// Returns an error if any scenario fails to run (as opposed to failing its gate).
-pub fn run_regression(opts: &RegressionOptions) -> Result<RegressionReport> {
-    let keep = |id: &str| opts.filter.as_deref().is_none_or(|f| id.contains(f));
-    let mut cases = Vec::new();
-    for d in list_scenarios() {
-        if keep(&d.slug) {
-            cases.push(scenario_case(d.id, d.category)?);
-        }
-    }
-    if !opts.skip_monte_carlo {
-        for id in REGRESSION_MC_SCENARIOS {
-            if keep(&format!("mc:{}", id.slug())) {
-                cases.push(monte_carlo_case(id)?);
+pub fn run_regression(opts: &RegressionOptions) -> Result<RegressionRun> {
+    let jobs: Vec<Job> = all_jobs()
+        .into_iter()
+        .filter(|j| opts.selects(&j.id))
+        .collect();
+    let mut results = BTreeMap::new();
+    if opts.parallel {
+        let single: Vec<usize> = (0..jobs.len())
+            .filter(|&i| !wall_time_scales_with_cores(&jobs[i].id))
+            .collect();
+        let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let next = AtomicUsize::new(0);
+        let done = Mutex::new(BTreeMap::new());
+        std::thread::scope(|scope| {
+            for _ in 0..workers.min(single.len()) {
+                scope.spawn(|| {
+                    while let Some(&i) = single.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let result = jobs[i].run();
+                        done.lock().expect("no worker panicked").insert(i, result);
+                    }
+                });
             }
-        }
+        });
+        results = done.into_inner().expect("no worker panicked");
     }
-    Ok(RegressionReport {
-        schema: REGRESSION_SCHEMA.to_owned(),
-        upstream_pins: UPSTREAM_PINS.to_owned(),
-        cases,
+    let mut cases = Vec::with_capacity(jobs.len());
+    let mut log_hashes = PlatformHashes::new();
+    for (i, job) in jobs.iter().enumerate() {
+        let (case, hash) = results.remove(&i).unwrap_or_else(|| job.run())?;
+        if let Some(hash) = hash {
+            log_hashes.insert(job.id.clone(), hash);
+        }
+        cases.push(case);
+    }
+    Ok(RegressionRun {
+        report: RegressionReport {
+            schema: REGRESSION_SCHEMA.to_owned(),
+            upstream_pins: UPSTREAM_PINS.to_owned(),
+            cases,
+        },
+        log_hashes,
     })
 }
 
@@ -278,14 +429,14 @@ fn within(key: &str, base: f64, cur: f64, tol: &RegressionTolerance) -> bool {
     (cur - base).abs() <= abs + tol.rel * base.abs()
 }
 
-/// Compare `current` against `baseline`. Cases absent from `current` are ignored when the
-/// current run was filtered; pass `require_all = true` to report them as `missing`.
+/// Compare `current`, measured with `opts`, against `baseline`. A baseline case that `opts`
+/// selects but `current` does not hold is reported as `missing`.
 #[must_use]
 pub fn compare_regression(
     baseline: &RegressionReport,
     current: &RegressionReport,
     tol: &RegressionTolerance,
-    require_all: bool,
+    opts: &RegressionOptions,
 ) -> Vec<RegressionDiff> {
     let mut diffs = Vec::new();
     let diff = |id: &str, field: &str, b: String, c: String| RegressionDiff {
@@ -296,7 +447,7 @@ pub fn compare_regression(
     };
     for base in &baseline.cases {
         let Some(cur) = current.cases.iter().find(|c| c.id == base.id) else {
-            if require_all {
+            if opts.selects(&base.id) {
                 diffs.push(diff(&base.id, "missing", "present".into(), "absent".into()));
             }
             continue;
@@ -309,8 +460,7 @@ pub fn compare_regression(
                 cur.passed.to_string(),
             ));
         }
-        let keys: std::collections::BTreeSet<&String> =
-            base.metrics.keys().chain(cur.metrics.keys()).collect();
+        let keys: BTreeSet<&String> = base.metrics.keys().chain(cur.metrics.keys()).collect();
         for key in keys {
             match (base.metrics.get(key), cur.metrics.get(key)) {
                 (Some(&b), Some(&c)) if !within(key, b, c, tol) => {
@@ -394,6 +544,7 @@ mod tests {
 
     #[test]
     fn compare_flags_outcome_metric_and_wall_changes_only_outside_tolerance() {
+        let all = RegressionOptions::default();
         let base = report(vec![
             case("a", true, 0.400, 100.0),
             case("b", false, 1.0, 50.0),
@@ -406,16 +557,82 @@ mod tests {
             case("a", true, 0.408, 150.0),
             case("b", false, 1.0, 50.0),
         ]);
-        assert!(compare_regression(&base, &same, &tol, true).is_empty());
+        assert!(compare_regression(&base, &same, &tol, &all).is_empty());
 
         let worse = report(vec![case("a", false, 0.500, 900.0)]);
-        let d = compare_regression(&base, &worse, &tol, true);
+        let d = compare_regression(&base, &worse, &tol, &all);
         let fields: Vec<&str> = d.iter().map(|x| x.field.as_str()).collect();
         assert_eq!(
             fields,
             ["passed", "cross_track_rms_mm", "wall_ms", "missing"]
         );
-        assert!(compare_regression(&base, &worse, &tol, false).len() == 3);
+        // A run that does not select `b` does not miss it; one that selects it does.
+        let only = |f: &str| RegressionOptions {
+            filter: Some(f.to_owned()),
+            ..RegressionOptions::default()
+        };
+        assert_eq!(compare_regression(&base, &worse, &tol, &only("a")).len(), 3);
+        let none = report(vec![]);
+        assert_eq!(compare_regression(&base, &none, &tol, &only("b")).len(), 1);
+    }
+
+    /// However many shards CI uses, each case of the code and of the baseline is in exactly one,
+    /// and the shard that holds a case missing from the run reports it.
+    #[test]
+    fn every_case_is_in_exactly_one_shard() {
+        let mut base: RegressionReport =
+            serde_json::from_str(include_str!("../regression/baseline.json")).unwrap();
+        base.cases.push(case("removed_preset", true, 0.4, 100.0));
+        base.cases.retain(|c| c.id != "e0_pbvs_converge"); // a preset without a baseline
+        let mut expected: BTreeSet<String> = all_jobs().into_iter().map(|j| j.id).collect();
+        expected.insert("removed_preset".to_owned());
+
+        for count in 1..=5 {
+            let shards: Vec<BTreeSet<String>> = (1..=count)
+                .map(|i| shard_cases(&base, i, count).unwrap())
+                .collect();
+            let total: usize = shards.iter().map(BTreeSet::len).sum();
+            let union: BTreeSet<String> = shards.iter().flatten().cloned().collect();
+            assert_eq!(union, expected, "{count} shards");
+            assert_eq!(total, expected.len(), "{count} shards overlap");
+
+            let nothing_ran = report(vec![]);
+            let missing: usize = shards
+                .into_iter()
+                .map(|only| {
+                    let opts = RegressionOptions {
+                        only: Some(only),
+                        ..RegressionOptions::default()
+                    };
+                    let tol = RegressionTolerance::default();
+                    compare_regression(&base, &nothing_ran, &tol, &opts).len()
+                })
+                .sum();
+            assert_eq!(missing, base.cases.len(), "{count} shards");
+        }
+        assert!(shard_cases(&base, 0, 2).is_err());
+        assert!(shard_cases(&base, 3, 2).is_err());
+    }
+
+    /// Running the cheap analytical presets at once gives the metrics and hashes of running
+    /// them alone, in the same order.
+    #[test]
+    fn a_parallel_run_measures_the_same_cases() {
+        let opts = |parallel| RegressionOptions {
+            filter: Some("e0_".to_owned()),
+            parallel,
+            ..RegressionOptions::default()
+        };
+        let strip = |mut run: RegressionRun| {
+            for c in &mut run.report.cases {
+                c.wall_ms = 0.0;
+            }
+            (run.report, run.log_hashes)
+        };
+        let alone = strip(run_regression(&opts(false)).unwrap());
+        assert_eq!(alone.0.cases.len(), 5);
+        assert_eq!(alone.1.len(), 5);
+        assert_eq!(alone, strip(run_regression(&opts(true)).unwrap()));
     }
 
     #[test]
@@ -429,17 +646,19 @@ mod tests {
 
     #[test]
     fn wall_budget_skips_the_parallel_monte_carlo_cases() {
+        let all = RegressionOptions::default();
         let tol = RegressionTolerance {
             wall_factor: Some(2.0),
             ..RegressionTolerance::default()
         };
         let base = report(vec![case("mc:g1_x", true, 0.4, 1000.0)]);
         let slow = report(vec![case("mc:g1_x", true, 0.4, 9000.0)]);
-        assert!(compare_regression(&base, &slow, &tol, true).is_empty());
+        assert!(compare_regression(&base, &slow, &tol, &all).is_empty());
     }
 
     #[test]
     fn wall_budget_skips_the_all_core_g7_and_g8_renders_only() {
+        let all = RegressionOptions::default();
         let tol = RegressionTolerance {
             wall_factor: Some(2.0),
             ..RegressionTolerance::default()
@@ -450,7 +669,7 @@ mod tests {
             let base = report(vec![case(id, true, 0.4, 1000.0)]);
             let slow = report(vec![case(id, true, 0.4, 9000.0)]);
             assert_eq!(
-                compare_regression(&base, &slow, &tol, true).is_empty(),
+                compare_regression(&base, &slow, &tol, &all).is_empty(),
                 g7,
                 "{id}"
             );
