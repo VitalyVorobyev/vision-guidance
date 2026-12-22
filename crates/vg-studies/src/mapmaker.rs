@@ -412,7 +412,7 @@ mod tests {
 
         let mut mutated = base_log;
         mutated.summary.cross_track_rms_mm = 9999.0;
-        mutated.summary.yaw_rms_deg = 8888.0;
+        mutated.summary.yaw_rms_deg = Some(8888.0);
         mutated.summary.nees_mean = Some(7777.0);
         for st in &mut mutated.steps {
             st.true_world_se3_tcp.translation.vector.x += 42.0;

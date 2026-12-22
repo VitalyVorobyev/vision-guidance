@@ -701,14 +701,18 @@ pub struct TaskError {
     pub along_track_mm: f64,
     /// Signed stand-off distance error relative to desired working distance (mm).
     pub standoff_mm: f64,
-    /// Signed planar yaw error (deg).
-    pub yaw_deg: f64,
+    /// Signed yaw error about the path normal (deg). Absent where the task has no path tangent:
+    /// a full orientation error is in [`Self::pose_rot_deg`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_deg: Option<f64>,
     /// Euclidean 3D position error to desired pose (mm).
     pub pose_pos_mm: f64,
     /// Geodesic SO(3) orientation error (deg).
     pub pose_rot_deg: f64,
-    /// Normalized path completion in `[0.0, 1.0]`.
-    pub progress_frac: f64,
+    /// Share of the task completed in `[0.0, 1.0]`. Absent for tasks without an end, such as
+    /// following an object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_frac: Option<f64>,
 }
 
 /// Explicit lifecycle / recovery event emitted by hierarchical perception or safety logic.
@@ -1156,11 +1160,14 @@ pub struct RunSummary {
     /// Maximum absolute cross-track error (mm).
     pub cross_track_max_mm: f64,
     /// Planar yaw RMS error (deg).
-    pub yaw_rms_deg: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_rms_deg: Option<f64>,
     /// 95th-percentile absolute yaw error (deg).
-    pub yaw_p95_deg: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_p95_deg: Option<f64>,
     /// Maximum absolute yaw error (deg).
-    pub yaw_max_deg: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_max_deg: Option<f64>,
     /// Stand-off RMS error (mm).
     pub standoff_rms_mm: f64,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
@@ -1182,7 +1189,8 @@ pub struct RunSummary {
     /// 95th-percentile observation age (ms) on usable steps.
     pub p95_latency_ms: f64,
     /// Final normalized progress along the task path.
-    pub final_progress_frac: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_progress_frac: Option<f64>,
     /// Joint command jerk RMS across the run (rad/s^3).
     #[serde(default)]
     pub control_jerk_rms_rad_s3: f64,
@@ -1392,9 +1400,9 @@ mod tests {
                 cross_track_rms_mm: 0.0,
                 cross_track_p95_mm: 0.0,
                 cross_track_max_mm: 0.0,
-                yaw_rms_deg: 0.0,
-                yaw_p95_deg: 0.0,
-                yaw_max_deg: 0.0,
+                yaw_rms_deg: Some(0.0),
+                yaw_p95_deg: Some(0.0),
+                yaw_max_deg: Some(0.0),
                 standoff_rms_mm: 0.0,
                 settling_time_s: Some(0.01),
                 overshoot_mm: 0.0,
@@ -1405,7 +1413,7 @@ mod tests {
                 lost_steps: 0,
                 mean_latency_ms: 10.0,
                 p95_latency_ms: 10.0,
-                final_progress_frac: 1.0,
+                final_progress_frac: Some(1.0),
                 control_jerk_rms_rad_s3: 0.0,
                 along_track_speed_err_rms_mm_s: 0.0,
                 recovery_count: 0,

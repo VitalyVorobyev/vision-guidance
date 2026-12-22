@@ -81,9 +81,9 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
         e4_closed.summary.cross_track_rms_mm
     );
     assert!(
-        e4_closed.summary.yaw_rms_deg < 3.5,
+        e4_closed.summary.yaw_rms_deg.unwrap() < 3.5,
         "E4 yaw RMS {} deg >= 3.5 deg",
-        e4_closed.summary.yaw_rms_deg
+        e4_closed.summary.yaw_rms_deg.unwrap()
     );
 
     let cmp = compare_logs(&e4_open, &e4_closed);
@@ -128,7 +128,11 @@ fn progress_is_the_true_travel_along_the_contour() {
         cfg.contour.nominal_speed_m_s = 0.0;
         for seed in 0..4 {
             cfg.seed = seed;
-            let still = run_scenario(&cfg).unwrap().summary.final_progress_frac;
+            let still = run_scenario(&cfg)
+                .unwrap()
+                .summary
+                .final_progress_frac
+                .unwrap();
             assert!(
                 still < 0.01,
                 "{id:?} seed {seed}: standing still gives {still}"
@@ -161,7 +165,7 @@ fn progress_is_the_true_travel_along_the_contour() {
             (b[0] - a[0]).hypot(b[1] - a[1])
         })
         .sum();
-    let progress = log.summary.final_progress_frac;
+    let progress = log.summary.final_progress_frac.unwrap();
     let expected = travelled_mm / length_mm;
     assert!(
         (progress - expected).abs() < 0.03,

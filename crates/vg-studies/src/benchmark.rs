@@ -66,8 +66,9 @@ pub struct BenchmarkEntry {
     pub mean_cross_track_rms_mm: f64,
     /// Worst-seed peak cross-track error (mm).
     pub worst_cross_track_max_mm: f64,
-    /// Mean yaw RMS across seeds (deg).
-    pub mean_yaw_rms_deg: f64,
+    /// Mean yaw RMS across the seeds with a yaw error (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_yaw_rms_deg: Option<f64>,
     /// Mean joint jerk RMS across seeds (rad/s^3).
     pub mean_jerk_rms_rad_s3: f64,
     /// Mean observation coverage percentage across seeds.
@@ -108,7 +109,7 @@ pub fn run_benchmark_suite(
         let mut seeds = Vec::with_capacity(n);
         let mut ct_rms_sum = 0.0;
         let mut worst_max = 0.0_f64;
-        let mut yaw_rms_sum = 0.0;
+        let mut yaw_rms = Vec::new();
         let mut jerk_sum = 0.0;
         let mut cov_sum = 0.0;
         let mut total_recoveries = 0usize;
@@ -124,7 +125,7 @@ pub fn run_benchmark_suite(
             let s = &log.summary;
             ct_rms_sum += s.cross_track_rms_mm;
             worst_max = worst_max.max(s.cross_track_max_mm);
-            yaw_rms_sum += s.yaw_rms_deg;
+            yaw_rms.extend(s.yaw_rms_deg);
             jerk_sum += s.control_jerk_rms_rad_s3;
             cov_sum += s.tracking_coverage_pct;
             total_recoveries += s.recovery_count;
@@ -142,7 +143,8 @@ pub fn run_benchmark_suite(
             seeds,
             mean_cross_track_rms_mm: ct_rms_sum * inv_n,
             worst_cross_track_max_mm: worst_max,
-            mean_yaw_rms_deg: yaw_rms_sum * inv_n,
+            mean_yaw_rms_deg: (!yaw_rms.is_empty())
+                .then(|| yaw_rms.iter().sum::<f64>() / yaw_rms.len() as f64),
             mean_jerk_rms_rad_s3: jerk_sum * inv_n,
             mean_coverage_pct: cov_sum * inv_n,
             total_recoveries,
@@ -167,14 +169,15 @@ pub fn format_benchmark_markdown(report: &BenchmarkReport) -> String {
     );
     for e in &report.entries {
         out.push_str(&format!(
-            "| `{:?}` | `{}` | `{:?}` | {} | {:.3} | {:.3} | {:.3} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
+            "| `{:?}` | `{}` | `{:?}` | {} | {:.3} | {:.3} | {} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
             e.tier,
             e.scenario_id,
             e.fidelity,
             e.num_seeds_display(),
             e.mean_cross_track_rms_mm,
             e.worst_cross_track_max_mm,
-            e.mean_yaw_rms_deg,
+            e.mean_yaw_rms_deg
+                .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}")),
             e.mean_jerk_rms_rad_s3,
             e.mean_coverage_pct,
             e.total_recoveries,

@@ -571,10 +571,10 @@ impl LaserMode {
             cross_track_mm,
             along_track_mm,
             standoff_mm,
-            yaw_deg,
+            yaw_deg: Some(yaw_deg),
             pose_pos_mm: pos_3d_mm,
             pose_rot_deg,
-            progress_frac,
+            progress_frac: Some(progress_frac),
         };
         (error, normal_err_deg)
     }

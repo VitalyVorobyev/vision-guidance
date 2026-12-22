@@ -19,9 +19,9 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
     eprintln!(
         "LIT-009 BoundMPC HighSpeed-Kidney: nom_ct={:.3}mm yaw={:.2}deg vs mpc_ct={:.3}mm yaw={:.2}deg",
         nom_log.summary.cross_track_rms_mm,
-        nom_log.summary.yaw_rms_deg,
+        nom_log.summary.yaw_rms_deg.unwrap(),
         mpc_log.summary.cross_track_rms_mm,
-        mpc_log.summary.yaw_rms_deg,
+        mpc_log.summary.yaw_rms_deg.unwrap(),
     );
     assert!(
         mpc_log.summary.success,
@@ -35,10 +35,10 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
         nom_log.summary.cross_track_rms_mm
     );
     assert!(
-        mpc_log.summary.yaw_rms_deg < nom_log.summary.yaw_rms_deg,
+        mpc_log.summary.yaw_rms_deg.unwrap() < nom_log.summary.yaw_rms_deg.unwrap(),
         "BoundMPC should reduce high-speed Kidney yaw RMS ({:.2} vs {:.2})",
-        mpc_log.summary.yaw_rms_deg,
-        nom_log.summary.yaw_rms_deg
+        mpc_log.summary.yaw_rms_deg.unwrap(),
+        nom_log.summary.yaw_rms_deg.unwrap()
     );
 
     let mut bracket_nom = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
@@ -52,12 +52,13 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
     let b_mpc = run_scenario(&bracket_mpc).unwrap();
     eprintln!(
         "LIT-009 BoundMPC BracketL: nom_yaw={:.2}deg vs mpc_yaw={:.2}deg",
-        b_nom.summary.yaw_rms_deg, b_mpc.summary.yaw_rms_deg,
+        b_nom.summary.yaw_rms_deg.unwrap(),
+        b_mpc.summary.yaw_rms_deg.unwrap(),
     );
     assert!(
-        b_mpc.summary.yaw_rms_deg < 0.75 * b_nom.summary.yaw_rms_deg,
+        b_mpc.summary.yaw_rms_deg.unwrap() < 0.75 * b_nom.summary.yaw_rms_deg.unwrap(),
         "BoundMPC should cut BracketL sharp-corner yaw RMS ({:.2} vs {:.2})",
-        b_mpc.summary.yaw_rms_deg,
-        b_nom.summary.yaw_rms_deg
+        b_mpc.summary.yaw_rms_deg.unwrap(),
+        b_nom.summary.yaw_rms_deg.unwrap()
     );
 }

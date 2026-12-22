@@ -1239,10 +1239,10 @@ impl ImageMode {
             cross_track_mm,
             along_track_mm: travelled_mm,
             standoff_mm,
-            yaw_deg,
+            yaw_deg: Some(yaw_deg),
             pose_pos_mm: cross_track_mm.hypot(standoff_mm),
             pose_rot_deg: yaw_deg.abs(),
-            progress_frac: (travelled_mm / path_len_mm).clamp(0.0, 1.0),
+            progress_frac: Some((travelled_mm / path_len_mm).clamp(0.0, 1.0)),
         }
     }
 }

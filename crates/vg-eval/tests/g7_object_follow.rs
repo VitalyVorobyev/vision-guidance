@@ -81,6 +81,27 @@ fn covariance_consistency_counts_each_frame_once_on_six_degrees_of_freedom() {
     assert_eq!(s.uncertainty_frame_count, n);
 }
 
+/// Following has no path to complete and no planar yaw, so neither may look like a result.
+#[test]
+fn quantities_that_do_not_exist_are_absent() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.2;
+    let json = serde_json::to_value(run(&cfg).0).unwrap();
+    let error = json["steps"][5]["error"].as_object().unwrap();
+    for key in ["yaw_deg", "progress_frac"] {
+        assert!(!error.contains_key(key), "{key} = {}", error[key]);
+    }
+    let summary = json["summary"].as_object().unwrap();
+    for key in [
+        "yaw_rms_deg",
+        "yaw_p95_deg",
+        "yaw_max_deg",
+        "final_progress_frac",
+    ] {
+        assert!(!summary.contains_key(key), "{key} = {}", summary[key]);
+    }
+}
+
 /// The mesh-derived stand-in: occluding contours of the tracker mesh, image drawn from the
 /// finer render mesh.
 #[test]
