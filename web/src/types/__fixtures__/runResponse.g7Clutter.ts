@@ -1310,7 +1310,8 @@ export default {
             -0.17847564587031617,
             -0.05441954639584645
           ],
-          "status": "tracking",
+          "reason": "Cartesian speed limit saturated",
+          "status": "limit_saturated",
           "tcp_twist_base": [
             0.06553532895426133,
             -0.10689494707961295,
@@ -1413,7 +1414,8 @@ export default {
             -0.178224215469047,
             -0.0540596334951774
           ],
-          "status": "tracking",
+          "reason": "Cartesian speed limit saturated",
+          "status": "limit_saturated",
           "tcp_twist_base": [
             0.06541120643670574,
             -0.10678792140524719,
@@ -1515,7 +1517,8 @@ export default {
             -0.14362771041938213,
             -0.11111391318750942
           ],
-          "status": "tracking",
+          "reason": "Cartesian speed limit saturated",
+          "status": "limit_saturated",
           "tcp_twist_base": [
             0.04568178953970271,
             -0.0908371402640529,
@@ -1633,7 +1636,8 @@ export default {
             -0.14215028014278291,
             -0.11080479399547082
           ],
-          "status": "tracking",
+          "reason": "Cartesian speed limit saturated",
+          "status": "limit_saturated",
           "tcp_twist_base": [
             0.04507051211020914,
             -0.09031943653088675,
