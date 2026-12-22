@@ -17,7 +17,7 @@ Measured (release, preset seeds, `vg-cli regress`, 2026-12-08):
 | `g7_housing_turntable` (775) | turned housing (mesh-derived), 10 mm/s, 10°/s, 4° wobble, 10 s, 0.45 m stand-off | 0.208 mm / 0.198° | 0.408 mm | 0.158 mm / 0.058° | 0.22 | lock 0.0 s, 0 lost, 0 FOV exits; see *Mesh-derived workpieces* |
 
 - **Feedforward is the mechanism.** `vg-cli study g7-feedforward --seeds 10` (base seed 771, stride 7919; seeded placement ±20 mm / ±30° plus render noise, both arms identical): feedforward wins **10/10** (sign test `p = 0.0020`); follow RMS at the workpiece 7.588 mm [7.585, 7.592] without and 0.235 mm [0.210, 0.259] with feedforward, mean paired margin +7.354 mm [+7.326, +7.382]; 10/10 pass the gates with feedforward (one-sided 95 % lower bound 78.7 %), 0/10 without.
-  - **Re-run with the placement hidden from the run (`H35`, 2026-12-22, `--seeds 30`, tier B lit).** Until then the search box and the start camera were centred on the part's true start pose. Now the run is told only the station and the part lies up to ±20 mm / ±30° from it. Feedforward wins **30/30** (sign test `p = 1.9e-9`); follow RMS 7.588 mm [7.582, 7.594] without and 0.247 mm [0.233, 0.261] with feedforward, mean paired margin +7.341 mm [+7.322, +7.360]; 30/30 pass the gates with feedforward (lower bound 91.7 %), 0/30 without; every trial locks on and no frame is lost afterwards. The conclusion stands. Latency, servo lag and calibration error are still zero (`F43`).
+  - **Re-run with the placement hidden from the run (`H35`, 2026-12-22, `--seeds 30`, tier B lit).** Until then the search box and the start camera were centred on the part's true start pose. Now the run is told only the station and the part lies up to ±20 mm / ±30° from it. Feedforward wins **30/30** (sign test `p = 1.9e-9`); follow RMS 7.588 mm [7.582, 7.594] without and 0.247 mm [0.233, 0.261] with feedforward, mean paired margin +7.341 mm [+7.322, +7.360]; 30/30 pass the gates with feedforward (lower bound 91.7 %), 0/30 without; every trial locks on and no frame is lost afterwards. The conclusion stands. Latency, servo lag and calibration error are zero here; see *G7 with real timing and robot errors*.
 - **Tracking from a 3 mm / 3° prior** (static, one seed): dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003°. Mean NEES over 24 noise seeds 4.0 (dome), 6.8 (snowflake).
 - **Cold start.** `vg-cli g7-cold-start <scenario> --trials 50` (seeds 6700–6749, placement ±25 mm and any yaw, one image from the start camera over the station; right = within 1.5 mm / 1.0°): snowflake **49/50 right, 1 ambiguous, 0 confidently wrong** (right rate [89.5, 99.6] %); dome **47/50 right, 3 ambiguous, 0 wrong** ([83.8, 97.9] %). One-sided 95 % bound on the confidently-wrong rate ≤ 5.1 % for each workpiece. The mesh-derived `turned_housing`: 50/50 right, 0 ambiguous, 0 confidently wrong, with the weak-yaw search (13 confidently wrong by 2–11° in yaw without it; see *Mesh-derived workpieces*).
 - **Detection evidence in the log** (`2026-12-08`). Each step that ran a cold-start detection carries `object_pose.detect` (`ObjectDetectEvidence`): up to `DETECT_CANDIDATES = 4` mutually distinct refined hypotheses best first (`est_world_se3_object` in the assumed world, `score`, `inlier_ratio`, `misses` = unexplained model edges), `margin_misses` (runner-up minus best; absent without a runner-up), `min_margin_misses` (the tracker's `ambiguity_min_miss_gap`), `ambiguous` and `hypotheses` (tried). The hypotheses' outlines (at most 120 segments each) are on that step's eye-in-hand overlay, labelled `candidate_<rank>`. All of it comes from perception; none of it is truth. Adding it changed the golden log hashes of the four G7 presets only; every other hash and every `regress` baseline metric are unchanged.
@@ -25,6 +25,50 @@ Measured (release, preset seeds, `vg-cli regress`, 2026-12-08):
 - **Camera-side error** (true camera vs true goal camera position) is larger because it multiplies any object rotation error by the 0.32 m stand-off.
 - **Studio Understand stage** (`2026-12-08`, looked at in a browser, not measured). Cluttered runs (`object_follow.scene`) get a fourth strip cell, `Understand`, first: source (classical search, simulated proposals, or `provider model_version` with the licence as a badge and on hover), modelled latency, hypotheses and any non-found outcome; and a verdict chip, `right part` / `wrong part` / `right part, wrong pose` / `ambiguous` / `not found` with the error to the target, from `object_follow.scene.score` (truth, used for scoring only). The wrist survey frame is held until the result arrived plus 1 s (`UNDERSTAND_HOLD_S`; the viewer requests the survey step's frame meanwhile) and shows each proposal from the step's `scene` record: outline (polygon, else box), label, confidence and verdict, or the whole-frame search of the classical source. 3D: `ObjectAssetWire.extra_instances` drawn at their static poses with `scale` and a tinted copy of the cached GLB (`instanceTint`: ×0.5 muted, the brighter twin ×(1 + 3·(albedo − 1)) = ×2.5, an exaggeration so it reads at a glance), the true target's plate outlined in pink, a "survey · looking down" tag on the camera while the survey frame is held, and the other showcase's camera path (same seed) as an orange ghost once both have run (`sceneCounterpart`, a hint row until then). The server's `proposal_chosen` / `proposal_rejected` overlay boxes are not drawn (the record has the verdicts). Pure logic in `g7Story.ts` / `frameOverlay.ts` with unit tests; `bun run test:e2e` runs both showcases and checks the cell and the chip (this seed: classical `wrong part`, proposals `right part`). Distractors without a GLB fall back to the target's tracking edges (same asset) or a plain block.
 - **Caveats.** The image is drawn from the same simplified CAD model the tracker uses, so tier B overstates real tracking accuracy (tier C GLB renders are the follow-up). The dome filter NEES (0.54) is conservative. The tracker has a cast-shadow bias that grows at oblique views (below about 72° elevation); G7 goals look down at 80°. The preset table is one seed per preset; the feedforward and cold-start studies are multi-seed.
+
+## G7 with real timing and robot errors (2026-12-22, `F43`)
+
+Gates and error sizes were committed before the run: [`honest-robustness-preregistration.md`](../../research/honest-robustness-preregistration.md). `vg-cli study g7-realistic --seeds 20` (base 43000, tier B lit, release). Every seed draws the part's placement (±20 mm, ±30°) and the robot's errors. The controller knows neither and was not tuned.
+
+- **Latency:** 33 ± 4 ms from exposure to command.
+- **Servo lag:** 35 ms time constant, two steps of command delay, 0.15 mrad joint noise.
+- **Robot error** (one sigma per axis, from the two arms in [real-robot.md](real-robot.md)): KUKA 0.57 mrad per joint, 0.56 mm and 0.51 mrad hand-eye. DS8 1.20 mrad, 2.1 mm and 1.08 mrad.
+
+| Arm | Dome: follow RMS | Dome: estimate RMS | Dome: NEES | Housing: follow RMS | Housing: estimate RMS | Housing: NEES |
+|---|---:|---:|---:|---:|---:|---:|
+| ideal | 0.230 mm / 0.24° | 0.141 mm / 0.15° | 0.59 | 0.221 mm / 0.20° | 0.159 mm / 0.06° | 0.22 |
+| latency | 0.251 / 0.35 | 0.139 / 0.15 | 0.17 | 0.229 / 0.33 | 0.158 / 0.06 | 0.07 |
+| servo lag | 0.351 / 0.41 | 0.201 / 0.16 | 0.72 | 0.395 / 0.37 | 0.220 / 0.06 | 0.30 |
+| robot error, KUKA | 0.230 / 0.24 | 1.188 / 0.17 | 6.68 | 0.222 / 0.20 | 1.242 / 0.11 | 5.70 |
+| robot error, DS8 | 0.232 / 0.24 | 3.667 / 0.24 | 56.3 | 0.224 / 0.20 | 3.747 / 0.20 | 48.9 |
+| all, KUKA | 0.380 / 0.54 | 1.208 / 0.18 | 2.29 | 0.415 / 0.50 | 1.264 / 0.12 | 2.04 |
+| **all, DS8** | **0.383 / 0.54** | **3.673 / 0.25** | **19.3** | **0.418 / 0.50** | **3.756 / 0.21** | **17.2** |
+| all, DS8, no feedforward | 7.611 / 3.91 | 3.673 / 0.26 | 19.3 | 5.551 / 5.56 | 3.750 / 0.22 | 17.3 |
+
+| Gate (per part, 20 trials) | Dome | Housing |
+|---|---|---|
+| G1 follow within 1.0 mm / 0.6° in ≥ 18, KUKA and DS8 | **pass**, 20 and 20; largest 0.44 mm / 0.55° | **pass**, 20 and 20; largest 0.50 mm / 0.51° |
+| G2 feedforward better in ≥ 16 (DS8) | **pass**, 20 | **pass**, 20 |
+| G3 estimate within 0.8 mm in ≥ 18 (DS8) | **fail**, 0 | **fail**, 0 |
+| G4 mean NEES < 12 (DS8) | **fail**, 19.3 | **fail**, 17.2 |
+| G5 no stop, always locked on, all eight arms | **pass** | **pass** |
+
+- **Following survives real robot errors.** The camera measures the part relative to itself, so a constant robot or hand-eye error cancels. Servo lag costs the most. All errors together raise the follow error from 0.22–0.23 mm to 0.38–0.42 mm. Rotation comes close to its limit: 0.54° on average against 0.6°.
+- **The part's position in the robot's frame does not survive them.** It is off by 1.2 mm (KUKA) and 3.7 mm (DS8). For KUKA the filter's covariance still covers the error. For DS8 its variance is about three times too small (`F46`). Do not use this estimate to send the robot to the part without looking, or to hand the pose to another robot.
+- The prediction was right on every point except one: G1 was expected to be at risk for the dome, and it holds.
+- **Not tested:** motion blur (the 3D renderer has none), errors that depend on load or temperature, lens errors, and a clock error between camera and robot.
+
+### Cold start on fresh seeds (`H42`)
+
+`vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`: placement ±25 mm, any yaw, seeds not used before.
+
+| Part | Right | Ambiguous | Confidently wrong |
+|---|---:|---:|---:|
+| `dome_fixture` | 185 | 15 | 0 |
+| `bead_snowflake` | 194 | 6 | 0 |
+| `turned_housing` | 198 | 2 | 0 |
+
+Both gates hold: no part was confidently wrong (one-sided 95 % bound 1.3 % each), and the housing was right in at least 190 of 200. The dome is ambiguous in 7.5 % of the views; the run then holds and looks again.
 
 ## G7 on a static camera: camera-generic perception (tier B, backlog `C24`)
 

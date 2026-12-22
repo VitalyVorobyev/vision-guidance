@@ -123,20 +123,20 @@ no evidence tier applies to the time itself, and the image is tier B):
 | `snowflake_cold` (includes the five near-symmetric copies) | 61.5 ms |
 | `housing_cold` (contours per yaw hypothesis; before the weak-yaw and tolerance work: 136.5 ms) | 217 ms, on a busier machine |
 
-**How often is it right?** `vg-cli g7-cold-start <scenario> --trials 50` places the part
-at 50 seeded random positions (seeds 6700 to 6749, within $\pm 25$ mm, any yaw) and
+**How often is it right?** `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`
+places the part at 200 seeded random positions (within $\pm 25$ mm, any yaw) and
 takes one image from the start camera. *Right* means within 1.5 mm and 1.0°. **Tier B,
-N = 50 per part:**
+N = 200 per part**, on seeds not used during development:
 
 | Part | Right | Ambiguous | Confidently wrong | One-sided 95 % bound on confidently wrong |
 |---|---:|---:|---:|---:|
-| `bead_snowflake` | 49 | 1 | 0 | 5.1 % |
-| `dome_fixture` | 47 | 3 | 0 | 5.1 % |
-| `turned_housing` | 50 | 0 | 0 | 5.1 % |
+| `bead_snowflake` | 194 | 6 | 0 | 1.3 % |
+| `dome_fixture` | 185 | 15 | 0 | 1.3 % |
+| `turned_housing` | 198 | 2 | 0 | 1.3 % |
 
-The bound is the Wilson upper limit for zero events in 50 trials, $z^{2}/(N + z^{2})$ with
-$z = 1.645$. It is what 50 trials can support; it is not a measured rate of zero. The
-housing row is the instructive one: with the closer yaw search switched off it had 37
+The bound is the Wilson upper limit for zero events in 200 trials, $z^{2}/(N + z^{2})$ with
+$z = 1.645$. It is what 200 trials can support; it is not a measured rate of zero. The
+housing row is the instructive one: in an earlier run of 50 trials without the closer yaw search it had 37
 right and **13 confidently wrong**, all within 0.3 mm of the right position and 2° to
 11° off in yaw. A body of revolution fits a slightly wrong yaw almost as well as the
 right one, and the tracker's search radius does not reach the details that would correct
@@ -501,6 +501,14 @@ the search picks the brighter twin and the robot follows the wrong part with a
 confident pose. It is kept as a negative result, like the calibration-mismatch case of
 chapter 5. Other seeds of that preset are ambiguous and hold at the survey pose. Each
 row is a single seed, an illustration of a mechanism, not a statistic.
+
+**With the errors of a real robot.** These presets have no latency, servo lag or
+calibration error. The study `g7-realistic` adds them, with sizes taken from two real arms
+(**tier B, N = 20 per arm**, pre-registered). The follow error rises from 0.22–0.23 mm to
+0.38–0.42 mm: the camera sees the part relative to itself, so a constant robot or hand-eye
+error cancels. The estimated position *in the robot's frame* has no such protection. It is
+off by 1.2 mm on the better arm and 3.7 mm on the worse one, and there the filter's variance
+is about three times too small (backlog `F46`).
 
 ## A static camera guides the robot
 

@@ -35,9 +35,9 @@ Wall-clock figures: tier B wall times are release-build figures from this re-mea
 A critical review found the following. Each is queued in [`BACKLOG.md`](../BACKLOG.md); the tables in `results/` predate the fixes.
 
 - **The edge tracker does not notice when its window passes a corner (`F50`).** Found on real images: 284 sides reported valid were more than 2 px off.
-- **G7 timing and calibration are ideal (`F43`).** The presets use zero latency, zero servo lag, zero calibration error and zero exposure blur.
-- **Some "N seeds" are one scene (`H42`).** The dynamic-estimator, stereo-glare, polarisation and BoundMPC studies change only the noise seed. Their p-values describe image noise, not a population of parts or motions.
-- **The turned-housing 50/50 is not held out (`H42`).** It was measured on seeds 6700–6749, the seeds that exposed the 13/50 failures it fixed.
+- **The G7 presets use ideal timing and calibration.** With latency, servo lag and the errors of two real arms, following still holds (0.38 to 0.42 mm). The part's position in the robot's frame does not: it is off by 1.2 mm (KUKA) and 3.7 mm (DS8) ([object-following.md](results/object-following.md)). Exposure blur is not modelled.
+- **Older multi-seed tables are one scene with many noise draws.** On new scenes per seed the delay filter (sinusoid) and cross-polarisation hold. The delay filter at constant speed and BoundMPC miss their gates. Wrist stereo under glare holds after a defect was fixed (`H50`) ([contour.md](results/contour.md)).
+- **The follower often loses parts that move at constant speed (`F52`).** 11 of 30 new scenes end in a stop, even with the delay filter. Most of them have corners; the cause is not confirmed.
 - **Open controller defects (`H43`–`H49`, `F44`–`F46`)** are listed in the backlog with the presets they affect.
 - **The mono arm of stereo pose reach is a weak baseline (`F48`).** The part is raised 60 mm and tilted, which the mono estimator assumes away.
 

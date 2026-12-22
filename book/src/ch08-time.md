@@ -476,7 +476,7 @@ scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450
   cross_track: rms=0.1209mm p95=0.3600mm max=0.5494mm | yaw: rms=0.8576deg max=1.2834deg | standoff_rms=0.0016mm
 ```
 
-`vg-cli run <scenario> --estimator on|off` switches the delay filter directly (`H26`), and `vg-cli study dynamic-estimator` runs 10 paired seeds (`H9–H10` updated):
+`vg-cli run <scenario> --estimator on|off` switches the delay filter directly (`H26`), and `vg-cli study dynamic-estimator` compares both over many seeds, each with its own part and motion (results in chapter 14):
 
 ```bash
 vg-cli run e3_dynamic_constant_velocity --estimator off
@@ -490,7 +490,7 @@ E3 const vel: EKF ct_rms=0.121mm yaw=0.86deg | No-EKF ct_rms=0.876mm yaw=0.73deg
 
 *Figure 8.2 — Following a moving part. Tier B, scenario
 `e3_dynamic_constant_velocity`, seed 301, one run each; the second run has
-`use_delay_filter = false` (`--estimator off`). Earlier figure plots the pre-M1 curve; M1 re-measured 0.121 mm against 0.876 mm RMS (`7.24×`, and 10/10 wins on `vg-cli study dynamic-estimator`).*
+`use_delay_filter = false` (`--estimator off`). Earlier figure plots the pre-M1 curve; M1 re-measured 0.121 mm against 0.876 mm RMS (`7.24×`, and 10/10 wins on this one scene).*
 
 Without the estimator the error is the lag of equation (7.7). The part moves at
 9.4 mm/s; with a lateral gain of 5 s⁻¹ the lag is at most $9.4/5 = 1.9$ mm, when the

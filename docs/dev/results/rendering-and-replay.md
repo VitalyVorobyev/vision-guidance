@@ -39,6 +39,7 @@ Backed by shared `calib-light-physics` (`VitalyVorobyev/calib-light#18`, `d9c4e3
 | `cross_polarized` | 10/10 (78.7%) | **0.480** [0.479, 0.481] | 2.92 | **0.284** | **0.004** | 459.3 | 0.015 | 100.0 [99.6, 100.0] | 96.00 |
 
 - **`cross_polarized vs unpolarized` (`N = 10`):** Cross-polarization wins **10/10 seeds** (two-sided exact sign test `p = 0.0020`), mean margin **+2.436 mm** (95% CI `[+2.432, +2.441] mm`).
+- **With a new part, pose and glare per seed (`N = 20`, 2026-12-22):** cross-polarisation tracks in 20 of 20 scenes with 0.340 mm mean RMS; without it no run starts ([contour.md](contour.md), S5).
 
 ## Offline Blender 5.2.2 LTS Cycles Tier C vs. Tier B Benchmark (`R2` / `T6`, `SIM-0011`)
 
