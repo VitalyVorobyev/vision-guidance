@@ -537,10 +537,10 @@ pub struct FrameResponse {
     pub overlay: OverlaySnapshot2D,
 }
 
-/// Request payload for `POST /api/run-config` and `POST /api/preview-scene`.
+/// Request payload for `POST /api/run-config`, `/api/preview-scene` and `/api/read-config`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ConfigPayloadRequest {
-    /// Complete validated simulation configuration.
+    /// The configuration as sent: well-formed, but not yet validated.
     pub config: ScenarioConfig,
 }
 

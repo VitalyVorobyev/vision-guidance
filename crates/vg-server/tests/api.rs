@@ -1443,6 +1443,8 @@ async fn post_raw(
 async fn malformed_bodies_are_refused_with_the_json_error_shape() {
     let app = build_router(AppState::new(), None);
     let json = Some("application/json");
+    // Above axum's default limit of 2 MB.
+    let too_large = format!("\"{}\"", "x".repeat(3_000_000));
     for uri in [
         "/api/run",
         "/api/run-config",
@@ -1461,14 +1463,16 @@ async fn malformed_bodies_are_refused_with_the_json_error_shape() {
             (json, "{ not json", StatusCode::BAD_REQUEST),
             (json, "3", StatusCode::UNPROCESSABLE_ENTITY),
             (None, "{}", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            (json, too_large.as_str(), StatusCode::PAYLOAD_TOO_LARGE),
         ] {
             let (status, text) = post_raw(&app, uri, content_type, body).await;
-            assert_eq!(status, expected, "{uri} {body}: {text}");
+            let sent = &body[..body.len().min(40)];
+            assert_eq!(status, expected, "{uri} {sent}: {text}");
             let answer: Value = serde_json::from_str(&text)
-                .unwrap_or_else(|e| panic!("{uri} {body}: not JSON ({e}): {text}"));
+                .unwrap_or_else(|e| panic!("{uri} {sent}: not JSON ({e}): {text}"));
             assert!(
                 answer["error"].as_str().is_some_and(|m| !m.is_empty()),
-                "{uri} {body}: {text}"
+                "{uri} {sent}: {text}"
             );
         }
     }
@@ -1508,10 +1512,6 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
         }
     };
 
-    let (status, same) = read(preset.clone()).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(same, preset);
-
     let mut partial = preset.clone();
     let fields = partial.as_object_mut().unwrap();
     for optional in ["render", "laser", "laser_mismatch", "external_prior_mode"] {
@@ -1527,6 +1527,47 @@ async fn read_config_completes_optional_fields_and_names_a_missing_one() {
     let (status, body) = read(serde_json::json!({ "id": preset["id"] })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body["error"].as_str().unwrap().contains("missing field `"));
+}
+
+#[tokio::test]
+async fn read_config_returns_every_preset_unchanged() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios?include=regression").await;
+    let scenarios: Vec<Value> = serde_json::from_slice(&raw).unwrap();
+    assert!(scenarios.iter().any(|s| s["category"] == "regression"));
+    for scenario in scenarios {
+        let slug = scenario["slug"].as_str().unwrap();
+        let (_, raw) = get_json(&app, &format!("/api/scenarios/{slug}/config")).await;
+        let preset: Value = serde_json::from_slice(&raw).unwrap();
+        let (status, same) = post_json(
+            &app,
+            "/api/read-config",
+            serde_json::json!({ "config": preset }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{slug}");
+        assert_eq!(same, preset, "{slug}");
+    }
+}
+
+/// A run's log has no `surface_3d` when the scenario's own surface was used; the Editor opens it
+/// with the surface written out, and keeps one that is given.
+#[tokio::test]
+async fn read_config_writes_out_the_surface_of_a_laser_scenario() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e5_lap_joint_laser/config").await;
+    let preset: Value = serde_json::from_slice(&raw).unwrap();
+    let mut without = preset.clone();
+    let fields = without.as_object_mut().unwrap();
+    assert!(fields.remove("surface_3d").is_some());
+    let mut tilted = preset.clone();
+    tilted["surface_3d"]["tilt_x_deg"] = serde_json::json!(14.0);
+    for (sent, expected) in [(without, &preset), (tilted.clone(), &tilted)] {
+        let body = serde_json::json!({ "config": sent });
+        let (status, read) = post_json(&app, "/api/read-config", body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(&read, expected);
+    }
 }
 
 /// The Editor's validity badge is this answer: every rule of `ScenarioConfig::validate`, one
