@@ -6,12 +6,14 @@ use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
 use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
 
-use vg_core::{DeterministicRng, Pose2D};
+use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog, Pose2D};
 use vg_eval::run_object_follow;
 use vg_eval::run_pose_reach;
 use vg_eval::run_scenario;
 use vg_eval::{ScenarioConfig, ScenarioId};
 use vg_eval::{wilson_interval_95, wilson_lower_95_one_sided};
+
+use crate::scene_draw::{SceneSampling, draw_planar_scene};
 
 /// Available multi-seed repository studies replacing scratch programs (`C9` / `T9`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +27,8 @@ pub enum StudyKind {
     StereoGlare,
     /// Unpolarized vs cross-polarized coaxial ring light on brushed steel (`E4PhotometricMetallicGlare` vs `E4PhotometricCrossPolarized`).
     PhotometricPolarization,
-    /// Standard contour follower vs BoundMPC corridor-and-integral governor on sharp L-bracket corners (`LIT-009`, `F7`).
+    /// Standard contour follower vs BoundMPC corridor-and-integral governor at 65 mm/s on a static part (`LIT-009`, `F7`): the
+    /// preset's kidney, or a drawn part with [`SceneSampling::PerSeed`].
     BoundMpc,
     /// Unconstrained PBVS vs FOV-safe Reference Governor on wide starts (`LIT-010`, `G1`).
     FovGovernor,
@@ -40,6 +43,9 @@ pub enum StudyKind {
     /// the follow RMS it reports the estimate RMS (position and rotation), the lost frames
     /// after lock-on and the unscored trials.
     G7Photometric,
+    /// G7 dome and housing with realistic latency, servo lag, joint and hand-eye errors, one at
+    /// a time and together (`F43`, [`crate::scene_draw`]).
+    G7Realistic,
 }
 
 impl StudyKind {
@@ -57,6 +63,7 @@ impl StudyKind {
             "fov-governor" | "fov_governor" => Some(Self::FovGovernor),
             "g7-feedforward" | "g7_feedforward" => Some(Self::G7Feedforward),
             "g7-photometric" | "g7_photometric" => Some(Self::G7Photometric),
+            "g7-realistic" | "g7_realistic" => Some(Self::G7Realistic),
             _ => None,
         }
     }
@@ -73,6 +80,7 @@ impl StudyKind {
             Self::FovGovernor => "fov-governor",
             Self::G7Feedforward => "g7-feedforward",
             Self::G7Photometric => "g7-photometric",
+            Self::G7Realistic => "g7-realistic",
         }
     }
 }
@@ -90,6 +98,10 @@ pub struct StudyConfig {
     pub seed_stride: u64,
     /// Tier B shading model (`Lit` is current ADR 0012 default).
     pub shading: Shading,
+    /// Scenes of the contour studies (dynamic estimator, stereo glare, polarisation, BoundMPC).
+    /// The other studies draw the start pose or the placement per seed in any case.
+    #[serde(default)]
+    pub scenes: SceneSampling,
 }
 
 impl StudyConfig {
@@ -105,6 +117,7 @@ impl StudyConfig {
             StudyKind::FovGovernor => 705,
             StudyKind::G7Feedforward => 771,
             StudyKind::G7Photometric => 775,
+            StudyKind::G7Realistic => 43_000,
         }
     }
 }
@@ -220,8 +233,8 @@ pub struct StudyArmSummary {
     /// Object follow: trials that never locked on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_locked: Option<usize>,
-    /// Object follow: trials without a follow error to score (never locked on, or no frame
-    /// in the steady window). Their errors are infinite: they lose every paired comparison
+    /// Trials without an error to score. Object follow: never locked on, or no frame in the
+    /// steady window. Contour on a drawn scene: stopped, or too little of the contour. Their errors are infinite: they lose every paired comparison
     /// and are left out of the means.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unscored: Option<usize>,
@@ -276,7 +289,7 @@ pub struct StudyReport {
     pub comparisons: Vec<PairedStudyComparison>,
 }
 
-struct TrialAgg {
+pub(crate) struct TrialAgg {
     passed: bool,
     ct_rms: f64,
     yaw_rms: f64,
@@ -289,6 +302,8 @@ struct TrialAgg {
     covered_frames: usize,
     total_frames: usize,
     wall_ms: f64,
+    /// The controller latched `Stopped`.
+    stopped: bool,
     /// Object follow only.
     object: Option<ObjectTrialExtra>,
 }
@@ -303,7 +318,30 @@ struct ObjectTrialExtra {
     locked: bool,
 }
 
-fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
+impl TrialAgg {
+    /// RMS position error of the object estimate (mm); infinite when there is none.
+    pub(crate) fn estimate_mm(&self) -> f64 {
+        self.object.map_or(f64::INFINITY, |o| o.est_rms_mm)
+    }
+}
+
+/// One contour trial on the scene of `scenes`. On a drawn scene a run that latched a stop or
+/// covered less than [`MIN_SCORED_PROGRESS`] of the contour has no error to score: it would
+/// otherwise win with the short stretch it managed.
+fn eval_contour_trial(mut cfg: ScenarioConfig, scenes: SceneSampling) -> Result<TrialAgg> {
+    if scenes == SceneSampling::Fixed {
+        return eval_trial(&cfg);
+    }
+    draw_planar_scene(&mut cfg);
+    let mut t = eval_trial(&cfg)?;
+    if t.stopped || t.progress < MIN_SCORED_PROGRESS {
+        t.ct_rms = f64::INFINITY;
+        t.yaw_rms = f64::INFINITY;
+    }
+    Ok(t)
+}
+
+pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
     if cfg.object_follow.is_some() {
         // Error columns: steady follow RMS at the workpiece (mm, deg); NEES of the filter.
         let out = run_object_follow(cfg)?;
@@ -334,6 +372,7 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
+            stopped: r.stopped,
             object: Some(ObjectTrialExtra {
                 est_rms_mm,
                 est_rms_deg,
@@ -371,6 +410,7 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
+            stopped: latched_stop(&out.log),
             object: None,
         });
     }
@@ -404,11 +444,18 @@ fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         covered_frames: k_cov,
         total_frames: n_frames,
         wall_ms: s.total_wall_time_ms,
+        stopped: latched_stop(&log),
         object: None,
     })
 }
 
-fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSummary {
+fn latched_stop(log: &ExperimentLog) -> bool {
+    log.steps
+        .iter()
+        .any(|s| s.command.status == ControllerStatus::Stopped)
+}
+
+pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSummary {
     let n = trials.len();
     let pass_count = trials.iter().filter(|t| t.passed).count();
     // Means over the scored trials (an unscored object-follow trial has infinite errors).
@@ -469,13 +516,12 @@ fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSumma
         never_locked: object
             .as_ref()
             .map(|o| o.iter().filter(|e| !e.locked).count()),
-        unscored: object
-            .as_ref()
-            .map(|_| trials.iter().filter(|t| !t.ct_rms.is_finite()).count()),
+        unscored: Some(trials.iter().filter(|t| !t.ct_rms.is_finite()).count())
+            .filter(|n| *n > 0 || object.is_some()),
     }
 }
 
-fn pair_arms(
+pub(crate) fn pair_arms(
     label: impl Into<String>,
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
@@ -486,7 +532,7 @@ fn pair_arms(
 /// [`pair_arms`] on another per-trial error, in `unit`. An infinite error (an unscored trial)
 /// loses to any finite one and ties another infinite one; such pairs are left out of the
 /// mean margin.
-fn pair_arms_by(
+pub(crate) fn pair_arms_by(
     label: impl Into<String>,
     baseline: &[TrialAgg],
     candidate: &[TrialAgg],
@@ -549,8 +595,8 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     on.render.shading = cfg.shading;
                     on.contour.use_delay_filter = true;
-                    off_trials.push(eval_trial(&off)?);
-                    on_trials.push(eval_trial(&on)?);
+                    off_trials.push(eval_contour_trial(off, cfg.scenes)?);
+                    on_trials.push(eval_contour_trial(on, cfg.scenes)?);
                 }
                 arms.push(summarize_arm(
                     format!("{}:filter_off", id.slug()),
@@ -623,8 +669,11 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     c.stereo_rig = rig;
                     c
                 };
-                fixed_trials.push(eval_trial(&make(StereoRigMode::Mono))?);
-                wrist_trials.push(eval_trial(&make(StereoRigMode::WristStereo))?);
+                fixed_trials.push(eval_contour_trial(make(StereoRigMode::Mono), cfg.scenes)?);
+                wrist_trials.push(eval_contour_trial(
+                    make(StereoRigMode::WristStereo),
+                    cfg.scenes,
+                )?);
             }
             Ok(StudyReport {
                 config: *cfg,
@@ -653,8 +702,14 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     c.render.photometric.polarization = pol;
                     c
                 };
-                unpol_trials.push(eval_trial(&make(PhotometricPolarization::Unpolarized))?);
-                cross_trials.push(eval_trial(&make(PhotometricPolarization::CrossPolarized))?);
+                unpol_trials.push(eval_contour_trial(
+                    make(PhotometricPolarization::Unpolarized),
+                    cfg.scenes,
+                )?);
+                cross_trials.push(eval_contour_trial(
+                    make(PhotometricPolarization::CrossPolarized),
+                    cfg.scenes,
+                )?);
             }
             Ok(StudyReport {
                 config: *cfg,
@@ -690,8 +745,8 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     }
                     c
                 };
-                nom_trials.push(eval_trial(&make(false))?);
-                mpc_trials.push(eval_trial(&make(true))?);
+                nom_trials.push(eval_contour_trial(make(false), cfg.scenes)?);
+                mpc_trials.push(eval_contour_trial(make(true), cfg.scenes)?);
             }
             Ok(StudyReport {
                 config: *cfg,
@@ -789,6 +844,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                 )],
             })
         }
+        StudyKind::G7Realistic => crate::g7_realistic::run(cfg),
         StudyKind::G7Photometric => {
             // Arms: the lit and photometric presets, and three isolation arms on the lit
             // preset: the photometric preset's lens PSF, noise matched to the photometric
@@ -890,6 +946,9 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
     }
 }
 
+/// Least share of the contour a drawn scene's run must cover to be scored (the presets' gate).
+const MIN_SCORED_PROGRESS: f64 = 0.15;
+
 /// Gaussian noise (DN) of the `g7-photometric` isolation arms: the photometric sensor's noise
 /// on the part at the preset's 0.4 ms exposure (about 48 grey levels, 6.2 ke⁻: shot noise
 /// 79 e⁻ and read noise 3.1 e⁻ at 129 e⁻ per level, 0.61 levels; the lit preset adds 2.0).
@@ -909,9 +968,13 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
         format!("{:?}", r.config.shading)
     };
     out.push_str(&format!(
-        "Study: `{}` | Tier B ({}) | N={} (base_seed={}, stride={})\n\n",
+        "Study: `{}` | Tier B ({}){} | N={} (base_seed={}, stride={})\n\n",
         r.config.kind.slug(),
         shading,
+        match r.config.scenes {
+            SceneSampling::Fixed => "",
+            SceneSampling::PerSeed => " | new scene per seed",
+        },
         r.config.seeds,
         r.config.base_seed,
         r.config.seed_stride
@@ -977,6 +1040,19 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             "\nUnscored: never locked on or no frame in the steady window; errors infinite (a loss in every pair), left out of the means.\n",
         );
     }
+    let unscored: Vec<String> = r
+        .arms
+        .iter()
+        .filter(|a| a.never_locked.is_none())
+        .filter_map(|a| Some(format!("`{}` {}/{}", a.label, a.unscored?, a.trials)))
+        .collect();
+    if !unscored.is_empty() {
+        out.push_str(&format!(
+            "\nUnscored (stopped, or under {:.0} % of the contour; a loss in every pair, left out of the means): {}\n",
+            100.0 * MIN_SCORED_PROGRESS,
+            unscored.join(", ")
+        ));
+    }
     if !r.comparisons.is_empty() {
         out.push_str("\nPaired comparisons (positive margin = candidate lower error):\n");
         for c in &r.comparisons {
@@ -1040,6 +1116,7 @@ mod tests {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: 1.0,
+            stopped: false,
             object: Some(ObjectTrialExtra {
                 est_rms_mm: ct,
                 est_rms_deg: deg,
@@ -1058,6 +1135,7 @@ mod tests {
                 base_seed: 1,
                 seed_stride: 1,
                 shading: Shading::Lit,
+                scenes: SceneSampling::Fixed,
             },
             arms,
             comparisons,

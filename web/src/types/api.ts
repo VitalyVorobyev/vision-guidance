@@ -1501,6 +1501,8 @@ export interface ScenarioConfig {
     eih_dy_mm: number;
     eih_dz_mm: number;
     eih_dyaw_deg: number;
+    /** Hand-eye tilt error about the camera's X and Y (deg); absent when zero. */
+    eih_dtilt_deg?: [number, number];
   };
   actuator: {
     velocity_scale: number;

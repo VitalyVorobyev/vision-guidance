@@ -77,6 +77,7 @@ impl ScenarioConfig {
         let m = &self.calibration_mismatch;
         if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
             .iter()
+            .chain(&m.eih_dtilt_deg)
             .all(|v| v.is_finite())
         {
             errors.push("calibration_mismatch entries must be finite".to_owned());
