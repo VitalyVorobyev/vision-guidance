@@ -1,5 +1,9 @@
 use vg_core::{ControllerStatus, RecoveryEventKind};
-use vg_eval::{LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario};
+use vg_eval::{
+    LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario,
+    with_editable_fields,
+};
+use vg_sim::Surface3D;
 
 #[test]
 fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_normal_flips() {
@@ -358,4 +362,46 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
         nom_res < 1.5,
         "expected nominal cross-sensor residual < 1.5 px, got {nom_res:.2}"
     );
+}
+
+/// Steps and summary of a run as JSON, without the host's wall-clock times.
+fn simulated_result(cfg: &ScenarioConfig) -> serde_json::Value {
+    fn drop_wall_times(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                map.retain(|key, _| !key.contains("wall"));
+                map.values_mut().for_each(drop_wall_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(drop_wall_times),
+            _ => {}
+        }
+    }
+    let log = run_scenario(cfg).unwrap();
+    let mut result = serde_json::json!({ "steps": log.steps, "summary": log.summary });
+    drop_wall_times(&mut result);
+    result
+}
+
+/// The Editor gets a laser scenario with its surface written out, so that must not change the run.
+#[test]
+fn e5_run_is_the_same_with_its_surface_written_out() {
+    let mut preset = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
+    preset.duration_s = 0.4;
+    assert!(preset.surface_3d.is_none());
+    let mut written_out = with_editable_fields(preset.clone()).unwrap();
+    assert!(written_out.surface_3d.is_some());
+
+    let expected = simulated_result(&preset);
+    assert!(!expected["steps"].as_array().unwrap().is_empty());
+    assert!(
+        simulated_result(&written_out) == expected,
+        "writing the surface out changed the run"
+    );
+
+    // The comparison notices another surface.
+    let Some(Surface3D::LapJointSeam { tilt_x_deg, .. }) = &mut written_out.surface_3d else {
+        panic!("a lap joint scenario has a lap joint surface");
+    };
+    *tilt_x_deg += 1.0;
+    assert!(simulated_result(&written_out) != expected);
 }
