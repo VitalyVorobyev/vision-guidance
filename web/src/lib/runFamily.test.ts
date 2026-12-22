@@ -21,13 +21,13 @@ describe("scenarioFamily", () => {
     expect(staticCameraScenario("g8_static_measure")).toBe(true);
     expect(staticCameraScenario("custom", { experiment: "G8" })).toBe(true);
     expect(staticCameraScenario("g7_dome_conveyor_wobble", { experiment: "G7" })).toBe(false);
-    expect(configFamily({ id: "g8_static_guide" })).toBe("object_follow");
   });
 });
 
 describe("configFamily", () => {
-  it("reads the edited config", () => {
-    expect(configFamily({ id: "g7_dome" })).toBe("object_follow");
+  it("is the runner the server picks for the edited config", () => {
+    expect(configFamily({ id: "g8_static_guide", object_follow: {} as never })).toBe("object_follow");
+    expect(configFamily({ id: "e5_x", pose_reach: {} as never })).toBe("laser");
     expect(configFamily({ id: "mine", pose_reach: {} as never })).toBe("pose_reach");
     expect(configFamily({ id: "e5_curved_surface_seam" })).toBe("laser");
     expect(configFamily({ id: "e4_x" })).toBe("contour");

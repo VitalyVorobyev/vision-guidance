@@ -5,6 +5,7 @@
  */
 
 import type { Motion6Dof, ObjectMotion, ScenarioConfig } from "../types/api";
+import { type RunFamily, configFamily } from "./runFamily";
 
 export type SceneKind =
   /** A 3D part on a moving platform, followed or seen by a static camera. */
@@ -16,10 +17,15 @@ export type SceneKind =
   /** A flat workpiece of a chosen shape. */
   | "planar";
 
-export function sceneKind(cfg: Pick<ScenarioConfig, "object_follow" | "surface_3d" | "pose_reach">): SceneKind {
-  if (cfg.object_follow) return "object";
-  if (cfg.pose_reach) return "pose_reach";
-  return cfg.surface_3d ? "surface" : "planar";
+const SCENE_OF: Record<RunFamily, SceneKind> = {
+  object_follow: "object",
+  laser: "surface",
+  pose_reach: "pose_reach",
+  contour: "planar",
+};
+
+export function sceneKind(cfg: Pick<ScenarioConfig, "id" | "object_follow" | "pose_reach">): SceneKind {
+  return SCENE_OF[configFamily(cfg)];
 }
 
 const PLANAR_MOTIONS: readonly ObjectMotion["type"][] = ["static", "step_shift", "constant_velocity", "sinusoidal"];
@@ -29,7 +35,7 @@ const PLANAR_MOTIONS: readonly ObjectMotion["type"][] = ["static", "step_shift",
  * the table plane, and keep a 6-DoF motion that an imported configuration already has.
  */
 export function motionChoices(
-  cfg: Pick<ScenarioConfig, "object_follow" | "surface_3d" | "pose_reach" | "object_motion">,
+  cfg: Pick<ScenarioConfig, "id" | "object_follow" | "pose_reach" | "object_motion">,
 ): readonly ObjectMotion["type"][] {
   if (sceneKind(cfg) === "object") return ["rigid6_dof"];
   return cfg.object_motion.type === "rigid6_dof" ? [...PLANAR_MOTIONS, "rigid6_dof"] : PLANAR_MOTIONS;
