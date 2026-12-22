@@ -18,15 +18,11 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H47 | Seam look-ahead takes its tangent from two adjacent raw samples instead of the smoothed tangent. | control | ✱ | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
 | H48 | IBVS with its default damping reports `Converged` 13–16 mm from the goal after a pure 6° tilt. The G1 presets override the default. | control | ✱ | [#146](https://github.com/VitalyVorobyev/vision-guidance/issues/146) |
 | H49 | Small defects: a rank-1 fallback covariance in the object tracker, an improper rotation in `pbvs.rs`, an invented 8 mm width for fillet joints, and PBVS, IBVS and hybrid holds that never escalate. | control | ✱ | [#147](https://github.com/VitalyVorobyev/vision-guidance/issues/147) |
-| H57 | Stereo fuses two eyes that see different edges. | perception | ✱ | [#181](https://github.com/VitalyVorobyev/vision-guidance/issues/181) |
-| H58 | Missing calibration data is invented. | core |  | [#183](https://github.com/VitalyVorobyev/vision-guidance/issues/183) |
-| H59 | Laser watchdog reads glare as healthy. | perception |  | [#184](https://github.com/VitalyVorobyev/vision-guidance/issues/184) |
 | H60 | 3D tracking coverage uses the limit for two values. | eval | ✱ | [#185](https://github.com/VitalyVorobyev/vision-guidance/issues/185) |
 | H61 | Contour progress is the tracker's own estimate. | eval | ✱ | [#186](https://github.com/VitalyVorobyev/vision-guidance/issues/186) |
 | H62 | Watching a ceiling-stereo run changes its result. | eval | ✱ | [#187](https://github.com/VitalyVorobyev/vision-guidance/issues/187) |
 | H63 | Laser runs start from the truth and cap their noise. | eval | ✱ | [#188](https://github.com/VitalyVorobyev/vision-guidance/issues/188) |
 | H64 | Pose-reach detection error leaves out height and tilt. | eval | ✱ | [#189](https://github.com/VitalyVorobyev/vision-guidance/issues/189) |
-| H67 | Small defects: zero passes, offset validity, absolute time. | perception |  | [#192](https://github.com/VitalyVorobyev/vision-guidance/issues/192) |
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
