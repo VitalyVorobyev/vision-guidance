@@ -1,3 +1,4 @@
+use vg_core::FidelityTier;
 use vg_sim::Surface3D;
 
 use super::*;
@@ -178,6 +179,39 @@ fn validation_refuses_a_config_level_external_error_with_a_static_camera() {
     cfg.calibration_mismatch.ext_drot_deg = [0.0; 3];
     cfg.calibration_mismatch.ext_d_mm = [0.5, 0.0, 0.0];
     assert!(cfg.validate().is_err());
+}
+
+/// The tier is copied into the log, so a configuration must not name one that its runner does
+/// not produce.
+#[test]
+fn validation_refuses_a_tier_the_runner_does_not_produce() {
+    let mut laser = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    laser.fidelity = FidelityTier::Analytical;
+    let errs = laser.validate().expect_err("laser runs render images");
+    assert!(errs.iter().any(|e| e.contains("fidelity")), "{errs:?}");
+
+    for id in [ScenarioId::E0PbvsConverge, ScenarioId::G1PoseReachNominal] {
+        for tier in [
+            FidelityTier::PhysicallyRendered,
+            FidelityTier::ReplayedReal,
+            FidelityTier::LivePhysical,
+        ] {
+            let mut cfg = ScenarioConfig::preset(id);
+            cfg.fidelity = tier;
+            let errs = cfg.validate().expect_err("a simulated run is tier A or B");
+            assert!(errs.iter().any(|e| e.contains("fidelity")), "{errs:?}");
+        }
+    }
+}
+
+#[test]
+fn validation_refuses_an_impossible_image_noise() {
+    for noise in [-1.0, f64::NAN, f64::INFINITY] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+        cfg.render.noise_std_dn = noise;
+        let errs = cfg.validate().expect_err("bad noise");
+        assert!(errs.iter().any(|e| e.contains("noise_std_dn")), "{errs:?}");
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Bounds and interval checks of a [`ScenarioConfig`]: the one place a configuration is
 //! validated before it runs (presets, editor configs, CLI files and request overrides).
 
+use vg_core::FidelityTier;
 use vg_sim::Surface3D;
 
 use super::config::ScenarioConfig;
@@ -9,6 +10,16 @@ impl ScenarioConfig {
     /// Validate configuration bounds and interval consistency before running or previewing.
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
+        // The log copies the tier, so it must be the one the runner produces.
+        match self.fidelity {
+            FidelityTier::Analytical if self.id.is_e5_laser() => errors
+                .push("fidelity: laser scenarios run on tier B (synthetic_image) only".to_owned()),
+            FidelityTier::Analytical | FidelityTier::SyntheticImage => {}
+            _ => errors.push(
+                "fidelity: a simulated run is tier A (analytical) or B (synthetic_image)"
+                    .to_owned(),
+            ),
+        }
         if !self.dt_s.is_finite() || !(0.001..=0.1).contains(&self.dt_s) {
             errors.push("dt_s must be finite and within [0.001, 0.1] s".to_owned());
         }
@@ -34,6 +45,9 @@ impl ScenarioConfig {
             || !(0.0..=1.0).contains(&self.timing.random_dropout_prob)
         {
             errors.push("timing.random_dropout_prob must be within [0.0, 1.0]".to_owned());
+        }
+        if !self.render.noise_std_dn.is_finite() || self.render.noise_std_dn < 0.0 {
+            errors.push("render.noise_std_dn must be finite and >= 0".to_owned());
         }
         if let Some((start_s, end_s)) = self.render_occlusion_window
             && (!start_s.is_finite() || !end_s.is_finite() || start_s < 0.0 || end_s <= start_s)
@@ -94,7 +108,7 @@ impl ScenarioConfig {
             }
         }
         if let Some(of) = &self.object_follow {
-            if self.fidelity != vg_core::FidelityTier::SyntheticImage {
+            if self.fidelity != FidelityTier::SyntheticImage {
                 errors.push("object_follow runs on tier B (synthetic_image) only".to_owned());
             }
             if self.render.shading == vg_sim::Shading::Flat {

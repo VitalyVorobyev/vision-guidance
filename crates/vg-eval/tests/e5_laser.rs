@@ -1,7 +1,8 @@
-use vg_core::{CalibrationBridge, ControllerStatus, RecoveryEventKind};
+use vg_core::{CalibrationBridge, ControllerStatus, RecoveryEventKind, StereoRigMode};
 use vg_eval::{
-    AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario,
-    surface_for_scenario, with_editable_fields,
+    AcceptanceGate, CapturedEihFrame, LaserSensorMode, RunOptions, ScenarioConfig, ScenarioId,
+    run_laser_scenario, run_laser_scenario_with, run_scenario, surface_for_scenario,
+    with_editable_fields,
 };
 use vg_sim::{Surface3D, Workcell};
 
@@ -73,6 +74,43 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         curved.log.summary.cross_track_rms_mm.to_bits(),
         curved_b.summary.cross_track_rms_mm.to_bits()
     );
+}
+
+/// Standard deviation of the grey values of `image`.
+fn grey_std(image: &vision_metrology::Image<u8>) -> f64 {
+    let v: Vec<f64> = image.data().iter().map(|&p| f64::from(p)).collect();
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+#[test]
+fn e5_renders_the_requested_image_noise() {
+    // A covered lens is a flat image, so its spread is the sensor noise.
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    cfg.duration_s = 0.2;
+    cfg.render_occlusion_window = Some((0.0, 1.0));
+    cfg.render.noise_std_dn = 6.0;
+    let mut frames: Vec<CapturedEihFrame> = Vec::new();
+    run_laser_scenario_with(&cfg, RunOptions::with_frame_sink(&mut frames)).unwrap();
+    let std = grey_std(&frames[0].image);
+    assert!((std - 6.0).abs() < 0.2, "asked for 6 DN, rendered {std:.2}");
+
+    // The overhead views have no sink. Noise near the panel contrast (about 110 DN) moves the
+    // outline that the seam is localised from.
+    for rig in [StereoRigMode::Mono, StereoRigMode::CeilingStereo] {
+        let localised = |noise_std_dn: f64| {
+            let mut cfg = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);
+            cfg.duration_s = 0.2;
+            cfg.stereo_rig = rig;
+            cfg.render.noise_std_dn = noise_std_dn;
+            run_laser_scenario(&cfg).unwrap().log.planned_path_world_m
+        };
+        assert_ne!(
+            localised(2.0),
+            localised(30.0),
+            "{rig:?}: the overhead image noise is capped"
+        );
+    }
 }
 
 #[test]

@@ -199,7 +199,7 @@ pub(crate) fn re_render_frame(
         let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
         let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();
         let delta_inv = world_se3_delta.inverse();
-        let noise_dn = cached.cfg.render.noise_std_dn.min(3.5);
+        let noise_dn = cached.cfg.render.noise_std_dn;
         if camera == FrameCamera::Ext {
             render_surface_overhead_image(
                 surf,
