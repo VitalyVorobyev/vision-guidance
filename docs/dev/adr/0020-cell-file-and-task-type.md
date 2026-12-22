@@ -1,0 +1,49 @@
+# ADR 0020: A cell file and an explicit task type
+
+Status: accepted (2026-12-22)
+
+## Context
+
+The simulator knows one cell. `vg-sim/src/workcell.rs` holds the robot, home pose, table, both cameras, their mounts and two stereo rigs as constants. The arm's capsules are in `photometric.rs` and the link list of the 3D view in `vg-server/src/scene.rs`. Another robot or camera needs a change in Rust.
+
+The task is not explicit either. `runner_kind` infers it from a scenario ID, from optional blocks and from the fidelity tier. A user's own scenario must borrow the ID of a preset and inherits hidden behaviour with it.
+
+`Workcell` already assembles an `etendue` `SceneSpec`, a versioned format with frames, robots, rigs, cameras, lights and parts that rejects unknown fields. `etendue` ships an ABB IRB 1200 and an igus ReBeL in the robot format used here.
+
+## Decision
+
+1. **Two files with separate jobs.** The *cell file* says what the system is told about the cell. The *scenario* says what happens in it: task, part, motion, timing, seed, gate, and how the truth deviates from the cell file. A cell file never contains a true value, so it cannot leak one.
+2. **Format `vg-cell/1`**, JSON, unknown fields rejected:
+   - `scene`: an `etendue` `SceneSpec`, unchanged, so that `etendue` can open it;
+   - `roles`: which scene items are the robot, tool link, table, wrist camera, external camera, wrist and external stereo pair, and laser. Tool and table are required. The others are optional;
+   - `laser_plane` and `uncertainty`: calibration data that a scene cannot hold;
+   - `arm_capsules`: pairs of links with a radius, for shadows and later for collision checks. `etendue`'s robot manifest rejects extra fields, so they are kept here;
+   - `appearance`, table size, floor height and pedestal size.
+3. **Missing means missing.** A task that needs a role the cell lacks is rejected by validation with the name of the role. Nothing is filled in with a default camera or laser.
+4. **An explicit `task` in the scenario**: planar contour, seam, pose reach or part following. `id` becomes a free label. Behaviour now tied to an ID (open-loop E1, the E2 suite, the E5 surfaces) becomes a field. The registry stays as the list of shipped presets.
+5. **Files are found relative to the cell file.** Shipped cells are also embedded, because the browser build has no file system. The server reads cells only from one folder chosen at start and refuses paths that leave it.
+6. **The built-in cell becomes `assets/cells/ur5e-bench.json`** and is loaded like any other. `Workcell::new*` is replaced by one constructor that takes a cell and the deviations.
+
+## Steps
+
+Each step is one pull request.
+
+| Step | Change | Check |
+|---|---|---|
+| 1 | Cell type, loader, validation, the built-in cell as a file | A test compares every calibration and frame with the constants before they are deleted. Regression and golden hashes unchanged. |
+| 2 | Replace the remaining constants: capsules, link list, home pose, table size | Hashes unchanged; no robot name in non-test code outside the assets |
+| 3 | `task` field; ID-dependent behaviour becomes fields; unknown scenario fields rejected | Hashes unchanged apart from the renamed configuration fields, shown by comparing the logs without the configuration |
+| 4 | ABB IRB 1200 cell with different cameras | Pose reach, contour and part following pass gates written down before the first run |
+
+## Consequences
+
+- The scene format has one owner, `etendue`. A change there needs a new `vg-cell` version only if it breaks existing files.
+- Poses are written as translation and quaternion, which is poor for hand editing. The Editor shows millimetres and degrees.
+- **Risk on Linux.** The table position is computed today by forward kinematics at start-up, and 50 of the 52 golden hashes differ between macOS and Linux. A stored number may therefore differ from the Linux value in its last digit and change Linux hashes. This is not yet measured. If it happens, step 1 must show that no logged pose moves by more than 1 nm before new Linux hashes are recorded.
+- **Not checked.** Controllers and the resolver use the robot model's joint count, but only a six-joint arm has run. Other joint counts are out of scope here.
+
+## Alternatives
+
+- **Our own complete format.** It would repeat the parts of `SceneSpec` that already exist and lose `etendue`'s validation and viewer.
+- **Extend `SceneSpec` with roles and uncertainty.** These are guidance concepts, and every other user of `etendue` would carry them.
+- **Put the cell inside each scenario.** One change to a camera would have to be repeated in every scenario, and two scenarios could not be shown to share a cell.
