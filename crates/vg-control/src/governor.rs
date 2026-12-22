@@ -184,12 +184,7 @@ pub struct FovReferenceGovernor {
 /// Statuses under which the arm is moving on visual feedback. The resolver reports saturation
 /// and singularity damping instead of `Tracking`, and those motions need governing too.
 const fn is_servoing(status: ControllerStatus) -> bool {
-    matches!(
-        status,
-        ControllerStatus::Tracking
-            | ControllerStatus::LimitSaturated
-            | ControllerStatus::SingularityGuard
-    )
+    status.is_following() || matches!(status, ControllerStatus::SingularityGuard)
 }
 
 impl FovReferenceGovernor {

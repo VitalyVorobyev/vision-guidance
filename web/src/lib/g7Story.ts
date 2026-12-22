@@ -8,6 +8,7 @@
  */
 
 import type {
+  ControllerStatus,
   Isometry3Json,
   ObjectDetectEvidence,
   RunResponse,
@@ -31,6 +32,14 @@ export const ERROR_SCALE = 10;
 export type Vec3 = [number, number, number];
 
 export type StoryPhase = "understand" | "detect" | "track" | "follow";
+
+/**
+ * The robot follows its target, possibly slowed down to a speed limit (`ControllerStatus::is_following`
+ * in `vg-core`).
+ */
+export function isFollowing(status: ControllerStatus | undefined): boolean {
+  return status === "tracking" || status === "limit_saturated";
+}
 
 /** Per step, the index of the latest step at or before it for which `has` holds (-1: none yet). */
 function latestWhere(steps: readonly Pick<StepRecord, "object_pose">[], has: (s: Pick<StepRecord, "object_pose">) => boolean): Int32Array {
@@ -125,7 +134,7 @@ export function shownDetection(
  * the tracker is (re)detecting; `track` while the estimate is coasting or degraded, or the
  * controller is not following; `follow` otherwise. A static camera's part hidden by the
  * robot (`hidden`, G8) is expected: the tool keeps being guided on the held estimate, so that
- * is still `follow` (the "Guide" phase) while the controller tracks.
+ * is still `follow` (the "Guide" phase) while the controller follows.
  */
 export function storyPhase(
   step: Pick<StepRecord, "object_pose" | "observation" | "command"> | undefined,
@@ -136,9 +145,9 @@ export function storyPhase(
   if (understanding) return "understand";
   const phase = trackPhase(step);
   if (detectionShown || !step?.object_pose?.est_world_se3_object) return "detect";
-  if (hidden && step.command.status === "tracking") return "follow";
+  if (hidden && isFollowing(step.command.status)) return "follow";
   if (phase === "detecting" || phase === "ambiguous" || phase === "none") return "detect";
-  if (phase !== "tracked" || step.command.status !== "tracking") return "track";
+  if (phase !== "tracked" || !isFollowing(step.command.status)) return "track";
   return "follow";
 }
 
@@ -286,7 +295,7 @@ export function stripReadout(run: RunResponse, latest: Int32Array, k: number): S
   const follow: StripCell =
     staticCam && fol?.static_guide?.guide === false
       ? { value: "measure only · robot parked", colour: HOLD_COLOUR }
-      : status === "tracking"
+      : isFollowing(status)
         ? { value: `${fmt2(mm)} mm · ${fmt2(deg)}°`, colour: FOLLOW_COLOUR }
         : { value: status ?? "—", colour: HOLD_COLOUR };
 

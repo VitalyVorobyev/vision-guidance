@@ -123,8 +123,8 @@ fn e0_dropout_triggers_hold_and_prolonged_loss_latches_stop() {
         recover_log
             .steps
             .last()
-            .is_some_and(|s| s.command.status == ControllerStatus::Tracking),
-        "expected recovery back to Tracking after short dropout"
+            .is_some_and(|s| s.command.status.is_following()),
+        "expected the robot to follow again after short dropout"
     );
 
     let stop_log =

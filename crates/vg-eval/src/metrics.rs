@@ -241,7 +241,7 @@ pub fn summarize_run(
     // Planar TCP translational speed regulation error against commanded planar speed (mm/s).
     let mut speed_err_samples = Vec::new();
     for win in steps.windows(2) {
-        if win[1].command.status == ControllerStatus::Tracking {
+        if win[1].command.status.is_following() {
             let p0 = win[0].true_world_se3_tcp.translation.vector;
             let p1 = win[1].true_world_se3_tcp.translation.vector;
             let actual_mm_s = (p1.x - p0.x).hypot(p1.y - p0.y) / dt_s * 1000.0;
@@ -253,7 +253,7 @@ pub fn summarize_run(
     let along_track_speed_err_rms_mm_s = rms(&speed_err_samples);
 
     // Observation-loss recovery transitions (from an already-tracked state to Hold/lost and
-    // back to Tracking with a fresh usable observation) and verified multirate events.
+    // back to following with a fresh usable observation) and verified multirate events.
     let mut recovery_count = 0usize;
     let mut recovery_durations = Vec::new();
     let mut loss_started_s: Option<f64> = None;
@@ -292,10 +292,9 @@ pub fn summarize_run(
             if has_tracked {
                 loss_started_s.get_or_insert(s.sim_time_s);
             }
-        } else if matches!(
-            s.command.status,
-            ControllerStatus::Tracking | ControllerStatus::Converged
-        ) && s.observation.status.is_usable()
+        } else if (s.command.status.is_following()
+            || s.command.status == ControllerStatus::Converged)
+            && s.observation.status.is_usable()
             && !s.observation.is_predicted
         {
             if let Some(t0) = loss_started_s.take() {
@@ -827,5 +826,36 @@ mod tests {
         assert!(!summarize_run(&steps, 1.0, &gate).success);
         steps[4].error.progress_frac = 0.25;
         assert!(summarize_run(&steps, 1.0, &gate).success);
+    }
+
+    #[test]
+    fn a_clamped_step_counts_as_following() {
+        // The TCP moves at 100 mm/s where 80 mm/s is commanded; one outage at steps 4 and 5.
+        let run = |moving: ControllerStatus| {
+            let steps: Vec<StepRecord> = (0..10)
+                .map(|i| {
+                    let lost = i == 4 || i == 5;
+                    let (cmd, obs) = if lost {
+                        (ControllerStatus::Hold, ObservationStatus::Lost)
+                    } else {
+                        (moving, ObservationStatus::Valid)
+                    };
+                    let mut s = dummy_step(i, Some(i as u64), cmd, obs, [0.1, 0.3], [0.1, 0.5]);
+                    s.true_world_se3_tcp = Isometry3::translation(0.001 * i as f64, 0.0, 0.0);
+                    s.command.tcp_twist_base[0] = 0.08;
+                    s
+                })
+                .collect();
+            summarize_run(&steps, 1.0, &AcceptanceGate::default())
+        };
+        let (free, clamped) = (
+            run(ControllerStatus::Tracking),
+            run(ControllerStatus::LimitSaturated),
+        );
+        assert!((free.along_track_speed_err_rms_mm_s - 20.0).abs() < 1e-9);
+        assert!((clamped.along_track_speed_err_rms_mm_s - 20.0).abs() < 1e-9);
+        assert_eq!((free.recovery_count, clamped.recovery_count), (1, 1));
+        // Only this one asks whether the command was limited.
+        assert!(free.saturation_fraction == 0.0 && clamped.saturation_fraction > 0.5);
     }
 }

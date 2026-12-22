@@ -222,7 +222,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 &self.model,
             ),
         };
-        if !in_view && command.status == ControllerStatus::Tracking {
+        if !in_view && command.status.is_following() {
             self.fov_exit_steps += 1;
         }
 
