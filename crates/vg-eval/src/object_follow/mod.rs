@@ -305,9 +305,10 @@ pub struct ObjectFollowReport {
     pub follow_camera: PoseErrorStats,
     /// Steady-state estimate error: filter estimate vs the true object (modulo symmetry).
     pub estimate: PoseErrorStats,
-    /// Mean 6-DoF NEES of the filter estimate over the steady window.
+    /// Mean 6-DoF NEES of the filter estimate over the camera frames of the steady window, taken
+    /// when the frame is fused (6 when the covariance is right).
     pub nees_mean: Option<f64>,
-    /// Share of steady steps with NEES under the χ²₆ 95 % quantile (%).
+    /// Share of these frames with NEES under the χ²₆ 95 % quantile (%).
     pub coverage_95_pct: Option<f64>,
     /// Frame counts.
     pub frames: FollowFrameCounts,
@@ -513,7 +514,6 @@ struct ObjectFollowMode<'a> {
     fov_exit_steps: usize,
     max_coast_s: f64,
     reacquire_s: Option<f64>,
-    nees: Vec<(f64, f64)>,
     follow_cam_mm: Vec<f64>,
     stopped: bool,
 }
