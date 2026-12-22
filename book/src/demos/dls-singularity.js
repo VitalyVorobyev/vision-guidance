@@ -222,7 +222,7 @@ export function mount(root, wasm) {
       label: "Fastest joint speed with and without damping",
     });
 
-    const statusText = { tracking: "tracking", singularity_guard: "singularity guard", limit_saturated: "joint speed limit: all joints scaled" }[result.status[i]] || result.status[i];
+    const statusText = { tracking: "tracking", singularity_guard: "singularity guard", limit_saturated: "speed limit: motion scaled down" }[result.status[i]] || result.status[i];
     const share = req[i] !== 0 ? (100 * ach[i]) / req[i] : NaN;
     readout.replaceChildren(
       h("span", {}, `${def.joint_names[sw.joint].replace(/_joint/, "").replace(/_/g, " ")}: `, h("b", {}, `${deg[i].toFixed(1)}°`)),
