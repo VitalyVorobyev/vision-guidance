@@ -17,7 +17,7 @@ Read the rest when the task needs it:
 | change a crate boundary, a schema or a convention | [`system-design.md`](docs/dev/system-design.md) and the relevant [ADR](docs/dev/adr/) |
 | run or re-measure an experiment | the family's file in [`docs/dev/results/`](docs/dev/results/), and search [`sim-memory.md`](docs/dev/sim-memory.md) for earlier attempts at the same idea |
 | touch an upstream library or a pin | [`upstream-gaps.md`](docs/dev/upstream-gaps.md), [`ECOSYSTEM.md`](docs/ECOSYSTEM.md) |
-| plan new work | [`OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md), [`DESIGN.md`](docs/DESIGN.md), [`EXPERIMENTS.md`](docs/EXPERIMENTS.md) |
+| plan new work | [`OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md), and the reporting rules in [`CONTRIBUTING.md`](CONTRIBUTING.md#experiment-reporting-protocol) |
 | use a published method | [`literature/INDEX.md`](docs/literature/INDEX.md) |
 | open a pull request | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 

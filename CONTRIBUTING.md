@@ -102,6 +102,22 @@ Whenever reporting numerical results in `docs/dev/results/`, PR descriptions, or
 - Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration** (from `--release` builds for performance/timing numbers).
 - Report failures, saturation, dropped/stale frames, and limitations alongside nominal successes.
 - Never extrapolate metrics from one fidelity tier to another without re-running.
+- A replayed recording is open loop, because its frames do not react to the commands. A claim about feedback needs a closed-loop run.
+
+A new experiment needs a hypothesis, a classical baseline, a reproducible scenario, and truth that comes neither from the method under test nor from its inputs. Tune on development scenes, then fix the settings and the gate, and only then run the held-out scenes. Keep the configuration, the software versions, the logs and examples of failures.
+
+Report the quantities that apply:
+
+| Quantity | How to report it |
+|---|---|
+| Path error | Signed lateral or cross-track error in mm: RMS, p95 and maximum, measured in the part's frame against the truth. Progress and coverage separately. |
+| Orientation error | Signed yaw for planar tasks, angular distance on SO(3) otherwise. State the tangent and normal conventions. |
+| Stand-off error | Distance to the actual local surface, where it is observable. |
+| Tracking | Coverage, false locks, lost frames, drift and time to find the part again. Count predicted and observed samples separately. |
+| Perception | Boundary distance, bias, mask topology, correspondence error or pose error. IoU alone is not enough. |
+| Control | Settling time, overshoot, saturation, smoothness of the commands, joint-limit margins and task completion. |
+| Timing | Capture to observation, observation to command, command to motion, and end to end, each as p50, p95 and p99. Simulated and wall-clock time separately. |
+| Robustness | Success rate with the scene distribution, the number of trials, the seeds and the failures. |
 
 ## Statistical Protocol
 
