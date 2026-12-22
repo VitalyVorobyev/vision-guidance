@@ -77,7 +77,7 @@ A new scenario is one `ScenarioId` variant, one `SCENARIOS` entry and one preset
 | File | Holds |
 |---|---|
 | `wire.rs` | Request and response types (the JSON wire shape), `RunRequest::overrides`. `tests/wire_contract.rs` checks the `RunResponse` shape against `web/src/types/api.ts` through generated fixtures (`web/src/types/__fixtures__/`, `VG_BLESS_WIRE=1` regenerates). |
-| `error.rs` | `ApiError` (`error`, optional `validation_errors`) and `From<OverrideError>`. |
+| `error.rs` | `ApiError` (`error`, optional `validation_errors`), its `From<OverrideError>`, and `ApiJson`, the body extractor that refuses malformed JSON with it. |
 | `state.rs` | `AppState`, the LRU run store, cached runs and their frame cache. |
 | `scene.rs` | Cell, stereo rig, link frames and workpiece geometry for the Studio; run responses; the `t = 0` scene preview. |
 | `render.rs` | Per-step frame images (captured tracker input or re-render), PNG encoding, cell textures. |
