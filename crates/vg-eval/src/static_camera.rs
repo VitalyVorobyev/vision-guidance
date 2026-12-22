@@ -23,6 +23,8 @@ use vg_sim::{
     default_camera_params, look_at, robot_occluders,
 };
 
+use crate::metrics::exceeds;
+
 /// A pose given as a translation (mm) and roll, pitch, yaw (deg; `Rz(yaw)·Ry(pitch)·Rx(roll)`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -770,26 +772,28 @@ impl StaticGuideReport {
     #[must_use]
     pub fn gate_failures(&self, g: &StaticGates) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some(m) = g.max_object_pos_mm {
-            match &self.measured {
-                Some(e) if e.pos_mm > m => out.push(format!(
+        if let Some(e) = &self.measured {
+            if let Some(m) = g.max_object_pos_mm
+                && exceeds(e.pos_mm, m)
+            {
+                out.push(format!(
                     "measured object position error {:.2} mm > {m} mm",
                     e.pos_mm
-                )),
-                None => out.push("object never measured".to_owned()),
-                _ => {}
+                ));
             }
-        }
-        if let (Some(m), Some(e)) = (g.max_object_rot_deg, &self.measured)
-            && e.rot_deg > m
-        {
-            out.push(format!(
-                "measured object rotation error {:.2}° > {m}°",
-                e.rot_deg
-            ));
+            if let Some(m) = g.max_object_rot_deg
+                && exceeds(e.rot_deg, m)
+            {
+                out.push(format!(
+                    "measured object rotation error {:.2}° > {m}°",
+                    e.rot_deg
+                ));
+            }
+        } else if g.max_object_pos_mm.is_some() || g.max_object_rot_deg.is_some() {
+            out.push("object never measured".to_owned());
         }
         if let Some(m) = g.max_final_tool_mm
-            && self.final_tool_mm > m
+            && exceeds(self.final_tool_mm, m)
         {
             out.push(format!(
                 "final tool error {:.2} mm > {m} mm",
@@ -797,7 +801,7 @@ impl StaticGuideReport {
             ));
         }
         if let Some(m) = g.max_final_tool_deg
-            && self.final_tool_deg > m
+            && exceeds(self.final_tool_deg, m)
         {
             out.push(format!(
                 "final tool error {:.2}° > {m}°",
@@ -814,6 +818,45 @@ impl StaticGuideReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_fails_on_a_missing_or_undefined_value() {
+        let gates = StaticGates {
+            max_object_pos_mm: Some(1.0),
+            max_object_rot_deg: Some(1.0),
+            max_final_tool_mm: Some(1.0),
+            max_final_tool_deg: Some(1.0),
+            ..StaticGates::default()
+        };
+        let good = StaticGuideReport {
+            measured: Some(ObjectFrameError::default()),
+            ..StaticGuideReport::default()
+        };
+        assert_eq!(good.gate_failures(&gates), Vec::<String>::new());
+
+        let only_rotation = StaticGates {
+            max_object_rot_deg: Some(1.0),
+            ..StaticGates::default()
+        };
+        let unmeasured = StaticGuideReport::default();
+        assert_eq!(
+            unmeasured.gate_failures(&only_rotation),
+            ["object never measured"]
+        );
+        assert_eq!(unmeasured.gate_failures(&gates), ["object never measured"]);
+
+        let undefined = StaticGuideReport {
+            measured: Some(ObjectFrameError {
+                pos_mm: f64::NAN,
+                rot_deg: f64::NAN,
+                ..ObjectFrameError::default()
+            }),
+            final_tool_mm: f64::NAN,
+            final_tool_deg: f64::NAN,
+            ..StaticGuideReport::default()
+        };
+        assert_eq!(undefined.gate_failures(&gates).len(), 4);
+    }
 
     #[test]
     fn object_frame_error_splits_tilt_and_yaw() {
