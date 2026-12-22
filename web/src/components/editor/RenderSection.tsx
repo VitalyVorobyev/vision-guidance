@@ -1,4 +1,5 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
+import { runnerReads } from "../../lib/runnerReads";
 import { RangeField, type SectionProps } from "./shared";
 import { Badge, Field, Section, Switch } from "@vitavision/ui";
 import type { PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset, PhotometricPolarization } from "../../types/api";
@@ -22,6 +23,8 @@ const DEFAULT_PHOTOMETRIC_CONFIG: PhotometricConfig = {
 
 export function RenderSection({ draft, update }: SectionProps) {
   const isLaser = familyFlags(configFamily(draft)).laser;
+  const reads = runnerReads(draft);
+  if (!reads.image) return null;
 
   return (
     <Section title="Render Appearance & Contrast">
@@ -159,29 +162,33 @@ export function RenderSection({ draft, update }: SectionProps) {
           );
         })()}
         <div className="grid grid-cols-2 gap-2">
-          <RangeField
-            label="Readout noise"
-            value={draft.render.noise_std_dn}
-            min={0}
-            max={12}
-            step={0.5}
-            unit="DN"
-            onChange={(v) =>
-              update((c) => ({ ...c, render: { ...c.render, noise_std_dn: v } }))
-            }
-          />
-          <RangeField
-            label="Part albedo (fg)"
-            value={draft.render.fg_dn}
-            min={70}
-            max={240}
-            step={4}
-            unit="DN"
-            onChange={(v) =>
-              update((c) => ({ ...c, render: { ...c.render, fg_dn: v } }))
-            }
-          />
-          {!isLaser && (
+          {reads.readoutNoise && (
+            <RangeField
+              label="Readout noise"
+              value={draft.render.noise_std_dn}
+              min={0}
+              max={12}
+              step={0.5}
+              unit="DN"
+              onChange={(v) =>
+                update((c) => ({ ...c, render: { ...c.render, noise_std_dn: v } }))
+              }
+            />
+          )}
+          {reads.partAlbedo && (
+            <RangeField
+              label="Part albedo (fg)"
+              value={draft.render.fg_dn}
+              min={70}
+              max={240}
+              step={4}
+              unit="DN"
+              onChange={(v) =>
+                update((c) => ({ ...c, render: { ...c.render, fg_dn: v } }))
+              }
+            />
+          )}
+          {reads.textures && (
             <>
               <RangeField
                 label="Fg texture"

@@ -1,6 +1,7 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
-import type { ControllerMode, ExternalPriorMode } from "../../types/api";
+import type { ControllerMode, ExternalPriorMode, Surface3dControlConfig } from "../../types/api";
+import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
 
@@ -12,202 +13,23 @@ const CONTROLLER_CHOICES: { value: ControllerMode; label: string }[] = [
 ];
 
 export function ControlSection({ draft, update }: SectionProps) {
-  const isPoseReach = familyFlags(configFamily(draft)).poseReach;
-  const isLaser = familyFlags(configFamily(draft)).laser;
-
+  const family = familyFlags(configFamily(draft));
   return (
     <div className="flex flex-col gap-4">
-      <Section title={isPoseReach ? "Pose-Reach Guidance Law" : "Controller & Acquisition"}>
-        <div className="flex flex-col gap-3">
-          {isPoseReach && draft.pose_reach ? (
-            <>
-              <ChoiceGroup<string>
-                ariaLabel="Guidance law"
-                value={draft.pose_reach.law}
-                options={[
-                  { value: "look_then_move", label: "Look-then-move" },
-                  { value: "pbvs", label: "PBVS" },
-                  { value: "ibvs", label: "IBVS" },
-                  { value: "hybrid_2_5d", label: "2.5D Hybrid" },
-                ]}
-                onValueChange={(law) =>
-                  update((c) =>
-                    c.pose_reach ? { ...c, pose_reach: { ...c.pose_reach, law } } : c,
-                  )
-                }
-                columns={2}
-              />
-              <Switch
-                checked={draft.pose_reach.use_estimator}
-                onCheckedChange={(v) =>
-                  update((c) =>
-                    c.pose_reach
-                      ? { ...c, pose_reach: { ...c.pose_reach, use_estimator: v } }
-                      : c,
-                  )
-                }
-                label="Target pose filter / delay comp"
-              />
-            </>
-          ) : (
-            <>
-              {!isLaser && (
-                <ChoiceGroup<ControllerMode>
-                  ariaLabel="Controller mode"
-                  value={draft.controller}
-                  options={CONTROLLER_CHOICES}
-                  onValueChange={(v) => update((c) => ({ ...c, controller: v }))}
-                  columns={2}
-                />
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                <RangeField
-                  label="Speed"
-                  value={draft.contour.nominal_speed_m_s}
-                  scale={1000}
-                  min={15}
-                  max={100}
-                  step={5}
-                  unit="mm/s"
-                  onChange={(v) =>
-                    update((c) => ({
-                      ...c,
-                      contour: { ...c.contour, nominal_speed_m_s: v },
-                    }))
-                  }
-                />
-                <RangeField
-                  label="Stand-off"
-                  value={draft.contour.desired_standoff_m}
-                  scale={1000}
-                  min={180}
-                  max={550}
-                  step={10}
-                  unit="mm"
-                  onChange={(v) =>
-                    update((c) => ({
-                      ...c,
-                      contour: { ...c.contour, desired_standoff_m: v },
-                    }))
-                  }
-                />
-                <RangeField
-                  label="Lateral gain"
-                  value={draft.contour.gain_lateral}
-                  min={0.5}
-                  max={10}
-                  step={0.5}
-                  unit="/s"
-                  onChange={(v) =>
-                    update((c) => ({ ...c, contour: { ...c.contour, gain_lateral: v } }))
-                  }
-                />
-                <RangeField
-                  label="Yaw gain"
-                  value={draft.contour.gain_yaw}
-                  min={0.5}
-                  max={10}
-                  step={0.5}
-                  unit="/s"
-                  onChange={(v) =>
-                    update((c) => ({ ...c, contour: { ...c.contour, gain_yaw: v } }))
-                  }
-                />
-              </div>
-              {isLaser && (
-                <div className="flex flex-col gap-3 border-t border-line pt-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <RangeField
-                      label="Tool look-ahead"
-                      value={(draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m}
-                      scale={1000}
-                      min={0}
-                      max={40}
-                      step={2}
-                      unit="mm"
-                      onChange={(v) =>
-                        update((c) => {
-                          const l = defaultLaserConfig(c);
-                          return { ...c, laser: { ...l, control: { ...l.control, tool_lookahead_m: v } } };
-                        })
-                      }
-                    />
-                    <RangeField
-                      label="Watchdog px limit"
-                      value={(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px}
-                      min={1}
-                      max={10}
-                      step={0.5}
-                      unit="px"
-                      onChange={(v) =>
-                        update((c) => {
-                          const l = defaultLaserConfig(c);
-                          return { ...c, laser: { ...l, control: { ...l.control, watchdog_max_residual_px: v } } };
-                        })
-                      }
-                    />
-                  </div>
-                  <Switch
-                    checked={(draft.laser ?? defaultLaserConfig(draft)).control.adaptive_speed_enabled}
-                    onCheckedChange={(v) =>
-                      update((c) => {
-                        const l = defaultLaserConfig(c);
-                        return { ...c, laser: { ...l, control: { ...l.control, adaptive_speed_enabled: v } } };
-                      })
-                    }
-                    label="Adaptive speed from groove area"
-                  />
-                  <Switch
-                    checked={(draft.laser ?? defaultLaserConfig(draft)).control.search_enabled}
-                    onCheckedChange={(v) =>
-                      update((c) => {
-                        const l = defaultLaserConfig(c);
-                        return { ...c, laser: { ...l, control: { ...l.control, search_enabled: v } } };
-                      })
-                    }
-                    label="Enable blind / approach acquisition phase"
-                  />
-                </div>
-              )}
-              {!isLaser && (
-                <>
-                  <Switch
-                    checked={draft.contour.use_delay_filter}
-                    onCheckedChange={(v) =>
-                      update((c) => ({
-                        ...c,
-                        contour: { ...c.contour, use_delay_filter: v },
-                      }))
-                    }
-                    label="Delay-compensating edge filter"
-                  />
-                  <Field as="group" label="External prior mode">
-                    <ChoiceGroup<ExternalPriorMode["mode"]>
-                      ariaLabel="External prior mode"
-                      value={draft.external_prior_mode.mode}
-                      options={[
-                        { value: "otsu", label: "Classical Otsu" },
-                        { value: "coarse_mask_only", label: "Coarse prior" },
-                        { value: "hybrid_subpixel_from_prior", label: "Hybrid subpixel" },
-                      ]}
-                      onValueChange={(m) => {
-                        const modeObj: ExternalPriorMode =
-                          m === "coarse_mask_only"
-                            ? { mode: "coarse_mask_only" }
-                            : m === "hybrid_subpixel_from_prior"
-                              ? { mode: "hybrid_subpixel_from_prior" }
-                              : { mode: "otsu" };
-                        update((c) => ({ ...c, external_prior_mode: modeObj }));
-                      }}
-                      columns={3}
-                    />
-                  </Field>
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </Section>
+      {/* A 3D part's follower has settings of its own, which this form does not offer. */}
+      {!family.objectFollow && (
+        <Section title={family.poseReach ? "Pose-Reach Guidance Law" : "Controller & Acquisition"}>
+          <div className="flex flex-col gap-3">
+            {family.poseReach ? (
+              <PoseReachControl draft={draft} update={update} />
+            ) : family.laser ? (
+              <LaserControl draft={draft} update={update} />
+            ) : (
+              <ContourControl draft={draft} update={update} />
+            )}
+          </div>
+        </Section>
+      )}
 
       <Section title="Actuator Limits & Lag">
         <div className="grid grid-cols-2 gap-2">
@@ -261,5 +83,215 @@ export function ControlSection({ draft, update }: SectionProps) {
         </div>
       </Section>
     </div>
+  );
+}
+
+function PoseReachControl({ draft, update }: SectionProps) {
+  if (!draft.pose_reach) return null;
+  return (
+    <>
+      <ChoiceGroup<string>
+        ariaLabel="Guidance law"
+        value={draft.pose_reach.law}
+        options={[
+          { value: "look_then_move", label: "Look-then-move" },
+          { value: "pbvs", label: "PBVS" },
+          { value: "ibvs", label: "IBVS" },
+          { value: "hybrid_2_5d", label: "2.5D Hybrid" },
+        ]}
+        onValueChange={(law) =>
+          update((c) =>
+            c.pose_reach ? { ...c, pose_reach: { ...c.pose_reach, law } } : c,
+          )
+        }
+        columns={2}
+      />
+      <Switch
+        checked={draft.pose_reach.use_estimator}
+        onCheckedChange={(v) =>
+          update((c) =>
+            c.pose_reach
+              ? { ...c, pose_reach: { ...c.pose_reach, use_estimator: v } }
+              : c,
+          )
+        }
+        label="Target pose filter / delay comp"
+      />
+    </>
+  );
+}
+
+function ContourControl({ draft, update }: SectionProps) {
+  return (
+    <>
+      <ChoiceGroup<ControllerMode>
+        ariaLabel="Controller mode"
+        value={draft.controller}
+        options={CONTROLLER_CHOICES}
+        onValueChange={(v) => update((c) => ({ ...c, controller: v }))}
+        columns={2}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <RangeField
+          label="Speed"
+          value={draft.contour.nominal_speed_m_s}
+          scale={1000}
+          min={15}
+          max={100}
+          step={5}
+          unit="mm/s"
+          onChange={(v) =>
+            update((c) => ({
+              ...c,
+              contour: { ...c.contour, nominal_speed_m_s: v },
+            }))
+          }
+        />
+        <RangeField
+          label="Stand-off"
+          value={draft.contour.desired_standoff_m}
+          scale={1000}
+          min={180}
+          max={550}
+          step={10}
+          unit="mm"
+          onChange={(v) =>
+            update((c) => ({
+              ...c,
+              contour: { ...c.contour, desired_standoff_m: v },
+            }))
+          }
+        />
+        <RangeField
+          label="Lateral gain"
+          value={draft.contour.gain_lateral}
+          min={0.5}
+          max={10}
+          step={0.5}
+          unit="/s"
+          onChange={(v) =>
+            update((c) => ({ ...c, contour: { ...c.contour, gain_lateral: v } }))
+          }
+        />
+        <RangeField
+          label="Yaw gain"
+          value={draft.contour.gain_yaw}
+          min={0.5}
+          max={10}
+          step={0.5}
+          unit="/s"
+          onChange={(v) =>
+            update((c) => ({ ...c, contour: { ...c.contour, gain_yaw: v } }))
+          }
+        />
+      </div>
+      <Switch
+        checked={draft.contour.use_delay_filter}
+        onCheckedChange={(v) =>
+          update((c) => ({
+            ...c,
+            contour: { ...c.contour, use_delay_filter: v },
+          }))
+        }
+        label="Delay-compensating edge filter"
+      />
+      {runnerReads(draft).externalPrior && (
+        <Field as="group" label="External prior mode">
+          <ChoiceGroup<ExternalPriorMode["mode"]>
+            ariaLabel="External prior mode"
+            value={draft.external_prior_mode.mode}
+            options={[
+              { value: "otsu", label: "Classical Otsu" },
+              { value: "coarse_mask_only", label: "Coarse prior" },
+              { value: "hybrid_subpixel_from_prior", label: "Hybrid subpixel" },
+            ]}
+            onValueChange={(m) => {
+              const modeObj: ExternalPriorMode =
+                m === "coarse_mask_only"
+                  ? { mode: "coarse_mask_only" }
+                  : m === "hybrid_subpixel_from_prior"
+                    ? { mode: "hybrid_subpixel_from_prior" }
+                    : { mode: "otsu" };
+              update((c) => ({ ...c, external_prior_mode: modeObj }));
+            }}
+            columns={3}
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
+/** The seam follower's own settings: from `contour` a laser run takes only the safety and solver ones. */
+function LaserControl({ draft, update }: SectionProps) {
+  const control = defaultLaserConfig(draft).control;
+  const set = (patch: Partial<Surface3dControlConfig>) =>
+    update((c) => {
+      const laser = defaultLaserConfig(c);
+      return { ...c, laser: { ...laser, control: { ...laser.control, ...patch } } };
+    });
+  const mm_s = (v: number) => Number((v * 1000).toPrecision(6));
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <RangeField
+          label="Speed"
+          value={control.nominal_speed_m_s}
+          scale={1000}
+          min={10}
+          max={100}
+          step={1}
+          unit="mm/s"
+          onChange={(v) => set({ nominal_speed_m_s: v })}
+        />
+        <RangeField
+          label="Stand-off"
+          value={control.desired_standoff_m}
+          scale={1000}
+          min={180}
+          max={550}
+          step={10}
+          unit="mm"
+          onChange={(v) => set({ desired_standoff_m: v })}
+        />
+        <RangeField
+          label="Tool look-ahead"
+          value={control.tool_lookahead_m}
+          scale={1000}
+          min={0}
+          max={40}
+          step={2}
+          unit="mm"
+          onChange={(v) => set({ tool_lookahead_m: v })}
+        />
+        {runnerReads(draft).laserWatchdog && (
+          <RangeField
+            label="Watchdog px limit"
+            value={control.watchdog_max_residual_px}
+            min={1}
+            max={10}
+            step={0.5}
+            unit="px"
+            onChange={(v) => set({ watchdog_max_residual_px: v })}
+          />
+        )}
+      </div>
+      <Switch
+        checked={control.adaptive_speed_enabled}
+        onCheckedChange={(v) => set({ adaptive_speed_enabled: v })}
+        label="Adaptive speed from groove area"
+      />
+      {control.adaptive_speed_enabled && (
+        <p className="text-[11px] leading-snug text-fg-muted">
+          The speed above is scaled by the groove's measured cross-section and kept within{" "}
+          {mm_s(control.min_speed_m_s)}–{mm_s(control.max_speed_m_s)} mm/s.
+        </p>
+      )}
+      <Switch
+        checked={control.search_enabled}
+        onCheckedChange={(v) => set({ search_enabled: v })}
+        label="Enable blind / approach acquisition phase"
+      />
+    </>
   );
 }

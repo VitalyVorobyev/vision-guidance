@@ -7,10 +7,11 @@ import { type ComponentType, act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ObjectMotion, RunResponse, ScenarioConfig, Surface3D } from "../../types/api";
+import type { LaserSensorMode, ObjectMotion, RunResponse, ScenarioConfig, Surface3D } from "../../types/api";
 import e4 from "../../types/__fixtures__/runResponse.e4";
 import g7 from "../../types/__fixtures__/runResponse.g7";
-import type { SectionProps } from "./shared";
+import { configFamily } from "../../lib/runFamily";
+import { type SectionProps, defaultLaserConfig } from "./shared";
 
 vi.mock("../../api/client", () => ({ api: { workpieces: () => new Promise(() => {}) } }));
 
@@ -26,7 +27,10 @@ const TABS: Record<string, ComponentType<SectionProps>> = {
   control: ControlSection,
 };
 
-/** `[tab, label, typed, path, value]`; a slider takes one of its track's ends. */
+/**
+ * `[tab, label, typed, path, value]`; a slider takes one of its track's ends. A tab written
+ * `tab/family` holds for that family only, before the row of the tab itself.
+ */
 type Row = readonly [tab: string, label: string, typed: number, path: string, value: number, also?: string];
 
 const ROWS: readonly Row[] = [
@@ -115,6 +119,8 @@ const ROWS: readonly Row[] = [
   ["control", "Stand-off", 550, "contour.desired_standoff_m", 0.55],
   ["control", "Lateral gain", 10, "contour.gain_lateral", 10],
   ["control", "Yaw gain", 0.5, "contour.gain_yaw", 0.5],
+  ["control/laser", "Speed", 100, "laser.control.nominal_speed_m_s", 0.1],
+  ["control/laser", "Stand-off", 550, "laser.control.desired_standoff_m", 0.55],
   ["control", "Tool look-ahead", 40, "laser.control.tool_lookahead_m", 0.04],
   ["control", "Watchdog px limit", 10, "laser.control.watchdog_max_residual_px", 10],
   ["control", "Velocity scale", 100, "actuator.velocity_scale", 1],
@@ -140,19 +146,27 @@ const platform = withAllFields(configOf(g7));
 const moving = (object_motion: ObjectMotion): ScenarioConfig => ({ ...contour, object_motion });
 const at = { origin_world_m: [0.5, 0, 0.015] as [number, number, number], seam_half_length_m: 0.14 };
 const tilt = { ...at, tilt_x_deg: 7, tilt_y_deg: -8 };
-const seam = (surface_3d: Surface3D): ScenarioConfig => ({ ...contour, id: "e5_tilted_plane_laser", surface_3d });
+const seam = (surface_3d: Surface3D, sensor_mode: LaserSensorMode = "wrist_only"): ScenarioConfig => {
+  const cfg: ScenarioConfig = { ...contour, id: "e5_tilted_plane_laser", surface_3d };
+  return { ...cfg, laser: { ...defaultLaserConfig(cfg), sensor_mode } };
+};
 
 const SCENARIOS: Record<string, ScenarioConfig> = {
   "contour, step shift": moving({ type: "step_shift", at_s: 2, delta_x_mm: 1, delta_y_mm: 4.5, delta_yaw_deg: 2 }),
   "contour, constant velocity": moving({ type: "constant_velocity", vx_mm_s: 1, vy_mm_s: 6, omega_deg_s: 1.5 }),
   "contour, sinusoid": moving({ type: "sinusoidal", amp_y_mm: 4, freq_hz: 0.6, start_s: 0.5 }),
+  "contour, lit cell": { ...contour, render: { ...contour.render, shading: "lit" } },
+  "contour, no images": { ...contour, fidelity: "analytical" },
   "pose reach": { ...contour, id: "g1_pose_reach_nominal", pose_reach: { law: "pbvs", use_estimator: true } as never },
   "3D part on a platform": platform,
-  "laser, V-groove": seam({ kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 }),
+  "laser, V-groove": seam(
+    { kind: "tilted_plane_seam", ...tilt, groove_depth_m: 0.0035, groove_half_width_m: 0.0055 },
+    "overhead_watchdog",
+  ),
   "laser, cylinder": seam({
     kind: "cylindrical_fillet_seam", ...at, radius_m: 0.28, roll_deg: 8, groove_depth_m: 0.0035, groove_half_width_m: 0.0055,
   }),
-  "laser, lap step": seam({ kind: "lap_joint_seam", ...tilt, step_height_m: 0.004 }),
+  "laser, lap step": seam({ kind: "lap_joint_seam", ...tilt, step_height_m: 0.004 }, "overhead_guided"),
   "laser, fillet": seam({ kind: "fillet_corner_seam", ...tilt, dihedral_deg: 100 }),
   "laser, S-curve": seam({
     kind: "curved_variable_gap_seam", ...tilt, lateral_amp_m: 0.012, lateral_wavelength_m: 0.24, groove_depth_min_m: 0.002,
@@ -250,7 +264,9 @@ describe("a number of the form changes its own entry of the configuration and no
       for (const tab of Object.keys(TABS)) {
         await open(tab, draft);
         for (const [label, field] of fields()) {
-          const row = ROWS.find((r) => r[0] === tab && r[1] === label);
+          const row =
+            ROWS.find((r) => r[0] === `${tab}/${configFamily(draft)}` && r[1] === label) ??
+            ROWS.find((r) => r[0] === tab && r[1] === label);
           expect(row, `"${label}" (${tab}) has no row in the table of this test`).toBeDefined();
           // Once is enough: the scenarios share the fields they have in common.
           if (used.has(row!)) continue;
@@ -289,4 +305,73 @@ describe("a number of the form changes its own entry of the configuration and no
       }
     }
   });
+});
+
+describe("the form offers nothing that the scenario's runner never reads", () => {
+  const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
+  const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;
+  const PLANAR_LOOK = /^render\.(fg_dn|fg_texture_amp_dn|bg_texture_amp_dn)$/;
+  const PIXELS = /^timing\.pixel_noise_std_px$/;
+  const staticCamera: ScenarioConfig = {
+    ...platform,
+    object_follow: { ...platform.object_follow!, static_camera: {} as never },
+  };
+  const lit = (cfg: ScenarioConfig): ScenarioConfig => ({ ...cfg, render: { ...cfg.render, shading: "lit" } });
+  const laser = (name: string) => lit(SCENARIOS[name]!);
+
+  /** Scenario, a setting that it must offer, and the ones it must not. */
+  const CASES: Record<string, [ScenarioConfig, offered: string, never: RegExp[]]> = {
+    "laser, wrist only": [
+      laser("laser, cylinder"), "laser.control.nominal_speed_m_s", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /watchdog/],
+    ],
+    "laser, watchdog": [
+      laser("laser, V-groove"), "laser.control.watchdog_max_residual_px", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/],
+    ],
+    "laser, overhead": [
+      laser("laser, lap step"), "stereo_mismatch.ext_pitch_deg", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_mismatch\.eih/],
+    ],
+    "3D part": [
+      lit(platform), "calibration_mismatch.eih_dx_mm", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^gate\.max_yaw/],
+    ],
+    "3D part, static camera": [
+      lit(staticCamera), "render.noise_std_dn", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^calibration_mismatch/],
+    ],
+    "pose reach, images": [lit(SCENARIOS["pose reach"]!), "render.fg_dn", [CONTOUR_FOLLOWER, PIXELS]],
+    "pose reach, no images": [
+      { ...SCENARIOS["pose reach"]!, fidelity: "analytical" }, "timing.pixel_noise_std_px", [CONTOUR_FOLLOWER, NO_IMAGE],
+    ],
+    "contour, images": [lit(contour), "external_prior_mode.mode", [PIXELS]],
+    "contour, no images": [
+      { ...contour, fidelity: "analytical" }, "contour.nominal_speed_m_s", [/^external_prior_mode/, NO_IMAGE],
+    ],
+  };
+  const CONTROLS = 'input, button, select, [role="slider"], [role="combobox"]';
+
+  /** What each control of every tab can change: numbers get a new value, the rest are clicked. */
+  async function offered(draft: ScenarioConfig): Promise<Set<string>> {
+    const paths = new Set<string>();
+    for (const tab of Object.keys(TABS)) {
+      await open(tab, draft);
+      const count = page.querySelectorAll(CONTROLS).length;
+      for (let i = 0; i < count; i++) {
+        await act(async () => reset(draft));
+        const el = page.querySelectorAll<HTMLElement>(CONTROLS)[i]!;
+        const number = el.matches('[role="slider"], [role="spinbutton"], input[type="number"], input[type="text"], input:not([type])');
+        if (number) {
+          const top = Number(el.getAttribute("aria-valuemax"));
+          await enter(el, el instanceof HTMLInputElement ? shown(el) + 1 : shown(el) === top ? Number.NaN : top);
+        } else await act(async () => el.click());
+        for (const path of Object.keys(changes(draft, current))) paths.add(path);
+      }
+    }
+    return paths;
+  }
+
+  for (const [name, [draft, must, never]] of Object.entries(CASES)) {
+    it(name, async () => {
+      const paths = [...(await offered(draft))];
+      expect(paths).toContain(must);
+      expect(paths.filter((p) => never.some((n) => n.test(p)))).toEqual([]);
+    }, 20_000);
+  }
 });

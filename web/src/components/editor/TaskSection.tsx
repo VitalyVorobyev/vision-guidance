@@ -2,6 +2,7 @@ import { useState } from "react";
 import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
 import type { FidelityTier } from "../../types/api";
+import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
 
@@ -70,13 +71,15 @@ export function TaskSection({ draft, update }: SectionProps) {
               update((c) => ({ ...c, gate: { ...c.gate, max_cross_track_rms_mm: v } }))
             }
           />
-          <OptionalNumberField
-            label={isLaser ? "Max normal error RMS (°)" : "Max yaw RMS (°)"}
-            value={draft.gate.max_yaw_rms_deg}
-            step={0.2}
-            start={0.3}
-            onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_yaw_rms_deg: v } }))}
-          />
+          {runnerReads(draft).yawGate && (
+            <OptionalNumberField
+              label={isLaser ? "Max normal error RMS (°)" : "Max yaw RMS (°)"}
+              value={draft.gate.max_yaw_rms_deg}
+              step={0.2}
+              start={0.3}
+              onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_yaw_rms_deg: v } }))}
+            />
+          )}
           <OptionalNumberField
             label="Max standoff RMS (mm)"
             value={draft.gate.max_standoff_rms_mm ?? null}

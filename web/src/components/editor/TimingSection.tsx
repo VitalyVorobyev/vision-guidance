@@ -1,3 +1,4 @@
+import { runnerReads } from "../../lib/runnerReads";
 import { NumberField, RangeField, type SectionProps } from "./shared";
 import { Section, Switch } from "@vitavision/ui";
 
@@ -5,7 +6,8 @@ import { Section, Switch } from "@vitavision/ui";
 const NEW_DROPOUT: [number, number] = [0.8, 1.45];
 
 export function TimingSection({ draft, update }: SectionProps) {
-  const occ = draft.render_occlusion_window;
+  const reads = runnerReads(draft);
+  const occ = reads.image ? draft.render_occlusion_window : null;
   const dropouts = draft.timing.dropout_windows;
   const windows = (dropouts.length > 0 ? dropouts : [NEW_DROPOUT]).map(([a, b]) => `${a}–${b} s`).join(", ");
 
@@ -48,25 +50,29 @@ export function TimingSection({ draft, update }: SectionProps) {
               update((c) => ({ ...c, timing: { ...c.timing, jitter_s: v } }))
             }
           />
-          <RangeField
-            label="Pixel noise"
-            value={draft.timing.pixel_noise_std_px}
-            min={0}
-            max={2}
-            step={0.05}
-            unit="px"
-            onChange={(v) =>
-              update((c) => ({ ...c, timing: { ...c.timing, pixel_noise_std_px: v } }))
-            }
-          />
+          {reads.pixelNoise && (
+            <RangeField
+              label="Pixel noise"
+              value={draft.timing.pixel_noise_std_px}
+              min={0}
+              max={2}
+              step={0.05}
+              unit="px"
+              onChange={(v) =>
+                update((c) => ({ ...c, timing: { ...c.timing, pixel_noise_std_px: v } }))
+              }
+            />
+          )}
         </div>
-        <Switch
-          checked={occ != null}
-          onCheckedChange={(on) =>
-            update((c) => ({ ...c, render_occlusion_window: on ? [0.8, 1.45] : null }))
-          }
-          label="Occlusion window (dark EIH frames)"
-        />
+        {reads.image && (
+          <Switch
+            checked={occ != null}
+            onCheckedChange={(on) =>
+              update((c) => ({ ...c, render_occlusion_window: on ? [0.8, 1.45] : null }))
+            }
+            label="Occlusion window (dark EIH frames)"
+          />
+        )}
         {occ && (
           <div className="grid grid-cols-2 gap-2">
             <NumberField
