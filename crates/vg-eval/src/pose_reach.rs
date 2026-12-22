@@ -730,6 +730,8 @@ struct PoseReachMode<'a> {
     resolution: [u32; 2],
     is_image: bool,
     eih_cache: Option<RayCache>,
+    /// Noise of the views rendered only for a sink, so that watching a run cannot change it.
+    sink_rng: DeterministicRng,
     wrist_caches: Option<(RayCache, RayCache)>,
     ceil_caches: Option<(RayCache, RayCache)>,
     wrist_watchdog: StereoCalibrationWatchdog,
@@ -849,6 +851,7 @@ impl<'a> PoseReachMode<'a> {
             resolution,
             is_image,
             eih_cache,
+            sink_rng: DeterministicRng::new(cfg.seed).fork(0x5E50_0003),
             wrist_caches,
             ceil_caches,
             wrist_watchdog: StereoCalibrationWatchdog::new(StereoWatchdogConfig::default()),
@@ -1067,8 +1070,8 @@ impl<'a> PoseReachMode<'a> {
             }
             StereoRigMode::CeilingStereo => {
                 let (meas, _) = self.sample_stereo(k, s, &render_cfg, true)?;
-                // The sink still sees the wrist view: render it (with its own noise draws)
-                // only when a sink is attached.
+                // The sink still sees the wrist view, which the run itself does not use: render
+                // it only when a sink is attached, with noise from the sink's own stream.
                 if let (Some(sink), Some(sink_cache)) = (sink, self.eih_cache.as_ref()) {
                     let eih_vis = render_planar_image(
                         sink_cache,
@@ -1077,7 +1080,7 @@ impl<'a> PoseReachMode<'a> {
                         &s.true_world_se3_object,
                         &self.scene,
                         &render_cfg,
-                        &mut k.rng,
+                        &mut self.sink_rng,
                     );
                     sink.on_eih_frame(s.step_idx, t_sim, &eih_vis);
                 }
