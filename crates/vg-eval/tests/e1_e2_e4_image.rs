@@ -11,6 +11,11 @@ fn e1_external_lsd_line_open_loop_succeeds() {
         log.summary.failure_reasons
     );
     assert!(log.summary.cross_track_rms_mm < 0.5);
+    assert_eq!(
+        log.steps.last().unwrap().command.status,
+        ControllerStatus::Converged,
+        "the run is long enough to reach the end of the path"
+    );
 }
 
 #[test]
