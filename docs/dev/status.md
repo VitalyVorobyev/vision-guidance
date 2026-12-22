@@ -35,6 +35,7 @@ Tracking and control:
 - **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 sides were more than 2 px off although reported as valid.
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails it from 80 ms of delay on. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
 - **Staleness needs synchronised clocks.** A camera clock that runs ahead is noticed only when it exceeds the frame latency by 40 ms.
+- **The laser watchdog takes any thin bright line for the stripe.**
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:

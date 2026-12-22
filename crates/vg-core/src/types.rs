@@ -1087,6 +1087,10 @@ pub struct LaserStepExt {
     /// Cross-sensor overhead vs triangulated stripe pixel residual (px, E5 watchdog).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_sensor_residual_px: Option<f64>,
+    /// The watchdog looked at this frame and could not judge it (E5): it saw too little of the
+    /// stripe. That is no evidence of a good calibration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross_sensor_unevaluated: bool,
 }
 
 /// Aggregated metrics across a complete experiment run.
@@ -1200,6 +1204,9 @@ pub struct LaserSummaryExt {
     /// Mean overhead-vs-wrist laser stripe cross-sensor consistency residual (px).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_sensor_residual_px: Option<f64>,
+    /// Fraction of the watchdog's readings that it could judge. Absent without a watchdog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_sensor_evaluated_frac: Option<f64>,
 }
 
 /// Complete, replayable experiment log emitted by `vg-eval`.
@@ -1315,6 +1322,7 @@ mod tests {
                     groove_area_mm2: Some(12.5),
                     commanded_feed_mm_s: Some(20.0),
                     cross_sensor_residual_px: Some(0.5),
+                    cross_sensor_unevaluated: true,
                 },
                 object_pose: None,
                 timing: TimingStepExt::default(),
@@ -1357,6 +1365,7 @@ mod tests {
                 laser: LaserSummaryExt {
                     lock_time_s: Some(2.5),
                     cross_sensor_residual_px: Some(0.75),
+                    cross_sensor_evaluated_frac: Some(0.5),
                 },
                 timing: TimingSummaryExt::default(),
                 success: true,
@@ -1375,11 +1384,13 @@ mod tests {
         // had before they were grouped (B10), at the end of the step and summary objects.
         assert!(json.contains(concat!(
             r#""profile_3d_world_m":[[0.1,0.2,0.3]],"estimated_normal_world":[0.0,0.0,1.0],"#,
-            r#""groove_area_mm2":12.5,"commanded_feed_mm_s":20.0,"cross_sensor_residual_px":0.5}],"#,
+            r#""groove_area_mm2":12.5,"commanded_feed_mm_s":20.0,"cross_sensor_residual_px":0.5,"#,
+            r#""cross_sensor_unevaluated":true}],"#,
             r#""summary""#
         )));
         assert!(json.contains(concat!(
             r#""hold_fraction":0.0,"lock_time_s":2.5,"cross_sensor_residual_px":0.75,"#,
+            r#""cross_sensor_evaluated_frac":0.5,"#,
             r#""success":true"#
         )));
 
@@ -1392,6 +1403,7 @@ mod tests {
             "profile_3d_world_m",
             "groove_area_mm2",
             "cross_sensor_residual_px",
+            "cross_sensor_unevaluated",
         ] {
             assert!(!plain_json.contains(key), "{key} in {plain_json}");
         }

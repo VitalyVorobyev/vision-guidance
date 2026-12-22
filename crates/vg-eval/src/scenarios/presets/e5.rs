@@ -16,6 +16,7 @@ const fn seam_gate(cross_track_mm: f64, normal_deg: f64, standoff_mm: f64) -> Ac
         max_standoff_rms_mm: Some(standoff_mm),
         expect_stopped: false,
         min_progress_frac: Some(0.4),
+        min_watchdog_evaluated_frac: None,
     }
 }
 
@@ -168,7 +169,12 @@ pub(crate) fn cross_sensor_calib_watchdog() -> ScenarioConfig {
     cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
     cfg.laser.control.watchdog_max_residual_px = 3.0;
     cfg.laser.control.watchdog_fault_frames = 3;
-    cfg.gate = STOP_GATE;
+    cfg.gate = AcceptanceGate {
+        // Every reading: the overhead view of this cell shows the whole panel and no arm, so
+        // nothing can hide the stripe.
+        min_watchdog_evaluated_frac: Some(1.0),
+        ..STOP_GATE
+    };
     cfg
 }
 

@@ -150,6 +150,10 @@ pub struct AcceptanceGate {
     /// that stands still cannot pass on a small tracking error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_progress_frac: Option<f64>,
+    /// Minimum fraction of the cross-sensor watchdog's readings that it could judge, so that a
+    /// watchdog that sees no stripe cannot pass as a healthy one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_watchdog_evaluated_frac: Option<f64>,
 }
 
 impl AcceptanceGate {
@@ -161,6 +165,7 @@ impl AcceptanceGate {
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
+        min_watchdog_evaluated_frac: None,
     };
 
     /// Human-readable pass criteria, one line per active threshold.
@@ -181,6 +186,12 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.min_progress_frac {
             out.push(format!("Path progress ≥ {} %", fmt_num(100.0 * v)));
+        }
+        if let Some(v) = self.min_watchdog_evaluated_frac {
+            out.push(format!(
+                "Watchdog can judge ≥ {:.0} % of its readings",
+                100.0 * v
+            ));
         }
         if self.expect_stopped {
             out.push("Controller latches a safe stop before the run ends".to_owned());

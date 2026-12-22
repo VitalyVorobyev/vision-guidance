@@ -220,6 +220,7 @@ struct LaserMode {
     step_est_normal: Option<[f64; 3]>,
     step_groove_area: Option<f64>,
     step_watchdog_residual: Option<f64>,
+    step_watchdog_blind: bool,
     step_recovery_event: Option<RecoveryEvent>,
     commanded_feed_mm_s: Option<f64>,
 }
@@ -293,6 +294,7 @@ impl LaserMode {
             step_est_normal: None,
             step_groove_area: None,
             step_watchdog_residual: None,
+            step_watchdog_blind: false,
             step_recovery_event: None,
             commanded_feed_mm_s: None,
         };
@@ -439,7 +441,9 @@ impl LaserMode {
             self.surf_cfg.watchdog_max_residual_px,
         )?;
         if !wd.evaluated {
-            // Too little stripe in view to judge: keep the fault count as it is.
+            // Too little stripe in view to judge: keep the fault count as it is, and log it. The
+            // run goes on, since the arm may hide the stripe.
+            self.step_watchdog_blind = true;
             return Ok(());
         }
         self.step_watchdog_residual = Some(wd.residual_px);
@@ -744,6 +748,7 @@ impl LoopMode for LaserMode {
             groove_area_mm2: self.step_groove_area.take(),
             commanded_feed_mm_s: self.commanded_feed_mm_s.take(),
             cross_sensor_residual_px: self.step_watchdog_residual.take(),
+            cross_sensor_unevaluated: std::mem::take(&mut self.step_watchdog_blind),
             ..StepExtras::new(observation, error)
         })
     }
