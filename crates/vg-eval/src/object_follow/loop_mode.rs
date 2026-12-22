@@ -170,10 +170,10 @@ impl LoopMode for ObjectFollowMode<'_> {
             cross_track_mm: d_goal.y * 1e3,
             along_track_mm: d_goal.x * 1e3,
             standoff_mm: d_goal.z * 1e3,
-            yaw_deg: 0.0,
+            yaw_deg: None,
             pose_pos_mm: d_goal.norm() * 1e3,
             pose_rot_deg: rot_deg,
-            progress_frac: s.t_sim / k.cfg.duration_s.max(1e-9),
+            progress_frac: None,
         };
 
         if self.lock_time_s.is_none()

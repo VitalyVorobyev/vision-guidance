@@ -459,14 +459,14 @@ impl AnalyticalMode {
                     (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
                         - cfg.contour.desired_standoff_m,
                 ),
-                yaw_deg,
+                yaw_deg: Some(yaw_deg),
                 pose_pos_mm: pos_mm,
                 pose_rot_deg: rot_deg,
-                progress_frac: if command.status == ControllerStatus::Converged {
+                progress_frac: Some(if command.status == ControllerStatus::Converged {
                     1.0
                 } else {
                     0.0
-                },
+                }),
             }
         } else {
             let tcp_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
@@ -483,10 +483,10 @@ impl AnalyticalMode {
                 cross_track_mm: ct_mm,
                 along_track_mm: m_to_mm(tcp_in_obj.translation.vector.x),
                 standoff_mm,
-                yaw_deg,
+                yaw_deg: Some(yaw_deg),
                 pose_pos_mm: ct_mm.hypot(standoff_mm),
                 pose_rot_deg: yaw_deg.abs(),
-                progress_frac,
+                progress_frac: Some(progress_frac),
             }
         }
     }

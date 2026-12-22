@@ -57,9 +57,20 @@ pub(super) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Ve
                 format!("estimate RMS {:.2}° > {m}°", r.estimate.rms_deg),
             );
         }
-        if let (Some(m), Some(c)) = (g.min_coverage_95_pct, r.coverage_95_pct) {
-            check(c < m, format!("covariance coverage {c:.1} % < {m} %"));
+        if let Some(m) = g.min_coverage_95_pct {
+            let c = r.coverage_95_pct;
+            check(
+                !c.is_some_and(|c| c >= m),
+                c.map_or_else(
+                    || format!("covariance coverage not measured, gate {m} %"),
+                    |c| format!("covariance coverage {c:.1} % < {m} %"),
+                ),
+            );
         }
+        check(
+            r.estimate.n == 0 && (g.max_est_rms_mm.is_some() || g.max_est_rms_deg.is_some()),
+            "no estimate to score in the steady-state window".to_owned(),
+        );
     } else if r.lock_time_s.is_some() {
         check(true, "no steady-state window after lock-on".to_owned());
     }
@@ -92,4 +103,45 @@ pub(super) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Ve
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object_follow::{PoseErrorStats, run_object_follow};
+    use crate::scenarios::{ScenarioConfig, ScenarioId};
+
+    /// A report of a short run with every limit far away, so that only what a test changes fails.
+    fn passing() -> (ObjectFollowReport, ObjectFollowGates) {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+        cfg.duration_s = 0.4;
+        let spec = cfg.object_follow.as_mut().unwrap();
+        spec.steady_after_lock_s = 0.1;
+        let gates = ObjectFollowGates {
+            max_est_rms_mm: Some(100.0),
+            max_est_rms_deg: Some(100.0),
+            min_coverage_95_pct: Some(1.0),
+            max_follow_rms_mm: Some(1000.0),
+            max_follow_rms_deg: Some(180.0),
+            max_follow_p95_mm: Some(1000.0),
+            max_follow_p95_deg: Some(180.0),
+            ..spec.gates
+        };
+        let report = run_object_follow(&cfg).unwrap().report;
+        assert_eq!(gate_failures(&report, &gates), Vec::<String>::new());
+        (report, gates)
+    }
+
+    #[test]
+    fn a_gate_on_a_value_that_was_not_measured_fails() {
+        let (report, gates) = passing();
+        let failures = |change: fn(&mut ObjectFollowReport)| {
+            let mut r = report.clone();
+            change(&mut r);
+            gate_failures(&r, &gates).join("; ")
+        };
+        assert!(failures(|r| r.coverage_95_pct = None).contains("coverage"));
+        assert!(failures(|r| r.coverage_95_pct = Some(f64::NAN)).contains("coverage"));
+        assert!(failures(|r| r.estimate = PoseErrorStats::default()).contains("estimate"));
+    }
 }

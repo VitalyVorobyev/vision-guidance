@@ -82,6 +82,11 @@ fn rms(values: &[f64]) -> f64 {
     (sum_sq / values.len() as f64).sqrt()
 }
 
+/// RMS of a quantity that not every run has: `None` without a sample.
+fn measured_rms(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| rms(values))
+}
+
 fn percentile_abs(values: &[f64], p: f64) -> f64 {
     if values.is_empty() {
         return 0.0;
@@ -131,22 +136,22 @@ pub fn summarize_run(
     };
 
     let cross_tracks: Vec<f64> = eval_steps.iter().map(|s| s.error.cross_track_mm).collect();
-    let yaws: Vec<f64> = eval_steps.iter().map(|s| s.error.yaw_deg).collect();
+    let yaws: Vec<f64> = eval_steps.iter().filter_map(|s| s.error.yaw_deg).collect();
     let standoffs: Vec<f64> = eval_steps.iter().map(|s| s.error.standoff_mm).collect();
 
     let cross_track_rms_mm = rms(&cross_tracks);
     let cross_track_p95_mm = percentile_abs(&cross_tracks, 0.95);
     let cross_track_max_mm = max_abs(&cross_tracks);
 
-    let yaw_rms_deg = rms(&yaws);
-    let yaw_p95_deg = percentile_abs(&yaws, 0.95);
-    let yaw_max_deg = max_abs(&yaws);
+    let yaw_rms_deg = measured_rms(&yaws);
+    let yaw_p95_deg = yaw_rms_deg.map(|_| percentile_abs(&yaws, 0.95));
+    let yaw_max_deg = yaw_rms_deg.map(|_| max_abs(&yaws));
     let standoff_rms_mm = rms(&standoffs);
     let normals: Vec<f64> = eval_steps
         .iter()
         .filter_map(|s| s.laser.normal_err_deg)
         .collect();
-    let normal_rms_deg = (!normals.is_empty()).then(|| rms(&normals));
+    let normal_rms_deg = measured_rms(&normals);
 
     // Settling time: earliest step from which cross-track stays within 1.0 mm and the
     // orientation (yaw, and the surface normal where it is scored) within 1.0 deg.
@@ -155,7 +160,7 @@ pub fn summarize_run(
         let e = &steps[i].error;
         let normal_ok = steps[i].laser.normal_err_deg.is_none_or(|a| a <= 1.0);
         if e.cross_track_mm.abs() <= 1.0
-            && e.yaw_deg.abs() <= 1.0
+            && e.yaw_deg.is_none_or(|a| a.abs() <= 1.0)
             && normal_ok
             && e.pose_pos_mm <= 1.0
         {
@@ -219,7 +224,7 @@ pub fn summarize_run(
     };
     let p95_latency_ms = percentile_abs(&usable_latencies, 0.95);
 
-    let final_progress_frac = steps.last().map_or(0.0, |s| s.error.progress_frac);
+    let final_progress_frac = steps.last().and_then(|s| s.error.progress_frac);
     let hold_steps = steps
         .iter()
         .filter(|s| s.command.status == ControllerStatus::Hold)
@@ -432,7 +437,7 @@ pub fn summarize_run(
     }
     for (name, v) in [
         ("cross_track_rms_mm", cross_track_rms_mm),
-        ("yaw_rms_deg", yaw_rms_deg),
+        ("yaw_rms_deg", yaw_rms_deg.unwrap_or(0.0)),
         ("standoff_rms_mm", standoff_rms_mm),
     ] {
         if !v.is_finite() {
@@ -458,19 +463,16 @@ pub fn summarize_run(
             last.error.pose_pos_mm
         ));
     }
-    if let Some(max_yaw) = gate.max_yaw_rms_deg
-        && exceeds(yaw_rms_deg, max_yaw)
-    {
-        failure_reasons.push(format!("yaw_rms_deg {yaw_rms_deg:.3} > gate {max_yaw:.3}"));
-    }
-    if let Some(max_normal) = gate.max_normal_rms_deg {
-        match normal_rms_deg {
-            Some(v) if !exceeds(v, max_normal) => {}
-            Some(v) => {
-                failure_reasons.push(format!("normal_rms_deg {v:.3} > gate {max_normal:.3}"))
-            }
-            None => {
-                failure_reasons.push(format!("normal_rms_deg not measured, gate {max_normal:.3}"))
+    for (name, value, max) in [
+        ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
+        ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
+    ] {
+        match (value, max) {
+            (_, None) => {}
+            (Some(v), Some(max)) if !exceeds(v, max) => {}
+            (Some(v), Some(max)) => failure_reasons.push(format!("{name} {v:.3} > gate {max:.3}")),
+            (None, Some(max)) => {
+                failure_reasons.push(format!("{name} not measured, gate {max:.3}"));
             }
         }
     }
@@ -507,12 +509,16 @@ pub fn summarize_run(
             s.command.reason.as_deref().unwrap_or("no reason given")
         ));
     }
-    if let Some(min) = gate.min_progress_frac
-        && (final_progress_frac.is_nan() || final_progress_frac < min)
-    {
-        failure_reasons.push(format!(
-            "final_progress_frac {final_progress_frac:.3} < gate {min:.3}"
-        ));
+    if let Some(min) = gate.min_progress_frac {
+        match final_progress_frac {
+            Some(v) if v >= min => {}
+            Some(v) => {
+                failure_reasons.push(format!("final_progress_frac {v:.3} < gate {min:.3}"));
+            }
+            None => {
+                failure_reasons.push(format!("final_progress_frac not measured, gate {min:.3}"))
+            }
+        }
     }
     if let Some(min) = gate.min_watchdog_evaluated_frac
         && cross_sensor_evaluated_frac.is_none_or(|f| f < min)
@@ -636,8 +642,9 @@ pub struct ComparisonReport {
     pub delta_cross_track_rms_mm: f64,
     /// Cross-track max delta (`candidate - baseline`).
     pub delta_cross_track_max_mm: f64,
-    /// Yaw RMS delta (`candidate - baseline`).
-    pub delta_yaw_rms_deg: f64,
+    /// Yaw RMS delta (`candidate - baseline`), when both runs have a yaw error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_yaw_rms_deg: Option<f64>,
     /// Ratio `baseline.cross_track_rms_mm / candidate.cross_track_rms_mm`.
     pub cross_track_improvement_factor: f64,
 }
@@ -653,7 +660,11 @@ pub fn compare_logs(baseline: &ExperimentLog, candidate: &ExperimentLog) -> Comp
         delta_cross_track_rms_mm: cand_rms - base_rms,
         delta_cross_track_max_mm: candidate.summary.cross_track_max_mm
             - baseline.summary.cross_track_max_mm,
-        delta_yaw_rms_deg: candidate.summary.yaw_rms_deg - baseline.summary.yaw_rms_deg,
+        delta_yaw_rms_deg: candidate
+            .summary
+            .yaw_rms_deg
+            .zip(baseline.summary.yaw_rms_deg)
+            .map(|(cand, base)| cand - base),
         cross_track_improvement_factor: if cand_rms > 1e-9 {
             base_rms / cand_rms
         } else {
@@ -673,8 +684,9 @@ pub struct SweepPoint {
     pub cross_track_rms_mm: f64,
     /// Cross-track max error (mm).
     pub cross_track_max_mm: f64,
-    /// Yaw RMS error (deg).
-    pub yaw_rms_deg: f64,
+    /// Yaw RMS error (deg), when the run has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_rms_deg: Option<f64>,
     /// Whether the scenario's acceptance gate passed.
     pub success: bool,
     /// Host wall execution time (ms).
@@ -735,7 +747,10 @@ mod tests {
             actuator_saturated: false,
             manipulability: 0.05,
             min_joint_margin_rad: 1.0,
-            error: TaskError::default(),
+            error: TaskError {
+                yaw_deg: Some(0.0),
+                ..TaskError::default()
+            },
             nees: Some(nees),
             nees_scale: NeesScale::default(),
             recovery_event: None,
@@ -873,6 +888,22 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_fails_on_a_value_that_was_not_measured() {
+        let mut steps = tracking_steps(5);
+        for s in &mut steps {
+            s.error.yaw_deg = None;
+        }
+        let gate = AcceptanceGate {
+            max_yaw_rms_deg: Some(3.0),
+            min_progress_frac: Some(0.0),
+            ..AcceptanceGate::NONE
+        };
+        let summary = summarize_run(&steps, 1.0, &gate);
+        assert_eq!(summary.failure_reasons.len(), 2, "{summary:?}");
+        assert!(summarize_run(&steps, 1.0, &AcceptanceGate::NONE).success);
+    }
+
+    #[test]
     fn a_gate_fails_on_a_value_that_is_not_a_number() {
         let gate = AcceptanceGate::default();
         let mut steps = tracking_steps(5);
@@ -903,10 +934,10 @@ mod tests {
         };
         let mut steps = tracking_steps(5);
         for s in &mut steps {
-            s.error.progress_frac = 0.0;
+            s.error.progress_frac = Some(0.0);
         }
         assert!(!summarize_run(&steps, 1.0, &gate).success);
-        steps[4].error.progress_frac = 0.25;
+        steps[4].error.progress_frac = Some(0.25);
         assert!(summarize_run(&steps, 1.0, &gate).success);
     }
 

@@ -62,20 +62,20 @@ pub fn print_summary(log: &ExperimentLog) {
         s.success
     );
     println!(
-        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={:.4}deg max={:.4}deg | standoff_rms={:.4}mm",
+        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={} max={} | standoff_rms={:.4}mm",
         s.cross_track_rms_mm,
         s.cross_track_p95_mm,
         s.cross_track_max_mm,
-        s.yaw_rms_deg,
-        s.yaw_max_deg,
+        measured(s.yaw_rms_deg, 4, "deg"),
+        measured(s.yaw_max_deg, 4, "deg"),
         s.standoff_rms_mm
     );
     println!(
-        "  coverage={:.1}% lost_steps={} hold={:.3} progress={:.3} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
+        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
         s.tracking_coverage_pct,
         s.lost_steps,
         s.hold_fraction,
-        s.final_progress_frac,
+        measured(s.final_progress_frac, 3, ""),
         s.mean_latency_ms,
         s.min_manipulability,
         s.saturation_fraction * 100.0,
@@ -96,4 +96,9 @@ pub fn print_summary(log: &ExperimentLog) {
     if !s.failure_reasons.is_empty() {
         println!("  failures: {:?}", s.failure_reasons);
     }
+}
+
+/// A value with its unit, or a dash for a quantity the run does not have.
+pub(crate) fn measured(value: Option<f64>, decimals: usize, unit: &str) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| format!("{v:.decimals$}{unit}"))
 }

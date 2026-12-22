@@ -147,13 +147,13 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
     println!(
         "ct={:.4} mm yaw={:.3} deg progress={:.3} coverage={:.1} % reasons={:?}",
         s.cross_track_rms_mm,
-        s.yaw_rms_deg,
-        s.final_progress_frac,
+        s.yaw_rms_deg.unwrap(),
+        s.final_progress_frac.unwrap(),
         s.tracking_coverage_pct,
         s.failure_reasons
     );
     assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
-    assert!((0.15..0.35).contains(&s.final_progress_frac));
+    assert!((0.15..0.35).contains(&s.final_progress_frac.unwrap()));
 }
 
 /// A stereo rig measures all six degrees of freedom of the part, so a camera that stands 5 mm

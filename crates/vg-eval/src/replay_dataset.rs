@@ -162,6 +162,14 @@ pub fn compare_replay_logs(
     }
 }
 
+/// The default limits without the ones a replay cannot measure.
+fn default_replay_gate() -> AcceptanceGate {
+    AcceptanceGate {
+        max_yaw_rms_deg: None,
+        ..AcceptanceGate::default()
+    }
+}
+
 /// Canonical manifest schema for PNG replay datasets (an ingestion format for tier B, C or R data).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplayDatasetManifest {
@@ -187,8 +195,9 @@ pub struct ReplayDatasetManifest {
     /// Contour controller settings.
     #[serde(default)]
     pub contour_control: ContourControlConfig,
-    /// Acceptance gate applied to the replay summary.
-    #[serde(default)]
+    /// Acceptance gate applied to the replay summary. A replay measures no yaw and no progress,
+    /// so a limit on either of them fails.
+    #[serde(default = "default_replay_gate")]
     pub gate: AcceptanceGate,
     /// Ordered sequence of captured camera frames.
     pub frames: Vec<ReplayFrameEntry>,
@@ -282,7 +291,6 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
 
     let tracker_cfg = LocalTrackerConfig::default();
     let mut hint_s_mm = 0.0_f64;
-    let total_len_mm = f64::from(prior_curve.length()).max(1.0);
     let mut steps = Vec::with_capacity(manifest.frames.len());
 
     for (idx, frame) in manifest.frames.iter().enumerate() {
@@ -340,10 +348,10 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                     cross_track_mm: ct,
                     along_track_mm: hint_s_mm,
                     standoff_mm: 0.0,
-                    yaw_deg: 0.0,
+                    yaw_deg: None,
                     pose_pos_mm: ct.abs(),
                     pose_rot_deg: 0.0,
-                    progress_frac: (hint_s_mm / total_len_mm).clamp(0.0, 1.0),
+                    progress_frac: None,
                 },
                 obs_perc_err,
             )
@@ -357,10 +365,10 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                     cross_track_mm: lat,
                     along_track_mm: hint_s_mm,
                     standoff_mm: 0.0,
-                    yaw_deg: 0.0,
+                    yaw_deg: None,
                     pose_pos_mm: lat.abs(),
                     pose_rot_deg: 0.0,
-                    progress_frac: (hint_s_mm / total_len_mm).clamp(0.0, 1.0),
+                    progress_frac: None,
                 },
                 None,
             )

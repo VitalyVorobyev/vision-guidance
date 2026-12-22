@@ -151,8 +151,8 @@ fn e0_calibration_mismatch_produces_measurable_bias() {
         last.error.cross_track_mm
     );
     assert!(
-        (last.error.yaw_deg.abs() - 1.5).abs() < 0.5,
+        (last.error.yaw_deg.unwrap().abs() - 1.5).abs() < 0.5,
         "expected ~1.5 deg yaw bias, got {} deg",
-        last.error.yaw_deg
+        last.error.yaw_deg.unwrap()
     );
 }

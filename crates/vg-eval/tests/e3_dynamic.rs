@@ -13,9 +13,9 @@ fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
     eprintln!(
         "E3 const vel: EKF ct_rms={:.3}mm yaw={:.2}deg | No-EKF ct_rms={:.3}mm yaw={:.2}deg",
         with_ekf.summary.cross_track_rms_mm,
-        with_ekf.summary.yaw_rms_deg,
+        with_ekf.summary.yaw_rms_deg.unwrap(),
         without_ekf.summary.cross_track_rms_mm,
-        without_ekf.summary.yaw_rms_deg,
+        without_ekf.summary.yaw_rms_deg.unwrap(),
     );
 
     assert!(
@@ -33,7 +33,9 @@ fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
     let sin_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E3DynamicSinusoidal)).unwrap();
     eprintln!(
         "E3 sinusoidal: ct_rms={:.3}mm yaw={:.2}deg success={}",
-        sin_log.summary.cross_track_rms_mm, sin_log.summary.yaw_rms_deg, sin_log.summary.success
+        sin_log.summary.cross_track_rms_mm,
+        sin_log.summary.yaw_rms_deg.unwrap(),
+        sin_log.summary.success
     );
     assert!(
         sin_log.summary.success,
@@ -86,7 +88,7 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
         .sqrt();
     let post_yaw_rms = (post_steps
         .iter()
-        .map(|s| s.error.yaw_deg * s.error.yaw_deg)
+        .map(|s| s.error.yaw_deg.unwrap().powi(2))
         .sum::<f64>()
         / post_steps.len() as f64)
         .sqrt();

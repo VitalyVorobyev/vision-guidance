@@ -1251,14 +1251,14 @@ impl LoopMode for PoseReachMode<'_> {
             cross_track_mm: m_to_mm(cam_err.translation.vector.y),
             along_track_mm: m_to_mm(cam_err.translation.vector.x),
             standoff_mm: -m_to_mm(cam_err.translation.vector.z),
-            yaw_deg: x_axis.y.atan2(x_axis.x).to_degrees(),
+            yaw_deg: Some(x_axis.y.atan2(x_axis.x).to_degrees()),
             pose_pos_mm: pos_mm,
             pose_rot_deg: rot_deg,
-            progress_frac: if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
+            progress_frac: Some(if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
                 1.0
             } else {
                 0.0
-            },
+            }),
         };
         if !(self.in_true_view)(&s.poses.world_se3_cam_eih, &s.true_world_se3_object) {
             self.fov_exit_steps += 1;

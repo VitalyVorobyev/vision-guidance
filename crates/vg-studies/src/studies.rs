@@ -206,8 +206,9 @@ pub struct StudyArmSummary {
     pub ct_rms_ci95_mm: Option<[f64; 2]>,
     /// Mean yaw RMS across the scored trials (deg); `None` as [`Self::ct_rms_mean_mm`].
     pub yaw_rms_mean_deg: Option<f64>,
-    /// Mean path completion fraction (`final_progress_frac`).
-    pub progress_mean: f64,
+    /// Mean path completion fraction (`final_progress_frac`) of the trials that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_mean: Option<f64>,
     /// Mean `Hold` fraction (`hold_fraction`).
     pub hold_fraction_mean: f64,
     /// Mean control jerk RMS (`rad/s^3`).
@@ -264,8 +265,9 @@ pub struct StudyTrialRow {
     /// Object follow: the run locked on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    /// Share of the contour covered, or progress of the task.
-    pub progress: f64,
+    /// Share of the contour covered, or progress of the task; absent for a task without an end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
     /// Mean NEES.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nees: Option<f64>,
@@ -324,7 +326,7 @@ pub(crate) struct TrialAgg {
     passed: bool,
     ct_rms: f64,
     yaw_rms: f64,
-    progress: f64,
+    progress: Option<f64>,
     hold_frac: f64,
     jerk: f64,
     quality: f64,
@@ -370,7 +372,7 @@ fn eval_contour_trial(mut cfg: ScenarioConfig, scenes: SceneSampling) -> Result<
     draw_planar_scene(&mut cfg);
     let mut t = eval_trial(&cfg)?;
     t.part = cfg.custom_scene.map(|s| s.primary);
-    if t.stopped || t.progress < MIN_SCORED_PROGRESS {
+    if t.stopped || t.progress.is_none_or(|p| p < MIN_SCORED_PROGRESS) {
         t.ct_rms = f64::INFINITY;
         t.yaw_rms = f64::INFINITY;
     }
@@ -474,7 +476,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
     Ok(TrialAgg {
         passed: s.success,
         ct_rms: s.cross_track_rms_mm,
-        yaw_rms: s.yaw_rms_deg,
+        yaw_rms: s.yaw_rms_deg.unwrap_or(f64::INFINITY),
         progress: s.final_progress_frac,
         hold_frac: s.hold_fraction,
         jerk: s.control_jerk_rms_rad_s3,
@@ -505,7 +507,7 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
     let finite = |v: f64| v.is_finite().then_some(v);
     let ct: Vec<f64> = trials.iter().filter_map(|t| finite(t.ct_rms)).collect();
     let yaw: Vec<f64> = trials.iter().filter_map(|t| finite(t.yaw_rms)).collect();
-    let prog: Vec<f64> = trials.iter().map(|t| t.progress).collect();
+    let prog: Vec<f64> = trials.iter().filter_map(|t| t.progress).collect();
     let hold: Vec<f64> = trials.iter().map(|t| t.hold_frac).collect();
     let jerk: Vec<f64> = trials.iter().map(|t| t.jerk).collect();
     let qual: Vec<f64> = trials.iter().map(|t| t.quality).collect();
@@ -529,7 +531,7 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
         ct_rms_mean_mm: ct_stats.map(|(m, _)| m),
         ct_rms_ci95_mm: ct_stats.map(|(_, ci)| ci),
         yaw_rms_mean_deg: mean_ci_95_of(&yaw).map(|(m, _)| m),
-        progress_mean: mean_ci_95(&prog).0,
+        progress_mean: mean_ci_95_of(&prog).map(|(m, _)| m),
         hold_fraction_mean: mean_ci_95(&hold).0,
         jerk_mean_rad_s3: mean_ci_95(&jerk).0,
         mean_quality: mean_ci_95(&qual).0,
@@ -1063,15 +1065,18 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
         let yaw_str = a
             .yaw_rms_mean_deg
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
+        let progress_str = a
+            .progress_mean
+            .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
         out.push_str(&format!(
-            "| `{}` | {}/{} ({:.1}%) | {} | {} | {:.3} | {:.3} | {:.1} | {} | {} | {:.2} |\n",
+            "| `{}` | {}/{} ({:.1}%) | {} | {} | {} | {:.3} | {:.1} | {} | {} | {:.2} |\n",
             a.label,
             a.pass_count,
             a.trials,
             a.pass_lower_95_pct,
             ct_str,
             yaw_str,
-            a.progress_mean,
+            progress_str,
             a.hold_fraction_mean,
             a.jerk_mean_rad_s3,
             nees_str,
@@ -1173,7 +1178,7 @@ mod tests {
             passed: ct.is_finite(),
             ct_rms: ct,
             yaw_rms: ct,
-            progress: 1.0,
+            progress: None,
             hold_frac: 0.0,
             jerk: 0.0,
             quality: 1.0,

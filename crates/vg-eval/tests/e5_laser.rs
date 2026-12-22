@@ -172,7 +172,10 @@ fn e5_tells_yaw_about_the_normal_from_the_normal_error_and_gates_both() {
         .normal_err_deg
         .expect("laser steps score the normal");
     let e = &first.error;
-    assert!((e.yaw_deg.abs() - offset_deg).abs() < 0.05, "{e:?}");
+    assert!(
+        (e.yaw_deg.unwrap().abs() - offset_deg).abs() < 0.05,
+        "{e:?}"
+    );
     assert!(normal_deg < 0.05, "normal error {normal_deg}");
     assert!((e.pose_rot_deg - offset_deg).abs() < 0.05, "{e:?}");
 

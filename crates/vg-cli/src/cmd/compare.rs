@@ -35,8 +35,11 @@ pub fn run(args: CompareArgs) -> Result<()> {
     println!("--- Candidate ---");
     print_summary(&cand_log);
     println!(
-        "Delta: cross_track_rms={:+.4}mm ({:.2}x improvement), yaw_rms={:+.4}deg",
-        cmp.delta_cross_track_rms_mm, cmp.cross_track_improvement_factor, cmp.delta_yaw_rms_deg
+        "Delta: cross_track_rms={:+.4}mm ({:.2}x improvement), yaw_rms={}",
+        cmp.delta_cross_track_rms_mm,
+        cmp.cross_track_improvement_factor,
+        cmp.delta_yaw_rms_deg
+            .map_or_else(|| "-".to_owned(), |d| format!("{d:+.4}deg"))
     );
     Ok(())
 }
