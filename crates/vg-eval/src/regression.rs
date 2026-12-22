@@ -94,22 +94,45 @@ pub struct RegressionRun {
 }
 
 impl RegressionRun {
-    /// Run the case `id` again with nothing beside it and replace its measurement.
+    /// Run the case `id` again with nothing beside it and take over its wall time. The outcome,
+    /// metrics and hash stay those of the first run.
     ///
     /// # Errors
-    /// Returns an error if the case is not part of this run or fails to run.
+    /// Returns an error if the case is not part of this run, fails to run, or gives another
+    /// outcome, metric or golden log hash than the first time. The first measurement then stays
+    /// as it was.
     pub fn remeasure(&mut self, id: &str) -> Result<()> {
         let job = all_jobs()
             .into_iter()
             .find(|j| j.id == id)
             .with_context(|| format!("no regression case {id}"))?;
-        let slot = self
+        let (case, hash) = job.run()?;
+        self.take_wall_time(&case, hash.as_ref())
+    }
+
+    /// Take over the wall time of `again`, a second run of a case of this set.
+    fn take_wall_time(&mut self, again: &RegressionCase, hash: Option<&String>) -> Result<()> {
+        let id = &again.id;
+        let first = self
             .report
             .cases
             .iter_mut()
-            .find(|c| c.id == id)
+            .find(|c| c.id == *id)
             .with_context(|| format!("case {id} is not part of this run"))?;
-        *slot = job.run()?.0;
+        let same = RegressionCase {
+            wall_ms: first.wall_ms,
+            ..again.clone()
+        };
+        ensure!(
+            *first == same,
+            "{id}: a second run gave another result\n  first:  {first:?}\n  second: {again:?}"
+        );
+        let first_hash = self.log_hashes.get(id);
+        ensure!(
+            first_hash == hash,
+            "{id}: a second run gave another golden log hash: {first_hash:?}, then {hash:?}"
+        );
+        first.wall_ms = again.wall_ms;
         Ok(())
     }
 }
@@ -574,6 +597,42 @@ mod tests {
         assert_eq!(compare_regression(&base, &worse, &tol, &only("a")).len(), 3);
         let none = report(vec![]);
         assert_eq!(compare_regression(&base, &none, &tol, &only("b")).len(), 1);
+    }
+
+    /// Measuring a slow case again must not hide what its first run found.
+    #[test]
+    fn a_second_run_only_replaces_the_wall_time() {
+        let hash = "00ff".to_owned();
+        let first = RegressionRun {
+            report: report(vec![
+                case("a", false, 0.5, 900.0),
+                case("b", true, 1.0, 5.0),
+            ]),
+            log_hashes: BTreeMap::from([("a".to_owned(), hash.clone())]),
+        };
+
+        let mut run = first.clone();
+        run.take_wall_time(&case("a", false, 0.5, 100.0), Some(&hash))
+            .unwrap();
+        assert_eq!(run.report.cases[0], case("a", false, 0.5, 100.0));
+        assert_eq!(run.report.cases[1], first.report.cases[1]);
+        run.take_wall_time(&case("b", true, 1.0, 4.0), None)
+            .unwrap();
+        assert_eq!(run.report.cases[1].wall_ms, 4.0);
+
+        let other = "ffff".to_owned();
+        for (what, again, hash) in [
+            ("outcome", case("a", true, 0.5, 100.0), Some(&hash)),
+            ("metric", case("a", false, 0.4, 100.0), Some(&hash)),
+            ("hash", case("a", false, 0.5, 100.0), Some(&other)),
+            ("no hash", case("a", false, 0.5, 100.0), None),
+            ("unknown case", case("c", false, 0.5, 100.0), None),
+        ] {
+            let mut run = first.clone();
+            let err = run.take_wall_time(&again, hash).expect_err(what);
+            assert!(err.to_string().contains(&again.id), "{what}: {err}");
+            assert_eq!(run.report, first.report, "{what}");
+        }
     }
 
     /// However many shards CI uses, each case of the code and of the baseline is in exactly one,
