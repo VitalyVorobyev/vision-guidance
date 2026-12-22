@@ -27,10 +27,9 @@ for the tool, a straight line, or the pose of a known part.
 
 The image operators belong to the pinned upstream library `vision-metrology`; the crate
 `vg-perception` composes them. **Where this chapter describes what an operator does
-internally, it describes the upstream code at revision `74faeee`**, which was read for this
-purpose. The workspace has since moved to release 0.4.1, with identical results for every
-preset. The upstream library works in
-pixels and millimetres with `f32`; conversion happens in `vg_core::bridge` (chapter 2).
+internally, it describes the upstream code**, which was read for this purpose. The upstream
+library works in pixels and millimetres with `f32`; conversion happens in `vg_core::bridge`
+(chapter 2).
 
 ## Why an edge can be located below one pixel
 
@@ -410,9 +409,9 @@ the vertices of the prior.
 
 **No provider that runs inside the Rust code is a learned model.** The providers used
 in this chapter are the classical threshold above, a *simulated* prior
-(`vg_eval::PerturbedMaskPriorProvider`, moved from `vg-perception` to `vg-eval` in M1 / `H5`, which perturbs a polygon derived from the simulation's
-ground truth: 3.6 px outward bias, 3.0 px random jitter and 2.2 px slow wobble, and derives its `confidence` from realized RMS perturbation) and a
-replay of a polygon from a file. The simulated prior always lies near the right object,
+(`vg_eval::PerturbedMaskPriorProvider`, which perturbs a polygon derived from the
+simulation's ground truth: 3.6 px outward bias, 3.0 px random jitter and 2.2 px slow
+wobble) and a replay of a polygon from a file. The simulated prior always lies near the right object,
 by construction; what the experiments with it measure is the refinement stage.
 Chapter 11 uses the file provider to replay proposals that real pretrained models
 wrote offline, adds two stronger classical providers, and shows that the simulated
@@ -440,15 +439,13 @@ outline point from the true analytic boundary. The staircase is off by 0.35–0.
 RMS, about half a pixel, as expected from tracing along pixel cracks. The refined
 outline is off by 0.05–0.06 mm RMS, about 1/15 of a pixel, and at most 0.20 mm. The
 largest errors are at the concave corner of the L-bracket, where the smoother rounds
-what should be sharp. (Tier B, lit cell model, seed 202, one image per shape. Under the
-earlier flat model, with no side wall, shadow or texture on the part, the refined
-outlines were 0.03–0.04 mm RMS.)
+what should be sharp. (Tier B, seed 202, one image per shape.)
 
 `holes=1` shows that the hole of the third shape was found and not mistaken for a
 part; `distractors_ignored=1` that a second, smaller object was passed over by the
-largest-area rule. `offset_defect` reports a separate test (`offset_defect_detected_on_large_offset`, M1 `H8`): the suite requests a `-40 mm` inward offset for each shape and requires every shape to report the resulting collapse/self-intersection.
-For the plate with a distractor the requested offset produces no defect; the suite
-still reports success, because this flag is not part of its pass criterion.
+largest-area rule. `offset_defect` reports a separate test: the suite requests an inward
+offset of 40 mm for each shape, which is more than the shape can give, and requires that
+the resulting collapse is reported.
 
 ### A straight line, and a path from it
 
@@ -490,12 +487,13 @@ classical and a learned method: **the simulated prior is derived from ground tru
 and cannot select the wrong object. The row shows that the refinement stage recovers a
 subpixel outline from a boundary several pixels wrong, on a textured image.
 
-The lower three rows trace the outline with the robot, open-loop. Following the
-unrefined prior gives 1.41 mm RMS; following the refined outline 0.49 mm, a factor of
-2.88 (3.09 under the earlier flat model; the scenario's gate asks for 2.5). The last row replays the same prior from a file and is identical by construction.
-(Tier B, seed 203, one run each.) The 0.49 mm is larger than the 0.05 mm of the first
-showcase because this scene has texture, a softer edge ($\sigma_e = 0.34$ mm) and more
-noise (6.5 grey levels), and because the figure includes the motion of the robot.
+The lower three rows trace the outline with the robot, open-loop. Following the unrefined
+prior gives 1.41 mm RMS; following the refined outline 0.49 mm, a factor of 2.88 (the
+scenario's gate asks for 2.5). The last row replays the same prior from a file and is
+identical by construction. (Tier B, seed 203, one run each.) The 0.49 mm is larger than the
+0.05 mm of the first showcase because this scene has texture, a softer edge
+($\sigma_e = 0.34$ mm) and more noise (6.5 grey levels), and because the figure includes the
+motion of the robot.
 
 ### In the Studio
 
@@ -529,9 +527,8 @@ are drawn as invalid.
 - **ICP needs a good shape model and an unoccluded outline.** There is no robust loss;
   a part outline with a missing stretch biases the fit. Symmetric shapes are ambiguous
   in orientation; `runner_up_rms_mm` reports this and nothing acts on it.
-- **Offset defects are reported, not repaired.** The scenario
-  `e2_unknown_contour_suite` moreover requests a −3 mm offset and then follows the
-  un-offset contour (chapter 14).
+- **Offset defects are reported, not repaired.** A path that collapses is refused; no
+  shorter valid path is proposed.
 - **The line detector is LSD-like, not LSD**, and the E1 scene contains exactly one
   edge. Its behaviour among many lines is untested here.
 

@@ -404,7 +404,7 @@ one run.)
 
 The timeline dock has a **Manipulability** chart with the guard threshold drawn as a
 reference line. Run a G1 scenario with the wide start box, select the IBVS law in the
-*Control* tab, and watch the curve approach the line when the camera retreats.
+*Setup* tab (section *Control*), and watch the curve approach the line when the camera retreats.
 
 ## Limitations and failure modes
 

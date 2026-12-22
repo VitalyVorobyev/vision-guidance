@@ -774,9 +774,10 @@ $$
 
 so the feedback only corrects the estimate's error. On the dome on a 15 mm/s conveyor
 with a 6°/s turntable and a 4° wobble (tier B, one seed), the follow error at the
-workpiece is 0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without. Over 10
-paired seeds with random placements of the part, feedforward wins all 10 (sign test
-$p = 0.002$): 0.235 mm against 7.59 mm on average (`vg-cli study g7-feedforward`).
+workpiece is 0.21 mm / 0.23° RMS with feedforward and 7.6 mm / 3.8° without. Over 30
+paired seeds with random placements of the part, feedforward wins all 30 (sign test
+$p < 0.0001$): 0.247 mm against 7.59 mm on average
+(`vg-cli study g7-feedforward --seeds 30`).
 
 The error is measured **at the workpiece**: where the camera sees the object's centre
 against where the goal camera would see it. A camera-position error would multiply any
@@ -808,7 +809,8 @@ table, the cold start, the covariance and the clutter stages are in chapter 13.
 - **No field-of-view constraint in the laws themselves.** Without help they only react to a
   lost part by holding and stopping. An optional governor (`FovReferenceGovernor`, off by
   default for this task) scales the command back, and pulls the part towards the image
-  centre, when the predicted motion would take it out of view. The results above were measured without it.
+  centre, when the predicted motion would take it out of view. The results above were
+  measured without it.
 - **No stability proof is offered.** The convergence arguments above are for the ideal
   continuous-time laws with exact measurements. The implemented loop is sampled, delayed
   and rate-limited; its behaviour is established by experiment only.

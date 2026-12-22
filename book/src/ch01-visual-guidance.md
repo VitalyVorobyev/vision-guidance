@@ -56,11 +56,15 @@ tasks.
 Two camera placements are common.
 
 - **Eye-in-hand**: the camera is mounted on the robot's wrist and moves with it. It sees
-  a small area at high resolution, and the image changes when the robot moves. All
+  a small area at high resolution, and the image changes when the robot moves. Most
   feedback loops in this project use the eye-in-hand camera.
 - **Eye-to-hand** (external camera): the camera is fixed in the cell and looks at the
-  whole work area. The project uses it for one-shot localisation: finding a part or a
-  contour once, before motion starts.
+  whole work area. The project uses it to find a part or a contour once, before motion
+  starts, to find a lost contour again (chapter 10), and to guide a tool to a part
+  (chapter 13).
+
+Either placement can carry a second camera. A calibrated stereo pair measures depth
+instead of assuming it, and sees a highlight at two different places on the part.
 
 The simulated cell has both: a 320 × 240 pixel wrist camera and a 640 × 480 pixel
 overhead camera (`vg_sim::workcell::default_assumed_calibration`).
@@ -73,13 +77,15 @@ overhead camera (`vg_sim::workcell::default_assumed_calibration`).
 | **Contour following** | Travel along a planar contour of a previously unseen part, correcting lateral offset and yaw live | `e0_line_follow_*`, `e4_*` | A, B |
 | **3D seam following** | Follow a seam on a non-flat surface with a laser stripe, holding stand-off and orientation to the estimated surface | `e5_*` | B |
 | **Dynamic targets** | Follow a contour on a part that moves while it is being traced, with delayed measurements | `e3_*` | B |
+| **3D objects** | Detect a 3D part from its CAD model and keep the camera at a fixed pose relative to it while it moves | `g7_*` | B |
+| **Static camera** | Bring a tool to a part that a fixed camera measures, also when the arm hides the part | `g8_*` | B |
 
 *Stand-off* is the distance from the camera to the surface along the optical axis.
 
 Chapters 1–5 concentrate on pose reach, because it is the smallest task that exercises
 the whole loop and because the classical control laws are defined for it. Contour and
 seam following, moving parts, uncertainty and recovery from lost tracking are the
-subjects of chapters 6–10.
+subjects of chapters 6–10. Chapter 13 covers 3D objects and the static camera.
 
 ## The loop
 
@@ -208,22 +214,22 @@ pick a scenario and run it.
   tolerance drawn as a reference line. Event markers show scheduled disturbances and
   dropouts, recovery events and, for pose reach, the time from which the error stays
   within tolerance.
-- The **inspector** on the right has four tabs. *Task* states the goal, draws the loop
-  for the selected scenario and lists what the simulation does and does not model.
-  *Scenario*, *Perturb* and *Control* hold the run parameters: part and seed, delays,
-  dropouts and calibration errors, and controller settings.
+- The **inspector** on the right has two main tabs. *Live* states the goal and shows each
+  stage of the pipeline at the playhead. *Setup* holds the run parameters: part and seed
+  (*Scenario & workpiece*), controller settings (*Control*), and delays, dropouts and
+  calibration errors (*Perturbations*).
 
 The header of every run shows its tier ("Tier A · analytical" or "Tier B · synthetic
 image").
 
 ## Limitations
 
-- Everything is simulation at tier A or B (see the Preface). The loop of figure 1.1 has
-  never been closed around a physical camera or robot.
+- Every closed loop is simulated, at tier A or B (see the Preface). The loop of figure 1.1
+  has never been closed around a physical camera or robot.
 - The robot model is kinematic: commanded joint velocities are limited and integrated.
   There are no masses, torques, vibrations, collisions or contact forces.
-- The parts are flat shapes on a flat table, except in the laser-seam scenarios.
-- One camera is in the feedback loop at a time.
+- The parts are flat shapes on a flat table, except in the laser-seam scenarios (chapter 7)
+  and the 3D objects of chapter 13.
 
 ## References
 

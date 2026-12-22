@@ -217,9 +217,9 @@ exposure is used; its rotation is ignored.
 
 ### The lit cell
 
-Since [ADR 0012](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/adr/0012-lit-cell-sensor-model.md)
-the default shading (`Shading::Lit`, in `crates/vg-sim/src/lighting.rs`) models a
-small, explicit cell instead of two grey levels on an infinite plane. One rectangular
+The default shading (`Shading::Lit`, in `crates/vg-sim/src/lighting.rs`; design record
+[ADR 0012](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/adr/0012-lit-cell-sensor-model.md))
+models a small, explicit cell instead of two grey levels on an infinite plane. One rectangular
 Lambertian panel, 0.8 × 0.6 m, hangs 1.3 m above a finite matte table (0.60 × 0.50 m,
 with seeded grain and faint scratches), and a room ambient term adds a quarter of the
 irradiance at the table centre. The part is brushed metal, 3 mm thick; its top face is
@@ -238,7 +238,7 @@ intersected with the top face, the tabletop and the floor, and:
 - **Normalisation.** The shaded value is divided by the irradiance at the table centre,
   so `bg_dn` and `fg_dn` keep their meaning: the grey levels of the table and of the
   part at nominal irradiance. Ramp, sine texture, glare spots, occluder, noise and motion
-  blur are applied on top, as before.
+  blur are applied on top.
 - **Band limit.** No surface texture is finer than a pixel's footprint on the table
   (about 0.6–0.8 mm). Brush marks finer than that aliased into long stripes that the
   line detector merged into one "line" along the middle of a bar, so the brush residue is
@@ -246,9 +246,9 @@ intersected with the top face, the tabletop and the floor, and:
 
 The lit model costs about three to four times as much per frame as the flat one. It is
 still tier B: an analytic rasteriser with one explicit light, not a physically based
-renderer. Every tier B number in this book was re-measured under it; the L1 study of
-chapter 11 is the exception and stays on `Shading::Flat`, whose output is bit-identical to
-the earlier renderer.
+renderer. The tier B numbers in this book use it unless the text says otherwise. The
+exceptions are the first study of chapter 11, which uses the two-level `Shading::Flat`, and
+the photometric scenes below.
 
 ![A 320 by 240 grey-level image of a bright L-shaped part on a dark background, displaced and rotated from the image centre.](figures/tierb-start.png)
 
@@ -258,12 +258,11 @@ from the goal.*
 
 ![The same part seen centred and axis-aligned in the image.](figures/tierb-goal.png)
 
-*Figure 4.3 — The image at 2.0 s of the same run, after convergence: the camera is
-0.30 m above the part origin and aligned with the part axes. Both frames were saved
-from the running server (`/api/runs/{id}/frame/{step}`, source `tracker_input`) and are
-unmodified. They were rendered with the earlier flat shading model (before ADR 0012);
-the lit model shows the same part with a side wall, a soft shadow on a grained table and
-a brushed highlight.*
+*Figure 4.3 — The image at 2.0 s of the same run, after convergence: the camera is 0.30 m
+above the part origin and aligned with the part axes. Both frames were saved from the
+running server (`/api/runs/{id}/frame/{step}`, source `tracker_input`) and are unmodified.
+They show the simple two-level shading (`Shading::Flat`); the lit model shows the same part
+with a side wall, a soft shadow on a grained table and a brushed highlight.*
 
 ### What tier B does not model
 
@@ -280,8 +279,8 @@ This list matters more than the list of what it does.
 - **No vignetting, no rolling shutter, no colour, no inter-reflections.** The only
   shadow is the part's own on the table; there is one light and a constant ambient
   term.
-- **No robot in the image.** The arm and the tool are not rendered: they never occlude
-  the part or shade it.
+- **No robot in the image by default.** In the lit cell model the arm and the tool never
+  occlude the part or shade it. The photometric model can draw the arm and its shadow.
 - **Simple parts.** A part is a plate of constant thickness (3 mm) with vertical walls;
   its top face is the work plane. There is no bevel, no chamfer and no part whose height
   varies. (The laser-seam scenarios of chapter 7 use a separate surface model,
@@ -297,9 +296,9 @@ A measurement made on these images shows that the geometry, the timing and the
 algorithms are consistent. It does not show that the perception would work on a real
 image. That is the meaning of "tier B". The one check on real photographs so far used
 chessboards seen by two robot arms: the edge tracker measured them to 0.16 and 0.27 pixels
-(`docs/dev/results/real-robot.md`). A real workpiece is still an open item. Physically rendered (tier C) frames exist only
-as a few offline datasets that are replayed in tests (`docs/dev/status.md`), and no
-simulation loop runs on them.
+(chapter 12). No real workpiece has been measured. Physically rendered (tier C) frames exist only
+as a few offline datasets that are replayed in tests (chapter 12), and no simulation
+loop runs on them.
 
 ### Photometric mesh scenes
 
@@ -436,12 +435,12 @@ the control law, which is the main result of chapter 5. (Tier B, seed 703, one r
 ### In the Studio
 
 In the **Studio** workspace, run a tier B scenario such as `g1_pose_reach_nominal`. The
-camera view shows the frame the tracker received at the selected step, with the
-measured features and their goal positions drawn over it; scrub the timeline to see the
-part move to the image centre. The *Perturb* tab holds the perturbations that can be
-changed interactively: transport delay, a dropout window, a step disturbance of the
-part, and the hand-eye error. Blur, glare and noise are fixed by the scenario. The
-**Observation age** chart in the timeline dock shows the sawtooth
+camera view shows the frame the tracker received at the selected step, with the measured
+features and their goal positions drawn over it; scrub the timeline to see the part move to
+the image centre. The *Setup* tab, section *Perturbations*, holds what can be changed
+interactively: transport delay, a dropout window, a step disturbance of the part, and the
+hand-eye error (not every scenario offers all of them). Blur, glare and noise are fixed by
+the scenario. The **Observation age** chart in the timeline dock shows the sawtooth
 described above.
 
 ## Limitations and failure modes
