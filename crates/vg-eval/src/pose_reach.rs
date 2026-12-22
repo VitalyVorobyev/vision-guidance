@@ -415,10 +415,33 @@ pub struct PartDetection {
     pub detected_mm_deg: [f64; 3],
     /// True part pose in the table frame at that time `[x_mm, y_mm, yaw_deg]`.
     pub true_mm_deg: [f64; 3],
-    /// Position error of the measurement (mm).
+    /// Position error of the measurement in all three axes (mm).
     pub pos_err_mm: f64,
     /// Absolute yaw error of the measurement (deg).
     pub yaw_err_deg: f64,
+    /// Angle between the measured and the true part normal (deg).
+    #[serde(default)]
+    pub tilt_err_deg: f64,
+}
+
+impl PartDetection {
+    /// Score a measured part pose against the true one, both in the table frame.
+    fn new(capture_time_s: f64, detected: &Isometry3<f64>, truth: &Isometry3<f64>) -> Self {
+        let detected_mm_deg = table_pose_mm_deg(detected);
+        let true_mm_deg = table_pose_mm_deg(truth);
+        let normal_angle =
+            (detected.rotation * Vector3::z()).angle(&(truth.rotation * Vector3::z()));
+        Self {
+            capture_time_s,
+            detected_mm_deg,
+            true_mm_deg,
+            pos_err_mm: m_to_mm((detected.translation.vector - truth.translation.vector).norm()),
+            yaw_err_deg: wrap_angle_rad((detected_mm_deg[2] - true_mm_deg[2]).to_radians())
+                .to_degrees()
+                .abs(),
+            tilt_err_deg: normal_angle.to_degrees(),
+        }
+    }
 }
 
 /// Statistics of the part-pose measurement error over a run (scoring only).
@@ -438,6 +461,12 @@ pub struct DetectionStats {
     pub yaw_err_rms_deg: f64,
     /// Largest yaw error (deg).
     pub yaw_err_max_deg: f64,
+    /// RMS tilt error (deg).
+    #[serde(default)]
+    pub tilt_err_rms_deg: f64,
+    /// Largest tilt error (deg).
+    #[serde(default)]
+    pub tilt_err_max_deg: f64,
 }
 
 /// Per-run pose-reach metrics, scored against ground truth by `vg-eval`.
@@ -1174,24 +1203,13 @@ impl LoopMode for PoseReachMode<'_> {
                 && let Some(obs) = env.payload.as_ref()
                 && let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)?
             {
-                let detected = table_pose_mm_deg(
-                    &(assumed.inner().world_se3_table.inverse() * world_se3_part),
-                );
-                let truth = table_pose_mm_deg(
-                    &(self.part_plane
-                        * k.cfg
-                            .object_motion
-                            .table_se3_object(&self.initial_part_pose, env.capture_time_s)),
-                );
-                self.detections.push(PartDetection {
-                    capture_time_s: env.capture_time_s,
-                    detected_mm_deg: detected,
-                    true_mm_deg: truth,
-                    pos_err_mm: (detected[0] - truth[0]).hypot(detected[1] - truth[1]),
-                    yaw_err_deg: wrap_angle_rad((detected[2] - truth[2]).to_radians())
-                        .to_degrees()
-                        .abs(),
-                });
+                let detected = assumed.inner().world_se3_table.inverse() * world_se3_part;
+                let truth = self.part_plane
+                    * k.cfg
+                        .object_motion
+                        .table_se3_object(&self.initial_part_pose, env.capture_time_s);
+                self.detections
+                    .push(PartDetection::new(env.capture_time_s, &detected, &truth));
             }
         }
         Ok(())
@@ -1300,15 +1318,24 @@ fn detection_stats(d: &[PartDetection]) -> DetectionStats {
     if d.is_empty() {
         return DetectionStats::default();
     }
-    let n = d.len() as f64;
+    let rms_max = |get: fn(&PartDetection) -> f64| {
+        let sum_sq: f64 = d.iter().map(|x| get(x).powi(2)).sum();
+        let max = d.iter().map(get).fold(0.0, f64::max);
+        ((sum_sq / d.len() as f64).sqrt(), max)
+    };
+    let (pos_err_rms_mm, pos_err_max_mm) = rms_max(|x| x.pos_err_mm);
+    let (yaw_err_rms_deg, yaw_err_max_deg) = rms_max(|x| x.yaw_err_deg);
+    let (tilt_err_rms_deg, tilt_err_max_deg) = rms_max(|x| x.tilt_err_deg);
     DetectionStats {
         count: d.len(),
         first: d.first().cloned(),
         last: d.last().cloned(),
-        pos_err_rms_mm: (d.iter().map(|x| x.pos_err_mm.powi(2)).sum::<f64>() / n).sqrt(),
-        pos_err_max_mm: d.iter().map(|x| x.pos_err_mm).fold(0.0, f64::max),
-        yaw_err_rms_deg: (d.iter().map(|x| x.yaw_err_deg.powi(2)).sum::<f64>() / n).sqrt(),
-        yaw_err_max_deg: d.iter().map(|x| x.yaw_err_deg).fold(0.0, f64::max),
+        pos_err_rms_mm,
+        pos_err_max_mm,
+        yaw_err_rms_deg,
+        yaw_err_max_deg,
+        tilt_err_rms_deg,
+        tilt_err_max_deg,
     }
 }
 
