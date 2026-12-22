@@ -46,6 +46,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -92,6 +94,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -119,6 +123,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +211,8 @@ jobs:
           version: "0.13.10"
       - name: Workpiece tracking models are current
         run: python3 scripts/build_workpiece_models.py --check
+      - name: Documents hold current facts, working links and stay short
+        run: python3 scripts/check_docs.py
       - name: Tests of the Python scripts
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       # No `learned` extra: no torch, no model download, no credentials. The tests check the

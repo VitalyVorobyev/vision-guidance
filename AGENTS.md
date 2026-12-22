@@ -96,6 +96,7 @@ Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONT
 
 - `web/`: `cd web && bun run typecheck && bun run test && bun run build`.
 - `ml/`, `docs/dev/sim-memory.*`, `scripts/sim_ledger.py`: `uv run --project ml --locked --with pytest --with httpx pytest ml/tests` (this runs `python3 scripts/sim_ledger.py --check`).
+- Any Markdown or Rust comment: `python3 scripts/check_docs.py`.
 - `assets/workpieces`, `scripts/*.py`: `python3 scripts/build_workpiece_models.py --check` and `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 - `book/` or `crates/vg-wasm`: `book/build-demos.sh`, `book/check-demo-parity.sh`, `mdbook build book` (see [`book/README.md`](book/README.md)).
 
