@@ -104,7 +104,7 @@ describe("failures are kept for the place that caused them", () => {
     void runCompare("contour_bound_mpc");
     const answer = { baseline: null } as unknown as CompareResponse;
     compares[1]!.resolve(answer);
-    compares[0]!.reject(new ApiRequestError(500, ["no"]));
+    compares[0]!.resolve({ baseline: "older" } as unknown as CompareResponse);
     await tick();
     expect(useGuidanceStore.getState()).toMatchObject({ comparePreset: "contour_bound_mpc", compareError: null });
     expect(useGuidanceStore.getState().compareData).toBe(answer);
