@@ -71,7 +71,7 @@ fn frames_without_robot_occluders_are_unchanged() {
     println!("frame hashes: {hashes:#018x?}");
     let platform = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
     let expected: &[u64] = match platform.as_str() {
-        "aarch64-macos" => &[
+        "aarch64-macos" | "x86_64-linux" => &[
             0x6bf1_7698_e1c1_3a3f,
             0xa007_df42_1fab_49d1,
             0x68b6_0c25_9703_50ac,
