@@ -1030,9 +1030,21 @@ pub fn localize_surface_from_overhead(
     }))
 }
 
+/// Grey level (DN, 8-bit image) from which an overhead pixel counts as lit by the laser.
+const STRIPE_MIN_DN: u8 = 215;
+/// Widest bright section (px) across the projected profile that is still a laser stripe. A stripe
+/// is a few pixels wide in the overhead view; a bright panel or a highlight is wider.
+const STRIPE_MAX_WIDTH_PX: i64 = 8;
+/// Fewest profile points that must each see the stripe before the reading is judged.
+const STRIPE_MIN_POINTS: usize = 8;
+
 /// Truth-free cross-sensor consistency check comparing wrist-triangulated 3D stripe points
-/// (projected through `assumed.external`) against bright laser pixels observed by the overhead
+/// (projected through `assumed.external`) against the laser stripe observed by the overhead
 /// external camera.
+///
+/// The image is searched across the projected profile, and the nearest bright section must be
+/// thin. When fewer than half of the projected points, or fewer than 8, see such a stripe (it is
+/// out of view, or lies on a surface as bright as itself), the reading is not evaluated.
 pub fn check_overhead_stripe_consistency(
     overhead_image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -1061,33 +1073,13 @@ pub fn check_overhead_stripe_consistency(
         }
     }
 
-    let data = overhead_image.data();
-    let mut stripe_px: Vec<[f64; 2]> = Vec::new();
-    for y in 0..h {
-        let row = y * w;
-        for x in 0..w {
-            if data[row + x] >= 215 {
-                stripe_px.push([x as f64, y as f64]);
-            }
-        }
-    }
-
-    if proj_pts.len() < 8 || stripe_px.len() < 8 {
+    let across = across_direction(&proj_pts);
+    let mut dists: Vec<f64> = proj_pts
+        .iter()
+        .filter_map(|p| distance_to_stripe_px(overhead_image, *p, across))
+        .collect();
+    if dists.len() < STRIPE_MIN_POINTS || 2 * dists.len() < proj_pts.len() {
         return Ok(CrossSensorWatchdogReading::default());
-    }
-
-    let mut dists: Vec<f64> = Vec::with_capacity(proj_pts.len());
-    for p in &proj_pts {
-        let mut best_d2 = f64::INFINITY;
-        for q in &stripe_px {
-            let dx = p[0] - q[0];
-            let dy = p[1] - q[1];
-            let d2 = dx * dx + dy * dy;
-            if d2 < best_d2 {
-                best_d2 = d2;
-            }
-        }
-        dists.push(best_d2.sqrt());
     }
     dists.sort_by(f64::total_cmp);
     let residual_px = dists[dists.len() / 2];
@@ -1098,6 +1090,54 @@ pub fn check_overhead_stripe_consistency(
         fault: residual_px > threshold_px,
         evaluated: true,
     })
+}
+
+/// Unit vector perpendicular to the principal direction of `pts`.
+fn across_direction(pts: &[[f64; 2]]) -> [f64; 2] {
+    let n = pts.len().max(1) as f64;
+    let mean = [0, 1].map(|i| pts.iter().map(|p| p[i]).sum::<f64>() / n);
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    for p in pts {
+        let (dx, dy) = (p[0] - mean[0], p[1] - mean[1]);
+        xx += dx * dx;
+        xy += dx * dy;
+        yy += dy * dy;
+    }
+    let along = 0.5 * (2.0 * xy).atan2(xx - yy);
+    [-along.sin(), along.cos()]
+}
+
+/// Distance (px) from `p` along `±across` to the middle of the nearest bright section, or `None`
+/// when there is none or it is too wide for a stripe.
+fn distance_to_stripe_px(img: &Image<u8>, p: [f64; 2], across: [f64; 2]) -> Option<f64> {
+    let (w, h) = (img.width() as i64, img.height() as i64);
+    // `None` outside the image.
+    let bright = |k: i64| -> Option<bool> {
+        let x = (p[0] + k as f64 * across[0]).round() as i64;
+        let y = (p[1] + k as f64 * across[1]).round() as i64;
+        (x >= 0 && x < w && y >= 0 && y < h)
+            .then(|| img.data()[(y * w + x) as usize] >= STRIPE_MIN_DN)
+    };
+    let first_bright = |sign: i64| {
+        (0..)
+            .map(|k| (k, bright(sign * k)))
+            .take_while(|(_, b)| b.is_some())
+            .find(|(_, b)| *b == Some(true))
+            .map(|(k, _)| sign * k)
+    };
+    let start = match (first_bright(1), first_bright(-1)) {
+        (Some(a), Some(b)) => Some(if a <= -b { a } else { b }),
+        (a, b) => a.or(b),
+    }?;
+    let end = |sign: i64| {
+        let mut k = start;
+        while bright(k + sign) == Some(true) {
+            k += sign;
+        }
+        k
+    };
+    let (lo, hi) = (end(-1), end(1));
+    (hi - lo < STRIPE_MAX_WIDTH_PX).then(|| (0.5 * (lo + hi) as f64).abs())
 }
 
 #[cfg(test)]
@@ -1344,5 +1384,67 @@ mod tests {
         let none = check_overhead_stripe_consistency(&dark, &assumed, &profile_bad, 3.0).unwrap();
         assert!(!none.evaluated && !none.fault);
         assert!(good_w.evaluated && bad_w.evaluated);
+    }
+
+    /// Overhead image with a panel of brightness `panel_dn` and, if asked, a stripe along the
+    /// panel's Y axis, plus the wrist profile of that stripe displaced by `error_x_m`.
+    fn overhead_scene(
+        assumed: &AssumedCalibration,
+        panel_dn: u8,
+        stripe: bool,
+        error_x_m: f64,
+    ) -> (Image<u8>, Vec<[f64; 3]>) {
+        let ext = &assumed.inner().external;
+        let [w, h] = ext.resolution.map(|n| n as usize);
+        let cam = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
+        let mut fb = vec![42u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let ray = cam.backproject_pixel(&nalgebra::Point2::new(x as f64, y as f64));
+                let dir = ext.parent_se3_camera.rotation * ray.direction;
+                let from = ext.parent_se3_camera.translation.vector;
+                let p = from + dir * ((0.015 - from.z) / dir.z);
+                let (dx, dy) = (p.x - 0.50, p.y + 0.05);
+                if dx.abs() <= 0.14 && dy.abs() <= 0.065 {
+                    // 4 mm wide, about 5 pixels.
+                    let on_stripe = stripe && dx.abs() <= 0.002 && dy.abs() <= 0.055;
+                    fb[y * w + x] = if on_stripe { 248 } else { panel_dn };
+                }
+            }
+        }
+        let profile = (0..40)
+            .map(|i| [0.50 + error_x_m, -0.10 + 0.10 * f64::from(i) / 39.0, 0.015])
+            .collect();
+        (Image::from_vec(w, h, fb).unwrap(), profile)
+    }
+
+    #[test]
+    fn a_bright_panel_under_the_stripe_is_not_evidence_of_a_good_calibration() {
+        let assumed = test_calibration();
+        for error_x_m in [0.0, 0.03] {
+            let (img, profile) = overhead_scene(&assumed, 230, true, error_x_m);
+            let r = check_overhead_stripe_consistency(&img, &assumed, &profile, 3.0).unwrap();
+            assert!(!r.evaluated && !r.fault, "error {error_x_m} m: {r:?}");
+        }
+    }
+
+    #[test]
+    fn the_stripe_residual_is_the_distance_across_the_stripe() {
+        let assumed = test_calibration();
+        let read = |error_x_m| {
+            let (img, profile) = overhead_scene(&assumed, 140, true, error_x_m);
+            check_overhead_stripe_consistency(&img, &assumed, &profile, 3.0).unwrap()
+        };
+        let good = read(0.0);
+        assert!(
+            good.evaluated && !good.fault && good.residual_px < 1.0,
+            "{good:?}"
+        );
+        // A large error is a fault, not a stripe that was not found.
+        let bad = read(0.06);
+        assert!(
+            bad.evaluated && bad.fault && bad.residual_px > 15.0,
+            "{bad:?}"
+        );
     }
 }
