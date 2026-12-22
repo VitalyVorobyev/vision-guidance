@@ -142,12 +142,23 @@ pub fn summarize_run(
     let yaw_p95_deg = percentile_abs(&yaws, 0.95);
     let yaw_max_deg = max_abs(&yaws);
     let standoff_rms_mm = rms(&standoffs);
+    let normals: Vec<f64> = eval_steps
+        .iter()
+        .filter_map(|s| s.laser.normal_err_deg)
+        .collect();
+    let normal_rms_deg = (!normals.is_empty()).then(|| rms(&normals));
 
-    // Settling time: earliest step from which cross-track stays within 1.0 mm and yaw within 1.0 deg.
+    // Settling time: earliest step from which cross-track stays within 1.0 mm and the
+    // orientation (yaw, and the surface normal where it is scored) within 1.0 deg.
     let mut settled_idx: Option<usize> = None;
     for i in (0..total_steps).rev() {
         let e = &steps[i].error;
-        if e.cross_track_mm.abs() <= 1.0 && e.yaw_deg.abs() <= 1.0 && e.pose_pos_mm <= 1.0 {
+        let normal_ok = steps[i].laser.normal_err_deg.is_none_or(|a| a <= 1.0);
+        if e.cross_track_mm.abs() <= 1.0
+            && e.yaw_deg.abs() <= 1.0
+            && normal_ok
+            && e.pose_pos_mm <= 1.0
+        {
             settled_idx = Some(i);
         } else {
             break;
@@ -453,6 +464,17 @@ pub fn summarize_run(
     {
         failure_reasons.push(format!("yaw_rms_deg {yaw_rms_deg:.3} > gate {max_yaw:.3}"));
     }
+    if let Some(max_normal) = gate.max_normal_rms_deg {
+        match normal_rms_deg {
+            Some(v) if !exceeds(v, max_normal) => {}
+            Some(v) => {
+                failure_reasons.push(format!("normal_rms_deg {v:.3} > gate {max_normal:.3}"))
+            }
+            None => {
+                failure_reasons.push(format!("normal_rms_deg not measured, gate {max_normal:.3}"))
+            }
+        }
+    }
     if let Some(max_so) = gate.max_standoff_rms_mm
         && exceeds(standoff_rms_mm, max_so)
     {
@@ -556,6 +578,7 @@ pub fn summarize_run(
             lock_time_s,
             cross_sensor_residual_px,
             cross_sensor_evaluated_frac,
+            normal_rms_deg,
         },
         timing: stage_wall_summary(steps),
         success: failure_reasons.is_empty(),

@@ -156,7 +156,8 @@ pub struct E5RunDiagnostics {
     pub total_grazing_rejected: usize,
     /// Total 3D outlier samples rejected by spatter/median filtering.
     pub total_spatter_rejected: usize,
-    /// 3D surface position RMS error (cross-track + standoff radial norm, mm).
+    /// 3D surface position RMS error (mm): the radial norm of cross-track and stand-off, over
+    /// the steps of [`vg_core::RunSummary::cross_track_rms_mm`].
     pub surface_pos_3d_rms_mm: f64,
 }
 
@@ -205,7 +206,6 @@ struct LaserMode {
     normal_flip_count: usize,
     total_grazing_rejected: usize,
     total_spatter_rejected: usize,
-    sum_sq_3d_mm: f64,
     consecutive_wd_faults: usize,
     watchdog_tripped: bool,
     seam_lock_emitted: bool,
@@ -279,7 +279,6 @@ impl LaserMode {
             normal_flip_count: 0,
             total_grazing_rejected: 0,
             total_spatter_rejected: 0,
-            sum_sq_3d_mm: 0.0,
             consecutive_wd_faults: 0,
             watchdog_tripped: false,
             seam_lock_emitted: false,
@@ -519,8 +518,9 @@ impl LaserMode {
         (summary, nees)
     }
 
-    /// Ground-truth 3D surface error at the controlled trailing torch position.
-    fn truth_error(&mut self, s: &StepCtx) -> TaskError {
+    /// Ground-truth 3D surface error at the controlled trailing torch position, and the angle
+    /// between the camera axis and the surface normal (deg).
+    fn truth_error(&self, s: &StepCtx) -> (TaskError, f64) {
         let surf_cfg = &self.surf_cfg;
         let world_se3_surface_delta = &self.world_se3_surface_delta;
         let cam_p = s.poses.world_se3_cam_eih.translation.vector;
@@ -550,9 +550,6 @@ impl LaserMode {
         let t0_moved = world_se3_surface_delta.rotation * self.t0_raw;
         let along_track_mm = m_to_mm((true_pt - p0_moved).dot(&t0_moved));
         let pos_3d_mm = cross_track_mm.hypot(standoff_mm);
-        if self.controller.phase() == LaserGuidancePhase::Tracking {
-            self.sum_sq_3d_mm += pos_3d_mm * pos_3d_mm;
-        }
 
         let cam_view_up = -(s.poses.world_se3_cam_eih.rotation * Vector3::z());
         let normal_err_deg = cam_view_up
@@ -560,19 +557,26 @@ impl LaserMode {
             .clamp(-1.0, 1.0)
             .acos()
             .to_degrees();
-        let tan_err_deg = cam_x.dot(&true_t).clamp(-1.0, 1.0).acos().to_degrees();
-        let pose_rot_deg = normal_err_deg.hypot(tan_err_deg);
+        // Rotation about the normal: the camera x axis seen in the tangent plane.
+        let yaw_deg = cam_x
+            .dot(&true_n.cross(&true_t))
+            .atan2(cam_x.dot(&true_t))
+            .to_degrees();
+        let pose_rot_deg = desired_surface_camera_rotation(true_t, true_n)
+            .angle_to(&s.poses.world_se3_cam_eih.rotation)
+            .to_degrees();
         let progress_frac = ((true_pt - p0_moved).norm() / TOTAL_TRAVEL_SPAN_M).clamp(0.0, 1.0);
 
-        TaskError {
+        let error = TaskError {
             cross_track_mm,
             along_track_mm,
             standoff_mm,
-            yaw_deg: normal_err_deg,
+            yaw_deg,
             pose_pos_mm: pos_3d_mm,
             pose_rot_deg,
             progress_frac,
-        }
+        };
+        (error, normal_err_deg)
     }
 }
 
@@ -736,7 +740,7 @@ impl LoopMode for LaserMode {
         _command: &RobotCommand,
     ) -> Result<StepExtras> {
         let (observation, nees) = self.seam_summary(k.cfg, s.t_sim);
-        let error = self.truth_error(s);
+        let (error, normal_err_deg) = self.truth_error(s);
         Ok(StepExtras {
             nees,
             recovery_event: self.step_recovery_event.take(),
@@ -747,6 +751,7 @@ impl LoopMode for LaserMode {
             commanded_feed_mm_s: self.commanded_feed_mm_s.take(),
             cross_sensor_residual_px: self.step_watchdog_residual.take(),
             cross_sensor_unevaluated: std::mem::take(&mut self.step_watchdog_blind),
+            normal_err_deg: Some(normal_err_deg),
             ..StepExtras::new(observation, error)
         })
     }
@@ -754,17 +759,7 @@ impl LoopMode for LaserMode {
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<E5RunDiagnostics> {
         let cfg = k.cfg;
         let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
-        let tracking_steps = steps
-            .iter()
-            .filter(|s| {
-                !matches!(
-                    s.command.status,
-                    vg_core::ControllerStatus::Searching | vg_core::ControllerStatus::Approaching
-                )
-            })
-            .count()
-            .max(1);
-        let surface_pos_3d_rms_mm = (self.sum_sq_3d_mm / tracking_steps as f64).sqrt();
+        let surface_pos_3d_rms_mm = summary.cross_track_rms_mm.hypot(summary.standoff_rms_mm);
         let normal_flip_count = self.normal_flip_count;
         if !cfg.gate.expect_stopped && normal_flip_count > 0 {
             summary.success = false;

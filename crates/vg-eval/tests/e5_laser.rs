@@ -16,7 +16,7 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         tilted.surface_pos_3d_rms_mm,
         st.cross_track_rms_mm,
         st.standoff_rms_mm,
-        st.yaw_rms_deg,
+        st.laser.normal_rms_deg.unwrap(),
         tilted.normal_flip_count
     );
     assert!(
@@ -52,7 +52,7 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         curved.surface_pos_3d_rms_mm,
         sc.cross_track_rms_mm,
         sc.standoff_rms_mm,
-        sc.yaw_rms_deg,
+        sc.laser.normal_rms_deg.unwrap(),
         curved.normal_flip_count
     );
     assert!(
@@ -138,6 +138,59 @@ fn e5_renders_the_requested_image_noise() {
             "{rig:?}: the overhead image noise is capped"
         );
     }
+}
+
+/// The combined 3D error covers the same steps as the cross-track and stand-off errors it is
+/// made of. A search that finds nothing is the extreme case: it must not report a 3D error of 0.
+#[test]
+fn e5_3d_error_covers_the_steps_it_is_divided_by() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5BlindSearchAndLock);
+    cfg.duration_s = 1.0;
+    cfg.laser.control.search_timeout_s = 0.3;
+    let run = run_laser_scenario(&cfg).unwrap();
+    let s = &run.log.summary;
+    assert!(s.laser.lock_time_s.is_none(), "the search must not lock");
+    assert!(s.cross_track_rms_mm > 50.0, "{}", s.cross_track_rms_mm);
+    let expected = s.cross_track_rms_mm.hypot(s.standoff_rms_mm);
+    assert!(
+        (run.surface_pos_3d_rms_mm - expected).abs() < 1e-9,
+        "3D RMS {:.4} mm, but cross-track and stand-off combine to {expected:.4} mm",
+        run.surface_pos_3d_rms_mm
+    );
+}
+
+/// The start pose of the blind search is turned about the surface normal by a known angle and
+/// not tilted, so the two orientation errors can be told apart.
+#[test]
+fn e5_tells_yaw_about_the_normal_from_the_normal_error_and_gates_both() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5BlindSearchAndLock);
+    cfg.duration_s = 0.2;
+    let offset_deg = cfg.laser.initial_search_offset_mm_deg[3];
+    let first = run_laser_scenario(&cfg).unwrap().log.steps[0].clone();
+    let normal_deg = first
+        .laser
+        .normal_err_deg
+        .expect("laser steps score the normal");
+    let e = &first.error;
+    assert!((e.yaw_deg.abs() - offset_deg).abs() < 0.05, "{e:?}");
+    assert!(normal_deg < 0.05, "normal error {normal_deg}");
+    assert!((e.pose_rot_deg - offset_deg).abs() < 0.05, "{e:?}");
+
+    // Each limit fails the run on its own quantity.
+    let failures = |yaw: Option<f64>, normal: Option<f64>| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+        cfg.gate.max_yaw_rms_deg = yaw;
+        cfg.gate.max_normal_rms_deg = normal;
+        run_laser_scenario(&cfg)
+            .unwrap()
+            .log
+            .summary
+            .failure_reasons
+            .join("; ")
+    };
+    assert_eq!(failures(None, None), "");
+    assert!(failures(Some(1e-3), None).starts_with("yaw_rms_deg"));
+    assert!(failures(None, Some(1e-3)).starts_with("normal_rms_deg"));
 }
 
 #[test]
@@ -255,7 +308,7 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
             diag.surface_pos_3d_rms_mm,
             s.cross_track_rms_mm,
             s.standoff_rms_mm,
-            s.yaw_rms_deg,
+            s.laser.normal_rms_deg.unwrap(),
             diag.normal_flip_count
         );
         assert!(
@@ -309,7 +362,11 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     let sb = &blind.log.summary;
     println!(
         "E5 blind_search: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
-        sb.success, sb.laser.lock_time_s, sb.cross_track_rms_mm, sb.standoff_rms_mm, sb.yaw_rms_deg
+        sb.success,
+        sb.laser.lock_time_s,
+        sb.cross_track_rms_mm,
+        sb.standoff_rms_mm,
+        sb.laser.normal_rms_deg.unwrap()
     );
     assert!(
         sb.success,
@@ -334,7 +391,11 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     let so = &ov.log.summary;
     println!(
         "E5 overhead_guided: ok={} lock_s={:?} ct_rms={:.3}mm so_rms={:.3}mm norm={:.2}deg",
-        so.success, so.laser.lock_time_s, so.cross_track_rms_mm, so.standoff_rms_mm, so.yaw_rms_deg
+        so.success,
+        so.laser.lock_time_s,
+        so.cross_track_rms_mm,
+        so.standoff_rms_mm,
+        so.laser.normal_rms_deg.unwrap()
     );
     assert!(
         so.success,

@@ -360,6 +360,7 @@ impl ScenarioConfig {
             ),
             ("gate.max_final_pos_mm", self.gate.max_final_pos_mm),
             ("gate.max_yaw_rms_deg", self.gate.max_yaw_rms_deg),
+            ("gate.max_normal_rms_deg", self.gate.max_normal_rms_deg),
             ("gate.max_standoff_rms_mm", self.gate.max_standoff_rms_mm),
         ] {
             if let Some(v) = val
