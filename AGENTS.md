@@ -21,18 +21,49 @@ Read the rest when the task needs it:
 | use a published method | [`literature/INDEX.md`](docs/literature/INDEX.md) |
 | open a pull request | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 
-Evidence tiers (A/B/C/R/L) are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). Trust these documents over reconstructing state from git history, and check a claim in the code before building on it: the review of 2026-12-22 found several that were stale.
+Evidence tiers (A/B/C/R/L) are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). Trust these documents over reconstructing state from git history, and check a claim in the code before you build on it.
 
 ## Working Principles
 
 - Prefer existing Rust libraries (`etendue`, `vision-metrology`, `vision-calibration-core`) and shared `@vitavision/*` `lab-ui` React packages. Use Python for ML research/training/evaluation only when practical; keep the classical runtime pure Rust.
 - Inspect actual APIs, dependency versions, coordinate conventions, and licenses before choosing integrations. Do not assume a README capability exists or fits online execution without verifying code.
-- Extend the owning upstream library only for reusable missing primitives (with explicit authorization). Never fork kinematics, camera projection, calibration, metrology, or UI packages into this workspace.
+- Extend the owning upstream library for reusable missing primitives (see *Sibling repositories*). Never fork kinematics, camera projection, calibration, metrology, or UI packages into this workspace.
 - Keep the experiment runner headless and deterministic. Any studio/UI is a pure consumer of the Rust runner, never the source of truth.
 - Make failures observable: timestamps, frame IDs, quality, missing data, loss of tracking, saturation, and singularity guards. Never silently substitute ground truth, fabricate geometry, or treat an unobserved surface normal as known.
 - Separate simulated time (`sim_time_s`) from wall-clock execution time (`wall_time_ms`). Report both where relevant.
 - Do not require hardware for CI. No automatic real-robot motion.
 - Document what is actually implemented, measured, and still missing. Keep PRs scoped, demonstrable, testable, and reviewable.
+
+## Team
+
+The principal architect (the main session) owns the roadmap, ADRs, crate boundaries, briefs, merges and releases. The other roles are defined in [`.claude/agents/`](.claude/agents/):
+
+| Role | Owns |
+|---|---|
+| `guidance-engineer` | `vg-control`, `vg-perception`, `vg-core` |
+| `simulation-engineer` | `vg-sim`, `vg-eval`, `vg-studies`, `vg-cli`, cell files, Rust CI jobs |
+| `studio-engineer` | `web/`, `vg-server`, `vg-wasm`, book demos |
+| `docs-editor` | `README.md`, `book/`, `docs/`, wording of comments |
+| `ecosystem-maintainer` | sibling repositories, version pins, releases |
+| `evidence-reviewer` | independent read-only review |
+
+- **Evidence.** Mark each claim *measured* or *hypothesis*. A bug fix starts with a test that fails for the reported reason. A result that moves is re-measured and explained, never only re-blessed.
+- **Independent review.** A change to a result, to safety behaviour or to a public API needs an `evidence-reviewer` pass before merge. The author does not review it, and the reviewer gets the diff and the claim, not the author's reasoning.
+- **Who edits what.** Implementers do not edit `docs/BACKLOG.md`, `docs/ROADMAP.md` or `CHANGELOG.md` on parallel branches; they report the lines and the architect adds them. They commit locally; the architect pushes and merges.
+- **Machine.** At most two Rust builds at a time. Every worktree has its own target folder, because a shared one silently mixes code between worktrees. Set `CARGO_INCREMENTAL=0`, and delete the worktree and its target folder after the merge.
+
+## Writing
+
+Documents, comments and the book state what is true now. History lives in git, `CHANGELOG.md` and closed issues; ADRs and `docs/dev/results/` may say when something was decided or measured. Code comments and the book carry no backlog IDs, milestone names, pull request numbers or dates.
+
+## Sibling repositories
+
+The owner has authorised agents to open and merge pull requests on green CI, and to publish releases, in: `etendue`, `vision-metrology`, `calibration-rs`, `calib-light`, `lab-ui`, `calib-targets-rs`, `chess-corners-rs`, `ringgrid`, `radsym`, `corrmatch-rs`, `viva-genicam` and `visual-anomaly-lab`.
+
+- Work in a new worktree from a fresh `origin/main` and follow that repository's own rules. Never commit files you did not write, and never touch another session's branch, worktree or uncommitted files.
+- Never take over a release that is prepared but not tagged.
+- Ask the owner before a breaking release of a package at 1.0 or later, and before the first publication of a new package name.
+- Release order: `calibration-rs` → `etendue` → `calib-light` → this repository. `vision-metrology`, `viva-genicam` and `lab-ui` are independent and release before their consumers.
 
 ## Mandatory Invariants
 

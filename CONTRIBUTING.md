@@ -110,7 +110,6 @@ Every multi-seed comparison or success-rate claim in `docs/dev/results/` or pape
 - **Throughput normalization alongside RMS (`H13`):** always report `final_progress_frac` and `hold_fraction` next to cross-track/yaw RMS so a controller that achieves low RMS by standing in `Hold` is never presented as outperforming a moving baseline.
 - **No scratch-program citations:** every benchmark number in `docs/dev/results/` must come from a checked-in `vg-cli` command or integration test.
 
-## Upstream Coordination Rules
+## Upstream Coordination
 
-- Do **not** modify sibling upstream checkouts (`../etendue`, `../vision-metrology`, `../calibration-rs`, `../lab-ui`), publish packages, or open upstream issues without explicit authorization.
-- Record discovered upstream gaps and proposed minimal additions in [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md).
+The rules for changing and releasing sibling repositories are in [`AGENTS.md`](AGENTS.md#sibling-repositories). Record a gap you find upstream, and how it is bridged here, in [`docs/dev/upstream-gaps.md`](docs/dev/upstream-gaps.md).
