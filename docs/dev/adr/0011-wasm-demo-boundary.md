@@ -56,7 +56,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    relative. The targets are not bit-identical because their `libm` implementations round
    differently and the closed loop carries the difference forward. Measured
    (aarch64-apple-darwin against wasm32 under Node 24, 87 809 numbers, 62 % bit-identical):
-   largest difference `9.1e-7` (relative to `max(1, |value|)`), `1.5e-5` px for the pixels,
+   largest difference `1.5e-6` (relative to `max(1, |value|)`), `1.5e-5` px for the pixels,
    `1.9e-6` for the undamped rates. Native tests in `crates/vg-wasm/tests/native_api.rs`
    check that the API equals `run_pose_reach` exactly and that default options are the
    preset.
@@ -64,7 +64,9 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
    `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
-   the same version. The script fails if the binary exceeds 1.5 MB (measured: 966 kB, 396 kB with `gzip -9`).
+   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1711 kB, 655 kB with `gzip -9`).
+   The limit was 1.5 MB until the module had to read the built-in cell file, which needs the
+   reader of a whole `etendue` scene ([ADR 0020](0020-cell-file-and-task-type.md)).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
    one with `<div class="vg-demo" data-demo="...">`. `book/theme/demos-loader.js` (on every
    page, under 2 kB) does nothing without such an element and otherwise loads the modules
@@ -78,7 +80,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 - The demos add `wasm-bindgen`, `js-sys` and `serde-wasm-bindgen` to native
   `cargo build/test --workspace` (a few seconds). The wasm build itself runs only in the
   `book` CI job and the Pages workflow.
-- The download is about 0.4 MB compressed, mostly URDF/XML parsing, `serde_json` and
+- The download is about 0.65 MB compressed, mostly cell file and URDF/XML parsing, `serde_json` and
   `nalgebra` code reached through the workcell. Reducing it would need a kinematic model
   constructor upstream that does not parse URDF at run time; not pursued.
 - The demo's conditions go beyond the `vg-cli` flags (pixel noise, hand-eye error and start

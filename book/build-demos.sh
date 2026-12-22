@@ -35,7 +35,7 @@ gz=$(gzip -9 -c "$pkg/vg_wasm_bg.wasm" | wc -c | tr -d ' ')
 echo "vg_wasm_bg.wasm: $raw bytes ($gz bytes gzip -9)"
 
 # Guard against silent growth of the download (a new heavy dependency reaching the wasm).
-limit=1500000
+limit=1800000
 if [ "$raw" -gt "$limit" ]; then
   echo "error: wasm binary exceeds $limit bytes" >&2
   exit 1
