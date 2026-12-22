@@ -86,7 +86,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
 | F12 | Test false re-acquisition proposals close to a real edge. | perception |  | [#58](https://github.com/VitalyVorobyev/vision-guidance/issues/58) |
-| F14 | Pose reach beyond one planar part: other shapes, clutter, motion. | control |  | [#60](https://github.com/VitalyVorobyev/vision-guidance/issues/60) |
+| F14 | Pose reach beyond one planar part: other shapes, motion, and clutter with partly hidden and touching parts. | control |  | [#60](https://github.com/VitalyVorobyev/vision-guidance/issues/60) |
 | F30 | Use the appearance check when a lost part is found again, so that a nearer lookalike is not taken. | perception |  | [#108](https://github.com/VitalyVorobyev/vision-guidance/issues/108) |
 | F31 | Survey the whole table with several views; one survey frame covers 338 × 254 mm of 600 × 500 mm. | perception |  | [#109](https://github.com/VitalyVorobyev/vision-guidance/issues/109) |
 | F36 | Static camera beyond the first case: a moving part, an approach that keeps the part in view, arm errors beyond a joint bias. | control |  | [#118](https://github.com/VitalyVorobyev/vision-guidance/issues/118) |
