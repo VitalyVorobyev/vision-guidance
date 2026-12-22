@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use vg_control::{BoundMpcConfig, FovGovernorConfig, GuidanceLawKind};
 use vg_core::StereoRigMode;
-use vg_sim::{ObjectMotion, PhotometricPolarization, Shading};
+use vg_sim::{ObjectMotion, PhotometricPolarization, PlanarShape, Shading};
 
 use vg_core::{ControllerStatus, DeterministicRng, ExperimentLog, Pose2D};
 use vg_eval::run_object_follow;
@@ -238,6 +238,37 @@ pub struct StudyArmSummary {
     /// and are left out of the means.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unscored: Option<usize>,
+    /// Every trial, in seed order (JSON only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub per_trial: Vec<StudyTrialRow>,
+}
+
+/// One trial of an arm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StudyTrialRow {
+    /// All gates of the preset passed.
+    pub passed: bool,
+    /// The controller latched `Stopped`.
+    pub stopped: bool,
+    /// Time of the stop (s) and the controller's reason (contour and pose-reach runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<(f64, String)>,
+    /// The drawn part (contour studies with a new scene per seed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PlanarShape>,
+    /// Error the arms are compared on (mm, deg); absent for an unscored trial.
+    pub error_mm_deg: Option<[f64; 2]>,
+    /// Object follow: estimate error (mm, deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_mm_deg: Option<[f64; 2]>,
+    /// Object follow: the run locked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    /// Share of the contour covered, or progress of the task.
+    pub progress: f64,
+    /// Mean NEES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nees: Option<f64>,
 }
 
 /// Paired comparison (`baseline` minus `candidate`, positive = candidate has lower error).
@@ -304,6 +335,10 @@ pub(crate) struct TrialAgg {
     wall_ms: f64,
     /// The controller latched `Stopped`.
     stopped: bool,
+    /// Time and reason of the stop, where the log tells.
+    stop: Option<(f64, String)>,
+    /// The drawn part.
+    part: Option<PlanarShape>,
     /// Object follow only.
     object: Option<ObjectTrialExtra>,
 }
@@ -334,6 +369,7 @@ fn eval_contour_trial(mut cfg: ScenarioConfig, scenes: SceneSampling) -> Result<
     }
     draw_planar_scene(&mut cfg);
     let mut t = eval_trial(&cfg)?;
+    t.part = cfg.custom_scene.map(|s| s.primary);
     if t.stopped || t.progress < MIN_SCORED_PROGRESS {
         t.ct_rms = f64::INFINITY;
         t.yaw_rms = f64::INFINITY;
@@ -373,6 +409,8 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
             stopped: r.stopped,
+            stop: None,
+            part: None,
             object: Some(ObjectTrialExtra {
                 est_rms_mm,
                 est_rms_deg,
@@ -410,7 +448,9 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
-            stopped: latched_stop(&out.log),
+            stopped: latched_stop(&out.log).is_some(),
+            stop: latched_stop(&out.log),
+            part: None,
             object: None,
         });
     }
@@ -444,15 +484,18 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         covered_frames: k_cov,
         total_frames: n_frames,
         wall_ms: s.total_wall_time_ms,
-        stopped: latched_stop(&log),
+        stopped: latched_stop(&log).is_some(),
+        stop: latched_stop(&log),
+        part: None,
         object: None,
     })
 }
 
-fn latched_stop(log: &ExperimentLog) -> bool {
+fn latched_stop(log: &ExperimentLog) -> Option<(f64, String)> {
     log.steps
         .iter()
-        .any(|s| s.command.status == ControllerStatus::Stopped)
+        .find(|s| s.command.status == ControllerStatus::Stopped)
+        .map(|s| (s.sim_time_s, s.command.reason.clone().unwrap_or_default()))
 }
 
 pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> StudyArmSummary {
@@ -518,6 +561,24 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
             .map(|o| o.iter().filter(|e| !e.locked).count()),
         unscored: Some(trials.iter().filter(|t| !t.ct_rms.is_finite()).count())
             .filter(|n| *n > 0 || object.is_some()),
+        per_trial: trials
+            .iter()
+            .map(|t| {
+                let pair =
+                    |mm: f64, deg: f64| (mm.is_finite() && deg.is_finite()).then_some([mm, deg]);
+                StudyTrialRow {
+                    passed: t.passed,
+                    stopped: t.stopped,
+                    stop: t.stop.clone(),
+                    part: t.part.clone(),
+                    error_mm_deg: pair(t.ct_rms, t.yaw_rms),
+                    estimate_mm_deg: t.object.and_then(|o| pair(o.est_rms_mm, o.est_rms_deg)),
+                    locked: t.object.map(|o| o.locked),
+                    progress: t.progress,
+                    nees: t.nees,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -700,6 +761,11 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     c.render.shading = Shading::Photometric;
                     c.render.photometric.polarization = pol;
+                    // The glare preset's gate expects a stop; the cross-polarised arm must track.
+                    if pol == PhotometricPolarization::CrossPolarized {
+                        c.gate =
+                            ScenarioConfig::preset(ScenarioId::E4PhotometricCrossPolarized).gate;
+                    }
                     c
                 };
                 unpol_trials.push(eval_contour_trial(
@@ -1117,6 +1183,8 @@ mod tests {
             total_frames: 0,
             wall_ms: 1.0,
             stopped: false,
+            stop: None,
+            part: None,
             object: Some(ObjectTrialExtra {
                 est_rms_mm: ct,
                 est_rms_deg: deg,
