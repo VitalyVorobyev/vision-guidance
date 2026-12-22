@@ -194,6 +194,17 @@ fn check_true_scene(cell: &Cell) {
     assert!(distance_mm(&assumed.laser_plane.unwrap()) > 1.0);
 }
 
+/// A laser close to the camera is where the file says, too.
+#[test]
+fn no_deviation_leaves_a_close_laser_plane_where_it_is() {
+    let mut spec = Cell::ur5e_bench().spec().clone();
+    spec.laser_plane.as_mut().unwrap().offset_m = 0.012;
+    let cell = Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap();
+    let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
+    let truth = cell.true_calibration().inner().laser_plane.unwrap();
+    assert!((truth.offset_m - 0.012).abs() < 1e-15, "{truth:?}");
+}
+
 #[test]
 fn grazing_incidence_is_another_cell_and_not_a_deviation() {
     let mut deviations = CellDeviations::default();

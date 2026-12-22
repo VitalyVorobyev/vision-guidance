@@ -629,7 +629,8 @@ impl LaserCalibrationMismatch {
         let n_rot = (rot * n_orig).normalize();
         out.laser_plane = Some(vg_core::LaserPlaneCalibration {
             normal_cam: [n_rot.x, n_rot.y, n_rot.z],
-            offset_m: (plane.offset_m + mm_to_m(self.offset_mm)).max(0.02),
+            // A large deviation stops 20 mm from the camera, a closer sheet stays where it is.
+            offset_m: (plane.offset_m + mm_to_m(self.offset_mm)).max(plane.offset_m.min(0.02)),
         });
         out
     }
