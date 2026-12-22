@@ -89,8 +89,6 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
           <Field label="Elevation (mm)">
             <NumberInput
               value={draft.part_elevation_mm ?? 0}
-              min={-20}
-              max={150}
               step={5}
               onValueChange={(v) => update((c) => ({ ...c, part_elevation_mm: v }))}
             />
@@ -98,8 +96,6 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
           <Field label="Plane roll (°)">
             <NumberInput
               value={draft.part_tilt_deg?.[0] ?? 0}
-              min={-25}
-              max={25}
               step={1}
               onValueChange={(v) =>
                 update((c) => ({
@@ -112,8 +108,6 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
           <Field label="Plane pitch (°)">
             <NumberInput
               value={draft.part_tilt_deg?.[1] ?? 0}
-              min={-25}
-              max={25}
               step={1}
               onValueChange={(v) =>
                 update((c) => ({

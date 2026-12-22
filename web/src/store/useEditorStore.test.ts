@@ -1,6 +1,25 @@
-import { describe, expect, it } from "vitest";
-import { buildCliCommand, slugifyTitle, validateDraftLocal } from "./useEditorStore";
-import type { ScenarioConfig } from "../types/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../lib/apiError";
+import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
+
+/** Check requests the test answers by hand, in any order. */
+const pending: {
+  config: ScenarioConfig;
+  resolve: (r: PreviewSceneResponse) => void;
+  reject: (e: unknown) => void;
+}[] = [];
+
+vi.mock("../api/client", () => ({
+  api: {
+    previewScene: (config: ScenarioConfig) =>
+      new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
+    scenarioConfig: async () => {
+      throw new ApiRequestError(null, ["no server"]);
+    },
+  },
+}));
+
+const { CHECK_DELAY_MS, buildCliCommand, slugifyTitle, useEditorStore } = await import("./useEditorStore");
 
 function sampleConfig(): ScenarioConfig {
   return {
@@ -105,47 +124,6 @@ function sampleConfig(): ScenarioConfig {
 }
 
 describe("useEditorStore helpers", () => {
-  it("validates healthy configs with zero errors", () => {
-    expect(validateDraftLocal(sampleConfig())).toEqual([]);
-  });
-
-  it("flags out-of-range duration, occlusion window, and surface tilt", () => {
-    const bad = sampleConfig();
-    bad.duration_s = 0.05;
-    bad.render_occlusion_window = [2.0, 1.0];
-    if (bad.surface_3d?.kind === "tilted_plane_seam") {
-      bad.surface_3d.tilt_x_deg = 60;
-    }
-    const errs = validateDraftLocal(bad);
-    expect(errs.some((e) => e.includes("duration_s"))).toBe(true);
-    expect(errs.some((e) => e.includes("render_occlusion_window"))).toBe(true);
-    expect(errs.some((e) => e.includes("tilt"))).toBe(true);
-  });
-
-  it("validates new joint surfaces and laser control bounds", () => {
-    const lap = sampleConfig();
-    lap.surface_3d = {
-      kind: "lap_joint_seam",
-      origin_world_m: [0.5, 0, 0.015],
-      tilt_x_deg: 7,
-      tilt_y_deg: -8,
-      seam_half_length_m: 0.14,
-      step_height_m: 0.004,
-    };
-    expect(validateDraftLocal(lap)).toEqual([]);
-
-    const fillet = sampleConfig();
-    fillet.surface_3d = {
-      kind: "fillet_corner_seam",
-      origin_world_m: [0.5, 0, 0.015],
-      tilt_x_deg: 6,
-      tilt_y_deg: -7,
-      seam_half_length_m: 0.14,
-      dihedral_deg: 170,
-    };
-    expect(validateDraftLocal(fillet).some((e) => e.includes("dihedral_deg"))).toBe(true);
-  });
-
   it("slugifies titles cleanly and formats reproducible CLI commands", () => {
     expect(slugifyTitle("Steep V-Groove Test!")).toBe("steep_v_groove_test");
     expect(buildCliCommand(sampleConfig())).toBe(
@@ -159,13 +137,73 @@ describe("useEditorStore helpers", () => {
       "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json --stereo wrist --elevation-mm 60 --tilt-deg 6,-4",
     );
   });
+});
 
-  it("validates stereo part elevation and tilt bounds", () => {
-    const bad = sampleConfig();
-    bad.part_elevation_mm = 200;
-    bad.part_tilt_deg = [30, 0];
-    const errs = validateDraftLocal(bad);
-    expect(errs.some((e) => e.includes("part_elevation_mm"))).toBe(true);
-    expect(errs.some((e) => e.includes("part_tilt_deg"))).toBe(true);
+describe("the server decides whether the draft is valid", () => {
+  const accepted = { image_width: 320 } as unknown as PreviewSceneResponse;
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  const store = () => useEditorStore.getState();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    pending.length = 0;
+    useEditorStore.setState({ preview: null, jsonError: null });
+    store().loadConfig(sampleConfig());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is checking until the server answers, then valid with a preview", async () => {
+    expect(store().check).toEqual({ state: "checking" });
+    pending[0]!.resolve(accepted);
+    await flush();
+    expect(store().check).toEqual({ state: "valid" });
+    expect(store().preview).toBe(accepted);
+  });
+
+  it("reports the server's messages for a refused configuration and keeps the last preview", async () => {
+    pending[0]!.resolve(accepted);
+    await flush();
+    store().updateDraft((c) => ({ ...c, part_elevation_mm: 200 }));
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    pending[1]!.reject(new ApiRequestError(400, ["part_elevation_mm is out of range", "b"]));
+    await flush();
+    expect(store().check).toEqual({ state: "invalid", messages: ["part_elevation_mm is out of range", "b"] });
+    expect(store().preview).toBe(accepted);
+  });
+
+  it("calls a configuration unchecked, not invalid, when the server fails or is away", async () => {
+    for (const status of [null, 403, 429, 500]) {
+      void store().requestPreview();
+      pending.pop()!.reject(new ApiRequestError(status, ["busy"]));
+      await flush();
+      expect(store().check).toEqual({ state: "unavailable", messages: ["busy"] });
+    }
+  });
+
+  it("sends one request for a burst of edits and is not valid meanwhile", async () => {
+    pending[0]!.resolve(accepted);
+    await flush();
+    for (const mm of [10, 20, 30]) store().updateDraft((c) => ({ ...c, part_elevation_mm: mm }));
+    expect(store().check).toEqual({ state: "checking" });
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    expect(pending).toHaveLength(2);
+    expect(pending[1]!.config.part_elevation_mm).toBe(30);
+  });
+
+  it("ignores an answer about an older draft, even before the new one is sent", async () => {
+    store().updateDraft((c) => ({ ...c, duration_s: 99 }));
+    pending[0]!.resolve(accepted);
+    await flush();
+    expect(store().check).toEqual({ state: "checking" });
+    store().setRawJson("{ broken");
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    expect(pending).toHaveLength(1);
+    expect(store().jsonError).not.toBeNull();
+  });
+
+  it("says why a preset could not be loaded", async () => {
+    await store().loadPreset("e4_eye_in_hand_contour_follow");
+    expect(store().loadError).toEqual({ slug: "e4_eye_in_hand_contour_follow", messages: ["no server"] });
+    expect(store().loadingConfig).toBe(false);
   });
 });

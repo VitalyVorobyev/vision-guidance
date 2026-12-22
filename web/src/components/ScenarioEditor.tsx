@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Tooltip, toast } from "@vitavision/ui";
+import { Badge, Button, Tabs, Tooltip, toast } from "@vitavision/ui";
 import {
   AlertTriangle,
   CheckCircle2,
+  CircleHelp,
   Copy,
   Download,
   FolderOpen,
+  Loader2,
   Play,
   RefreshCw,
   Save,
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEditorStore, type EditorSection, buildCliCommand, slugifyTitle, validateDraftLocal } from "../store/useEditorStore";
+import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import type { ScenarioConfig } from "../types/api";
 import { EditorPreview3D } from "./EditorPreview3D";
+import { ErrorCallout } from "./ErrorCallout";
 import { ControlSection } from "./editor/ControlSection";
 import { SceneSection } from "./editor/SceneSection";
 import { SensorsSection } from "./editor/SensorsSection";
@@ -29,10 +32,34 @@ const SECTIONS: { id: EditorSection; label: string }[] = [
   { id: "json", label: "JSON" },
 ];
 
+/** The verdict on the draft, in one word; the messages are listed above the form. */
+function CheckBadge({ check }: { check: ConfigCheck }) {
+  const [tone, Icon, label, tip] =
+    check.state === "valid"
+      ? (["normal", CheckCircle2, "Valid", "The server accepts this configuration."] as const)
+      : check.state === "checking"
+        ? (["neutral", Loader2, "Checking", "Waiting for the server's verdict on this configuration."] as const)
+        : check.state === "invalid"
+          ? (["defect", AlertTriangle, "Invalid", check.messages.join(" · ")] as const)
+          : (["warning", CircleHelp, "Not checked", check.messages.join(" · ")] as const);
+  return (
+    <Tooltip content={tip}>
+      <span className="inline-flex" role="status" data-testid="config-check" data-state={check.state}>
+        <Badge tone={tone}>
+          <span className="inline-flex items-center gap-1">
+            <Icon className={`size-3 ${check.state === "checking" ? "animate-spin" : ""}`} aria-hidden /> {label}
+          </span>
+        </Badge>
+      </span>
+    </Tooltip>
+  );
+}
+
 export function ScenarioEditor() {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const running = useGuidanceStore((s) => s.running);
+  const runError = useGuidanceStore((s) => (s.error?.source === "editor" ? s.error.messages : null));
   const runCustomConfig = useGuidanceStore((s) => s.runCustomConfig);
 
   const draft = useEditorStore((s) => s.draft);
@@ -42,8 +69,8 @@ export function ScenarioEditor() {
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
   const preview = useEditorStore((s) => s.preview);
-  const previewLoading = useEditorStore((s) => s.previewLoading);
-  const previewError = useEditorStore((s) => s.previewError);
+  const serverCheck = useEditorStore((s) => s.check);
+  const loadError = useEditorStore((s) => s.loadError);
 
   const setActiveSection = useEditorStore((s) => s.setActiveSection);
   const loadPreset = useEditorStore((s) => s.loadPreset);
@@ -59,14 +86,14 @@ export function ScenarioEditor() {
   const [selectedSavedId, setSelectedSavedId] = useState("");
 
   useEffect(() => {
-    if (!draft && !loadingConfig) {
+    // After a failure the user retries; without this guard a missing server is asked in a loop.
+    if (!draft && !loadingConfig && !loadError) {
       void loadPreset(activeScenario);
     }
-  }, [draft, loadingConfig, activeScenario, loadPreset]);
+  }, [draft, loadingConfig, loadError, activeScenario, loadPreset]);
 
-  const localErrors = draft ? validateDraftLocal(draft) : [];
-  const allErrors = [...(jsonError ? [jsonError] : []), ...localErrors];
-  const valid = draft != null && allErrors.length === 0;
+  // Text that is not JSON never reaches the server.
+  const check: ConfigCheck = jsonError ? { state: "invalid", messages: [jsonError] } : serverCheck;
 
   const handleExport = () => {
     if (!draft) return;
@@ -215,31 +242,12 @@ export function ScenarioEditor() {
             CLI
           </Button>
 
-          <Tooltip
-            content={
-              valid
-                ? "All parameters satisfy backend validation bounds."
-                : allErrors.join(" · ")
-            }
-          >
-            <span className="inline-flex">
-              <Badge tone={valid ? "normal" : "defect"}>
-                {valid ? (
-                  <span className="inline-flex items-center gap-1">
-                    <CheckCircle2 className="size-3" /> Valid
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1">
-                    <AlertTriangle className="size-3" /> {allErrors.length} invalid
-                  </span>
-                )}
-              </Badge>
-            </span>
-          </Tooltip>
+          {draft && <CheckBadge check={check} />}
 
+          {/* The server decides again on a run, so only a known refusal blocks the button. */}
           <Button
             size="sm"
-            disabled={!valid || running || !draft}
+            disabled={check.state === "invalid" || running || !draft}
             onClick={() => draft && void runCustomConfig(draft)}
           >
             {running ? <RefreshCw className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
@@ -248,35 +256,64 @@ export function ScenarioEditor() {
         </div>
       </div>
 
+      {runError && (
+        <ErrorCallout title="The run failed" messages={runError} className="m-2 shrink-0" />
+      )}
+
       {/* Main split workspace */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-px bg-line lg:grid-cols-[480px_1fr]">
         {/* Left: Structured sections + Raw JSON */}
         <div className="flex min-h-0 flex-col bg-surface">
           <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 py-2">
-            {SECTIONS.map((sec) => {
-              const active = sec.id === activeSection;
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  onClick={() => setActiveSection(sec.id)}
-                  className={`rounded-control px-2.5 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-signal text-white"
-                      : "text-fg-muted hover:bg-ground/60 hover:text-fg"
-                  }`}
-                >
-                  {sec.label}
-                </button>
-              );
-            })}
+            <Tabs
+              label="Editor sections"
+              idPrefix="editor"
+              items={SECTIONS}
+              active={activeSection}
+              onSelect={setActiveSection}
+            />
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <div
+            role="tabpanel"
+            id={`editor-panel-${activeSection}`}
+            aria-labelledby={`editor-tab-${activeSection}`}
+            className="min-h-0 flex-1 overflow-y-auto p-3"
+          >
+            {loadError && (
+              <ErrorCallout
+                title="The scenario could not be loaded"
+                messages={loadError.messages}
+                className="mb-3"
+                actions={
+                  <Button size="sm" variant="secondary" onClick={() => void loadPreset(loadError.slug)}>
+                    Try again
+                  </Button>
+                }
+              />
+            )}
+            {draft && check.state === "invalid" && (
+              <ErrorCallout title="This configuration cannot run" messages={check.messages} className="mb-3" />
+            )}
+            {draft && check.state === "unavailable" && (
+              <ErrorCallout
+                tone="warning"
+                title="This configuration could not be checked"
+                messages={check.messages}
+                className="mb-3"
+                actions={
+                  <Button size="sm" variant="secondary" onClick={() => void requestPreview()}>
+                    Check again
+                  </Button>
+                }
+              />
+            )}
             {!draft ? (
-              <div className="flex items-center gap-2 text-xs text-fg-muted">
-                <FolderOpen className="size-4" /> Loading configuration…
-              </div>
+              !loadError && (
+                <div className="flex items-center gap-2 text-xs text-fg-muted">
+                  <FolderOpen className="size-4" /> Loading configuration…
+                </div>
+              )
             ) : activeSection === "task" ? (
               <TaskSection draft={draft} update={updateDraft} />
             ) : activeSection === "scene" ? (
@@ -291,15 +328,10 @@ export function ScenarioEditor() {
                   <span className="text-[11px] font-medium text-fg-muted">
                     Full ScenarioConfig JSON (synced live; portable to `vg-cli run --config`)
                   </span>
-                  <Button size="sm" variant="secondary" onClick={formatRawJson}>
+                  <Button size="sm" variant="secondary" disabled={jsonError != null} onClick={formatRawJson}>
                     Format
                   </Button>
                 </div>
-                {jsonError && (
-                  <div className="rounded-control border border-defect/40 bg-defect/10 px-2.5 py-1.5 font-mono text-[11px] text-defect">
-                    {jsonError}
-                  </div>
-                )}
                 <textarea
                   aria-label="ScenarioConfig raw JSON"
                   value={rawJson}
@@ -318,14 +350,16 @@ export function ScenarioEditor() {
             <span className="font-semibold text-fg">Live t = 0 scene preview</span>
             <div className="flex items-center gap-2">
               {preview?.ik_warning && <Badge tone="warning">{preview.ik_warning}</Badge>}
-              {previewError && <Badge tone="defect">{previewError}</Badge>}
+              {preview && (check.state === "invalid" || check.state === "unavailable") && (
+                <Badge tone="warning">Shows the last accepted configuration</Badge>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!valid || previewLoading}
+                disabled={!draft || jsonError != null || check.state === "checking"}
                 onClick={() => void requestPreview()}
               >
-                <RefreshCw className={`size-3.5 ${previewLoading ? "animate-spin" : ""}`} />
+                <RefreshCw className={`size-3.5 ${check.state === "checking" ? "animate-spin" : ""}`} />
                 Refresh
               </Button>
             </div>
@@ -336,7 +370,7 @@ export function ScenarioEditor() {
               <EditorPreview3D preview={preview} />
             ) : (
               <div className="grid h-full place-items-center text-xs text-fg-muted">
-                {previewLoading ? "Rendering scene preview…" : "Waiting for scene preview…"}
+                {check.state === "checking" ? "Rendering scene preview…" : "No scene preview"}
               </div>
             )}
           </div>
