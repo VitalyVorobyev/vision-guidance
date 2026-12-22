@@ -28,7 +28,7 @@ Each clip is a deterministic run replayed in the Studio's presentation mode. The
 ## What exists today
 
 - **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image), plus a few offline tier C datasets (Blender Cycles renders, replayed in tests). The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). No real image, no closed-loop run on physically rendered images, no hardware and no embedded device yet.
-- **In simulation:** a deterministic closed-loop UR5e workcell. Pose reach to a detected part with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo. Planar contour following with a wrist camera. A delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and following a moving 3D workpiece (the real dome fixture and bead snowflake) in 6-DoF with a model-based edge tracker.
+- **In simulation:** a deterministic closed-loop UR5e workcell. Pose reach to a detected part with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo. Planar contour following with a wrist camera. A delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and following a moving 3D workpiece (simplified models of a real dome fixture and bead snowflake) in 6-DoF with a model-based edge tracker.
 - **Learned models** (SAM 3, SAM 2.1, DINOv3, PE-Core) run offline in a Python sidecar on rendered images. None runs inside a control loop. Their output enters a closed-loop run only as one proposal that names a region to search, replayed from a frozen file (the `g7_clutter_learned` preset) or, optionally, requested live once at the start of a Studio run.
 
 ## Read the book
@@ -66,7 +66,7 @@ For development, run the server (`cargo run --release -p vg-server`) and the UI 
    An independent evaluator (vg-eval) compares every stage against the truth.
 ```
 
-The headless Rust runner is the single source of truth. The Studio and the book only display its results. Ground truth is kept out of perception and control by distinct types.
+The headless Rust runner is the single source of truth. The Studio and the book only display its results. Perception and control receive only observations and an assumed calibration; the true calibration has its own type, and tests check the boundary.
 
 ## Project documents
 
@@ -75,7 +75,7 @@ The headless Rust runner is the single source of truth. The Studio and the book 
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Direction, milestones and tracks with acceptance gates. |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Queued work, with one GitHub issue per item. |
 | [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) | Open technical problems and research questions. |
-| [docs/dev/status.md](docs/dev/status.md) | Measured results with tier, seed and N. |
+| [docs/dev/status.md](docs/dev/status.md) | Current state and limits, with links to the measured results. |
 | [docs/DESIGN.md](docs/DESIGN.md) · [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) · [docs/research.md](docs/research.md) | Design intent, experiment designs, research landscape. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) | How to contribute: quality gates, architecture rules, tooling. |
 

@@ -22,3 +22,7 @@
 
 - Ground-truth leakage into perception or control is structurally impossible across crate boundaries.
 - Identical seeds reproduce bit-exact simulated trajectories (`float_roundtrip` JSON), independent of host CPU speed.
+
+## Amendment (2026-12-22)
+
+"Structurally impossible" is too strong. `TrueCalibration::inner()` returns the type that `AssumedCalibration::new` accepts, and true poses are plain `Isometry3`, so the evaluation harness can pass truth across the boundary by mistake. It did: the G7 detector was centred on the true start pose (`H35`). Stronger types are `C31`.

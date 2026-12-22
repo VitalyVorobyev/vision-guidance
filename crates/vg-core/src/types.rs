@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 
 /// Evidence fidelity tier attached to every run and metric table entry.
 ///
-/// The five tiers are defined in `docs/dev/adr/0008-fidelity-vocabulary.md`. Only
-/// [`Self::Analytical`] and [`Self::SyntheticImage`] are produced by this workspace today.
+/// The five tiers are defined in `docs/dev/adr/0008-fidelity-vocabulary.md`. Closed-loop
+/// runs in this workspace are [`Self::Analytical`] or [`Self::SyntheticImage`]; tier C exists
+/// as offline datasets.
 /// The tier describes where the *observations* came from; it says nothing about whether a
 /// learned model was involved. A replay manifest (`vg_eval::ReplayDatasetManifest`) is an
 /// ingestion format that can carry tier B, C or R data; it is not a tier.
@@ -22,10 +23,10 @@ pub enum FidelityTier {
     /// noise, procedural texture/glare) processed by the real perception operators.
     SyntheticImage,
     /// Tier C — physically rendered: images from an offline physically based renderer.
-    /// Not implemented; no tier C data exists.
+    /// Offline Blender Cycles datasets, replayed open loop; never closed loop so far.
     PhysicallyRendered,
     /// Tier R — replayed real: recorded real camera/robot streams replayed offline.
-    /// The ingestion path exists; no real data has been recorded.
+    /// The ingestion path exists; see `docs/dev/status.md` for what has been processed.
     ReplayedReal,
     /// Tier L — live hardware: a physical cell in the loop. Not implemented; kept out of CI.
     LivePhysical,

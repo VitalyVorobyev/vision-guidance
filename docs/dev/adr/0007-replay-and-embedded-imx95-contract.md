@@ -56,3 +56,7 @@ The decision above stands as a description of two interfaces. Its wording claime
 4. **No device parity has been shown.** No i.MX95 (or any embedded) run has produced a log. The "parity passed" result reported for PR #10 compared a desktop log with a hand-perturbed copy of itself. That is a self-test of `compare_desktop_vs_device`, and is now named so in the test and in `docs/dev/status.md`. The NPU/Cortex-A55 runtime split in section 2 is a design intention; nothing has been built or measured on the device.
 5. **What the comparison covers.** `compare_desktop_vs_device` compares, per aligned step: observed lateral error, lateral sigma, the three **linear** components of `tcp_twist_base`, `ObservationStatus` and `ControllerStatus`. It does **not** compare angular twist, joint velocity commands, yaw observations or timing, although the report field was documented as "linear/angular". The doc comments are corrected; the comparison itself is unchanged in this PR and extending it is an open roadmap item (track 5).
 6. **Flag name.** The Studio preloads a saved log with `vg-server --log <path>`, not `--replay`.
+
+## Amendment (2026-12-22)
+
+Points "No tier C or tier R data exists" above predate the tier C work and are no longer true. Tier C data exists since 2026-12-07: `assets/datasets/{e4_tier_c_cycles, l3_occlusion_seq, l4_variant_tier_c, q9_stereo_tier_c}`, rendered offline with Blender Cycles and replayed in tests. No real (tier R) image has been processed at this date. Current state: [`status.md`](../status.md).

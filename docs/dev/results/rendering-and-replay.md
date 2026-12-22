@@ -1,0 +1,51 @@
+# Photometric rendering, tier C and replay
+
+Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
+
+## PR #10 Active Viewpoint (removed), Replay Ingestion Path & Log Comparison Contract
+
+| Scenario / Check | Tier | Kind of evidence | Seed | Cross-Track RMS (mm) | Result | Notes |
+|---|---|---|---:|---:|---:|---|
+| `e4_active_glare_avoidance` (fixed view) — *scenario removed; the scene is now `e4_specular_glare`* | B | closed-loop simulation | 505 | 0.723 | quality `0.422` | Fixed perpendicular view under directional specular lobes (`360 DN` peak), with the `CovarianceAware` policy of that preset. Last measurement, kept as history |
+| `e4_active_glare_avoidance` (`GlareTiltController`) — *removed* | B | closed-loop simulation | 505 | 0.788 | quality `0.426` | Fixed-azimuth glare tilt (`relax_rate_rad_s = 0.12`, `H19`); **0.065 mm worse** on seed 505. Last measurement, kept as history |
+| Replay of `e4_eye_in_hand_contour_follow` frames (15 PNG) | B | **synthetic replay** (ingestion-path test) | 401 | 0.179 | `15/15` usable | Sets `assumed_world_se3_{cam,tcp}` separately with `has_ground_truth_poses` (`H18`). No tier C/R data |
+| Log comparison (`compare_desktop_vs_device`) | — | **contract self-test** | — | — | accepts small / rejects large differences | Desktop log vs perturbed copy of itself. Not device parity: no embedded run exists |
+
+Commands: replay and log comparison `cargo test --release -p vg-eval --test replay -- --nocapture` (renamed from `active_view_and_replay`). The two active-view rows came from that test and from `vg-cli study active-view`, both removed on 2026-12-08 with the controller.
+
+**`N = 30` active-viewpoint statistical refutation — closed, negative, code removed 2026-12-08** (`vg-cli study active-view --seeds 30 --base-seed 505 --shading lit`, release, 154.8 s total wall; the command and `GlareTiltController` no longer exist, the code is in git history):
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fixed_view` | 30/30 (91.7%) | **0.702** [0.696, 0.708] | 2.25 | 0.236 | 0.005 | 464.4 | 1.515 | 73.4 [71.6, 75.2] | 79.05 |
+| `active_view` | 29/30 (86.4%) | 0.756 [0.718, 0.793] | 2.76 | 0.220 | 0.005 | 794.7 | 1.996 | 64.6 [62.6, 66.5] | 75.78 |
+
+- **`active_view vs fixed_view` (`N = 30`):** `GlareTiltController` wins only **5/30 seeds** (`p = 0.0003`, two-sided exact sign test), mean margin **−0.054 mm** (95% CI `[−0.092, −0.016]`), with higher jerk (`794.7` vs `464.4`) and lower 95% coverage (`64.6%` vs `73.4%`). Fixed perpendicular view is statistically significantly better under `Shading::Lit` (`F17`). **Decision (`SIM-0015`):** the controller made results worse, so it was removed; the glare scene is kept as the fixed-view regression preset `e4_specular_glare`, and view diversity under glare is served by passive wrist stereo (`stereo-glare` study above).
+
+## Shared Photometric Rendering & Coaxial Glare Suppression (Phase 3a/3b, ADR 0014, Tier B `Shading::Photometric`)
+
+Backed by shared `calib-light-physics` (`VitalyVorobyev/calib-light#18`, `d9c4e32a`): `BrushedSteel` workpiece (`AnodizedDark` table) illuminated by a `0.85 W` `CoaxialRing` rig at `2.0 ms` exposure, `f/4.0`, `0.35 m` focus, with thin-lens DoF PSF, EMVA 1288 shot/read noise (IMX287 `33 ke-` full well), and UR5e `ArmCapsule` cast shadows & occlusion (`F16`).
+
+- **Material caveat (2026-12-10, backlog `F38`):** the planar renderer keeps the metal values these numbers were measured with (`PhotometricMaterialPreset::planar_legacy_material`): this `BrushedSteel` is upstream brushed *aluminium* constants with diffuse 0.28 and reflects 1.055 of the light it receives at 0° (525 nm), which the energy check of the mesh model rejects. With the corrected steel (iron, sheen 0.07; measured 2026-12-10, not adopted) the cross-polarised part reads about 55 instead of 106 grey levels (table 6.7), `e4_photometric_cross_polarized` gives 0.4813 instead of 0.4828 mm (NEES 0.0219 instead of 0.0086) and the unpolarised preset still fails (2.9209 mm). The numbers below stand for the legacy material until `F38` re-measures them.
+
+- **Single-seed radiometric check (`seed = 407`, E4 EIH initial pose + closed-loop `vg-cli compare`):**
+  - `e4_photometric_metallic_glare` (`Unpolarized`): `138,509 e-` mean specular photo-electrons on part (`86.6%` saturated pixels, `247.1 DN` mean part vs `14.8 DN` table) -> glare overwhelms `EdgeTracker` (`0.0%` coverage, `progress = 0.000`, `hold_fraction = 0.111`, safe `Stopped`, `2.9209 mm` RMS, `wall = 7.99 s`).
+  - `e4_photometric_cross_polarized` (`CrossPolarized`, exact same `0.85 W` cell): **`11,081 e-` specular photo-electrons (`-92%`)**, `7.8%` saturation (`106.1 DN` part vs `6.8 DN` table) -> **`99.6%` coverage**, `0.4828 mm` cross-track RMS (`2.90°` yaw RMS, `0.2434 mm` final pos, `progress = 0.284`, **`6.05×` lower RMS**, `wall = 7.92 s`, passes `< 0.55 mm` / `< 4.0°` gates).
+- **`N = 10` paired study (`vg-cli study photometric-polarization --seeds 10 --shading photometric`, release, `193.15 s` total wall):**
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `unpolarized` | 10/10 (78.7%) | 2.916 [2.912, 2.920] | 0.38 | 0.000 | 0.111 | 0.0 | — | — | 97.15 |
+| `cross_polarized` | 10/10 (78.7%) | **0.480** [0.479, 0.481] | 2.92 | **0.284** | **0.004** | 459.3 | 0.015 | 100.0 [99.6, 100.0] | 96.00 |
+
+- **`cross_polarized vs unpolarized` (`N = 10`):** Cross-polarization wins **10/10 seeds** (two-sided exact sign test `p = 0.0020`), mean margin **+2.436 mm** (95% CI `[+2.432, +2.441] mm`).
+
+## Offline Blender 5.2.2 LTS Cycles Tier C vs. Tier B Benchmark (`R2` / `T6`, `SIM-0011`)
+
+Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye_in_hand_contour_follow` via `vg-cli export-blender`, rendered in `scripts/render_tier_c_blender.py` (`Blender 5.2.2 LTS`, `CYCLES`, `64 spp`, `METAL` GPU on Apple M4 Pro, `18.12 s` total, `340 KB` committed in `assets/datasets/e4_tier_c_cycles/`, `7` UR5e `.glb` links, `view_transform = Raw`, padded inverse Brown-Conrady5 warp with `0.0001 px` frame-0 vertex alignment error), and replayed identically through `vg-cli replay-dataset --compare`:
+
+| Dataset / Fidelity Tier | Renderer | Coverage | Mean Perc. Err (mm) | Delta vs. Tier C | CT RMS (mm) | Notes |
+|---|---|---:|---:|---:|---:|---|
+| `tier_b_lit` (`SyntheticImage`) | `vg-sim` Lit | 100.0% (`15/15`) | 0.072 | −0.055 mm | 0.5008 | Crisp step edge; analytical Phong shading |
+| `tier_b_photometric` (`SyntheticImage`) | `vg-sim` + `calib-light-physics` (`CrossPolarized`) | 100.0% (`15/15`) | 0.053 | −0.036 mm | 0.5008 | Closer to Cycles (`delta = −0.036 mm`) |
+| `e4_tier_c_cycles` (`PhysicallyRendered`) | Blender `5.2.2 LTS` Cycles (`64 spp`, `METAL`) | **100.0%** (`15/15`) | **0.017** | — | **0.5008** | Linear `Raw` CMOS (`9..216 DN`, `0%` clipped); `crates/vg-studies/tests/tier_c_replay.rs` runs in CI without Blender |
