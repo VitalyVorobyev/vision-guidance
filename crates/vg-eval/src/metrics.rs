@@ -466,6 +466,15 @@ pub fn summarize_run(
     if gate.expect_stopped && !saw_stopped {
         failure_reasons.push("expected controller to latch Stopped on observation loss".to_owned());
     }
+    if gate.expect_calibration_fault
+        && !steps.iter().any(|s| {
+            s.recovery_event
+                .as_ref()
+                .is_some_and(|e| e.kind == vg_core::RecoveryEventKind::CrossSensorCalibrationFault)
+        })
+    {
+        failure_reasons.push("no watchdog reported a calibration fault".to_owned());
+    }
     if !gate.expect_stopped
         && let Some(s) = steps
             .iter()
@@ -909,5 +918,31 @@ mod tests {
         assert_eq!(run(0, 10), (Some(0.0), false));
         // Without a single reading there is nothing to pass on.
         assert_eq!(run(0, 0), (None, false));
+    }
+
+    #[test]
+    fn a_stop_without_a_calibration_fault_does_not_pass_as_one() {
+        let run = |fault: bool| {
+            let mut step = dummy_step(
+                0,
+                Some(0),
+                ControllerStatus::Stopped,
+                ObservationStatus::Lost,
+                [0.1, 0.3],
+                [0.1, 0.5],
+            );
+            step.recovery_event = fault.then(|| vg_core::RecoveryEvent {
+                kind: vg_core::RecoveryEventKind::CrossSensorCalibrationFault,
+                detail: "test".to_owned(),
+            });
+            let gate = AcceptanceGate {
+                expect_stopped: true,
+                expect_calibration_fault: true,
+                ..AcceptanceGate::NONE
+            };
+            summarize_run(&[step], 1.0, &gate).success
+        };
+        assert!(run(true));
+        assert!(!run(false));
     }
 }

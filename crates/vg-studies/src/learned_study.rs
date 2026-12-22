@@ -2502,6 +2502,7 @@ pub fn build_closed_loop_config_for_l1_scene(
         expect_stopped: false,
         min_progress_frac: None,
         min_watchdog_evaluated_frac: None,
+        expect_calibration_fault: false,
     };
     Ok(cfg)
 }

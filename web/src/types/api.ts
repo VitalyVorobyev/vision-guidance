@@ -1443,6 +1443,8 @@ export interface AcceptanceGate {
   min_progress_frac?: number | null;
   /** Minimum fraction of the cross-sensor watchdog's readings that it could judge. */
   min_watchdog_evaluated_frac?: number | null;
+  /** Require a calibration watchdog to report a fault. */
+  expect_calibration_fault?: boolean;
 }
 
 export type PhotometricMaterialPreset =
