@@ -513,7 +513,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path; nominal policy; fixed view. The scene of the removed `e4_active_glare_avoidance`, whose ID (and the older `e5_active_glare_avoidance`) still resolves to this preset |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**, release). Thirty seeds: fixed mono 0.701 mm, wrist stereo 0.015 mm; stereo better on 30/30 (sign test p < 0.0001) |
+| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**, release). Thirty seeds: fixed mono 0.701 mm, wrist stereo 0.031 mm; stereo better on 30/30 (sign test p < 0.0001). One scene, 30 noise draws |
 | **Used in** | chapters 9 and 10 |
 
 ### Removed scenarios

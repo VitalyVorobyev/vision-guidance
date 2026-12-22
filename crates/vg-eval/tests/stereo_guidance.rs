@@ -135,3 +135,24 @@ fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
         log.summary.cross_track_rms_mm
     );
 }
+
+/// The wrist pair starts with one eye on each side of the closed contour's start point. The run
+/// used to jump to the opposite side of the part on its first frames and stop at 0.57 s, with a
+/// cross-track error of 0.005 mm over the one frame it had seen.
+#[test]
+fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4SpecularGlare);
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    let log = run_scenario(&cfg).expect("wrist stereo under glare");
+    let s = &log.summary;
+    println!(
+        "ct={:.4} mm yaw={:.3} deg progress={:.3} coverage={:.1} % reasons={:?}",
+        s.cross_track_rms_mm,
+        s.yaw_rms_deg,
+        s.final_progress_frac,
+        s.tracking_coverage_pct,
+        s.failure_reasons
+    );
+    assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
+    assert!((0.15..0.35).contains(&s.final_progress_frac));
+}

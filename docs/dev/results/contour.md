@@ -83,16 +83,27 @@ NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_
 - **`heuristic_gate vs nominal` (N = 30):** lower CT RMS in **26/30** (`p = 0.0001`, `+0.045 mm` `[+0.030, +0.059]`), achieved by spending **70.4% of the run in `Hold`** (progress `0.087` vs `0.287`).
 - **Decision (2026-12-08, `SIM-0015`):** neither policy is a practical controller (one does nothing measurable, the other buys RMS with stopping), so both were removed. Covariance-aware control may be revisited only once the covariance is calibrated on stressed scenes (`T1`, `Q2`).
 
-**Reproducible `N = 30` passive stereo glare study on `e4_specular_glare` (`vg-cli study stereo-glare --seeds 30 --base-seed 505 --shading lit`, seed stride 7919, release, re-measured 2026-12-08 with two arms):**
+**Correction (2026-12-22, `H50`).** Until this date the study reported 0.015 mm for wrist stereo. That number is wrong. The tracker averaged the two eyes' positions along the closed contour as plain numbers and landed on the opposite side of the part. The runs stopped at 0.57 s after seeing the edge in 1.3 % of the time, and the small error came from standing still. The stop went unnoticed because the gate did not check for it (`H36`).
+
+**Passive stereo under glare, `N = 30` on `e4_specular_glare`** (`vg-cli study stereo-glare --seeds 30`, base seed 505, tier B lit, release, 2026-12-22, after the fix):
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `mono_fixed` | 30/30 (91.7%) | 0.701 [0.694, 0.708] | 2.19 | 0.244 | 0.005 | 479.7 | 0.787 | 93.5 [92.4, 94.4] |
+| `wrist_stereo` | 30/30 (91.7%) | **0.031 [0.030, 0.032]** | **1.15** | 0.245 | 0.005 | 407.2 | 0.037 | 100.0 [99.8, 100.0] |
+
+Stereo wins 30 of 30 pairs (p < 0.0001), mean margin +0.670 mm (95 % interval 0.662 to 0.677). All 30 seeds show the same part and the same glare (`H42`): this is one scene with 30 noise draws.
+
+**Superseded and wrong for `wrist_stereo`, kept as history** (measured 2026-12-08 with two arms):
 
 | Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `mono_fixed` | 30/30 (91.7%) | 0.701 [0.694, 0.708] | 2.19 | 0.244 | 0.005 | — | 0.787 | 93.5 [92.4, 94.4] | — |
 | `wrist_stereo` | 30/30 (91.7%) | **0.015 [0.011, 0.019]** | **0.93** | **0.424** | 0.097 | — | **0.069** | **100.0 [99.5, 100.0]** | — |
 
-- **`wrist_stereo vs mono_fixed` (N = 30):** wins **30/30** (`p = 0.0000`), mean margin **`+0.686 mm`** (`95% CI [+0.677, +0.695]`). The fixed mono arm now runs the nominal policy (it used `CovarianceAware` before); its RMS is unchanged within the CI (0.701 vs 0.702 mm) while its NEES fell from 1.515 to 0.787 and its lateral coverage rose from 73.4% to 93.5%. Jerk and wall time were not reported for this re-measurement (`—`).
+- The fixed mono arm now runs the nominal policy (it used `CovarianceAware` before); its RMS is unchanged within the CI (0.701 vs 0.702 mm) while its NEES fell from 1.515 to 0.787 and its lateral coverage rose from 73.4% to 93.5%. Jerk and wall time were not reported for this re-measurement (`—`).
 
-*Previous measurement (superseded, kept as history):* before 2026-12-08 the study ran on `e4_active_glare_avoidance`, whose mono arms used the `CovarianceAware` policy (prior `0.6 mm`), and had a third arm `mono_active_tilt` (`GlareTiltController`, now removed). Release, 276.0 s total wall:
+*Previous measurement (superseded, kept as history; its `wrist_stereo` row and both comparisons are wrong for the same reason, `H50`):* before 2026-12-08 the study ran on `e4_active_glare_avoidance`, whose mono arms used the `CovarianceAware` policy (prior `0.6 mm`), and had a third arm `mono_active_tilt` (`GlareTiltController`, now removed). Release, 276.0 s total wall:
 
 | Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|

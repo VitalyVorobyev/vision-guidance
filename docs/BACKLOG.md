@@ -91,6 +91,7 @@ Control fixes that need re-tuning (`H43`–`H49`, `F44`–`F46`) are taken with 
 | H47 | Seam tool look-ahead takes its tangent from two adjacent raw samples (about 8° of error for 0.1 mm noise at 1 mm spacing) and discards the smoothed tangent perception supplies. | Use the smoothed tangent. | control | S | ✱ | open | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
 | H48 | IBVS's default interaction damping (0.06) reports `Converged` 13–16 mm from the goal after a pure 6° tilt. The G1 presets override it (0.005) and are not affected. | Lower the default; judge convergence on more than pixel RMS. | control | S | ✱ | open | [#146](https://github.com/VitalyVorobyev/vision-guidance/issues/146) |
 | H49 | Small defects found by review: a rank-1 singular fallback covariance in the object tracker, an improper rotation in `pbvs.rs` after a sign flip, a fillet joint that reports an invented 8 mm groove width, and holds in PBVS/IBVS/hybrid that never escalate to `Stopped`. | Fix each with a test. | control, perception | M | ✱ | open | [#147](https://github.com/VitalyVorobyev/vision-guidance/issues/147) |
+| H50 | Wrist stereo jumps to the opposite side of a closed contour: `StereoEdgeTracker` averaged the two eyes' arc positions as plain numbers. The published glare result (0.015 mm, 30/30) came from runs that stopped at 0.57 s. | **Done:** mean along the shorter arc; re-measured 0.031 mm against 0.701 mm, 30/30. | perception | S | ✱ | done | [#166](https://github.com/VitalyVorobyev/vision-guidance/issues/166) |
 
 ## Chores (C)
 
