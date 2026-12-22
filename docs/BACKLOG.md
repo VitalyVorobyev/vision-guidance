@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H69, C38, F67.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H70, C38, F67.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -33,6 +33,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H64 | Pose-reach detection error leaves out height and tilt. | eval | ✱ | [#189](https://github.com/VitalyVorobyev/vision-guidance/issues/189) |
 | H65 | The Editor breaks moving-part scenarios and hides failures. | web |  | [#190](https://github.com/VitalyVorobyev/vision-guidance/issues/190) |
 | H67 | Small defects: zero passes, offset validity, absolute time. | perception |  | [#192](https://github.com/VitalyVorobyev/vision-guidance/issues/192) |
+| H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | C32 | Split the 35-minute CI job. | ci |  | [#208](https://github.com/VitalyVorobyev/vision-guidance/issues/208) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |

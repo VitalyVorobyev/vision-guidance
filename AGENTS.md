@@ -49,6 +49,7 @@ The principal architect (the main session) owns the roadmap, ADRs, crate boundar
 
 - **Evidence.** Mark each claim *measured* or *hypothesis*. A bug fix starts with a test that fails for the reported reason. A result that moves is re-measured and explained, never only re-blessed.
 - **Independent review.** A change to a result, to safety behaviour or to a public API needs an `evidence-reviewer` pass before merge. The author does not review it, and the reviewer gets the diff and the claim, not the author's reasoning.
+- **Merging.** Merge only when every job of the run is read back as `success` or deliberately skipped. A pending job, or a watcher that ended, is not a pass.
 - **Who edits what.** Implementers do not edit `docs/BACKLOG.md`, `docs/ROADMAP.md` or `CHANGELOG.md` on parallel branches; they report the lines and the architect adds them. They commit locally; the architect pushes and merges.
 - **Machine.** At most two Rust builds at a time. Every worktree has its own target folder, because a shared one silently mixes code between worktrees. Set `CARGO_INCREMENTAL=0`, and delete the worktree and its target folder after the merge.
 
