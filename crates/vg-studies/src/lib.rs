@@ -14,6 +14,7 @@
 //! | `studies` | Paired multi-seed statistical studies (`vg-cli study`). |
 //! | `mapmaker` | MEANDER MapMaker truth-free supervisory digest. |
 //! | `object_follow_study` | G7 cold-start detection study. |
+//! | `real_robot` | Tier R: tracker, stereo and uncertainty on real robot images (ADR 0019). |
 //! | `scene_study` | G7 scene-understanding study (ADR 0017). |
 //! | `static_camera_study` | G8 static-camera guidance study (ADR 0018). |
 
@@ -23,6 +24,7 @@ pub mod embedded_contract;
 pub mod learned_study;
 pub mod mapmaker;
 pub mod object_follow_study;
+pub mod real_robot;
 pub mod scene_study;
 pub mod sequence_tracking;
 pub mod static_camera_study;
@@ -53,6 +55,7 @@ pub use object_follow_study::{
     COLD_START_RIGHT_DEG, COLD_START_RIGHT_MM, ColdStartConfig, ColdStartOutcome, ColdStartReport,
     ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
 };
+pub use real_robot::{RealRobotReport, format_real_robot_markdown, run_real_robot_eval};
 pub use scene_study::{
     MARKED_TWIN_STRIPES, Rate, SceneGateResult, SceneGateSpec, SceneStudyArm, SceneStudyArmSummary,
     SceneStudyConfig, SceneStudyReport, SceneStudyTrial, apply_twin_condition, default_arms,

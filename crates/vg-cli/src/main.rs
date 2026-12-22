@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 use cmd::{
     bench, compare, diff_embedded, e2_hybrid, e2_suite, export_blender, export_config,
     g7_cold_start, g7_scene, g8_study, l3_eval, l3_export_seq, l4_eval, l4_export_spec,
-    learned_eval, learned_scenes, list, pose_reach_mc, regress, replay, replay_dataset, run, study,
-    sweep,
+    learned_eval, learned_scenes, list, pose_reach_mc, real_eval, regress, replay, replay_dataset,
+    run, study, sweep,
 };
 
 #[derive(Parser)]
@@ -38,6 +38,8 @@ enum Command {
     Run(run::RunArgs),
     /// Export an editable ScenarioConfig JSON template for any built-in scenario.
     ExportConfig(export_config::ExportConfigArgs),
+    /// Tier R: the edge tracker, stereo and uncertainty on images from real robot arms (ADR 0019).
+    RealEval(real_eval::RealEvalArgs),
     /// Performance-regression set: every preset gate (showcase and regression) plus fixed-seed
     /// pose-reach Monte Carlo summaries, optionally compared against the committed baseline.
     Regress(regress::RegressArgs),
@@ -106,6 +108,7 @@ fn main() -> Result<()> {
         }
         Command::Run(a) => run::run(a),
         Command::ExportConfig(a) => export_config::run(a),
+        Command::RealEval(a) => real_eval::run(a),
         Command::Regress(a) => regress::run(a),
         Command::PoseReachMc(a) => pose_reach_mc::run(a),
         Command::G7ColdStart(a) => g7_cold_start::run(a),
