@@ -1,9 +1,19 @@
 //! E1: external camera, then an open-loop path.
 
+use vg_control::ContourControlConfig;
 use vg_core::{FidelityTier, Pose2D};
 
 use super::base;
+use crate::image_runner::{LINE_PATH_SHARE, STRAIGHT_EDGE_HALF_LENGTH_MM};
 use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset};
+
+/// Time to drive the whole path at the nominal speed, rounded up to 0.1 s: 167.2 mm at 45 mm/s
+/// take 3.72 s.
+fn path_duration_s() -> f64 {
+    let path_mm = 2.0 * STRAIGHT_EDGE_HALF_LENGTH_MM * LINE_PATH_SHARE;
+    let speed_mm_s = 1e3 * ContourControlConfig::default().nominal_speed_m_s;
+    (10.0 * path_mm / speed_mm_s).ceil() / 10.0
+}
 
 pub(crate) fn external_line_open_loop() -> ScenarioConfig {
     ScenarioConfig {
@@ -14,7 +24,7 @@ pub(crate) fn external_line_open_loop() -> ScenarioConfig {
         ..base(
             ScenarioId::E1ExternalLineOpenLoop,
             201,
-            2.8,
+            path_duration_s(),
             ControllerMode::OpenLoopBaseline,
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(0.5),

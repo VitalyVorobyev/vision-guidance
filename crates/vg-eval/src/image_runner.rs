@@ -86,12 +86,21 @@ pub fn external_render_config(cfg: &ScenarioConfig) -> RenderConfig {
     }
 }
 
+/// Half length of [`ShapePreset::StraightEdge`] (mm).
+pub(crate) const STRAIGHT_EDGE_HALF_LENGTH_MM: f64 = 110.0;
+
+/// Part of a measured line that the open-loop path of E1 covers: from this fraction of its
+/// length, over [`LINE_PATH_SHARE`].
+const LINE_PATH_START: f64 = 0.12;
+/// Length of the open-loop path of E1, as a share of the measured line.
+pub(crate) const LINE_PATH_SHARE: f64 = 0.76;
+
 /// Convert [`ShapePreset`] into a concrete [`SceneShapeSpec`].
 #[must_use]
 pub(crate) fn scene_shape_for_preset(preset: ShapePreset) -> SceneShapeSpec {
     match preset {
         ShapePreset::StraightEdge => SceneShapeSpec::single(PlanarShape::StraightEdge {
-            half_length_mm: 110.0,
+            half_length_mm: STRAIGHT_EDGE_HALF_LENGTH_MM,
             half_width_mm: 24.0,
         }),
         ShapePreset::Plate => SceneShapeSpec::single(PlanarShape::Plate {
@@ -362,7 +371,7 @@ fn acquire_path(
         let mut wps = Vec::with_capacity(n_wp + 1);
         let mut tans = Vec::with_capacity(n_wp + 1);
         for i in 0..=n_wp {
-            let u = 0.12 + 0.76 * (i as f64 / n_wp as f64);
+            let u = LINE_PATH_START + LINE_PATH_SHARE * (i as f64 / n_wp as f64);
             wps.push([
                 line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
                 line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
