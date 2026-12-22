@@ -13,6 +13,7 @@ import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
 import { isStaticCamera, occluderWindow, trackerCamera } from "../lib/objectFollow";
+import { ErrorCallout } from "./ErrorCallout";
 import { Viewport3D } from "./Viewport3D";
 import { G7StatusStrip } from "./G7StatusStrip";
 
@@ -39,6 +40,7 @@ export function PresentView() {
   const runData = useGuidanceStore((s) => s.runData);
   const frame = useGuidanceStore((s) => s.frameData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
+  const error = useGuidanceStore((s) => s.error);
   const setMeshHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
 
   useEffect(() => {
@@ -66,6 +68,14 @@ export function PresentView() {
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-ground" data-present-ready={runData && frame ? "1" : "0"}>
       <Viewport3D bare />
+
+      {error && (
+        <ErrorCallout
+          title="The run failed"
+          messages={error.messages}
+          className="absolute top-4 left-1/2 w-[min(560px,90vw)] -translate-x-1/2 bg-surface"
+        />
+      )}
 
       {sc && runData && (
         <div
