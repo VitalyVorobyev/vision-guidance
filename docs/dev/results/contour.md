@@ -1,0 +1,161 @@
+# Set-point and planar contour guidance (E0–E4, E6)
+
+Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
+
+## E0 — Tier A, analytical (`dt = 0.01 s`, `25 Hz` camera, `0.15 px` noise)
+
+| Scenario | Tier | Seed | Sim / Wall (debug test) | Cross-track RMS / Max (mm) | Yaw RMS (deg) | Final / Notes |
+|---|---|---|---|---|---|---|
+| `e0_pbvs_converge` | A | 101 | 2.99 s / ~34 ms | 6.775 / 25.000 | 3.434 | Final 3D err `0.040 mm` |
+| `e0_ibvs_converge` | A | 102 | 4.19 s / ~37 ms | 6.443 / 25.000 | 2.986 | Final 3D err `0.483 mm`, saturation `3.1%` |
+| `e0_line_follow_disturbance` (Closed-Loop) | A | 103 | 3.59 s / ~22 ms | 1.343 / 5.217 | 0.737 | `20 ms` delay + `6 mm / 2.5 deg` shift; **4.39×** better than open-loop |
+| `e0_line_follow_disturbance` (Open-Loop) | A | 103 | 3.59 s / ~24 ms | 5.896 / 9.526 | 2.000 | Uncorrected step shift (`final 9.526 mm`) |
+| `e0_calibration_mismatch` | A | 104 | 2.99 s / ~25 ms | 3.281 / 3.325 | 1.494 | Unmodeled `3 mm / 1.5 deg` hand-eye offset |
+| `e0_lost_observation_stop` | A | 105 | 2.49 s / ~17 ms | 0.004 / 0.015 | 0.021 | Latches `Stopped` safely (`32.0%` coverage) |
+
+## E1, E2, E4 — Tier B, synthetic image (lit cell, ADR 0012; `edge_sigma = 0.24 mm`, `noise_std = 2.0 DN`)
+
+| Scenario / Case | Tier | Seed | Sim / Wall (release) | Cross-track / Boundary RMS (mm) | Yaw RMS (deg) | Notes |
+|---|---|---|---|---|---|---|
+| `e1_external_line_open_loop` | B | 201 | 2.79 s / 64 ms | 0.039 / max 0.171 | 0.006 | LSD-like line -> `pixel_to_plane` -> open-loop path |
+| `e2_unknown_contour_suite` (`kidney`) | B | 202 | — | 0.047 (vs 0.349 stair) | — | `max 0.135 mm`, large-offset defect detected (`offset_defect=true`) |
+| `e2_unknown_contour_suite` (`bracket_l`) | B | 202 | — | 0.053 (vs 0.371 stair) | — | `max 0.205 mm`, concave L-corner tracked, `offset_defect=true` |
+| `e2_unknown_contour_suite` (`plate_with_hole`) | B | 202 | — | 0.053 (vs 0.374 stair) | — | `max 0.169 mm`, `holes_detected = 1`, `offset_defect=true` |
+| `e2_unknown_contour_suite` (`plate_with_distractor`) | B | 202 | — | 0.056 (vs 0.366 stair) | — | `max 0.150 mm`, `distractors_ignored = 1`, inward `-40 mm` large-offset defect detected (`offset_defect=true`, required in `H8`) |
+| `e2_unknown_contour_suite` (`vg-cli run`, offset-path follow on `kidney`) | B | 202 | 0.99 s / 74 ms | 0.391 / max 0.482 | 2.177 | **Passes** (`H1`, `H8`): `-3.0 mm` lateral offset path tracked cleanly (`success=true`) |
+| `e4_eye_in_hand_contour_follow` (Closed-Loop) | B | 401 | 4.49 s / 0.99 s | 0.476 / max 2.747 | 3.043 | Unseen `Kidney`, `20 Hz` `EdgeTracker`, `4.5 mm / 2 deg` step shift; `final 0.236 mm`, **3.05×** lower RMS than open-loop (`vg-cli compare`) |
+| `e4_open_loop_baseline` | B | 401 | 4.49 s / 75 ms | 1.449 / max 3.292 | 3.364 | Same disturbance without live feedback (`final 3.292 mm`). Uncompensated reference baseline (`H3`: `max_cross_track_rms_mm = None`, `success=true`) |
+| `e4_occlusion_hold_stop` | B | 403 | 2.49 s / 0.41 s | 0.214 / max 0.240 | 2.277 | Full-frame occlusion triggers `Hold` (0.82 s) -> latched `Stopped` (1.32 s) |
+
+Under the flat model (before ADR 0012) the same rows were: E1 0.044 / 0.179 mm; E2 refined boundary 0.028 / 0.042 / 0.036 / 0.039 mm; E2 run 0.543 mm, yaw 6.065°; E4 0.485 / 2.745 mm, yaw 2.938°, 3.02× better than open loop (1.466 mm). The lit images move the refined E2 boundaries by 0.01–0.02 mm (still about 1/15 of a pixel) and the E4 yaw RMS from just under to just over 3.0°.
+
+**E4 yaw gate re-baselined (3.0° → 3.5°).** The old 3.0° gate sat on the measured value: over ten seeds (`cargo test --release -p vg-studies --test seed_studies -- --ignored --nocapture`, about 3 minutes) the E4 yaw RMS averaged 2.96° (maximum 2.98°) under the flat model and 3.05° (maximum 3.06°) under the lit one, so the single-seed pass by 0.06° was not a margin. All E4-family scenarios that inherited 3.0° now carry 3.5° ([ADR 0012](../adr/0012-lit-cell-sensor-model.md); before / after values in [`docs/BACKLOG.md`](../../BACKLOG.md), "Re-baselined gates").
+
+**E4 under added delay** (`vg-cli sweep e4_eye_in_hand_contour_follow --delays-ms 0,40,80,120,160,200,240,280`; tier B, seed 401, one run per delay, no estimator; `0.93–1.00 s` wall per run, release). The scenario's own delay is 15 ms, at which it passes with a yaw RMS of 3.043° against the 3.5° gate.
+
+| Delay (ms) | 0 | 40 | 80 | 120 | 160 | 200 | 240 | 280 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Cross-track RMS (mm) | 0.428 | 0.539 | 0.630 | 0.717 | 0.792 | 0.881 | 2.917 | 2.914 |
+| Yaw RMS (deg) | 2.345 | 3.439 | 4.045 | 4.641 | 5.187 | 5.844 | 0.292 | 0.372 |
+| `success` | true | true | false | false | false | false | false | false |
+
+From 80 ms on the run fails its **yaw** gate (3.5°; at 40 ms it passes by 0.06°) while cross-track stays inside 1.0 mm up to 200 ms. At 240 ms (`H15` staleness hysteresis enabled) once the observation age reaches `max_stale_s = 0.25 s`, `SafetyMonitor` holds without Track/Hold chatter (previously `yaw = 15.681°`) and latches `Stopped` identically to 280 ms (the small yaw value belongs to a stopped robot). Under the flat model (before `H15`) the yaw RMS was 2.317° at 0 ms and 3.346° at 40 ms.
+
+## PR #5 Perturbation Baselines (`vg-cli bench --tier all --seeds 3 --base-seed 500`, release build, 3 seeds per row)
+
+Three seeds are enough for regression tracking, not for a success-rate claim. "Bench tier" is the perturbation set of the benchmark, unrelated to the evidence tier.
+
+| Bench tier | Scenario | Tier | Mean CT RMS (mm) | Worst Max (mm) | Mean Yaw RMS (deg) | Mean Jerk (rad/s^3) | Coverage | Recoveries |
+|---|---|---|---|---:|---:|---:|---:|---:|
+| `Nominal` | `e0_line_follow_disturbance` | A | 1.342 | 5.218 | 0.744 | 93.36 | 99.4% | 3 |
+| `Nominal` | `e4_eye_in_hand_contour_follow` | B | 0.476 | 2.751 | 3.053 | 466.83 | 99.6% | 3 |
+| `Photometric` | `e4_harsh_photometric` | B | 0.472 | 2.838 | 2.951 | 484.88 | 99.6% | 3 |
+| `Timing` | `e4_servo_lag_burst_loss` | B | 0.616 | 3.148 | 2.354 | 583.11 | 88.9% | 17 |
+
+All rows pass 3/3 (the bench applies each scenario's own gate). `recoveries` now counts mid-run recovery transitions after initial acquisition (`H17`: `0` on undisturbed runs, `17` on `Timing` bursts). Bench wall time per three-seed row (release): 6.5 ms (tier A), 2.9 s, 9.4 s, 3.0 s. Under the flat model the three tier B rows were 0.484 / 0.490 / 0.617 mm mean cross-track RMS.
+
+## PR #6 Uncertainty Propagation & Glare Ablation (tier B, synthetic image)
+
+NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`, `H12`) and 95% coverage are now counted **once per distinct camera frame (`seq`)** (`H22`). Glare-station rejection (`reject_glare_stations = true`) is decoupled from policy selection (`H13`), and path progress (`final_progress_frac`) + `hold_fraction` are reported next to RMS:
+
+| Case / Policy | Calibration Mismatch | Seed | CT RMS / Max (mm) | Progress / Hold | Mean 2×2 NEES | Lat / Yaw Cov95 | Notes |
+|---|---|---:|---:|---:|---:|---:|---|
+| `e4_eye_in_hand_contour_follow` | None | 401 | 0.476 / 2.747 | 0.285 / 0.004 | 0.031 | 100.0% / 100.0% | `90` frames; conservative on clean scene |
+| `e4_eye_in_hand_contour_follow` | `0.25 mm / 0.15 deg` | 401 | — | — | 0.181 | 100.0% (joint 100.0%) | Still conservative (`contour_covariance` test, formerly `uncertainty_control`) |
+| `e4_uncertainty_ablation` (`Nominal`) — *scenario removed 2026-12-08* | None | 406 | 0.188 / 0.434 | 0.287 / 0.004 | — | — | Last measurement, kept as history. Glare-station rejection enabled identically (`H13`) |
+| `e4_uncertainty_ablation` (`Heuristic`) — *removed* | None | 406 | 0.134 / 0.230 | **0.085 / 0.711** | — | — | Holds 71.1% of steps; < 1/3 path throughput |
+| `e4_uncertainty_ablation` (`CovarianceAware`) — *removed* | None | 406 | 0.192 / 0.441 | 0.278 / 0.004 | 0.089 | 100.0% / 100.0% | `90` frames; **+0.004 mm slower/worse** than `Nominal` on seed 406 |
+| `e4_harsh_photometric` | None | 404 | 0.474 / 2.823 | 0.285 / 0.004 | 0.078 | 100.0% / 100.0% | `90` frames; conservative |
+| `e4_active_glare_avoidance` (active view + `CovarianceAware`, post-T1 glare fix) — *scenario removed 2026-12-08* | None | 505 | 0.692 / 1.182 | 0.154 / 0.005 | 0.881 | 86.8% / 98.7% | Last measurement, kept as history. `76` frames; glare systematic bias variance (`T1`) raised coverage from `1.797` / `67.1%` |
+| `e4_specular_glare` (fixed view, nominal policy; release, 2026-12-08) | None | 505 | 0.726 / p95 0.956 | 0.245 / 0.005 | **0.804** | **94.7%** / — | Same glare scene with the camera held perpendicular; current `T1` glare check (`contour_covariance.rs`: NEES `<= 1.2`, Lat Cov95 `>= 80%`). Yaw coverage not re-measured |
+| `e3_multirate_occlusion_recovery` | None | 303 | 5.426 / 15.500 | 0.230 / 0.095 | 0.019 | 100.0% / 100.0% | `70` tracked frames (`2.95` s wall excluded during occlusion) |
+| `e0_calibration_mismatch` (tier A) | `3 mm / 1.5 deg` | 104 | 3.281 / 3.325 | 0.899 / 0.000 | **197.056** | **0.0% / 0.0%** | `75` frames; unmodeled 3 mm / 1.5° error far outside prior |
+
+**`N = 30` uncertainty-policy study — closed, negative, code removed 2026-12-08.** Measured with `vg-cli study uncertainty-ablation --seeds 30 --base-seed 406 --shading lit` (release, 270.7 s total wall) before the `CovarianceAware` / `HeuristicConfidenceGate` policies, `MeasurementConsistencyGate`, the scenario and the study were removed; the command no longer exists and the code is in git history. The numbers remain the evidence for the removal:
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `nominal` | 30/30 (91.7%) | 0.203 [0.198, 0.207] | 2.71 | 0.287 | 0.004 | 508.4 | 0.090 | 99.9 [99.7, 100.0] | 90.68 |
+| `heuristic_gate` | 30/30 (91.7%) | 0.158 [0.145, 0.171] | 1.83 | **0.087** | **0.704** | 400.3 | 0.080 | 100.0 [99.9, 100.0] | 89.46 |
+| `covariance_aware` | 30/30 (91.7%) | 0.204 [0.200, 0.208] | 2.85 | 0.279 | 0.004 | 482.4 | 0.137 | 99.9 [99.7, 100.0] | 90.57 |
+
+- **`covariance_aware vs nominal` (`H13` un-confounded, N = 30):** wins **13/30** (two-sided exact sign test **p = 0.5847**), mean margin **−0.001 mm** (95% CI `[−0.006, +0.003]`). **No statistical advantage over `Nominal` (F18 confirmed).**
+- **`heuristic_gate vs nominal` (N = 30):** lower CT RMS in **26/30** (`p = 0.0001`, `+0.045 mm` `[+0.030, +0.059]`), achieved by spending **70.4% of the run in `Hold`** (progress `0.087` vs `0.287`).
+- **Decision (2026-12-08, `SIM-0015`):** neither policy is a practical controller (one does nothing measurable, the other buys RMS with stopping), so both were removed. Covariance-aware control may be revisited only once the covariance is calibrated on stressed scenes (`T1`, `Q2`).
+
+**Reproducible `N = 30` passive stereo glare study on `e4_specular_glare` (`vg-cli study stereo-glare --seeds 30 --base-seed 505 --shading lit`, seed stride 7919, release, re-measured 2026-12-08 with two arms):**
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `mono_fixed` | 30/30 (91.7%) | 0.701 [0.694, 0.708] | 2.19 | 0.244 | 0.005 | — | 0.787 | 93.5 [92.4, 94.4] | — |
+| `wrist_stereo` | 30/30 (91.7%) | **0.015 [0.011, 0.019]** | **0.93** | **0.424** | 0.097 | — | **0.069** | **100.0 [99.5, 100.0]** | — |
+
+- **`wrist_stereo vs mono_fixed` (N = 30):** wins **30/30** (`p = 0.0000`), mean margin **`+0.686 mm`** (`95% CI [+0.677, +0.695]`). The fixed mono arm now runs the nominal policy (it used `CovarianceAware` before); its RMS is unchanged within the CI (0.701 vs 0.702 mm) while its NEES fell from 1.515 to 0.787 and its lateral coverage rose from 73.4% to 93.5%. Jerk and wall time were not reported for this re-measurement (`—`).
+
+*Previous measurement (superseded, kept as history):* before 2026-12-08 the study ran on `e4_active_glare_avoidance`, whose mono arms used the `CovarianceAware` policy (prior `0.6 mm`), and had a third arm `mono_active_tilt` (`GlareTiltController`, now removed). Release, 276.0 s total wall:
+
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `mono_fixed` | 30/30 (91.7%) | 0.702 [0.696, 0.708] | 2.25 | 0.236 | 0.005 | 464.4 | 1.515 | 73.4 [71.6, 75.2] | 74.95 |
+| `mono_active_tilt` (removed) | 29/30 (86.4%) | 0.756 [0.718, 0.793] | 2.76 | 0.220 | 0.005 | 794.7 | 1.996 | 64.6 [62.6, 66.5] | 72.09 |
+| `wrist_stereo` | 30/30 (91.7%) | 0.015 [0.011, 0.020] | 0.90 | 0.422 | 0.097 | 216.5 | 0.073 | 100.0 [99.5, 100.0] | 129.01 |
+
+- `wrist_stereo vs mono_fixed`: wins 30/30 (`p = 0.0000`), mean margin `+0.686 mm` (`95% CI [+0.679, +0.694]`).
+- `wrist_stereo vs mono_active_tilt`: wins 30/30 (`p = 0.0000`), mean margin `+0.740 mm` (`95% CI [+0.703, +0.778]`), cutting jerk 3.67× without active camera re-aiming.
+
+**Reproducible `N = 30` elevated + tilted 6-DOF pose-reach study (`vg-cli study stereo-pose-reach --seeds 30 --base-seed 702 --shading lit`, release, `+60 mm` elevation, `[6°, -4°]` tilt, PBVS, 340.1 s total wall):**
+
+| Arm | Pass (`1 mm` gate) | Final Pos Err mean [95% CI] (mm) | Final Rot Err (°) | Progress | Hold frac | Jerk (rad/s³) | Wall (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `mono` | 0/30 (0.0%) | 54.960 [48.045, 61.874] | 15.14 | 0.000 | 0.100 | 0.0 | 49.87 |
+| `wrist_stereo` | 25/30 (69.5% LB95) | 10.993 [1.927, 20.059] | 2.68 | 0.833 | 0.017 | 27.9 | 75.06 |
+| `ceiling_stereo` | 18/30 (45.1% LB95) | **0.997 [0.780, 1.213]** | **0.19** | 0.600 | 0.000 | 16.3 | 215.13 |
+
+- **`wrist_stereo vs mono` (N = 30):** wins **25/25** unclipped starts (`p = 0.0000`), mean margin **`+43.967 mm`** (`95% CI [+33.948, +53.986]`); 5/30 extreme elevated start draws clipped one EIH eye at `t = 0`.
+- **`ceiling_stereo vs mono` (N = 30):** wins **30/30** (`p = 0.0000`), mean margin **`+53.963 mm`** (`95% CI [+46.972, +60.954]`); full overhead visibility yields **`0.997 mm`** mean error (`0.19°`) with `0/30` FOV stops (`12/30` end slightly between `1.0` and `~2.4 mm`, inside 3D precision expectations at `0.72 m` ceiling range).
+- **End-to-end stereo guidance tests (`crates/vg-eval/tests/stereo_guidance.rs`, Tier B `Lit`, `--release`, 4/4 pass):** verifies `G1` `+60 mm / [6,-4]°` convergence (`WristStereo`, `CeilingStereo`) where `Mono` fails (`20.04 mm`), `G2` `DualStereo` elevated `+50 mm` contour tracking without `z_table = 0`, `G2` `StereoCalibrationWatchdog` `CrossSensorCalibrationFault` safe stop on `2.5°` unmodeled pitch drift, and `G3` `CeilingStereo` passive 3D localization & seam lock on a `+80 mm` elevated E5 panel.
+
+Readings:
+- **Glare uncertainty calibrated (`T1`, Phase 4b); large unmodeled mismatch remains conservative-bound:** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`), while calibrated glare-bloom systematic bias variance (`saturated_station_frac > 0`) brought the active-view `e4_active_glare_avoidance` from `NEES 1.797 / 67.1%` to `NEES 0.881 / Lat Cov95 86.8% / Yaw Cov95 98.7%` (`CT RMS 0.6917 mm`). Re-measured on 2026-12-08 on the fixed-view `e4_specular_glare` (same scene, nominal policy, seed 505, release): **`NEES 0.804`, `Lat Cov95 94.7%`, `CT RMS 0.726 mm`**. `F9` (`PartPoseMeasurement::covariance_xy_yaw`, `focal_sigma_px`, `principal_sigma_px`) and `F10` (`clock_offset_s`, `clock_drift_ppm` with interpolated 256-sample `q_history` exposure association) are now modeled (`0 ms` bit-identical; `30 ms + 2500 ppm` shifts `E3 CV` from `0.1209` to `2.4183 mm`).
+
+**Phase 4b — `N >= 30` Control & Governor Studies (`vg-cli study --shading lit`, `--release`):**
+- **`vg-cli study bound-mpc --seeds 30` (`LIT-009`, `F7`, high-speed `0.065 m/s` static Kidney):** `bound_mpc` wins **30/30 (`p = 0.0000`)**, cutting CT RMS **`0.256 [0.256, 0.257] mm` -> `0.126 [0.125, 0.126] mm`** (mean margin `+0.131 [+0.130, +0.131] mm`, `-51%`) and yaw `2.27° -> 1.75°` with equal progress (`0.462` vs `0.463`, `30/30` pass). On sharp 90° `BracketL` corners (seed `401`), yaw RMS drops from `24.12°` to `9.33°`.
+- **`vg-cli study fov-governor --seeds 50` (`LIT-010`, `g1_pose_reach_wide_start` PBVS):** `pbvs_fov_governed` reaches **`50/50 (94.9% LB95%)`**, `0.011 [0.009, 0.012] mm` / `0.01°` (`1.000` progress) vs `pbvs_ungoverned` `49/50 (91.5%)`, `0.970 [-0.910, 2.849] mm` / `2.07°` (mean margin `+0.959 mm`).
+- **Adaptive IBVS (`LIT-008`) — closed, negative, code removed 2026-12-08.** Last measured with `vg-cli study adaptive-ibvs --seeds 30` (severe `65°` / `[4, -3, 5] mm` mismatch G1, base seed 703): right-multiplicative `6×6` `M_cal` beat unconstrained additive `2N×6` `Delta_L` (`22/30, 10.580 mm` vs `19/30, 15.795 mm`) and had lower final error in 21/23 paired trials over `fixed_ibvs` (`p = 0.0001`), but passed fewer trials than fixed IBVS (`22/30` vs `23/30`, one extra FOV exit, mean margin `-1.375 [-4.388, +1.638] mm`), and its log entries reported it as plain IBVS. With no gain in pass rate and a misleading log label, `AdaptiveIbvsController` and the study were removed (`SIM-0015`); the code is in git history.
+
+## PR #7 E3 Dynamic Tracking & Multirate Recovery (tier B, synthetic image)
+
+The delay filter (`EdgeStateEstimator`, `contour.use_delay_filter`) was fixed in M1 to a honest **2-state linear workpiece-velocity Kalman filter** `[v_n, omega]` with `(pi/180)^2` yaw variance conversion (`H9`), zero state overwriting (`H10`), velocity preservation + covariance inflation on outlier rejection (`H23`), and prediction horizon tied to `max_stale_s = 0.25 s` (`H24`). Real `support` and `residual_rms_px` now pass through (`H11`), and `vg-cli run … --estimator on|off` toggles it (`H26`).
+
+| Scenario | Variant / Perturbation | Seed | Cross-track RMS (mm) | Yaw RMS (deg) | Wall (s) | Notes |
+|---|---|---:|---:|---:|---:|---|
+| `e3_dynamic_constant_velocity` | Delayed Baseline (`--estimator off`, 40 ms delay) | 301 | 0.876 | 0.73 | 1.28 | Type-1 velocity lag on moving/rotating Kidney (`progress 0.229`) |
+| `e3_dynamic_constant_velocity` | **2-State Linear Velocity Filter** (`--estimator on`) | 301 | **0.121** | **0.86** | 1.21 | **7.24× lower CT RMS** (`progress 0.254`, `final 0.027 mm`) |
+| `e3_dynamic_sinusoidal` | Delayed Baseline (`--estimator off`) | 302 | 1.446 | 2.96 | 1.26 | Sinusoidal (`6.5 mm @ 0.35 Hz`, `35±8 ms` delay, `H26` baseline) |
+| `e3_dynamic_sinusoidal` | **2-State Linear Velocity Filter** (`--estimator on`) | 302 | **0.359** | **2.81** | 1.23 | **4.03× lower CT RMS** (`max 0.932 mm`, `final 0.043 mm`) |
+| `e3_multirate_occlusion_recovery` | `[0.85, 1.35] s` occlusion + `[14.0, 16.0] mm, 12°` jump + `4 Hz` `ShapeMatcher` | 303 | 5.426 | 3.54 | 1.27 | Gate `7.5 mm / 6.0°`. Live post-occlusion Tier-3 accept at `1.59 s` (`H16`); post-recovery (`t >= 2.2 s`) **`0.047 mm / 2.25°`**, `final 0.032 mm` |
+| `e3_false_proposal_rejection` | 3 adversarial `+28/-22 mm, +25 deg` global proposals | 304 | 0.364 | 2.36 | 1.34 | `rejected = 3/3`, **`false_recovery_count = 0`** |
+
+**Reproducible `N = 10` dynamic-estimator study (`vg-cli study dynamic-estimator --seeds 10 --base-seed 301 --shading lit`, release, 46.2 s total wall):**
+- `e3_dynamic_constant_velocity`: filter **on** `0.121 [0.120, 0.122] mm` vs **off** `0.875 [0.870, 0.881] mm` — wins **10/10** (`p = 0.0020`, mean margin `+0.754 mm`, 95% CI `[+0.749, +0.760]`).
+- `e3_dynamic_sinusoidal`: filter **on** `0.365 [0.360, 0.371] mm` vs **off** `1.440 [1.436, 1.444] mm` — wins **10/10** (`p = 0.0020`, mean margin `+1.074 mm`, 95% CI `[+1.068, +1.081]`).
+
+Notes on recovery (`H16`, `H17`):
+- `H16` fixed Tier-3 verification so `verify_global_proposal` strictly evaluates the live current EIH frame (never a pre-occlusion cached image). When `E3MultirateOcclusionRecovery` applies a `21.3 mm / 12°` jump during `[0.85, 1.35] s`, occlusion holds until `1.35 s` and the live `1.59 s` `ShapeMatcher` proposal relocalizes to **`0.047 mm` CT RMS** steady-state (`t >= 2.2 s`).
+- `recovery_count` (`H17`) ignores start-up latency before the first tracked observation and counts only recoveries after loss/occlusion.
+
+## PR #8 E2 Coarse-Prior Refinement Ablation & E6 Prior-Guided Acquisition (tier B, synthetic image)
+
+**No learned model is involved in any row of this section** (real models are in "L0 / L1" below). "Simulated prior" is ground truth projected into the image and perturbed by `PerturbedMaskPriorProvider`; because it is truth plus bounded noise it always lands near the correct part and cannot fail the way a real segmenter can. The rows show what the classical two-pass `EdgeTracker` refinement recovers from a boundary that is several pixels wrong. Scenario IDs `e6_teach_repeat_rigid` / `e6_teach_repeat_variant` were renamed; there is no teach phase.
+
+| Scenario / Strategy | Tier | Prior source | Seed | CT / Acq RMS (mm) | Max (mm) | Yaw RMS (deg) | Notes |
+|---|---|---|---:|---:|---:|---:|---|
+| `otsu_textured_clutter` | B | classical Otsu | 203 | 94.497 | — | — | Naive Otsu locks onto a background distractor (acquisition only) |
+| `hybrid_textured_clutter` | B | simulated prior | 203 | 0.434 | — | — | Same cluttered frame; simulated prior + two-pass `EdgeTracker` (acquisition only) |
+| `e2_hybrid_textured_ablation` (`CoarseMaskOnly`) | B | simulated prior | 203 | 1.414 | 2.917 | — | Unrefined simulated prior, traced open-loop (no image involved after the prior: identical to the flat model) |
+| `e2_hybrid_textured_ablation` (`HybridSubpixelFromPrior`) | B | simulated prior | 203 | 0.492 | 0.575 | 2.955 | Refined; **2.88×** lower CT RMS than the unrefined prior, traced open-loop (flat model: 0.457 mm, 3.09×). Passes the re-baselined 2.5× improvement gate (was 3.0×) |
+| `e2_hybrid_textured_ablation` (`FrozenJsonPrior`) | B | frozen simulated prior | 203 | 0.492 | 0.575 | — | Replays `assets/priors/e2_textured_prior.json`; identical to the row above by construction (same boundary read from disk) |
+| `e6_prior_guided_acquisition_moved` | B | simulated prior | 601 | 0.180 | 0.387 | 3.681 | Plate moved `+18/-12 mm, +14 deg`; `-2.5 mm` offset path followed closed-loop |
+| `e6_prior_guided_acquisition_scaled` | B | frozen simulated prior | 602 | 0.196 | 0.341 | 3.578 | Scaled `136×88 mm` plate; prior from `assets/priors/e6_variant_prior.json` |
+
+Commands: `vg-cli e2-hybrid --seed 203` (the five E2 rows; the yaw figure is `vg-cli run e2_hybrid_textured_ablation`), `vg-cli run <e6 scenario>`; release, 0.09 s (E2 run) and 0.53–0.54 s (each E6 run) wall. `PerturbedMaskPriorProvider` now lives in `vg-eval` (`H5`) and derives `confidence` from realized RMS normal perturbation (`H21`; frozen prior assets regenerated cleanly). The E2 hybrid yaw RMS of 2.955° is 0.045° inside its 3.0° gate. Under the flat model E6 gave 0.152 / 0.212 mm and yaw 3.10° / 3.52°.

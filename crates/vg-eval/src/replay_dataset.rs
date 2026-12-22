@@ -3,9 +3,9 @@
 //! A replay dataset (`manifest.json` + PNG frames) is an **ingestion format**, not a
 //! fidelity tier: the manifest declares which tier its images belong to (B synthetic,
 //! C physically rendered, or R replayed real — see ADR 0008). The declaration is taken
-//! on trust from whoever produced the dataset. The only datasets that exist today are
-//! tier B, written by [`write_synthetic_replay_dataset`]; no tier C or tier R data has
-//! been produced, so this path has never been exercised on real or rendered images.
+//! on trust from whoever produced the dataset. Datasets so far are tier B,
+//! written by [`write_synthetic_replay_dataset`], and tier C, rendered offline with Blender
+//! (`assets/datasets/`). This path has not been run on real (tier R) images.
 
 use std::fs::File;
 use std::io::BufWriter;

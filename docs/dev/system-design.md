@@ -62,10 +62,10 @@ Notice the strict separation:
 
 | File | Holds |
 |---|---|
-| `id.rs` | `ScenarioId` (with serde aliases and `LEGACY_SLUGS`), `ScenarioFamily` (E0–E6, G1), `ScenarioCategory`; `slug`, `family`, `category` and `from_slug` read the registry. |
+| `id.rs` | `ScenarioId` (with serde aliases and `LEGACY_SLUGS`), `ScenarioFamily` (E0–E6, G1, G7, G8), `ScenarioCategory`; `slug`, `family`, `category` and `from_slug` read the registry. |
 | `registry.rs` | `pub static SCENARIOS: &[ScenarioSpec]`, one entry per scenario in catalog order: `{ id, slug, family, category, title, description, goal, extra_criteria, preset: fn() -> ScenarioConfig }`. `ScenarioId::spec()` is a `const fn` lookup. |
 | `config.rs` | `ScenarioConfig` and its sub-configs (`LaserRunConfig`, `AcceptanceGate`, `ShapePreset`, `ControllerMode`, `ExternalPriorMode`). `ScenarioConfig::preset(id)` calls the registry entry's constructor. |
-| `presets/{e0,e1,e2,e3,e4,e5,e6,g1}.rs` | One constructor per scenario, plus the family helpers (`presets/mod.rs::base` is the shared E0 base). |
+| `presets/{e0,e1,e2,e3,e4,e5,e6,g1,g7,g8}.rs` | One constructor per scenario, plus the family helpers (`presets/mod.rs::base` is the shared E0 base). |
 | `validate.rs` | `ScenarioConfig::validate`, the only bounds check for presets, editor files, CLI configs and request overrides. |
 | `overrides.rs` | `ScenarioOverrides`: the optional run-request knobs, `apply` (set fields, validate, then reject knobs of another family) and `build(id)`. Used by `vg-server` (`RunRequest::overrides`), `vg-cli run` / `pose-reach-mc` / `compare` and `vg-wasm` (`PoseReachOptions::overrides`). |
 | `catalog.rs` | `ScenarioDescriptor`, `list_scenarios` (iterates `SCENARIOS`), success criteria, scheduled events, pipeline stages, `guidance_law_catalog`. |
@@ -81,7 +81,7 @@ A new scenario is one `ScenarioId` variant, one `SCENARIOS` entry and one preset
 | `state.rs` | `AppState`, the LRU run store, cached runs and their frame cache. |
 | `scene.rs` | Cell, stereo rig, link frames and workpiece geometry for the Studio; run responses; the `t = 0` scene preview. |
 | `render.rs` | Per-step frame images (captured tracker input or re-render), PNG encoding, cell textures. |
-| `routes/{runs,pose_reach,compare_sweep,learned,l4,mapmaker,robot,cell}.rs` | The handlers, one module per API area. |
+| `routes/{runs,live,pose_reach,compare_sweep,learned,l4,mapmaker,robot,cell,workpieces}.rs` | The handlers, one module per API area. |
 
 **`vg-cli/src/`**: `main.rs` holds `Cli`, the `Command` enum and dispatch. `cmd/<subcommand>.rs` holds each subcommand's `#[derive(Args)]` struct and `run`. `args.rs` holds the typed flag values (`clap::ValueEnum`s for controller, shading, stereo rig, estimator and split; value parsers for scenario, law, tier, study kind and tilt). `print.rs` prints run summaries.
 

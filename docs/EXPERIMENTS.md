@@ -2,7 +2,7 @@
 
 Each experiment has a classical baseline, a hypothesis worth testing, a reproducible scenario and independent task-level ground truth. Prefer small experiments that can be shown at a sprint review. Report failure cases, not just selected successful videos.
 
-This document is the experiment **design**. Each section ends with an *Implementation status* note saying what exists, at which evidence tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)), and which called-for comparisons are not implemented. Measured numbers are in [`docs/dev/status.md`](dev/status.md); planned work is in [`docs/ROADMAP.md`](ROADMAP.md). All results so far are tier A or tier B simulation. Learned models have been run in exactly one experiment — the L1 clutter/texture acquisition study under E2 — offline, on tier B images, through frozen prior files ([ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)); every other experiment is classical.
+This document is the experiment **design**. Each section ends with an *Implementation status* note saying what exists, at which evidence tier ([ADR 0008](dev/adr/0008-fidelity-vocabulary.md)), and which called-for comparisons are not implemented. Measured numbers are in [`docs/dev/results/`](dev/results/); planned work is in [`docs/ROADMAP.md`](ROADMAP.md). All results so far are simulation: tiers A and B, plus offline tier C (Blender) datasets. Learned models have run offline only, through frozen files ([ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)): the L1 acquisition study (under E2), the L3 sequence study, the L4 variant-transfer study (under E6) and the G7 scene-identity study.
 
 ## E0 — Ideal visual feedback
 
@@ -30,7 +30,7 @@ Generate a procedural part library (plates, brackets, holes, slots, concavities,
 >
 > **Learned comparison (tier B, offline, roadmap L0 / L1).** `vg-cli learned-scenes` renders 49 seeded cluttered scenes (the E2 cluttered frame plus `clutter`, `low_contrast` and `glare` families; 13 development, 36 held-out) with a kidney or L-bracket target among two or three distractors. The Python sidecar runs real models on the PNG files and freezes their proposals: SAM 3 by text phrase, SAM 3 and SAM 2.1 (Hiera tiny) by one click, DINOv3 ViT-S/16 by one teach image (alone, and feeding its selected point to SAM 2.1). `vg-cli learned-eval` replays them, applies the same classical refinement to every proposal and scores them against three classical methods (largest thresholded component; illumination flattening + component selection by a taught shape descriptor; flattening + component at the operator click) and the simulated prior. Selection by click and by reference image are thereby implemented; selection by ROI is not. Design, gate and reading: [`docs/research/learned-vision-track.md`](research/learned-vision-track.md); numbers: [`docs/dev/status.md`](dev/status.md).
 >
-> **Not implemented:** any learned model on a tier C or R image; self-intersection and partial-occlusion tests; touching parts; text prompts for parts with real names. The suite scenario does not apply its configured path offset. Roadmap items P1, P8, L1, L2 and defect H1.
+> **Not implemented:** any learned model on a tier R image; self-intersection and partial-occlusion tests; touching parts; text prompts for parts with real names. The suite scenario does not apply its configured path offset. Roadmap items P1, P8, L1, L2 and defect H1.
 
 ## E3 — Dynamic object tracking
 
@@ -38,7 +38,7 @@ A part moves and rotates independently of the robot. Compare existing shape/temp
 
 > **Implementation status (tier B).** Implemented: constant-velocity and sinusoidal part motion with a delay-compensating estimator, local re-registration (`corr::displacement`), slow global `ShapeMatcher` relocalization behind a geometric verification gate, and injected false proposals (`e3_*` scenarios).
 >
-> **Not implemented:** sparse point tracking and learned point trackers (CoTracker, TAPIR) — the comparison is classical only. Viewpoint change and drift studies are missing. Roadmap items G4, P3, L3.
+> **Not implemented:** sparse point tracking and learned point trackers (CoTracker, TAPIR). One DINOv3 sequence comparison exists at tier C (L3). Viewpoint change and drift studies are missing. Roadmap items G4, P3, L3.
 
 ## E4 — Eye-in-hand contour following (central milestone)
 
@@ -56,21 +56,21 @@ Use virtual calibrated stereo or laser triangulation to observe spatial curves a
 
 > **Implementation status (tier B).** Implemented: calibrated laser-stripe triangulation on a tilted plane and a curved panel with a V-groove seam, sign-continuous normal, calibration-mismatch study and a grazing-ray guard (`e5_*` scenarios).
 >
-> **Not implemented:** virtual stereo, and any learned monocular depth comparison — neither is on the roadmap (laser triangulation is the only 3D sensor modelled). Missing-depth and sparse-support tests are not implemented, and frame dropouts and part disturbances have no effect in the laser runner (defect H2). Roadmap items G3, P4.
+> **Not implemented:** learned monocular depth. Calibrated stereo exists for pose reach and contours ([ADR 0013](dev/adr/0013-calibrated-stereo-vision.md)), not for E5 seams. Missing-depth and sparse-support tests are not implemented. Roadmap items G3, P4.
 
 ## E6 — Visual teach and repeat
 
 Teach an inspection path on a reference part using a selected contour or keypoints. Transfer it first across rigid changes, then across related but geometrically different parts. Compare shape matching/registration with learned dense correspondence (e.g. DINO family), and refine correspondences with classical geometry. Evaluate semantic correctness of the selected feature as well as metric deviation and task success. Split test geometries by part family or design variation to avoid leakage.
 
-> **Implementation status (tier B).** **Teach-and-repeat is not implemented.** There is no teach phase, no stored reference, and no transfer step. The two scenarios in this family, `e6_prior_guided_acquisition_moved` and `e6_prior_guided_acquisition_scaled` (formerly `e6_teach_repeat_rigid` / `e6_teach_repeat_variant`), acquire a moved or scaled plate afresh from a simulated coarse prior and then follow an offset path closed-loop.
+> **Implementation status (tiers B and C).** **Partly implemented (G6, L4):** a 16-point path taught on one bracket is transferred to modified variants by dense correspondence or similarity registration on committed tier C renders, and the Studio can run the transferred path. The sub-2 mm gate is not met. The two scenarios in this family, `e6_prior_guided_acquisition_moved` and `e6_prior_guided_acquisition_scaled` (formerly `e6_teach_repeat_rigid` / `e6_teach_repeat_variant`), acquire a moved or scaled plate afresh from a simulated coarse prior and then follow an offset path closed-loop.
 >
-> **Not implemented:** shape-matching/registration transfer of a taught path, learned dense correspondence (DINO family), semantic-correctness evaluation, part-family splits. Roadmap items G6 and L4. The L4 experiment (DINOv3 dense correspondence against similarity registration on scaled and modified variants) is designed in the roadmap and not run; the one DINOv3 experiment that has run is one-shot part *selection* in the L1 study above, which is not path transfer.
+> **Not implemented:** more than one part family, and any real image. Numbers: [`learned.md`](dev/results/learned.md).
 
 ## E7 — Embedded and physical deployment
 
 This track can begin in parallel after the first stable perception pipeline. Compare desktop and embedded outputs using identical recorded inputs and frozen models. Investigate compact models, distillation and quantization for Toradex i.MX95. Measure latency distributions, throughput, memory, supported operators, quality loss and thermal stability on-device. Then bring up physical camera and robot adapters in a controlled cell with verified calibration, conservative limits and independent safety protections. Repeat simulated tests on measured real scenes and report sim-to-real discrepancies.
 
-> **Implementation status.** Nothing in E7 has been run. What exists: a PNG replay manifest (`vg-cli replay-dataset`) tested on tier B frames only, and a log comparison (`vg-cli diff-embedded`) self-tested on a perturbed copy of a desktop log. There are no recorded real inputs, no frozen models, no device measurements and no physical adapters. Roadmap tracks 4 and 5.
+> **Implementation status.** Nothing in E7 has been run on a device. What exists: a PNG replay manifest (`vg-cli replay-dataset`) tested on tier B and C frames, and a log comparison (`vg-cli diff-embedded`) self-tested on a perturbed copy of a desktop log. There are no device measurements and no physical adapters. Recorded real inputs from public robot datasets are the next step (`F42`). Roadmap tracks 4 and 5.
 
 ## Evaluation protocol
 

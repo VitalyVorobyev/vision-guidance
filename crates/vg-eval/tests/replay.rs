@@ -4,7 +4,7 @@ use vg_eval::{ScenarioConfig, ScenarioId, run_replay_dataset, write_synthetic_re
 /// Write a short tier B (synthetic image) run as a PNG replay dataset and replay it.
 ///
 /// The replay manifest is an ingestion format; the frames here come from the tier B
-/// rasteriser. No tier R (real) or tier C (physically rendered) data exists.
+/// rasteriser, so this tests the ingestion path, not rendered or real images.
 fn replay_synthetic_dataset(tag: &str) -> vg_core::ExperimentLog {
     let tmp = std::env::temp_dir().join(format!("vg_replay_ingestion_test_{tag}"));
     let _ = std::fs::remove_dir_all(&tmp);

@@ -46,13 +46,14 @@ Every entry gives the question, why it matters, the evidence so far (with tier a
 
 ### T7 — Real data with an independent reference
 - **Question:** How should a tier R dataset be captured so that perception error can be measured against a reference that does not come from the method being tested? That covers capture, poses, calibration and the reference itself.
-- **Why:** The replay path has only seen tier B frames (0.187 mm on 15 frames).
-- **Blocked by:** hardware access. **Serves:** R3.
+- **Why:** The replay path has seen tier B frames (0.187 mm on 15 frames) and tier C renders, never a real image.
+- **Correction (2026-12-22):** this was listed as blocked by hardware access. It is not. Public robot datasets with images, robot poses and a calibration target exist and are already used by `calibration-rs`: DS8 (Tabb and Ahmad Yousef 2017, three wrist cameras, US public domain) and `kuka_1` (Ali et al. 2019, licence not stated, so never committed here). Their corner detections give a reference that does not come from our edge tracker. What they cannot give is a traceable reference, a real workpiece edge or a closed loop; those still need a cell.
+- **Next:** `F42`. **Serves:** R3.
 
 ### T8 — i.MX95 deployment
 - **Question:** Does the i.MX95 NPU support the operators a distilled model needs (attention in particular)? And what is its real throughput? The data sheet says 8 eTOPS, and partner pages say 2 TOPS.
 - **Why:** This decides whether Q8 is feasible at all, and which model families to distil to.
-- **Blocked by:** a device, or vendor toolchain documentation. **Serves:** E3, E4.
+- **Correction (2026-12-22):** this was listed as blocked by a device. An i.MX95 board is available; nothing from this repository has run on it, and its NPU is currently disabled in the board configuration. The work is unscheduled, not blocked. **Serves:** E3, E4.
 
 ### T9 — A statistical protocol for claims (**resolved in M1**)
 - **Resolution:** Protocol codified in `CONTRIBUTING.md` ("Statistical Protocol (T9)") and implemented in `vg_studies::studies` / `vg-cli study` (`C9`), reporting Wilson 95% + one-sided 95% lower bounds for proportions/rates, two-sided exact binomial paired sign-test p-values, Student-t 95% CIs on paired differences, and mandatory `final_progress_frac` + `hold_fraction` alongside RMS.

@@ -2,6 +2,8 @@
 
 Audit conducted 2026-12-03 against local checkouts and published registries; the `vision-metrology` gap list was re-checked against the pinned revision on 2026-12-05 when it was merged in from `docs/ECOSYSTEM.md`. **Do not modify upstream checkouts or open issues without explicit authorization.**
 
+> **Stale (2026-12-22).** The pins below trail upstream: `etendue` by 223 commits (v0.4.0), `vision-metrology` by 18 (0.4.1, on crates.io), `calib-light` by 17 (v0.3.0), and `calibration-rs` is at 1.6.0, not rc.3. This page is rewritten with the pin update (`C28`).
+
 ## 1. `etendue` (`c412a90574de95efd1d8cfc2fd1e78f7bac01d85`)
 
 - **What already works well for online guidance**:
