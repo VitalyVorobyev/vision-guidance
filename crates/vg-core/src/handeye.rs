@@ -167,35 +167,53 @@ impl HandEyeCalibration {
 
     /// Cameras `left` and `right` as a wrist stereo rig, with the marginal sigmas of the right
     /// camera's rig pose.
-    #[must_use]
-    pub fn stereo(&self, left: usize, right: usize, resolution: [u32; 2]) -> StereoRigCalibration {
+    ///
+    /// # Errors
+    /// The export has no covariance for that pose.
+    pub fn stereo(
+        &self,
+        left: usize,
+        right: usize,
+        resolution: [u32; 2],
+    ) -> Result<StereoRigCalibration> {
         let pose = format!("cam{right}.cam_se3_rig");
-        StereoRigCalibration {
+        Ok(StereoRigCalibration {
             left: self.camera(left, resolution),
             right: self.camera(right, resolution),
             left_se3_right: self.cam_se3_rig[left] * self.cam_se3_rig[right].inverse(),
-            baseline_sigma_mm: m_to_mm(self.axis_sigma(&pose, "t")),
-            vergence_sigma_deg: self.axis_sigma(&pose, "r").to_degrees(),
-        }
+            baseline_sigma_mm: m_to_mm(self.axis_sigma(&pose, "t")?),
+            vergence_sigma_deg: self.axis_sigma(&pose, "r")?.to_degrees(),
+        })
     }
 
-    /// Root mean square of the three marginal sigmas `<pose>.<kind>{x,y,z}` (0 when absent).
-    fn axis_sigma(&self, pose: &str, kind: &str) -> f64 {
-        let Some(c) = &self.covariance else {
-            return 0.0;
-        };
-        let var: f64 = ["x", "y", "z"]
-            .iter()
-            .filter_map(|a| c.std_dev(&format!("{pose}.{kind}{a}")))
-            .map(|s| s * s)
-            .sum();
-        (var / 3.0).sqrt()
+    /// Marginal sigma of the parameter `label`, in its own unit.
+    fn sigma(&self, label: &str) -> Result<f64> {
+        self.covariance
+            .as_ref()
+            .and_then(|c| c.std_dev(label))
+            .ok_or_else(|| CoreError::Calibration(format!("no covariance for `{label}`")))
+    }
+
+    /// Root mean square of the sigmas of `labels`.
+    fn rms_sigma<const N: usize>(&self, labels: [String; N]) -> Result<f64> {
+        let mut var = 0.0;
+        for label in &labels {
+            var += self.sigma(label)?.powi(2);
+        }
+        Ok((var / N as f64).sqrt())
+    }
+
+    /// Root mean square of the three marginal sigmas `<pose>.<kind>{x,y,z}`.
+    fn axis_sigma(&self, pose: &str, kind: &str) -> Result<f64> {
+        self.rms_sigma(["x", "y", "z"].map(|a| format!("{pose}.{kind}{a}")))
     }
 
     /// Everything [`CalibrationUncertainty`] can hold of the covariance: marginal sigmas, as if
     /// hand-eye, board and camera errors were independent.
-    #[must_use]
-    pub fn marginal_uncertainty(&self, cam: usize) -> CalibrationUncertainty {
+    ///
+    /// # Errors
+    /// The export has no covariance for one of the parameters.
+    pub fn marginal_uncertainty(&self, cam: usize) -> Result<CalibrationUncertainty> {
         let hand_eye = if self.cameras.len() == 1 {
             "gripper_se3_cam"
         } else {
@@ -206,27 +224,15 @@ impl HandEyeCalibration {
         } else {
             format!("cam{cam}.")
         };
-        let pair = |a: &str, b: &str| {
-            let s = |l: &str| {
-                self.covariance
-                    .as_ref()
-                    .and_then(|c| c.std_dev(&format!("{prefix}{l}")))
-                    .unwrap_or(0.0)
-            };
-            (0.5 * (s(a).powi(2) + s(b).powi(2))).sqrt()
-        };
-        CalibrationUncertainty {
-            eih_pos_sigma_mm: m_to_mm(self.axis_sigma(hand_eye, "t")),
-            eih_rot_sigma_deg: self.axis_sigma(hand_eye, "r").to_degrees(),
-            table_z_sigma_mm: self
-                .covariance
-                .as_ref()
-                .and_then(|c| c.std_dev("base_se3_target.tz"))
-                .map_or(0.0, m_to_mm),
-            focal_sigma_px: pair("fx", "fy"),
-            principal_sigma_px: pair("cx", "cy"),
+        let pair = |a: &str, b: &str| self.rms_sigma([a, b].map(|l| format!("{prefix}{l}")));
+        Ok(CalibrationUncertainty {
+            eih_pos_sigma_mm: m_to_mm(self.axis_sigma(hand_eye, "t")?),
+            eih_rot_sigma_deg: self.axis_sigma(hand_eye, "r")?.to_degrees(),
+            table_z_sigma_mm: m_to_mm(self.sigma("base_se3_target.tz")?),
+            focal_sigma_px: pair("fx", "fy")?,
+            principal_sigma_px: pair("cx", "cy")?,
             ..CalibrationUncertainty::default()
-        }
+        })
     }
 
     /// The calibration with the parameter `label` of the covariance changed by `delta`.
@@ -335,12 +341,26 @@ mod tests {
     /// Hand-eye and board x-position, each uncertain by 30 mm, with correlation `rho`.
     fn correlated(rho: f64) -> HandEyeCalibration {
         let v = 0.03_f64 * 0.03;
-        let c = rho * v;
-        HandEyeCalibration::from_json(&export(&format!(
-            r#"{{"status":"available","labels":["gripper_se3_cam.tx","base_se3_target.tx"],
-                "covariance":[[{v},{c}],[{c},{v}]],"noise":[],"num_residuals":10,"dof":8}}"#
-        )))
-        .unwrap()
+        // The other parameters `marginal_uncertainty` reads are known exactly.
+        let labels = [
+            "gripper_se3_cam.tx",
+            "base_se3_target.tx",
+            "gripper_se3_cam.ty",
+            "gripper_se3_cam.tz",
+            "gripper_se3_cam.rx",
+            "gripper_se3_cam.ry",
+            "gripper_se3_cam.rz",
+            "base_se3_target.tz",
+            "fx",
+            "fy",
+            "cx",
+            "cy",
+        ];
+        let mut cov = vec![vec![0.0; labels.len()]; labels.len()];
+        (cov[0][0], cov[1][1], cov[0][1], cov[1][0]) = (v, v, rho * v, rho * v);
+        let uncertainty = serde_json::json!({"status": "available", "labels": labels,
+            "covariance": cov, "noise": [], "num_residuals": 10, "dof": 8});
+        HandEyeCalibration::from_json(&export(&uncertainty.to_string())).unwrap()
     }
 
     #[test]
@@ -366,7 +386,12 @@ mod tests {
         assert!((sigma(0.0) - 0.03 * 2.0_f64.sqrt()).abs() < 1e-9);
         assert!((sigma(0.9999) - 0.03 * (2.0 * 0.0001_f64).sqrt()).abs() < 1e-9);
         // The marginals, which is all `CalibrationUncertainty` holds, do not tell them apart.
-        let marginal = |rho| correlated(rho).marginal_uncertainty(0).eih_pos_sigma_mm;
+        let marginal = |rho| {
+            correlated(rho)
+                .marginal_uncertainty(0)
+                .unwrap()
+                .eih_pos_sigma_mm
+        };
         assert!((marginal(0.0) - marginal(0.9999)).abs() < 1e-12);
     }
 
@@ -387,5 +412,19 @@ mod tests {
         );
         let moved = perturb_right(&pose, &Vector6::new(0.0, 0.0, 0.0, 0.1, 0.0, 0.0));
         assert!((moved.translation.vector - Vector3::new(1.0, 0.1, 0.0)).norm() < 1e-12);
+    }
+
+    #[test]
+    fn an_unknown_sigma_is_an_error_and_not_zero() {
+        // No covariance at all, and one that does not cover the parameters asked for.
+        for cov in [
+            r#"{"status":"unavailable","reason":{"kind":"not_computed"}}"#,
+            r#"{"status":"available","labels":["base_se3_target.tz"],"covariance":[[1e-6]],
+                "noise":[],"num_residuals":10,"dof":8}"#,
+        ] {
+            let h = HandEyeCalibration::from_json(&export(cov)).unwrap();
+            assert!(h.marginal_uncertainty(0).is_err(), "{cov}");
+            assert!(h.stereo(0, 0, [1000, 800]).is_err(), "{cov}");
+        }
     }
 }

@@ -220,8 +220,7 @@ mod tests {
         };
         use etendue_kinematics::RobotModel;
         use vg_core::{
-            CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
-            LaserPlaneCalibration, ObservationStatus,
+            CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, ObservationStatus,
         };
 
         let manifest: etendue_scene::RobotManifest =
@@ -254,7 +253,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: None,
             version: "test".to_owned(),
         });
         let obs_pts = vec![

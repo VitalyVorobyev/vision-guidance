@@ -610,7 +610,10 @@ impl LaserSeamTracker {
         let h = image.height();
         let eih = &assumed.inner().eye_in_hand;
         let vm_cam = CalibrationBridge::to_vm_camera(&eih.params)?;
-        let vm_plane = CalibrationBridge::to_vm_laser_plane(&assumed.inner().laser_plane)?;
+        let laser_plane = assumed.inner().laser_plane.as_ref().ok_or_else(|| {
+            vg_core::CoreError::Calibration("the cell has no calibrated laser plane".to_owned())
+        })?;
+        let vm_plane = CalibrationBridge::to_vm_laser_plane(laser_plane)?;
         let cam_se3_world_mm =
             CalibrationBridge::iso_m_to_vm_pose3_mm(&assumed_world_se3_cam_at_capture.inverse());
 
@@ -1147,7 +1150,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::translation(0.45, 0.0, 0.0),
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test-v1".to_owned(),
         })
     }
@@ -1163,7 +1166,7 @@ mod tests {
         let h = eih.resolution[1] as usize;
         let mut data = vec![20u8; w * h];
         let calib_cam = CalibrationBridge::to_calib_camera(&eih.params).expect("cam");
-        let laser = assumed.inner().laser_plane;
+        let laser = assumed.inner().laser_plane.unwrap();
         let n_cam = Vector3::from_row_slice(&laser.normal_cam).normalize();
         let cam_se3_world = cam_pose.inverse();
 

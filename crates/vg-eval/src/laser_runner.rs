@@ -365,13 +365,13 @@ impl LaserMode {
             })
         } else {
             let true_ext = &cell.true_calibration().inner().external;
-            let true_laser = &cell.true_calibration().inner().laser_plane;
+            let true_laser = cell.true_calibration().inner().laser_plane.as_ref();
             let ov_img = render_surface_overhead_image(
                 &self.surface,
                 &(delta_0_inv * true_ext.parent_se3_camera),
                 true_ext,
                 Some(&(delta_0_inv * true_poses_0.world_se3_cam_eih)),
-                Some(true_laser),
+                true_laser,
                 cfg.render.noise_std_dn.min(2.0),
                 &mut k.rng,
             );
@@ -422,13 +422,13 @@ impl LaserMode {
     ) -> Result<()> {
         let cell = k.cell;
         let true_ext = &cell.true_calibration().inner().external;
-        let true_laser = &cell.true_calibration().inner().laser_plane;
+        let true_laser = cell.true_calibration().inner().laser_plane.as_ref();
         let ov_img = render_surface_overhead_image(
             &self.surface,
             &(self.surface_delta_inv * true_ext.parent_se3_camera),
             true_ext,
             Some(cam_in_unmoved),
-            Some(true_laser),
+            true_laser,
             k.cfg.render.noise_std_dn.min(2.0),
             &mut k.rng,
         );
@@ -607,7 +607,12 @@ impl LoopMode for LaserMode {
         let cell = k.cell;
         let t_sim = s.t_sim;
         let true_eih = &cell.true_calibration().inner().eye_in_hand;
-        let true_laser = &cell.true_calibration().inner().laser_plane;
+        let true_laser = cell
+            .true_calibration()
+            .inner()
+            .laser_plane
+            .as_ref()
+            .context("the cell has no laser plane")?;
         let occluded = cfg
             .render_occlusion_window
             .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);

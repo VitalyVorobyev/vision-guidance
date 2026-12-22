@@ -563,9 +563,10 @@ pub struct CalibrationSet {
     /// Calibration uncertainty priors (noise floor, hand-eye SE(3) sigma).
     #[serde(default)]
     pub uncertainty: CalibrationUncertainty,
-    /// Calibrated eye-in-hand laser light sheet (`n · X_cam + offset_m = 0`).
-    #[serde(default)]
-    pub laser_plane: LaserPlaneCalibration,
+    /// Calibrated eye-in-hand laser light sheet (`n · X_cam + offset_m = 0`); `None` for a cell
+    /// without a calibrated laser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laser_plane: Option<LaserPlaneCalibration>,
     /// Semantic provenance label (e.g., `"true-sim-v1"` or `"assumed-nominal-v1"`).
     pub version: String,
 }
@@ -1257,7 +1258,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test-v1".to_owned(),
         };
         let _true_cal = TrueCalibration::new(cal_set.clone());
@@ -1510,5 +1511,29 @@ mod tests {
             let back: ObjectPoseUpdate = serde_json::from_value(name.into()).unwrap();
             assert_eq!(back, u);
         }
+    }
+
+    #[test]
+    fn a_calibration_file_without_a_laser_plane_has_none() {
+        let camera = r#"{"params":{"projection":{"type":"pinhole"},"distortion":{"type":"none"},
+            "sensor":{"type":"identity"},
+            "intrinsics":{"fx":1000.0,"fy":1000.0,"cx":320.0,"cy":240.0}},
+            "resolution":[640,480],
+            "parent_se3_camera":{"rotation":[0.0,0.0,0.0,1.0],"translation":[0.0,0.0,0.0]}}"#;
+        let file = format!(
+            r#"{{"eye_in_hand":{camera},"external":{camera},
+            "world_se3_table":{{"rotation":[0.0,0.0,0.0,1.0],"translation":[0.0,0.0,0.0]}},
+            "version":"no-laser"}}"#
+        );
+        let set: CalibrationSet = serde_json::from_str(&file).unwrap();
+        let again = serde_json::to_value(&set).unwrap();
+        assert!(again.get("laser_plane").is_none(), "{again}");
+
+        // A file that has one keeps it.
+        let plane = r#""laser_plane":{"normal_cam":[1.0,0.0,0.0],"offset_m":0.05},"version""#;
+        let file = file.replace(r#""version""#, plane);
+        let set: CalibrationSet = serde_json::from_str(&file).unwrap();
+        let again = serde_json::to_value(&set).unwrap();
+        assert_eq!(again["laser_plane"]["offset_m"], 0.05);
     }
 }

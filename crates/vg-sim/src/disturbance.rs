@@ -604,33 +604,33 @@ pub struct LaserCalibrationMismatch {
 }
 
 impl LaserCalibrationMismatch {
-    /// Apply laser plane mismatch (and optionally grazing geometry) to `cal`.
+    /// Apply laser plane mismatch (and optionally grazing geometry) to `cal`. A cell without a
+    /// laser plane is returned unchanged.
     #[must_use]
     pub fn apply_to_set(&self, base: &CalibrationSet) -> CalibrationSet {
         let mut out = base.clone();
+        let Some(plane) = base.laser_plane else {
+            return out;
+        };
         if self.force_grazing_incidence {
             // Near-parallel to optical viewing ray at X_cam ~ 18 mm -> |n · r| ~ 0.02 (~1.1 deg).
             let nx = -0.9997_f64;
             let nz = 0.024_f64;
             let offset_m = -(nx * 0.018 + nz * 0.35);
-            out.laser_plane = vg_core::LaserPlaneCalibration {
+            out.laser_plane = Some(vg_core::LaserPlaneCalibration {
                 normal_cam: [nx, 0.0, nz],
                 offset_m,
-            };
+            });
             return out;
         }
         let rot =
             UnitQuaternion::from_axis_angle(&Vector3::y_axis(), self.normal_tilt_deg.to_radians());
-        let n_orig = Vector3::new(
-            base.laser_plane.normal_cam[0],
-            base.laser_plane.normal_cam[1],
-            base.laser_plane.normal_cam[2],
-        );
+        let n_orig = Vector3::from_row_slice(&plane.normal_cam);
         let n_rot = (rot * n_orig).normalize();
-        out.laser_plane = vg_core::LaserPlaneCalibration {
+        out.laser_plane = Some(vg_core::LaserPlaneCalibration {
             normal_cam: [n_rot.x, n_rot.y, n_rot.z],
-            offset_m: (base.laser_plane.offset_m + mm_to_m(self.offset_mm)).max(0.02),
-        };
+            offset_m: (plane.offset_m + mm_to_m(self.offset_mm)).max(0.02),
+        });
         out
     }
 }

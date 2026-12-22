@@ -355,7 +355,7 @@ mod tests {
     use nalgebra::Isometry3;
     use vg_core::{
         AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
-        LaserPlaneCalibration, ObservationStatus,
+        ObservationStatus,
     };
 
     use super::*;
@@ -384,7 +384,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: None,
             version: "test".to_owned(),
         })
     }

@@ -1117,7 +1117,7 @@ mod tests {
             &true_cal.external.parent_se3_camera,
             &true_cal.external,
             Some(&eih_pose),
-            Some(&true_cal.laser_plane),
+            true_cal.laser_plane.as_ref(),
             0.0,
             &mut rng,
         );
@@ -1176,7 +1176,7 @@ mod tests {
             let cam_pos = p0 + n0 * 0.35;
             let rot = nalgebra::UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
             let eih_pose = Isometry3::from_parts(Translation3::from(cam_pos), rot);
-            let hits = surf.intersect_laser_sheet(&eih_pose, &true_cal.laser_plane, 160);
+            let hits = surf.intersect_laser_sheet(&eih_pose, &true_cal.laser_plane.unwrap(), 160);
             assert!(
                 hits.len() > 80,
                 "expected >80 stripe hits for {:?}, got {}",
@@ -1188,7 +1188,7 @@ mod tests {
             let off_pose =
                 Isometry3::from_parts(Translation3::from(p0 + Vector3::new(0.0, 0.25, 0.35)), rot);
             assert!(
-                surf.intersect_laser_sheet(&off_pose, &true_cal.laser_plane, 120)
+                surf.intersect_laser_sheet(&off_pose, &true_cal.laser_plane.unwrap(), 120)
                     .is_empty(),
                 "expected off-panel laser sheet to return zero hits"
             );
@@ -1205,7 +1205,7 @@ mod tests {
                 surf,
                 &eih_pose,
                 &true_cal.eye_in_hand,
-                &true_cal.laser_plane,
+                &true_cal.laser_plane.unwrap(),
                 2.0,
                 &hazards,
                 &mut rng,

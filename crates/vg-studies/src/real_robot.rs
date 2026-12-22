@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use vg_core::bridge::CalibCameraModel;
 use vg_core::{
     AssumedCalibration, CalibrationBridge, CalibrationSet, CoreError, HandEyeCalibration,
-    LaserPlaneCalibration, ObservationStatus, m_to_mm, mm_to_m, perturb_right,
+    ObservationStatus, m_to_mm, mm_to_m, perturb_right,
 };
 use vg_eval::load_gray_png;
 use vg_perception::{LocalTrackerConfig, track_local_edge, triangulate_pixel_pair};
@@ -399,8 +399,8 @@ fn run_image(
             stereo_eih: None,
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
-            uncertainty: cal.marginal_uncertainty(cam),
-            laser_plane: LaserPlaneCalibration::default(),
+            uncertainty: cal.marginal_uncertainty(cam)?,
+            laser_plane: None,
             version: "calibration-rs".to_owned(),
         }),
         cam,
@@ -508,7 +508,7 @@ fn run_stereo(manifest: &Manifest, cal: &HandEyeCalibration) -> Result<Option<Re
         left.calibration_camera,
         right.calibration_camera,
         left.resolution,
-    );
+    )?;
     let board = &manifest.board;
     let design: Vec<Point3<f64>> = (0..board.rows * board.cols)
         .map(|i| {
@@ -774,6 +774,22 @@ mod tests {
     #[test]
     fn a_known_robot_error_is_measured_and_the_tracker_removes_it() {
         const S: f64 = 40.0;
+        let labels = [
+            "gripper_se3_cam.tx",
+            "gripper_se3_cam.ty",
+            "gripper_se3_cam.tz",
+            "gripper_se3_cam.rx",
+            "gripper_se3_cam.ry",
+            "gripper_se3_cam.rz",
+            "base_se3_target.tz",
+            "fx",
+            "fy",
+            "cx",
+            "cy",
+        ];
+        // The camera is known: 1 um of hand-eye translation and nothing else.
+        let mut covariance = vec![vec![0.0; labels.len()]; labels.len()];
+        covariance[0][0] = 1e-12;
         let (cols, rows) = (6_usize, 5_usize);
         let (w, h) = (640_usize, 480_usize);
         let shift = [0.0015, -0.001, 0.0]; // m, in the gripper frame
@@ -791,8 +807,8 @@ mod tests {
                 "corrected_base_se3_gripper":
                     [{"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.0]}],
                 "sigma": {"rot_sigma": 1e-9, "trans_sigma": 0.0015}},
-            "uncertainty": {"status": "available", "labels": ["gripper_se3_cam.tx"],
-                "covariance": [[1e-12]], "noise": [], "num_residuals": 10, "dof": 9}
+            "uncertainty": {"status": "available", "labels": labels,
+                "covariance": covariance, "noise": [], "num_residuals": 10, "dof": 9}
         }});
         let cal = HandEyeCalibration::from_json(&export.to_string()).unwrap();
         let truth = PosedCamera::new(&cal, 0, &Isometry3::identity()).unwrap();

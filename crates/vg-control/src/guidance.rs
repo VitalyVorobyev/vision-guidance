@@ -340,8 +340,7 @@ mod tests {
     };
     use nalgebra::{Translation3, UnitQuaternion, Vector3};
     use vg_core::{
-        CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, LaserPlaneCalibration,
-        ObservationStatus,
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, ObservationStatus,
     };
 
     use super::*;
@@ -430,7 +429,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: world_se3_part,
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: None,
             version: "test".to_owned(),
         });
         let cam = CalibrationBridge::to_calib_camera(&cam_cal.params).unwrap();
