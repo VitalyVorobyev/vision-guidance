@@ -56,7 +56,7 @@ Gates and error sizes were committed before the run: [`honest-robustness-preregi
 - **Following survives real robot errors.** The camera measures the part relative to itself, so a constant robot or hand-eye error cancels. Servo lag costs the most. All errors together raise the follow error from 0.22–0.23 mm to 0.38–0.42 mm. Rotation comes close to its limit: 0.54° on average against 0.6°.
 - **The part's position in the robot's frame does not survive them.** It is off by 1.2 mm (KUKA) and 3.7 mm (DS8). For KUKA the filter's covariance still covers the error. For DS8 its variance is about three times too small (`F46`). Do not use this estimate to send the robot to the part without looking, or to hand the pose to another robot.
 - The prediction was right on every point except one: G1 was expected to be at risk for the dome, and it holds.
-- **Not tested:** motion blur (the 3D renderer has none), errors that depend on load or temperature, lens errors, and a clock error between camera and robot.
+- **Not tested:** motion blur (no G7 preset renders it), errors that depend on load or temperature, lens errors, and a clock error between camera and robot.
 
 ### Cold start on fresh seeds (`H42`)
 
