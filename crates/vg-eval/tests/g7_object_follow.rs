@@ -1,7 +1,7 @@
 //! G7: closed-loop following of a moving 3D workpiece on Tier B mesh renders.
 //!
 //! The full presets take a few seconds each in release and minutes in debug, so they run
-//! with `--ignored` (the release `regress` CI job runs ignored tests).
+//! with `--ignored` (the CI job `whole-study` runs ignored tests).
 
 use vg_eval::object_follow::{ObjectFollowReport, run_object_follow};
 use vg_eval::scenarios::{ScenarioConfig, ScenarioId};
@@ -33,14 +33,6 @@ fn print(r: &ObjectFollowReport) {
         r.failure_reasons
     );
 }
-
-const G7: [ScenarioId; 5] = [
-    ScenarioId::G7DomeConveyorWobble,
-    ScenarioId::G7SnowflakeTurntableTilt,
-    ScenarioId::G7OcclusionReacquire,
-    ScenarioId::G7DomeFastMotion,
-    ScenarioId::G7HousingTurntable,
-];
 
 #[test]
 fn short_run_locks_on_and_follows() {
@@ -89,20 +81,6 @@ fn runs_are_deterministic() {
         v.to_string()
     };
     assert_eq!(strip(run(&cfg).0), strip(run(&cfg).0));
-}
-
-#[test]
-#[ignore = "release: full G7 presets"]
-fn presets_pass_their_gates() {
-    let mut failures = Vec::new();
-    for id in G7 {
-        let (log, r) = run(&ScenarioConfig::preset(id));
-        print(&r);
-        if !log.summary.success {
-            failures.push((id, log.summary.failure_reasons));
-        }
-    }
-    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]

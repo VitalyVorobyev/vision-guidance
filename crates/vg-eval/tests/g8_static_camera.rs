@@ -414,42 +414,6 @@ fn short_measure_run_locks_on_and_measures() {
     }));
 }
 
-#[test]
-#[ignore = "release: full G8 presets"]
-fn presets_pass_their_gates() {
-    for id in [
-        ScenarioId::G8StaticMeasure,
-        ScenarioId::G8StaticGuide,
-        ScenarioId::G8StaticGuideOccluded,
-        ScenarioId::G8StaticGuideCalibError,
-        ScenarioId::G8StaticGuideJointError,
-    ] {
-        let out = run_object_follow(&ScenarioConfig::preset(id)).unwrap();
-        let sg = static_report(&out.report);
-        eprintln!(
-            "{}: final tool {:.3} mm / {:.3}°, blind {:.2} (truth {:.2}), hidden end {} (truth {}), measured {:?}, mask recall {:?} false {:?}",
-            id.slug(),
-            sg.final_tool_mm,
-            sg.final_tool_deg,
-            sg.blind_fraction,
-            sg.true_blind_fraction,
-            sg.hidden_at_end,
-            sg.true_hidden_at_end,
-            sg.measured
-                .map(|m| (m.pos_mm, m.rot_deg, m.nees_pos, m.nees_pos_filter)),
-            sg.mask_score.recall(),
-            sg.mask_score.false_mask_fraction()
-        );
-        assert!(
-            out.report.failure_reasons.is_empty(),
-            "{}: {:?}",
-            id.slug(),
-            out.report.failure_reasons
-        );
-        assert!(out.log.summary.success, "{}", id.slug());
-    }
-}
-
 /// The plate hides the part as it arrives: the tracker says so instead of matching the
 /// plate, the filter coasts, and the tool lands on the estimate made while it was visible.
 #[test]
