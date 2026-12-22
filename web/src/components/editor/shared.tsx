@@ -51,6 +51,8 @@ interface NumberProps {
   /** Field units per draft unit: 1000 for a length in metres shown in millimetres. */
   scale?: number;
   step: number;
+  /** Why the number just typed is not used, when the page itself cannot hold it. */
+  error?: string | undefined;
   onChange: (v: number) => void;
 }
 
@@ -58,9 +60,9 @@ interface NumberProps {
  * A number of the draft. It has no limits: `NumberInput` drops a value outside them without a
  * word, while the server says which values it refuses and why.
  */
-export function NumberField({ label, value, scale = 1, step, onChange }: NumberProps) {
+export function NumberField({ label, value, scale = 1, step, error, onChange }: NumberProps) {
   return (
-    <Field label={label}>
+    <Field label={label} error={error}>
       <NumberInput
         value={value == null ? null : inUnit(value, scale)}
         step={step}
@@ -84,7 +86,7 @@ export function RangeField({
   step,
   unit,
   onChange,
-}: NumberProps & { value: number; min: number; max: number; unit: string }) {
+}: Omit<NumberProps, "error"> & { value: number; min: number; max: number; unit: string }) {
   const shown = inUnit(value, scale);
   // While the user types, passing through the track's range must not take the field away.
   const [typing, setTyping] = useState(false);
