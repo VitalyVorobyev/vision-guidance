@@ -406,7 +406,8 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
             jerk: s.control_jerk_rms_rad_s3,
             quality: r.frames.tracked as f64 / r.frames.total.max(1) as f64,
             nees: r.nees_mean,
-            lat_cov_pct: r.coverage_95_pct,
+            // The report's coverage is that of the whole pose, not of a lateral interval.
+            lat_cov_pct: None,
             covered_frames: 0,
             total_frames: 0,
             wall_ms: s.total_wall_time_ms,
