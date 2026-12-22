@@ -24,16 +24,20 @@ import type {
   SweepPoint,
   WorkpieceEntry,
 } from "../types/api";
+import { ApiRequestError, parseErrorBody } from "../lib/apiError";
 
+/** Throws `ApiRequestError` when the server refuses the request or does not answer. */
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...init?.headers },
+      ...init,
+    });
+  } catch {
+    throw new ApiRequestError(null, ["Cannot reach the Studio server. Check that vg-server is running."]);
   }
+  if (!res.ok) throw new ApiRequestError(res.status, parseErrorBody(res.status, await res.text()));
   return (await res.json()) as T;
 }
 
