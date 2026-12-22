@@ -170,3 +170,28 @@ Notes on recovery (`H16`, `H17`):
 | `e6_prior_guided_acquisition_scaled` | B | frozen simulated prior | 602 | 0.196 | 0.341 | 3.578 | Scaled `136×88 mm` plate; prior from `assets/priors/e6_variant_prior.json` |
 
 Commands: `vg-cli e2-hybrid --seed 203` (the five E2 rows; the yaw figure is `vg-cli run e2_hybrid_textured_ablation`), `vg-cli run <e6 scenario>`; release, 0.09 s (E2 run) and 0.53–0.54 s (each E6 run) wall. `PerturbedMaskPriorProvider` now lives in `vg-eval` (`H5`) and derives `confidence` from realized RMS normal perturbation (`H21`; frozen prior assets regenerated cleanly). The E2 hybrid yaw RMS of 2.955° is 0.045° inside its 3.0° gate. Under the flat model E6 gave 0.152 / 0.212 mm and yaw 3.10° / 3.52°.
+
+## A new scene for every seed (2026-12-22, `H42`)
+
+The studies above change only the image noise. Here every seed draws its own part (kidney, plate or L-bracket), pose, motion and glare. Claims and gates were committed before the runs: [`honest-robustness-preregistration.md`](../../research/honest-robustness-preregistration.md). Tier B, release, base seed 42000, stride 7919.
+
+A run that stops, or covers less than 15 % of the contour, has no error to score. It loses against a scored run and is left out of the means.
+
+| Claim | Pairs won | Mean error, scored runs | Unscored runs | Gate |
+|---|---|---|---|---|
+| S1 Delay filter, constant velocity (N = 30) | 13 of 13 decided | 0.157 against 1.233 mm | 17 with, 23 without | **fail**: 24 wins needed |
+| S2 Delay filter, sinusoid (N = 30) | 30 of 30 | 0.392 against 1.349 mm | 0 with, 1 without | **pass** |
+| S3 Wrist stereo under glare (N = 30) | 7 of 23 decided | see below | 20 stereo, 9 mono | **fail**: defect `H50` |
+| S3b The same after the fix, new seeds (N = 30) | 30 of 30 | 0.064 against 0.360 mm | 0 stereo, 1 mono | **pass** |
+| S4 BoundMPC (N = 30) | 23 of 30 | 0.159 against 0.244 mm | 3 with, 0 without | **fail**: 24 wins needed |
+| S5 Cross-polarisation (N = 20) | 20 of 20 | 0.340 mm, no scored run without | 0 with, 20 without | **pass** |
+
+**What it means**
+
+- **S1.** With the filter the error is far smaller wherever both runs finish. But the follower often loses the edge of a part that moves at constant speed: 11 of 30 runs stop with the filter, 22 without. Corners are the likely cause: with the filter 1 of 5 kidneys stops, 3 of 13 plates and 7 of 12 brackets (`F52`). The published 10 of 10 used one kidney.
+- **S2.** The claim holds on all shapes. The error is similar to the published one.
+- **S3.** 17 stereo runs stopped at 0.57 s. This led to the defect `H50`, which also invalidated the published result. The failed study stays here as it was measured.
+- **S3b.** After the fix the claim holds on 30 scenes that had not been used before (base seed 45000): mean margin +0.295 mm (95 % interval 0.166 to 0.424), and no stereo run stops. The advantage is smaller than on the published scene, because the glare does not always lie on the path.
+- **S4.** BoundMPC missed its gate by one pair (p = 0.005). Its smaller error comes partly from driving slower: it covers 0.298 of the contour against 0.390. The published study found equal progress on one kidney. Whether it is better at the same average speed is open (`F53`).
+- **S5.** The claim holds. Without the polariser no run starts. With it, 19 of 20 runs stay below the 0.55 mm limit of the preset, but only 7 also meet its yaw limit.
+- **Few runs meet their preset's own limits** (3 to 7 of 30 in S1, S2 and S4). With the delay filter on, every scored run that misses them misses only the yaw limit. Those limits were set on one part.

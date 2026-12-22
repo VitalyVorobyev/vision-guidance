@@ -270,7 +270,8 @@ presets). The wrist camera is 640 × 480 at 30 Hz.
 | Study | Command | Result |
 |---|---|---|
 | Feedforward | `vg-cli study g7-feedforward --seeds 10` | feedforward wins 10/10 (sign test p = 0.002): follow RMS at the workpiece 0.235 mm against 7.588 mm without. **Tier B, N = 10 paired seeds** (base 771) |
-| Cold start | `vg-cli g7-cold-start <scenario> --trials 50` | snowflake 49 right / 1 ambiguous / 0 wrong; dome 47 / 3 / 0; housing 50 / 0 / 0; one-sided 95 % bound on confidently wrong 5.1 %. **Tier B, N = 50 per part**, seeds 6700–6749 |
+| Cold start | `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700` | snowflake 194 right / 6 ambiguous / 0 wrong; dome 185 / 15 / 0; housing 198 / 2 / 0; one-sided 95 % bound on confidently wrong 1.3 %. **Tier B, N = 200 per part**, seeds not used before |
+| Real robot errors | `vg-cli study g7-realistic --seeds 20` | with latency, servo lag and the errors of two real arms: follow RMS 0.38 to 0.42 mm (ideal 0.22 to 0.23 mm); position in the robot frame off by 1.2 mm (KUKA) and 3.7 mm (DS8). **Tier B, N = 20 per arm**, pre-registered |
 | Scene study | `vg-cli g7-scene-study --scenes 200 --threads 1` | classical search right on 4/200 with a brighter twin in view (53 wrong object), 196/200 without; a simulated labelled proposer 196/200. **Tier B, N = 200** |
 | Scene identity study | `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` | classical + appearance check 196/200, 198/200 and 199/200 (brighter twin, twins dropped, marked twin); all twelve gate tests of the learned proposers fail (smallest p = 0.50). **Tier B, N = 200 held-out per condition**, pre-registered |
 
@@ -404,7 +405,7 @@ part's edge samples from the true camera.
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; comparison without the estimator: `cargo test --release -p vg-eval --test e3_dynamic -- --nocapture` |
 | **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
-| **Result** | with estimator: `0.121 mm` RMS (`0.1209 mm`, `max 0.549 mm`, yaw `0.86°`, M1 2-state velocity filter). Without (`--estimator off`): `0.876 mm` RMS, yaw `0.73°`. 10-seed study (`vg-cli study dynamic-estimator`): wins `10/10` (`p=0.0020`, mean margin `+0.754 mm`). **Tier B, seed 301** of 4.5 s |
+| **Result** | with estimator: `0.121 mm` RMS (`0.1209 mm`, `max 0.549 mm`, yaw `0.86°`, M1 2-state velocity filter). Without (`--estimator off`): `0.876 mm` RMS, yaw `0.73°`. 10-seed study on this one scene (`vg-cli study dynamic-estimator --fixed-scene`): wins `10/10` (`p=0.0020`, mean margin `+0.754 mm`). With a new part, pose and motion per seed (N = 30): wins 13 of 13 decided pairs, but 11 runs stop with the estimator and 22 without, mostly on parts with corners. **Tier B, seed 301** of 4.5 s |
 | **Note** | Compare with `vg-cli run e3_dynamic_constant_velocity --estimator off` or in Studio (*Compare*, preset "E3: Delayed vs Delay Filter") |
 | **Used in** | chapter 8 |
 
@@ -416,7 +417,7 @@ part's edge samples from the true camera.
 | **Setup** | Sinusoidal motion, 6.5 mm amplitude at 0.35 Hz; delay 35 ± 8 ms; estimator on |
 | **Command** | `vg-cli run e3_dynamic_sinusoidal --estimator on\|off` |
 | **Gate** | cross-track RMS ≤ 1.5 mm and yaw RMS ≤ 3.2° |
-| **Result** | `0.359 mm` RMS (`max 0.932 mm`, yaw `2.81°`) with estimator vs `1.446 mm` (`--estimator off`, `H26`). 10-seed study (`vg-cli study dynamic-estimator`): wins `10/10` (`p=0.0020`). **Tier B, seed 302** |
+| **Result** | `0.359 mm` RMS (`max 0.932 mm`, yaw `2.81°`) with estimator vs `1.446 mm` (`--estimator off`, `H26`). 10-seed study on this one scene: wins `10/10` (`p=0.0020`). With a new part, pose and motion per seed (N = 30): wins 30/30, `0.392 mm` against `1.349 mm`. **Tier B, seed 302** |
 | **Used in** | chapter 8 |
 
 ### `e3_multirate_occlusion_recovery`
@@ -511,9 +512,9 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 |---|---|
 | **Goal** | Follow a contour under directional specular glare with the camera held perpendicular; check that the reported covariance stays calibrated (`T1`) |
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path; nominal policy; fixed view. The scene of the removed `e4_active_glare_avoidance`, whose ID (and the older `e5_active_glare_avoidance`) still resolves to this preset |
-| **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
+| **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30 --fixed-scene` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**, release). Thirty seeds: fixed mono 0.701 mm, wrist stereo 0.031 mm; stereo better on 30/30 (sign test p < 0.0001). One scene, 30 noise draws |
+| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**, release). Thirty seeds: fixed mono 0.701 mm, wrist stereo 0.031 mm; stereo better on 30/30 (sign test p < 0.0001). One scene, 30 noise draws. With a new part, pose and glare per seed (N = 30): 0.064 mm against 0.360 mm, also 30/30 |
 | **Used in** | chapters 9 and 10 |
 
 ### Removed scenarios
