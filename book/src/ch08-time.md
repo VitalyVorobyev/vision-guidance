@@ -187,8 +187,7 @@ In the simulation the pose at capture is available for free, because capture and
 reading happen in the same step. On real equipment it has to be obtained: the camera
 trigger and the robot's joint data must be timestamped on a common clock, and the pose
 interpolated to the middle of the exposure. A clock offset of 10 ms is equivalent to
-$\tau = 10$ ms in (8.4). (The estimator of this chapter keeps a buffer of recent camera
-poses, `pose_history`, intended for such a lookup. At present nothing reads it.)
+$\tau = 10$ ms in (8.4).
 
 ## Multirate operation
 
@@ -230,93 +229,74 @@ An observation older than `max_stale_s` (0.25 s by default) is not used; the com
 zero velocity (`Hold`). If this lasts `max_dropout_s` (0.5 s), the controller stops for
 good.
 
-The threshold interacts with the sawtooth. The age ranges over
-$[\tau, \tau + T_{\text{cam}}]$, so:
+Leaving a hold is harder than entering it. After a stale observation the law resumes only
+when the age has fallen to `max_stale_s − stale_clear_margin_s` (0.23 s) or less, and any
+hold lasts at least `min_hold_s` (0.03 s). Without this *hysteresis* the law would switch
+on and off with every camera frame when the delay is close to the limit.
 
-| Condition | Behaviour |
+The threshold interacts with the sawtooth. The largest age is the delay plus one camera
+period, less one control step. With a camera period of 40 ms, a control step of 10 ms and
+the default limits, the rule gives:
+
+| Delay $\tau$ | Behaviour |
 |---|---|
-| $\tau + T_{\text{cam}} \le$ `max_stale_s` | every step tracks |
-| $\tau <$ `max_stale_s` $< \tau + T_{\text{cam}}$ | each camera period starts with tracking steps and ends with hold steps |
-| $\tau \ge$ `max_stale_s` | every step holds; latched stop after `max_dropout_s` |
+| up to 220 ms | every step tracks |
+| 230 ms | the age reaches 260 ms and the law holds; a new frame is just young enough to release it, so tracking and holding alternate in blocks of 30 ms and 50 ms |
+| 240 and 250 ms | the law holds at the first stale step; no later frame is young enough to release it; latched stop after `max_dropout_s` |
+| above 250 ms | the law never tracks; latched stop |
 
-With a 40 ms camera period and the default limit, the middle regime covers delays from
-210 ms to 250 ms.
+![Sawtooth chart of observation age against time. From 0.24 seconds the age steps through 240, 250, 260 and 270 milliseconds in each camera period. The first two steps track. Every step after that holds, although the age returns to 240 milliseconds with each new frame, because the hold ends only at 230 milliseconds. At 0.76 seconds the controller stops.](figures/age240.svg)
 
-![Sawtooth chart of observation age against time over 0.4 seconds. The age steps through 240, 250, 260 and 270 milliseconds in each camera period. Steps at 240 milliseconds track, steps at 260 and 270 milliseconds hold, and steps at exactly 250 milliseconds do one or the other. A dashed line marks the 250 millisecond limit.](figures/age240.svg)
+*Figure 8.1 — The staleness rule at a delay of 240 ms, camera period 40 ms, control step
+10 ms. Calculated from the rule, not taken from a run.*
 
-*Figure 8.1 — Observation age at a delay of 240 ms. Tier B, scenario
-`g1_pose_reach_nominal`, seed 702, `--law ibvs --delay-ms 240`, steps at 1.0–1.4 s.
-Blue steps command motion, orange steps command zero velocity.*
+A run shows the same. `g1_pose_reach_nominal` with 240 ms of delay (tier B, seed 702, one
+run) holds, stops after half a second and ends 63.8 mm from the goal. This is the delay
+limit chapter 5 reports. The loop is not unstable in the sense of (8.2). The failure is
+the staleness limit meeting the frame period.
 
-```bash
-vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms 240 --out log.json
-```
-
-This is the run that chapter 5 reported as a failure at 240 ms. The log shows why. The
-age cycles through 240, 250, 260, 270 ms. Steps at 240 ms track and steps at 260 and
-270 ms hold. Steps at exactly 250 ms fall on either side, because the comparison
-`age > 0.25` is made on floating-point times that differ in the last bits. Of the 500
-steps of the run, 233 track and 267 hold. The law is switched on and off about every
-20 ms; with the acceleration limit of the joints, the robot neither follows the
-tracking command nor stops, and creeps towards the goal (peak speed 34 mm/s) without
-arriving: it ends 47.7 mm away. The loop is not unstable in the sense of (8.2). The
-failure is the staleness limit meeting the frame period. One seed, one scenario.
-
-Two conclusions follow. `max_stale_s` must exceed the delay by more than one camera
-period, or the hold rule itself degrades the motion long before the delay does. And a
-`Hold` that alternates with tracking at the control rate is a poor behaviour in its
-own right; the present monitor has no hysteresis.
+The conclusion: `max_stale_s` must exceed the delay by at least one camera period, or the
+hold rule ends the motion long before the delay does.
 
 ## The edge-state estimator
 
 When the part moves, a measurement converted to world coordinates is no longer true at
 the time of use. The contour follower can then be given an estimator
 (`EdgeStateEstimator` in `crates/vg-control/src/estimator.rs`, enabled by
-`use_delay_filter`, formerly `use_ekf_delay_comp`). It estimates how fast the edge is moving, predicts the latest
-measurement forward to the present, and supplies the velocity as a feedforward term.
-
-Historically it was nicknamed "Darboux EKF", though its filter equations are those of a *linear* Kalman filter (Kalman 1960); in Milestone M1 (`H9, H10, H23, H24`) it was simplified into a clean 2-state workpiece-velocity filter `[v_n, omega]` with `(pi/180)^2` yaw variance conversion, zero overwritten states, outlier covariance inflation instead of zeroing velocities, and a prediction horizon tied to `max_stale_s = 0.25 s`.
+`use_delay_filter`). It is a small linear Kalman filter (Kalman 1960). It estimates how
+fast the edge is moving, predicts the latest measurement forward to the present, and
+supplies the velocity as a feedforward term.
 
 ### What can be estimated
 
 The camera sees a short piece of edge. If the edge slides along itself, the image does
 not change: motion **along** a straight edge is unobservable from the edge alone. What
 can be seen is motion **across** the edge and **rotation** of the edge. The state is
-therefore
+therefore just two velocities,
 
 $$
-\mathbf{x} = \bigl(\delta_n,\ v_n,\ \psi,\ \omega\bigr),
+\mathbf{x} = \bigl(v_n,\ \omega\bigr),
 $$
 
-with $\delta_n$ the displacement of the edge along its normal since the last
-measurement (m), $v_n$ the velocity of the edge along its normal (m/s), $\psi$ the
-direction of the tangent (rad) and $\omega$ the rate at which the *part* rotates
-(rad/s). The state is anchored at the last measured edge point: after every
-measurement $\delta_n$ is reset to zero and the anchor moves to the new point.
+the velocity of the edge along its normal (m/s) and the rate at which the *part* rotates
+(rad/s). The position and direction of the edge are not states. They are taken from the
+last accepted measurement, the *anchor*: an edge point, a direction and a capture time.
 
 ### Process model
 
-Both pairs follow a constant-velocity model. Over an interval $\Delta t$ between two
-captures,
+The velocities are assumed to stay as they are, apart from an unknown acceleration. Over
+an interval $\Delta t$ between two captures,
 
 $$
-\mathbf{x}^{-} = \mathbf{F}\,\mathbf{x}, \qquad
-\mathbf{F} = \begin{bmatrix} 1 & \Delta t & 0 & 0\\ 0 & 1 & 0 & 0\\ 0 & 0 & 1 & \Delta t\\ 0 & 0 & 0 & 1 \end{bmatrix},
-\qquad
-\mathbf{P}^{-} = \mathbf{F}\mathbf{P}\mathbf{F}^{\top} + \mathbf{Q}.
+\mathbf{x}^{-} = \mathbf{x}, \qquad
+\mathbf{P}^{-} = \mathbf{P} + \mathbf{Q}, \qquad
+\mathbf{Q} = \Delta t^{2} \begin{bmatrix} \sigma_a^{2} & 0\\ 0 & \sigma_\alpha^{2} \end{bmatrix}.
 $$
 
-$\mathbf{P}$ is the covariance of the state estimate. The process noise $\mathbf{Q}$
-expresses how much the velocity may change: an unknown acceleration of standard
-deviation $\sigma_a$ acting over $\Delta t$ changes the velocity by $\sigma_a\Delta t$
-and the position by $\tfrac12\sigma_a\Delta t^{2}$, which gives for each pair the block
-
-$$
-\mathbf{Q}_{\text{pair}} = \sigma_a^{2}\begin{bmatrix} \Delta t^{4}/4 & \Delta t^{3}/2\\ \Delta t^{3}/2 & \Delta t^{2} \end{bmatrix}.
-$$
-
+$\mathbf{P}$ is the covariance of the state estimate. An acceleration of standard
+deviation $\sigma_a$ acting over $\Delta t$ changes the velocity by $\sigma_a\Delta t$.
 The defaults are $\sigma_a = 180\ \text{mm/s}^{2}$ for the normal motion and
-$90°/\text{s}^{2}$ for the rotation (`EkfConfig`).
+$\sigma_\alpha = 90°/\text{s}^{2}$ for the rotation (`EdgeFilterConfig`).
 
 ### Preparing the measurement
 
@@ -352,15 +332,15 @@ $$
 
 ### Measurement update
 
-The measurement is $\mathbf{z} = (\Delta n,\ \psi_{k-1} + \Delta\psi_{\text{rigid}})$
-and observes the first and third state:
+The measurement is the pair of displacements, $\mathbf{z} = (\Delta n,\
+\Delta\psi_{\text{rigid}})$. Each is a velocity multiplied by the elapsed time:
 
 $$
-\mathbf{H} = \begin{bmatrix} 1 & 0 & 0 & 0\\ 0 & 0 & 1 & 0 \end{bmatrix},
+\mathbf{H} = \Delta t\,\mathbf{I},
 \qquad
-\mathbf{y} = \mathbf{z} - \mathbf{H}\mathbf{x}^{-},
+\mathbf{y} = \mathbf{z} - \Delta t\,\mathbf{x}^{-},
 \qquad
-\mathbf{S} = \mathbf{H}\mathbf{P}^{-}\mathbf{H}^{\top} + \mathbf{R}.
+\mathbf{S} = \Delta t^{2}\,\mathbf{P}^{-} + \mathbf{R}.
 $$
 
 $\mathbf{y}$ is the *innovation*, the part of the measurement the prediction did not
@@ -372,14 +352,18 @@ $$
 \mathbf{P} = (\mathbf{I}-\mathbf{K}\mathbf{H})\mathbf{P}^{-}(\mathbf{I}-\mathbf{K}\mathbf{H})^{\top} + \mathbf{K}\mathbf{R}\mathbf{K}^{\top}.
 $$
 
-Since $\delta_n$ was reset to zero, its prediction is $v_n\Delta t$: the filter
-compares the observed normal displacement with the one its velocity estimate predicts,
-and corrects the velocity through the off-diagonal terms of $\mathbf{P}^{-}$. The
-velocities are never measured directly.
+The measurement noise $\mathbf{R}$ is diagonal and comes from the *measurement* part of
+the covariance that perception reports (chapter 9). A constant calibration error shifts
+both points alike and cancels in the difference, so it is left out. A displacement is the
+difference of two measurements, so its variance is twice that of one:
 
-The measurement noise $\mathbf{R}$ is diagonal and is taken from the covariance that
-perception reports (chapter 9): the lateral entry is the square of the measurement
-standard deviation, with a floor of 0.15 mm.
+$$
+R_{n} = 2\,\sigma_{\text{lat}}^{2}, \qquad
+R_{\psi} = 2\,\sigma_{\text{yaw}}^{2} + \bigl(\tfrac14\bar\kappa\,\Delta s\bigr)^{2},
+$$
+
+with $\sigma_{\text{lat}}$ at least 0.15 mm and $\sigma_{\text{yaw}}$ at least 0.5°. The
+second term of $R_\psi$ allows for an error in the measured curvature.
 
 **Gating.** Before the update, the squared *Mahalanobis distance* of the innovation is
 computed:
@@ -390,33 +374,22 @@ $$
 
 It measures the innovation in units of its own expected spread. If $d^{2}$ exceeds
 `chi2_gate` (36, about six standard deviations), the measurement contradicts the
-motion model: the part has jumped. The filter then does not blend. It discards its
-velocities and restarts from the new measurement.
+motion model. The filter then rejects it: the velocities and the anchor stay, and
+$\mathbf{P}$ is enlarged. The larger $\mathbf{P}$ widens the gate for the next frame. A
+single outlier is therefore ignored, and a jump that persists is accepted after a few
+frames.
 
-Details of the implementation that differ from a textbook filter, all visible in
-`update_with_measurement`:
-
-- After the update, $\psi$ is **replaced by the measured direction**. The direction is
-  not filtered; only its rate is.
-- $v_n$ is clamped to ±80 mm/s and $\omega$ to ±0.35 rad/s.
-- The curve-turn correction $\bar\kappa\Delta s$ is clamped to ±0.35 rad.
-- The yaw entry of $\mathbf{R}$ is computed as
-  `cov.var_yaw_deg2.max(0.25).to_radians().powi(2)`: a variance in square degrees is
-  multiplied by $\pi/180$ once and then squared. The correct conversion of a variance
-  multiplies by $(\pi/180)^{2}$ without squaring; the two agree only for a variance of
-  1 deg². With the yaw variance that perception reports on the kidney outline (about
-  106 deg², chapter 9) the filter uses 3.4 rad² where 0.032 rad² is meant, and so
-  gives the direction measurement about a hundred times less weight than its stated
-  uncertainty implies. The rotation rate is estimated correspondingly slowly.
+Three limits protect the controller. $v_n$ is clamped to ±80 mm/s and $\omega$ to
+±0.35 rad/s, and the curve-turn correction $\bar\kappa\Delta s$ to ±0.35 rad.
 
 ### Prediction to "now"
 
-At every control step the estimator extrapolates from the last capture time
-$t_k$ to the present, $\Delta = t_{\text{now}} - t_k$:
+At every control step the estimator extrapolates from the capture time $t_k$ of the anchor
+to the present, $\Delta = t_{\text{now}} - t_k$:
 
 ```rust
-let n_shift_m = self.x[0] + self.x[1] * dt_pred;
-let yaw_pred = wrap_angle_rad(self.x[2] + self.x[3] * dt_pred);
+let n_shift_m = self.x[0] * dt_pred;
+let yaw_pred = wrap_angle_rad(self.anchor_yaw_rad + self.x[1] * dt_pred);
 // edge point moved along the last measured normal by n_shift_m,
 // tangent and normal from yaw_pred
 ```
@@ -427,11 +400,13 @@ $v_n\,\mathbf{n}$ and rotation rate $\omega$, which are added to the command as
 feedforward (the terms `obj_ff_vel_world` and `obj_omega_z` of the excerpt in chapter
 7). The feedforward is what removes the lag of equation (7.7).
 
-Prediction is allowed for at most `max_predict_s` (0.16 s) beyond the last capture.
-Within that horizon the estimator also bridges lost frames: the output is flagged
-`is_predicted`, and the controller keeps moving on the prediction. Beyond it the
-estimator returns nothing, and the staleness rule above takes over. The reported
-lateral variance is enlarged with the prediction time, by
+Prediction is allowed for at most `max_predict_s` beyond the last capture. The default is
+0.25 s, and the controller never uses less than `max_stale_s`. Within that horizon the
+estimator also bridges lost frames: the output is flagged `is_predicted`, and the
+controller keeps moving on the prediction. Beyond it the estimator returns nothing and the
+staleness rule above takes over, so with the estimator on a lost edge stops the robot
+later, by up to the prediction horizon. The reported lateral variance is enlarged with the
+prediction time, by
 $\bigl(\tfrac12\sigma_a\Delta^{2} + \sigma_{v}\Delta\bigr)^{2}$.
 
 In the image-based runs, the runner also shifts the stored prior outline towards the
@@ -476,43 +451,39 @@ scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450
   cross_track: rms=0.1209mm p95=0.3600mm max=0.5494mm | yaw: rms=0.8576deg max=1.2834deg | standoff_rms=0.0016mm
 ```
 
-`vg-cli run <scenario> --estimator on|off` switches the delay filter directly (`H26`), and `vg-cli study dynamic-estimator` compares both over many seeds, each with its own part and motion (results in chapter 14):
+The option `--estimator on|off` switches the filter. Without it the run gives 0.876 mm RMS
+and 0.73° of yaw error. (Tier B, seed 301, one run each.)
 
-```bash
-vg-cli run e3_dynamic_constant_velocity --estimator off
-```
+| Scenario | Motion of the part | Delay | Without the filter | With the filter |
+|---|---|---|---:|---:|
+| `e3_dynamic_constant_velocity` (seed 301) | 9.4 mm/s and 1.5°/s, constant | 40 ms | 0.876 mm / 0.73° | 0.121 mm / 0.86° |
+| `e3_dynamic_sinusoidal` (seed 302) | 6.5 mm at 0.35 Hz, up to 14 mm/s | 35 ± 8 ms | 1.446 mm / 2.96° | 0.359 mm / 2.81° |
 
-```text
-E3 const vel: EKF ct_rms=0.121mm yaw=0.86deg | No-EKF ct_rms=0.876mm yaw=0.73deg
-```
+(Tier B, RMS cross-track and yaw error, one run per cell.)
 
-![Line chart of cross-track error against time. Without the estimator the error rises to 1.5 mm within 0.6 s, decreases slowly through zero at 3.3 s and reaches minus 1.4 mm at 4.5 s. With the estimator it peaks at 0.7 mm at 0.15 s and stays within a few hundredths of a millimetre from 0.7 s on.](figures/ekf.svg)
+Without the estimator the error is the lag of equation (7.7). With a lateral gain of
+5 s⁻¹ the lag is at most $9.4/5 = 1.9$ mm, when the motion is exactly across the edge. It
+changes sign on the way, because the camera travels around the outline and the angle
+between the edge normal and the direction of motion changes. With the estimator the lag
+lasts only while the velocity estimate builds up from zero. The filter reduces the
+position error, not the yaw error.
 
-*Figure 8.2 — Following a moving part. Tier B, scenario
-`e3_dynamic_constant_velocity`, seed 301, one run each; the second run has
-`use_delay_filter = false` (`--estimator off`). Earlier figure plots the pre-M1 curve; M1 re-measured 0.121 mm against 0.876 mm RMS (`7.24×`, and 10/10 wins on this one scene).*
+**Does it hold for other parts?** `vg-cli study dynamic-estimator` repeats the comparison
+with a new part, pose and motion for every seed (tier B, N = 30):
 
-Without the estimator the error is the lag of equation (7.7). The part moves at
-9.4 mm/s; with a lateral gain of 5 s⁻¹ the lag is at most $9.4/5 = 1.9$ mm, when the
-motion is exactly across the edge, and the measured peak is 1.5 mm. It then changes
-slowly and reverses sign, because the camera travels around the outline and the angle
-between the edge normal and the direction of motion changes.
+- Sinusoidal motion: the filter wins 30 of 30, 0.392 mm against 1.349 mm.
+- Constant velocity: the filter wins all 13 pairs in which both runs finish, 0.157 mm
+  against 1.233 mm. But 11 of 30 runs stop early with the filter, and 22 of 30 without.
+  Most of them are plates and brackets, so corners are the likely cause. The target set
+  before the study, 24 wins, was missed.
 
-With the estimator the error peaks at 0.7 mm during the first 0.3 s, while the
-velocity estimate builds up from zero, and then stays within a few hundredths of a
-millimetre. Over the run: 0.140 mm against 0.876 mm RMS, a factor of 6.3. (Tier B,
-seed 301, one run each.)
-
-A second scenario, `e3_dynamic_sinusoidal`, moves the part sinusoidally (6.5 mm
-amplitude at 0.35 Hz, so up to 14 mm/s) with a jittering delay of 35 ± 8 ms. With the
-estimator the run gives 0.353 mm RMS (tier B, seed 302, one run). No baseline without
-the estimator is recorded for it.
+The filter is not a cure for losing the edge of a moving part.
 
 ### How error grows with delay
 
 ```bash
 vg-cli sweep e4_eye_in_hand_contour_follow --delays-ms 0,40,80,120,160,200,240,280
-vg-cli sweep e0_line_follow_disturbance   --delays-ms 0,40,80,120,160,200,240,280
+vg-cli sweep e0_line_follow_disturbance   --delays-ms 0,40,80,120,160,200,280
 ```
 
 | Delay (ms) | Curved outline, tier B: cross-track RMS (mm) | yaw RMS (°) | Straight edge, tier A: cross-track RMS (mm) | yaw RMS (°) |
@@ -523,7 +494,7 @@ vg-cli sweep e0_line_follow_disturbance   --delays-ms 0,40,80,120,160,200,240,28
 | 120 | 0.717 | 4.64 | 1.720 | 0.91 |
 | 160 | 0.792 | 5.19 | 1.845 | 0.97 |
 | 200 | 0.881 | 5.84 | 1.960 | 1.03 |
-| 240 | 1.258 | 15.68 | 1.791 | 1.36 |
+| 240 | 2.917 | 0.29 | not measured | not measured |
 | 280 | 2.914 | 0.37 | 2.754 | 1.31 |
 
 (Tier B, seed 401, and tier A, seed 103; one run per row; no estimator in either. Both
@@ -546,26 +517,24 @@ pose: the delay is not inside the loop. The remaining growth has two sources.
   An estimator that predicts the edge forward along a model of the curve would remove
   it; the present one predicts motion of the part, not travel along the curve.
 
-At 240 ms both runs are in the alternating regime of figure 8.1, and at 280 ms every
-observation is stale: the controller holds and then stops. The small yaw value in the
-last row of the curved case belongs to a robot that stopped early and is not an
-improvement.
+From 240 ms on the staleness rule of figure 8.1 ends the run: the controller holds and
+then stops. The small yaw values in the last two rows of the curved case belong to a robot
+that stopped early and are not an improvement.
 
 The sweep overrides the delay of a scenario whose gate was tuned at its own delay
 (15 ms for E4). The E4 rows from 80 ms on print `success=false` because the yaw RMS
 exceeds that gate of 3.5°; the nominal run passes it at 3.04°, and the 40 ms run by
-0.06°. (The gate was 3.0° until the lit cell model of chapter 4 was introduced; ten seeds
-showed that it sat on the typical E4 value of about 3.0°, and it was raised to 3.5°.)
+0.06°.
 
 ### In the Studio
 
 - **Studio** workspace, any closed-loop scenario: the timeline dock has an
-  **Observation age** chart that shows the sawtooth, and the *Perturb* tab has
-  "Transport delay (ms)" and an occlusion/dropout window.
+  **Observation age** chart that shows the sawtooth. In the *Setup* tab, section
+  *Perturbations*, contour runs have "Transport delay (ms)" and an occlusion/dropout window.
 - **Sweep** workspace: runs the delay sweep above on the server and plots error against
   delay.
-- **Compare** workspace, preset *E3: Delayed vs Delay Filter*: overlays the two runs of
-  figure 8.2.
+- **Compare** workspace, preset *E3: Delayed vs Delay Filter*: overlays runs with and
+  without the filter.
 
 ## Is it fast enough?
 
@@ -599,8 +568,8 @@ The per-stage tables are in `docs/dev/results/tooling.md`.
 
 ## Limitations and failure modes
 
-- **Simulation, single seeds.** Every result of this chapter is one run at tier A or
-  B.
+- **Simulation, mostly single seeds.** Apart from the study of the filter, every result of
+  this chapter is one run at tier A or B.
 - **Time is perfect by default.** Capture time and joint state are read in the same step
   and the delay is known exactly. `timing.clock_offset_s` and `timing.clock_drift_ppm` put
   the camera clock ahead of the robot clock in every runner, so that an image is paired
@@ -611,18 +580,15 @@ The per-stage tables are in `docs/dev/results/tooling.md`.
 - **The estimator sees only normal motion and rotation.** A part sliding along a
   straight edge is invisible to it, as it is to the camera.
 - **Constant-velocity model.** An accelerating part is tracked with a lag governed by
-  the process noise. The sinusoidal scenario has no baseline, so the benefit there is
-  not quantified.
-- **The direction is not filtered**, and the yaw measurement noise has the unit error
-  described above. The rotation-rate feedforward is therefore weak.
-- **A jump resets the filter.** After a rejected innovation the velocities are zero
-  and take several frames to rebuild (the first 0.3 s of figure 8.2 show the size of
-  that transient).
-- **Prediction is limited to 0.16 s**, shorter than the staleness limit of 0.25 s.
+  the process noise: 0.36 mm for the sinusoidal motion against 0.12 mm at constant speed.
+- **The direction is not filtered.** The predicted direction starts from the last measured
+  one, with its noise.
+- **The gate opens by itself.** Each rejected frame enlarges the covariance, so a wrong edge
+  that stays wrong is accepted after a few frames.
 - **No prediction along the curve.** On curved contours, delay degrades tracking
   through the stale local description of the edge.
-- **`Hold` has no hysteresis**: near the staleness limit the law alternates between
-  tracking and hold at the control rate (figure 8.1).
+- **A band of alternation remains.** At a delay of 230 ms, just inside the release limit,
+  tracking and hold still alternate, in blocks instead of single steps.
 - **The target pose filter assumes a static part** and inherits every calibration
   error (chapter 5).
 
@@ -652,15 +618,15 @@ robotic laser welding (Moscatelli et al. 2026). Full entries in
    staleness limit?
 4. A camera runs at 25 Hz with a delay of 118 ms. Between which values does the
    observation age vary? What is the largest delay at which no control step holds,
-   with `max_stale_s` = 0.25 s?
+   with `max_stale_s` = 0.25 s? Why does the law not resume at 240 ms, although every new
+   frame is younger than `max_stale_s`?
 5. Two points on a circle of radius $R$ are separated by an arc of length $\ell$. Show
    that the chord is perpendicular to the normal at the midpoint of the arc, and
    compute the component of the chord along the normal at one *end* point. Evaluate it
    for $R = 70$ mm and $\ell = 2$ mm.
-6. Write out $\mathbf{H}\mathbf{P}^{-}\mathbf{H}^{\top}$ and the first column of
-   $\mathbf{K}$ for the normal-motion pair alone, starting from
-   $\mathbf{P} = \operatorname{diag}(0, \sigma_v^{2})$. Through which element does a
-   measured displacement correct the velocity?
+6. Write the gain of the filter for the normal velocity alone, with variance $\sigma_v^{2}$
+   before the update and measurement variance $R_n$. Show that it tends to $1/\Delta t$ for
+   small $R_n$, and say what the filter then computes.
 7. Run the delay sweep on `e0_line_follow_disturbance`. The maximum error is 5.217 mm
    in every row up to 200 ms. Explain why the maximum does not depend on the delay
    while the RMS does.

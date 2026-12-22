@@ -67,13 +67,21 @@ accident.
 ## The safety state machine
 
 `SafetyMonitor` in `crates/vg-control/src/safety.rs` is consulted by every controller
-at every step. Its whole logic:
+at every step. Its logic, shortened:
 
 ```rust
 let unhealthy_reason = if !has_payload || !status.is_usable() {
     Some(format!("observation {status:?}"))
-} else if age_s > self.cfg.max_stale_s {
-    Some(format!("observation stale ({:.1} ms > {:.1} ms)", /* ... */))
+} else if age_s > self.cfg.max_stale_s + STALE_EPS {
+    self.in_stale_hold = true;
+    Some(/* "observation stale" */)
+} else if self.has_seen_healthy && self.in_stale_hold && age_s > clear_thresh_s + STALE_EPS {
+    Some(/* "observation stale hysteresis" */)
+} else if self.has_seen_healthy
+    && let Some(start) = self.lost_since_s
+    && (t_sim - start) < self.cfg.min_hold_s - STALE_EPS
+{
+    Some(/* "minimum hold dwell" */)
 } else {
     None
 };
@@ -81,18 +89,20 @@ let unhealthy_reason = if !has_payload || !status.is_usable() {
 if let Some(reason) = unhealthy_reason {
     let start = *self.lost_since_s.get_or_insert(t_sim);
     let lost_dur = t_sim - start;
-    if lost_dur >= self.cfg.max_dropout_s {
+    if lost_dur >= self.cfg.max_dropout_s - STALE_EPS {
         // ...
         self.latched_stop_reason = Some(stop_msg.clone());
         return Err((ControllerStatus::Stopped, stop_msg));
     }
     return Err((ControllerStatus::Hold, reason));
 }
+self.has_seen_healthy = true;
+self.in_stale_hold = false;
 self.lost_since_s = None;
 Ok(status)
 ```
 
-![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation. Hold has an arrow to Stopped labelled 0.50 seconds without a usable observation. Stopped has no outgoing arrow.](figures/safety.svg)
+![State diagram with three boxes. Tracking has an arrow to Hold labelled observation unusable or older than 0.25 seconds, and Hold has an arrow back labelled usable observation again, at most 0.23 seconds old if it was stale, after at least 0.03 seconds. Hold has an arrow to Stopped labelled 0.50 seconds without a usable observation. Stopped has no outgoing arrow and stays until the caller resets it.](figures/safety.svg)
 
 *Figure 10.1 — The safety state machine with the default thresholds of
 `SafetyConfig`.*
@@ -100,8 +110,9 @@ Ok(status)
 - **Tracking.** The latest observation is usable and at most `max_stale_s` (0.25 s)
   old.
 - **Hold.** It is not. The command is zero joint velocity. A clock starts at the first
-  unhealthy step. One healthy observation returns the controller to tracking and
-  clears the clock.
+  unhealthy step. A hold lasts at least `min_hold_s` (0.03 s), and one caused by a stale
+  observation ends only when the age is 0.23 s or less (chapter 8). Then the controller
+  tracks again and the clock is cleared.
 - **Stopped.** The clock reached `max_dropout_s` (0.50 s). The stop is *latched*: once
   set, `check` returns `Stopped` at every later call, whatever arrives.
 
@@ -112,10 +123,10 @@ controller cannot assess, and resuming automatically would be a guess.
 
 Two properties of the implementation should be known.
 
-**The latch has no release.** The design record says that `Stopped` "requires explicit
-reset". `SafetyMonitor` has no reset method; the only way out is to construct a new
-controller, which is what starting a new run does. For a simulation this is adequate.
-A deployed system needs a defined, deliberate reset path, and none exists here.
+**Only the caller can release the latch.** `SafetyMonitor::reset` clears it, and the contour
+and seam controllers expose this as `reset_safety`. No scenario, command or Studio control
+calls it: here a new run starts with a new controller. A deployed system needs a defined
+procedure for who may reset a stop and what is checked first, and this project has none.
 
 **A zero command is not a standstill.** `Hold` commands zero velocity. The simulated
 joints follow commands through an acceleration limit, so the robot decelerates over a
@@ -126,9 +137,10 @@ behaviour of a real drive on loss of command.
 
 With the estimator of chapter 8 enabled, the contour follower consults the safety
 monitor only when the latest observation is usable. Otherwise it first asks the
-estimator for a prediction, and moves on that for up to 0.16 s after the last capture.
+estimator for a prediction, and moves on that for up to 0.25 s after the last capture.
 Only then does it fall back to the monitor, whose dropout clock starts at that moment.
-The stop therefore comes later by the prediction horizon.
+The stop therefore comes later by the prediction horizon. A stop that is already latched
+is never overridden by a prediction.
 
 ## Recovery in three tiers
 
@@ -159,14 +171,10 @@ shift on the table and applied to the prior. The tracker then runs with a longer
 window (×1.35), a wider search (×1.8) and a slightly lower support requirement
 (×0.85).
 
-Tier 2 does not fire in the two E3 recovery scenarios below: their logs contain no
-`tier2_local_recovered` event. It fired in one scenario of the repository, the
-active-viewpoint run `e4_active_glare_avoidance`, 25 times in two stretches (1.65–2.00 s
-and 2.60–3.40 s) where the glare made the first-tier track fail (tier B, seed 505, one
-run). That scenario was removed with its controller; its ID now runs the fixed-view
-`e4_specular_glare`, whose events have not been counted for this chapter.
-No test compares a run with and without tier 2, so its benefit is not isolated by any
-measurement.
+Tier 2 works mainly under glare: in `e4_specular_glare` the summary counts 48 recoveries
+while the robot holds on only 0.5 % of the steps (tier B, seed 505, one run), so nearly all
+of them are tier 2 events. No test compares a run with and without tier 2, so no
+measurement isolates its benefit.
 
 ### Tier 3: global proposal and gate
 
@@ -186,12 +194,17 @@ therefore **not used directly**. `verify_global_proposal` applies three tests:
 | Test | Threshold | Purpose |
 |---|---|---|
 | Shape score | ≥ 0.55 | the proposal is a match at all |
-| Distance of the proposed outline from the camera's position on the table | ≤ 24 mm | a correct outline must pass near where the wrist camera is looking |
-| Local tracker on the wrist camera image, along the proposed outline | status `Valid`, support ≥ 0.62, residual ≤ 2.0 px | the high-resolution image must show an edge where the proposal says |
+| Distance of the proposed outline from the camera's position on the table | ≤ 35 mm | a correct outline must pass near where the wrist camera is looking |
+| Local tracker on the wrist camera image, along the proposed outline, searching ±8 px | status `Valid`, support ≥ 0.62, residual ≤ 2.0 px | the high-resolution image must show an edge where the proposal says |
 
 Only a proposal that passes all three replaces the prior. The third test is the
 important one. It ties the slow, coarse, global answer to the fast, precise, local
 measurement: **an independent check by a different sensor with a different view**.
+
+The check is only independent if the wrist image is current. The runner uses a wrist frame
+taken at about the same time as the proposal or later, and not older than `max_stale_s`.
+Without such a frame the proposal is dropped. During an occlusion that frame shows the
+occluder, so no proposal can pass until the wrist camera sees the part again.
 
 ## Showcase
 
@@ -201,16 +214,10 @@ measurement: **an independent check by a different sensor with a different view*
 vg-cli run e4_occlusion_hold_stop
 ```
 
-```text
-scenario=e4_occlusion_hold_stop fidelity=SyntheticImage seed=403 steps=250 sim=2.49s wall=261.10ms success=true
-  cross_track: rms=0.2225mm p95=0.2482mm max=0.2482mm | yaw: rms=2.1895deg max=3.0561deg | standoff_rms=0.0044mm
-  coverage=32.0% lost_steps=170 mean_lat=40.0ms min_manip=0.07930 sat=20.4% final_pos=0.2483mm
-```
-
 The wrist camera image is blanked from 0.8 s to the end of the run. The log shows
 `Hold` from 0.82 s (the first step at which the blank frame has arrived) and `Stopped`
 from 1.32 s, 0.50 s later. `success=true` means here that the gate `expect_stopped`
-was met: the scenario *passes by stopping*. The cross-track figures describe the
+was met: the scenario *passes by stopping*. The cross-track RMS of 0.214 mm describes the
 0.8 s of motion before the occlusion. (Tier B, seed 403, one run. The tier A
 counterpart `e0_lost_observation_stop` behaves the same.)
 
@@ -218,16 +225,10 @@ counterpart `e0_lost_observation_stop` behaves the same.)
 vg-cli run e5_grazing_ray_guard
 ```
 
-```text
-scenario=e5_grazing_ray_guard fidelity=SyntheticImage seed=504 steps=250 sim=2.49s wall=124.82ms success=true
-  cross_track: rms=0.0000mm p95=0.0000mm max=0.0000mm | yaw: rms=0.0000deg max=0.0000deg | standoff_rms=0.0000mm
-  coverage=0.0% lost_steps=250 mean_lat=0.0ms min_manip=0.09405 sat=0.0% final_pos=0.0000mm
-```
-
 Here the assumed laser plane is set nearly parallel to the viewing rays. Every sample
 is rejected as grazing (chapter 7), no observation is ever valid, and the controller
-holds from the first step and stops at 0.50 s. The robot never moves; the zeros are
-the absence of data, not an accuracy. The scenario shows that an ill-conditioned
+holds from the first step and stops at 0.50 s. The robot never moves; the zero errors
+in the printed summary are the absence of data, not an accuracy. The scenario shows that an ill-conditioned
 triangulation is refused, which is the intended behaviour. It does not show a
 *transition* from tracking into a grazing condition, which is what would occur in
 practice. (Tier B, seed 504, one run.)
@@ -238,49 +239,23 @@ practice. (Tier B, seed 504, one run.)
 vg-cli run e3_multirate_occlusion_recovery
 ```
 
-```text
-scenario=e3_multirate_occlusion_recovery fidelity=SyntheticImage seed=303 steps=400 sim=3.99s wall=1268.25ms success=true
-  cross_track: rms=2.4145mm p95=6.9574mm max=7.3871mm | yaw: rms=3.0459deg max=7.2988deg | standoff_rms=0.0040mm
-  coverage=87.2% lost_steps=51 mean_lat=39.4ms min_manip=0.07186 sat=53.0% final_pos=0.0213mm
-```
-
 The wrist camera is occluded from 0.85 s to 1.35 s. During the occlusion, at 1.05 s,
-the part jumps by (3.5, 7.5) mm and 2.5°. The overhead camera runs the global search
-at 4 Hz with 80 ms delay. The estimator is on and `max_dropout_s` is raised to 1.2 s
-for this scenario. The sequence in the log:
+the part jumps by (14, 16) mm and turns by 12°. That is too far for the local tracker. The
+overhead camera runs the global search at 4 Hz with 80 ms delay. The estimator is on and
+`max_dropout_s` is raised to 1.2 s for this scenario.
 
-| Time (s) | Controller | Event |
-|---|---|---|
-| 0.87 | tracking on prediction | first occluded frame arrives; the estimator predicts |
-| 0.97 | `Hold` | prediction horizon exceeded |
-| 1.09 | tracking | tier 3 proposal accepted (shift 0.1 mm) |
-| 1.26 | `Hold` | that observation has become stale |
-| 1.34 | tracking | tier 3 proposal accepted (shift 6.8 mm) |
-| 1.42 | tracking | wrist camera sees the edge again; normal tracking |
+The robot holds on 9.5 % of the steps. At 1.59 s, after the wrist camera sees the part
+again, a tier 3 proposal passes the check on the current wrist image and replaces the
+prior. From 2.2 s on the error is 0.047 mm and 2.25° RMS, and the run ends 0.032 mm from the
+edge. (Tier B, seed 303, one run.)
 
-The run ends 0.02 mm from the edge. Its RMS of 2.41 mm (gate 2.5 mm) and maximum of
-7.4 mm are the jump itself, during the time the robot was blind to it. Recovery limits
-the duration of an error; it cannot prevent the error.
+Over the whole run the RMS is 5.4 mm (the limit is 7.5 mm) and the maximum 15.5 mm. That is
+the jump itself, during the time the robot was blind to it. **Recovery limits the duration
+of an error. It cannot prevent the error.**
 
-Two points in this log deserve attention.
-
-**The gate checked against an old image.** Both accepted proposals fall inside the
-occlusion window. The verification needs a wrist camera image, and the runner supplies
-the *last unoccluded* one, which was taken before 0.85 s, that is, **before the
-jump**. The first proposal (0.1 mm) was thus confirmed against the old scene and
-changes almost nothing. The second (6.8 mm) proposes the new position and was verified
-against a wrist image showing the old position; it passed, presumably because the
-proposed outline still fell within the search range of that check around the old
-edge. The accepted observation is stamped with the current time. In this run
-the result was correct. But the independent check of the gate was not made on current
-data, and the scenario cannot be cited as showing that it was.
-
-**"Recoveries" count more than recoveries.** The summary of this run reports
-`recovery_count = 4`. The count is of transitions from unusable to usable
-observations. It is 1 in the undisturbed E4 run as well (the first frame after
-start-up), 9 in the burst-loss scenario, where every burst of dropped frames ends
-with one, and 26 in the removed active-view run `e4_active_glare_avoidance`, where each
-tier 2 event counted. (These counts predate `H17`, which now excludes start-up.)
+The summary's `recovery_count` counts every return from an unusable to a usable observation
+and every accepted tier 2 or tier 3 event, so it is larger than the number of times the
+robot was lost.
 
 ### A false proposal, rejected
 
@@ -288,26 +263,11 @@ tier 2 event counted. (These counts predate `H17`, which now excludes start-up.)
 vg-cli run e3_false_proposal_rejection
 ```
 
-```text
-scenario=e3_false_proposal_rejection fidelity=SyntheticImage seed=304 steps=450 sim=4.49s wall=1345.16ms success=true
-  cross_track: rms=0.4775mm p95=0.9481mm max=2.9639mm | yaw: rms=2.3219deg max=4.6471deg | standoff_rms=0.0014mm
-  coverage=99.6% lost_steps=2 mean_lat=39.7ms min_manip=0.07266 sat=54.0% final_pos=0.0375mm
-```
-
 This is the E4 run with a deliberately wrong proposal injected into the global search
-channel: the outline shifted by (28, −22) mm and rotated by 25°, with a claimed score
-of 0.91. A high score, and wrong. The log:
-
-| Time (s) | Outcome | Reason logged |
-|---|---|---|
-| 0.99 | rejected | proposal 28.6 mm from camera exceeds `gate_max_jump` 24.0 mm |
-| 1.89 | rejected | native EdgeTracker consistency check failed |
-| 2.34 | accepted | a genuine proposal, 3.8 mm shift, after the part's step at 2.0 s |
-| 2.78 | rejected | native EdgeTracker consistency check failed |
-
-No false proposal was accepted (`false_recovery_count = 0`), and the tracking result
-(0.477 mm RMS) equals that of the undisturbed E4 run within 0.01 mm. Acceptance of any
-injected proposal fails the run. (Tier B, seed 304, one run.)
+channel three times: the outline shifted by (28, −22) mm and rotated by 25°, with a claimed
+score of 0.91. A high score, and wrong. All three are rejected
+(`false_recovery_count = 0`), and the robot follows the edge with 0.364 mm RMS. Acceptance
+of any injected proposal fails the run. (Tier B, seed 304, one run.)
 
 The limits of this evidence: one kind of false proposal, far from the truth (36 mm,
 25°), three instances, one seed. A wrong proposal that lies *near* a real edge, such
@@ -340,174 +300,79 @@ rate. The perturbations are also fixed by the scenario: there is no sweep that f
 the contrast or the loss rate at which tracking *does* fail, which is the number an
 integrator would need.
 
-## Moving the camera away from glare (tried and removed)
+## Moving the camera away from glare
 
-This section describes an experiment with a negative result. The controller, its
-scenario `e4_active_glare_avoidance`, the study `vg-cli study active-view` and the Studio
-compare preset were removed in December 2026; the code is in the repository's git
-history. The glare scene remains as the regression preset `e4_specular_glare`, run with
-a fixed perpendicular camera, and `vg-cli run e4_active_glare_avoidance` now resolves to
-it. The commands and outputs below are those printed before the removal.
+A specular highlight is the mirror image of a lamp, so its position on the part depends on
+the direction of view. Following an edge fixes the camera's lateral position, height and
+heading, and leaves its two tilt angles free. An obvious idea is to use this freedom: tilt
+the camera by a few degrees when the edge is saturated, and the highlight moves away.
 
-### The idea
+The project tried a simple rule of this kind: tilt by 6.5° towards a fixed direction, reverse
+if the glare got worse, return when it cleared. It did not help. Over 30 seeds of one glare
+scene the fixed perpendicular camera was better in 25, with 0.702 mm RMS against 0.756 mm
+(tier B, sign test $p = 0.0003$). The tilting run also moved less smoothly and reported a
+less honest uncertainty. The rule is no longer in the code.
 
-A specular highlight is the mirror image of a lamp. Its position on the part depends
-on the direction of view. Tilting the camera by a few degrees moves the highlight,
-possibly off the edge being tracked. The contour task does not fix the camera's tilt:
-following an edge needs lateral position, height and heading, and leaves the two tilt
-angles free within what the perception tolerates. They are a *redundancy* that can be
-used for image quality.
+What the experiment teaches:
 
-### What was implemented
+- **A moving highlight is not a missing one.** The rule had no model of the lamp and could
+  not predict where the highlight would go. It tried one direction and hoped.
+- **A second, fixed view does help.** A calibrated stereo pair on the wrist sees the
+  highlight at two different places on the part. On the same scene it reduces the error from
+  0.701 mm to 0.031 mm (30 of 30 seeds), and with a new part, pose and glare per seed from
+  0.360 mm to 0.064 mm (30 of 30; tier B, `vg-cli study stereo-glare`).
 
-`GlareTiltController` in `crates/vg-control/src/active_view.rs` (renamed from `ActiveViewpointOptimizer` in M1 / `H19`, and given `relax_rate_rad_s = 0.12` rad/s). It was a fixed-azimuth tilt rule:
+## In the Studio
 
-```rust
-if sat_frac >= self.cfg.glare_trigger_frac || var_lat > 0.65 {
-    // If glare persisted or worsened despite nonzero tilt, probe the opposite cone azimuth.
-    if self.roll_rad.hypot(self.pitch_rad) > 0.06
-        && sat_frac > self.last_sat_frac + 0.04
-        && self.sign_flip_cooldown_s <= 0.0
-    {
-        self.active_sign = -self.active_sign;
-        self.sign_flip_cooldown_s = 0.35;
-    }
-    self.target_roll_rad = self.active_sign * desired_mag * 0.92;
-    self.target_pitch_rad = self.active_sign * desired_mag * 0.38;
-}
-// roll and pitch then move towards the targets at no more than max_tilt_rate_rad_s
-```
-
-- **Trigger:** the fraction of saturated stations reaches 2 %, or the lateral variance
-  exceeds 0.65 mm².
-- **Action:** tilt towards a fixed direction (mostly roll) of 6.5°, at no more than
-  0.22 rad/s.
-- **Direction:** if the saturated fraction has *risen* by more than 0.04 since the
-  last check while the tilt is already above 0.06 rad, the sign is flipped, at most
-  once per 0.35 s.
-- **Limit:** the tilt is kept within a cone of 14° (never more than 15°).
-- **Return (M1 `H19`):** relaxes back toward perpendicular at `0.12 rad/s` when glare clears.
-- **Multi-seed refutation (`vg-cli study active-view --seeds 30`, since removed):** won `5/30` seeds (`p=0.0003`, mean margin `-0.054 mm`), confirming no benefit under `Shading::Lit` (`F17`).
-
-When the camera tilts, the point it looks at would move. The controller therefore
-controlled the *focus point*, the point on the optical axis at the stand-off distance,
-and kept that on the contour.
-
-It did not predict where the highlight would go, had no model of the lamp, and did
-not search over viewpoints. It tried one direction and reversed if things got worse.
-
-### The measured effect
-
-```bash
-vg-cli run e4_active_glare_avoidance    # before the removal
-```
-
-```text
-scenario=e4_active_glare_avoidance fidelity=SyntheticImage seed=505 steps=380 sim=3.79s wall=2458.35ms success=true
-  cross_track: rms=0.7728mm p95=1.1525mm max=1.2155mm | yaw: rms=3.0145deg max=7.5076deg | standoff_rms=0.2060mm
-  coverage=99.5% lost_steps=2 mean_lat=39.9ms min_manip=0.06514 sat=72.4% final_pos=0.9768mm
-```
-
-The comparison with a fixed, perpendicular camera was made by a test (since removed):
-
-```bash
-cargo test --release -p vg-eval --test active_view_and_replay -- --nocapture
-```
-
-```text
-Active glare avoidance: fixed_ct_rms=0.723mm (quality=0.422) vs active_ct_rms=0.773mm (quality=0.438)
-```
-
-On the scenario's seed the active camera is **worse by 0.050 mm**: 0.773 mm against
-0.723 mm (tier B, lit cell model, seed 505, one run each). An earlier edition of this
-chapter reported a gain of 0.034 mm on this seed under the flat shading model, and the
-same pair on four more seeds (506–509, run with a scratch program) gave gains of 0.005
-to 0.43 mm, all in favour of the active camera. A ten-seed study, which the repository
-ran (`cargo test --release -p vg-studies --test seed_studies -- --ignored --nocapture`,
-seeds `505 + 7919·k`; that test now runs only the stereo comparison), did not confirm it:
-
-| Shading model | Active better than fixed | Mean margin (mm) |
-|---|---:|---:|
-| Flat (before ADR 0012) | 6 of 10 seeds | +0.085 |
-| Lit (default) | 1 of 10 seeds | −0.068 |
-
-(Tier B, one run per seed and view.) Under the flat model the effect is a coin toss
-with a few large wins; under the lit model, which adds the panel's own highlight on the
-part to the scenario's glare lobes, the fixed camera is better on nine seeds of ten. Why
-the lit scene reverses the sign has not been analysed. **No advantage of the active viewpoint is demonstrated**; the
-earlier five seeds happened to be favourable ones. The thirty-seed study confirmed the
-fixed camera as significantly better (above), and the controller was removed.
-
-Three further reservations applied.
-
-- **Either result is poor.** 0.72–0.77 mm RMS, with a mean measurement bias of
-  about −0.5 mm in the active run (chapter 9): the glare displaces the detected edge,
-  and tilting does not remove it. The scenario's gate is set at 0.90 mm and 10° of yaw.
-- **The scene is built for the method.** The highlights are specular lobes whose
-  position depends strongly on view direction. A diffuse over-exposure would not move.
-- **The cost was not measured.** Tilting changes the image scale across the field,
-  the yaw error is large (3.0° RMS, 7.5° maximum), and the stand-off error is 0.21 mm RMS
-  where the other E4 runs have 0.001–0.005 mm.
-
-### In the Studio
-
-- **Studio** workspace: the *Perturb* tab offers "Inject occlusion / dropout window"
+- **Studio** workspace: the *Setup* tab, section *Perturbations*, offers "Inject occlusion / dropout window"
   and a step disturbance of the part. Run an E4 scenario with an occlusion of 0.3 s
   and of 0.8 s and compare the controller status along the timeline: `Hold` and
   resume in the first case, latched `Stopped` in the second.
 - Recovery events of the E3 scenarios are attached to their steps in the log and shown
   on the timeline.
 
-The glare scene of this section is a regression preset, hidden from the Studio's
-scenario list. A viewpoint that does help under the same glare is a second, fixed view:
-the `stereo-glare` study puts a calibrated stereo pair on the wrist and, over 30 seeds,
-reduces the cross-track RMS from 0.701 mm (fixed mono camera) to 0.031 mm (tier B, lit
-model, one scene, `vg-cli study stereo-glare --seeds 30 --fixed-scene`; Compare preset *G2: Passive Wrist Stereo vs Mono (Glare)*).
+- **Compare** workspace, preset *G2: Passive Wrist Stereo vs Mono (Glare)*: one and two wrist
+  cameras on the glare scene.
 
 ## Limitations and failure modes
 
-- **Simulation only; one or three seeds.** No result here is a failure rate.
+- **Simulation only, and mostly one or three seeds.** Apart from the glare studies, no result
+  here is a failure rate.
 - **Detection relies on the tracker's own statistics.** A wrong but well-formed edge
   (a neighbouring part, a shadow line) has high support and low residual and is
   reported `Valid`. Nothing checks identity during normal tracking.
-- **`Stopped` cannot be reset** except by constructing a new controller.
+- **No reset procedure.** The code can clear a latched stop, but nothing defines when that is
+  allowed.
 - **`Hold` commands zero velocity** and models no brake or protective stop. Whether
   holding position is safe depends on the process (a welding torch that stops moving
   keeps heating), which is outside this project.
-- **No hysteresis** between tracking and hold (chapter 8, figure 8.1).
-- **Tier 2 was seen firing in one scenario only** (the removed active-view run), and no
-  comparison isolates what it contributes.
-- **The tier 3 gate was verified against a stale image** in the one scenario that
-  accepts proposals during an occlusion.
+- **Tier 2 is not evaluated on its own.** No comparison isolates what it contributes.
 - **False proposals are tested in one form**, far from the truth.
 - **The shape model is built from the simulation's first overhead image.** A changed
   appearance of the part (lighting, partial occlusion in the overhead view) is not
   tested.
-- **The viewpoint rule was a heuristic** with a fixed direction; at 30 seeds it made
-  tracking worse, and it was removed. No active-view method remains in the repository.
+- **No method moves the camera to a better view.**
 - **Glare is detected by a threshold on saturated pixels.** A highlight below
   saturation that still shifts the edge is not detected, and the reported covariance
   does not reflect the bias (chapter 9).
-- **The laser scenarios ignore occlusion settings** (chapter 7).
 
 ## References
 
 Shape-based matching by gradient directions, the principle behind the upstream matcher:
 Steger (2002). Performance and robustness of visual servoing under loss of features:
 Chaumette and Hutchinson (2007). Gating and track maintenance: Bar-Shalom, Li and
-Kirubarajan (2001). Active view planning (Zeng et al. 2020) and untruncated
-self-improvement ledgers for recording negative or confounded results (Yu et al. 2026)
-provide broader methodology context. Full entries in [chapter 15](ch15-references.md).
-Project documents: `docs/dev/adr/0003-visual-control-and-safety-policy.md`,
+Kirubarajan (2001). Active view planning: Zeng et al. (2020). Full entries in
+[chapter 15](ch15-references.md). Project documents:
+`docs/dev/adr/0003-visual-control-and-safety-policy.md`,
 `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` and
-`docs/dev/sim-memory.md`.
+`docs/dev/results/contour.md`.
 
 ## Exercises
 
 1. A camera at 20 Hz loses frames in bursts. With `max_stale_s` = 0.25 s, a delay of
    15 ms and no estimator, how many consecutive lost frames cause a `Hold`? How many
    more cause a latched stop?
-2. With the estimator enabled (`max_predict_s` = 0.16 s) and `max_dropout_s` = 0.5 s,
+2. With the estimator enabled (`max_predict_s` = 0.25 s) and `max_dropout_s` = 0.5 s,
    at what time after the last good capture does the controller enter `Hold`, and when
    does it stop? Compare with the log of `e4_occlusion_hold_stop`, which runs without
    the estimator.
@@ -518,11 +383,11 @@ Project documents: `docs/dev/adr/0003-visual-control-and-safety-policy.md`,
    away. Go through the three tests of `verify_global_proposal` for a proposal that
    places the outline on that part. Which tests pass? What additional information
    could reject the proposal?
-5. In `e3_multirate_occlusion_recovery` the accepted proposals were verified against
-   an image from before the jump. Describe a change to the runner that would make the
-   verification meaningful, and what the controller should do in the meantime.
-6. The viewpoint rule flips its direction when the saturated fraction rises. Describe
-   a scene in which this rule oscillates, and one in which neither direction helps.
+5. Suppose the verification of a tier 3 proposal used the last wrist image from before an
+   occlusion. Describe a jump of the part for which a wrong proposal would then pass.
+6. A rule tilts the camera away from glare and reverses its direction when the saturated
+   fraction rises. Describe a scene in which this rule oscillates, and one in which neither
+   direction helps.
 7. For a process of your choice (gluing, welding, inspection), state what the robot
    should do in `Hold` and in `Stopped`, and which of these the present
    implementation could and could not express.

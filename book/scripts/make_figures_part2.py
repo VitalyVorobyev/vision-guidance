@@ -303,50 +303,42 @@ def fig_triangulation():
 
 
 # --------------------------------------------------------------------------------------
-# Figure 8.1 - observation age against the staleness limit at 240 ms delay.
-# vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms 240 --out log.json
-# Tier B, seed 702. steps 100..159: (observation.age_ms, 1 if command.status == tracking).
+# Figure 8.1 - observation age against the staleness limit at 240 ms delay (calculated).
+# The rule of SafetyMonitor::check (crates/vg-control/src/safety.rs) with its defaults, a
+# 40 ms camera period and a 10 ms control step. Not taken from a run.
 # --------------------------------------------------------------------------------------
-AGE_240 = [(240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 0), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 0), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0), (240.0, 1), (250.0, 1), (260.0, 0), (270.0, 0)]
+def staleness_rule(delay=24, period=4, stale=25, clear=23, min_hold=3, dropout=50, end=81):
+    """(step, age, state) per 10 ms step; all times in units of 10 ms."""
+    out, hold_from = [], None
+    for i in range(delay, end):
+        age = delay + (i - delay) % period
+        if age <= stale if hold_from is None else (age <= clear and i - hold_from >= min_hold):
+            hold_from = None
+            out.append((i, age, "track"))
+            continue
+        hold_from = i if hold_from is None else hold_from
+        out.append((i, age, "stop" if i - hold_from >= dropout else "hold"))
+    return out
 
 
 def fig_age():
     w, h = 688, 300
     p = svg_open(w, h)
-    X, Y = axes(p, 70, 24, 590, 220, 1.0, 1.4, 220, 290, [1.0, 1.1, 1.2, 1.3, 1.4], [220, 240, 260, 280],
-                "time (s)", "age of newest observation (ms)")
-    p.append(line(X(1.0), Y(250), X(1.4), Y(250), RED, 1.4, "6 3"))
-    p.append(text(X(1.4) - 4, Y(228), "dashed: staleness limit max_stale_s = 250 ms", 11, RED, "end"))
-    p.append(poly([(X(1.0 + 0.01 * i), Y(a)) for i, (a, _) in enumerate(AGE_240)], AXIS, 1.2))
-    for i, (a, trk) in enumerate(AGE_240):
-        col = C1 if trk else C2
-        p.append(f'<circle cx="{X(1.0 + 0.01 * i):.1f}" cy="{Y(a):.1f}" r="3.6" fill="{col}"/>')
-    p.append(f'<circle cx="{X(1.02):.1f}" cy="{Y(284):.1f}" r="3.6" fill="{C1}"/>')
-    p.append(text(X(1.02) + 8, Y(284) + 4, "control step tracks", 11, INK))
-    p.append(f'<circle cx="{X(1.14):.1f}" cy="{Y(284):.1f}" r="3.6" fill="{C2}"/>')
-    p.append(text(X(1.14) + 8, Y(284) + 4, "control step holds (zero velocity)", 11, INK))
+    X, Y = axes(p, 70, 24, 590, 220, 0.2, 0.82, 215, 290, [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], [220, 230, 240, 250, 260, 270],
+                "time since the first exposure (s)", "age of newest observation (ms)")
+    steps = staleness_rule()
+    p.append(line(X(0.2), Y(250), X(0.82), Y(250), RED, 1.4, "6 3"))
+    p.append(line(X(0.2), Y(230), X(0.82), Y(230), C1, 1.4, "6 3"))
+    p.append(text(X(0.21), Y(251.5), "hold above 250 ms", 11, RED))
+    p.append(text(X(0.21), Y(225.5), "resume at 230 ms or less", 11, C1))
+    p.append(poly([(X(0.01 * i), Y(10 * a)) for i, a, _ in steps], AXIS, 1.2))
+    col = {"track": C1, "hold": C2, "stop": RED}
+    for i, a, s in steps:
+        p.append(f'<circle cx="{X(0.01 * i):.1f}" cy="{Y(10 * a):.1f}" r="3.6" fill="{col[s]}"/>')
+    for x, s, label in ((0.24, "track", "tracks"), (0.38, "hold", "holds (zero velocity)"), (0.62, "stop", "stopped")):
+        p.append(f'<circle cx="{X(x):.1f}" cy="{Y(283):.1f}" r="3.6" fill="{col[s]}"/>')
+        p.append(text(X(x) + 8, Y(283) + 4, label, 11, INK))
     write("age240.svg", p)
-
-
-# --------------------------------------------------------------------------------------
-# Figure 8.2 - moving part with and without the edge-state estimator.
-# Scenario e3_dynamic_constant_velocity (tier B, seed 301), and the same configuration
-# with contour.use_ekf_delay_comp = false (the comparison of
-# crates/vg-eval/tests/e3_dynamic.rs). steps[i].error.cross_track_mm, every 5th step.
-# --------------------------------------------------------------------------------------
-E3CV_EKF = [0.031, 0.37, 0.628, 0.697, 0.509, 0.411, 0.389, 0.306, 0.233, 0.148, 0.088, 0.068, 0.071, 0.027, -0.002, -0.002, 0.042, 0.038, 0.008, -0.004, 0.009, 0.021, 0.001, 0.002, 0.009, -0.001, 0.01, 0.006, 0.008, -0.002, -0.006, 0.005, 0.001, 0.002, 0.006, -0.004, -0.005, -0.007, 0.013, 0.005, -0.009, -0.002, -0.008, 0.012, 0.003, -0.002, 0.003, -0.011, -0.014, 0.013, 0.005, 0.001, -0.007, -0.008, -0.003, -0.005, -0.001, 0.007, -0.01, -0.001, -0.004, 0.001, 0.012, 0.0, -0.005, 0.001, -0.007, -0.005, -0.004, -0.005, 0.0, 0.002, 0.002, 0.002, 0.013, 0.015, 0.003, 0.004, -0.005, 0.001, 0.007, 0.01, 0.018, 0.022, 0.006, 0.0, -0.003, -0.0, 0.018, 0.009]
-E3CV_NOEKF = [0.031, 0.37, 0.65, 0.905, 1.095, 1.221, 1.325, 1.391, 1.425, 1.447, 1.464, 1.489, 1.505, 1.482, 1.439, 1.408, 1.412, 1.401, 1.38, 1.346, 1.328, 1.309, 1.289, 1.273, 1.254, 1.23, 1.207, 1.186, 1.165, 1.141, 1.117, 1.092, 1.07, 1.038, 1.0, 0.962, 0.919, 0.886, 0.853, 0.815, 0.773, 0.725, 0.703, 0.686, 0.666, 0.637, 0.604, 0.59, 0.575, 0.553, 0.534, 0.506, 0.476, 0.446, 0.412, 0.383, 0.359, 0.32, 0.283, 0.25, 0.206, 0.166, 0.134, 0.096, 0.058, 0.031, 0.001, -0.03, -0.048, -0.067, -0.098, -0.116, -0.119, -0.13, -0.137, -0.16, -0.174, -0.203, -0.212, -0.252, -0.331, -0.401, -0.496, -0.635, -0.77, -0.902, -1.029, -1.154, -1.274, -1.391]
-
-
-def fig_ekf():
-    w, h = 688, 320
-    p = svg_open(w, h)
-    X, Y = axes(p, 70, 24, 590, 240, 0, 4.5, -1.5, 2.0, [0, 1, 2, 3, 4], [-1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2],
-                "time (s)", "cross-track error (mm)")
-    p.append(poly([(X(0.05 * i), Y(v)) for i, v in enumerate(E3CV_NOEKF)], C2, 2, "6 3"))
-    p.append(poly([(X(0.05 * i), Y(v)) for i, v in enumerate(E3CV_EKF)], C1))
-    legend(p, X(2.2), Y(1.8), [("with the edge-state estimator", C1, ""), ("without (feedback only)", C2, "6 3")])
-    write("ekf.svg", p)
 
 
 # --------------------------------------------------------------------------------------
@@ -394,13 +386,14 @@ def fig_safety():
     p.append(text(229, 36, "no payload, status not", 11, INK, "middle"))
     p.append(text(229, 50, "usable, or age &gt; max_stale_s", 11, INK, "middle"))
     p.append(line(270, 116, 192, 116, INK, 1.6, marker="ak"))
-    p.append(text(229, 146, "a usable, fresh", 11, INK, "middle"))
-    p.append(text(229, 160, "observation arrives", 11, INK, "middle"))
+    p.append(text(229, 146, "usable observation again,", 11, INK, "middle"))
+    p.append(text(229, 160, "age &lt;= 0.23 s if it was stale,", 11, INK, "middle"))
+    p.append(text(229, 174, "after at least 0.03 s", 11, INK, "middle"))
     p.append(line(420, 101, 498, 101, INK, 1.6, marker="ak"))
     p.append(text(459, 36, "unhealthy for", 11, INK, "middle"))
     p.append(text(459, 50, "max_dropout_s", 11, INK, "middle"))
-    p.append(text(575, 160, "no way out: a new", 11, INK2, "middle"))
-    p.append(text(575, 174, "controller must be built", 11, INK2, "middle"))
+    p.append(text(575, 160, "stays stopped until the", 11, INK2, "middle"))
+    p.append(text(575, 174, "caller resets it", 11, INK2, "middle"))
     p.append(text(40, 226, "Defaults: max_stale_s = 0.25 s, max_dropout_s = 0.50 s (SafetyConfig). "
                            "The dropout clock starts at the first unhealthy step.", 11, INK2))
     write("safety.svg", p)
@@ -413,6 +406,5 @@ if __name__ == "__main__":
     fig_openclosed()
     fig_triangulation()
     fig_age()
-    fig_ekf()
     fig_sigma()
     fig_safety()

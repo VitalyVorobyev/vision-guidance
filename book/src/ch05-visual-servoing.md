@@ -505,8 +505,7 @@ it lives with the noise of one image, taken from the start pose.
 Scenario `g1_pose_reach_nominal`: the part pose is measured from rendered images
 (chapter 4). **Every law succeeds in 50/50 trials.** Final errors (median) are
 0.019–0.027 mm for the pose-based laws and 0.333 mm for unfiltered IBVS and hybrid.
-(Images from the lit cell model of chapter 4; under the earlier flat model the figures
-were 0.021–0.025 mm and 0.141 mm.)
+(Images from the lit cell model of chapter 4.)
 
 The image-based laws are not noise-limited here, in contrast to result 1. The reason is
 the features, not the laws. At tier B the "feature points" are not six independently
@@ -664,21 +663,19 @@ seed 702, a fixed delay set with `--delay-ms`):
 | Delay | IBVS result |
 |---|---|
 | 160 ms | success, 0.329 mm, converged at 1.33 s |
-| 240 ms | fails, ends 47.7 mm from the goal |
+| 240 ms | latched stop after 0.5 s, 63.8 mm from the goal |
 | 320 ms | latched stop after 0.5 s; the camera never moves |
 
 ```bash
 vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms 240
 ```
 
-The failure at 240 ms is **not** an unstable loop. Reading the log shows the cause. An
-observation is rejected as stale when it is older than 0.25 s (chapter 1). With a
-240 ms delay and a 40 ms camera period, the age of the newest observation cycles
-between 240 ms and about 270 ms. On the steps where it is below 250 ms the law tracks;
-on the others it holds. Of 500 steps, 233 are tracking and 267 are holds. Each hold
-commands zero velocity, the acceleration limit lets the joints neither stop nor start
-quickly, and the camera creeps (peak speed 34 mm/s) without arriving. At 320 ms every
-observation is stale and the safety monitor stops the law.
+The failure at 240 ms is **not** an unstable loop. An observation is rejected as stale
+when it is older than 0.25 s (chapter 1). With a 240 ms delay and a 40 ms camera period,
+the age of the newest observation cycles between 240 ms and 270 ms. The law starts, holds
+as soon as the age passes 250 ms, and does not resume, because that needs an observation
+of at most 230 ms (chapter 8). After half a second of holding, the safety monitor stops
+it for good. At 320 ms every observation is stale from the start.
 
 So the limit found here is the staleness threshold of the safety monitor interacting
 with the frame period, a configuration matter, and not a property of the control laws.
@@ -713,9 +710,8 @@ Things to try, each one a result of this chapter:
   basin of each law: start offset against outcome.
 - **Delay** (result 5). At 120 ms look-then-move and PBVS arrive as before, and the
   unfiltered image-based laws keep hovering near the 1 mm tolerance as in result 1 (at
-  seed 701 just outside it). At 240 ms the closed-loop laws creep and run out of time:
-  the newest measurement is older than the 0.25 s staleness threshold on about half of
-  the steps, and the law holds on those. The pose filter does not change this;
+  seed 701 just outside it). At 240 ms the staleness rule of result 5 stops the
+  closed-loop laws soon after they start. The pose filter does not change this;
   look-then-move, which uses one image, is unaffected.
 
 The demo is tier A only. The tier B results (rendered images, measured part pose) are
@@ -740,8 +736,9 @@ is not a free improvement: it exchanges noise robustness for calibration robustn
 
 ## Seeing it in the Studio
 
-- **Studio** workspace: choose a `g1_pose_reach_*` scenario. The *Control* tab has the
-  guidance-law selector and the switch "Filter the measured part pose". The timeline
+- **Studio** workspace: choose a `g1_pose_reach_*` scenario. The *Setup* tab, section
+  *Control*, has the guidance-law selector and the switches "Target pose filter" and
+  "FOV governor". The timeline
   shows **Position error to goal** and **Orientation error to goal** with the tolerance
   as a reference line; the camera view shows the features and their goal positions.
 - **Compare** workspace, mode *Guidance laws (pose reach)*: runs the selected laws on
@@ -808,8 +805,10 @@ table, the cold start, the covariance and the clutter stages are in chapter 13.
 - **Success is judged at the end of the run** by final pose alone. A latched stop is
   reported separately; a trial that stops within tolerance counts as a success in the
   Monte Carlo tables.
-- **No field-of-view constraint in any law.** Nothing prevents the part from leaving
-  the image; the laws only react by holding and stopping.
+- **No field-of-view constraint in the laws themselves.** Without help they only react to a
+  lost part by holding and stopping. An optional governor (`FovReferenceGovernor`, off by
+  default for this task) scales the command back, and pulls the part towards the image
+  centre, when the predicted motion would take it out of view. The results above were measured without it.
 - **No stability proof is offered.** The convergence arguments above are for the ideal
   continuous-time laws with exact measurements. The implemented loop is sampled, delayed
   and rate-limited; its behaviour is established by experiment only.
