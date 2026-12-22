@@ -131,6 +131,8 @@ pub(super) fn track_with_cam_masked(
 ) -> ObjectTrackOutcome {
     let mut pose = *prior;
     let mut last = None;
+    // Zero passes would leave no outcome to return.
+    let passes = passes.max(1);
     for pass in 0..passes {
         let radius = (cfg.search_radius_px * 0.5_f64.powi(pass as i32)).max(cfg.refine_radius_px);
         let (samples, in_image, masked_px) = visible_samples_masked(model, cam, &pose, cfg, mask);
@@ -366,4 +368,41 @@ fn model_segments(model: &ObjectModel, cam: &Cam, pose: &Isometry3<f64>) -> Vec<
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_search_passes_do_not_panic() {
+        use etendue_core::calibration::{
+            CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+        };
+        let camera = vg_core::CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 400.0,
+                    fy: 400.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let image = vision_metrology::Image::from_vec(320, 240, vec![90_u8; 320 * 240]).unwrap();
+        let cfg = ObjectTrackerConfig {
+            passes: 0,
+            ..ObjectTrackerConfig::default()
+        };
+        let model = ObjectModel::builtin(vg_core::WorkpieceAssetId::DomeFixture);
+        let prior = Isometry3::translation(0.0, 0.0, 0.45);
+        // Nothing to see in a grey image.
+        let out = track_object_pose_in(&image, &camera, model, &prior, &cfg).unwrap();
+        assert_eq!(out.state, ObjectTrackState::Lost);
+    }
 }

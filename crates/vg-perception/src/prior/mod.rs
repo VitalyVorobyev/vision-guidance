@@ -153,6 +153,20 @@ fn project_table_points_to_overlay_px(
     Ok(out)
 }
 
+fn defect_labels(offset: &OffsetCurve) -> Vec<String> {
+    let label = |kind| match kind {
+        OffsetDefectKind::Fold => "fold",
+        OffsetDefectKind::SelfIntersection => "self_intersection",
+        OffsetDefectKind::Collapse => "collapse",
+        _ => "unknown",
+    };
+    offset
+        .defects
+        .iter()
+        .map(|d| label(d.kind).to_owned())
+        .collect()
+}
+
 /// Evaluate the unrefined coarse [`PriorProposal`] directly on the assumed workplane (ablation baseline).
 pub fn lift_coarse_prior_only(
     image: &Image<u8>,
@@ -200,7 +214,6 @@ pub fn lift_coarse_prior_only(
         prior: prior.clone(),
         prior_table_mm: prior_table_mm.clone(),
         refined_table_mm: prior_table_mm,
-        offset_table_mm,
         diagnostics: ContourDiagnostics {
             threshold_used: 0,
             outer_loops: 1,
@@ -212,9 +225,10 @@ pub fn lift_coarse_prior_only(
             refined_stations: prior.boundary_px.len(),
             support: prior.confidence,
             residual_rms_px: 0.0,
-            offset_valid: true,
-            offset_defects: Vec::new(),
+            offset_valid: offset_table_mm.is_valid(),
+            offset_defects: defect_labels(&offset_table_mm),
         },
+        offset_table_mm,
         mean_refinement_shift_px: 0.0,
         overlay,
     })
@@ -321,17 +335,6 @@ pub fn extract_contour_from_prior(
         assumed_world_se3_ext_cam,
     )?;
 
-    let offset_defects = offset_table_mm
-        .defects
-        .iter()
-        .map(|d| match d.kind {
-            OffsetDefectKind::Fold => "fold".to_owned(),
-            OffsetDefectKind::SelfIntersection => "self_intersection".to_owned(),
-            OffsetDefectKind::Collapse => "collapse".to_owned(),
-            _ => "unknown".to_owned(),
-        })
-        .collect::<Vec<_>>();
-
     let overlay = OverlaySnapshot2D {
         width: image.width() as u32,
         height: image.height() as u32,
@@ -386,7 +389,7 @@ pub fn extract_contour_from_prior(
             support: pass2.summary.support,
             residual_rms_px: pass2.summary.residual_rms,
             offset_valid: offset_table_mm.is_valid(),
-            offset_defects,
+            offset_defects: defect_labels(&offset_table_mm),
         },
         offset_table_mm,
         mean_refinement_shift_px,
@@ -396,6 +399,10 @@ pub fn extract_contour_from_prior(
 
 #[cfg(test)]
 mod tests {
+    use etendue_core::calibration::{
+        CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+
     use super::*;
 
     #[test]
@@ -509,5 +516,69 @@ mod tests {
             .expect("outline matcher locates part under glare");
         assert!(matched.confidence >= 0.45);
         assert!(matched.boundary_px.len() >= 4);
+    }
+
+    #[test]
+    fn a_collapsed_offset_of_a_coarse_prior_is_not_reported_as_valid() {
+        use vg_core::{CalibrationSet, CalibrationUncertainty, CameraCalibration};
+        let pose = Isometry3::from_parts(
+            nalgebra::Translation3::new(0.0, 0.0, 0.8),
+            nalgebra::UnitQuaternion::from_axis_angle(
+                &nalgebra::Vector3::x_axis(),
+                std::f64::consts::PI,
+            ),
+        );
+        let cam = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 400.0,
+                    fy: 400.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: pose,
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam.clone(),
+            external: cam,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: None,
+            version: "test".to_owned(),
+        });
+        // 40 px at 0.5 px/mm: a square of 80 mm.
+        let prior = PriorProposal {
+            provider: "test".to_owned(),
+            model_version: "v0".to_owned(),
+            license: "n/a".to_owned(),
+            wall_ms: 0.0,
+            confidence: 1.0,
+            boundary_px: vec![
+                [140.0, 100.0],
+                [180.0, 100.0],
+                [180.0, 140.0],
+                [140.0, 140.0],
+            ],
+            closed: true,
+        };
+        let image = Image::from_vec(320, 240, vec![0_u8; 320 * 240]).unwrap();
+        let mut collapsed = 0;
+        for offset_mm in [-60.0, -5.0, 5.0, 60.0] {
+            let Ok(out) = lift_coarse_prior_only(&image, &assumed, &pose, &prior, offset_mm) else {
+                continue;
+            };
+            let valid = out.offset_table_mm.is_valid();
+            assert_eq!(out.diagnostics.offset_valid, valid, "{offset_mm} mm");
+            assert_eq!(out.diagnostics.offset_defects.is_empty(), valid);
+            collapsed += usize::from(!valid);
+        }
+        assert_eq!(collapsed, 1);
     }
 }

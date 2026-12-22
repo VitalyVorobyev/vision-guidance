@@ -184,6 +184,10 @@ struct SeamSample3D {
     groove_area_mm2: f64,
 }
 
+/// Shortest approach (s) before the search may start, so that a camera that begins at the approach
+/// target first waits for a frame that may already show the seam.
+const APPROACH_DWELL_S: f64 = 0.3;
+
 /// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
 /// adaptive feed speed, blind search sweep, and overhead approach state machine.
 #[derive(Clone, Debug)]
@@ -365,7 +369,8 @@ impl Surface3dController {
                 } else if let Some(tgt) = self.approach_target {
                     let p_now = assumed_world_se3_cam_now.translation.vector;
                     let e_pos = tgt.translation.vector - p_now;
-                    if e_pos.norm() <= 0.008 && t_sim > 0.3 {
+                    let started = self.acquisition_started_s.unwrap_or(t_sim);
+                    if e_pos.norm() <= 0.008 && t_sim - started > APPROACH_DWELL_S {
                         self.phase = LaserGuidancePhase::Searching;
                         self.search_origin_cam = Some(*assumed_world_se3_cam_now);
                         self.search_started_s = Some(t_sim);
@@ -1048,5 +1053,22 @@ mod tests {
             Surface3dControlConfig::default(),
         ));
         assert_eq!(step(&mut ctrl), fresh);
+    }
+
+    #[test]
+    fn the_approach_dwell_counts_from_the_start_of_the_approach() {
+        let (robot, assumed, _) = seam_setup();
+        let mut ctrl = searching(5.0);
+        let pose = Isometry3::identity();
+        ctrl.set_approach_target(pose);
+        // The clock of a cell that has been running for a while.
+        for (t, phase) in [
+            (100.0, LaserGuidancePhase::Approaching),
+            (100.25, LaserGuidancePhase::Approaching),
+            (100.35, LaserGuidancePhase::Searching),
+        ] {
+            ctrl.step(t, &robot, &Q, &assumed, &pose, None).unwrap();
+            assert_eq!(ctrl.phase(), phase, "t = {t}");
+        }
     }
 }

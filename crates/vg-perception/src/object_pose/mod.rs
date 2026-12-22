@@ -65,7 +65,8 @@ pub struct ObjectTrackerConfig {
     /// Half length of the last (re-sampled) normal search (px); passes in between halve the
     /// radius from `search_radius_px` down to this.
     pub refine_radius_px: f64,
-    /// Search passes (each re-samples the visible edges at the current pose).
+    /// Search passes (each re-samples the visible edges at the current pose). At least one runs,
+    /// also when this is 0.
     pub passes: usize,
     /// Minimum gradient magnitude of an edge candidate (DN/px).
     pub min_gradient: f64,
