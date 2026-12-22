@@ -24,7 +24,7 @@ export function SweepPanel() {
       },
       {
         name: "Yaw RMS (deg)",
-        points: sweepData.map((p) => ({ x: p.param_value, y: p.yaw_rms_deg })),
+        points: sweepData.map((p) => ({ x: p.param_value, y: p.yaw_rms_deg ?? NaN })),
       },
     ];
   }, [sweepData]);
@@ -44,7 +44,7 @@ export function SweepPanel() {
         numeric: true,
         cell: (r) => r.cross_track_max_mm.toFixed(3),
       },
-      { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg.toFixed(3) },
+      { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg?.toFixed(3) ?? "—" },
       {
         key: "gate",
         header: "Gate",

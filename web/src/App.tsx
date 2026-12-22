@@ -171,7 +171,7 @@ export function App() {
     },
     {
       label: "Yaw RMS",
-      value: summary ? `${summary.yaw_rms_deg.toFixed(2)}°` : undefined,
+      value: summary?.yaw_rms_deg != null ? `${summary.yaw_rms_deg.toFixed(2)}°` : undefined,
     },
     {
       label: "Coverage",

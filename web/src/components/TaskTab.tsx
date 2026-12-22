@@ -391,6 +391,7 @@ function PoseReachResult({ run }: { run: RunResponse }) {
         </div>
         <div className="mt-1 font-mono text-[11px] text-fg-muted">
           pos {fmtN(det.pos_err_rms_mm)} mm (max {fmtN(det.pos_err_max_mm)}) · yaw {fmtN(det.yaw_err_rms_deg)}°
+          {det.tilt_err_rms_deg != null && <> · tilt {fmtN(det.tilt_err_rms_deg)}°</>}
         </div>
       </div>
     </div>
@@ -615,10 +616,10 @@ function ObjectFollowResult({ run }: { run: RunResponse }) {
               unit="%"
               higherIsBetter
               pass={g.min_coverage_95_pct != null ? rep.coverage_95_pct >= g.min_coverage_95_pct : null}
-              hint="Share of steady steps whose 6-DoF NEES is under the χ²₆ 95 % quantile: does the filter's covariance cover its real error?"
+              hint="Share of steady camera frames whose 6-DoF NEES is under the χ²₆ 95 % quantile: does the filter's covariance cover its real error?"
             />
           )}
-          <InfoRow label="NEES mean" value={fmtN(rep.nees_mean)} hint="Mean 6-DoF normalised estimation error squared over the steady window." />
+          <InfoRow label="NEES mean" value={fmtN(rep.nees_mean)} hint="Mean 6-DoF normalised estimation error squared over the steady camera frames; 6 when the covariance is right." />
           <InfoRow label="Follow at camera" value={steady ? `${fmtN(rep.follow_camera.rms_mm)} mm RMS` : "—"} hint="True camera position vs the true goal camera position. Usually larger than at the workpiece: the camera sits about 0.3 m from the part, so a small rotation offset moves it further than it moves the part in its view." />
           <InfoRow label="Longest coast" value={`${fmtN(rep.max_coast_s)} s`} hint="Longest stretch without a fused measurement after lock-on." />
           <InfoRow
@@ -737,13 +738,24 @@ function GoalCard({ run }: { run: RunResponse }) {
                     }
                   />
                 )}
-                <GateRow
-                  label={laser ? "Normal error RMS" : "Yaw RMS"}
-                  measured={sum.yaw_rms_deg}
-                  limit={gates.yawRmsDeg}
-                  unit="°"
-                  pass={gates.yawRmsDeg != null ? sum.yaw_rms_deg <= gates.yawRmsDeg : null}
-                />
+                {laser && sum.normal_rms_deg != null && (
+                  <GateRow
+                    label="Normal error RMS"
+                    measured={sum.normal_rms_deg}
+                    limit={gates.normalRmsDeg}
+                    unit="°"
+                    pass={gates.normalRmsDeg != null ? sum.normal_rms_deg <= gates.normalRmsDeg : null}
+                  />
+                )}
+                {sum.yaw_rms_deg != null && (
+                  <GateRow
+                    label={laser ? "Rotation about normal RMS" : "Yaw RMS"}
+                    measured={sum.yaw_rms_deg}
+                    limit={gates.yawRmsDeg}
+                    unit="°"
+                    pass={gates.yawRmsDeg != null ? sum.yaw_rms_deg <= gates.yawRmsDeg : null}
+                  />
+                )}
                 {gates.finalPosMm != null && lastStep && (
                   <GateRow
                     label="Final position"

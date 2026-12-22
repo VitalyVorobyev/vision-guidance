@@ -125,8 +125,10 @@ export interface DetectionSample {
   capture_time_s: number;
   detected_mm_deg: [number, number, number];
   true_mm_deg: [number, number, number];
+  /** 3D position error (mm). */
   pos_err_mm: number;
   yaw_err_deg: number;
+  tilt_err_deg?: number;
 }
 
 export interface PoseReachMetrics {
@@ -178,6 +180,9 @@ export interface PoseReachInfo {
     pos_err_max_mm: number;
     yaw_err_rms_deg: number;
     yaw_err_max_deg: number;
+    /** Tilt error of the detected part plane (deg). */
+    tilt_err_rms_deg?: number;
+    tilt_err_max_deg?: number;
   };
   metrics: PoseReachMetrics;
   time_s: number[];
@@ -304,14 +309,22 @@ export interface OverlaySnapshot2D {
   points: OverlayPoint2D[];
 }
 
+/**
+ * Scale of a NEES value. Absent means `half_chi2_dof2`: half of a 2-DoF chi-square, mean 1 when
+ * the covariance is right. `chi2_dof6`: a 6-DoF chi-square, mean 6.
+ */
+export type NeesScale = "half_chi2_dof2" | "chi2_dof6";
+
 export interface TaskError {
   cross_track_mm: number;
   along_track_mm: number;
   standoff_mm: number;
-  yaw_deg: number;
+  /** Rotation about the path normal (deg); absent for tasks without a path. */
+  yaw_deg?: number;
   pose_pos_mm: number;
   pose_rot_deg: number;
-  progress_frac: number;
+  /** Share of the task completed; absent for tasks without an end. */
+  progress_frac?: number;
 }
 
 export type RecoveryEventKind =
@@ -367,7 +380,10 @@ export interface StepRecord {
   manipulability: number;
   min_joint_margin_rad: number;
   error: TaskError;
+  /** Laser: angle between the tool axis and the true surface normal (deg). */
+  normal_err_deg?: number;
   nees?: number | null;
+  nees_scale?: NeesScale;
   recovery_event?: RecoveryEvent | null;
   overlay?: OverlaySnapshot2D;
   profile_3d_world_m?: [number, number, number][];
@@ -555,9 +571,11 @@ export interface RunSummary {
   cross_track_rms_mm: number;
   cross_track_p95_mm: number;
   cross_track_max_mm: number;
-  yaw_rms_deg: number;
-  yaw_p95_deg: number;
-  yaw_max_deg: number;
+  yaw_rms_deg?: number;
+  yaw_p95_deg?: number;
+  yaw_max_deg?: number;
+  /** Laser: RMS of the steps' `normal_err_deg`. */
+  normal_rms_deg?: number;
   standoff_rms_mm: number;
   settling_time_s: number | null;
   overshoot_mm: number;
@@ -568,7 +586,7 @@ export interface RunSummary {
   lost_steps: number;
   mean_latency_ms: number;
   p95_latency_ms: number;
-  final_progress_frac: number;
+  final_progress_frac?: number;
   control_jerk_rms_rad_s3?: number;
   /** RMS of planar TCP speed minus the logged commanded speed, which on a joint-limited step is
    *  the one before scaling (mm/s). */
@@ -577,6 +595,7 @@ export interface RunSummary {
   mean_time_to_recovery_s?: number | null;
   false_recovery_count?: number;
   nees_mean?: number | null;
+  nees_scale?: NeesScale;
   uncertainty_frame_count?: number;
   uncertainty_coverage_95_pct?: number | null;
   uncertainty_coverage_95_ci_pct?: [number, number] | null;
@@ -1237,7 +1256,7 @@ export interface ComparisonReport {
   candidate_id: string;
   delta_cross_track_rms_mm: number;
   delta_cross_track_max_mm: number;
-  delta_yaw_rms_deg: number;
+  delta_yaw_rms_deg?: number;
   cross_track_improvement_factor: number;
 }
 
@@ -1252,7 +1271,7 @@ export interface SweepPoint {
   param_value: number;
   cross_track_rms_mm: number;
   cross_track_max_mm: number;
-  yaw_rms_deg: number;
+  yaw_rms_deg?: number;
   success: boolean;
   wall_time_ms: number;
 }
@@ -1436,6 +1455,8 @@ export interface AcceptanceGate {
   max_cross_track_rms_mm: number | null;
   max_final_pos_mm: number | null;
   max_yaw_rms_deg: number | null;
+  /** Laser: limit on `normal_rms_deg`. */
+  max_normal_rms_deg?: number | null;
   max_standoff_rms_mm?: number | null;
   /** Without it, a run in which the controller stops fails. */
   expect_stopped: boolean;
