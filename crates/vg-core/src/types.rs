@@ -1132,7 +1132,10 @@ pub struct RunSummary {
     /// Joint command jerk RMS across the run (rad/s^3).
     #[serde(default)]
     pub control_jerk_rms_rad_s3: f64,
-    /// Along-track speed regulation RMS error against nominal tangential speed (mm/s).
+    /// RMS difference between the planar TCP speed and the commanded one (mm/s), over the steps in
+    /// which the robot follows its target. The commanded speed comes from the logged twist. On a
+    /// joint-limited step that is the twist before the joint velocities were scaled down, so the
+    /// scaling itself counts as an error.
     #[serde(default)]
     pub along_track_speed_err_rms_mm_s: f64,
     /// Count of successful tracking recoveries after Hold/lost intervals.

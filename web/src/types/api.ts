@@ -568,6 +568,8 @@ export interface RunSummary {
   p95_latency_ms: number;
   final_progress_frac: number;
   control_jerk_rms_rad_s3?: number;
+  /** RMS of planar TCP speed minus the logged commanded speed, which on a joint-limited step is
+   *  the one before scaling (mm/s). */
   along_track_speed_err_rms_mm_s?: number;
   recovery_count?: number;
   mean_time_to_recovery_s?: number | null;
