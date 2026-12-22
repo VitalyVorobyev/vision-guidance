@@ -96,6 +96,7 @@ pub fn run(args: RegressArgs) -> Result<()> {
     };
     let mut run = run_regression(&opts)?;
     let mut diffs = Vec::new();
+    let mut not_repeated = Vec::new();
     if let Some(base) = &base {
         let tol = RegressionTolerance {
             rel: rel_tol,
@@ -109,7 +110,9 @@ pub fn run(args: RegressArgs) -> Result<()> {
             .map(|d| d.id.clone())
             .collect();
         for id in &slow {
-            run.remeasure(id)?;
+            if let Err(e) = run.remeasure(id) {
+                not_repeated.push(format!("{e:#}"));
+            }
         }
         if !slow.is_empty() {
             println!("measured again on their own: {}\n", slow.join(", "));
@@ -150,10 +153,14 @@ pub fn run(args: RegressArgs) -> Result<()> {
             }
         }
         let hash_diffs = check_hashes(&hashes, &run.log_hashes, &opts)?;
-        if !diffs.is_empty() || hash_diffs > 0 {
+        for e in &not_repeated {
+            println!("not repeatable: {e}");
+        }
+        if !diffs.is_empty() || hash_diffs > 0 || !not_repeated.is_empty() {
             bail!(
-                "regression check failed: {} metric difference(s), {hash_diffs} golden hash difference(s)",
-                diffs.len()
+                "regression check failed: {} metric difference(s), {hash_diffs} golden hash difference(s), {} case(s) not repeatable",
+                diffs.len(),
+                not_repeated.len()
             );
         }
     }
