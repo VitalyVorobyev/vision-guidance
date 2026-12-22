@@ -48,11 +48,11 @@ export function staticCameraScenario(
   return meta?.experiment === "G8" || slug.startsWith("g8_");
 }
 
-/** Family of a scenario config being edited. */
-export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach">): RunFamily {
-  if (cfg.id.startsWith("g7_") || cfg.id.startsWith("g8_")) return "object_follow";
-  if (cfg.pose_reach != null) return "pose_reach";
-  return cfg.id.startsWith("e5_") ? "laser" : "contour";
+/** Family of a scenario config being edited: the runner the server picks (`vg_eval::runner_kind`). */
+export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach" | "object_follow">): RunFamily {
+  if (cfg.object_follow != null) return "object_follow";
+  if (cfg.id.startsWith("e5_")) return "laser";
+  return cfg.pose_reach != null ? "pose_reach" : "contour";
 }
 
 /** Family of a computed run, from what the server put in it. */

@@ -60,6 +60,19 @@ describe("the Editor's Scene section", () => {
     expect(html).toContain("own motion");
   });
 
+  it("offers the seam for a laser scenario, by its ID as the server does", () => {
+    const seam = scene({
+      ...planar,
+      id: "e5_tilted_plane_laser",
+      surface_3d: { kind: "lap_joint_seam", origin_world_m: [0, 0, 0], tilt_x_deg: 7, tilt_y_deg: -8, seam_half_length_m: 0.14, step_height_m: 0.004 },
+    });
+    expect(seam).toContain("Step height");
+    expect(seam).not.toContain("Workpiece shape");
+    const unnamed = scene({ ...planar, id: "e5_tilted_plane_laser" });
+    expect(unnamed).toContain("names no surface");
+    expect(unnamed).not.toContain("Workpiece shape");
+  });
+
   it("offers the shape for planar scenarios and only the plane for pose reach", () => {
     const flat = scene(planar);
     for (const shown of ["Workpiece shape", "Part X", "Elevation", "Step shift"]) expect(flat).toContain(shown);
