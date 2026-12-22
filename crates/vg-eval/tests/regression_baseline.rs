@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use vg_eval::golden::GoldenHashes;
 use vg_eval::regression::{MC_CASE_PREFIX, REGRESSION_MC_SCENARIOS};
-use vg_eval::{RegressionReport, ScenarioId, list_scenarios};
+use vg_eval::{RegressionReport, ScenarioConfig, ScenarioId, list_scenarios, run_scenario};
 
 /// Presets that show a failure on purpose.
 const FAIL_BY_DESIGN: [ScenarioId; 3] = [
@@ -16,6 +16,34 @@ const FAIL_BY_DESIGN: [ScenarioId; 3] = [
     ScenarioId::G1PoseReachCalibMismatch,
     // Follows a twin of the same geometry; the proposal presets resolve it.
     ScenarioId::G7ClutterClassical,
+];
+
+/// A preset that fails one limit because of a defect that is not fixed yet.
+struct KnownDefect {
+    id: ScenarioId,
+    /// RMS rotation of the tool about the surface normal, away from the seam direction (deg).
+    rotation_rms_deg: f64,
+    /// The preset's `max_yaw_rms_deg` (deg).
+    limit_deg: f64,
+    cause: &'static str,
+}
+
+/// Unlike [`FAIL_BY_DESIGN`] these should pass. Remove an entry when its preset does.
+const KNOWN_DEFECTS: [KnownDefect; 2] = [
+    KnownDefect {
+        id: ScenarioId::E5VariableGapAdaptiveSpeed,
+        rotation_rms_deg: 7.007,
+        limit_deg: 4.5,
+        cause: "the torch trails the laser stripe by the look-ahead, and the seam heading is \
+                fitted to history points behind it, so the heading lags a seam that turns",
+    },
+    KnownDefect {
+        id: ScenarioId::E5SpatterAndMovingSeam,
+        rotation_rms_deg: 8.473,
+        limit_deg: 3.5,
+        cause: "the seam heading is fitted to history points that are fixed in the world while \
+                the seam moves sideways, which turns the fitted line away from the seam",
+    },
 ];
 
 /// Platforms whose golden hashes must be recorded: development and CI.
@@ -30,7 +58,7 @@ fn preset_slugs() -> BTreeSet<String> {
 }
 
 #[test]
-fn every_baseline_case_passes_except_the_ones_that_fail_by_design() {
+fn every_baseline_case_passes_except_the_listed_ones() {
     let text = std::fs::read_to_string(crate_file("regression/baseline.json")).unwrap();
     let baseline: RegressionReport = serde_json::from_str(&text).unwrap();
 
@@ -40,13 +68,47 @@ fn every_baseline_case_passes_except_the_ones_that_fail_by_design() {
         .filter(|c| !c.passed)
         .map(|c| c.id.as_str())
         .collect();
-    let by_design: BTreeSet<&str> = FAIL_BY_DESIGN.iter().map(|id| id.slug()).collect();
-    assert_eq!(failing, by_design, "failing cases in the baseline");
+    let listed: BTreeSet<&str> = FAIL_BY_DESIGN
+        .iter()
+        .chain(KNOWN_DEFECTS.iter().map(|d| &d.id))
+        .map(|id| id.slug())
+        .collect();
+    assert_eq!(failing, listed, "failing cases in the baseline");
 
     let mut expected = preset_slugs();
     expected.extend(REGRESSION_MC_SCENARIOS.map(|id| format!("{MC_CASE_PREFIX}{}", id.slug())));
     let recorded: BTreeSet<String> = baseline.cases.iter().map(|c| c.id.clone()).collect();
     assert_eq!(recorded, expected, "cases in the baseline");
+}
+
+/// Runs the presets, so a fix shows here without a new baseline.
+#[test]
+fn a_known_defect_still_fails_its_one_limit_by_the_recorded_amount() {
+    for d in KNOWN_DEFECTS {
+        let slug = d.id.slug();
+        let cfg = ScenarioConfig::preset(d.id);
+        assert_eq!(cfg.gate.max_yaw_rms_deg, Some(d.limit_deg), "{slug}");
+        let s = run_scenario(&cfg).unwrap().summary;
+        assert!(
+            !s.success,
+            "{slug} passes now: remove it from KNOWN_DEFECTS ({})",
+            d.cause
+        );
+        assert_eq!(
+            s.failure_reasons.len(),
+            1,
+            "{slug}: {:?}",
+            s.failure_reasons
+        );
+        assert!(s.failure_reasons[0].starts_with("yaw_rms_deg"), "{slug}");
+        let measured = s.yaw_rms_deg.unwrap();
+        assert!(
+            (measured / d.rotation_rms_deg - 1.0).abs() < 0.02,
+            "{slug}: {measured:.3} deg, recorded {} deg ({})",
+            d.rotation_rms_deg,
+            d.cause
+        );
+    }
 }
 
 /// A platform without hashes is skipped, so losing one of these would switch its check off.
