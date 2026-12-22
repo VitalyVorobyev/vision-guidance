@@ -32,7 +32,7 @@ export function RenderSection({ draft, update }: SectionProps) {
             value={draft.render.shading}
             options={[
               { value: "lit", label: "Lit cell (ADR 0012)" },
-              { value: "flat", label: "Flat 2-level" },
+              { value: "flat", label: "Flat 2-level", disabled: draft.object_follow != null },
               { value: "photometric", label: "Photometric (SI)" },
             ]}
             onValueChange={(v) =>

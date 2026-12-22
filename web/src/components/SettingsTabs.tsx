@@ -423,7 +423,7 @@ export function SetupTab() {
         {isObjectFollow ? (
           <p className="text-[11px] leading-snug text-fg-muted">
             The object's 6-DoF motion, the occluder and the camera timing are part of the scenario.
-            Edit them as JSON in the Scenario Editor.
+            Edit them in the Scenario Editor (the occluder in its JSON section).
           </p>
         ) : isPoseReach ? (
           <div className="flex flex-col gap-2">
