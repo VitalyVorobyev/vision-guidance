@@ -116,7 +116,7 @@ pub fn resolve_initial_scene(
             * Isometry3::translation(origin[0], origin[1], origin[2])
             * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0)
             * Isometry3::translation(-origin[0], -origin[1], -origin[2]);
-        let desired_cam_start = initial_wrist_camera_pose(cfg, &surf, &panel_delta_0);
+        let desired_cam_start = initial_wrist_camera_pose(cfg, &surf);
         let base_se3_tool0 =
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
         let q0 = match cell

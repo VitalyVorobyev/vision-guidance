@@ -98,13 +98,15 @@ pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Is
     world_se3_origin * local * world_se3_origin.inverse()
 }
 
-/// Compute initial wrist camera pose at `t = 0` honoring sensor mode, search offsets, and
-/// trailing tool look-ahead.
+/// Initial wrist camera pose at `t = 0`: over the seam start of the drawing, with the
+/// configured search offset and the look-ahead of the trailing tool.
+///
+/// `surface` is the panel as drawn. Where it really lies (`panel_pose_offset_mm_deg` and the
+/// object motion) is not an input: the run has to find that out with its sensors.
 #[must_use]
 pub(crate) fn initial_wrist_camera_pose(
     cfg: &ScenarioConfig,
     surface: &Surface3D,
-    world_se3_surface_delta_0: &Isometry3<f64>,
 ) -> Isometry3<f64> {
     let u_start = if cfg.laser.control.adaptive_speed_enabled {
         -0.085_f64
@@ -112,22 +114,19 @@ pub(crate) fn initial_wrist_camera_pose(
         -0.055_f64
     };
     let f0_raw = surface.eval_seam(u_start);
-    let p_raw = Vector3::from_row_slice(&f0_raw.point_world_m);
-    let t_raw = Vector3::from_row_slice(&f0_raw.tangent_world);
-    let n_raw = Vector3::from_row_slice(&f0_raw.normal_world);
+    let p0 = Vector3::from_row_slice(&f0_raw.point_world_m);
+    let t0 = Vector3::from_row_slice(&f0_raw.tangent_world);
+    let n0 = Vector3::from_row_slice(&f0_raw.normal_world);
     let standoff = cfg.laser.control.desired_standoff_m;
 
     if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
-        // Park at nominal table seam start, blind to `panel_pose_offset_mm_deg`.
+        // Park right over the drawn seam start: the overhead view gives the approach target.
         return Isometry3::from_parts(
-            Translation3::from(p_raw + n_raw * standoff),
-            desired_surface_camera_rotation(t_raw, n_raw),
+            Translation3::from(p0 + n0 * standoff),
+            desired_surface_camera_rotation(t0, n0),
         );
     }
 
-    let p0 = (world_se3_surface_delta_0 * Point3::from(p_raw)).coords;
-    let t0 = (world_se3_surface_delta_0.rotation * t_raw).normalize();
-    let n0 = (world_se3_surface_delta_0.rotation * n_raw).normalize();
     let b_pos = n0.cross(&t0).normalize();
 
     let [du_mm, dv_mm, dn_mm, dyaw_deg] = cfg.laser.initial_search_offset_mm_deg;
@@ -246,8 +245,7 @@ impl LaserMode {
         surf_cfg.safety = cfg.contour.safety;
         surf_cfg.dls = cfg.contour.dls;
 
-        let desired_cam_start =
-            initial_wrist_camera_pose(cfg, &surface, &world_se3_surface_delta_0);
+        let desired_cam_start = initial_wrist_camera_pose(cfg, &surface);
         let q0 = solve_camera_ik(
             cell,
             &desired_cam_start,

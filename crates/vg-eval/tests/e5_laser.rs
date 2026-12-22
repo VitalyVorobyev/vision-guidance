@@ -76,6 +76,33 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
     );
 }
 
+/// Where the panel really lies is what the run has to find out: only the overhead-guided mode
+/// is told more than the drawing, through its images.
+#[test]
+fn e5_start_pose_does_not_depend_on_the_true_panel_pose() {
+    for mode in [
+        LaserSensorMode::WristOnly,
+        LaserSensorMode::OverheadWatchdog,
+        LaserSensorMode::OverheadGuided,
+    ] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+        cfg.laser.sensor_mode = mode;
+        cfg.duration_s = 0.2;
+        let nominal = run_laser_scenario(&cfg).unwrap().log;
+        cfg.laser.panel_pose_offset_mm_deg = [2.0, 3.0, 0.0];
+        let moved = run_laser_scenario(&cfg).unwrap().log;
+        assert_eq!(
+            nominal.steps[0].q, moved.steps[0].q,
+            "{mode:?}: the start pose follows the hidden panel offset"
+        );
+        let shift = moved.steps[0].error.cross_track_mm - nominal.steps[0].error.cross_track_mm;
+        assert!(
+            (shift.abs() - 3.0).abs() < 0.2,
+            "{mode:?}: a 3 mm lateral offset must show as a start error, got {shift:.3} mm"
+        );
+    }
+}
+
 /// Standard deviation of the grey values of `image`.
 fn grey_std(image: &vision_metrology::Image<u8>) -> f64 {
     let v: Vec<f64> = image.data().iter().map(|&p| f64::from(p)).collect();
