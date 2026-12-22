@@ -148,7 +148,13 @@ impl IbvsController {
         let ltl = l_mat.transpose() * &l_mat;
         let damped = ltl + DMatrix::<f64>::identity(6, 6) * self.cfg.interaction_damping.powi(2);
         let rhs = l_mat.transpose() * &err_vec * (-self.cfg.gain);
-        let v_cam_vec = damped.lu().solve(&rhs).unwrap_or_else(|| DVector::zeros(6));
+        let Some(v_cam_vec) = damped.lu().solve(&rhs) else {
+            return Ok(DlsVelocityResolver::zero_command(
+                dof,
+                ControllerStatus::Hold,
+                "interaction matrix is singular",
+            ));
+        };
 
         let px_rms = (px_sq_sum / (2 * n) as f64).sqrt();
         let status = if px_rms <= self.cfg.converge_pixel_rms {

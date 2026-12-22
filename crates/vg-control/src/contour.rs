@@ -433,7 +433,8 @@ mod tests {
             ..env
         };
         let cmd = ctrl.step(0.20, &robot, &q, &assumed, Some(&lost)).unwrap();
-        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        // The edge is far from the camera, so the correction runs at the speed limit.
+        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
         assert!(ctrl.last_step_was_predicted());
     }
 
@@ -474,7 +475,7 @@ mod tests {
         let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
         let env = edge_envelope(1, 0.0);
         let moving = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
-        assert_eq!(moving.status, ControllerStatus::Tracking);
+        assert_eq!(moving.status, ControllerStatus::LimitSaturated);
 
         // The stereo watchdog latches a stop and reports the frame as lost.
         ctrl.latch_stop("epipolar fault".to_owned());
