@@ -10,7 +10,7 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 4. Update long-term context docs in the same PR:
    - The matching file in [`docs/dev/results/`](docs/dev/results/) with measured metrics (fidelity tag, seed, N). Touch [`docs/dev/status.md`](docs/dev/status.md) only when the current state or a known limitation changes; it stays about one page and carries no change history.
    - [`docs/ROADMAP.md`](docs/ROADMAP.md) when an item's status changes. An item is `done` only if its acceptance gate is checked by code in the repository.
-   - [`docs/BACKLOG.md`](docs/BACKLOG.md) when a backlog item is fixed or found: mark the row `done` with the PR, add new defects with the next free ID, and close or open the matching GitHub issue (its title starts with the ID). New questions that need an experiment or a design decision go to [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md).
+   - [`docs/BACKLOG.md`](docs/BACKLOG.md) when a backlog item is fixed or found: delete the finished row and close its issue, or add a row with the next free ID and open an issue whose title starts with that ID. New questions that need an experiment or a design decision go to [`docs/OPEN-PROBLEMS.md`](docs/OPEN-PROBLEMS.md).
    - [`CHANGELOG.md`](CHANGELOG.md) under `[Unreleased]`.
    - [`docs/dev/system-design.md`](docs/dev/system-design.md) and a new ADR under [`docs/dev/adr/`](docs/dev/adr/) whenever crate boundaries, data schemas, or coordinate/control conventions change.
 5. Run all quality gates locally and verify they pass cleanly.
