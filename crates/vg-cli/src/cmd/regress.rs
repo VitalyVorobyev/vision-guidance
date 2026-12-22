@@ -1,21 +1,25 @@
 //! `vg-cli regress`: the performance-regression set against the committed baseline.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use vg_eval::golden::{GoldenHashes, PlatformHashes};
 use vg_eval::{
     RegressionOptions, RegressionReport, RegressionTolerance, compare_regression,
-    format_regression_markdown, run_regression,
+    format_regression_markdown, run_regression, shard_cases,
 };
 
 #[derive(Args, Debug)]
 pub struct RegressArgs {
-    /// Compare against the baseline and exit non-zero on any difference.
+    /// Compare with the baseline and the golden log hashes and exit non-zero on any
+    /// difference. Runs the single-threaded cases on all cores, so their wall times are upper
+    /// bounds; a case over its `--wall-factor` budget is measured again on its own.
     #[arg(long, conflicts_with = "bless")]
     pub check: bool,
-    /// Overwrite the baseline with this run (full runs only, release build expected).
+    /// Overwrite the baseline and this platform's golden log hashes with this run (full runs
+    /// only, release build expected).
     #[arg(long)]
     pub bless: bool,
     /// Only run cases whose id contains this substring.
@@ -24,9 +28,17 @@ pub struct RegressArgs {
     /// Skip the Monte Carlo cases.
     #[arg(long)]
     pub skip_mc: bool,
+    /// With `--check`: run only part K of N, written `K/N`. Each case is in exactly one part,
+    /// and a case missing from its part fails the check.
+    #[arg(long, value_name = "K/N", value_parser = parse_shard, requires = "check",
+          conflicts_with_all = ["filter", "skip_mc"])]
+    pub shard: Option<(usize, usize)>,
     /// Baseline file.
     #[arg(long, default_value = "crates/vg-eval/regression/baseline.json")]
     pub baseline: PathBuf,
+    /// Golden log hashes, per platform.
+    #[arg(long, default_value = "crates/vg-eval/tests/golden/log_hashes.json")]
+    pub hashes: PathBuf,
     /// Relative metric tolerance.
     #[arg(long, default_value_t = 0.02)]
     pub rel_tol: f64,
@@ -42,13 +54,21 @@ pub struct RegressArgs {
     pub out: Option<PathBuf>,
 }
 
+fn parse_shard(s: &str) -> Result<(usize, usize), String> {
+    let err = || format!("`{s}` is not of the form K/N");
+    let (k, n) = s.split_once('/').ok_or_else(err)?;
+    Ok((k.parse().map_err(|_| err())?, n.parse().map_err(|_| err())?))
+}
+
 pub fn run(args: RegressArgs) -> Result<()> {
     let RegressArgs {
         check,
         bless,
         filter,
         skip_mc,
+        shard,
         baseline,
+        hashes,
         rel_tol,
         abs_tol,
         wall_factor,
@@ -57,12 +77,47 @@ pub fn run(args: RegressArgs) -> Result<()> {
     if bless && (filter.is_some() || skip_mc) {
         bail!("--bless needs a full run (no --filter / --skip-mc)");
     }
-    let report = run_regression(&RegressionOptions {
-        filter: filter.clone(),
+    let base: Option<RegressionReport> = if check {
+        let text = fs::read_to_string(&baseline)
+            .with_context(|| format!("read baseline {}", baseline.display()))?;
+        Some(serde_json::from_str(&text)?)
+    } else {
+        None
+    };
+    let only = match (&base, shard) {
+        (Some(base), Some((k, n))) => Some(shard_cases(base, k, n)?),
+        _ => None,
+    };
+    let opts = RegressionOptions {
+        filter,
         skip_monte_carlo: skip_mc,
-    })?;
-    print!("{}", format_regression_markdown(&report));
-    let json = serde_json::to_string_pretty(&report)?;
+        only,
+        parallel: check,
+    };
+    let mut run = run_regression(&opts)?;
+    let mut diffs = Vec::new();
+    if let Some(base) = &base {
+        let tol = RegressionTolerance {
+            rel: rel_tol,
+            abs: abs_tol,
+            wall_factor,
+        };
+        diffs = compare_regression(base, &run.report, &tol, &opts);
+        let slow: Vec<String> = diffs
+            .iter()
+            .filter(|d| d.field == "wall_ms")
+            .map(|d| d.id.clone())
+            .collect();
+        for id in &slow {
+            run.remeasure(id)?;
+        }
+        if !slow.is_empty() {
+            println!("measured again on their own: {}\n", slow.join(", "));
+            diffs = compare_regression(base, &run.report, &tol, &opts);
+        }
+    }
+    print!("{}", format_regression_markdown(&run.report));
+    let json = serde_json::to_string_pretty(&run.report)?;
     if let Some(path) = out {
         fs::write(&path, format!("{json}\n"))?;
         println!("wrote {}", path.display());
@@ -73,22 +128,17 @@ pub fn run(args: RegressArgs) -> Result<()> {
         }
         fs::write(&baseline, format!("{json}\n"))?;
         println!("blessed {}", baseline.display());
+        GoldenHashes::load(&hashes)?.bless(&hashes, run.log_hashes)?;
+        println!(
+            "blessed {} for {}",
+            hashes.display(),
+            GoldenHashes::platform_key()
+        );
     } else if check {
-        let base: RegressionReport = serde_json::from_str(
-            &fs::read_to_string(&baseline)
-                .with_context(|| format!("read baseline {}", baseline.display()))?,
-        )?;
-        let tol = RegressionTolerance {
-            rel: rel_tol,
-            abs: abs_tol,
-            wall_factor,
-        };
-        let full = filter.is_none() && !skip_mc;
-        let diffs = compare_regression(&base, &report, &tol, full);
         if diffs.is_empty() {
             println!(
                 "\nregression check: {} cases match the baseline",
-                report.cases.len()
+                run.report.cases.len()
             );
         } else {
             println!("\n| Case | Field | Baseline | Current |\n|---|---|---:|---:|");
@@ -98,8 +148,41 @@ pub fn run(args: RegressArgs) -> Result<()> {
                     d.id, d.field, d.baseline, d.current
                 );
             }
-            bail!("regression check failed: {} difference(s)", diffs.len());
+        }
+        let hash_diffs = check_hashes(&hashes, &run.log_hashes, &opts)?;
+        if !diffs.is_empty() || hash_diffs > 0 {
+            bail!(
+                "regression check failed: {} metric difference(s), {hash_diffs} golden hash difference(s)",
+                diffs.len()
+            );
         }
     }
     Ok(())
+}
+
+/// Compare the golden log hashes of a run with the recorded ones and return the number of
+/// differences. The measured values are printed when they differ or when none are recorded for
+/// this platform, so that they can be copied into the file.
+fn check_hashes(path: &Path, current: &PlatformHashes, opts: &RegressionOptions) -> Result<usize> {
+    if current.is_empty() {
+        return Ok(0); // only Monte Carlo cases ran
+    }
+    let key = GoldenHashes::platform_key();
+    let diffs = GoldenHashes::load(path)?.compare(current, |slug| opts.selects(slug));
+    match &diffs {
+        None => println!("golden log hashes: none recorded for {key}, skipped"),
+        Some(d) if d.is_empty() => {
+            println!(
+                "golden log hashes: {} presets match on {key}",
+                current.len()
+            );
+            return Ok(0);
+        }
+        Some(d) => println!("golden log hashes changed on {key}:\n{}", d.join("\n")),
+    }
+    println!(
+        "measured hashes for \"{key}\":\n{}",
+        serde_json::to_string_pretty(current)?
+    );
+    Ok(diffs.map_or(0, |d| d.len()))
 }
