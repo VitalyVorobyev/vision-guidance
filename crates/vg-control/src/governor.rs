@@ -60,7 +60,9 @@ pub struct BoundMpcOutput {
     pub speed_scale: f64,
 }
 
-/// Receding-horizon corridor-bounded tangential speed and anti-windup integral governor.
+/// Tangential speed governor: takes the fastest of a fixed list of speed scales whose predicted
+/// lateral and yaw errors stay in the corridor, else the slowest. Also applies a bounded integral
+/// action on the lateral error.
 #[derive(Clone, Debug)]
 pub struct BoundMpcGovernor {
     cfg: BoundMpcConfig,
