@@ -1,8 +1,8 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
-import { Field, NumberInput, Section, Switch } from "@vitavision/ui";
+import { Field, Section, Switch } from "@vitavision/ui";
 import type { FidelityTier } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { OptionalNumberField, type SectionProps } from "./shared";
+import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
 
 export function TaskSection({ draft, update }: SectionProps) {
   const isLaser = familyFlags(configFamily(draft)).laser;
@@ -15,7 +15,9 @@ export function TaskSection({ draft, update }: SectionProps) {
               ariaLabel="Fidelity tier"
               value={draft.fidelity}
               options={[
-                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser || draft.object_follow != null },
+                // The laser runner renders the stripe whatever the tier says, and copies the tier
+                // into the log: tier A would only label a rendered run as analytical.
+                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser },
                 { value: "synthetic_image", label: "Tier B · Synthetic" },
               ]}
               onValueChange={(v) => update((c) => ({ ...c, fidelity: v }))}
@@ -23,33 +25,24 @@ export function TaskSection({ draft, update }: SectionProps) {
             />
           </Field>
           <div className="grid grid-cols-3 gap-2">
-            <Field label="Duration (s)">
-              <NumberInput
-                value={draft.duration_s}
-                min={0.2}
-                max={30}
-                step={0.2}
-                onValueChange={(v) => update((c) => ({ ...c, duration_s: v }))}
-              />
-            </Field>
-            <Field label="dt (s)">
-              <NumberInput
-                value={draft.dt_s}
-                min={0.002}
-                max={0.05}
-                step={0.002}
-                onValueChange={(v) => update((c) => ({ ...c, dt_s: v }))}
-              />
-            </Field>
-            <Field label="Seed">
-              <NumberInput
-                value={draft.seed}
-                min={0}
-                max={999999}
-                step={1}
-                onValueChange={(v) => update((c) => ({ ...c, seed: Math.max(0, Math.round(v)) }))}
-              />
-            </Field>
+            <NumberField
+              label="Duration (s)"
+              value={draft.duration_s}
+              step={0.2}
+              onChange={(v) => update((c) => ({ ...c, duration_s: v }))}
+            />
+            <NumberField
+              label="dt (s)"
+              value={draft.dt_s}
+              step={0.002}
+              onChange={(v) => update((c) => ({ ...c, dt_s: v }))}
+            />
+            <NumberField
+              label="Seed"
+              value={draft.seed}
+              step={1}
+              onChange={(v) => update((c) => ({ ...c, seed: v }))}
+            />
           </div>
         </div>
       </Section>
@@ -59,9 +52,8 @@ export function TaskSection({ draft, update }: SectionProps) {
           <OptionalNumberField
             label="Max cross-track RMS (mm)"
             value={draft.gate.max_cross_track_rms_mm}
-            min={0.1}
-            max={25}
             step={0.1}
+            start={0.2}
             onChange={(v) =>
               update((c) => ({ ...c, gate: { ...c.gate, max_cross_track_rms_mm: v } }))
             }
@@ -69,17 +61,15 @@ export function TaskSection({ draft, update }: SectionProps) {
           <OptionalNumberField
             label={isLaser ? "Max normal error RMS (°)" : "Max yaw RMS (°)"}
             value={draft.gate.max_yaw_rms_deg}
-            min={0.1}
-            max={30}
             step={0.2}
+            start={0.3}
             onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_yaw_rms_deg: v } }))}
           />
           <OptionalNumberField
             label="Max standoff RMS (mm)"
             value={draft.gate.max_standoff_rms_mm ?? null}
-            min={0.1}
-            max={25}
             step={0.1}
+            start={0.2}
             onChange={(v) =>
               update((c) => ({ ...c, gate: { ...c.gate, max_standoff_rms_mm: v } }))
             }
@@ -88,9 +78,8 @@ export function TaskSection({ draft, update }: SectionProps) {
           <OptionalNumberField
             label="Max final pos error (mm)"
             value={draft.gate.max_final_pos_mm}
-            min={0.1}
-            max={25}
             step={0.1}
+            start={0.2}
             onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_final_pos_mm: v } }))}
           />
           <Switch

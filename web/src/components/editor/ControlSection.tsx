@@ -1,8 +1,8 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
-import { Field, NumberInput, Section, Slider, Switch } from "@vitavision/ui";
+import { Field, Section, Switch } from "@vitavision/ui";
 import type { ControllerMode, ExternalPriorMode } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { defaultLaserConfig, type SectionProps } from "./shared";
+import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
 
 const CONTROLLER_CHOICES: { value: ControllerMode; label: string }[] = [
   { value: "contour_closed_loop", label: "Contour feedback" },
@@ -61,94 +61,91 @@ export function ControlSection({ draft, update }: SectionProps) {
                 />
               )}
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Speed">
-                  <Slider
-                    value={Math.round(draft.contour.nominal_speed_m_s * 1000)}
-                    min={15}
-                    max={100}
-                    step={5}
-                    readout={`${Math.round(draft.contour.nominal_speed_m_s * 1000)} mm/s`}
-                    onValueChange={(v) =>
-                      update((c) => ({
-                        ...c,
-                        contour: { ...c.contour, nominal_speed_m_s: v / 1000 },
-                      }))
-                    }
-                  />
-                </Field>
-                <Field label="Stand-off">
-                  <Slider
-                    value={Math.round(draft.contour.desired_standoff_m * 1000)}
-                    min={180}
-                    max={550}
-                    step={10}
-                    readout={`${Math.round(draft.contour.desired_standoff_m * 1000)} mm`}
-                    onValueChange={(v) =>
-                      update((c) => ({
-                        ...c,
-                        contour: { ...c.contour, desired_standoff_m: v / 1000 },
-                      }))
-                    }
-                  />
-                </Field>
-                <Field label="Lateral gain">
-                  <Slider
-                    value={draft.contour.gain_lateral}
-                    min={0.5}
-                    max={10}
-                    step={0.5}
-                    readout={`${draft.contour.gain_lateral.toFixed(1)} /s`}
-                    onValueChange={(v) =>
-                      update((c) => ({ ...c, contour: { ...c.contour, gain_lateral: v } }))
-                    }
-                  />
-                </Field>
-                <Field label="Yaw gain">
-                  <Slider
-                    value={draft.contour.gain_yaw}
-                    min={0.5}
-                    max={10}
-                    step={0.5}
-                    readout={`${draft.contour.gain_yaw.toFixed(1)} /s`}
-                    onValueChange={(v) =>
-                      update((c) => ({ ...c, contour: { ...c.contour, gain_yaw: v } }))
-                    }
-                  />
-                </Field>
+                <RangeField
+                  label="Speed"
+                  value={draft.contour.nominal_speed_m_s}
+                  scale={1000}
+                  min={15}
+                  max={100}
+                  step={5}
+                  unit="mm/s"
+                  onChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      contour: { ...c.contour, nominal_speed_m_s: v },
+                    }))
+                  }
+                />
+                <RangeField
+                  label="Stand-off"
+                  value={draft.contour.desired_standoff_m}
+                  scale={1000}
+                  min={180}
+                  max={550}
+                  step={10}
+                  unit="mm"
+                  onChange={(v) =>
+                    update((c) => ({
+                      ...c,
+                      contour: { ...c.contour, desired_standoff_m: v },
+                    }))
+                  }
+                />
+                <RangeField
+                  label="Lateral gain"
+                  value={draft.contour.gain_lateral}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  unit="/s"
+                  onChange={(v) =>
+                    update((c) => ({ ...c, contour: { ...c.contour, gain_lateral: v } }))
+                  }
+                />
+                <RangeField
+                  label="Yaw gain"
+                  value={draft.contour.gain_yaw}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  unit="/s"
+                  onChange={(v) =>
+                    update((c) => ({ ...c, contour: { ...c.contour, gain_yaw: v } }))
+                  }
+                />
               </div>
               {isLaser && (
                 <div className="flex flex-col gap-3 border-t border-line pt-2">
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label="Tool look-ahead">
-                      <Slider
-                        value={Math.round((draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m * 1000)}
-                        min={0}
-                        max={40}
-                        step={2}
-                        readout={`${Math.round((draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m * 1000)} mm`}
-                        onValueChange={(v) =>
-                          update((c) => {
-                            const l = defaultLaserConfig(c);
-                            return { ...c, laser: { ...l, control: { ...l.control, tool_lookahead_m: v / 1000 } } };
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="Watchdog px limit">
-                      <Slider
-                        value={(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px}
-                        min={1}
-                        max={10}
-                        step={0.5}
-                        readout={`${(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px.toFixed(1)} px`}
-                        onValueChange={(v) =>
-                          update((c) => {
-                            const l = defaultLaserConfig(c);
-                            return { ...c, laser: { ...l, control: { ...l.control, watchdog_max_residual_px: v } } };
-                          })
-                        }
-                      />
-                    </Field>
+                    <RangeField
+                      label="Tool look-ahead"
+                      value={(draft.laser ?? defaultLaserConfig(draft)).control.tool_lookahead_m}
+                      scale={1000}
+                      min={0}
+                      max={40}
+                      step={2}
+                      unit="mm"
+                      onChange={(v) =>
+                        update((c) => {
+                          const l = defaultLaserConfig(c);
+                          return { ...c, laser: { ...l, control: { ...l.control, tool_lookahead_m: v } } };
+                        })
+                      }
+                    />
+                    <RangeField
+                      label="Watchdog px limit"
+                      value={(draft.laser ?? defaultLaserConfig(draft)).control.watchdog_max_residual_px}
+                      min={1}
+                      max={10}
+                      step={0.5}
+                      unit="px"
+                      onChange={(v) =>
+                        update((c) => {
+                          const l = defaultLaserConfig(c);
+                          return { ...c, laser: { ...l, control: { ...l.control, watchdog_max_residual_px: v } } };
+                        })
+                      }
+                    />
                   </div>
                   <Switch
                     checked={(draft.laser ?? defaultLaserConfig(draft)).control.adaptive_speed_enabled}
@@ -214,56 +211,53 @@ export function ControlSection({ draft, update }: SectionProps) {
 
       <Section title="Actuator Limits & Lag">
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Velocity scale">
-            <Slider
-              value={Math.round(draft.actuator.velocity_scale * 100)}
-              min={10}
-              max={100}
-              step={5}
-              readout={`${Math.round(draft.actuator.velocity_scale * 100)}%`}
-              onValueChange={(v) =>
-                update((c) => ({ ...c, actuator: { ...c.actuator, velocity_scale: v / 100 } }))
-              }
-            />
-          </Field>
-          <Field label="Accel scale">
-            <Slider
-              value={Math.round(draft.actuator.accel_scale * 100)}
-              min={10}
-              max={100}
-              step={5}
-              readout={`${Math.round(draft.actuator.accel_scale * 100)}%`}
-              onValueChange={(v) =>
-                update((c) => ({ ...c, actuator: { ...c.actuator, accel_scale: v / 100 } }))
-              }
-            />
-          </Field>
-          <Field label="Servo lag τ">
-            <Slider
-              value={Math.round(draft.actuator.tau_servo_s * 1000)}
-              min={0}
-              max={120}
-              step={5}
-              readout={`${Math.round(draft.actuator.tau_servo_s * 1000)} ms`}
-              onValueChange={(v) =>
-                update((c) => ({ ...c, actuator: { ...c.actuator, tau_servo_s: v / 1000 } }))
-              }
-            />
-          </Field>
-          <Field label="Cmd delay (steps)">
-            <NumberInput
-              value={draft.actuator.command_delay_steps}
-              min={0}
-              max={10}
-              step={1}
-              onValueChange={(v) =>
-                update((c) => ({
-                  ...c,
-                  actuator: { ...c.actuator, command_delay_steps: Math.max(0, Math.round(v)) },
-                }))
-              }
-            />
-          </Field>
+          <RangeField
+            label="Velocity scale"
+            value={draft.actuator.velocity_scale}
+            scale={100}
+            min={10}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={(v) =>
+              update((c) => ({ ...c, actuator: { ...c.actuator, velocity_scale: v } }))
+            }
+          />
+          <RangeField
+            label="Accel scale"
+            value={draft.actuator.accel_scale}
+            scale={100}
+            min={10}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={(v) =>
+              update((c) => ({ ...c, actuator: { ...c.actuator, accel_scale: v } }))
+            }
+          />
+          <RangeField
+            label="Servo lag τ"
+            value={draft.actuator.tau_servo_s}
+            scale={1000}
+            min={0}
+            max={120}
+            step={5}
+            unit="ms"
+            onChange={(v) =>
+              update((c) => ({ ...c, actuator: { ...c.actuator, tau_servo_s: v } }))
+            }
+          />
+          <NumberField
+            label="Cmd delay (steps)"
+            value={draft.actuator.command_delay_steps}
+            step={1}
+            onChange={(v) =>
+              update((c) => ({
+                ...c,
+                actuator: { ...c.actuator, command_delay_steps: v },
+              }))
+            }
+          />
         </div>
       </Section>
     </div>

@@ -1,6 +1,6 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
-import type { SectionProps } from "./shared";
-import { Badge, Field, Section, Slider, Switch } from "@vitavision/ui";
+import { RangeField, type SectionProps } from "./shared";
+import { Badge, Field, Section, Switch } from "@vitavision/ui";
 import type { PhotometricConfig, PhotometricLightRig, PhotometricMaterialPreset, PhotometricPolarization } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
 
@@ -32,7 +32,7 @@ export function RenderSection({ draft, update }: SectionProps) {
             value={draft.render.shading}
             options={[
               { value: "lit", label: "Lit cell (ADR 0012)" },
-              { value: "flat", label: "Flat 2-level", disabled: draft.object_follow != null },
+              { value: "flat", label: "Flat 2-level" },
               { value: "photometric", label: "Photometric (SI)" },
             ]}
             onValueChange={(v) =>
@@ -110,36 +110,33 @@ export function RenderSection({ draft, update }: SectionProps) {
                 />
               </Field>
               <div className="grid grid-cols-3 gap-2">
-                <Field label="Power">
-                  <Slider
-                    value={pm.total_optical_power_w}
-                    min={2}
-                    max={60}
-                    step={1}
-                    readout={`${pm.total_optical_power_w.toFixed(0)} W`}
-                    onValueChange={(v) => updatePm({ total_optical_power_w: v })}
-                  />
-                </Field>
-                <Field label="Exposure">
-                  <Slider
-                    value={pm.exposure_ms}
-                    min={0.5}
-                    max={15}
-                    step={0.5}
-                    readout={`${pm.exposure_ms.toFixed(1)} ms`}
-                    onValueChange={(v) => updatePm({ exposure_ms: v })}
-                  />
-                </Field>
-                <Field label="f-number">
-                  <Slider
-                    value={pm.f_number}
-                    min={1.4}
-                    max={11}
-                    step={0.2}
-                    readout={`f/${pm.f_number.toFixed(1)}`}
-                    onValueChange={(v) => updatePm({ f_number: v })}
-                  />
-                </Field>
+                <RangeField
+                  label="Power"
+                  value={pm.total_optical_power_w}
+                  min={2}
+                  max={60}
+                  step={1}
+                  unit="W"
+                  onChange={(v) => updatePm({ total_optical_power_w: v })}
+                />
+                <RangeField
+                  label="Exposure"
+                  value={pm.exposure_ms}
+                  min={0.5}
+                  max={15}
+                  step={0.5}
+                  unit="ms"
+                  onChange={(v) => updatePm({ exposure_ms: v })}
+                />
+                <RangeField
+                  label="f-number"
+                  value={pm.f_number}
+                  min={1.4}
+                  max={11}
+                  step={0.2}
+                  unit=""
+                  onChange={(v) => updatePm({ f_number: v })}
+                />
               </div>
               <div className="flex flex-wrap gap-3 pt-1">
                 <Switch
@@ -162,56 +159,52 @@ export function RenderSection({ draft, update }: SectionProps) {
           );
         })()}
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Readout noise">
-            <Slider
-              value={draft.render.noise_std_dn}
-              min={0}
-              max={12}
-              step={0.5}
-              readout={`${draft.render.noise_std_dn.toFixed(1)} DN`}
-              onValueChange={(v) =>
-                update((c) => ({ ...c, render: { ...c.render, noise_std_dn: v } }))
-              }
-            />
-          </Field>
-          <Field label="Part albedo (fg)">
-            <Slider
-              value={draft.render.fg_dn}
-              min={70}
-              max={240}
-              step={4}
-              readout={`${Math.round(draft.render.fg_dn)} DN`}
-              onValueChange={(v) =>
-                update((c) => ({ ...c, render: { ...c.render, fg_dn: v } }))
-              }
-            />
-          </Field>
+          <RangeField
+            label="Readout noise"
+            value={draft.render.noise_std_dn}
+            min={0}
+            max={12}
+            step={0.5}
+            unit="DN"
+            onChange={(v) =>
+              update((c) => ({ ...c, render: { ...c.render, noise_std_dn: v } }))
+            }
+          />
+          <RangeField
+            label="Part albedo (fg)"
+            value={draft.render.fg_dn}
+            min={70}
+            max={240}
+            step={4}
+            unit="DN"
+            onChange={(v) =>
+              update((c) => ({ ...c, render: { ...c.render, fg_dn: v } }))
+            }
+          />
           {!isLaser && (
             <>
-              <Field label="Fg texture">
-                <Slider
-                  value={draft.render.fg_texture_amp_dn}
-                  min={0}
-                  max={60}
-                  step={2}
-                  readout={`${Math.round(draft.render.fg_texture_amp_dn)} DN`}
-                  onValueChange={(v) =>
-                    update((c) => ({ ...c, render: { ...c.render, fg_texture_amp_dn: v } }))
-                  }
-                />
-              </Field>
-              <Field label="Bg clutter">
-                <Slider
-                  value={draft.render.bg_texture_amp_dn}
-                  min={0}
-                  max={60}
-                  step={2}
-                  readout={`${Math.round(draft.render.bg_texture_amp_dn)} DN`}
-                  onValueChange={(v) =>
-                    update((c) => ({ ...c, render: { ...c.render, bg_texture_amp_dn: v } }))
-                  }
-                />
-              </Field>
+              <RangeField
+                label="Fg texture"
+                value={draft.render.fg_texture_amp_dn}
+                min={0}
+                max={60}
+                step={2}
+                unit="DN"
+                onChange={(v) =>
+                  update((c) => ({ ...c, render: { ...c.render, fg_texture_amp_dn: v } }))
+                }
+              />
+              <RangeField
+                label="Bg clutter"
+                value={draft.render.bg_texture_amp_dn}
+                min={0}
+                max={60}
+                step={2}
+                unit="DN"
+                onChange={(v) =>
+                  update((c) => ({ ...c, render: { ...c.render, bg_texture_amp_dn: v } }))
+                }
+              />
             </>
           )}
         </div>

@@ -1,7 +1,7 @@
-import { Field, NumberInput, Section } from "@vitavision/ui";
+import { Section } from "@vitavision/ui";
 import type { StereoCalibrationMismatch, StereoRigMode } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { defaultStereoMismatch, type SectionProps } from "./shared";
+import { NumberField, defaultStereoMismatch, type SectionProps } from "./shared";
 
 const STEREO_RIG_CHOICES: { value: StereoRigMode; label: string }[] = [
   { value: "mono", label: "Mono" },
@@ -10,11 +10,11 @@ const STEREO_RIG_CHOICES: { value: StereoRigMode; label: string }[] = [
   { value: "dual_stereo", label: "Dual" },
 ];
 
-const STEREO_MISMATCH_FIELDS: { key: keyof StereoCalibrationMismatch; label: string; limit: number }[] = [
-  { key: "eih_baseline_mm", label: "Wrist baseline err (mm)", limit: 10 },
-  { key: "eih_pitch_deg", label: "Wrist pitch drift (°)", limit: 5 },
-  { key: "eih_vergence_deg", label: "Wrist vergence err (°)", limit: 5 },
-  { key: "ext_pitch_deg", label: "Ceiling pitch drift (°)", limit: 5 },
+const STEREO_MISMATCH_FIELDS: { key: keyof StereoCalibrationMismatch; label: string }[] = [
+  { key: "eih_baseline_mm", label: "Wrist baseline err (mm)" },
+  { key: "eih_pitch_deg", label: "Wrist pitch drift (°)" },
+  { key: "eih_vergence_deg", label: "Wrist vergence err (°)" },
+  { key: "ext_pitch_deg", label: "Ceiling pitch drift (°)" },
 ];
 
 export function StereoRigSection({ draft, update }: SectionProps) {
@@ -33,21 +33,19 @@ export function StereoRigSection({ draft, update }: SectionProps) {
         />
         {stereoMode !== "mono" && (
           <div className="grid grid-cols-2 gap-2">
-            {STEREO_MISMATCH_FIELDS.map(({ key, label, limit }) => (
-              <Field key={key} label={label}>
-                <NumberInput
-                  value={stMismatch[key]}
-                  min={-limit}
-                  max={limit}
-                  step={0.1}
-                  onValueChange={(v) =>
-                    update((c) => ({
-                      ...c,
-                      stereo_mismatch: { ...defaultStereoMismatch(c), [key]: v },
-                    }))
-                  }
-                />
-              </Field>
+            {STEREO_MISMATCH_FIELDS.map(({ key, label }) => (
+              <NumberField
+                key={key}
+                label={label}
+                value={stMismatch[key]}
+                step={0.1}
+                onChange={(v) =>
+                  update((c) => ({
+                    ...c,
+                    stereo_mismatch: { ...defaultStereoMismatch(c), [key]: v },
+                  }))
+                }
+              />
             ))}
           </div>
         )}
