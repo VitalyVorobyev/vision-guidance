@@ -71,9 +71,21 @@ export function TaskSection({ draft, update }: SectionProps) {
               update((c) => ({ ...c, gate: { ...c.gate, max_cross_track_rms_mm: v } }))
             }
           />
+          {runnerReads(draft).normalGate && (
+            <OptionalNumberField
+              label="Max normal error RMS (°)"
+              value={draft.gate.max_normal_rms_deg ?? null}
+              step={0.2}
+              start={0.3}
+              onChange={(v) =>
+                update((c) => ({ ...c, gate: { ...c.gate, max_normal_rms_deg: v } }))
+              }
+              tip="Angle between the tool axis and the surface normal."
+            />
+          )}
           {runnerReads(draft).yawGate && (
             <OptionalNumberField
-              label={isLaser ? "Max normal error RMS (°)" : "Max yaw RMS (°)"}
+              label={isLaser ? "Max rotation about normal RMS (°)" : "Max yaw RMS (°)"}
               value={draft.gate.max_yaw_rms_deg}
               step={0.2}
               start={0.3}

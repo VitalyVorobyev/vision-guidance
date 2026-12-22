@@ -31,6 +31,8 @@ export interface RunnerReads {
   laserWatchdog: boolean;
   /** `gate.max_yaw_rms_deg`; a 3D part's run has no yaw error, only a full rotation error. */
   yawGate: boolean;
+  /** `gate.max_normal_rms_deg`: only a laser run measures the angle to the surface normal. */
+  normalGate: boolean;
   /** The values of `stereo_rig` that make a difference; one or none means there is no choice. */
   stereoRigs: readonly StereoRigMode[];
 }
@@ -54,6 +56,7 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     laserSearch: laser && cfg.laser?.sensor_mode !== "overhead_guided",
     laserWatchdog: laser && cfg.laser?.sensor_mode === "overhead_watchdog",
     yawGate: !object,
+    normalGate: laser,
     stereoRigs: object || !image
       ? []
       : !laser

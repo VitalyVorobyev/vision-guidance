@@ -381,6 +381,44 @@ describe("a configuration from elsewhere is read by the server first", () => {
   });
 });
 
+describe("the comparison", () => {
+  it("shows the joint coverage on its scale and a dash for what was not measured", async () => {
+    const run = (summary: object) => ({
+      log: {
+        scenario_id: "x",
+        steps: [],
+        summary: {
+          cross_track_rms_mm: 0,
+          cross_track_max_mm: 0,
+          tracking_coverage_pct: 100,
+          total_wall_time_ms: 1,
+          success: true,
+          uncertainty_coverage_95_pct: 12,
+          ...summary,
+        },
+      },
+    });
+    const compareData = {
+      baseline: run({ nees_mean: 7.657, nees_scale: "chi2_dof6", joint_coverage_95_pct: 99.6 }),
+      candidate: run({ nees_mean: 0.5 }),
+      comparison: {
+        delta_cross_track_rms_mm: 0,
+        delta_cross_track_max_mm: 0,
+        cross_track_improvement_factor: 1,
+      },
+    } as unknown as ReturnType<typeof useGuidanceStore.getState>["compareData"];
+    await act(async () => useGuidanceStore.setState({ compareData, compareError: null }));
+    await show(<ComparePanel />);
+    const row = [...page.querySelectorAll("tr")].find((r) => r.textContent!.includes("Mean NEES"))!;
+    expect([...row.querySelectorAll("td")].slice(1).map((c) => c.textContent)).toEqual([
+      "7.66 (ideal 6) / 100%",
+      "0.50 (ideal 1) / —",
+      "—",
+    ]);
+    await act(async () => useGuidanceStore.setState({ compareData: null }));
+  });
+});
+
 describe("a failure is shown where it was caused", () => {
   it("in the comparison and in the sweep", async () => {
     useGuidanceStore.setState({ compareError: ["compare says no"], sweepError: ["sweep says no"] });

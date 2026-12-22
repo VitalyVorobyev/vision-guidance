@@ -4,6 +4,7 @@ import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui"
 import { GitCompare, RefreshCw } from "lucide-react";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
+import type { RunSummary } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 
 const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
@@ -53,6 +54,15 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
     tooltip: "Compare unmodeled 3 mm / 1.5 deg hand-eye offset against nominal calibration",
   },
 ];
+
+/** Mean NEES with the mean a right covariance would give, and the joint coverage of its 95 % region. */
+function uncertaintyText(s: RunSummary): string {
+  if (s.nees_mean == null) return "—";
+  const expected = s.nees_scale === "chi2_dof6" ? 6 : 1;
+  const coverage =
+    s.joint_coverage_95_pct != null ? `${s.joint_coverage_95_pct.toFixed(0)}%` : "—";
+  return `${s.nees_mean.toFixed(2)} (ideal ${expected}) / ${coverage}`;
+}
 
 interface DeltaRow {
   key: string;
@@ -132,6 +142,18 @@ export function ComparePanel() {
         improved:
           dYaw == null ? null : dYaw < -1e-4 ? true : dYaw > 1e-4 ? false : null,
       },
+      ...(a.normal_rms_deg != null || b.normal_rms_deg != null
+        ? [
+            {
+              key: "normal_rms",
+              metric: "Normal Error RMS (deg)",
+              baseline: a.normal_rms_deg?.toFixed(3) ?? "—",
+              candidate: b.normal_rms_deg?.toFixed(3) ?? "—",
+              delta: "—",
+              improved: null,
+            },
+          ]
+        : []),
       {
         key: "cov",
         metric: "Tracking Coverage (%)",
@@ -151,16 +173,10 @@ export function ComparePanel() {
       },
       {
         key: "nees",
-        metric: "Mean NEES / 95% Cov",
-        baseline:
-          a.nees_mean != null
-            ? `${a.nees_mean.toFixed(2)} (${(a.uncertainty_coverage_95_pct ?? 0).toFixed(0)}%)`
-            : "—",
-        candidate:
-          b.nees_mean != null
-            ? `${b.nees_mean.toFixed(2)} (${(b.uncertainty_coverage_95_pct ?? 0).toFixed(0)}%)`
-            : "—",
-        delta: "calibrated",
+        metric: "Mean NEES / Joint 95% Coverage",
+        baseline: uncertaintyText(a),
+        candidate: uncertaintyText(b),
+        delta: "—",
         improved: null,
       },
     ];
