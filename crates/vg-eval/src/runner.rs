@@ -85,8 +85,13 @@ pub struct InitialSceneState {
 /// Construct the canonical preset config for `id`, populating editable geometry fields
 /// such as `surface_3d` (E5 laser) so UI editors and CLI exports expose all tunable fields.
 pub fn editable_preset(id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
-    let mut cfg = ScenarioConfig::preset(id);
-    if id.is_e5_laser() {
+    with_editable_fields(ScenarioConfig::preset(id))
+}
+
+/// `cfg` with the geometry its runner would otherwise choose written out: `surface_3d` of an
+/// E5 laser scenario that names none. The run is the same with and without it.
+pub fn with_editable_fields(mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
+    if cfg.id.is_e5_laser() && cfg.surface_3d.is_none() {
         let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
         cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.table_centre_world_m()));
     }

@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use vg_eval::{
     ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset,
-    list_scenarios,
+    list_scenarios, with_editable_fields,
 };
 
 use crate::error::{ApiError, ApiJson};
@@ -97,12 +97,14 @@ pub(crate) async fn run_response_handler(
 }
 
 /// `POST /api/read-config`: the configuration as the server reads it, with every omitted
-/// optional field at its default. Not validated: the Editor's form needs a complete
+/// optional field at its default and the geometry the runner would choose written out, as
+/// [`scenario_config_handler`] does for a preset. Not validated: the Editor's form needs a complete
 /// configuration, also one it is about to repair.
 pub(crate) async fn read_config_handler(
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
-) -> Json<ScenarioConfig> {
-    Json(req.config)
+) -> Result<Json<ScenarioConfig>, ApiError> {
+    let cfg = with_editable_fields(req.config).map_err(ApiError::internal)?;
+    Ok(Json(cfg))
 }
 
 pub(crate) async fn preview_scene_handler(
