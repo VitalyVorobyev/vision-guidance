@@ -348,6 +348,12 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
       { ...SCENARIOS["pose reach"]!, fidelity: "analytical" }, "timing.pixel_noise_std_px", [CONTOUR_FOLLOWER, NO_IMAGE],
     ],
     "contour, images": [lit(contour), "external_prior_mode.mode", [PIXELS, /^initial_offset/]],
+    "contour, wrist pair": [
+      { ...contour, stereo_rig: "wrist_stereo" }, "stereo_mismatch.eih_pitch_deg", [PIXELS, /^stereo_mismatch\.ext/],
+    ],
+    "contour, ceiling pair": [
+      { ...contour, stereo_rig: "ceiling_stereo" }, "stereo_mismatch.ext_pitch_deg", [PIXELS, /^stereo_mismatch\.eih/],
+    ],
     "contour, no images": [
       { ...contour, fidelity: "analytical" }, "contour.nominal_speed_m_s", [/^external_prior_mode/, NO_IMAGE, /^shape_preset$|^part_(elevation|tilt)/],
     ],

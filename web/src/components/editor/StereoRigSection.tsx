@@ -23,10 +23,12 @@ export function StereoRigSection({ draft, update }: SectionProps) {
   const stMismatch = defaultStereoMismatch(draft);
   const rigs = runnerReads(draft).stereoRigs;
   if (rigs.length === 0) return null;
-  // Where only the overhead pair is used, so is only its error.
-  const errors = rigs.includes("wrist_stereo")
-    ? STEREO_MISMATCH_FIELDS
-    : STEREO_MISMATCH_FIELDS.filter(({ key }) => key.startsWith("ext_"));
+  // The errors of the pairs that this run looks through.
+  const errors = STEREO_MISMATCH_FIELDS.filter(({ key }) =>
+    key.startsWith("ext_")
+      ? stereoMode !== "wrist_stereo"
+      : stereoMode !== "ceiling_stereo" && rigs.includes("wrist_stereo"),
+  );
 
   return (
     <Section title="Calibrated Stereo Rig">
