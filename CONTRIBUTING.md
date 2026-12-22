@@ -64,6 +64,7 @@ cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && 
 ```bash
 uv run --project ml --locked --with pytest --with httpx pytest ml/tests
 python3 scripts/sim_ledger.py --check
+python3 scripts/check_docs.py                            # current facts, links, length
 python3 scripts/build_workpiece_models.py --check        # tracking models are current
 python3 -m unittest discover -s scripts -p 'test_*.py'   # mesh importer core, CI path rules
 ```
