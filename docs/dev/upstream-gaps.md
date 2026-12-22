@@ -1,6 +1,6 @@
 # Audited Upstream Gaps & Coordination Notes
 
-Audit conducted 2026-12-03 against local checkouts and published registries; the `vision-metrology` gap list was re-checked against the pinned revision on 2026-12-05 when it was merged in from `docs/ECOSYSTEM.md`. **Do not modify upstream checkouts or open issues without explicit authorization.**
+Audit conducted 2026-12-03 against local checkouts and published registries; the `vision-metrology` gap list was re-checked against the pinned revision on 2026-12-05 when it was merged in from `docs/ECOSYSTEM.md`. The rules for changing a sibling repository are in [`AGENTS.md`](../../AGENTS.md#sibling-repositories).
 
 > **Pins updated 2026-12-22 (`C28`):** `etendue` `d95ad19` (after v0.4.0), `vision-metrology` 0.4.1, `vision-calibration-core` 1.5.0, `calib-light` `cd2021c` (`C29`). The gap lists below were written against the earlier revisions; only the entries marked *(0.4)* were checked again.
 
