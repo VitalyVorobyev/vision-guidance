@@ -23,6 +23,14 @@ use super::watchdog::{StereoCalibrationWatchdog, StereoWatchdogConfig};
 /// (dimensionless).
 const EYE_AGREEMENT_CHI2_2_999: f64 = 13.816;
 
+/// The two eyes disagree, and what may be behind it.
+const EYES_DISAGREE: &str = "the two eyes see the edge in different places; possible causes: \
+     stereo or hand-eye calibration, glare, a wrong plane height";
+
+/// Fraction of saturated edge stations below which glare does not explain what an eye sees
+/// (dimensionless).
+const NEGLIGIBLE_SATURATION: f64 = 0.05;
+
 /// Configuration for [`StereoEdgeTracker`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StereoEdgeConfig {
@@ -64,6 +72,8 @@ pub struct StereoEdgeTrackOutcome {
     pub status: ObservationStatus,
     /// Scalar quality score in `[0, 1]`.
     pub quality: f64,
+    /// Why the observation is `Ambiguous`, for the operator.
+    pub ambiguity: Option<&'static str>,
     /// Stereo-fused or fallback single-eye local edge observation.
     pub observation: Option<LocalEdgeObservation>,
     /// Updated arc length along the prior curve (mm).
@@ -83,6 +93,8 @@ pub struct StereoEdgeTracker {
     cfg: StereoEdgeConfig,
     watchdog: StereoCalibrationWatchdog,
     last_plane_world: Option<Isometry3<f64>>,
+    /// The eyes have agreed while their matches gave a height, so the plane height is known.
+    height_confirmed: bool,
 }
 
 impl StereoEdgeTracker {
@@ -93,6 +105,7 @@ impl StereoEdgeTracker {
             watchdog: StereoCalibrationWatchdog::new(cfg.watchdog),
             cfg,
             last_plane_world: initial_plane_world,
+            height_confirmed: false,
         }
     }
 
@@ -109,6 +122,13 @@ impl StereoEdgeTracker {
     }
 
     /// Track the local boundary in synchronized `img_left` / `img_right` wrist stereo images.
+    ///
+    /// Two eyes that see the edge in different places are never fused: the outcome is `Ambiguous`.
+    /// Where the baseline runs across the edge, a wrong plane height has the same effect as two
+    /// different edges, and one image pair cannot tell them apart. Until the eyes have agreed
+    /// once, a disagreement without glare is taken for a wrong height: the plane moves to the
+    /// triangulated height, and the next pair is judged there. After that the height is known and
+    /// a disagreement leaves it alone.
     #[allow(clippy::too_many_arguments)]
     pub fn track(
         &mut self,
@@ -166,7 +186,7 @@ impl StereoEdgeTracker {
                 )
             }
             (true, false) => {
-                if track_r.saturated_station_frac < 0.05
+                if track_r.saturated_station_frac < NEGLIGIBLE_SATURATION
                     && track_r.outcome.status != ObservationStatus::OutOfView
                 {
                     // Right eye had negligible glare and stayed in view yet lost the edge that the left
@@ -182,7 +202,7 @@ impl StereoEdgeTracker {
                 ))
             }
             (false, true) => {
-                if track_l.saturated_station_frac < 0.05
+                if track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
                     && track_l.outcome.status != ObservationStatus::OutOfView
                 {
                     self.watchdog
@@ -205,6 +225,7 @@ impl StereoEdgeTracker {
                         ObservationStatus::Lost
                     },
                     quality: 0.0,
+                    ambiguity: None,
                     observation: None,
                     updated_s_mm: hint_s_mm,
                     diagnostics: StereoDiagnostics {
@@ -288,19 +309,28 @@ impl StereoEdgeTracker {
             .outcome
             .observation
             .expect("clean right track has observation");
-        let eyes_agree = eyes_agree(&obs_l, &obs_r);
+        let eyes_agree = eyes_agree(&obs_l, &obs_r, rig, assumed_world_se3_left);
         if valid_matches >= 4 {
             self.watchdog.update(median_epi);
             // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
-            // Eyes on different edges would triangulate a height that belongs to neither.
-            if eyes_agree
+            // Eyes on different edges would triangulate a height that belongs to neither, so a
+            // disagreement moves the plane only while its height is unconfirmed, and then at once.
+            let no_glare = track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
+                && track_r.saturated_station_frac < NEGLIGIBLE_SATURATION;
+            let gain = match (eyes_agree, self.height_confirmed) {
+                (true, _) => 0.5,
+                (false, false) if no_glare => 1.0,
+                (false, _) => 0.0,
+            };
+            if gain > 0.0
                 && let Some(med_dz) = median_finite(z_offsets_m.iter().copied())
                 && med_dz.abs() < 0.05
             {
                 let mut updated = *active_plane;
                 updated.translation.vector +=
-                    active_plane.rotation * Vector3::new(0.0, 0.0, 0.5 * med_dz);
+                    active_plane.rotation * Vector3::new(0.0, 0.0, gain * med_dz);
                 self.last_plane_world = Some(updated);
+                self.height_confirmed |= eyes_agree;
             }
         }
 
@@ -318,6 +348,7 @@ impl StereoEdgeTracker {
             return Ok(StereoEdgeTrackOutcome {
                 status: ObservationStatus::Ambiguous,
                 quality: 0.0,
+                ambiguity: Some(EYES_DISAGREE),
                 observation: None,
                 updated_s_mm: hint_s_mm,
                 diagnostics,
@@ -362,6 +393,7 @@ impl StereoEdgeTracker {
         Ok(StereoEdgeTrackOutcome {
             status: ObservationStatus::Valid,
             quality: 0.5 * (track_l.outcome.quality + track_r.outcome.quality),
+            ambiguity: None,
             observation: Some(LocalEdgeObservation {
                 edge_point_world_m: edge_pt,
                 tangent_world,
@@ -418,6 +450,7 @@ impl StereoEdgeTracker {
         StereoEdgeTrackOutcome {
             status: ObservationStatus::Valid,
             quality: clean_track.outcome.quality * 0.9,
+            ambiguity: None,
             observation: Some(obs),
             updated_s_mm: clean_track.outcome.updated_s_mm,
             diagnostics,
@@ -428,11 +461,17 @@ impl StereoEdgeTracker {
 }
 
 /// Whether two eyes see the same edge: the offset between their edge points across the edge (mm)
-/// and the angle between their tangents (deg) against the sum of the eyes' own covariances.
+/// and the angle between their tangents (deg) against the sum of the eyes' own covariances and the
+/// declared uncertainty of the rig.
 ///
 /// Both covariances contain the calibration error the eyes share, so the test errs on the side of
 /// agreement. Eyes whose covariance is unknown cannot be compared and do not agree.
-fn eyes_agree(l: &LocalEdgeObservation, r: &LocalEdgeObservation) -> bool {
+fn eyes_agree(
+    l: &LocalEdgeObservation,
+    r: &LocalEdgeObservation,
+    rig: &StereoRigCalibration,
+    assumed_world_se3_left: &Isometry3<f64>,
+) -> bool {
     let (Some(cl), Some(cr)) = (&l.covariance, &r.covariance) else {
         return false;
     };
@@ -444,10 +483,18 @@ fn eyes_agree(l: &LocalEdgeObservation, r: &LocalEdgeObservation) -> bool {
     let yaw_deg = (tl[1] * tr[0] - tl[0] * tr[1])
         .atan2(tl[0] * tr[0] + tl[1] * tr[1])
         .to_degrees();
+    // An error of the right camera's pose in the left one displaces and turns the right eye's edge.
+    let range_mm = m_to_mm(
+        (Vector3::from(l.edge_point_world_m) - assumed_world_se3_left.translation.vector).norm(),
+    );
+    let rig_yaw_deg = rig.vergence_sigma_deg;
+    let rig_lat_mm = rig
+        .baseline_sigma_mm
+        .hypot(range_mm * rig_yaw_deg.to_radians());
     let (a, b, c) = (
-        cl.var_lat_mm2 + cr.var_lat_mm2,
+        cl.var_lat_mm2 + cr.var_lat_mm2 + rig_lat_mm.powi(2),
         cl.cov_lat_yaw + cr.cov_lat_yaw,
-        cl.var_yaw_deg2 + cr.var_yaw_deg2,
+        cl.var_yaw_deg2 + cr.var_yaw_deg2 + rig_yaw_deg.powi(2),
     );
     // An undefined distance (opposite tangents, a singular covariance) is no agreement either.
     let d2 = (c * lat_mm * lat_mm - 2.0 * b * lat_mm * yaw_deg + a * yaw_deg * yaw_deg)

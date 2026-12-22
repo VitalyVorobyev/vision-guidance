@@ -271,43 +271,107 @@ mod tests {
         vision_metrology::Image::from_vec(w as usize, h as usize, data).unwrap()
     }
 
-    /// Track the edge at plane `x = 0`, which the right eye sees displaced by `right_shift_m`.
-    fn track_half_plane(right_shift_m: f64, cfg: StereoEdgeConfig) -> StereoEdgeTrackOutcome {
-        use vision_metrology::{Point2f, curve::Curve};
-        let rig = test_stereo_rig(0.080, 0.35, 520.0, [320, 240]);
-        let world_se3_left = rig.left.parent_se3_camera;
-        let world_se3_right = rig.right.parent_se3_camera;
-        // The plane normal points back to the cameras.
-        let world_se3_plane = Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, 0.35),
-            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
-        );
-        let left = half_plane_view(&rig.left, &world_se3_left, &world_se3_plane, 0.0);
-        let right = half_plane_view(
-            &rig.right,
-            &world_se3_right,
-            &world_se3_plane,
-            right_shift_m,
-        );
-        // The bright side is on the left of the travel direction.
-        let prior = Curve::open(
-            (0..=60)
-                .map(|i| Point2f::new(0.0, 60.0 - 2.0 * i as f32))
-                .collect(),
-        )
-        .unwrap();
-        StereoEdgeTracker::new(cfg, None)
-            .track(
-                &left,
-                &right,
-                &rig,
-                &world_se3_left,
-                &world_se3_plane,
-                &prior,
-                60.0,
-                &vg_core::CalibrationUncertainty::default(),
+    /// A tracker over a rig whose baseline runs across the edge `x = 0`, and the plane it assumes
+    /// 0.35 m in front of the rig.
+    struct AcrossEdge {
+        rig: StereoRigCalibration,
+        tracker: StereoEdgeTracker,
+        assumed_plane: Isometry3<f64>,
+    }
+
+    impl AcrossEdge {
+        fn new(cfg: StereoEdgeConfig) -> Self {
+            Self {
+                rig: test_stereo_rig(0.080, 0.35, 520.0, [320, 240]),
+                tracker: StereoEdgeTracker::new(cfg, None),
+                // The plane normal points back to the cameras.
+                assumed_plane: Isometry3::from_parts(
+                    Translation3::new(0.0, 0.0, 0.35),
+                    UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+                ),
+            }
+        }
+
+        /// One frame of an edge that lies `height_m` above the assumed plane and that the right
+        /// eye sees displaced by `right_shift_m`.
+        fn track(&mut self, height_m: f64, right_shift_m: f64) -> StereoEdgeTrackOutcome {
+            use vision_metrology::{Point2f, curve::Curve};
+            let true_plane = self.assumed_plane * Isometry3::translation(0.0, 0.0, height_m);
+            let view = |cam: &CameraCalibration, shift| {
+                half_plane_view(cam, &cam.parent_se3_camera, &true_plane, shift)
+            };
+            // The bright side is on the left of the travel direction.
+            let prior = Curve::open(
+                (0..=60)
+                    .map(|i| Point2f::new(0.0, 60.0 - 2.0 * i as f32))
+                    .collect(),
             )
-            .unwrap()
+            .unwrap();
+            self.tracker
+                .track(
+                    &view(&self.rig.left, 0.0),
+                    &view(&self.rig.right, right_shift_m),
+                    &self.rig,
+                    &self.rig.left.parent_se3_camera,
+                    &self.assumed_plane,
+                    &prior,
+                    60.0,
+                    &vg_core::CalibrationUncertainty::default(),
+                )
+                .unwrap()
+        }
+
+        /// Height of the tracked plane above the assumed one (m).
+        fn height_m(&self) -> f64 {
+            self.tracker.last_plane_world().map_or(0.0, |p| {
+                (self.assumed_plane.inverse() * p).translation.vector.z
+            })
+        }
+    }
+
+    /// One frame on the assumed plane, by a new tracker.
+    fn track_half_plane(right_shift_m: f64, cfg: StereoEdgeConfig) -> StereoEdgeTrackOutcome {
+        AcrossEdge::new(cfg).track(0.0, right_shift_m)
+    }
+
+    /// Seen across the baseline, a wrong plane height pulls the two eyes' edges apart: 10 mm by
+    /// 2.3 mm. The height comes from the epipolar matches, which do not depend on the plane.
+    #[test]
+    fn a_wrong_plane_height_is_recovered_before_the_eyes_are_judged() {
+        use vg_core::ObservationStatus;
+        for height_mm in [-20.0, -10.0, 10.0, 20.0] {
+            let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+            let mut statuses = Vec::new();
+            for _ in 0..4 {
+                let out = scene.track(1e-3 * height_mm, 0.0);
+                statuses.push(out.status);
+                if let Some(obs) = out.observation {
+                    let x_m = obs.edge_point_world_m[0];
+                    assert!(x_m.abs() < 3e-4, "{height_mm} mm: edge at {x_m} m");
+                }
+            }
+            assert_eq!(statuses[0], ObservationStatus::Ambiguous, "{height_mm} mm");
+            assert_eq!(statuses[3], ObservationStatus::Valid, "{height_mm} mm");
+            let err_mm = 1e3 * scene.height_m() - height_mm;
+            assert!(
+                err_mm.abs() < 0.5,
+                "{height_mm} mm: height off by {err_mm} mm"
+            );
+        }
+    }
+
+    /// Once the eyes have agreed the height is known, and a later split is not explained by it.
+    #[test]
+    fn a_known_height_is_not_changed_to_make_the_eyes_agree() {
+        use vg_core::ObservationStatus;
+        let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+        assert_eq!(scene.track(0.0, 0.0).status, ObservationStatus::Valid);
+        let height_m = scene.height_m();
+        for i in 0..10 {
+            let out = scene.track(0.0, 0.005);
+            assert_eq!(out.status, ObservationStatus::Ambiguous, "frame {i}");
+            assert_eq!(scene.height_m(), height_m, "frame {i}");
+        }
     }
 
     #[test]
@@ -342,5 +406,21 @@ mod tests {
         let none = track_half_plane(0.0, cfg).diagnostics;
         assert_eq!(none.valid_matches, 0);
         assert_eq!(none.pos_sigma_mm, None);
+    }
+
+    /// A rig that declares a larger error of its own is not refused for it.
+    #[test]
+    fn the_rigs_own_uncertainty_is_part_of_the_agreement() {
+        use vg_core::ObservationStatus;
+        let split = |baseline_sigma_mm, vergence_sigma_deg| {
+            let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+            scene.rig.baseline_sigma_mm = baseline_sigma_mm;
+            scene.rig.vergence_sigma_deg = vergence_sigma_deg;
+            scene.track(0.0, 0.0025).status
+        };
+        assert_eq!(split(0.05, 0.02), ObservationStatus::Ambiguous);
+        assert_eq!(split(1.0, 0.02), ObservationStatus::Valid);
+        // 0.16 degrees at 0.35 m is 1 mm.
+        assert_eq!(split(0.05, 0.16), ObservationStatus::Valid);
     }
 }
