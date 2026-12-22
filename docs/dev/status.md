@@ -33,13 +33,13 @@ Wall-clock figures: tier B wall times are release-build figures from this re-mea
 
 A critical review found the following. Each is queued in [`BACKLOG.md`](../BACKLOG.md); the tables in `results/` predate the fixes.
 
-- **G7 starts from the truth (`H35`).** The detector's search box is centred on the part's true start pose, and the start camera pose uses the true hand-eye calibration. Lock-on rates therefore say nothing about position search.
+- **G7 starts from the truth (`H35`).** The detector's search box is centred on the part's true start pose, and the start camera pose uses the true hand-eye calibration. Closed-loop lock-on rates, and the feedforward and photometric studies, therefore say nothing about position search. The single-shot cold-start study places the part independently and does test it.
 - **G7 timing and calibration are ideal (`F43`).** The presets use zero latency, zero servo lag, zero calibration error and zero exposure blur.
 - **Some "N seeds" are one scene (`H42`).** The dynamic-estimator, stereo-glare, polarisation and BoundMPC studies change only the noise seed. Their p-values describe image noise, not a population of parts or motions.
 - **The turned-housing 50/50 is not held out (`H42`).** It was measured on seeds 6700–6749, the seeds that exposed the 13/50 failures it fixed.
 - **Gates have blind spots (`H36`).** A non-finite metric or an unexpected `Stopped` does not fail a gate.
 - **Clock error (`H37`)** acts only in the planar image runner; other runners ignore it silently.
-- **Controller defects (`H29`–`H34`)** include a latched stop that is not honoured while the delay filter coasts.
+- **Open controller defects (`H43`–`H49`, `F44`–`F46`)** are listed in the backlog with the presets they affect.
 - **The mono arm of stereo pose reach is a weak baseline (`F48`).** The part is raised 60 mm and tilted, which the mono estimator assumes away.
 
 ## Known Limitations

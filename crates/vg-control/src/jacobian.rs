@@ -85,6 +85,9 @@ impl DlsVelocityResolver {
 
     /// Resolve `tcp_twist_base` `[vx, vy, vz, wx, wy, wz]` into a [`RobotCommand`]
     /// at joint configuration `q`.
+    ///
+    /// A non-finite twist, joint position or solution gives a zero `Hold` command: the speed
+    /// clamps below compare with `>`, which a NaN would pass.
     #[must_use]
     pub fn resolve(
         &self,
@@ -94,6 +97,13 @@ impl DlsVelocityResolver {
         nominal_status: ControllerStatus,
         reason: Option<String>,
     ) -> RobotCommand {
+        if !tcp_twist_base.iter().chain(q).all(|v| v.is_finite()) {
+            return Self::zero_command(
+                model.dof(),
+                ControllerStatus::Hold,
+                "non-finite twist or joint position",
+            );
+        }
         let mut twist = tcp_twist_base;
         let mut status = nominal_status;
         let mut out_reason = reason;
@@ -137,6 +147,13 @@ impl DlsVelocityResolver {
             .unwrap_or_else(|| jac.transpose() * twist_vec * 0.0);
 
         let mut q_dot: Vec<f64> = solved.iter().copied().collect();
+        if !q_dot.iter().all(|v| v.is_finite()) {
+            return Self::zero_command(
+                model.dof(),
+                ControllerStatus::Hold,
+                "non-finite joint velocity",
+            );
+        }
         // Proportionally scale joint velocities so the slowest-ratio joint hits v_lim without skewing Cartesian path.
         let mut joint_scale = 1.0_f64;
         for (v, j) in q_dot.iter().zip(model.active_joints()) {
@@ -237,5 +254,28 @@ pub(crate) mod tests {
         assert_relative_eq!(dr_cam_fd.x, twist_cam[3], epsilon = 1e-4);
         assert_relative_eq!(dr_cam_fd.y, twist_cam[4], epsilon = 1e-4);
         assert_relative_eq!(dr_cam_fd.z, twist_cam[5], epsilon = 1e-4);
+    }
+
+    #[test]
+    fn non_finite_twist_or_joints_give_a_zero_hold_command() {
+        let model = ur5e_model();
+        let q = [0.1, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.2];
+        let resolver = DlsVelocityResolver::new(DlsConfig::default());
+        let ok = [0.01, 0.0, 0.0, 0.0, 0.0, 0.0];
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut twist = ok;
+            twist[4] = bad;
+            let mut q_bad = q;
+            q_bad[2] = bad;
+            for cmd in [
+                resolver.resolve(&model, &q, twist, ControllerStatus::Tracking, None),
+                resolver.resolve(&model, &q_bad, ok, ControllerStatus::Tracking, None),
+            ] {
+                assert_eq!(cmd.status, ControllerStatus::Hold);
+                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
+                assert!(cmd.tcp_twist_base.iter().all(|v| *v == 0.0));
+                assert!(cmd.reason.unwrap().contains("non-finite"));
+            }
+        }
     }
 }

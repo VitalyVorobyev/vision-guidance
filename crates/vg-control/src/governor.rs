@@ -181,6 +181,17 @@ pub struct FovReferenceGovernor {
     resolver: DlsVelocityResolver,
 }
 
+/// Statuses under which the arm is moving on visual feedback. The resolver reports saturation
+/// and singularity damping instead of `Tracking`, and those motions need governing too.
+const fn is_servoing(status: ControllerStatus) -> bool {
+    matches!(
+        status,
+        ControllerStatus::Tracking
+            | ControllerStatus::LimitSaturated
+            | ControllerStatus::SingularityGuard
+    )
+}
+
 impl FovReferenceGovernor {
     /// Construct a new [`FovReferenceGovernor`].
     #[must_use]
@@ -202,7 +213,7 @@ impl FovReferenceGovernor {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
         cmd_in: RobotCommand,
     ) -> RobotCommand {
-        if !self.cfg.enabled || cmd_in.status != ControllerStatus::Tracking {
+        if !self.cfg.enabled || !is_servoing(cmd_in.status) {
             return cmd_in;
         }
         let Some(env) = latest_obs else {
@@ -236,7 +247,7 @@ impl FovReferenceGovernor {
         feature_depths_m: Option<&[f64]>,
         cmd_in: RobotCommand,
     ) -> RobotCommand {
-        if !self.cfg.enabled || cmd_in.status != ControllerStatus::Tracking {
+        if !self.cfg.enabled || !is_servoing(cmd_in.status) {
             return cmd_in;
         }
         if observed_pixels.is_empty() {
@@ -403,8 +414,16 @@ mod tests {
         assert!(gov.integral_lat_m_s <= mm_to_m(2.0) + 1e-12);
     }
 
-    #[test]
-    fn fov_governor_backtracks_velocity_approaching_border() {
+    /// A feature near the right image border and a command that pushes it further out.
+    #[allow(clippy::type_complexity)]
+    fn edge_case() -> (
+        RobotModel,
+        [f64; 6],
+        AssumedCalibration,
+        ObservationEnvelope<PointSetObservation>,
+        RobotCommand,
+        FovReferenceGovernor,
+    ) {
         let manifest: etendue_scene::RobotManifest =
             serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
         let robot = RobotModel::from_urdf_str(
@@ -474,7 +493,32 @@ mod tests {
             horizon_s: 0.25,
             ..FovGovernorConfig::default()
         });
+        (robot, q, assumed, env, cmd_in, gov)
+    }
+
+    #[test]
+    fn fov_governor_backtracks_velocity_approaching_border() {
+        let (robot, q, assumed, env, cmd_in, gov) = edge_case();
         let governed = gov.govern(&robot, &q, &assumed, Some(&env), cmd_in.clone());
         assert_ne!(governed.joint_vel_rad_s, cmd_in.joint_vel_rad_s);
+    }
+
+    #[test]
+    fn saturated_and_singular_commands_are_governed_too() {
+        let (robot, q, assumed, env, cmd_in, gov) = edge_case();
+        for status in [
+            ControllerStatus::LimitSaturated,
+            ControllerStatus::SingularityGuard,
+        ] {
+            let cmd = RobotCommand {
+                status,
+                ..cmd_in.clone()
+            };
+            let governed = gov.govern(&robot, &q, &assumed, Some(&env), cmd.clone());
+            assert_ne!(governed.joint_vel_rad_s, cmd.joint_vel_rad_s, "{status:?}");
+        }
+        let held = DlsVelocityResolver::zero_command(q.len(), ControllerStatus::Hold, "lost");
+        let governed = gov.govern(&robot, &q, &assumed, Some(&env), held);
+        assert!(governed.joint_vel_rad_s.iter().all(|v| *v == 0.0));
     }
 }

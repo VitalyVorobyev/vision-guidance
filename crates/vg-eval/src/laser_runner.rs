@@ -439,6 +439,10 @@ impl LaserMode {
             profile_points_world_m,
             self.surf_cfg.watchdog_max_residual_px,
         )?;
+        if !wd.evaluated {
+            // Too little stripe in view to judge: keep the fault count as it is.
+            return Ok(());
+        }
         self.step_watchdog_residual = Some(wd.residual_px);
         if wd.fault {
             self.consecutive_wd_faults += 1;

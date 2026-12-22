@@ -130,6 +130,9 @@ pub struct CrossSensorWatchdogReading {
     pub matched_points: usize,
     /// Whether `residual_px` exceeded the configured fault threshold with sufficient support.
     pub fault: bool,
+    /// Whether enough stripe and profile pixels were seen to judge at all. `false` means "no
+    /// evidence", not "healthy": the caller must not clear a pending fault on it.
+    pub evaluated: bool,
 }
 
 fn filter_spatter_outliers<'a>(
@@ -840,7 +843,12 @@ impl LaserSeamTracker {
             / clean_samples.len() as f64;
         let sigma_meas_mm = mean_mm_per_px * self.cfg.pixel_sigma_px;
         let unc = &assumed.inner().uncertainty;
-        let sigma_total_mm = sigma_meas_mm.hypot(unc.eih_pos_sigma_mm);
+        // A hand-eye rotation error moves the seam point by its lever arm, the camera distance.
+        let lever_mm =
+            m_to_mm((seam_pt - assumed_world_se3_cam_at_capture.translation.vector).norm());
+        let sigma_total_mm = sigma_meas_mm
+            .hypot(unc.eih_pos_sigma_mm)
+            .hypot(lever_mm * unc.eih_rot_sigma_deg.to_radians());
         let pos_sigma_mm = [sigma_total_mm, sigma_total_mm, sigma_total_mm * 1.25];
 
         let max_keep = 40usize;
@@ -1085,6 +1093,7 @@ pub fn check_overhead_stripe_consistency(
         residual_px,
         matched_points: dists.len(),
         fault: residual_px > threshold_px,
+        evaluated: true,
     })
 }
 
@@ -1239,6 +1248,11 @@ mod tests {
             .extract(&lap_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
             .unwrap();
         let lap_obs = lap_out.observation.expect("valid lap");
+        // The reported sigma carries the hand-eye rotation over the camera distance (0.35 m).
+        let unc = assumed.inner().uncertainty;
+        let lever_mm = 350.0 * unc.eih_rot_sigma_deg.to_radians();
+        assert!(lever_mm > 0.0);
+        assert!(lap_obs.pos_sigma_mm[0] >= 0.95 * unc.eih_pos_sigma_mm.hypot(lever_mm));
         assert!(lap_obs.seam_point_world_m[1].abs() < 0.002);
         assert!((lap_obs.groove_width_mm - 4.0).abs() < 0.6);
 
@@ -1321,5 +1335,11 @@ mod tests {
         let bad_w =
             check_overhead_stripe_consistency(&ov_img, &assumed, &profile_bad, 3.0).unwrap();
         assert!(bad_w.fault && bad_w.residual_px > 5.0);
+
+        // No stripe in view is missing evidence, not a healthy reading.
+        let dark = Image::from_vec(w, h, vec![42u8; w * h]).unwrap();
+        let none = check_overhead_stripe_consistency(&dark, &assumed, &profile_bad, 3.0).unwrap();
+        assert!(!none.evaluated && !none.fault);
+        assert!(good_w.evaluated && bad_w.evaluated);
     }
 }

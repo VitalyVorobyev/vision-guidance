@@ -303,7 +303,18 @@ impl Se3CvFilter {
     }
 
     /// Fuse one measurement taken at `m.capture_time_s`.
+    ///
+    /// A measurement with a non-finite time, pose or covariance is rejected without touching the
+    /// state or the count that leads to a re-initialisation.
     pub fn update(&mut self, m: &Se3Measurement) -> Se3UpdateOutcome {
+        let pose = &m.world_se3_object;
+        if !m.capture_time_s.is_finite()
+            || !pose.translation.vector.iter().all(|v| v.is_finite())
+            || !pose.rotation.coords.iter().all(|v| v.is_finite())
+            || !m.covariance.iter().all(|v| v.is_finite())
+        {
+            return Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
+        }
         let Some(prev) = self.state else {
             self.initialize(m);
             return Se3UpdateOutcome::Initialized;
@@ -329,7 +340,7 @@ impl Se3CvFilter {
             return Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
         };
         let nis = (y.transpose() * s_inv * y)[(0, 0)];
-        if nis > self.cfg.nis_gate {
+        if nis.is_nan() || nis > self.cfg.nis_gate {
             self.consecutive_rejects += 1;
             if self.consecutive_rejects >= self.cfg.reinit_after_rejects {
                 self.initialize(&Se3Measurement {
@@ -567,5 +578,37 @@ mod tests {
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2);
         let w = covariance_camera_to_world(&c, &rot);
         assert!((w[(1, 1)] - 4.0).abs() < 1e-12 && (w[(0, 0)] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn non_finite_measurement_is_rejected_and_leaves_the_state_alone() {
+        let mut bad_pose = meas(0.0, truth(0.0), 1e-3, 1e-3);
+        bad_pose.world_se3_object.translation.vector.x = f64::NAN;
+        let mut bad_cov = meas(0.0, truth(0.0), 1e-3, 1e-3);
+        bad_cov.covariance[(2, 2)] = f64::NAN;
+        for bad in [bad_pose, bad_cov] {
+            let mut f = Se3CvFilter::new(quiet(), &[]);
+            assert!(matches!(f.update(&bad), Se3UpdateOutcome::Rejected { .. }));
+            assert!(!f.is_initialized());
+
+            f.update(&meas(0.0, truth(0.0), 1e-3, 1e-3));
+            // More rejections than `reinit_after_rejects`: it must not re-initialise from them.
+            for k in 1..8 {
+                let m = Se3Measurement {
+                    capture_time_s: f64::from(k) * 0.02,
+                    ..bad
+                };
+                assert!(matches!(f.update(&m), Se3UpdateOutcome::Rejected { .. }));
+            }
+            let e = f.estimate().unwrap();
+            assert!(
+                e.world_se3_object
+                    .translation
+                    .vector
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
+            assert!(e.covariance.iter().all(|v| v.is_finite()));
+        }
     }
 }

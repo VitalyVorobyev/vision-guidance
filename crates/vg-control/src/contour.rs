@@ -148,6 +148,16 @@ impl ContourFollowerController {
         let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
         self.last_is_predicted = false;
 
+        // A latched stop outranks everything, including the delay filter's coasting, which skips
+        // `SafetyMonitor::check` while frames are lost.
+        if let Some(reason) = self.safety.latched_stop_reason() {
+            return Ok(DlsVelocityResolver::zero_command(
+                dof,
+                ControllerStatus::Stopped,
+                reason.to_owned(),
+            ));
+        }
+
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
 
@@ -425,5 +435,75 @@ mod tests {
         let cmd = ctrl.step(0.20, &robot, &q, &assumed, Some(&lost)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Tracking);
         assert!(ctrl.last_step_was_predicted());
+    }
+
+    fn edge_envelope(seq: u64, t: f64) -> ObservationEnvelope<LocalEdgeObservation> {
+        ObservationEnvelope {
+            seq,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: t,
+            arrival_time_s: t + 0.01,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 0.9,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(LocalEdgeObservation {
+                edge_point_world_m: [0.4, 0.0, 0.0],
+                tangent_world: [1.0, 0.0],
+                normal_world: [0.0, 1.0],
+                lateral_error_mm: 0.0,
+                curvature_inv_mm: 0.0,
+                support: 0.95,
+                residual_rms_px: 0.2,
+                covariance: None,
+                overlay: None,
+                stereo: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn latched_stop_is_honoured_while_the_delay_filter_coasts() {
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            use_delay_filter: true,
+            ..ContourControlConfig::default()
+        });
+        let robot = ur5e_model();
+        let assumed = test_assumed();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let env = edge_envelope(1, 0.0);
+        let moving = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
+        assert_eq!(moving.status, ControllerStatus::Tracking);
+
+        // The stereo watchdog latches a stop and reports the frame as lost.
+        ctrl.latch_stop("epipolar fault".to_owned());
+        let lost = ObservationEnvelope {
+            seq: 2,
+            status: ObservationStatus::Lost,
+            payload: None,
+            ..env
+        };
+        let cmd = ctrl.step(0.05, &robot, &q, &assumed, Some(&lost)).unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Stopped);
+        assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn non_finite_observation_never_reaches_the_joints() {
+        for use_delay_filter in [false, true] {
+            let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+                use_delay_filter,
+                ..ContourControlConfig::default()
+            });
+            let robot = ur5e_model();
+            let assumed = test_assumed();
+            let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+            let mut env = edge_envelope(1, 0.0);
+            env.payload.as_mut().unwrap().edge_point_world_m[1] = f64::NAN;
+            let cmd = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
+            assert_eq!(cmd.status, ControllerStatus::Hold);
+            assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
+        }
     }
 }

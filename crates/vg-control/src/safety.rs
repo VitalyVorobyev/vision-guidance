@@ -89,6 +89,13 @@ impl SafetyMonitor {
         self.latched_stop_reason.as_deref()
     }
 
+    /// Whether an exposure at `capture_time_s` is recent enough to act on at `t_sim`
+    /// (`max_stale_s`, without hysteresis). `false` for a non-finite age.
+    #[must_use]
+    pub fn is_fresh(&self, t_sim: f64, capture_time_s: f64) -> bool {
+        t_sim - capture_time_s <= self.cfg.max_stale_s + STALE_EPS
+    }
+
     /// Evaluate observation health at `t_sim`.
     ///
     /// Returns `Ok(effective_status)` when motion is permitted (`Valid` / `Delayed`),
@@ -114,6 +121,9 @@ impl SafetyMonitor {
         let clear_thresh_s = (self.cfg.max_stale_s - self.cfg.stale_clear_margin_s).max(0.0);
         let unhealthy_reason = if !has_payload || !status.is_usable() {
             Some(format!("observation {status:?}"))
+        } else if latest.is_some_and(|env| !(t_sim - env.capture_time_s).is_finite()) {
+            // `NaN.max(0.0)` is 0, so without this an unknown age would count as fresh.
+            Some("observation has no finite capture time".to_owned())
         } else if age_s > self.cfg.max_stale_s + STALE_EPS {
             self.in_stale_hold = true;
             Some(format!(
@@ -265,5 +275,15 @@ mod tests {
             "expected monotonic Hold -> Stopped without chatter, got transitions: {statuses:?}"
         );
         assert_eq!(statuses.last().copied(), Some(ControllerStatus::Stopped));
+    }
+
+    #[test]
+    fn non_finite_capture_time_is_not_fresh() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        let bad = obs(f64::NAN, ObservationStatus::Valid, Some(1));
+        assert_eq!(
+            mon.check(0.1, Some(&bad)).unwrap_err().0,
+            ControllerStatus::Hold
+        );
     }
 }
