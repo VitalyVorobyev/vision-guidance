@@ -172,7 +172,8 @@ The complete tables are in `docs/dev/results/pose-reach.md`.
 Chapter 13 describes the method. Every row is **tier B, one seed (the preset's)**, from
 `vg-cli regress`; the follow error is scored at the workpiece, steady state from lock-on
 plus 2 s (3 s for the cluttered presets). The wrist camera is 640 × 480 at 30 Hz. The NEES is
-that of the 6-DoF pose and is not divided by its dimension: 6 would be consistent.
+that of the 6-DoF pose and is not divided by its dimension: 6 would be consistent. Each
+camera frame counts once.
 
 ### `g7_dome_conveyor_wobble`
 
@@ -182,7 +183,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | 15 mm/s conveyor, 6°/s turntable, 4° wobble, 3 mm heave; 10 s; seed 771 |
 | **Command** | `vg-cli run g7_dome_conveyor_wobble` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS and ≤ 2.0 mm / 1.0° p95; estimate ≤ 0.8 mm / 0.4° RMS; lost frames ≤ 2 %; no symmetry flip, no stop, no field-of-view exit |
-| **Result** | follow 0.213 mm / 0.231° RMS (p95 0.394 mm); estimate 0.134 mm / 0.148°; NEES 0.54; lock at 0.0 s; 0 lost, 0 exits. **Tier B, seed 771, one run** |
+| **Result** | follow 0.213 mm / 0.231° RMS (p95 0.394 mm); estimate 0.134 mm / 0.148°; NEES 0.81; lock at 0.0 s; 0 lost, 0 exits. **Tier B, seed 771, one run** |
 | **Known defects** | The image is drawn from the model the tracker matches, so the figures overstate a real camera. The tracker has a cast-shadow bias below about 72° elevation; the goal looks down at 80° |
 | **Used in** | chapters 5 and 13 |
 
@@ -194,7 +195,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | `bead_snowflake` on a 20°/s turntable with an 8° wobble; 10 s; seed 772 |
 | **Command** | `vg-cli run g7_snowflake_turntable_tilt` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.5 mm / 1.2° RMS; estimate ≤ 1.0 mm / 1.0°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
-| **Result** | follow 0.580 mm / 0.493° RMS (p95 0.728 mm); estimate 0.526 mm / 0.417°; NEES 5.16; 0 symmetry flips. **Tier B, seed 772, one run** |
+| **Result** | follow 0.580 mm / 0.493° RMS (p95 0.728 mm); estimate 0.526 mm / 0.417°; NEES 7.66; 0 symmetry flips. **Tier B, seed 772, one run** |
 | **Known defects** | The pose is distinguished from its five near-symmetric copies only by a short tip. Same tier B caveat as above |
 | **Used in** | chapter 13 |
 
@@ -206,7 +207,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | the dome on its conveyor; an occluder covers 60 % of the image from 4.0 s to 4.6 s; 8 s; seed 773 |
 | **Command** | `vg-cli run g7_occlusion_reacquire` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; re-acquisition ≤ 0.5 s after the occluder leaves; no symmetry flip; never stopped |
-| **Result** | follow 0.527 mm / 0.286° RMS (p95 1.175 mm); NEES 1.06; 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock. **Tier B, seed 773, one run** |
+| **Result** | follow 0.527 mm / 0.286° RMS (p95 1.175 mm); NEES 1.59; 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock. **Tier B, seed 773, one run** |
 | **Known defects** | One occluder shape, one position; the part is the only object in view, so re-acquisition does not face a lookalike |
 | **Used in** | chapter 13 |
 
@@ -218,7 +219,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | 60 mm/s conveyor, 30°/s turntable; 4 s; seed 774 |
 | **Command** | `vg-cli run g7_dome_fast_motion` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 2.0 mm / 1.0° RMS; no symmetry flip; no field-of-view exit |
-| **Result** | follow 0.401 mm / 0.207° RMS (p95 0.610 mm); NEES 1.14; 0 exits. **Tier B, seed 774, one run** |
+| **Result** | follow 0.401 mm / 0.207° RMS (p95 0.610 mm); NEES 1.69; 0 exits. **Tier B, seed 774, one run** |
 | **Known defects** | A kinematic robot (chapter 3): real servo dynamics would lag more |
 | **Used in** | chapter 13 |
 
@@ -230,7 +231,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | `turned_housing` (a deliberately messy STL imported by `scripts/import_workpiece_mesh.py`); 10 mm/s, 10°/s, 4° wobble; 0.45 m stand-off; 10 s; seed 775. The image is drawn from a finer, smooth-shaded 24k-triangle mesh than the 4,000-triangle tracker mesh |
 | **Command** | `vg-cli run g7_housing_turntable` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; estimate ≤ 0.8 mm / 0.4°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
-| **Result** | follow 0.208 mm / 0.198° RMS (p95 0.408 mm); estimate 0.158 mm / 0.058°; NEES 0.22; 0 lost. **Tier B, seed 775, one run**. Cold start: see the study below |
+| **Result** | follow 0.208 mm / 0.198° RMS (p95 0.408 mm); estimate 0.158 mm / 0.058°; NEES 0.33; 0 lost. **Tier B, seed 775, one run**. Cold start: see the study below |
 | **Known defects** | Same geometry draws and is matched; the model tolerance is 33 µm, so the decimation error is small here |
 | **Used in** | chapter 13 |
 
@@ -242,7 +243,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | `g7_housing_turntable` with `Shading::Photometric`: machined aluminium BRDF (energy-conserving), matte ceramic table, overhead panel (16 samples with widened disks, per-light shadow maps), 0.4 ms exposure, f/4 focused at 0.45 m, EMVA 1288 readout; seed 775 |
 | **Command** | `vg-cli run g7_housing_turntable_photometric`; paired study `vg-cli study g7-photometric --seeds 12` |
 | **Gate** | as `g7_housing_turntable` |
-| **Result** | follow 0.172 mm / 0.204° RMS (p95 0.360 mm); estimate 0.109 mm / 0.079°; NEES 0.18; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12, expectation stated first): follow 0.219 vs 0.226 mm (sign p = 0.15), estimate 0.112 mm / 0.082° vs 0.157 mm / 0.058° (position better and rotation worse in 12/12 pairs, p = 0.0005 each), 0 lost frames in either arm. The position gain is confounded: the lit model with the same lens PSF reaches 0.137 mm / 0.093°, with the photometric noise level 0.157 mm (unchanged); the rest is unexplained |
+| **Result** | follow 0.172 mm / 0.204° RMS (p95 0.360 mm); estimate 0.109 mm / 0.079°; NEES 0.26; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12, expectation stated first): follow 0.219 vs 0.226 mm (sign p = 0.15), estimate 0.112 mm / 0.082° vs 0.157 mm / 0.058° (position better and rotation worse in 12/12 pairs, p = 0.0005 each), 0 lost frames in either arm. The position gain is confounded: the lit model with the same lens PSF reaches 0.137 mm / 0.093°, with the photometric noise level 0.157 mm (unchanged); the rest is unexplained |
 | **Known defects** | At the photometric default exposure (2 ms) the part is never acquired (clipped faces); the panel is 16 point samples with widened highlights, not an area light; no interreflection; one PSF per frame |
 | **Used in** | chapter 4 |
 
@@ -254,7 +255,7 @@ that of the 6-DoF pose and is not divided by its dimension: 6 would be consisten
 | **Setup** | the dome anywhere in a 160 × 90 mm region of a plate that wobbles 3° and heaves 2 mm; distractors: a same-geometry twin with a brighter finish, a 0.85-scale dome and a bead snowflake on their own plates; survey from 0.55 m; 5 s (6 s for the learned preset); seed 776 |
 | **Command** | `vg-cli run g7_clutter_classical` (and `_proposals`, `_learned`) |
 | **Gate** | lock-on ≤ 1.0 s (2.5 s learned); follow ≤ 1.5 mm / 1.0° RMS; no symmetry flip |
-| **Result** | proposals: found correct (0.75 mm / 0.76° from the survey frame), lock at 0.22 s, follow 0.58 mm / 0.16° RMS (p95 1.22 mm), NEES 0.72, **pass**. Learned: lock at 1.71 s (proposer 1.6 s measured), follow 0.75 mm / 0.22° (p95 1.33 mm), NEES 1.10, **pass**. Classical: picks the brighter twin, lock at 0.49 s, follow 173.6 mm / 35.8°, **fails by design**. **Tier B, seed 776, one run each**; other seeds of the classical preset are ambiguous and hold |
+| **Result** | proposals: found correct (0.75 mm / 0.76° from the survey frame), lock at 0.22 s, follow 0.58 mm / 0.16° RMS (p95 1.22 mm), NEES 1.05, **pass**. Learned: lock at 1.71 s (proposer 1.6 s measured), follow 0.75 mm / 0.22° (p95 1.33 mm), NEES 1.58, **pass**. Classical: picks the brighter twin, lock at 0.49 s, follow 173.6 mm / 35.8°, **fails by design**. **Tier B, seed 776, one run each**; other seeds of the classical preset are ambiguous and hold |
 | **Known defects** | The classical preset is a negative result (identity cannot be read from geometry). The proposals are a simulation standing in for a model; the learned file is one real proposer's output on this one frame; the follower's dropout limit is raised to 2.5 s for it. The survey covers 338 × 254 mm of the table, not the whole table |
 | **Used in** | chapter 13 |
 
@@ -355,8 +356,8 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Measure one straight edge in a single overhead image and follow it without further feedback |
 | **Setup** | Edge at (10, −14) mm, 16°; LSD-like line detector, longest segment ≥ 30 px, lifted to the assumed table; 51 waypoints over the middle 76 % of the segment; open-loop execution; static scene |
 | **Command** | `vg-cli run e1_external_line_open_loop` |
-| **Gate** | cross-track RMS ≤ 0.5 mm and yaw RMS ≤ 1.5° |
-| **Result** | cross-track RMS 0.039 mm, maximum 0.171 mm; yaw RMS 0.006°. **Tier B, seed 201, one run** of 2.8 s |
+| **Gate** | cross-track RMS ≤ 0.5 mm, yaw RMS ≤ 1.5° and at least 80 % of the path |
+| **Result** | cross-track RMS 0.048 mm, maximum 0.188 mm; yaw RMS 0.006°; 99.3 % of the path. **Tier B, seed 201, one run** of 3.8 s |
 | **Note** | The scene contains exactly one edge. The detector is not the full published LSD algorithm (chapter 6) |
 | **Used in** | chapter 6 |
 
@@ -522,20 +523,21 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 
 All E5 scenarios render a laser stripe on a surface and follow the seam in six degrees of
 freedom at 32 mm/s, with 20 Hz images and a laser sheet at 35° to the optical axis.
-"Normal" is the angle between the viewing direction and the true surface normal. The gate
-limits cross-track error, normal error and stand-off, and requires 40 % of the seam.
+"Normal" is the angle between the viewing direction and the true surface normal, "yaw" the
+rotation about that normal, away from the seam direction. The gate limits cross-track error,
+stand-off and both angles, and requires 40 % of the seam.
 
-| Scenario | Seed | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal RMS (°) | Gate (mm, mm, °) |
-|---|---:|---:|---:|---:|---|
-| `e5_tilted_plane_laser` | 501 | 0.010 | 0.037 | 0.01 | 0.60, 0.60, 2.5 |
-| `e5_curved_surface_seam` | 502 | 0.011 | 0.379 | 1.62 | 1.0, 1.0, 3.5 |
-| `e5_laser_calib_mismatch` | 503 | 3.507 | 17.993 | 0.20 | 6.0, 1.0, 6.0: **fails** |
-| `e5_lap_joint_laser` | 506 | 0.061 | 0.042 | 0.02 | 0.75, 0.75, 2.5 |
-| `e5_fillet_corner_laser` | 507 | 0.023 | 0.015 | 0.01 | 0.85, 0.85, 3.0 |
-| `e5_variable_gap_adaptive_speed` | 508 | 1.326 | 0.054 | 0.02 | 1.60, 0.95, 4.5 |
-| `e5_blind_search_and_lock` | 509 | 0.675 | 0.089 | 0.07 | 0.80, 0.80, 3.0 |
-| `e5_overhead_guided_laser_lock` | 510 | 0.381 | 0.031 | 0.11 | 0.90, 0.90, 3.5 |
-| `e5_spatter_and_moving_seam` | 512 | 1.396 | 0.467 | 1.23 | 1.65, 1.0, 3.5 |
+| Scenario | Seed | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal RMS (°) | Yaw RMS (°) | Gate (mm, mm, °) |
+|---|---:|---:|---:|---:|---:|---|
+| `e5_tilted_plane_laser` | 501 | 0.010 | 0.037 | 0.01 | 0.05 | 0.60, 0.60, 2.5 |
+| `e5_curved_surface_seam` | 502 | 0.011 | 0.379 | 1.62 | 0.28 | 1.0, 1.0, 3.5 |
+| `e5_laser_calib_mismatch` | 503 | 3.507 | 17.993 | 0.20 | 47.97 | 6.0, 1.0, 6.0: **fails** |
+| `e5_lap_joint_laser` | 506 | 0.061 | 0.042 | 0.02 | 0.10 | 0.75, 0.75, 2.5 |
+| `e5_fillet_corner_laser` | 507 | 0.023 | 0.015 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
+| `e5_variable_gap_adaptive_speed` | 508 | 1.326 | 0.054 | 0.02 | 7.01 | 1.60, 0.95, 4.5: **fails** |
+| `e5_blind_search_and_lock` | 509 | 0.675 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
+| `e5_overhead_guided_laser_lock` | 510 | 0.381 | 0.031 | 0.11 | 0.28 | 0.90, 0.90, 3.5 |
+| `e5_spatter_and_moving_seam` | 512 | 1.396 | 0.467 | 1.23 | 8.47 | 1.65, 1.0, 3.5: **fails** |
 
 **Tier B, one run each** of 3 to 5 s. Command: `vg-cli run <scenario>`. Chapter 7 describes
 the scenarios.
@@ -543,6 +545,11 @@ the scenarios.
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
   shifted by 2.2 mm from the assumed one. The loop cannot see the error, and the reported
   uncertainty does not contain it (NEES 575 where 1 would be consistent).
+- **The variable gap and the moving seam fail their yaw limit.** The cause is a defect in the
+  estimate of the seam direction. The first 14 mm of seam get the camera's $x$ axis as their
+  direction, and the tool, 18 mm behind the stripe, steers by those samples until about 1.1 s.
+  Later the points are treated as fixed, which is wrong when the seam moves sideways
+  (chapter 7).
 - **The fast scenarios sit close to their limits.** The cross-track results of the variable gap,
   the blind search and the moving seam are 83 to 85 % of the gate.
 

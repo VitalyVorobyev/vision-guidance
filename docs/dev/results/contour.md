@@ -17,7 +17,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 
 | Scenario / Case | Tier | Seed | Sim / Wall (release) | Cross-track / Boundary RMS (mm) | Yaw RMS (deg) | Notes |
 |---|---|---|---|---|---|---|
-| `e1_external_line_open_loop` | B | 201 | 2.79 s / 64 ms | 0.039 / max 0.171 | 0.006 | LSD-like line -> `pixel_to_plane` -> open-loop path |
+| `e1_external_line_open_loop` | B | 201 | 3.79 s / 91 ms | 0.048 / max 0.188 | 0.006 | LSD-like line -> `pixel_to_plane` -> open-loop path to its end |
 | `e2_unknown_contour_suite` (`kidney`) | B | 202 | — | 0.047 (vs 0.349 stair) | — | `max 0.135 mm`, large-offset defect detected (`offset_defect=true`) |
 | `e2_unknown_contour_suite` (`bracket_l`) | B | 202 | — | 0.053 (vs 0.371 stair) | — | `max 0.205 mm`, concave L-corner tracked, `offset_defect=true` |
 | `e2_unknown_contour_suite` (`plate_with_hole`) | B | 202 | — | 0.053 (vs 0.374 stair) | — | `max 0.169 mm`, `holes_detected = 1`, `offset_defect=true` |
@@ -202,3 +202,30 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 - **S4.** BoundMPC missed its gate by one pair (p = 0.005). Three of its seven losses are runs without a score. Its smaller error comes partly from driving slower: it covers 0.298 of the contour against 0.390. The published study found equal progress on one kidney. Whether it is better at the same average speed is open (`F53`).
 - **S5.** The claim holds. Without the polariser no run starts. With it, 19 of 20 runs stay below the 0.55 mm limit of the preset, but only 7 also meet its yaw limit.
 - **Few runs meet their preset's own limits** (3 to 7 of 30 in S1, S2 and S4). With the delay filter on, every scored run that misses them misses only the yaw limit. Those limits were set on one part.
+
+## Progress is the true travel (2026-12-22, tier B)
+
+`final_progress_frac` was the tracker's position on the path. It read about 1 for a robot just behind the start, 0 for every run without a tracker, and did not notice a robot that stands still. It is now the distance the true tool position has travelled along the true contour, divided by its length. Nothing else in these runs changes. One run per preset (release, preset seeds, `vg-cli regress`):
+
+| Scenario | Before | Now |
+|---|---:|---:|
+| `e1_external_line_open_loop`, 2.8 s | 0.996 | 0.753 |
+| `e2_unknown_contour_suite` (follow) | 0 | 0.104 |
+| `e2_hybrid_textured_ablation` | 0 | 0.323 |
+| `e3_dynamic_constant_velocity` | 0.254 | 0.188 |
+| `e3_dynamic_sinusoidal` | 0.282 | 0.287 |
+| `e3_false_proposal_rejection` | 0.297 | 0.300 |
+| `e3_multirate_occlusion_recovery` | 0.230 | 0.233 |
+| `e4_eye_in_hand_contour_follow` | 0.285 | 0.302 |
+| `e4_open_loop_baseline` | 0 | 0.464 |
+| `e4_harsh_photometric` | 0.285 | 0.303 |
+| `e4_occlusion_hold_stop` | 0.047 | 0.052 |
+| `e4_photometric_cross_polarized` | 0.284 | 0.302 |
+| `e4_photometric_metallic_glare` | 0 | 0.004 |
+| `e4_servo_lag_burst_loss` | 0.237 | 0.254 |
+| `e4_specular_glare` | 0.245 | 0.233 |
+| `e6_prior_guided_acquisition_moved` | 0.252 | 0.262 |
+| `e6_prior_guided_acquisition_scaled` | 0.226 | 0.230 |
+
+- **E1 ended before its path did:** 125 of 166 mm in 2.8 s, below its limit of 0.80. The duration now follows from the path length and the nominal speed (167.2 mm at 45 mm/s, 3.8 s). The run reaches the end with progress 0.993; it stops within 2 mm of the last point by design. Cross-track RMS 0.039 before and 0.048 mm now, because the run is longer.
+- **The other tables of this file and of [rendering-and-replay.md](rendering-and-replay.md) hold the old progress.** The studies have not been run again. Those with a new scene per seed use progress to decide which runs are scored, so their counts can change as well.

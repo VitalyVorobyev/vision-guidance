@@ -305,8 +305,10 @@ pub struct ObjectFollowReport {
     pub follow_camera: PoseErrorStats,
     /// Steady-state estimate error: filter estimate vs the true object (modulo symmetry).
     pub estimate: PoseErrorStats,
-    /// Mean 6-DoF NEES of the filter estimate over the camera frames of the steady window, taken
-    /// when the frame is fused (6 when the covariance is right).
+    /// Mean 6-DoF NEES of the estimate the controller used, over the camera frames of the steady
+    /// window: the prediction for the first control step that has the frame, not the state at the
+    /// capture time (6 when the covariance is right). The errors of neighbouring frames are
+    /// strongly correlated, so one run does not show whether the covariance is right.
     pub nees_mean: Option<f64>,
     /// Share of these frames with NEES under the χ²₆ 95 % quantile (%).
     pub coverage_95_pct: Option<f64>,

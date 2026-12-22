@@ -484,14 +484,15 @@ vg-cli run e5_curved_surface_seam
 vg-cli run e5_laser_calib_mismatch
 ```
 
-In these runs the column "yaw" holds the angle between the camera's viewing direction
-and the true surface normal. (Tier B, seeds 501, 502 and 503, one run each.)
+The program prints two orientation errors. "Normal error" is the angle between the
+camera's viewing direction and the true surface normal; "yaw" is the rotation about that
+normal, away from the seam direction. (Tier B, seeds 501, 502 and 503, one run each.)
 
-| Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS |
-|---|---:|---:|---:|
-| Tilted plane | 0.010 mm | 0.037 mm | 0.01° |
-| Cylinder, $R = 280$ mm | 0.011 mm | 0.379 mm | 1.62° |
-| Tilted plane, wrong laser plane | 3.507 mm | **17.993 mm** | 0.20° |
+| Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS | Yaw RMS |
+|---|---:|---:|---:|---:|
+| Tilted plane | 0.010 mm | 0.037 mm | 0.01° | 0.05° |
+| Cylinder, $R = 280$ mm | 0.011 mm | 0.379 mm | 1.62° | 0.28° |
+| Tilted plane, wrong laser plane | 3.507 mm | **17.993 mm** | 0.20° | **47.97°** |
 
 On the plane the camera holds seam, height and tilt to hundredths of a millimetre and
 of a degree. On the cylinder the stand-off and tilt errors are larger: the normal is
@@ -508,7 +509,8 @@ the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf
 about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
 = 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm. The measured
 error is somewhat larger. The estimate leaves out that this run has no valid measurement on
-23 % of its steps and also drifts across the seam.
+23 % of its steps, drifts across the seam and turns steadily away from its direction, up to
+77°, until it loses the stripe and stops.
 
 This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
 a feedback loop removes errors it can observe, and a calibration error along the
@@ -537,6 +539,15 @@ the robot goes on; the log marks these frames.
 (Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
 limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
 equation (7.7) says.
+
+The variable gap and the moving seam exceed the limit on the yaw about the normal (7.0° and
+8.5° RMS). The seam direction is fitted to the points the stripe has passed. For the first
+14 mm of seam these points are too close together, and the camera's $x$ axis takes the place
+of the direction. The tool, 18 mm behind the stripe, steers by those samples until about
+1.1 s, and in the variable gap the seam turns by 16° in that time. With a look-ahead of 0
+instead of 18 mm the turn starts at 0.44 s and the error is 3.7°. On the moving seam the
+older points no longer lie on the seam, so the fitted line is turned: without spatter the
+error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at −5 mm/s.
 
 ### In the Studio
 

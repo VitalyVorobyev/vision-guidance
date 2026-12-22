@@ -64,3 +64,20 @@ Per-stage wall time (`g8_static_guide_occluded`, release, 12-core M4 Pro, 2026-1
 - **Static part only** (the filter settings assume it); robot-to-world calibration is exact; only the camera's extrinsics err.
 - The tool approach does not plan to keep the part in view; it simply finishes blind.
 - G7 keeps the tracker's camera-origin covariance (see ADR 0018 §3); converting it would move G7 results and is left for a separate change.
+
+## NEES once per camera frame (2026-12-22, tier B)
+
+The filter's mean 6-DoF NEES (6 is consistent) counts each camera frame of the steady window once instead of every control step, and the summary's joint coverage uses the limit for six degrees of freedom; see [object-following.md](object-following.md#nees-once-per-camera-frame-2026-12-22-tier-b). One run per preset (release, preset seeds, `vg-cli regress`):
+
+| Scenario | Mean NEES before | now | Joint 95 % coverage in the summary before | now | Frames |
+|---|---:|---:|---:|---:|---:|
+| `g8_static_measure` | 0.420 | 0.436 | 100 % | 100 % | 38 |
+| `g8_static_guide` | 4.392 | 4.428 | 43.3 % | 100 % | 113 |
+| `g8_static_guide_occluded` | 0.901 | 0.664 | 100 % | 100 % | 31 |
+| `g8_static_guide_joint_error` | 0.965 | 0.675 | 100 % | 100 % | 31 |
+| `g8_static_guide_calib_error` | 73.0 | 155.4 | 0 % | 0 % | 31 |
+
+- One run does not show whether the covariance is right, because the errors of neighbouring frames are strongly correlated; the evidence is the study of 50 runs above.
+- In the occluded presets the control steps after the part is hidden no longer count.
+- `g8_static_guide_calib_error` passes although its covariance does not contain the error: its limits do not include the covariance. The position NEES of the study above is a different number (3 DoF, one value per run, with the declared calibration term).
+- The images of the robot now show it at its true joint angles, also in the Studio. The presets' values do not change.

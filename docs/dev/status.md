@@ -36,11 +36,12 @@ Tracking and control:
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails it from 80 ms of delay on. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
 - **Staleness needs synchronised clocks.** A camera clock that runs ahead is noticed only when it exceeds the frame latency by 40 ms.
 - **The laser watchdog takes any thin bright line for the stripe.**
+- **Two laser presets fail their rotation limit:** `e5_variable_gap_adaptive_speed` (7.0° of 4.5°) and `e5_spatter_and_moving_seam` (8.5° of 3.5°), see [laser-seam.md](results/laser-seam.md).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:
 
-- **The reported covariance is not calibrated.** A NEES of 1 is consistent here. The E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is too small in `e5_variable_gap_adaptive_speed` (2.15, 65.5 % coverage, exact calibration) and far too small when the calibration is worse than declared (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
+- **The reported covariance is not calibrated.** A NEES of 1 is consistent here. One run per preset, so only the order of size counts. The E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is too small in `e5_variable_gap_adaptive_speed` (2.15, 65.5 % coverage, exact calibration) and far too small when the calibration is worse than declared (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
 - **A constant hand-eye error is filtered as noise.** With the errors of two real arms the following error stays at 0.38 to 0.42 mm, but the part's position in the robot's frame is off by 1.2 and 3.7 mm.
 
 Simulation:
