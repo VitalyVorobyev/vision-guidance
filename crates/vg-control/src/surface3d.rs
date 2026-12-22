@@ -244,12 +244,15 @@ impl Surface3dController {
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
     /// unfinished search restarts from the camera pose of the next step, and its lock count from 0.
+    /// The seam samples from before the stop are dropped, since the part may have moved.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
         self.consecutive_lock_frames = 0;
         self.acquisition_started_s = None;
         self.search_started_s = None;
         self.search_origin_cam = None;
+        self.history.clear();
+        self.last_seq = None;
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
@@ -282,7 +285,7 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
-        if let Err((status, reason)) = self.safety.check_clock(t_sim) {
+        if let Err((status, reason)) = self.safety.check_clock(t_sim, latest_obs) {
             self.last_commanded_speed_m_s = 0.0;
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
@@ -1010,5 +1013,40 @@ mod tests {
         assert_eq!(ctrl.consecutive_lock_frames, 1);
         ctrl.reset_safety();
         assert_eq!(ctrl.consecutive_lock_frames, 0);
+    }
+
+    #[test]
+    fn a_reset_forgets_the_seam_samples_from_before_the_stop() {
+        let (robot, assumed, env) = seam_setup();
+        let pose = Isometry3::identity();
+        let frame = |i: u32, t: f64, y_m: f64| {
+            let mut env = ObservationEnvelope {
+                seq: u64::from(i),
+                capture_time_s: t,
+                ..env.clone()
+            };
+            env.payload.as_mut().unwrap().seam_point_world_m[1] += y_m;
+            env
+        };
+        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+        for i in 1..=5_u32 {
+            let t = f64::from(i) * 0.01;
+            let obs = frame(i, t, 0.0);
+            ctrl.step(t, &robot, &Q, &assumed, &pose, Some(&obs))
+                .unwrap();
+        }
+        ctrl.report_watchdog_fault("test".to_owned());
+        ctrl.reset_safety();
+        // The part was moved by 50 mm during the stop.
+        let moved = frame(6, 60.0, 0.05);
+        let step = |c: &mut Surface3dController| {
+            c.step(60.0, &robot, &Q, &assumed, &pose, Some(&moved))
+                .unwrap()
+                .tcp_twist_base
+        };
+        let fresh = step(&mut Surface3dController::new(
+            Surface3dControlConfig::default(),
+        ));
+        assert_eq!(step(&mut ctrl), fresh);
     }
 }

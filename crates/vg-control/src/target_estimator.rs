@@ -93,8 +93,8 @@ impl TargetPoseFilter {
     /// observation predicted for the current assumed camera pose.
     ///
     /// A frame stamped further ahead of the control time `t_sim` than
-    /// [`crate::MAX_CAPTURE_LEAD_S`] is skipped for good. When `t_sim` goes back the filter starts
-    /// again.
+    /// [`crate::MAX_CAPTURE_LEAD_S`] is skipped for good. When `t_sim` goes back or is not finite
+    /// the filter starts again.
     ///
     /// The returned envelope keeps the sequence number, capture time, status and quality of
     /// the last usable measurement — so staleness and prolonged loss remain visible to the
@@ -114,6 +114,9 @@ impl TargetPoseFilter {
                 ..Self::new(self.cfg)
             };
             self.time.restart();
+            if !t_sim.is_finite() {
+                return Ok(None);
+            }
             self.time.advance(t_sim);
         }
         if let Some(env) = latest_obs

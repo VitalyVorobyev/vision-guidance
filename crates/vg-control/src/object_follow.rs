@@ -241,6 +241,8 @@ impl ObjectFollowController {
     ) -> RobotCommand {
         let dof = model.dof();
         self.info = ObjectFollowStepInfo::default();
+        // Before any return, so that a frame from the future stays refused after a reset.
+        let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
         if let Some(reason) = self.stopped.clone() {
             return self.hold(dof, ControllerStatus::Stopped, &reason);
         }
@@ -251,7 +253,6 @@ impl ObjectFollowController {
             }
             return self.hold(dof, status, &reason);
         }
-        let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
         self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
         if matches!(
             self.info.update,
@@ -767,5 +768,44 @@ mod tests {
         ctl.reset();
         let cmd = ctl.step(1.0, &robot, &q, &assumed, Some(&wrist_env(3, 1.0, cam)));
         assert_eq!(cmd.status, ControllerStatus::Tracking);
+    }
+
+    #[test]
+    fn a_reset_does_not_accept_a_frame_that_came_from_the_future_during_the_stop() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut ctl = follower();
+        for t in [0.0, 5.0] {
+            let _ = ctl.step(t, &robot, &q, &assumed, None);
+        }
+        let ahead = wrist_env(1, 5.16, cam);
+        let cmd = ctl.step(5.1, &robot, &q, &assumed, Some(&ahead));
+        assert_eq!(cmd.status, ControllerStatus::Stopped);
+        ctl.reset();
+        let cmd = ctl.step(5.14, &robot, &q, &assumed, Some(&ahead));
+        assert_eq!(cmd.status, ControllerStatus::Hold);
+        assert!(!ctl.filter().is_initialized());
+    }
+
+    #[test]
+    fn a_control_time_that_is_not_a_number_holds_and_then_stops() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut ctl = follower();
+        for (i, (t, expected)) in [
+            (1.0, ControllerStatus::Tracking),
+            (f64::NAN, ControllerStatus::Hold),
+            (1.4, ControllerStatus::Hold),
+            (3.0, ControllerStatus::Stopped),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let env = wrist_env(i as u64, if t.is_nan() { 1.0 } else { t }, cam);
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&env));
+            assert_eq!(cmd.status, expected, "t = {t}");
+        }
     }
 }
