@@ -28,7 +28,7 @@ use crate::hybrid25d::{Hybrid25dConfig, Hybrid25dController};
 use crate::ibvs::{IbvsConfig, IbvsController};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver};
 use crate::pbvs::{PbvsConfig, PbvsController, cartesian_pose_twist, estimate_world_se3_object};
-use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Guidance law selected for a pose-reach run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -217,7 +217,10 @@ impl LookThenMoveController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         if self.goal_world_se3_cam.is_none() {
-            if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+            if let Err((status, reason)) =
+                self.safety
+                    .check_with(t_sim, latest_obs, not_the_wrist_camera)
+            {
                 return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
             }
             let env = latest_obs.expect("safety verified payload exists");
@@ -332,7 +335,18 @@ pub fn build_guidance_law(
 
 #[cfg(test)]
 mod tests {
+    use etendue_core::calibration::{
+        CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
+    };
+    use nalgebra::{Translation3, UnitQuaternion, Vector3};
+    use vg_core::{
+        CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId, LaserPlaneCalibration,
+        ObservationStatus,
+    };
+
     use super::*;
+    use crate::jacobian::tests::ur5e_model;
+    use crate::target_estimator::{TargetFilterConfig, TargetPoseFilter};
 
     #[test]
     fn law_slugs_round_trip_and_match_serde() {
@@ -364,5 +378,139 @@ mod tests {
             let law = build_guidance_law(k, &task, &GuidanceConfig::default());
             assert_eq!(law.kind(), k);
         }
+    }
+
+    const Q: [f64; 6] = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+
+    /// A robot, its calibration, a task 0.35 m above the part, and the wrist camera's view of
+    /// the part from 20 mm beside the goal.
+    fn off_goal_setup() -> (
+        RobotModel,
+        AssumedCalibration,
+        PoseReachTask,
+        ObservationEnvelope<PointSetObservation>,
+    ) {
+        let cam_cal = CameraCalibration {
+            params: CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 520.0,
+                    fy: 520.0,
+                    cx: 160.0,
+                    cy: 120.0,
+                },
+            ),
+            resolution: [320, 240],
+            parent_se3_camera: Isometry3::translation(0.0, 0.0, 0.04),
+        };
+        let robot = ur5e_model();
+        let world_se3_cam = robot.tcp_pose(&Q) * cam_cal.parent_se3_camera;
+        let task = PoseReachTask {
+            part_se3_cam_goal: Isometry3::from_parts(
+                Translation3::new(0.0, 0.0, 0.35),
+                UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+            ),
+            feature_points_m: vec![
+                [-0.04, -0.03, 0.0],
+                [0.04, -0.03, 0.0],
+                [0.04, 0.03, 0.0],
+                [-0.04, 0.03, 0.0],
+            ],
+        };
+        // Camera pose = part pose * goal, moved 20 mm sideways: solve for the part.
+        let world_se3_part = world_se3_cam
+            * Isometry3::translation(0.02, 0.0, 0.0)
+            * task.part_se3_cam_goal.inverse();
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal.clone(),
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: world_se3_part,
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let cam = CalibrationBridge::to_calib_camera(&cam_cal.params).unwrap();
+        let cam_se3_part = world_se3_cam.inverse() * world_se3_part;
+        let observed_pixels = task
+            .feature_points_m
+            .iter()
+            .map(|&[x, y, z]| {
+                let px = cam
+                    .project_point(&(cam_se3_part * Point3::new(x, y, z)))
+                    .unwrap();
+                [px.x, px.y]
+            })
+            .collect();
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.0,
+            frame_id: "cam".to_owned(),
+            assumed_world_se3_camera_at_capture: world_se3_cam,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(PointSetObservation {
+                object_points_m: task.feature_points_m.clone(),
+                observed_pixels,
+                goal_pixels: task.goal_pixels(&assumed).unwrap(),
+                feature_depths_m: None,
+                surface_normal_cam: None,
+            }),
+        };
+        (robot, assumed, task, env)
+    }
+
+    #[test]
+    fn an_observation_from_another_camera_holds_and_then_stops() {
+        let (robot, assumed, task, wrist) = off_goal_setup();
+        for kind in GuidanceLawKind::ALL {
+            let new_law = || build_guidance_law(kind, &task, &GuidanceConfig::default());
+            let cmd = new_law()
+                .step(0.01, &robot, &Q, &assumed, Some(&wrist))
+                .unwrap();
+            assert_eq!(cmd.status, ControllerStatus::Tracking, "{kind:?}");
+            // The left stereo eye is not the wrist camera either: it sits half a baseline away.
+            for camera_id in [
+                CameraId::External,
+                CameraId::EyeInHandLeft,
+                CameraId::Named("aux".to_owned()),
+            ] {
+                let mut law = new_law();
+                let mut env = ObservationEnvelope {
+                    camera_id,
+                    ..wrist.clone()
+                };
+                let cmd = law.step(0.01, &robot, &Q, &assumed, Some(&env)).unwrap();
+                assert_eq!(cmd.status, ControllerStatus::Hold, "{kind:?}");
+                assert!(cmd.reason.unwrap().contains("camera"), "{kind:?}");
+                env.capture_time_s = 0.6;
+                let cmd = law.step(0.61, &robot, &Q, &assumed, Some(&env)).unwrap();
+                assert_eq!(cmd.status, ControllerStatus::Stopped, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_pose_filter_ignores_another_camera() {
+        let (robot, assumed, _, wrist) = off_goal_setup();
+        let cam_now = robot.tcp_pose(&Q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+        let external = ObservationEnvelope {
+            camera_id: CameraId::External,
+            ..wrist
+        };
+        assert!(
+            filter
+                .step(Some(&external), &assumed, &cam_now)
+                .unwrap()
+                .is_none()
+        );
+        assert!(filter.world_se3_part(&assumed).is_none());
     }
 }

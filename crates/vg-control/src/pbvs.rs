@@ -17,7 +17,7 @@ use vision_metrology::metric::{Plane3, pixel_to_plane};
 
 use crate::error::Result;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Tuning parameters for [`PbvsController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,7 +83,10 @@ impl PbvsController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+        if let Err((status, reason)) =
+            self.safety
+                .check_with(t_sim, latest_obs, not_the_wrist_camera)
+        {
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
         let env = latest_obs.expect("safety verified payload exists");

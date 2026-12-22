@@ -1,7 +1,7 @@
 //! Conservative observation-loss and staleness safety monitor (`Hold` -> `Stopped`).
 
 use serde::{Deserialize, Serialize};
-use vg_core::{ControllerStatus, ObservationEnvelope, ObservationStatus};
+use vg_core::{CameraId, ControllerStatus, ObservationEnvelope, ObservationStatus};
 
 const STALE_EPS: f64 = 1e-9;
 
@@ -59,6 +59,19 @@ impl Default for SafetyConfig {
             min_hold_s: default_min_hold_s(),
         }
     }
+}
+
+/// Why `env` cannot be used with the wrist camera's calibration (`eye_in_hand` intrinsics and
+/// hand-eye pose), when another camera took it. The eyes of a wrist stereo pair are other cameras
+/// too: each has its own mount pose. A stereo measurement is used by re-expressing it in the
+/// wrist camera first.
+pub(crate) fn not_the_wrist_camera<T>(env: &ObservationEnvelope<T>) -> Option<String> {
+    (env.camera_id != CameraId::EyeInHand).then(|| {
+        format!(
+            "observation from camera {:?}, but the law uses the wrist camera's calibration",
+            env.camera_id
+        )
+    })
 }
 
 /// Stateful monitor tracking observation freshness and latching `Stopped` on prolonged loss.
@@ -129,6 +142,18 @@ impl SafetyMonitor {
         t_sim: f64,
         latest: Option<&ObservationEnvelope<T>>,
     ) -> Result<ObservationStatus, (ControllerStatus, String)> {
+        self.check_with(t_sim, latest, |_| None)
+    }
+
+    /// [`Self::check`] with a criterion of the caller: `defect` returns why an otherwise healthy
+    /// observation cannot be used. Such an observation counts as lost, so it holds and then
+    /// latches `Stopped` after `max_dropout_s` like any other loss.
+    pub fn check_with<T>(
+        &mut self,
+        t_sim: f64,
+        latest: Option<&ObservationEnvelope<T>>,
+        defect: impl FnOnce(&ObservationEnvelope<T>) -> Option<String>,
+    ) -> Result<ObservationStatus, (ControllerStatus, String)> {
         if let Some(reason) = &self.latched_stop_reason {
             return Err((ControllerStatus::Stopped, reason.clone()));
         }
@@ -159,6 +184,8 @@ impl SafetyMonitor {
                 age_s * 1000.0,
                 self.cfg.max_stale_s * 1000.0
             ))
+        } else if let Some(reason) = latest.and_then(defect) {
+            Some(reason)
         } else if self.has_seen_healthy && self.in_stale_hold && age_s > clear_thresh_s + STALE_EPS
         {
             Some(format!(
