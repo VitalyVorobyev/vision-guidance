@@ -70,6 +70,12 @@ pub fn print_summary(log: &ExperimentLog) {
         measured(s.yaw_max_deg, 4, "deg"),
         s.standoff_rms_mm
     );
+    if s.laser.normal_rms_deg.is_some() {
+        println!(
+            "  normal error: rms={}",
+            measured(s.laser.normal_rms_deg, 4, "deg")
+        );
+    }
     println!(
         "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
         s.tracking_coverage_pct,
@@ -85,12 +91,13 @@ pub fn print_summary(log: &ExperimentLog) {
         && let Some(nees) = s.nees_mean
     {
         println!(
-            "  uncertainty: frames={} nees_mean={:.3} lat_cov95={:.1}% yaw_cov95={}",
+            "  uncertainty: frames={} nees_mean={:.3} (consistent: {}) lat_cov95={} yaw_cov95={} joint_cov95={}",
             s.uncertainty_frame_count,
             nees,
-            s.uncertainty_coverage_95_pct.unwrap_or(0.0),
-            s.yaw_coverage_95_pct
-                .map_or_else(|| "n/a".to_owned(), |v| format!("{v:.1}%")),
+            s.nees_scale.expected_mean(),
+            measured(s.uncertainty_coverage_95_pct, 1, "%"),
+            measured(s.yaw_coverage_95_pct, 1, "%"),
+            measured(s.joint_coverage_95_pct, 1, "%"),
         );
     }
     if !s.failure_reasons.is_empty() {
