@@ -5,7 +5,7 @@
 
 Figures 13.1, 13.2 and 13.4 are diagrams (no measured values). Figure 13.3 plots the held-out
 "found correct, of 200" counts of the G7 scene identity study, typed from
-`docs/dev/status.md` ("G7 scene identity", held-out table) and
+`docs/dev/results/object-following.md` ("G7 scene identity", held-out table) and
 `docs/research/g7-scene-identity-study.md`; tier B, N = 200 scenes per condition.
 """
 import math

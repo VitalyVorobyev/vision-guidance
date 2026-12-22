@@ -310,10 +310,11 @@ on these models needs a licence review that nobody here has performed.
 
 ## The classical side, strengthened
 
-The existing classical acquisition of chapter 6 is: Otsu threshold, largest bright
-region. On the cluttered frame of experiment E2 it returns a distractor (boundary RMS 94.5 mm; tier B, seed 203, one image). Comparing a learned method with *that* would show an enormous improvement and
-prove nothing: the baseline has no selection rule and no correction for uneven
-lighting, and both are standard, cheap and decades old. A fair comparison first makes
+The existing classical acquisition of chapter 6 is: Otsu threshold, largest bright region.
+On the cluttered frame of experiment E2 it returns a distractor (boundary RMS 94.5 mm; tier
+B, seed 203, one image). Comparing a learned method with *that* would show an enormous
+improvement and prove nothing: the baseline has no selection rule and no correction for
+uneven lighting, and both are standard, cheap and decades old. A fair comparison first makes
 the classical side as good as a competent engineer would. Two pieces were added to
 `crates/vg-perception/src/prior/` for this purpose.
 
@@ -432,10 +433,8 @@ or *gross error*.
 **Comparator**: `classical_flat_click` for click methods, `classical_flat_shape_select`
 for phrase and teach-image methods.
 
-One honest caveat about "written down first": the work was done in an uncommitted
-tree, so version history does not prove the order. The evidence is the time stamps in
-the manifest (development entries at 05:28:56 UTC, held-out entries at 05:31:15 UTC on
-6 December 2026) and the statement in the file itself.
+The order rests on this file and on the time stamps in the manifest, where every held-out
+entry is later than the development entries. Version history does not prove it.
 
 ## Results
 
@@ -521,8 +520,7 @@ scenes per family. Computed from the committed `results.json` by
 | `dinov3_ref+otsu_component` | 1/12 | 3/12 | 11/12 | 5/18 | 10/18 |
 | `dinov3_ref_sam2` | 2/12 | 3/12 | 5/12 | 3/18 | 7/18 |
 
-(The family columns of the six methods in figure 11.1 were recomputed from
-`results.json`; the remaining cells are quoted from `docs/dev/status.md`.)
+(The same table, with the confidence intervals, is in `docs/dev/results/learned.md`.)
 
 ![Horizontal bar chart of the median boundary RMS before and after refinement. Flattened classical with click: 0.312 mm as returned, 0.116 mm refined. SAM 2.1 tiny click: 0.387 and 0.124. SAM 3 click: 0.396 and 0.126. SAM 3 text: 0.501 and 0.113. DINOv3 then SAM 2.1: 0.387 and 0.132.](figures/l1_refine.svg)
 
@@ -579,9 +577,9 @@ click methods fail 1/24 and 0/24 against the classical 0/24.
 **3. The classical side was given no glare remedy.** Its settings were frozen before
 the held-out run, and it remained a threshold. Remedies exist in principle: excluding
 saturated pixels from the region, or matching the taught outline as a template with
-the shape matcher of chapter 10. Neither was tried. Until one is, the finding is that
-click-prompted segmentation beats *thresholding* under glare, not that it beats
-classical vision.
+the shape matcher of chapter 10. This gate therefore shows that click-prompted
+segmentation beats *thresholding* under glare, not that it beats classical vision. The
+section "Two classical remedies" below tries both.
 
 **4. The glare is the least credible part of the simulator.** It is an additive
 Gaussian blob in the plane of the part, without any physics of specular reflection.
@@ -632,14 +630,13 @@ they say little about what a model would deliver.
   them. Tier B cannot settle this.
 - **Kinder to classical vision than reality.** Uniform albedo, a strictly linear
   gradient (exactly what the flattening removes), no shadows, no depth, no touching
-  parts. The classical 0/24 is a statement about this rasteriser. The study is pinned to
-  the flat shading model (`Shading::Flat`); it was not re-run on the lit cell model
-  that chapter 4 describes and the other tier B results now use.
+  parts. The classical 0/24 is a statement about this rasteriser. This table uses the
+  simplest shading (`Shading::Flat`); the section below repeats the comparison on the lit
+  cell model with overlapping parts.
 - **N = 36**, twelve scenes per family, **two part shapes**, one camera, one set of
   seeds.
-- **Nothing is closed-loop.** The study acquires one outline from one static image.
-  No learned prior has been followed by a robot in any scenario of this project, and
-  no model runs inside a control loop.
+- **Nothing is closed-loop.** The study acquires one outline from one static image, and no
+  model runs inside a control loop.
 - **One machine.** A repeat of the export on the same computer's GPU backend (Apple
   MPS) reproduced all 245 results with identical polygons. That is a measurement on
   one machine with one set of library versions, not a guarantee for others.
@@ -652,41 +649,61 @@ segmenter does not. It cannot support any statement about real industrial images
 about the need for a learned model in a real cell, or about the general quality of
 SAM 3 text prompts or DINOv3 features.
 
-### There is no Studio view
+## Two classical remedies, and overlapping parts
 
-The study is an offline evaluation. The Studio does not show its scenes, proposals or
-results; the command above is the only interface.
+The same comparison was extended in two directions (tier B, held-out scenes):
 
-## Designed and not run
+```bash
+vg-cli learned-eval --priors assets/priors/learned/l1_clutter --split heldout --q1a
+vg-cli learned-eval --priors assets/priors/learned/l1_clutter_lit --shading lit --include-overlap --split heldout --q1a
+```
 
-Two further experiments are specified in the roadmap (items L3 and L4) and have not
-been carried out.
+**A threshold that ignores saturated pixels does not help.** It still fails on 12 of 36 scenes.
+The spot fades out over the background, and there its grey levels are those of the part.
 
-**Re-acquisition after loss (L3).** After an occlusion or a jump of the part, does a
-feature-based pose initialiser or a video segmenter recover more reliably than the
-classical shape matching of chapter 10? The design hands a learned proposal to the
-*existing* verification gate and counts recovery rate, frames to recovery and false
-recoveries accepted, with a sign test required at $p < 0.05$. It needs image
-sequences, which the offline protocol does not yet cover, and textured parts.
+**Matching the taught outline solves all scenes.** The shape matcher of chapter 10, taught
+from the single teach image, fails on 0 of 36 scenes with a mean RMS of 0.135 mm. It looks at
+edge directions, and a spot disturbs only a few of them.
 
-**Teach and repeat by dense correspondence (L4).** Can patch correspondence transfer
-taught path points from a reference part to a variant with changed proportions, where
-no similarity transform maps one onto the other? The baseline is similarity
-registration of the taught contour, which is exact for moved and uniformly scaled
-parts. The design needs an independent definition of "the corresponding point" on a
-modified part, and surface detail that the rasteriser cannot draw.
+**On overlapping parts the picture is the same.** The second command uses the lit cell model and
+adds 12 scenes in which parts overlap:
 
-Both were deferred for stated reasons: the simulator cannot produce the images on
-which they would be meaningful.
+| Method, refined | Operator gives | Failures, all 48 | Failures, 12 overlap scenes |
+|---|---|---:|---:|
+| Outline matching | teach image | 0 | 0 |
+| SAM 3 | click | 3 | 2 |
+| SAM 2.1 tiny | click | 5 | 3 |
+| SAM 3 | phrase | 9 | 4 |
+| DINOv3, then SAM 2.1 | teach image | 15 | 7 |
+| Flattened threshold | click | 23 | 12 |
 
-### Milestone M2 addendum (`Q1a`, `Q1b`, `C10`)
+So the answer depends on what the operator can give. **With one teach image, classical outline
+matching is best.** With nothing but a click on a part never seen before, a promptable model is
+clearly better than a threshold (20 to 0 and 19 to 1 discordant scenes).
 
-The follow-up M2 pass tested the three caveats above directly at tier B
-(`vg-cli learned-eval --priors assets/priors/learned/l1_clutter_lit --shading lit --include-overlap --split heldout --q1a`):
+## Two questions that need realistic images
 
-- **Classical glare remedies (`Q1a`, N = 36 Flat):** Saturation-aware thresholding (`GlareSuppressConfig`: Otsu below `225` DN, foreground MAD fence, hole fill, `close_radius = 2` px) did **not** close the glare gap (`12/36` failures vs `11/36`), because a Gaussian glare skirt on the background shares the foreground grey level. By contrast, teaching the 360° gradient-orientation `ShapeMatcher` of chapter 10 (`OutlineMatchPriorProvider`) from the single teach image achieved **`0/36` failures** (`0.135 mm` mean RMS), causing all teach-image and text learned methods to fail the gate against it (`p = 0.0000`–`0.0156`).
-- **Touching & overlapping parts (`Q1b`) and `Shading::Lit` (`C10`, N = 48 held-out):** Extending the rasteriser with per-part grey levels, painter occlusion order, and soft contact shadows adds 12 held-out `overlap` scenes to the 36 lit scenes. Click thresholding merges all `12/12` overlapping parts (`23/48` failures total); `OutlineMatchPriorProvider` achieves **`0/48` failures** (`0.196 mm` RMS); without a teach template, click-only SAM 3 (`3/48`, `p = 0.0000`) and SAM 2.1 (`5/48`, `p = 0.0000`) beat click thresholding cleanly at equal refined accuracy (`0.153–0.156 mm`).
-- **Go / No-Go at tier B:** **No-go** for running L3 or L4 at tier B. Because `ShapeMatcher` already handles all four tier B families (`0/48`) and tier B lacks material appearance cues, both tracks wait for physically based rendering (tier C, `R2`).
+Two further uses were tested on physically rendered images of metal parts (tier C, Blender
+Cycles), where material and highlights exist.
+
+**Finding the part again after an occlusion.** In a sequence of 24 frames with five occluded and
+three glare frames, the classical template tracker was right in 16 of the 19 visible frames, with
+a mean error of 1.4 mm. Matching DINOv3 features was right in 15 of 19, with 4.2 mm. Both rejected
+all occluded frames and recovered within one frame. The learned method shows no advantage here
+(`vg-cli l3-eval`, one sequence).
+
+**Transferring a taught path to a part with other proportions.** No similarity transform maps one
+part onto the other, so this is where dense features could add something. On 16 held-out variants
+the features of DINOv3 reduced the mean error of the transferred points to 5.8 mm, against 10.5 mm
+for a similarity fit. The target was 2 mm, no learned variant reached it on any part, and the
+difference is not significant (11 against 5 parts, $p = 0.21$; `vg-cli l4-eval`).
+
+## In the Studio
+
+The **Vision Lab** workspace shows the stored studies: the scenes, each method's proposal before
+and after refinement, and the transfer to part variants. *Follow in Studio* hands a proposal to
+the wrist controller and starts a simulated run. With the optional Python service running, a
+model can also be called live; nothing else in the project needs it.
 
 ## Towards an embedded device
 
@@ -703,17 +720,14 @@ The project's survey marks the following as **uncertain**, and so does this book
 
 The practical reading in the survey is that a foundation model of this kind is a
 desktop-side tool or a teacher, and that what would run on the device is a small
-quantised network trained for one narrow step (roadmap item E4). That, too, is a plan
-and not a result.
+quantised network trained for one narrow step. Nobody has tried it here.
 
 ## Limitations
 
-- One study, tier B, 36 held-out scenes, two part shapes, acquisition of a single
-  static image.
-- The learned advantage is confined to procedural glare, against a classical side
-  without a glare remedy.
-- Only the two click results are statistically significant; the gate did not require
-  significance.
+- The main study is tier B: 48 held-out scenes at most, two part shapes, one static image
+  per scene. The tier C tests are one sequence and one set of 16 variants.
+- The learned advantage exists only where no teach image is available.
+- Only the two click results are statistically significant.
 - The click is simulated from ground truth. A real operator clicks near the middle of
   a part, or near its edge, or misses.
 - The phrases were tuned on 13 scenes from about twenty candidates each.
@@ -722,8 +736,8 @@ and not a result.
   gated repositories.
 - The licences of two of the three models restrict use and have not been reviewed for a
   product.
-- No learned model runs in any control loop, on any real image, or on any embedded
-  device. (Chapter 13 replays frozen proposals of a real model in a closed-loop preset;
+- No learned model runs in any control loop or on any embedded device, and none was
+  tested on real images. (Chapter 13 replays frozen proposals of a real model in a closed-loop preset;
   the model only names a region, and the pose is measured classically.)
 
 ## References
@@ -734,7 +748,7 @@ vision transformers and their patch features: Caron et al. (2021); Oquab et al.
 Encoder), few-shot robotic point tracking (Doersch et al. 2023, RoboTAP), fine-tuned
 VLA evaluation on feature-following inspection (2026) and recent diagnostics of VLM and
 world-model 3D geometry gaps (Kang et al. 2026, MEANDER; Luo et al. 2026, The Flip
-Test) frame the next stage beyond L1. Moment invariants: Hu (1962). Thresholding and
+Test) describe further uses. Moment invariants: Hu (1962). Thresholding and
 polyline simplification as in chapter 6. For SAM 3 and DINOv3 the book cites the model
 repositories whose exact revisions are recorded in the manifest. Full entries in
 [chapter 15](ch15-references.md). Project documents:

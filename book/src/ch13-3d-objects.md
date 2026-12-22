@@ -65,8 +65,7 @@ material boundaries are exact: the `dome_fixture` has 992 triangles and 6 edge c
 `bead_snowflake` 3,056 triangles and 286 chains. The public `turned_housing` is the one
 asset that goes through the mesh importer: a deliberately messy STL imported like any
 other part, with 4,000 tracker triangles, 24k render triangles, a model tolerance of
-33 µm and a yaw edge fraction of 0.19 (`docs/dev/status.md`, *Mesh-derived
-workpieces*).
+33 µm and a yaw edge fraction of 0.19 (`docs/dev/results/object-following.md`).
 
 ## Cold start: an oriented chamfer search
 
@@ -114,14 +113,14 @@ turned by $\pm 3^{\circ}$ to $\pm 12^{\circ}$ refined and checked in the same wa
 
 The cost is a function of the window, not of the model's detail. Measured on the
 workcell's 640 × 480 wrist image (release build, 12-core Apple M4 Pro, criterion
-medians, 2026-12-08, `cargo bench -p vg-eval --bench g7_hot_paths`; a wall time, so
+medians, `cargo bench -p vg-eval --bench g7_hot_paths`; a wall time, so
 no evidence tier applies to the time itself, and the image is tier B):
 
 | Cold start, $\pm 30$ mm window | Wall time |
 |---|---:|
 | `dome_cold` (includes refining the best five) | 55.2 ms |
 | `snowflake_cold` (includes the five near-symmetric copies) | 61.5 ms |
-| `housing_cold` (contours per yaw hypothesis; before the weak-yaw and tolerance work: 136.5 ms) | 217 ms, on a busier machine |
+| `housing_cold` (contours per yaw hypothesis) | 217 ms, on a busier machine |
 
 **How often is it right?** `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`
 places the part at 200 seeded random positions (within $\pm 25$ mm, any yaw) and
@@ -136,8 +135,8 @@ N = 200 per part**, on seeds not used during development:
 
 The bound is the Wilson upper limit for zero events in 200 trials, $z^{2}/(N + z^{2})$ with
 $z = 1.645$. It is what 200 trials can support; it is not a measured rate of zero. The
-housing row is the instructive one: in an earlier run of 50 trials without the closer yaw search it had 37
-right and **13 confidently wrong**, all within 0.3 mm of the right position and 2° to
+housing row is the instructive one. Without the check of nearby yaw angles, 13 of 50
+trials were **confidently wrong**, all within 0.3 mm of the right position and 2° to
 11° off in yaw. A body of revolution fits a slightly wrong yaw almost as well as the
 right one, and the tracker's search radius does not reach the details that would correct
 it. The rule written into the detector is: a competing yaw a few degrees off must be
@@ -383,8 +382,7 @@ the learned proposer was judged.
 The question of the track: **is a learned proposer needed once the classical appearance
 check exists?** The study is pre-registered: the design and the gate were committed
 before any held-out proposal was exported, and the held-out manifests' time stamps say
-the same (`docs/research/g7-scene-identity-study.md`). The order rests on time stamps
-and commit order, as in chapter 11.
+the same (`docs/research/g7-scene-identity-study.md`).
 
 **Design.** 400 scenes per condition (seed 9100 upward), split by index parity into 200
 development and 200 held-out scenes. Three conditions with the same seeds: the brighter
@@ -406,8 +404,8 @@ finds at most 0.1 mm above the comparator's mean. (c) No more confidently wrong 
 than the comparator's one-sided 95 % upper bound (1.3 % of 200, 2.7 scenes). Twelve gate
 tests; a Holm correction is reported and would change nothing.
 
-**Result.** Held-out, found correct of 200 (**tier B, N = 200 per condition**, release,
-2026-12-08; Rust understand stage single thread):
+**Result.** Held-out, found correct of 200 (**tier B, N = 200 per condition**, the Rust
+stage on a single thread):
 
 | Arm | brighter twin | twins dropped | marked twin | modelled latency |
 |---|---:|---:|---:|---:|
@@ -422,7 +420,7 @@ tests; a Holm correction is reported and would change nothing.
 ![Grouped bar chart of the held-out found-correct count of 200 in three conditions for six arms. Brighter twin: classical 3, brightness check 188, full check 196, SAM 2.1 with DINOv3 192, with PE-Core 190, with intensity control 197. Twins dropped: 197, 197, 198, 199, 199, 199. Marked twin: 19, 19, 199, 197, 197, 197.](figures/g7_identity.svg)
 
 *Figure 13.3 — Found correct of 200 on held-out survey frames, tier B. Typed from
-`docs/dev/status.md` by `book/scripts/make_figures_ch13.py`.*
+`docs/dev/results/object-following.md` by `book/scripts/make_figures_ch13.py`.*
 
 **All twelve gate tests fail**; the smallest one-sided $p$ is 0.50 (for example 3 failures
 for DINOv3 with the full check against 4 for the comparator: 4 discordant scenes in the
@@ -469,19 +467,19 @@ The pose observation reaches the controller like any other (chapters 8 and 9). B
   the pose and twist to the control time.
 - The follower commands **PBVS on the predicted goal plus velocity feedforward**: the
   twist the camera needs to move rigidly with the object. Without it a proportional law
-  lags by $v/\lambda$. The derivation and the paired study (feedforward wins 10 of 10
+  lags by $v/\lambda$. The derivation and the paired study (feedforward wins 30 of 30
   seeds) are in the section "Following a moving 3D object" of
   [chapter 5](ch05-visual-servoing.md).
 - On a missing measurement the controller **coasts** on the prediction for at most
   `max_coast_s` (0.30 s by default), then **holds**, and latches `Stopped` after
   `max_dropout_s` (1 s). After 3 lost frames the perception goes back to detecting,
-  locally; in a cluttered scene the appearance check is the option that would make that
-  re-detection safe against a nearer lookalike (backlog `U3`, `F5`: not done).
+  locally. In a cluttered scene this re-detection does not use the appearance check, so a
+  lookalike close by can be taken for the part.
 - The error is scored **at the workpiece**, not at the camera: a camera-position error
   would multiply any rotation error by the 0.32 m stand-off.
 
 Measured follow errors at the workpiece, **tier B, one seed each** (preset seeds, release,
-`vg-cli regress`, 2026-12-08; steady state from lock-on plus 2 s):
+`vg-cli regress`; steady state from lock-on plus 2 s):
 
 | Scenario | Motion | Follow RMS | NEES |
 |---|---|---|---:|
@@ -508,14 +506,15 @@ calibration error. The study `g7-realistic` adds them, with sizes taken from two
 0.38–0.42 mm: the camera sees the part relative to itself, so a constant robot or hand-eye
 error cancels. The estimated position *in the robot's frame* has no such protection. It is
 off by 1.2 mm on the better arm and 3.7 mm on the worse one, and there the filter's variance
-is about three times too small (backlog `F46`).
+is about three times too small: it treats a constant error as noise that averages out. Do not
+send a second robot to a position estimated this way.
 
 ## A static camera guides the robot
 
 Everything above uses the wrist camera. Many cells have the other arrangement: a camera
 fixed above the table (eye-to-hand) measures the part once, and the robot brings a tool,
-or something it holds, to a pose relative to it. G8 (ADR 0018) runs that task in the same
-loop as G7, with the static camera as the cell's external camera. Two things change, and
+or something it holds, to a pose relative to it. The G8 scenarios run that task in the same
+loop as the G7 scenarios, with the static camera as the cell's external camera. Two things change, and
 both are about the robot.
 
 **The chain.** The camera measures ${}^{C}\mathbf{T}_{O}$. Perception and control know
@@ -547,10 +546,10 @@ covariance of the measured pose adds the *declared* calibration uncertainty, pro
 (13.6): with isotropic $\sigma_t$ and $\sigma_r$ per camera axis,
 $\boldsymbol\Sigma_{pp} = \sigma_t^{2}\mathbf{I} + \sigma_r^{2}[\mathbf{r}]_{\times}[\mathbf{r}]_{\times}^{\top}$.
 At 0.85 m, $\sigma_r = 0.02°$ contributes 0.30 mm, as much as $\sigma_t = 0.3$ mm. It is
-added for reporting, never fused. One detail had to be fixed on the way: the tracker
+added for reporting, never fused. One detail matters here: the tracker
 solves for a perturbation about the *camera* origin, so its position block carries the
 same lever arm; at the wrist's 0.32 m that is small, at 0.85 m it dominates. G8 converts it
-to the object origin before the filter sees it (G7 does not yet, backlog `F35`).
+to the object origin before the filter sees it; the wrist-camera scenarios do not.
 
 **The robot in the way.** The camera sees the arm, and in the hardest case the plate the
 robot holds ends up exactly between the camera and the part. The tracker must not match
@@ -581,11 +580,11 @@ reference). The detector searches ±70 mm around the camera's aim point, which i
 knowledge, and removes hidden lines from its samples, since an oblique view hides parts
 of the housing from itself.
 
-**Results.** One run per preset, tier B, release, 2026-12-09: parked, the part is measured
+**Results.** One run per preset, tier B: parked, the part is measured
 to 0.056 mm / 0.009°; guiding a 100 mm tool to 40 mm above it ends 0.157 mm / 0.022° from
 the true goal; guiding the held plate, which hides the part from 2.6 s on (68 % of the
 captures after lock-on are blind), ends **0.323 mm / 0.071° from the goal with the part
-hidden**. The pre-registered study (ADR 0018, gates committed before it ran) repeats the
+hidden**. A study with limits fixed before it ran repeats the
 occluded case **N = 50** times with the part anywhere within ±50 mm and at any yaw, and
 the camera's true pose drawn from the declared σ (0.3 mm, 0.02°) in each trial:
 
@@ -599,21 +598,19 @@ the camera's true pose drawn from the declared σ (0.3 mm, 0.02°) in each trial
 | Final tool error, p95, part hidden | ≤ 1.5 mm | 1.09 mm (RMS 0.71, max 1.41) |
 
 All six pass. Read the first and the last row together with the same 50 trials without a
-calibration error: the object error is then 0.204 mm RMS and the final tool p95 0.580 mm. **At this scale eye-to-hand guidance is limited by the camera's
-calibration, not by the image.** The `g8_static_guide_calib_error` preset makes the point
-in one run: a camera 0.92 mm and 0.047° off its calibration, about 2σ, ends 1.31 mm from
-the goal. The NEES of 2.91 says the declared term is about right; without it the same
-estimates would claim a few tenths of a millimetre and be wrong by more. Coasting is not
-free either: over 5 s blind the estimate drifts about 0.2 mm, because the filter's velocity
-estimate is small but not zero.
+calibration error: the object error is then 0.204 mm RMS and the final tool p95 0.580 mm.
+**At this scale eye-to-hand guidance is limited by the camera's calibration, not by the
+image.** The `g8_static_guide_calib_error` preset makes the point in one run: a camera 0.92
+mm and 0.047° off its calibration, about 2σ, ends 1.31 mm from the goal. The NEES of 2.91
+says the declared term is about right; without it the same estimates would claim a few
+tenths of a millimetre and be wrong by more. Coasting is not free either: over 5 s blind the
+estimate drifts about 0.2 mm, because the filter's velocity estimate is small but not zero.
 
-**Who decides the part is hidden.** In the first run of the study, "hidden at the end"
-was the tracker's own verdict: fewer than 40 % of the samples left after the *predicted*
-mask. That is circular, since a mask that over-predicted the plate would pass with the
-part in plain view. A review caught it, and the gate was changed **after** that run (the
-ADR's amendment says so and gives both results): now the robot at its **true** joints,
-seen from the **true** camera with no margin, must hide more than 60 % of the true part's
-edge samples at the last capture. The re-run passes 50 of 50, with 77–100 % hidden.
+**Who decides the part is hidden.** Not the tracker: a mask that predicted too large a
+plate would then pass with the part in plain view. The robot at its **true** joints, seen
+from the **true** camera with no margin, must hide more than 60 % of the true part's edge
+samples at the last capture. (This limit replaced the tracker's own verdict after a first
+run; ADR 0018 gives both results.) It holds in 50 of 50 trials, with 77–100 % hidden.
 Scored the same way, the mask removed 99.98 % of the samples the robot truly hid, and
 11.6 % of what it removed was in fact visible: the price of the 5 mm + 24 px margin.
 
@@ -646,12 +643,12 @@ so it shows the predicted robot and cannot show where the prediction was wrong. 
 is static, and the approach does not try to keep it in view, it finishes blind. Only the
 70° elevation is gated (single frames at 60°, 80° and 90° tracked the housing; the dome on
 a dark platform was not detected at 80–90°). Robot-to-world calibration is exact; only the
-camera errs. Backlog `F36` lists the next steps.
+camera errs.
 
 ## Runtime
 
 Measured on one machine: 12-core Apple M4 Pro (8 performance, 4 efficiency cores),
-release build, criterion medians, 2026-12-08, other jobs on the machine so that all-core
+release build, criterion medians, other jobs on the machine so that all-core
 cells carry a few percent of noise. 640 × 480 wrist image with 2 × 2 supersampling and
 cast shadows (`cargo bench -p vg-eval --bench g7_hot_paths`). Wall times are
 measurements, not simulated time (the book keeps the two apart, chapter 8).
@@ -669,9 +666,6 @@ single-thread; inside proposals it takes 60 to 70 ms. The tracker is a per-frame
 workload (a hidden-line raster, a few hundred one-dimensional searches and a $6\times 6$
 solve per iteration) that suits the intended embedded processor's budget on paper, **but
 it has not been profiled on that device**, as chapter 12 states for everything else.
-Most of the tracker's time was in the rasteriser testing every pixel of each triangle's
-bounding box; testing each row only over its conservative span made the dome track 82 %
-faster (14.2 to 2.6 ms) with bit-identical output.
 
 ## In the Studio
 
@@ -697,13 +691,13 @@ labelled **Detect · Track · Follow** names the phase and its evidence. What to
   outlines with their labels, the model, its version and its licence, and the measured
   proposer time. The wrist survey frame is held until the result arrives plus 1 s. The
   verdict chip uses truth for scoring only.
-- **`g8_static_guide_occluded`.** The camera view opens on the static camera (a tab
-  switches to the wrist). Masked edge samples are drawn as hollow violet rings and the
-  predicted arm and plate as a dashed outline; the strip reads **Detect · Track ·
-  Guide**, and its Track cell is tagged "occluded by robot" while the plate covers the
-  part; the timeline marks those spans as hidden by robot. The 3D view draws the static camera's frustum and the
-  plate on the flange. `g8_static_guide_calib_error` is the same run with the camera
-  off its calibration: watch the tool land a millimetre off.
+- **`g8_static_guide_occluded`.** The camera view opens on the static camera (a tab switches
+  to the wrist). Masked edge samples are drawn as hollow violet rings and the predicted arm
+  and plate as a dashed outline; the strip reads **Detect · Track · Guide**, and its Track
+  cell is tagged "occluded by robot" while the plate covers the part; the timeline marks
+  those spans as hidden by robot. The 3D view draws the static camera's frustum and the
+  plate on the flange. `g8_static_guide_calib_error` is the same run with the camera off its
+  calibration: watch the tool land a millimetre off.
 
 The Studio view is a consumer of the logged run: it does not measure anything. The
 strip, overlays and chip were looked at in a browser, not measured.
@@ -716,29 +710,27 @@ strip, overlays and chip were looked at in a browser, not measured.
 - **The static camera does one task.** G8 measures a static part and guides a tool to
   it (section "A static camera guides the robot"); it does not follow a moving part,
   does not plan to keep the part in view, and predicts the robot with an exact
-  kinematic model (`F36`). Covering the whole table with a survey is still open
-  (backlog `F31`: the wrist survey frame covers 338 × 254 mm of the table, and a raster
-  of survey poses is not built).
+  kinematic model.
+- **One survey frame does not cover the table.** It shows 338 × 254 mm of 600 × 500 mm, and
+  the robot takes only one.
 - **Tier B.** The model that draws the image is the model that is matched. On the
   imported housing the image comes from a finer mesh than the tracker's, which is the
   honest part of the test, but manufacturing deviation, real materials, real optics and
-  lighting are outside it. Tier C renders of the full-resolution meshes are the next
-  measurement (backlog `F26`, roadmap `U6`). A real image would test the thresholds of
-  the appearance check, which were chosen on simulated frames.
-- **A cast-shadow bias** in the tracker grows below about 72° camera elevation (`F26`;
-  with shadows off the dome error drops from about 0.2 mm to 0.01 mm). The presets look
+  lighting are outside it. The thresholds of the appearance check were chosen on simulated
+  frames.
+- **A cast-shadow bias** in the tracker grows below about 72° camera elevation (with shadows off the dome error drops from about 0.2 mm to 0.01 mm). The presets look
   down at 80°.
 - **No depth sensor, no fiducials.** The pose comes from one monocular image of model
   edges. The depth along the optical axis is the weakest direction and the covariance
   says so. Nothing is attached to the part.
 - **Identity beyond the teach image.** The appearance check needs the part in view and
-  one taught image under similar lighting. It is not yet used for re-acquisition after a
-  loss (`U3`, `F5`).
-- **A learned 6D-pose model has not been run** (`F27`). The proposer that was run is a
+  one taught image under similar lighting. It is not used when the part is found again
+  after a loss.
+- **No learned 6D-pose model was tested.** The proposer that was run is a
   region proposer with a one-shot identity head; the study is on one scene family, CPU
   float32, with one of the two models (DINOv3) under a custom licence that restricts some uses.
 - **Single seeds in the preset table; single machine in the timings.** The feedforward
-  study (10 seeds) and the cold-start study (N = 50 per part) are multi-seed; the
+  study (30 seeds) and the cold-start study (N = 200 per part) are multi-seed; the
   presets are not.
 
 ## References
@@ -747,14 +739,14 @@ The edge tracker follows Harris and Stennett (1990) and the formulation of Drumm
 Cipolla (2002). Chamfer matching is due to Borgefors (1988). The robust loss is Huber
 (1964), with Tukey's biweight. NEES and gating: Bar-Shalom, Li and Kirubarajan (2001).
 The models of the proposer study: Ravi et al. (2024, SAM 2) and the DINOv3 and
-Perception Encoder reports; FoundationPose (Wen et al. 2024) is the 6D-pose model that
-the roadmap names as a second proposer and that has not been run. Full entries in
+Perception Encoder reports. A learned 6D-pose estimator, not tested here, is
+FoundationPose (Wen et al. 2024). Full entries in
 [chapter 15](ch15-references.md). Project documents:
 `docs/dev/adr/0016-3d-object-model-tracking-and-following.md` (with its addenda on
 workpiece identity, mesh-derived models, model tolerance and weak yaw),
 `docs/dev/adr/0017-scene-understanding-before-metric-tracking.md`,
 `docs/dev/adr/0018-static-camera-guidance-and-predicted-occlusion.md`,
-`docs/research/g7-scene-identity-study.md` and the G7 sections of `docs/dev/status.md`.
+`docs/research/g7-scene-identity-study.md` and `docs/dev/results/object-following.md`.
 
 ## Exercises
 
