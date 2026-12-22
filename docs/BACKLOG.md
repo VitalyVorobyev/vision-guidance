@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H73, C38, F67.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H74, C38, F67.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -35,6 +35,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H67 | Small defects: zero passes, offset validity, absolute time. | perception |  | [#192](https://github.com/VitalyVorobyev/vision-guidance/issues/192) |
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
+| H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt vision-metrology 0.4.2, etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
