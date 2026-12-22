@@ -19,8 +19,16 @@ export interface RunnerReads {
   textures: boolean;
   /** `calibration_mismatch.eih_*`: nothing in a static-camera run uses the wrist camera. */
   handEyeError: boolean;
+  /** `shape_preset`: without images a contour run follows a straight edge. */
+  shape: boolean;
+  /** `part_elevation_mm`, `part_tilt_deg`. */
+  partPlane: boolean;
+  /** `initial_offset_mm_deg`: an image run starts from the path that the overhead camera found. */
+  startOffset: boolean;
   /** `external_prior_mode`: how the contour is found in the overhead image. */
   externalPrior: boolean;
+  /** `laser.control.search_enabled`: a start guided from above always approaches on its own. */
+  laserSearch: boolean;
   /** `laser.control.watchdog_max_residual_px`. */
   laserWatchdog: boolean;
   /** `gate.max_yaw_rms_deg`; a 3D part's run has no yaw error, only a full rotation error. */
@@ -42,7 +50,11 @@ export function runnerReads(cfg: ScenarioConfig): RunnerReads {
     partAlbedo: image && !laser && !object && !photometric,
     textures: image && !laser && !object,
     handEyeError: cfg.object_follow?.static_camera == null,
+    shape: image,
+    partPlane: image || family === "pose_reach",
+    startOffset: !image,
     externalPrior: image && family === "contour",
+    laserSearch: laser && cfg.laser?.sensor_mode !== "overhead_guided",
     laserWatchdog: laser && cfg.laser?.sensor_mode === "overhead_watchdog",
     yawGate: !object,
     stereoRigs: object || !image

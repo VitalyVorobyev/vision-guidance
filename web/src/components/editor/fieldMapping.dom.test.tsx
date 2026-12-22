@@ -307,6 +307,12 @@ describe("a number of the form changes its own entry of the configuration and no
   });
 });
 
+it("the shading of a 3D part is one its renderer has", async () => {
+  await open("sensors", platform);
+  expect(page.textContent).toContain("Lit cell");
+  expect(page.textContent).not.toContain("Flat 2-level");
+});
+
 describe("the form offers nothing that the scenario's runner never reads", () => {
   const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
   const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;
@@ -328,7 +334,8 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
       laser("laser, V-groove"), "laser.control.watchdog_max_residual_px", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/],
     ],
     "laser, overhead": [
-      laser("laser, lap step"), "stereo_mismatch.ext_pitch_deg", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_mismatch\.eih/],
+      laser("laser, lap step"), "stereo_mismatch.ext_pitch_deg",
+      [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_mismatch\.eih/, /search_enabled/],
     ],
     "3D part": [
       lit(platform), "calibration_mismatch.eih_dx_mm", [CONTOUR_FOLLOWER, PLANAR_LOOK, PIXELS, /^stereo_/, /^gate\.max_yaw/],
@@ -340,9 +347,9 @@ describe("the form offers nothing that the scenario's runner never reads", () =>
     "pose reach, no images": [
       { ...SCENARIOS["pose reach"]!, fidelity: "analytical" }, "timing.pixel_noise_std_px", [CONTOUR_FOLLOWER, NO_IMAGE],
     ],
-    "contour, images": [lit(contour), "external_prior_mode.mode", [PIXELS]],
+    "contour, images": [lit(contour), "external_prior_mode.mode", [PIXELS, /^initial_offset/]],
     "contour, no images": [
-      { ...contour, fidelity: "analytical" }, "contour.nominal_speed_m_s", [/^external_prior_mode/, NO_IMAGE],
+      { ...contour, fidelity: "analytical" }, "contour.nominal_speed_m_s", [/^external_prior_mode/, NO_IMAGE, /^shape_preset$|^part_(elevation|tilt)/],
     ],
   };
   const CONTROLS = 'input, button, select, [role="slider"], [role="combobox"]';

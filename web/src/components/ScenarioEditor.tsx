@@ -62,6 +62,7 @@ export function ScenarioEditor() {
   const running = useGuidanceStore((s) => s.running);
   const runError = useGuidanceStore((s) => (s.error?.source === "editor" ? s.error.messages : null));
   const runCustomConfig = useGuidanceStore((s) => s.runCustomConfig);
+  const dismissEditorError = useGuidanceStore((s) => s.dismissEditorError);
 
   const draft = useEditorStore((s) => s.draft);
   const rawJson = useEditorStore((s) => s.rawJson);
@@ -120,6 +121,7 @@ export function ScenarioEditor() {
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    dismissEditorError();
     try {
       await openText(await file.text());
       // Otherwise the messages above the form say what is wrong with the file.
@@ -150,7 +152,10 @@ export function ScenarioEditor() {
             id="editor-preset-select"
             aria-label="Load preset template"
             value={draft?.id ?? activeScenario}
-            onChange={(e) => void loadPreset(e.target.value)}
+            onChange={(e) => {
+              dismissEditorError();
+              void loadPreset(e.target.value);
+            }}
             className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
           >
             {/* Without an entry of its own the list would name its first preset. */}
@@ -205,7 +210,9 @@ export function ScenarioEditor() {
                   const id = e.target.value;
                   setSelectedSavedId(id);
                   const found = savedScenarios.find((s) => s.id === id);
-                  if (found) void openText(JSON.stringify(found.config, null, 2));
+                  if (!found) return;
+                  dismissEditorError();
+                  void openText(JSON.stringify(found.config, null, 2));
                 }}
                 className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
               >

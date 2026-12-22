@@ -119,6 +119,8 @@ interface GuidanceState {
   stopLive: () => void;
   /** Budget statistics of the live run on screen or just finished; null for normal runs. */
   live: LiveStats | null;
+  /** Forget why the Editor's last run failed: another configuration is open there. */
+  dismissEditorError: () => void;
   /** Run a configuration from the Editor (or, with `source`, again from the Studio). */
   runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
@@ -646,6 +648,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   followHistory: {},
 
   live: null,
+
+  dismissEditorError: () => {
+    if (get().error?.source === "editor") set({ error: null });
+  },
 
   runCustomConfig: async (config, source = "editor") => {
     abortLive();
