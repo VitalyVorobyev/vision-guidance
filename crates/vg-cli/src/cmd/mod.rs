@@ -18,6 +18,7 @@ pub mod learned_eval;
 pub mod learned_scenes;
 pub mod list;
 pub mod pose_reach_mc;
+pub mod real_eval;
 pub mod regress;
 pub mod replay;
 pub mod replay_dataset;

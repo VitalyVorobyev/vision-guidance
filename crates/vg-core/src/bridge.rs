@@ -1,9 +1,8 @@
 //! Explicit, lossless-checked bridges between `etendue` / `vision-calibration-core`
 //! (SI metres, `f64`) and `vision-metrology::metric` (millimetres, `f32`).
 
-use etendue_core::calibration::{
-    CameraModel as CalibCameraModel, CameraParams, DistortionParams, ProjectionParams, SensorParams,
-};
+pub use etendue_core::calibration::CameraModel as CalibCameraModel;
+use etendue_core::calibration::{CameraParams, DistortionParams, ProjectionParams, SensorParams};
 use nalgebra::Isometry3;
 use vision_metrology::{
     Vec3f,
