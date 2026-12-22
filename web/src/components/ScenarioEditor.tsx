@@ -153,6 +153,12 @@ export function ScenarioEditor() {
             onChange={(e) => void loadPreset(e.target.value)}
             className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
           >
+            {/* Without an entry of its own the list would name its first preset. */}
+            {draft && !scenarios.some((s) => s.slug === draft.id) && (
+              <option value={draft.id} disabled>
+                {draft.id}
+              </option>
+            )}
             {scenarios.map((s) => (
               <option key={s.slug} value={s.slug}>
                 {s.title}
