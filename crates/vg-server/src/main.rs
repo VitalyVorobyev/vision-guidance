@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
-use tracing::info;
+use tracing::{info, warn};
 use vg_core::{ExperimentLog, WorkpieceLibrary};
 use vg_server::{AppState, build_router};
 
@@ -19,6 +19,10 @@ struct Args {
     /// Listen host.
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
+    /// Host name or address (no port) this server also answers to, besides `localhost`,
+    /// `127.0.0.1`, `[::1]` and `--host`. Needed for access from another machine. Repeatable.
+    #[arg(long)]
+    allow_host: Vec<String>,
     /// Listen port.
     #[arg(long, default_value_t = 8787)]
     port: u16,
@@ -91,6 +95,17 @@ async fn main() -> Result<()> {
     }
 
     let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;
+    if addr.ip().is_unspecified() && args.allow_host.is_empty() {
+        warn!(
+            "listening on all interfaces, but only loopback names are answered; add --allow-host"
+        );
+    }
+    if !addr.ip().is_unspecified() {
+        state = state.with_allowed_host(args.host);
+    }
+    for host in args.allow_host {
+        state = state.with_allowed_host(host);
+    }
     let app = build_router(state, args.static_dir);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!("vg-server listening on http://{addr}");

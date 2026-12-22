@@ -212,8 +212,7 @@ pub(crate) async fn learned_run_guidance_handler(
     .map_err(ApiError::internal)?
     .map_err(|e| ApiError::bad_request(e.to_string()))?;
 
-    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
-        .await
-        .map_err(ApiError::internal)??;
+    let jobs = state.jobs.clone();
+    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
     Ok(Json(resp))
 }

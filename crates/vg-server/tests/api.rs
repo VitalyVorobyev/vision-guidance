@@ -1331,3 +1331,89 @@ async fn object_follow_preview_draws_the_start_scene() {
             .is_some_and(|s| !s.is_empty())
     );
 }
+
+async fn status_with(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap) {
+    let mut req = Request::builder().method(method).uri(uri);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    (resp.status(), resp.headers().clone())
+}
+
+#[tokio::test]
+async fn foreign_pages_cannot_use_the_api() {
+    let app = build_router(AppState::new(), None);
+    let uri = "/api/workpieces";
+    let local = [
+        ("host", "127.0.0.1:8787"),
+        ("origin", "http://localhost:5174"),
+    ];
+    let (status, headers) = status_with(&app, "GET", uri, &local).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !headers.contains_key("access-control-allow-origin"),
+        "no CORS grant"
+    );
+    for foreign in [
+        [
+            ("host", "127.0.0.1:8787"),
+            ("origin", "https://example.org"),
+        ],
+        [("host", "rebound.example"), ("accept", "*/*")],
+        [("host", "127.0.0.1:8787"), ("sec-fetch-site", "cross-site")],
+    ] {
+        let (status, _) = status_with(&app, "GET", uri, &foreign).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{foreign:?}");
+    }
+    let named = build_router(AppState::new().with_allowed_host("lab-pc"), None);
+    let (status, _) = status_with(&named, "GET", uri, &[("host", "lab-pc:8787")]).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_configuration_cannot_name_a_file_outside_assets() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(
+        &app,
+        "/api/scenarios/e6_prior_guided_acquisition_moved/config",
+    )
+    .await;
+    let base: Value = serde_json::from_slice(&raw).unwrap();
+    for path in ["/etc/hosts", "../../Cargo.toml", "assets/../x.json"] {
+        let mut config = base.clone();
+        config["external_prior_mode"] =
+            serde_json::json!({ "mode": "frozen_json_prior", "path": path });
+        for uri in ["/api/run-config", "/api/preview-scene", "/api/live"] {
+            let (status, body) =
+                post_json(&app, uri, serde_json::json!({ "config": config })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {path}");
+            assert!(
+                body["error"].as_str().unwrap().contains("assets"),
+                "{uri} {path}: {body}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_sweep_is_bounded() {
+    let app = build_router(AppState::new(), None);
+    let sweep = |delays: Vec<f64>| serde_json::json!({ "scenario": "e0_line_follow_disturbance", "delays_ms": delays });
+    for bad in [vec![0.0; 21], vec![-1.0], vec![1e9]] {
+        let (status, _) = post_json(&app, "/api/sweep", sweep(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, points) = post_json(&app, "/api/sweep", sweep(vec![0.0, 40.0])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(points.as_array().unwrap().len(), 2);
+}

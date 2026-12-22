@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{
@@ -17,6 +18,7 @@ use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
 use crate::MAX_CACHED_RUNS;
 use crate::error::ApiError;
+use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
 
@@ -229,7 +231,12 @@ pub(crate) struct LiveSlot {
     pub(crate) pending: Option<ScenarioConfig>,
     /// Set by `DELETE /api/live/{id}`; the running step sink breaks on it.
     pub(crate) cancel: Arc<AtomicBool>,
+    /// When the run was registered.
+    pub(crate) created: Instant,
 }
+
+/// How long a registered live run may wait for its event stream before its place is freed.
+const LIVE_PENDING_TTL: Duration = Duration::from_secs(30);
 
 /// Shared application state.
 #[derive(Clone)]
@@ -252,6 +259,11 @@ pub struct AppState {
     pub(crate) l4_priors_dir: Arc<PathBuf>,
     /// Base HTTP URL of the optional local `vg-ml-server` sidecar.
     pub(crate) ml_url: Arc<String>,
+    /// Host names the API answers to and accepts requests from.
+    pub(crate) allowed_hosts: Arc<Vec<String>>,
+    /// Admission of simulations.
+    pub(crate) jobs: JobGate,
+    pub(crate) live_pending_ttl: Duration,
 }
 
 impl Default for AppState {
@@ -277,6 +289,9 @@ impl AppState {
             l4_dataset_dir: Arc::new(default_l4_dataset_dir()),
             l4_priors_dir: Arc::new(default_l4_priors_dir()),
             ml_url: Arc::new(ml_url),
+            allowed_hosts: Arc::new(LOOPBACK_HOSTS.iter().map(|h| (*h).to_owned()).collect()),
+            jobs: JobGate::new(),
+            live_pending_ttl: LIVE_PENDING_TTL,
         }
     }
 
@@ -327,6 +342,20 @@ impl AppState {
     #[must_use]
     pub fn with_ml_url(mut self, url: impl Into<String>) -> Self {
         self.ml_url = Arc::new(url.into());
+        self
+    }
+
+    /// Answer to `host` (a name or address without a port) besides the loopback names.
+    #[must_use]
+    pub fn with_allowed_host(mut self, host: impl Into<String>) -> Self {
+        Arc::make_mut(&mut self.allowed_hosts).push(host.into());
+        self
+    }
+
+    /// Free the place of a live run whose event stream is not opened within `ttl`.
+    #[must_use]
+    pub fn with_live_pending_ttl(mut self, ttl: Duration) -> Self {
+        self.live_pending_ttl = ttl;
         self
     }
 
@@ -494,9 +523,10 @@ pub(crate) fn build_cached_run_with_report(
     })
 }
 
-/// Reject an object-follow configuration whose workpiece the server cannot resolve: a
-/// configuration error (400), not a failed run.
-pub(crate) fn check_workpiece(state: &AppState, cfg: &ScenarioConfig) -> Result<(), ApiError> {
+/// Reject a configuration that names a file the server does not open for a client, or a
+/// workpiece it cannot resolve: a configuration error (400), not a failed run.
+pub(crate) fn check_config(state: &AppState, cfg: &ScenarioConfig) -> Result<(), ApiError> {
+    check_config_files(cfg)?;
     if let Some(spec) = &cfg.object_follow {
         state
             .workpieces
@@ -521,7 +551,7 @@ pub(crate) fn run_and_cache(
     cfg: ScenarioConfig,
     step_sink: Option<&mut dyn StepSink>,
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
-    check_workpiece(state, &cfg).map_err(RunFailure::Api)?;
+    check_config(state, &cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();

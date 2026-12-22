@@ -11,6 +11,7 @@ use crate::error::ApiError;
 use crate::routes::runs::build_config_from_request;
 use crate::state::{AppState, execute_and_cache};
 use crate::wire::{CompareRequest, CompareResponse, SweepRequest};
+use crate::{MAX_SWEEP_DELAY_MS, MAX_SWEEP_DELAYS};
 
 pub(crate) async fn compare_handler(
     State(state): State<AppState>,
@@ -94,22 +95,24 @@ pub(crate) async fn compare_handler(
         }
     };
 
-    let resp = tokio::task::spawn_blocking(move || -> Result<CompareResponse, ApiError> {
-        let baseline = execute_and_cache(&state, base_cfg)?;
-        let candidate = execute_and_cache(&state, cand_cfg)?;
-        let comparison = compare_logs(&baseline.log, &candidate.log);
-        Ok(CompareResponse {
-            baseline,
-            candidate,
-            comparison,
+    let jobs = state.jobs.clone();
+    let resp = jobs
+        .run(move || -> Result<CompareResponse, ApiError> {
+            let baseline = execute_and_cache(&state, base_cfg)?;
+            let candidate = execute_and_cache(&state, cand_cfg)?;
+            let comparison = compare_logs(&baseline.log, &candidate.log);
+            Ok(CompareResponse {
+                baseline,
+                candidate,
+                comparison,
+            })
         })
-    })
-    .await
-    .map_err(ApiError::internal)??;
+        .await?;
     Ok(Json(resp))
 }
 
 pub(crate) async fn sweep_handler(
+    State(state): State<AppState>,
     Json(req): Json<SweepRequest>,
 ) -> Result<Json<Vec<SweepPoint>>, ApiError> {
     let id = ScenarioId::from_slug(&req.scenario)
@@ -123,6 +126,18 @@ pub(crate) async fn sweep_handler(
     } else {
         req.delays_ms
     };
-    let points = run_sweep(&cfg, &delays).map_err(ApiError::internal)?;
+    if delays.len() > MAX_SWEEP_DELAYS
+        || !delays
+            .iter()
+            .all(|d| (0.0..=MAX_SWEEP_DELAY_MS).contains(d))
+    {
+        return Err(ApiError::bad_request(format!(
+            "`delays_ms` takes at most {MAX_SWEEP_DELAYS} values between 0 and {MAX_SWEEP_DELAY_MS}"
+        )));
+    }
+    let points = state
+        .jobs
+        .run(move || run_sweep(&cfg, &delays).map_err(ApiError::internal))
+        .await?;
     Ok(Json(points))
 }

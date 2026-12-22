@@ -43,7 +43,7 @@ use crate::routes::runs::build_config_from_request;
 use crate::scene::{link_keyframe, link_sample, to_run_response};
 use crate::state::{
     AppState, CachedRun, LiveSlot, RunFailure, RunReports, build_cached_run_with_report,
-    check_workpiece, run_and_cache,
+    check_config, run_and_cache,
 };
 use crate::wire::{ConfigPayloadRequest, RunRequest, RunResponse};
 
@@ -81,7 +81,7 @@ pub(crate) async fn start_live_handler(
         }
         LiveRequest::Run(r) => build_config_from_request(&r)?,
     };
-    check_workpiece(&state, &cfg)?;
+    check_config(&state, &cfg)?;
     if cfg.pose_reach.is_some() {
         return Err(ApiError::bad_request(
             "live mode does not support pose-reach (G1) scenarios: their scene needs the seeded \
@@ -90,6 +90,10 @@ pub(crate) async fn start_live_handler(
     }
     let live_id = {
         let mut lives = state.lives.lock().expect("lives lock");
+        // A client that never opened its stream must not hold a place for ever.
+        lives.retain(|_, slot| {
+            slot.pending.is_none() || slot.created.elapsed() < state.live_pending_ttl
+        });
         if lives.len() >= MAX_LIVE_RUNS {
             return Err(ApiError {
                 status: StatusCode::TOO_MANY_REQUESTS,
@@ -103,6 +107,7 @@ pub(crate) async fn start_live_handler(
             LiveSlot {
                 pending: Some(cfg),
                 cancel: Arc::new(AtomicBool::new(false)),
+                created: Instant::now(),
             },
         );
         id

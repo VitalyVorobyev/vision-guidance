@@ -4,6 +4,7 @@
 //! |---|---|
 //! | `wire` | request and response types (the JSON wire shape) |
 //! | `error` | [`ApiError`] |
+//! | `guard` | host and origin check, file and job limits |
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
@@ -12,6 +13,7 @@
 pub mod ml_bridge;
 
 mod error;
+mod guard;
 mod render;
 mod routes;
 mod scene;
@@ -23,11 +25,11 @@ use std::path::PathBuf;
 use axum::Router;
 use axum::routing::{delete, get, post};
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 pub use error::ApiError;
+pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
 pub use state::AppState;
 pub use wire::{
     CellWire, CompareRequest, CompareResponse, ConfigPayloadRequest, EstimatorMode, FrameQuery,
@@ -73,8 +75,15 @@ pub const MAX_MC_TRIALS_TIER_A: usize = 500;
 /// (every run renders and processes ~125 images).
 pub const MAX_MC_TRIALS_TIER_B: usize = 60;
 
+/// Largest number of delays in one `POST /api/sweep`.
+pub const MAX_SWEEP_DELAYS: usize = 20;
+
+/// Largest delay of a sweep point (ms).
+pub const MAX_SWEEP_DELAY_MS: f64 = 2000.0;
+
 /// Build the Axum [`Router`] with optional static SPA directory hosting.
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let allowed_hosts = std::sync::Arc::clone(&state.allowed_hosts);
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/ml/status", get(ml_status_handler))
@@ -127,7 +136,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/cell/textures/{name}", get(cell_texture_handler))
         .with_state(state)
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
+        .layer(axum::middleware::from_fn_with_state(
+            allowed_hosts,
+            guard::same_origin,
+        ))
         .layer(TraceLayer::new_for_http());
 
     if let Some(dir) = static_dir {
