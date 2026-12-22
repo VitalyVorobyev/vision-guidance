@@ -1,5 +1,6 @@
 import { Section } from "@vitavision/ui";
 import type { StereoCalibrationMismatch, StereoRigMode } from "../../types/api";
+import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { NumberField, defaultStereoMismatch, type SectionProps } from "./shared";
 
@@ -20,6 +21,12 @@ const STEREO_MISMATCH_FIELDS: { key: keyof StereoCalibrationMismatch; label: str
 export function StereoRigSection({ draft, update }: SectionProps) {
   const stereoMode: StereoRigMode = draft.stereo_rig ?? "mono";
   const stMismatch = defaultStereoMismatch(draft);
+  const rigs = runnerReads(draft).stereoRigs;
+  if (rigs.length === 0) return null;
+  // Where only the overhead pair is used, so is only its error.
+  const errors = rigs.includes("wrist_stereo")
+    ? STEREO_MISMATCH_FIELDS
+    : STEREO_MISMATCH_FIELDS.filter(({ key }) => key.startsWith("ext_"));
 
   return (
     <Section title="Calibrated Stereo Rig">
@@ -27,13 +34,13 @@ export function StereoRigSection({ draft, update }: SectionProps) {
         <ChoiceGroup<StereoRigMode>
           ariaLabel="Stereo rig architecture"
           value={stereoMode}
-          options={STEREO_RIG_CHOICES}
+          options={STEREO_RIG_CHOICES.filter(({ value }) => rigs.includes(value) || value === stereoMode)}
           onValueChange={(v) => update((c) => ({ ...c, stereo_rig: v }))}
           columns={4}
         />
         {stereoMode !== "mono" && (
           <div className="grid grid-cols-2 gap-2">
-            {STEREO_MISMATCH_FIELDS.map(({ key, label }) => (
+            {errors.map(({ key, label }) => (
               <NumberField
                 key={key}
                 label={label}

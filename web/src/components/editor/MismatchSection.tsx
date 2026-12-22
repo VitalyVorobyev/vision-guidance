@@ -1,6 +1,7 @@
 import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Section, Switch } from "@vitavision/ui";
 import type { LaserSensorMode } from "../../types/api";
+import { runnerReads } from "../../lib/runnerReads";
 import { ChoiceGroup } from "../ChoiceGroup";
 import { RangeField, defaultLaserConfig, type SectionProps } from "./shared";
 
@@ -19,6 +20,7 @@ const EIH_MISMATCH_FIELDS: {
 
 export function MismatchSection({ draft, update }: SectionProps) {
   const isLaser = familyFlags(configFamily(draft)).laser;
+  if (!runnerReads(draft).handEyeError) return null;
 
   return (
     <Section title="Unmodeled Calibration Mismatch">

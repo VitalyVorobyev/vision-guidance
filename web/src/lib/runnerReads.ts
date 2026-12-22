@@ -1,0 +1,57 @@
+/**
+ * Which settings of a configuration its runner reads (`crates/vg-eval`). The Editor hides the
+ * others: changing them would change nothing. Whether a value is allowed is the server's decision.
+ */
+
+import type { ScenarioConfig, StereoRigMode } from "../types/api";
+import { configFamily } from "./runFamily";
+
+export interface RunnerReads {
+  /** `timing.pixel_noise_std_px`: noise on projected features, only where no image is rendered. */
+  pixelNoise: boolean;
+  /** An image is rendered: `render`, `render_occlusion_window`. */
+  image: boolean;
+  /** `render.noise_std_dn`; the photometric model has its own sensor noise. */
+  readoutNoise: boolean;
+  /** `render.fg_dn`. */
+  partAlbedo: boolean;
+  /** `render.fg_texture_amp_dn`, `render.bg_texture_amp_dn`. */
+  textures: boolean;
+  /** `calibration_mismatch.eih_*`: nothing in a static-camera run uses the wrist camera. */
+  handEyeError: boolean;
+  /** `external_prior_mode`: how the contour is found in the overhead image. */
+  externalPrior: boolean;
+  /** `laser.control.watchdog_max_residual_px`. */
+  laserWatchdog: boolean;
+  /** `gate.max_yaw_rms_deg`; a 3D part's run has no yaw error, only a full rotation error. */
+  yawGate: boolean;
+  /** The values of `stereo_rig` that make a difference; one or none means there is no choice. */
+  stereoRigs: readonly StereoRigMode[];
+}
+
+export function runnerReads(cfg: ScenarioConfig): RunnerReads {
+  const family = configFamily(cfg);
+  const laser = family === "laser";
+  const object = family === "object_follow";
+  const image = laser || cfg.fidelity === "synthetic_image";
+  const photometric = !laser && cfg.render.shading === "photometric";
+  return {
+    pixelNoise: !image,
+    image,
+    readoutNoise: image && !photometric,
+    partAlbedo: image && !laser && !object && !photometric,
+    textures: image && !laser && !object,
+    handEyeError: cfg.object_follow?.static_camera == null,
+    externalPrior: image && family === "contour",
+    laserWatchdog: laser && cfg.laser?.sensor_mode === "overhead_watchdog",
+    yawGate: !object,
+    stereoRigs: object || !image
+      ? []
+      : !laser
+        ? ["mono", "wrist_stereo", "ceiling_stereo", "dual_stereo"]
+        : // A laser run looks through a stereo pair once, to find the seam from above.
+          cfg.laser?.sensor_mode === "overhead_guided"
+          ? ["mono", "ceiling_stereo"]
+          : [],
+  };
+}
