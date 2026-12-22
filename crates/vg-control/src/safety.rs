@@ -29,11 +29,13 @@ pub(crate) fn future_stamp_reason(t_now_s: f64, capture_time_s: f64) -> Option<S
     })
 }
 
-/// A control clock that went back. Ages, timers and predictions that span the jump mean nothing.
+/// A control clock that went back or gave no finite time. Ages, timers and predictions that span
+/// the fault mean nothing.
 #[derive(Clone, Debug)]
 pub(crate) struct ClockFault {
     pub(crate) reason: String,
-    /// Control time that has passed since the jump (s), further jumps back not subtracted.
+    /// Control time that has passed since the last good step (s), jumps back not subtracted. It
+    /// stands still while no finite time arrives.
     pub(crate) lasted_s: f64,
 }
 
@@ -52,6 +54,7 @@ impl ClockFault {
 /// that they refuse the same frames.
 #[derive(Clone, Debug)]
 pub(crate) struct TimeGuard {
+    /// The last finite control time.
     now_s: Option<f64>,
     clock_fault: Option<ClockFault>,
     /// The frame refused last, and why. Frames arrive in sequence, so one is enough.
@@ -68,12 +71,23 @@ impl TimeGuard {
     }
 
     /// Take note of the control time. Returns the fault while there is one: a clock that went
-    /// back stays a fault until [`Self::restart`].
+    /// back or gave no finite time stays a fault until [`Self::restart`].
     pub(crate) fn advance(&mut self, t_now_s: f64) -> Option<&ClockFault> {
-        let step_s = self.now_s.map_or(0.0, |last| t_now_s - last);
-        self.now_s = Some(t_now_s);
+        let finite = t_now_s.is_finite();
+        let step_s = match self.now_s {
+            Some(last_s) if finite => t_now_s - last_s,
+            _ => 0.0,
+        };
+        if finite {
+            self.now_s = Some(t_now_s);
+        }
         if let Some(fault) = &mut self.clock_fault {
             fault.lasted_s += step_s.max(0.0);
+        } else if !finite {
+            self.clock_fault = Some(ClockFault {
+                reason: format!("control clock gave no finite time ({t_now_s})"),
+                lasted_s: 0.0,
+            });
         } else if step_s < -STALE_EPS {
             self.clock_fault = Some(ClockFault {
                 reason: format!("control clock jumped back by {:.1} ms", -step_s * 1000.0),
@@ -91,6 +105,7 @@ impl TimeGuard {
 
     /// Why the stamp of `env` cannot be used at `t_now_s` ([`future_stamp_reason`]). The first
     /// look at a frame decides: its lead shrinks while it waits, but the clocks still disagree.
+    /// Without a finite control time a new frame cannot be judged, and nothing is remembered.
     pub(crate) fn refusal<T>(
         &mut self,
         t_now_s: f64,
@@ -101,6 +116,9 @@ impl TimeGuard {
             && *camera == env.camera_id
         {
             return Some(reason.clone());
+        }
+        if !t_now_s.is_finite() {
+            return None;
         }
         let reason = future_stamp_reason(t_now_s, env.capture_time_s)?;
         self.refused = Some((env.camera_id.clone(), env.seq, reason.clone()));
@@ -216,10 +234,24 @@ impl SafetyMonitor {
             && t_sim - env.capture_time_s <= self.cfg.max_stale_s + STALE_EPS
     }
 
-    /// Check what does not depend on an observation: a latched stop, and a control clock that
-    /// went back, which holds and latches `Stopped` after `max_dropout_s`. [`Self::check`]
-    /// includes it; a controller that moves without calling that must call this in every step.
-    pub fn check_clock(&mut self, t_sim: f64) -> Result<(), (ControllerStatus, String)> {
+    /// Whether `env` was refused because its stamp was in the future when it was first seen.
+    pub(crate) fn has_refused<T>(&mut self, t_sim: f64, env: &ObservationEnvelope<T>) -> bool {
+        self.time.refusal(t_sim, env).is_some()
+    }
+
+    /// Check what does not depend on the quality of an observation: a latched stop, and a control
+    /// clock that went back or gave no finite time, which holds and latches `Stopped` after
+    /// `max_dropout_s`. The stamp of `latest` is judged first, also during a stop, so that a frame
+    /// from the future stays refused after [`Self::reset`]. [`Self::check`] includes all this; a
+    /// controller that moves without calling that must call this in every step.
+    pub fn check_clock<T>(
+        &mut self,
+        t_sim: f64,
+        latest: Option<&ObservationEnvelope<T>>,
+    ) -> Result<(), (ControllerStatus, String)> {
+        if let Some(env) = latest {
+            self.time.refusal(t_sim, env);
+        }
         if let Some(reason) = &self.latched_stop_reason {
             return Err((ControllerStatus::Stopped, reason.clone()));
         }
@@ -254,7 +286,7 @@ impl SafetyMonitor {
         latest: Option<&ObservationEnvelope<T>>,
         defect: impl FnOnce(&ObservationEnvelope<T>) -> Option<String>,
     ) -> Result<ObservationStatus, (ControllerStatus, String)> {
-        self.check_clock(t_sim)?;
+        self.check_clock(t_sim, latest)?;
         let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
 
         let (status, age_s, has_payload) = match latest {
@@ -531,5 +563,49 @@ mod tests {
             }
         }
         assert_eq!(last, ControllerStatus::Stopped);
+    }
+
+    #[test]
+    fn a_control_time_that_is_not_finite_is_a_clock_fault() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut mon = SafetyMonitor::new(SafetyConfig::default());
+            let mut check =
+                |t: f64, at: f64| mon.check(t, Some(&obs(at, ObservationStatus::Valid, Some(1))));
+            assert!(check(1.0, 1.0).is_ok());
+            let (status, reason) = check(bad, 1.01).unwrap_err();
+            assert_eq!(status, ControllerStatus::Hold, "{bad}");
+            assert!(reason.contains("control clock"), "{reason}");
+            // The fault is timed from the last finite time, and good frames do not clear it.
+            assert_eq!(
+                check(1.4, 1.4).unwrap_err().0,
+                ControllerStatus::Hold,
+                "{bad}"
+            );
+            assert_eq!(
+                check(1.52, 1.5).unwrap_err().0,
+                ControllerStatus::Stopped,
+                "{bad}"
+            );
+            // The frames themselves were not to blame.
+            mon.reset();
+            assert!(
+                mon.check(1.53, Some(&obs(1.01, ObservationStatus::Valid, Some(1))))
+                    .unwrap_err()
+                    .1
+                    .contains("stale")
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_refused_during_a_stop_stays_refused_after_a_reset() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        mon.latch_stop("test".to_owned());
+        let ahead = obs(1.06, ObservationStatus::Valid, Some(1));
+        assert!(mon.check(1.0, Some(&ahead)).is_err());
+        mon.reset();
+        let (status, reason) = mon.check(1.04, Some(&ahead)).unwrap_err();
+        assert_eq!(status, ControllerStatus::Hold);
+        assert!(reason.contains("ahead of the control clock"), "{reason}");
     }
 }

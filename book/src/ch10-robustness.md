@@ -126,12 +126,13 @@ Three properties of the implementation should be known.
 
 **Staleness is judged from time stamps.** A frame stamped more than 40 ms ahead of the control
 clock is refused, also later, when its stamp is no longer in the future. A control clock that
-goes back holds the robot and then stops it. The monitor cannot see a camera clock that runs
+goes back, or gives no finite time, holds the robot and then stops it. The monitor cannot see a camera clock that runs
 ahead by less than the frame latency plus 40 ms: such frames only look younger than they are.
 The clocks must be synchronised.
 
 **Only the caller can release the latch.** `SafetyMonitor::reset` clears it, and the contour
-and seam controllers expose this as `reset_safety`. No scenario, command or Studio control
+and seam controllers expose this as `reset_safety`, which also drops what they saw before the
+stop. No scenario, command or Studio control
 calls it: here a new run starts with a new controller. A deployed system needs a defined
 procedure for who may reset a stop and what is checked first, and this project has none.
 

@@ -129,7 +129,7 @@ impl EdgeStateEstimator {
     /// and usable) and predict the compensated state forward to `t_sim`. A frame stamped further
     /// in the future than [`crate::MAX_CAPTURE_LEAD_S`] is skipped for good: as the anchor it would
     /// never grow old. When `t_sim` goes back the anchor is dropped, since it belongs to another
-    /// time base.
+    /// time base. The same holds for a `t_sim` that is not finite, for which there is no estimate.
     ///
     /// Returns `None` if no observation has ever arrived or the prediction horizon
     /// exceeds `cfg.max_predict_s` (signaling `SafetyMonitor` / caller to hold).
@@ -141,6 +141,9 @@ impl EdgeStateEstimator {
     ) -> Option<EstimatedEdgeState> {
         if self.time.advance(t_sim).is_some() {
             self.reinitialize();
+            if !t_sim.is_finite() {
+                return None;
+            }
             self.time.advance(t_sim);
         }
         if let Some(env) = latest_obs
@@ -584,5 +587,16 @@ mod tests {
         // It starts again from a frame of the new time base.
         let env = make_env(2, 4.02, [0.0; 3], 0.0);
         assert!(filter.step(4.03, Some(&env), &cam).is_some());
+    }
+
+    #[test]
+    fn a_time_that_is_not_a_number_gives_no_estimate_and_hides_no_jump() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam_pose = Isometry3::identity();
+        let env = make_env(1, 10.0, [0.0; 3], 0.0);
+        assert!(filter.step(10.0, Some(&env), &cam_pose).is_some());
+        assert!(filter.step(f64::NAN, Some(&env), &cam_pose).is_none());
+        // The clock went back by 5 s meanwhile: the old edge is no anchor for it.
+        assert!(filter.step(5.0, None, &cam_pose).is_none());
     }
 }

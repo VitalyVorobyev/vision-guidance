@@ -113,9 +113,13 @@ impl ContourFollowerController {
         self.last_is_predicted
     }
 
-    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state).
+    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). The
+    /// follower starts afresh from the next frame: an edge or an integral from before the stop may
+    /// no longer be true.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
+        self.reset_after_recovery();
+        self.last_t_sim = None;
     }
 
     /// Explicitly latch a non-recoverable `Stopped` safety state (e.g., cross-sensor epipolar fault).
@@ -139,10 +143,6 @@ impl ContourFollowerController {
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
-        let dt_s = self
-            .last_t_sim
-            .map_or(0.01, |prev| (t_sim - prev).clamp(1e-4, 0.2));
-        self.last_t_sim = Some(t_sim);
         let base_se3_tool0 = model.tcp_pose(q);
         let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
         let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
@@ -150,17 +150,23 @@ impl ContourFollowerController {
 
         // A latched stop and a clock fault outrank everything, including the delay filter's
         // coasting, which skips `SafetyMonitor::check` while frames are lost.
-        if let Err((status, reason)) = self.safety.check_clock(t_sim) {
+        if let Err((status, reason)) = self.safety.check_clock(t_sim, latest_obs) {
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
+        let dt_s = self
+            .last_t_sim
+            .map_or(0.01, |prev| (t_sim - prev).clamp(1e-4, 0.2));
+        self.last_t_sim = Some(t_sim);
 
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
 
         let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
+            // The filter does not see the frames of a stop, so the monitor tells it which to skip.
+            let accepted = latest_obs.filter(|env| !self.safety.has_refused(t_sim, env));
             let est = self
                 .filter
-                .step(t_sim, latest_obs, &assumed_world_se3_cam_now);
+                .step(t_sim, accepted, &assumed_world_se3_cam_now);
             // Without an estimate there is nothing to follow: a frame that the filter did not
             // take is not used in its place.
             let unfiltered = est.is_none();
@@ -572,6 +578,137 @@ mod tests {
             assert!(stopped || cmd.status == ControllerStatus::Hold, "t = {t}");
             assert_eq!(stopped, i == 50, "t = {t}");
             assert!(cmd.reason.unwrap().contains("control clock"));
+        }
+    }
+
+    fn lost_envelope(seq: u64, t: f64) -> ObservationEnvelope<LocalEdgeObservation> {
+        ObservationEnvelope {
+            status: ObservationStatus::Lost,
+            payload: None,
+            ..edge_envelope(seq, t)
+        }
+    }
+
+    fn follower(use_delay_filter: bool, bound_mpc: bool) -> ContourFollowerController {
+        let mut cfg = ContourControlConfig {
+            use_delay_filter,
+            ..ContourControlConfig::default()
+        };
+        cfg.bound_mpc.enabled = bound_mpc;
+        ContourFollowerController::new(cfg)
+    }
+
+    const Q: [f64; 6] = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+
+    #[test]
+    fn a_reset_does_not_accept_a_frame_that_came_from_the_future_during_the_stop() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for (filter, offset_s) in [(false, 0.05), (false, 0.08), (true, 0.05), (true, 0.08)] {
+            let mut ctrl = follower(filter, false);
+            for i in 0..=80_u32 {
+                // The reset comes when the lead of the waiting frame has shrunk.
+                if i == 64 {
+                    ctrl.reset_safety();
+                }
+                let frame = f64::from(i / 5);
+                let env = edge_envelope(u64::from(i / 5), frame * 0.05 + offset_s);
+                let t = f64::from(i) * 0.01;
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                assert!(
+                    cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0),
+                    "filter {filter}, offset {offset_s}, step {i}: {:?}",
+                    cmd.status
+                );
+            }
+            // Frames that are lost now must not wake a refused one up.
+            let cmd = ctrl.step(0.81, &robot, &Q, &assumed, Some(&lost_envelope(17, 0.81)));
+            assert_eq!(cmd.unwrap().status, ControllerStatus::Hold);
+        }
+    }
+
+    #[test]
+    fn a_reset_forgets_the_edge_seen_before_a_clock_jump() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for reset_s in [9.6, 9.97, 10.05, 10.15] {
+            let mut ctrl = follower(true, false);
+            let seen = edge_envelope(1, 9.99);
+            ctrl.step(10.0, &robot, &Q, &assumed, Some(&seen)).unwrap();
+            for t in [9.0, 9.3, reset_s - 0.01] {
+                let lost = lost_envelope(2, t);
+                ctrl.step(t, &robot, &Q, &assumed, Some(&lost)).unwrap();
+            }
+            ctrl.reset_safety();
+            for i in 0..60_u32 {
+                let t = reset_s + 0.01 * f64::from(i);
+                let lost = lost_envelope(2, t);
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&lost)).unwrap();
+                assert!(!cmd.status.is_following(), "reset {reset_s} s, step {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_control_time_that_is_not_a_number_stops_the_follower() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        for (filter, bound_mpc) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut ctrl = follower(filter, bound_mpc);
+            let mut statuses = Vec::new();
+            for i in 0..300_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = edge_envelope(u64::from(i / 5), f64::from(i / 5) * 0.05);
+                if i == 200 {
+                    ctrl.reset_safety();
+                }
+                let t = if i == 52 { f64::NAN } else { t };
+                let cmd = ctrl.step(t, &robot, &Q, &assumed, Some(&env)).unwrap();
+                assert!(
+                    cmd.joint_vel_rad_s.iter().all(|v| v.is_finite()),
+                    "step {i}"
+                );
+                statuses.push(cmd.status);
+            }
+            let case = format!("filter {filter}, governor {bound_mpc}");
+            assert!(statuses[51].is_following(), "{case}");
+            assert_eq!(statuses[52], ControllerStatus::Hold, "{case}");
+            assert_eq!(statuses[99], ControllerStatus::Hold, "{case}");
+            assert_eq!(statuses[102], ControllerStatus::Stopped, "{case}");
+            assert!(statuses[200].is_following(), "{case}: {:?}", statuses[200]);
+        }
+    }
+
+    #[test]
+    fn a_missing_control_time_does_not_hide_a_jump_or_a_loss() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        // The clock before the bad time stamp and after it.
+        for (filter, before_s, after_s) in [
+            (false, 10.0, 5.0),
+            (true, 10.0, 5.0),
+            (false, 1.0, 1.02),
+            (true, 1.0, 1.02),
+        ] {
+            let mut ctrl = follower(filter, false);
+            let seen = edge_envelope(1, before_s - 0.01);
+            for t in [before_s, f64::NAN] {
+                ctrl.step(t, &robot, &Q, &assumed, Some(&seen)).unwrap();
+            }
+            let mut last = ControllerStatus::Hold;
+            for i in 0..60_u32 {
+                let t = after_s + 0.01 * f64::from(i);
+                let lost = lost_envelope(2, t);
+                last = ctrl
+                    .step(t, &robot, &Q, &assumed, Some(&lost))
+                    .unwrap()
+                    .status;
+                assert!(
+                    !last.is_following(),
+                    "filter {filter}, after {after_s} s, step {i}"
+                );
+            }
+            assert_eq!(
+                last,
+                ControllerStatus::Stopped,
+                "filter {filter}, after {after_s} s"
+            );
         }
     }
 }
