@@ -851,3 +851,86 @@ mod tests {
         assert_eq!(at_1s(0.7).status, ObservationStatus::Stale);
     }
 }
+
+#[cfg(test)]
+mod deviation_tests {
+    use nalgebra::Point3;
+    use vg_sim::{
+        CalibrationMismatch, Cell, CellDeviations, LaserCalibrationMismatch,
+        StereoCalibrationMismatch,
+    };
+
+    use super::*;
+    use crate::scenarios::ScenarioId;
+
+    /// Joint and camera clock errors act in the loop, the others in the cell. None of them
+    /// reaches the cell file, the assumed calibration or the encoder angles.
+    #[test]
+    fn every_deviation_of_a_scenario_stays_on_the_true_side() {
+        let nominal = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        let mut cfg = nominal.clone();
+        cfg.calibration_mismatch = CalibrationMismatch {
+            eih_dx_mm: 2.0,
+            eih_dyaw_deg: 1.0,
+            ext_d_mm: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        cfg.laser_mismatch = LaserCalibrationMismatch {
+            normal_tilt_deg: 1.0,
+            offset_mm: 2.0,
+            ..Default::default()
+        };
+        cfg.stereo_mismatch = StereoCalibrationMismatch {
+            eih_baseline_mm: 1.0,
+            ext_pitch_deg: 0.5,
+            ..Default::default()
+        };
+        cfg.actuator.joint_bias_rad = vec![0.01, -0.02, 0.015, 0.01, -0.01, 0.02];
+        cfg.timing.clock_offset_s = 0.02;
+        cfg.timing.clock_drift_ppm = 50.0;
+
+        let file = Cell::ur5e_bench();
+        let build = |cfg: &ScenarioConfig| {
+            let deviations = CellDeviations {
+                cameras: cfg.calibration_mismatch,
+                laser: cfg.laser_mismatch,
+                stereo: cfg.stereo_mismatch,
+            };
+            Workcell::from_cell(file, &deviations).unwrap()
+        };
+        let (cell, cell_nominal) = (build(&cfg), build(&nominal));
+        let q0 = vg_sim::workcell::DEFAULT_INITIAL_Q.to_vec();
+        let kernel = |cfg, cell| {
+            LoopKernel::new(
+                cfg,
+                cell,
+                DeterministicRng::new(1),
+                q0.clone(),
+                WallClock::start(),
+            )
+        };
+        let (k, k_nominal) = (kernel(&cfg, &cell), kernel(&nominal, &cell_nominal));
+
+        // What the controller may know.
+        let known = |k: &LoopKernel<'_>| {
+            let set = k.cell.assumed_calibration().inner();
+            let spec = k.cell.cell().spec();
+            (
+                serde_json::to_string(spec).unwrap(),
+                serde_json::to_string(set).unwrap(),
+                k.q.clone(),
+                k.cell.assumed_world_se3_cam_eih(&k.q),
+            )
+        };
+        assert_eq!(known(&k), known(&k_nominal));
+        assert_eq!(known(&k).0, serde_json::to_string(file.spec()).unwrap());
+
+        // What is true: the joint errors alone move the tool by millimetres.
+        assert_ne!(k.true_q, k_nominal.true_q);
+        let tool = |k: &LoopKernel<'_>| {
+            let pose = k.cell.resolve_true_poses(&k.true_q).world_se3_tcp;
+            pose * Point3::origin()
+        };
+        assert!((tool(&k) - tool(&k_nominal)).norm() > 5e-3);
+    }
+}
