@@ -6,6 +6,8 @@ Run: ``python3 -m unittest discover -s scripts -p 'test_*.py'`` (standard librar
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -55,10 +57,34 @@ class RustComments(unittest.TestCase):
         source = 'let h = "H42";\nlet x = 1; // see H42\n/// Doc of F7.\nlet u = "http://a/F9";\n'
         self.assertEqual(docs.rust_comment_notes(source), [(2, "H42"), (3, "F7")])
 
-    def test_allowance_only_shrinks(self):
-        over, lower = docs.compare_with_allowance({"a": 3, "b": 1, "new": 1}, {"a": 2, "b": 4})
+    def test_allowance_is_exact(self):
+        counts, allowance = {"a": 3, "b": 1, "new": 1, "same": 2}, {"a": 2, "b": 4, "same": 2}
+        over, below = docs.compare_with_allowance(counts, allowance)
         self.assertEqual([line.split(":")[0] for line in over], ["a", "new"])
-        self.assertEqual([line.split(":")[0] for line in lower], ["b"])
+        self.assertEqual([line.split(":")[0] for line in below], ["b"])
+        self.assertIn("write 1 in RUST_ALLOWANCE", below[0])
+
+    def run_main(self, allowed: int) -> tuple[int, str]:
+        """Exit code and error output for a crate with one note and this allowance."""
+        with tempfile.TemporaryDirectory() as root, contextlib.ExitStack() as stack:
+            (Path(root) / "crates/a").mkdir(parents=True)
+            (Path(root) / "crates/a/x.rs").write_text("// see H42\n", encoding="utf-8")
+            stack.enter_context(mock.patch.object(docs, "ROOT", Path(root)))
+            stack.enter_context(mock.patch.object(docs, "WORD_BUDGET", {}))
+            stack.enter_context(mock.patch.object(docs, "RUST_ALLOWANCE", {"a": allowed}))
+            stack.enter_context(
+                mock.patch.object(docs, "repository_files", lambda: ["crates/a/x.rs"])
+            )
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            errors = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            return docs.main(), errors.getvalue()
+
+    def test_check_fails_unless_the_allowance_is_exact(self):
+        self.assertEqual(self.run_main(allowed=1), (0, ""))
+        self.assertEqual(self.run_main(allowed=0)[0], 1)
+        code, errors = self.run_main(allowed=2)
+        self.assertEqual(code, 1)
+        self.assertIn("a: 1 process notes in Rust comments, 2 allowed: write 1", errors)
 
 
 class Links(unittest.TestCase):

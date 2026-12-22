@@ -5,13 +5,15 @@
 
 Fails when
 
-* a chapter of the book or a Rust `//` comment carries a backlog ID, a milestone, a pull
-  request or issue number, or an ISO date (the references chapter may);
+* a chapter of the book carries a backlog ID, a milestone, a pull request or issue number, or
+  an ISO date (the references chapter may);
+* the number of such notes in a crate's Rust comments differs from `RUST_ALLOWANCE`;
 * `AGENTS.md`, `docs/dev/status.md` or `docs/ROADMAP.md` is longer than its word budget;
 * a relative link in a Markdown file points to nothing.
 
-Rust comments are not clean yet. `RUST_ALLOWANCE` holds the number of findings each crate may
-still have. Lower a number when you clean a crate; never raise one.
+Rust comments are not clean yet, so `RUST_ALLOWANCE` holds the exact number of notes in each
+crate. When you clean a crate, write the new number; otherwise the count could grow back
+unnoticed. Never raise a number.
 
 Scenario families (E0 to E6, G1, G7, G8) and the study names L0 to L4 are not reported: users
 see them in scenario names and commands.
@@ -154,15 +156,18 @@ def book_problems(files: list[str]) -> list[str]:
 def compare_with_allowance(
     counts: dict[str, int], allowance: dict[str, int]
 ) -> tuple[list[str], list[str]]:
-    """`(crates over their allowance, crates whose allowance can be lowered)`."""
-    over, lower = [], []
+    """`(crates over their allowance, crates below it)`. Both are failures."""
+    over, below = [], []
     for crate in sorted(set(counts) | set(allowance)):
         count, allowed = counts.get(crate, 0), allowance.get(crate, 0)
         if count > allowed:
             over.append(f"{crate}: {count} process notes in Rust comments, {allowed} allowed")
         elif count < allowed:
-            lower.append(f"{crate}: lower RUST_ALLOWANCE from {allowed} to {count}")
-    return over, lower
+            below.append(
+                f"{crate}: {count} process notes in Rust comments, {allowed} allowed: "
+                f"write {count} in RUST_ALLOWANCE (scripts/check_docs.py)"
+            )
+    return over, below
 
 
 def rust_notes(files: list[str]) -> dict[str, list[str]]:
@@ -191,13 +196,12 @@ def main() -> int:
     files = repository_files()
     notes = rust_notes(files)
     counts = Counter({crate: len(found) for crate, found in notes.items()})
-    over, lower = compare_with_allowance(counts, RUST_ALLOWANCE)
+    over, below = compare_with_allowance(counts, RUST_ALLOWANCE)
 
-    problems = book_problems(files) + broken_links(files) + budget_problems(WORD_BUDGET) + over
+    problems = book_problems(files) + broken_links(files) + budget_problems(WORD_BUDGET)
+    problems += below + over
     for line in over:
         problems += [f"  {note}" for note in notes[line.split(":")[0]]]
-    for line in lower:
-        print(f"note: {line}")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
