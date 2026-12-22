@@ -97,7 +97,7 @@ The headless Rust runner is the single source of truth. The Studio and the book 
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Queued work, with one GitHub issue per item. |
 | [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) | Open technical problems and research questions. |
 | [docs/dev/status.md](docs/dev/status.md) | Current state and limits, with links to the measured results. |
-| [docs/DESIGN.md](docs/DESIGN.md) · [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) · [docs/research.md](docs/research.md) | Design intent, experiment designs, research landscape. |
+| [docs/research.md](docs/research.md) | Research landscape. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) | How to contribute: quality gates, architecture rules, tooling. |
 
 ## License

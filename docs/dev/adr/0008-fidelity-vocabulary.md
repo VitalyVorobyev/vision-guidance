@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-05
-- **Supersedes**: the "Mode A / B / C" wording in `docs/DESIGN.md`, ADR 0004, ADR 0006 and ADR 0007, and the stray "Mode D" in `docs/dev/status.md`.
+- **Supersedes**: the "Mode A / B / C" wording in `docs/DESIGN.md` (since deleted), ADR 0004, ADR 0006 and ADR 0007, and the stray "Mode D" in `docs/dev/status.md`.
 
 ## Context
 
