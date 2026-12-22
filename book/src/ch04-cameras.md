@@ -106,8 +106,8 @@ to it.
 
 ## The cameras of the simulated cell
 
-Both cameras are defined in `default_assumed_calibration` in
-`crates/vg-sim/src/workcell.rs`.
+Both cameras are defined in the cell file `assets/cells/ur5e-bench.json`, as `cam_eih` and
+`cam_ext`.
 
 | | Wrist camera (eye-in-hand) | Overhead camera (external) |
 |---|---|---|
