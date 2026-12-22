@@ -10,17 +10,19 @@ const pending: {
 }[] = [];
 
 /** Requests to read JSON text, answered by hand too. */
-const reads: { config: unknown; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
+const reads: { text: string; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
+
+/** Requests for a preset, answered by hand too. */
+const presets: { slug: string; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
 
 vi.mock("../api/client", () => ({
   api: {
     previewScene: (config: ScenarioConfig) =>
       new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
-    readConfig: (config: unknown) =>
-      new Promise((resolve, reject) => reads.push({ config, resolve, reject })),
-    scenarioConfig: async () => {
-      throw new ApiRequestError(null, ["no server"]);
-    },
+    readConfig: (text: string) =>
+      new Promise((resolve, reject) => reads.push({ text, resolve, reject })),
+    scenarioConfig: (slug: string) =>
+      new Promise((resolve, reject) => presets.push({ slug, resolve, reject })),
   },
 }));
 
@@ -153,6 +155,7 @@ describe("the server decides whether the draft is valid", () => {
     vi.useFakeTimers();
     pending.length = 0;
     reads.length = 0;
+    presets.length = 0;
     useEditorStore.setState({ draft: sampleConfig(), entry: null, preview: null });
     void store().requestPreview();
   });
@@ -207,7 +210,7 @@ describe("the server decides whether the draft is valid", () => {
     store().setRawJson('{"id":"x"}');
     expect(store().entry).toEqual({ state: "reading" });
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
-    expect(reads[0]!.config).toEqual({ id: "x" });
+    expect(reads[0]!.text).toBe('{"id":"x"}');
     const read = { ...sampleConfig(), seed: 77 };
     reads[0]!.resolve(read);
     await flush();
@@ -237,8 +240,88 @@ describe("the server decides whether the draft is valid", () => {
   });
 
   it("says why a preset could not be loaded", async () => {
-    await store().loadPreset("e4_eye_in_hand_contour_follow");
+    void store().loadPreset("e4_eye_in_hand_contour_follow");
+    presets[0]!.reject(new ApiRequestError(null, ["no server"]));
+    await flush();
     expect(store().loadError).toEqual({ slug: "e4_eye_in_hand_contour_follow", messages: ["no server"] });
     expect(store().loadingConfig).toBe(false);
+  });
+
+  it("ignores a late refusal of an older draft", async () => {
+    store().updateDraft((c) => ({ ...c, duration_s: 2 }));
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    pending[1]!.resolve(accepted);
+    pending[0]!.reject(new ApiRequestError(400, ["about the older draft"]));
+    await flush();
+    expect(store().check).toEqual({ state: "valid" });
+  });
+
+  it("asks about the draft that saving changed", async () => {
+    pending[0]!.resolve(accepted);
+    await flush();
+    store().saveCurrent("Another title");
+    expect(store().check).toEqual({ state: "checking" });
+    expect(pending[1]!.config.custom_title).toBe("Another title");
+  });
+
+  it("shows the preset picked last, whichever answers first", async () => {
+    void store().loadPreset("a");
+    void store().loadPreset("b");
+    presets[0]!.reject(new ApiRequestError(null, ["late"]));
+    await flush();
+    expect(store()).toMatchObject({ loadingConfig: true, loadError: null });
+    presets[1]!.resolve({ ...sampleConfig(), id: "b" });
+    await flush();
+    expect(store()).toMatchObject({ loadingConfig: false, draft: { id: "b" } });
+  });
+
+  const newer: Record<string, () => void> = {
+    "an imported file": () => void store().openText('{"id":"mine"}'),
+    "text being typed": () => store().setRawJson("{ half typed"),
+    "an edit in the form": () => store().updateDraft((c) => ({ ...c, seed: 9 })),
+  };
+  for (const [what, act] of Object.entries(newer)) {
+    it(`does not replace ${what} with a preset asked for before`, async () => {
+      void store().loadPreset("slow");
+      act();
+      const { rawJson, draft } = store();
+      presets[0]!.resolve({ ...sampleConfig(), id: "slow" });
+      await flush();
+      expect(store()).toMatchObject({ rawJson, draft, loadingConfig: false });
+    });
+  }
+
+  it("keeps a preset asked for after the text it replaces", async () => {
+    void store().openText('{"id":"mine"}');
+    void store().loadPreset("later");
+    presets[0]!.resolve({ ...sampleConfig(), id: "later" });
+    await flush();
+    reads[0]!.resolve({ ...sampleConfig(), id: "mine" });
+    await flush();
+    expect(store()).toMatchObject({ draft: { id: "later" }, entry: null });
+  });
+
+  it("keeps what the server ignored in the text, also after an edit in the form", async () => {
+    const config = { ...sampleConfig(), seed: 9007199254740992 };
+    void store().openText(JSON.stringify({ ...config, part_elevation: 60 }).replace("9007199254740992", "9007199254740993"));
+    reads[0]!.resolve(config);
+    await flush();
+    store().updateDraft((c) => ({ ...c, dt_s: 0.02 }));
+    expect(store().notes).toHaveLength(2);
+    expect(store().notes.join()).toContain("part_elevation was ignored");
+    void store().openText(JSON.stringify(config));
+    expect(store().notes).toEqual([]);
+  });
+});
+
+describe("saved scenarios in the browser's storage", () => {
+  it("lists the usable ones and skips the rest", async () => {
+    const good = { id: "a", name: "A", updatedAt: "", config: sampleConfig() };
+    const stored = JSON.stringify([null, 3, {}, { id: "b", name: "B", config: null }, good]);
+    vi.stubGlobal("window", { localStorage: { getItem: () => stored } });
+    vi.resetModules();
+    const fresh = await import("./useEditorStore");
+    vi.unstubAllGlobals();
+    expect(fresh.useEditorStore.getState().savedScenarios).toEqual([good]);
   });
 });
