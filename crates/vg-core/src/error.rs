@@ -17,6 +17,10 @@ pub enum CoreError {
     #[error("degenerate geometry: {0}")]
     DegenerateGeometry(String),
 
+    /// A calibration export that cannot be used.
+    #[error("calibration export: {0}")]
+    Calibration(String),
+
     /// Unknown, invalid or unreadable workpiece (`WorkpieceRef` / `WorkpieceLibrary`). The
     /// message names the slug, never a filesystem path.
     #[error("{0}")]
