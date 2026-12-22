@@ -113,3 +113,58 @@ fn e4_image_occlusion_triggers_hold_then_latched_stop() {
     assert_eq!(last.command.status, ControllerStatus::Stopped);
     assert!(last.command.joint_vel_rad_s.iter().all(|&v| v == 0.0));
 }
+
+/// Progress is where the tool truly got to on the true contour, whoever steers it: a run that
+/// stands still has none, and one that follows the contour has the share it travelled.
+#[test]
+fn progress_is_the_true_travel_along_the_contour() {
+    for id in [
+        ScenarioId::E1ExternalLineOpenLoop,
+        ScenarioId::E4OpenLoopBaseline,
+        ScenarioId::E4EyeInHandContourFollow,
+    ] {
+        let mut cfg = ScenarioConfig::preset(id);
+        cfg.duration_s = 1.0;
+        cfg.contour.nominal_speed_m_s = 0.0;
+        for seed in 0..4 {
+            cfg.seed = seed;
+            let still = run_scenario(&cfg).unwrap().summary.final_progress_frac;
+            assert!(
+                still < 0.01,
+                "{id:?} seed {seed}: standing still gives {still}"
+            );
+        }
+    }
+
+    let cfg = ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline);
+    let log = run_scenario(&cfg).unwrap();
+    let in_part: Vec<_> = log
+        .steps
+        .iter()
+        .map(|s| {
+            (s.true_world_se3_object.inverse() * s.true_world_se3_tcp)
+                .translation
+                .vector
+        })
+        .collect();
+    let travelled_mm: f64 = in_part
+        .windows(2)
+        .map(|w| 1000.0 * (w[1].xy() - w[0].xy()).norm())
+        .sum();
+    let outline = vg_eval::scene_shape_for_config(&cfg)
+        .primary
+        .outline_mm(0.1)
+        .outer;
+    let length_mm: f64 = (0..outline.len())
+        .map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        })
+        .sum();
+    let progress = log.summary.final_progress_frac;
+    let expected = travelled_mm / length_mm;
+    assert!(
+        (progress - expected).abs() < 0.03,
+        "progress {progress:.3}, but the tool travelled {travelled_mm:.0} of {length_mm:.0} mm"
+    );
+}

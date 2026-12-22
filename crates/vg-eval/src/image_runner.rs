@@ -30,6 +30,7 @@ use vg_sim::{
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
+use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_run};
@@ -627,7 +628,11 @@ struct ImageMode {
     reacq_cfg: ReacquireConfig,
     stereo_edge_tracker: Option<StereoEdgeTracker>,
     hint_s_mm: f64,
-    total_curve_len_mm: f64,
+    /// True travel along the true contour, from the first scored step on.
+    travel: Option<ContourTravel>,
+    /// First tangent of the path (world XY) and its length if it is not a closed contour (mm).
+    path_start_tangent: [f64; 2],
+    open_path_len_mm: Option<f64>,
     prev_cam_pos: Option<Vector3<f64>>,
     prior_provenance: Option<String>,
     planned_path_world_m: Vec<[f64; 3]>,
@@ -707,10 +712,14 @@ impl ImageMode {
                 Some(acq.world_se3_plane),
             )
         });
-        let total_curve_len_mm = acq
-            .prior_curve
-            .as_ref()
-            .map_or(1.0, |c| f64::from(c.length()).max(1.0));
+        let open_path_len_mm =
+            (!acq.prior_curve.as_ref().is_some_and(Curve::is_closed)).then(|| {
+                acq.waypoints_world_m
+                    .windows(2)
+                    .map(|w| m_to_mm((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])))
+                    .sum()
+            });
+        let path_start_tangent = acq.tangents_world[0];
 
         let mode = Self {
             part_plane,
@@ -757,7 +766,9 @@ impl ImageMode {
             reacq_cfg: ReacquireConfig::default(),
             stereo_edge_tracker,
             hint_s_mm: 0.0,
-            total_curve_len_mm,
+            travel: None,
+            path_start_tangent,
+            open_path_len_mm,
             prev_cam_pos: None,
             prior_provenance: acq.provenance,
             planned_path_world_m,
@@ -1180,7 +1191,7 @@ impl ImageMode {
 
     /// Truth scoring stage: independent ground-truth error against the true SDF boundary of
     /// `scene_shape.primary`.
-    fn truth_error(&self, k: &LoopKernel<'_>, s: &StepCtx) -> TaskError {
+    fn truth_error(&mut self, k: &LoopKernel<'_>, s: &StepCtx) -> TaskError {
         let cfg = k.cfg;
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
@@ -1213,20 +1224,25 @@ impl ImageMode {
         if yaw_deg.abs() > 90.0 && self.active_prior_curve.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
         }
-        let progress_frac = if self.active_prior_curve.is_some() {
-            (self.hint_s_mm / self.total_curve_len_mm).clamp(0.0, 1.0)
-        } else {
-            (s.step_idx as f64 / k.n_steps.max(1) as f64).clamp(0.0, 1.0)
-        };
+        let travel = self.travel.get_or_insert_with(|| {
+            let [tx, ty] = self.path_start_tangent;
+            let t_obj = true_world_se3_obj.inverse_transform_vector(&Vector3::new(tx, ty, 0.0));
+            let outline = self.scene_shape.primary.outline_mm(0.1);
+            ContourTravel::new(outline, tcp_xy_mm, [t_obj.x, t_obj.y])
+        });
+        let travelled_mm = travel.advance_to(tcp_xy_mm);
+        let path_len_mm = self
+            .open_path_len_mm
+            .unwrap_or_else(|| travel.loop_length_mm());
 
         TaskError {
             cross_track_mm,
-            along_track_mm: self.hint_s_mm,
+            along_track_mm: travelled_mm,
             standoff_mm,
             yaw_deg,
             pose_pos_mm: cross_track_mm.hypot(standoff_mm),
             pose_rot_deg: yaw_deg.abs(),
-            progress_frac,
+            progress_frac: (travelled_mm / path_len_mm).clamp(0.0, 1.0),
         }
     }
 }

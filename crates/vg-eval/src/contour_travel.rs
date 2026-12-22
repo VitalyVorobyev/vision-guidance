@@ -1,0 +1,160 @@
+//! How far a tool truly got along the true contour of a part.
+
+use vg_sim::ShapeOutline;
+
+/// Furthest the closest contour point may move in one step (mm). A tool moves well under 1 mm
+/// per step; the limit keeps the closest point from jumping across the part.
+const MAX_STEP_MM: f64 = 10.0;
+
+/// Net travel of a tool along a closed contour, measured from where it started. It is counted
+/// step by step, so passing the start point of the loop neither resets nor completes it.
+#[derive(Clone, Debug)]
+pub(crate) struct ContourTravel {
+    /// Loop vertices (mm), without repeating the first.
+    points: Vec<[f64; 2]>,
+    /// Arc length at each vertex, and the loop length last (mm).
+    arc_mm: Vec<f64>,
+    /// Arc length of the closest contour point (mm).
+    at_mm: f64,
+    /// `1` when the path runs in the vertex order, `-1` against it.
+    direction: f64,
+    travelled_mm: f64,
+}
+
+impl ContourTravel {
+    /// Travel along the loop of `outline` closest to `start_mm`, positive in `path_direction`.
+    pub(crate) fn new(outline: ShapeOutline, start_mm: [f64; 2], path_direction: [f64; 2]) -> Self {
+        let mut best: Option<(f64, Self)> = None;
+        for points in std::iter::once(outline.outer).chain(outline.holes) {
+            let mut arc_mm = vec![0.0];
+            for i in 0..points.len() {
+                let [a, b] = [points[i], points[(i + 1) % points.len()]];
+                arc_mm.push(arc_mm[i] + (b[0] - a[0]).hypot(b[1] - a[1]));
+            }
+            let mut travel = Self {
+                points,
+                arc_mm,
+                at_mm: 0.0,
+                direction: 1.0,
+                travelled_mm: 0.0,
+            };
+            let Some((distance, at_mm, tangent)) = travel.closest(start_mm, f64::INFINITY) else {
+                continue;
+            };
+            travel.at_mm = at_mm;
+            if tangent[0] * path_direction[0] + tangent[1] * path_direction[1] < 0.0 {
+                travel.direction = -1.0;
+            }
+            if best.as_ref().is_none_or(|(d, _)| distance < *d) {
+                best = Some((distance, travel));
+            }
+        }
+        best.expect("a part has an outline").1
+    }
+
+    /// Length of the whole loop (mm).
+    pub(crate) fn loop_length_mm(&self) -> f64 {
+        *self.arc_mm.last().expect("never empty")
+    }
+
+    /// Net travel after the tool moved to `p_mm`; negative behind the start (mm).
+    pub(crate) fn advance_to(&mut self, p_mm: [f64; 2]) -> f64 {
+        if let Some((_, at_mm, _)) = self.closest(p_mm, MAX_STEP_MM) {
+            self.travelled_mm += self.direction * self.arc_from_here(at_mm);
+            self.at_mm = at_mm;
+        }
+        self.travelled_mm
+    }
+
+    /// Signed arc length from the current point to `at_mm`, the short way round.
+    fn arc_from_here(&self, at_mm: f64) -> f64 {
+        let length = self.loop_length_mm();
+        let d = (at_mm - self.at_mm).rem_euclid(length);
+        if d > 0.5 * length { d - length } else { d }
+    }
+
+    /// Distance, arc length and unit tangent of the contour point closest to `p` within
+    /// `reach_mm` of the current point.
+    fn closest(&self, p: [f64; 2], reach_mm: f64) -> Option<(f64, f64, [f64; 2])> {
+        let mut best: Option<(f64, f64, [f64; 2])> = None;
+        for i in 0..self.points.len() {
+            let [a, b] = [self.points[i], self.points[(i + 1) % self.points.len()]];
+            let length = self.arc_mm[i + 1] - self.arc_mm[i];
+            if length <= 0.0 {
+                continue;
+            }
+            let t = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+            let along = ((p[0] - a[0]) * t[0] + (p[1] - a[1]) * t[1]).clamp(0.0, length);
+            let at_mm = self.arc_mm[i] + along;
+            let distance = (p[0] - a[0] - along * t[0]).hypot(p[1] - a[1] - along * t[1]);
+            if self.arc_from_here(at_mm).abs() <= reach_mm
+                && best.is_none_or(|(d, _, _)| distance < d)
+            {
+                best = Some((distance, at_mm, t));
+            }
+        }
+        best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 40 mm square, counter-clockwise from the origin, with a small square hole.
+    fn square() -> ShapeOutline {
+        ShapeOutline {
+            outer: vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
+            holes: vec![vec![[18.0, 18.0], [18.0, 22.0], [22.0, 22.0], [22.0, 18.0]]],
+        }
+    }
+
+    /// Point at arc length `s` of the outer loop, 1 mm outside it.
+    fn outside(s: f64) -> [f64; 2] {
+        let s = s.rem_euclid(160.0);
+        match (s / 40.0) as u32 {
+            0 => [s, -1.0],
+            1 => [41.0, s - 40.0],
+            2 => [120.0 - s, 41.0],
+            _ => [-1.0, 160.0 - s],
+        }
+    }
+
+    #[test]
+    fn a_tool_just_behind_the_start_has_no_progress() {
+        // Start next to the first vertex, where the arc length wraps from 160 to 0.
+        for start in [0.2, 159.8, 60.0] {
+            let mut t = ContourTravel::new(square(), outside(start), [1.0, 0.0]);
+            t.direction = 1.0;
+            assert_eq!(t.advance_to(outside(start)), 0.0);
+            let behind = t.advance_to(outside(start - 2.0));
+            assert!((behind + 2.0).abs() < 1.1, "start {start}: {behind}");
+            assert!(behind < 0.0);
+        }
+    }
+
+    #[test]
+    fn a_whole_loop_counts_once_in_the_direction_of_the_path() {
+        for (direction, sign) in [([1.0, 0.0], 1.0), ([-1.0, 0.0], -1.0)] {
+            let mut t = ContourTravel::new(square(), outside(20.0), direction);
+            let mut travelled = 0.0;
+            for i in 0..=320 {
+                travelled = t.advance_to(outside(20.0 + sign * 0.5 * f64::from(i)));
+            }
+            assert!((travelled - 160.0).abs() < 1e-9, "{travelled}");
+        }
+    }
+
+    #[test]
+    fn the_closest_point_never_jumps_across_the_part() {
+        let mut t = ContourTravel::new(square(), [20.0, -1.0], [1.0, 0.0]);
+        // The far side is closer, but it is 80 mm of contour away.
+        assert!(t.advance_to([20.0, 39.0]).abs() <= MAX_STEP_MM);
+    }
+
+    #[test]
+    fn a_run_on_a_hole_is_measured_on_the_hole() {
+        let t = ContourTravel::new(square(), [20.0, 17.5], [1.0, 0.0]);
+        assert_eq!(t.loop_length_mm(), 16.0);
+    }
+}
