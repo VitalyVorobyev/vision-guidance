@@ -430,8 +430,11 @@ impl Cell {
     pub fn ur5e_bench() -> &'static Self {
         static CELL: OnceLock<Cell> = OnceLock::new();
         CELL.get_or_init(|| {
-            let spec = CellSpec::from_json(UR5E_BENCH_CELL_JSON).expect("built-in cell file");
-            let manifest = parse_json(UR5E_MANIFEST_JSON).expect("built-in robot manifest");
+            // Without the reader for a user's files, which would make the WebAssembly module
+            // larger. A test reads the same file with it.
+            let spec = serde_json::from_str(UR5E_BENCH_CELL_JSON).expect("built-in cell file");
+            let manifest =
+                serde_json::from_str(UR5E_MANIFEST_JSON).expect("built-in robot manifest");
             let robot = RobotModel::from_urdf_str(UR5E_URDF, &manifest).expect("built-in robot");
             Self::new(spec, robot).expect("built-in cell fits its robot")
         })
