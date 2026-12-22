@@ -524,8 +524,8 @@ controller stops after three readings above 3 px. (Tier B, seed 511, one run.)
 
 | Scenario | What it adds | Cross-track RMS | Stand-off RMS |
 |---|---|---:|---:|
-| `e5_lap_joint_laser` | 3.2 mm lap step | 0.061 mm | 0.042 mm |
-| `e5_fillet_corner_laser` | fillet corner of 95° | 0.023 mm | 0.015 mm |
+| `e5_lap_joint_laser` | 4 mm lap step | 0.061 mm | 0.042 mm |
+| `e5_fillet_corner_laser` | fillet corner of 100° | 0.023 mm | 0.015 mm |
 | `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.326 mm | 0.054 mm |
 | `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.675 mm | 0.089 mm |
 | `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.381 mm | 0.031 mm |

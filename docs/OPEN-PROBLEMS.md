@@ -7,7 +7,7 @@ Questions the project cannot answer yet. Each needs a design decision (**T**, te
 ### T1 — A calibrated uncertainty model
 - **Question:** How should errors of calibration, local fitting, learned priors and robot pose be represented together, so that NEES is near 1 on easy and on difficult scenes?
 - **Why:** a controller can use the covariance only if it is honest. An earlier covariance-aware law showed no benefit (better on 13 of 30 seeds, p = 0.58) and was removed.
-- **Evidence:** tier B, clean planar scenes: NEES 0.02 to 0.09. Strong glare: 0.80. A calibration error beyond the declared one: 197. A moving 3D part with the errors of a real arm: 17 to 19 for a 6-DoF pose, because a constant error is filtered as noise. Tier R, with the joint calibration covariance: 0.16 on one arm, 0.82 on the other.
+- **Evidence:** tier B, one seed each unless stated, exact calibration: NEES 0.009 to 0.05 on planar outlines without strong glare (E3 and E4 presets), 0.80 under strong glare (`e4_specular_glare`), and 2.15 with 65.5 % coverage on the seam with a varying groove (`e5_variable_gap_adaptive_speed`). Tier A, a calibration error beyond the declared one: 197. For a 6-DoF pose the ideal is 6, not 1: a moving 3D part with the errors of a real arm gives 17 to 19 (N = 20), because a constant error is filtered as noise. Tier R, with the joint calibration covariance: 0.16 on one arm, 0.82 on the other.
 - **Would answer it:** a state for constant errors, the joint calibration covariance in the loop, and stereo baseline and vergence terms, tested with the calibration drawn per seed. [Issue #77](https://github.com/VitalyVorobyev/vision-guidance/issues/77).
 
 ### T2 — Latency and staleness policy
@@ -57,7 +57,7 @@ Questions the project cannot answer yet. Each needs a design decision (**T**, te
 - **Open:** false proposals close to an edge (T4), several sequences.
 
 ### Q4 — Transfer of a taught path to a part variant
-- **Evidence:** tier C, 16 held-out variants: DINOv3 features reach 5.8 mm mean error, similarity registration 10.5 mm (better on 11 of 16, p = 0.21). The target is 2 mm.
+- **Evidence:** tier C, 16 held-out variants: DINOv3 features reach 5.8 mm mean error, similarity registration 10.5 mm (better on 11 of 16, p = 0.21). The target is 2 mm: registration meets it on 2 of 16, the learned features on none.
 - **Next:** regularise the correspondences with the contour's topology, or use features of higher resolution.
 
 ### Q5 — Which guidance law tolerates which error?

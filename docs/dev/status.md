@@ -32,13 +32,13 @@ Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 Tracking and control:
 
 - **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. Most of these parts have corners; the cause is not confirmed.
-- **The edge tracker does not notice when its window passes a corner.** On the real images 284 sides reported as valid were more than 2 px off.
+- **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 sides were more than 2 px off although reported as valid.
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails it from 80 ms of delay on. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:
 
-- **The reported covariance is not calibrated.** It is too large on clean planar scenes (NEES 0.02 to 0.09, where 1 is consistent), near 1 for one kind of glare, and far too small when the calibration is worse than declared (NEES 197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
+- **The reported covariance is not calibrated.** A NEES of 1 is consistent here. The E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is too small in `e5_variable_gap_adaptive_speed` (2.15, 65.5 % coverage, exact calibration) and far too small when the calibration is worse than declared (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
 - **A constant hand-eye error is filtered as noise.** With the errors of two real arms the following error stays at 0.38 to 0.42 mm, but the part's position in the robot's frame is off by 1.2 and 3.7 mm.
 
 Simulation:

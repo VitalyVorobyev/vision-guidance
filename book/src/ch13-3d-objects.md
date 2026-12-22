@@ -224,10 +224,10 @@ seeds should be near the dimension, 6 (chapter 9).
 |---|---|---|
 | Mean pose NEES, tracking from a 3 mm / 3° prior | 4.0 (dome), 6.8 (snowflake); ideal 6 | B, 24 noise seeds |
 | Error of that tracking | dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003° | B, one seed |
-| Mean NEES of the filter during following | 0.54 (dome conveyor), 5.16 (snowflake), 1.06 (occlusion), 1.14 (fast), 0.22 (housing) | B, one seed each |
+| Mean NEES of the filter during following | 0.54 (dome conveyor), 5.16 (snowflake), 1.06 (occlusion), 1.14 (fast), 0.22 (housing); ideal 6 | B, one seed each |
 
 The dome's tracker covariance is somewhat conservative (4.0 against 6), the snowflake's
-slightly optimistic (6.8). The filter's NEES while following is below 1 for the dome:
+slightly optimistic (6.8). The filter's NEES while following is far below 6 for the dome:
 the covariance it is given is larger than the error needs. These are consistent with an
 honest covariance of the right order, not with a calibrated one; the snowflake figure
 says it can err in the other direction. They are the numbers of a simulator that draws
@@ -481,7 +481,7 @@ The pose observation reaches the controller like any other (chapters 8 and 9). B
 Measured follow errors at the workpiece, **tier B, one seed each** (preset seeds, release,
 `vg-cli regress`; steady state from lock-on plus 2 s):
 
-| Scenario | Motion | Follow RMS | NEES |
+| Scenario | Motion | Follow RMS | NEES (ideal 6) |
 |---|---|---|---:|
 | `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.213 mm / 0.231° | 0.54 |
 | `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.580 mm / 0.493° | 5.16 |
@@ -593,7 +593,7 @@ the camera's true pose drawn from the declared σ (0.3 mm, 0.02°) in each trial
 | Object position error RMS, last visible frame | ≤ 1.0 mm | 0.656 mm |
 | Object rotation error RMS | ≤ 0.5° | 0.045° (tilt 0.038°, yaw 0.024°) |
 | Confidently wrong cold starts | 0 | 0 of 50 (bound 5.1 %), 0 ambiguous |
-| Mean position NEES, 3 DoF | [1.5, 6] | 2.91 |
+| Mean position NEES, 3 DoF (ideal 3) | [1.5, 6] | 2.91 |
 | Part hidden by the robot at the end (on truth, see below) | 50 of 50 | 50 of 50 |
 | Final tool error, p95, part hidden | ≤ 1.5 mm | 1.09 mm (RMS 0.71, max 1.41) |
 

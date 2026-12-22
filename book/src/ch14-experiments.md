@@ -80,7 +80,7 @@ square on the table, or a straight edge.
 | **Setup** | Edge following; true camera 3 mm sideways and 1.5° rotated relative to the assumed hand-eye transform |
 | **Command** | `vg-cli run e0_calibration_mismatch` |
 | **Gate** | cross-track RMS ≤ 5.0 mm and yaw RMS ≤ 3.0° (deliberately loose: the scenario measures a bias) |
-| **Result** | constant cross-track error 3.28 mm (RMS 3.281, max 3.325) and yaw error 1.49°; NEES 197, so the reported uncertainty does not contain the error. **Tier A, seed 104, one run** of 3 s |
+| **Result** | constant cross-track error 3.28 mm (RMS 3.281, max 3.325) and yaw error 1.49°; NEES 197 where 1 would be consistent, so the reported uncertainty does not contain the error. **Tier A, seed 104, one run** of 3 s |
 | **Used in** | chapter 2 |
 
 ### `e0_lost_observation_stop`
@@ -163,7 +163,7 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 | **Setup** | Staged latency: 4 ms exposure, 8 ms readout, 100 ± 20 ms processing, 8 ms transport; about 118 ms from exposure to arrival |
 | **Monte Carlo** | `vg-cli pose-reach-mc g1_pose_reach_latency --trials 50` |
 | **Result (N = 50, base seed 1000)** | every law 50/50; time to converge p50: PBVS 1.70 s, IBVS 1.09 s, hybrid 0.93 s, IBVS + filter 1.76 s |
-| **Delay probe** | `vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms D` (tier B, seed 702, one run each): 160 ms succeeds (0.329 mm); 240 ms stops 63.8 mm away; 320 ms stops without moving. The cause is the 0.25 s staleness threshold, see chapters 5 and 8 |
+| **Delay probe** | `vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms D` (tier B, seed 702, one run each): 160 ms succeeds (0.329 mm); 240 ms stops 63.8 mm away, after 0.5 s of holding; 320 ms stops 0.5 s after the start without moving. The cause is the 0.25 s staleness threshold, see chapters 5 and 8 |
 
 The complete tables are in `docs/dev/results/pose-reach.md`.
 
@@ -171,7 +171,8 @@ The complete tables are in `docs/dev/results/pose-reach.md`.
 
 Chapter 13 describes the method. Every row is **tier B, one seed (the preset's)**, from
 `vg-cli regress`; the follow error is scored at the workpiece, steady state from lock-on
-plus 2 s (3 s for the cluttered presets). The wrist camera is 640 × 480 at 30 Hz.
+plus 2 s (3 s for the cluttered presets). The wrist camera is 640 × 480 at 30 Hz. The NEES is
+that of the 6-DoF pose and is not divided by its dimension: 6 would be consistent.
 
 ### `g7_dome_conveyor_wobble`
 
@@ -340,10 +341,10 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 
 | Study | Command | Result |
 |---|---|---|
-| Static-camera guidance | `vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800` | object position RMS 0.656 mm, rotation RMS 0.045°; 0/50 confidently wrong cold starts (one-sided 95 % bound 5.1 %); mean position NEES 2.91; part hidden at the end 50/50; final tool error p95 1.093 mm (RMS 0.712, max 1.407) with the part hidden. All six gates pass. **Tier B, N = 50**, placement ±50 mm and any yaw, camera calibration error drawn per trial (σ 0.3 mm, 0.02°), limits fixed before the run (ADR 0018); mask recall 99.98 %, false-mask fraction 11.6 % |
+| Static-camera guidance | `vg-cli g8-study g8_static_guide_occluded --trials 50 --base-seed 8800` | object position RMS 0.656 mm, rotation RMS 0.045°; 0/50 confidently wrong cold starts (one-sided 95 % bound 5.1 %); mean position NEES 2.91 (3 would be consistent); part hidden at the end 50/50; final tool error p95 1.093 mm (RMS 0.712, max 1.407) with the part hidden. All six gates pass. **Tier B, N = 50**, placement ±50 mm and any yaw, camera calibration error drawn per trial (σ 0.3 mm, 0.02°), limits fixed before the run (ADR 0018); mask recall 99.98 %, false-mask fraction 11.6 % |
 | Without the mask (ablation) | the same with `--no-mask` | all six gates pass; paired with the main arm by seed (`vg-cli g8-compare`), final tool error −0.011 mm (95 % CI −0.029 to +0.007 mm; sign test p = 0.89): no detectable effect; measured object position +0.004 mm (95 % CI −0.001 to +0.008 mm), worse without the mask in 33 of 50 trials (sign test p = 0.033, 0.066 after a Bonferroni correction for the two outcomes): a few micrometres at most, not shown at this N; the tracker never reports blind (0/50). **Tier B, N = 50**, same seeds |
 | Joint error | the same with `--joint-bias-mrad 5` | measured object RMS 0.656 mm (unchanged); mask recall 99.99 %, false-mask 11.9 %; hidden at the end 50/50; final tool p95 6.505 mm (not gated: the joint error moves the tool). **Tier B, N = 50**, same seeds, ±5 mrad per joint drawn per trial |
-| No calibration error | the same with `--no-calibration-error` | object position RMS 0.204 mm; final tool p95 0.580 mm; reported NEES 0.42 (the declared calibration term with no error drawn), filter-only NEES 5.19. Not gated. **Tier B, N = 50**, same seeds |
+| No calibration error | the same with `--no-calibration-error` | object position RMS 0.204 mm; final tool p95 0.580 mm; reported NEES 0.42 (the declared calibration term with no error drawn), filter-only NEES 5.19 (3 would be consistent). Not gated. **Tier B, N = 50**, same seeds |
 
 ## E1: a straight line from the overhead camera (tier B)
 
@@ -395,7 +396,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; without the estimator: add `--estimator off` |
 | **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
-| **Result** | with estimator 0.121 mm RMS (maximum 0.549 mm, yaw 0.86°), without 0.876 mm (yaw 0.73°). **Tier B, seed 301**, 4.5 s. Study on the same part, 10 noise seeds: better on 10/10 ($p = 0.002$). With a new part, pose and motion per seed (N = 30): better on all 13 pairs in which both runs finish, but 11 runs stop with the estimator and 22 without, mostly on parts with corners |
+| **Result** | with estimator 0.121 mm RMS (maximum 0.549 mm, yaw 0.86°), without 0.876 mm (yaw 0.73°). **Tier B, seed 301**, 4.5 s. Study on the same part, 10 noise seeds: better on 10/10 ($p = 0.002$). With a new part, pose and motion per seed (N = 30): 11 runs stop with the estimator and 22 without, mostly on parts with corners. Better on 13 of 13 decided pairs, where a run that stops or covers too little loses to a scored one; the mean errors, 0.157 and 1.233 mm, are over 13 and 7 scored runs and are not a paired comparison |
 | **Note** | In the Studio: *Compare*, preset "E3: Delayed vs Delay Filter" |
 | **Used in** | chapter 8 |
 
@@ -407,7 +408,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Setup** | Sinusoidal motion, 6.5 mm amplitude at 0.35 Hz; delay 35 ± 8 ms; estimator on |
 | **Command** | `vg-cli run e3_dynamic_sinusoidal --estimator on\|off` |
 | **Gate** | cross-track RMS ≤ 1.5 mm and yaw RMS ≤ 3.2° |
-| **Result** | with estimator 0.359 mm RMS (maximum 0.932 mm, yaw 2.81°), without 1.446 mm (yaw 2.96°). **Tier B, seed 302**. With a new part, pose and motion per seed (N = 30): better on 30/30, 0.392 mm against 1.349 mm |
+| **Result** | with estimator 0.359 mm RMS (maximum 0.932 mm, yaw 2.81°), without 1.446 mm (yaw 2.96°). **Tier B, seed 302**. With a new part, pose and motion per seed (N = 30): better on 30/30; mean 0.392 mm (30 runs) and 1.349 mm (29 runs; one run without the estimator has no score and counts as lost) |
 | **Used in** | chapter 8 |
 
 ### `e3_multirate_occlusion_recovery`
@@ -492,7 +493,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Servo time constant 35 ms, command delay of 2 steps, joint repeatability noise; latency: exposure 8, readout 4, processing 18 ± 4, transport 3 ms; burst loss with entry probability 0.08 and recovery probability 0.5 |
 | **Command** | `vg-cli run e4_servo_lag_burst_loss`; three seeds: `vg-cli bench --tier timing` |
 | **Gate** | as E4 |
-| **Result** | 0.603 mm RMS, maximum 3.020 mm, usable observations 86.0 %, mean observation age 53.7 ms yaw 2.51° (**seed 405, one run**). Three seeds from base seed 500: mean 0.616 mm, usable 88.9 %, all pass. **Tier B** |
+| **Result** | 0.603 mm RMS, maximum 3.020 mm, usable observations 86.0 %, mean observation age 53.7 ms, yaw 2.51° (**seed 405, one run**). Three seeds from base seed 500: mean 0.616 mm, usable 88.9 %, all pass. **Tier B** |
 | **Used in** | chapters 8 and 10 |
 
 ### `e4_specular_glare` (regression preset)
@@ -503,7 +504,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): 0.064 mm against 0.360 mm, better on 30/30 |
+| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.360 mm (29 runs; one run with a single camera has no score and counts as lost) |
 | **Used in** | chapters 9 and 10 |
 
 ### `e4_photometric_metallic_glare` and `e4_photometric_cross_polarized`
@@ -541,7 +542,7 @@ the scenarios.
 
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
   shifted by 2.2 mm from the assumed one. The loop cannot see the error, and the reported
-  uncertainty does not contain it (NEES 575).
+  uncertainty does not contain it (NEES 575 where 1 would be consistent).
 - **The fast scenarios sit close to their limits.** The cross-track results of the variable gap,
   the blind search and the moving seam are 83 to 85 % of the gate.
 
@@ -632,8 +633,8 @@ images, evaluated by its own command.
 - Plates of a few fixed shapes, 3 mm thick, and three 3D parts, on a plain lit table; one
   light in most scenes; four kinds of laser seam.
 - A kinematic robot without dynamics.
-- Tier B Monte Carlo results rest on 50 trials from one base seed (G1) or on three
-  seeds (the benchmark).
+- The studies are small. Their entries state the size, from three seeds (the benchmark) to
+  200 trials (tier A pose reach, cold starts and scene studies).
 - Single-run results are one seed each; they illustrate mechanisms and are not
   statistics. Several pass their gate by a small margin, as noted in the entries.
 - No learned model runs inside a control loop in any preset. In the G7 presets, one (`g7_clutter_learned`)

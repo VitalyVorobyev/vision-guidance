@@ -175,7 +175,8 @@ $$
 
 If the errors are Gaussian with exactly the reported covariance, $\varepsilon$ follows
 a chi-square distribution with $n$ degrees of freedom, whose mean is $n$. So the
-average of $\varepsilon/n$ over many measurements should be close to 1:
+average of $\varepsilon/n$ over many measurements should be close to 1. This chapter divides
+by $n$; chapter 13 reports $\varepsilon$ itself, for which a 6-DoF pose should give 6:
 
 | Mean of $\varepsilon/n$ | Interpretation |
 |---|---|
@@ -238,14 +239,18 @@ says that the robot now follows a shifted line.
 
 **Under strong glare: honest only with an extra term.** In `e4_specular_glare` highlights
 lie on the edge and shift it as a whole. Neither the residual RMS nor a larger noise
-variance describes that: without a term for the shift, about two thirds of the errors fell
-inside the 95 % interval. With the bias term of the table above the NEES is 0.804 and the
-coverage 94.7 %. The term is an allowance adjusted to one kind of glare, not a model of
-the shift.
+variance describes that, so the covariance has the separate bias term of the table above.
+With it the NEES is 0.804 and the coverage 94.7 % (tier B, seed 505, one run). The term is an
+allowance adjusted to one kind of glare, not a model of the shift.
 
 **With an error larger than the calibration states: grossly overconfident.** The tier A
 scenario `e0_calibration_mismatch` displaces the camera by 3 mm and 1.5°, against a stated
-0.34 mm. The NEES is 197 and the coverage 0 % (seed 104, one run).
+0.34 mm. The NEES is 197 and the coverage 0 % (seed 104, one run). Most of that comes from the
+rotation. By calculation, the lateral error of 3.0 to 3.3 mm contributes
+$\tfrac12 (3/0.34)^2 \approx 39$ to $\tfrac12 (3.3/0.34)^2 \approx 47$. The rest, 150 to
+160, comes from the 1.5° error. The model states a standard deviation of only about 0.084° for
+the direction (0.05° for the hand-eye rotation and 0.067° for the fitted line), and
+$\tfrac12 (1.5/0.084)^2 \approx 160$.
 
 So the reported covariance is a fixed allowance: generous when nothing is wrong, adjusted
 for saturating glare, and blind to a calibration that is worse than it claims to be.

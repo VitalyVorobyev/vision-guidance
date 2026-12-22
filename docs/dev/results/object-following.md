@@ -1,6 +1,6 @@
 # Following a moving 3D workpiece (G7)
 
-Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
+Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. NEES values are those of a 6-DoF pose, not divided by the dimension: 6 is consistent. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
 
 ## G7 Following a moving 3D workpiece (tier B, ADR 0016)
 
