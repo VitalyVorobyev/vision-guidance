@@ -379,7 +379,7 @@ What the NVIDIA stack targets: GPU-scale training and evaluation of learned robo
 
 Why it does not replace this repository's core:
 
-- **Reproducibility.** Every number in `docs/dev/status.md` is bit-reproducible from a seed (`ChaCha8Rng`, single-threaded raster and physics paths, `vg-cli regress` against a committed baseline). RTX path-traced rendering and GPU physics are not bit-reproducible across drivers and GPUs, so a regression baseline at our tolerances (0.005 mm + 2 %) would not hold.
+- **Reproducibility.** Every number in `docs/dev/results/` is bit-reproducible from a seed (`ChaCha8Rng`, single-threaded raster and physics paths, `vg-cli regress` against a committed baseline). RTX path-traced rendering and GPU physics are not bit-reproducible across drivers and GPUs, so a regression baseline at our tolerances (0.005 mm + 2 %) would not hold.
 - **Truth isolation and uncertainty.** The runner enforces that ground truth never reaches perception or control and scores every observation's covariance (NEES, coverage with Wilson bounds). The NVIDIA stack has no equivalent contract; it would have to be rebuilt around it.
 - **Accuracy regime.** Our gates are 1 mm / 0.5° for pose reach and sub-millimetre for contour and seam following. The learned 6D pose estimators in the stack are evaluated at centimetre-level accuracy, which is an initialiser for this project, not a measurement.
 - **Toolchain.** The core is pure Rust with no GPU, Python or ROS dependency in CI ([ADR 0010](dev/adr/0010-offline-learned-prior-protocol.md)). Isaac Sim and Isaac Lab require NVIDIA GPUs and Omniverse; Isaac ROS requires ROS 2 and, for its accelerated packages, Jetson or a discrete NVIDIA GPU.
