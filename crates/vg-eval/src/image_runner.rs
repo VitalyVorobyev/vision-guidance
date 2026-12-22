@@ -396,11 +396,16 @@ fn acquire_path(
             .stereo_ext
             .as_ref()
             .context("assumed calibration missing stereo_ext rig")?;
-        let (assumed_ext_left, _) = cell.assumed_world_se3_cam_ext_stereo();
+        let (assumed_ext_left, _) = cell
+            .assumed_world_se3_cam_ext_stereo()
+            .context("the cell has no external stereo pair")?;
+        let (true_left, true_right) = true_poses_init
+            .world_se3_cam_ext_stereo
+            .context("the cell has no external stereo pair")?;
         let img_l = render_planar_image(
             cache_l,
             cell.render_context(),
-            &true_poses_init.world_se3_cam_ext_left,
+            &true_left,
             initial_world_se3_obj,
             scene_shape,
             &ext_render_cfg,
@@ -409,7 +414,7 @@ fn acquire_path(
         let img_r = render_planar_image(
             cache_r,
             cell.render_context(),
-            &true_poses_init.world_se3_cam_ext_right,
+            &true_right,
             initial_world_se3_obj,
             scene_shape,
             &ext_render_cfg,
@@ -903,9 +908,15 @@ impl ImageMode {
             .stereo_eih
             .as_ref()
             .context("assumed calibration missing stereo_eih rig")?;
-        let (assumed_left_now, _) = cell.assumed_world_se3_cam_eih_stereo(&s.cap_q);
-        let eih_l = render.render(cache_l, &s.poses.world_se3_cam_eih_left, &mut k.rng);
-        let eih_r = render.render(cache_r, &s.poses.world_se3_cam_eih_right, &mut k.rng);
+        let (assumed_left_now, _) = cell
+            .assumed_world_se3_cam_eih_stereo(&s.cap_q)
+            .context("the cell has no wrist stereo pair")?;
+        let (true_left, true_right) = s
+            .poses
+            .world_se3_cam_eih_stereo
+            .context("the cell has no wrist stereo pair")?;
+        let eih_l = render.render(cache_l, &true_left, &mut k.rng);
+        let eih_r = render.render(cache_r, &true_right, &mut k.rng);
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, s.t_sim, &eih_l);
         }

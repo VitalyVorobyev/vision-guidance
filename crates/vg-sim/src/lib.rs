@@ -3,6 +3,7 @@
 
 pub mod actuator;
 pub mod appearance;
+pub mod cell;
 pub mod disturbance;
 pub mod error;
 pub mod lighting;
@@ -17,6 +18,10 @@ pub mod workcell;
 
 pub use actuator::{ActuatorLimits, ActuatorState, ActuatorStep, KinematicActuator};
 pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
+pub use cell::{
+    CELL_FORMAT, CapsuleSpec, Cell, CellRoles, CellSpec, CellUncertainty, StereoRole,
+    StereoUncertainty, UR5E_BENCH_CELL_JSON,
+};
 pub use disturbance::{
     BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, Motion6Dof,
     MotionValidationError, ObjectMotion, PipelineLatencyModel, PlatformSpec,
@@ -52,7 +57,7 @@ pub use surface::{
     render_surface_stereo_view,
 };
 pub use workcell::{
-    CEILING_STEREO_BASELINE_M, ExternalCameraOverride, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M,
-    TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, WRIST_STEREO_BASELINE_M, Workcell,
-    default_assumed_calibration, default_camera_params, default_stereo_rig_layout,
+    CEILING_STEREO_BASELINE_M, CellDeviations, ExternalCameraOverride, FLOOR_Z_WORLD_M, LinkPose,
+    PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, WRIST_STEREO_BASELINE_M,
+    Workcell, default_assumed_calibration, default_camera_params, default_stereo_rig_layout,
 };

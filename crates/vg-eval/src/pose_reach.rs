@@ -922,7 +922,7 @@ impl<'a> PoseReachMode<'a> {
     )> {
         let cell = k.cell;
         let assumed = cell.assumed_calibration().inner();
-        let (caches, rig, assumed_left, pose_left, pose_right, stereo_cfg) = if ceiling {
+        let (caches, rig, assumed_left, true_pair, stereo_cfg) = if ceiling {
             (
                 self.ceil_caches
                     .as_ref()
@@ -931,9 +931,8 @@ impl<'a> PoseReachMode<'a> {
                     .stereo_ext
                     .as_ref()
                     .context("assumed stereo_ext missing")?,
-                cell.assumed_world_se3_cam_ext_stereo().0,
-                &s.poses.world_se3_cam_ext_left,
-                &s.poses.world_se3_cam_ext_right,
+                cell.assumed_world_se3_cam_ext_stereo(),
+                s.poses.world_se3_cam_ext_stereo,
                 StereoPartPoseConfig {
                     part_pose: PartPoseConfig {
                         max_scale_deviation: 0.40,
@@ -950,9 +949,8 @@ impl<'a> PoseReachMode<'a> {
                     .stereo_eih
                     .as_ref()
                     .context("assumed stereo_eih missing")?,
-                cell.assumed_world_se3_cam_eih_stereo(&s.cap_q).0,
-                &s.poses.world_se3_cam_eih_left,
-                &s.poses.world_se3_cam_eih_right,
+                cell.assumed_world_se3_cam_eih_stereo(&s.cap_q),
+                s.poses.world_se3_cam_eih_stereo,
                 StereoPartPoseConfig {
                     part_pose: PartPoseConfig {
                         max_scale_deviation: 0.35,
@@ -962,11 +960,14 @@ impl<'a> PoseReachMode<'a> {
                 },
             )
         };
+        let missing = "the cell has no such stereo pair";
+        let (assumed_left, _) = assumed_left.context(missing)?;
+        let (pose_left, pose_right) = true_pair.context(missing)?;
         Ok(sample_stereo_rig_pose(
             caches,
             rig,
-            pose_left,
-            pose_right,
+            &pose_left,
+            &pose_right,
             &assumed_left,
             cell.render_context(),
             &s.true_world_se3_object,

@@ -41,6 +41,7 @@ calib-light-physics = { git = "https://github.com/VitalyVorobyev/calib-light.git
 nalgebra = { version = "0.34", features = ["serde-serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_path_to_error = "0.1"
 thiserror = "2"
 anyhow = "1"
 approx = "0.5"
