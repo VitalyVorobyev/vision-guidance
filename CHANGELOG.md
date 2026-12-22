@@ -10,6 +10,8 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Faster CI (`C32`).** The 35-minute release job is split into two regression and two whole-study jobs. Each preset runs once for its metrics and its golden log hash, tests run with cargo-nextest, and a pull request that changes only documents skips the Rust jobs. The required check "Rust check, clippy, test" now covers the whole simulation set. `vg-cli regress` gains `--shard K/N` and `--hashes`, and `--bless` also writes the golden hashes.
+- **`vg-eval` API:** `run_regression` returns `RegressionRun`, `compare_regression` takes `&RegressionOptions`; new `golden` module and `shard_cases`.
 - **Team, roadmap and backlog.** `.claude/agents/` defines the roles that work on this repository, and `AGENTS.md` the rules they share. The roadmap is organised by what a user can do and leads with describing your own cell. The backlog holds open work only; a second review added 37 items (`H51`–`H68`, `F54`–`F66`, `C32`–`C37`). Relaxed gates moved to `docs/dev/results/gates.md`.
 - **Golden log hashes on Linux (`C26`).** CI compares every preset with recorded Linux hashes. Until now only macOS had them, so CI compared nothing.
 - **Corrected photometric physics (`C29`, ADR 0014 amendment).** `calib-light-physics` `cd2021c1` with formulas from etendue's leaf crates: Smith masking, exact dielectric Fresnel. The effect was stated first. Three photometric presets changed, all by less than 2.2 % in every metric; the other 49 golden hashes are identical. Table in [`rendering-and-replay.md`](docs/dev/results/rendering-and-replay.md).
