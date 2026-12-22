@@ -1,12 +1,24 @@
 """Tests of ci_docs_only.py: anything not known to be a document runs every CI job."""
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
 
-from ci_docs_only import docs_only
+from ci_docs_only import DOCUMENTS, docs_only
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def documents_named(rust: str) -> list[str]:
+    """Documents that a string literal of ``rust`` ends with, comment lines aside.
+
+    Whatever reads the file (``include_str!``, ``read_to_string``, ...) has to name it, on this
+    line or the next. A path put together from separate literals is not found.
+    """
+    code = re.sub(r"^\s*//.*$", "", rust, flags=re.MULTILINE)
+    paths = (re.sub(r"^[./]+", "", p) for p in re.findall(r'([\w./-]+)"', code))
+    return [p for p in paths if DOCUMENTS.fullmatch(p)]
 
 
 class DocsOnly(unittest.TestCase):
@@ -44,15 +56,35 @@ class DocsOnly(unittest.TestCase):
     def test_an_empty_change_runs_everything(self):
         self.assertFalse(docs_only([]))
 
-    def test_no_rust_file_embeds_a_document(self):
-        out = subprocess.run(
-            ["git", "grep", "-nE", r"include_(str|bytes)!\([^)]*(\.md\"|docs/)", "--", "*.rs"],
+    def test_documents_named_in_rust_are_found(self):
+        for rust, document in [
+            ('include_str!("../README.md")', "README.md"),
+            ('include_str!(\n        "../../../docs/dev/status.md"\n    )', "docs/dev/status.md"),
+            ('fs::read_to_string("../../docs/dev/status.md")', "docs/dev/status.md"),
+            (
+                'concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/dev/sim-memory.jsonl")',
+                "docs/dev/sim-memory.jsonl",
+            ),
+        ]:
+            self.assertEqual(documents_named(rust), [document], rust)
+        for rust in [
+            '    // see "docs/dev/status.md"',
+            'include_str!("../regression/baseline.json")',
+            'include_str!("../../../assets/workpieces/dome_fixture/README.md")',
+        ]:
+            self.assertEqual(documents_named(rust), [], rust)
+
+    def test_no_rust_file_reads_a_document(self):
+        files = subprocess.run(
+            ["git", "ls-files", "-z", "--", "*.rs"],
             cwd=ROOT,
             capture_output=True,
             text=True,
-            check=False,
-        )
-        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+            check=True,
+        ).stdout.split("\0")[:-1]
+        self.assertGreater(len(files), 100)
+        found = {f: d for f in files if (d := documents_named((ROOT / f).read_text("utf-8")))}
+        self.assertEqual(found, {})
 
 
 if __name__ == "__main__":
