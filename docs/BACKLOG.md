@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H75, C38, F67.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H79, C38, F67.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -18,11 +18,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H47 | Seam look-ahead takes its tangent from two adjacent raw samples instead of the smoothed tangent. | control | ✱ | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
 | H48 | IBVS with its default damping reports `Converged` 13–16 mm from the goal after a pure 6° tilt. The G1 presets override the default. | control | ✱ | [#146](https://github.com/VitalyVorobyev/vision-guidance/issues/146) |
 | H49 | Small defects: a rank-1 fallback covariance in the object tracker, an improper rotation in `pbvs.rs`, an invented 8 mm width for fillet joints, and PBVS, IBVS and hybrid holds that never escalate. | control | ✱ | [#147](https://github.com/VitalyVorobyev/vision-guidance/issues/147) |
-| H51 | An image stamped in the future counts as fresh. | control | ✱ | [#177](https://github.com/VitalyVorobyev/vision-guidance/issues/177) |
-| H52 | Seam search jumps ahead after a safety reset. | control |  | [#215](https://github.com/VitalyVorobyev/vision-guidance/issues/215) |
-| H53 | Guidance laws accept observations from the wrong camera. | control |  | [#213](https://github.com/VitalyVorobyev/vision-guidance/issues/213) |
-| H54 | Two holds never escalate, and command limiting is hidden. | control | ✱ | [#178](https://github.com/VitalyVorobyev/vision-guidance/issues/178) |
-| H55 | SE(3) filter restarts on rejects that disagree with each other. | control | ✱ | [#180](https://github.com/VitalyVorobyev/vision-guidance/issues/180) |
 | H57 | Stereo fuses two eyes that see different edges. | perception | ✱ | [#181](https://github.com/VitalyVorobyev/vision-guidance/issues/181) |
 | H58 | Missing calibration data is invented. | core |  | [#183](https://github.com/VitalyVorobyev/vision-guidance/issues/183) |
 | H59 | Laser watchdog reads glare as healthy. | perception |  | [#184](https://github.com/VitalyVorobyev/vision-guidance/issues/184) |
@@ -35,6 +30,10 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
 | H73 | One good frame resets the loss timer, so an intermittent loss never ends in a stop. Pull-in and seam lock ignore the position sigma. | control | ✱ | [#224](https://github.com/VitalyVorobyev/vision-guidance/issues/224) |
+| H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
+| H76 | Remaining scores that are not measured or not checked: laser progress, covariance of a static camera, open-loop runs. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
+| H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt vision-metrology 0.4.2, etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
