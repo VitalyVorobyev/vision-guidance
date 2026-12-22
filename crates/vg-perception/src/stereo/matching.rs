@@ -528,7 +528,7 @@ pub(super) fn fit_curves_to_plane(
         median_epipolar_err_px,
         max_epipolar_err_px,
         plane_rms_mm: Some(plane.rms_mm),
-        pos_sigma_mm,
+        pos_sigma_mm: Some(pos_sigma_mm),
         watchdog_fault: false,
     };
 
