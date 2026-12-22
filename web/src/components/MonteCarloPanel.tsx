@@ -290,7 +290,7 @@ export function MonteCarloPanel() {
               className="w-24"
             />
           </Field>
-          <Field label="Target pose filter">
+          <Field as="group" label="Target pose filter">
             <ChoiceGroup<McEstimator>
               ariaLabel="Target pose filter"
               value={st.mcEstimator}

@@ -69,7 +69,7 @@ export function RenderSection({ draft, update }: SectionProps) {
                 </span>
                 <Badge tone="info">SI Radiometry</Badge>
               </div>
-              <Field label="Part Material">
+              <Field as="group" label="Part Material">
                 <ChoiceGroup<PhotometricMaterialPreset>
                   ariaLabel="Part material preset"
                   value={pm.part_material}
@@ -83,7 +83,7 @@ export function RenderSection({ draft, update }: SectionProps) {
                   columns={2}
                 />
               </Field>
-              <Field label="Light Rig">
+              <Field as="group" label="Light Rig">
                 <ChoiceGroup<PhotometricLightRig>
                   ariaLabel="Photometric light rig"
                   value={pm.light_rig}
@@ -96,7 +96,7 @@ export function RenderSection({ draft, update }: SectionProps) {
                   columns={3}
                 />
               </Field>
-              <Field label="Polarization">
+              <Field as="group" label="Polarization">
                 <ChoiceGroup<PhotometricPolarization>
                   ariaLabel="Polarization state"
                   value={pm.polarization}
