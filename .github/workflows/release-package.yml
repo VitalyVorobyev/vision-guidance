@@ -1,0 +1,105 @@
+name: Release package
+
+# One platform of `release.yml`: build the executable, pack it, and test the archive.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: Last part of the archive's name
+        type: string
+        required: true
+      build_os:
+        type: string
+        required: true
+      test_os:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    outputs:
+      sha256:
+        description: Checksum of the archive that passed the test
+        value: ${{ jobs.test.outputs.sha256 }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ inputs.platform }}
+    runs-on: ${{ inputs.build_os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      # The Windows executable brings its C runtime, so no redistributable must be installed.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      # `VG_PACKAGED`: without it, the executable would fall back to this checkout.
+      - name: Build the server
+        env:
+          VG_PACKAGED: "1"
+        run: cargo build --release --locked -p vg-server
+      - uses: actions/download-artifact@v4
+        with:
+          name: content
+          path: content
+      - name: Pack the archive
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          exe=target/release/vg-server
+          if [ "$RUNNER_OS" = Windows ]; then exe+=.exe; fi
+          python scripts/release_smoke.py --alone "$exe"
+          python scripts/release_package.py archive --content content --binary "$exe" \
+            --platform "$PLATFORM" --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ inputs.platform }}
+          path: dist/*
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+  # No checkout here, as on a user's machine: nothing outside the archive can stand in for a
+  # file that is missing from it.
+  test:
+    name: Test ${{ inputs.platform }}
+    needs: build
+    runs-on: ${{ inputs.test_os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.smoke.outputs.sha256 }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive-${{ inputs.platform }}
+          path: archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-test
+          path: smoke
+      - name: Unpack, start and use the package
+        id: smoke
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          VERSION: ${{ inputs.version }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          case "$PLATFORM" in windows*) archive="$(ls archive/*.zip)" ;; *) archive="$(ls archive/*.tar.gz)" ;; esac
+          python smoke/release_smoke.py "$archive" --version "$VERSION"

@@ -94,6 +94,18 @@ cd web && bun run build && bun run media          # add `-- --only e4,g1` or `--
 
 The script starts its own server on port 8799, steps the playhead frame by frame (the output does not depend on timing), and encodes animated WebP with `img2webp`. It needs Playwright's Chromium (`bunx playwright install chromium`), ffmpeg, libwebp's `img2webp` and `cwebp`, and the robot meshes (`scripts/fetch-robot-meshes.sh`). Each clip must stay under 3 MiB; MP4 copies for a release go to `target/media/` and are not committed. Captions in the README state scenario, tier and seed.
 
+## Releases
+
+A tag `v<version>` runs [`release.yml`](.github/workflows/release.yml). It builds an archive with the server, the Studio and its data for Linux, Windows and macOS, tests each one on a machine without the sources, and publishes a GitHub Release. The text of the release is the section `## [<version>]` of `CHANGELOG.md`.
+
+1. Set `version` in `Cargo.toml` and move the `[Unreleased]` entries into a section for the version. Merge it, and wait for green CI on that commit.
+2. Dry run: `gh workflow run release.yml`. It publishes nothing; the archives are artifacts of the run. A pull request that changes the release files does this for Linux and Windows.
+3. Tag that commit and push the tag. The workflow refuses a commit that is not on `main` or has no green CI run.
+
+The release appears with the Linux and Windows archives. The macOS archive follows when its job ends. If that job got no runner, run the failed jobs again.
+
+`scripts/release_package.py` lists the files under `assets/` that go into the archive. Add a file there when the server starts to read it, and use it in `scripts/release_smoke.py`. New data needs its licence in `scripts/release/data.md`.
+
 ## Experiment Reporting Protocol
 
 Whenever reporting numerical results in `docs/dev/results/`, PR descriptions, or commit messages:
