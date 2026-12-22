@@ -28,6 +28,9 @@ pub const REAL_VIEWS_SCHEMA: &str = "vg-real-views/1";
 /// 18 mm of 52 mm and 7 mm of 20 mm, the values the pre-registration states.
 const WINDOW_SHARE: f64 = 0.35;
 
+/// A tracked point this far from the reference line is not on the side (px).
+pub const GROSS_ERROR_PX: f64 = 2.0;
+
 /// Pixel noise given to the triangulation. It only scales that function's covariance, which
 /// this study does not use.
 const STEREO_PIXEL_SIGMA_PX: f64 = 0.35;
@@ -96,6 +99,9 @@ pub struct RealImageResult {
     pub sigma_marginal_mm: f64,
     /// Mean predicted sigma, joint (mm).
     pub sigma_joint_mm: f64,
+    /// Diagnostic, added after the first run: sides whose tracked point is more than
+    /// [`GROSS_ERROR_PX`] off, i.e. on something other than the side.
+    pub gross_errors: usize,
 }
 
 /// Stereo reconstruction of the board corners.
@@ -109,6 +115,9 @@ pub struct RealStereoResult {
     pub grid_rms_mm: f64,
     /// The same for the worst view (mm).
     pub grid_rms_worst_mm: f64,
+    /// Diagnostic, added after the first run: depth error of one pixel of disparity at the
+    /// board, `z² / (f · baseline)`, median over the views (mm).
+    pub depth_mm_per_px: f64,
 }
 
 /// One pre-registered gate.
@@ -139,6 +148,9 @@ pub struct RealRobotReport {
     pub nees_marginal: f64,
     /// Mean over all sides: normalised squared error, joint covariance.
     pub nees_joint: f64,
+    /// Diagnostic, added after the first run: the same with only the measurement and the
+    /// robot-pose terms of the joint prediction, i.e. as if the calibration were exact.
+    pub nees_robot_only: f64,
     /// The gates, in order.
     pub gates: Vec<RealGate>,
 }
@@ -235,6 +247,7 @@ struct Tracked {
     world_mm: f64,
     var_marginal: f64,
     var_joint: f64,
+    var_robot_only: f64,
 }
 
 /// Mean grey level at the centres of the squares with an even and an odd index sum.
@@ -321,8 +334,7 @@ impl ImageRun<'_> {
                 side.b_mm,
             ))
         };
-        let mut var_joint = cov.measurement_sigma_lat_mm.powi(2)
-            + self.cal.propagate(|c| lateral(c, &self.reported))?;
+        let mut var_robot_only = cov.measurement_sigma_lat_mm.powi(2);
         if let Some((rot, trans)) = self.cal.robot_sigma {
             for axis in 0..6 {
                 let sigma = if axis < 3 { rot } else { trans };
@@ -330,15 +342,17 @@ impl ImageRun<'_> {
                 d[axis] = 0.01 * sigma;
                 let hi = lateral(self.cal, &perturb_right(&self.reported, &d))?;
                 let lo = lateral(self.cal, &perturb_right(&self.reported, &-d))?;
-                var_joint += ((hi - lo) / 0.02).powi(2);
+                var_robot_only += ((hi - lo) / 0.02).powi(2);
             }
         }
+        let var_calibration = self.cal.propagate(|c| lateral(c, &self.reported))?;
         Ok(Some(Tracked {
             a_px,
             a_mm,
             world_mm: line_distance(world, side.a_mm, side.b_mm),
             var_marginal: cov.var_lat_mm2,
-            var_joint,
+            var_joint: var_robot_only + var_calibration,
+            var_robot_only,
         }))
     }
 }
@@ -348,6 +362,7 @@ struct ImageOutcome {
     result: RealImageResult,
     nees_marginal_sum: f64,
     nees_joint_sum: f64,
+    nees_robot_only_sum: f64,
 }
 
 fn run_image(
@@ -438,6 +453,7 @@ fn run_image(
     Ok(ImageOutcome {
         nees_marginal_sum: nees_marginal.iter().sum(),
         nees_joint_sum: nees_joint.iter().sum(),
+        nees_robot_only_sum: col(|t| t.world_mm.powi(2) / t.var_robot_only).iter().sum(),
         result: RealImageResult {
             file: frame.file.clone(),
             sides: chain_px.len(),
@@ -451,6 +467,10 @@ fn run_image(
             nees_joint: mean(&nees_joint),
             sigma_marginal_mm: mean(&col(|t| t.var_marginal.sqrt())),
             sigma_joint_mm: mean(&col(|t| t.var_joint.sqrt())),
+            gross_errors: tracked
+                .iter()
+                .filter(|t| t.a_px.abs() > GROSS_ERROR_PX)
+                .count(),
         },
     })
 }
@@ -499,6 +519,9 @@ fn run_stereo(manifest: &Manifest, cal: &HandEyeCalibration) -> Result<Option<Re
     let mut epipolar = Vec::new();
     let mut per_view = Vec::new();
     let mut all = Vec::new();
+    let mut depth_scale = Vec::new();
+    let baseline_mm = m_to_mm(rig.left_se3_right.translation.vector.norm());
+    let focal_px = rig.left.params.intrinsics.fx;
     for view in &manifest.views {
         let [Some(l), Some(r)] = view.frames.as_slice() else {
             continue;
@@ -509,6 +532,8 @@ fn run_stereo(manifest: &Manifest, cal: &HandEyeCalibration) -> Result<Option<Re
             epipolar.push(t.epipolar_err_px);
             points.push(Point3::from(t.point_cam_m.map(m_to_mm)));
         }
+        let depth = mean(&points.iter().map(|p| p.z).collect::<Vec<f64>>());
+        depth_scale.push(depth * depth / (focal_px * baseline_mm));
         let res = rigid_residuals(&design, &points);
         per_view.push(rms(&res));
         all.extend(res);
@@ -521,6 +546,7 @@ fn run_stereo(manifest: &Manifest, cal: &HandEyeCalibration) -> Result<Option<Re
         epipolar_median_px: median(epipolar),
         grid_rms_mm: rms(&all),
         grid_rms_worst_mm: per_view.into_iter().fold(0.0, f64::max),
+        depth_mm_per_px: median(depth_scale),
     }))
 }
 
@@ -654,6 +680,7 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
     let valid = outcomes.iter().map(|o| o.result.valid).sum::<usize>() as f64;
     let nees_marginal = outcomes.iter().map(|o| o.nees_marginal_sum).sum::<f64>() / valid;
     let nees_joint = outcomes.iter().map(|o| o.nees_joint_sum).sum::<f64>() / valid;
+    let nees_robot_only = outcomes.iter().map(|o| o.nees_robot_only_sum).sum::<f64>() / valid;
     let images: Vec<RealImageResult> = outcomes.into_iter().map(|o| o.result).collect();
     let stereo = run_stereo(&manifest, &cal)?;
     Ok(RealRobotReport {
@@ -665,6 +692,7 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         stereo,
         nees_marginal,
         nees_joint,
+        nees_robot_only,
     })
 }
 
@@ -710,6 +738,22 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
         let verdict = if g.pass { "pass" } else { "**fail**" };
         let _ = writeln!(s, "| {} | {verdict} | {} |", g.id, g.measured);
     }
+    let gross: usize = r.images.iter().map(|i| i.gross_errors).sum();
+    let hit = r.images.iter().filter(|i| i.gross_errors > 0).count();
+    let _ = write!(
+        s,
+        "\nDiagnostics (not pre-registered): {gross} sides in {hit} images are more than \
+         {GROSS_ERROR_PX} px off; NEES with an exact calibration and only the robot's error {:.3}",
+        r.nees_robot_only
+    );
+    if let Some(st) = &r.stereo {
+        let _ = write!(
+            s,
+            "; one pixel of disparity is {:.1} mm of depth, worst view {:.2} mm",
+            st.depth_mm_per_px, st.grid_rms_worst_mm
+        );
+    }
+    s.push_str(".\n");
     s
 }
 
