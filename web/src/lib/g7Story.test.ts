@@ -262,24 +262,25 @@ describe("scene understanding (cluttered scenes)", () => {
 });
 
 describe("static camera (G8)", () => {
-  // Trimmed steps of a g8_static_guide_occluded run: 0 detect, 1 between captures, 2 tracked,
-  // 3 a capture the robot made blind, 4 between captures (the blind capture holds).
+  // Trimmed steps of a g8_static_guide_occluded run: 0 detect, 1 between captures, 2 tracked, all
+  // at the speed limit; 3 tracked and 4 between captures below it; 5 a capture the robot made
+  // blind, 6 between captures (the blind capture holds).
   const run = g8 as unknown as RunResponse;
   const steps = run.log.steps;
   const latest = latestDetection(steps);
   const g7 = clutter as unknown as RunResponse;
 
   it("holds the latest capture between captures", () => {
-    expect([...latestCapture(steps)]).toEqual([0, 0, 2, 3, 3]);
+    expect([...latestCapture(steps)]).toEqual([0, 0, 2, 3, 3, 5, 5]);
     expect(shownStaticView(steps, 1)?.captured).toBe(true);
-    expect(shownStaticView(steps, 4)?.blind).toBe(true);
-    expect(shownStaticView(steps, 4)?.blind_reason).toBe("occluded by robot");
+    expect(shownStaticView(steps, 6)?.blind).toBe(true);
+    expect(shownStaticView(steps, 6)?.blind_reason).toBe("occluded by robot");
     expect(shownStaticView(g7.log.steps, 0)).toBeUndefined();
   });
 
   it("finds the spans hidden by the robot", () => {
-    expect(hiddenByRobot(steps)).toEqual([false, false, false, true, true]);
-    expect(hiddenSpans(steps)).toEqual([[steps[3]!.sim_time_s, steps[4]!.sim_time_s]]);
+    expect(hiddenByRobot(steps)).toEqual([false, false, false, false, false, true, true]);
+    expect(hiddenSpans(steps)).toEqual([[steps[5]!.sim_time_s, steps[6]!.sim_time_s]]);
   });
 
   it("reads Detect · Track · Guide, and says when the robot hides the part", () => {
@@ -288,8 +289,8 @@ describe("static camera (G8)", () => {
     expect(tracked.hidden).toBeUndefined();
     expect(tracked.track.value).toBe("96 % inl. · σ 0.3 mm");
 
-    const hidden = stripReadout(run, latest, 4);
-    // The runner's reason, held from the blind capture at step 3.
+    const hidden = stripReadout(run, latest, 6);
+    // The runner's reason, held from the blind capture at step 5.
     expect(hidden.hidden?.value).toBe("occluded by robot");
     expect(hidden.hidden?.colour).toBe(ROBOT_MASK_COLOUR);
     expect(hidden.hidden?.title).toContain("39 % vis.");
