@@ -513,4 +513,18 @@ mod tests {
         );
         assert!(filter.world_se3_part(&assumed).is_none());
     }
+
+    #[test]
+    fn ibvs_holds_when_the_interaction_matrix_cannot_be_inverted() {
+        let (robot, assumed, _, mut env) = off_goal_setup();
+        // All points on the optical axis: the image says nothing about motion along or about it.
+        let obs = env.payload.as_mut().unwrap();
+        obs.observed_pixels = vec![[160.0, 120.0]; 4];
+        let mut law = IbvsController::new(IbvsConfig {
+            interaction_damping: 0.0,
+            ..IbvsConfig::default()
+        });
+        let cmd = law.step(0.01, &robot, &Q, &assumed, Some(&env)).unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Hold, "{:?}", cmd.reason);
+    }
 }

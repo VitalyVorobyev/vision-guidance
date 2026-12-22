@@ -620,7 +620,7 @@ pub enum ControllerStatus {
     Hold,
     /// Latched safe stop after prolonged observation loss or kinematic failure.
     Stopped,
-    /// Commanded velocity was scaled down to respect joint velocity/position limits.
+    /// Commanded velocity was scaled down to respect a joint or Cartesian speed limit.
     LimitSaturated,
     /// Adaptive Jacobian damping active near kinematic singularity.
     SingularityGuard,

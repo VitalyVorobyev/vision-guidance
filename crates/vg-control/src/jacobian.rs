@@ -86,8 +86,12 @@ impl DlsVelocityResolver {
     /// Resolve `tcp_twist_base` `[vx, vy, vz, wx, wy, wz]` into a [`RobotCommand`]
     /// at joint configuration `q`.
     ///
+    /// A twist above the Cartesian speed limits, or joint velocities above theirs, are scaled
+    /// down as a whole, and `Tracking` becomes `LimitSaturated` with the limit as the reason.
+    ///
     /// A non-finite twist, joint position or solution gives a zero `Hold` command: the speed
-    /// clamps below compare with `>`, which a NaN would pass.
+    /// clamps below compare with `>`, which a NaN would pass. So does a singular system, which
+    /// only a configuration without damping can produce.
     #[must_use]
     pub fn resolve(
         &self,
@@ -126,6 +130,10 @@ impl DlsVelocityResolver {
             for val in &mut twist {
                 *val *= cart_scale;
             }
+            if status == ControllerStatus::Tracking {
+                status = ControllerStatus::LimitSaturated;
+                out_reason = Some("Cartesian speed limit saturated".to_owned());
+            }
         }
 
         let (_, jac) = model.tcp_jacobian(q);
@@ -140,11 +148,13 @@ impl DlsVelocityResolver {
         let jjt = &jac * jac.transpose();
         let damped = jjt + Matrix6::identity() * (lambda * lambda);
         let twist_vec = Vector6::from_row_slice(&twist);
-        let solved = damped
-            .lu()
-            .solve(&twist_vec)
-            .map(|y| jac.transpose() * y)
-            .unwrap_or_else(|| jac.transpose() * twist_vec * 0.0);
+        let Some(solved) = damped.lu().solve(&twist_vec).map(|y| jac.transpose() * y) else {
+            return Self::zero_command(
+                model.dof(),
+                ControllerStatus::Hold,
+                "joint velocity system is singular",
+            );
+        };
 
         let mut q_dot: Vec<f64> = solved.iter().copied().collect();
         if !q_dot.iter().all(|v| v.is_finite()) {
@@ -166,7 +176,10 @@ impl DlsVelocityResolver {
             for v in &mut q_dot {
                 *v *= joint_scale;
             }
-            if status == ControllerStatus::Tracking {
+            if matches!(
+                status,
+                ControllerStatus::Tracking | ControllerStatus::LimitSaturated
+            ) {
                 status = ControllerStatus::LimitSaturated;
                 out_reason = Some("joint velocity limit saturated".to_owned());
             }
@@ -277,5 +290,66 @@ pub(crate) mod tests {
                 assert!(cmd.reason.unwrap().contains("non-finite"));
             }
         }
+    }
+
+    #[test]
+    fn a_cartesian_speed_clamp_is_reported() {
+        let model = ur5e_model();
+        let q = [0.1, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.2];
+        let resolver = DlsVelocityResolver::new(DlsConfig::default());
+        // The default limit is 0.25 m/s; no joint limit is reached here.
+        let fast = [0.4, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let cmd = resolver.resolve(&model, &q, fast, ControllerStatus::Tracking, None);
+        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
+        assert!(cmd.reason.unwrap().contains("Cartesian"));
+        // 2 rad/s passes the 1.6 rad/s limit and, once clamped, still a joint limit.
+        let turning = [0.0, 0.0, 0.0, 0.0, 0.0, 2.0];
+        let cmd = resolver.resolve(&model, &q, turning, ControllerStatus::Tracking, None);
+        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
+        assert!(cmd.reason.unwrap().contains("joint"));
+        let slow = [0.2, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let cmd = resolver.resolve(&model, &q, slow, ControllerStatus::Tracking, None);
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+    }
+
+    /// One revolute joint about the base Z axis, with the tool 0.5 m away along X.
+    fn one_joint_model() -> RobotModel {
+        let urdf = r#"<robot name="one">
+            <link name="base"/><link name="tool0"/>
+            <joint name="j1" type="revolute">
+                <parent link="base"/><child link="arm"/><axis xyz="0 0 1"/>
+                <limit lower="-3" upper="3" effort="1" velocity="3"/>
+            </joint>
+            <link name="arm"/>
+            <joint name="flange" type="fixed">
+                <parent link="arm"/><child link="tool0"/><origin xyz="0.5 0 0"/>
+            </joint>
+        </robot>"#;
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        let mut joint = manifest["joints"][0].clone();
+        joint["name"] = "j1".into();
+        joint["lower"] = (-3.0).into();
+        joint["upper"] = 3.0.into();
+        joint["max_velocity"] = 3.0.into();
+        manifest["joints"] = serde_json::json!([joint]);
+        let manifest: RobotManifest = serde_json::from_value(manifest).unwrap();
+        RobotModel::from_urdf_str(urdf, &manifest).unwrap()
+    }
+
+    #[test]
+    fn an_unsolvable_system_holds() {
+        // One joint spans one of six directions, and without damping `J Jt` is singular.
+        let model = one_joint_model();
+        let resolver = DlsVelocityResolver::new(DlsConfig {
+            lambda_min: 0.0,
+            lambda_max: 0.0,
+            ..DlsConfig::default()
+        });
+        let twist = [0.0, 0.05, 0.0, 0.0, 0.0, 0.1];
+        let cmd = resolver.resolve(&model, &[0.0], twist, ControllerStatus::Tracking, None);
+        assert_eq!(cmd.status, ControllerStatus::Hold, "{:?}", cmd.reason);
+        assert!(cmd.reason.unwrap().contains("singular"));
+        assert_eq!(cmd.joint_vel_rad_s, vec![0.0]);
     }
 }
