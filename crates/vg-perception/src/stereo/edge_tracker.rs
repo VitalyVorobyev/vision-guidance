@@ -18,6 +18,11 @@ use super::matching::collect_epipolar_curve_matches;
 use super::pair::CalibratedStereoPair;
 use super::watchdog::{StereoCalibrationWatchdog, StereoWatchdogConfig};
 
+/// Largest squared Mahalanobis distance between the two eyes' edges (lateral offset and yaw) at
+/// which they are fused: the 99.9 % quantile of chi-square with 2 degrees of freedom
+/// (dimensionless).
+const EYE_AGREEMENT_CHI2_2_999: f64 = 13.816;
+
 /// Configuration for [`StereoEdgeTracker`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StereoEdgeConfig {
@@ -54,7 +59,8 @@ impl Default for StereoEdgeConfig {
 /// Result from one [`StereoEdgeTracker::track`] update.
 #[derive(Clone, Debug)]
 pub struct StereoEdgeTrackOutcome {
-    /// Explicit observation status (`Valid`, `Lost`, or `OutOfView`).
+    /// Explicit observation status (`Valid`, `Lost`, `OutOfView`, or `Ambiguous` when the two eyes
+    /// see the edge in different places).
     pub status: ObservationStatus,
     /// Scalar quality score in `[0, 1]`.
     pub quality: f64,
@@ -156,6 +162,7 @@ impl StereoEdgeTracker {
                     track_l,
                     track_r,
                     updated_s_mm,
+                    hint_s_mm,
                 )
             }
             (true, false) => {
@@ -212,6 +219,7 @@ impl StereoEdgeTracker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fuse_binocular(
         &mut self,
         rig: &StereoRigCalibration,
@@ -220,10 +228,12 @@ impl StereoEdgeTracker {
         track_l: CameraEdgeTrack,
         track_r: CameraEdgeTrack,
         updated_s_mm: f64,
+        hint_s_mm: f64,
     ) -> Result<StereoEdgeTrackOutcome> {
         let pair = CalibratedStereoPair::from_rig(rig, self.cfg.pixel_sigma_px)?;
         let mut epi_errs = Vec::new();
         let mut z_offsets_m = Vec::new();
+        let mut metric_matches = 0;
         let mut var_sum = [0.0_f64; 3];
         if let (Some(curve_l), Some(curve_r)) = (&track_l.active_curve_px, &track_r.active_curve_px)
         {
@@ -236,6 +246,7 @@ impl StereoEdgeTracker {
                 self.cfg.z_max_m,
                 2.5,
             );
+            metric_matches = matched.len();
             for c in &matched {
                 epi_errs.push(c.stereo_pt.epipolar_err_px);
                 var_sum[0] += c.stereo_pt.cov_total_m2[0][0];
@@ -269,10 +280,21 @@ impl StereoEdgeTracker {
         let valid_matches = epi_errs.len();
         let median_epi = median_finite(epi_errs.iter().copied()).unwrap_or(0.0);
         let max_epi = epi_errs.iter().copied().fold(0.0_f64, f64::max);
+        let obs_l = track_l
+            .outcome
+            .observation
+            .expect("clean left track has observation");
+        let obs_r = track_r
+            .outcome
+            .observation
+            .expect("clean right track has observation");
+        let eyes_agree = eyes_agree(&obs_l, &obs_r);
         if valid_matches >= 4 {
             self.watchdog.update(median_epi);
             // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
-            if let Some(med_dz) = median_finite(z_offsets_m.iter().copied())
+            // Eyes on different edges would triangulate a height that belongs to neither.
+            if eyes_agree
+                && let Some(med_dz) = median_finite(z_offsets_m.iter().copied())
                 && med_dz.abs() < 0.05
             {
                 let mut updated = *active_plane;
@@ -282,14 +304,28 @@ impl StereoEdgeTracker {
             }
         }
 
-        let obs_l = track_l
-            .outcome
-            .observation
-            .expect("clean left track has observation");
-        let obs_r = track_r
-            .outcome
-            .observation
-            .expect("clean right track has observation");
+        let n_m = metric_matches as f64;
+        let diagnostics = StereoDiagnostics {
+            eye_mode: StereoEyeMode::Binocular,
+            valid_matches,
+            median_epipolar_err_px: median_epi,
+            max_epipolar_err_px: max_epi,
+            plane_rms_mm: None,
+            pos_sigma_mm: (metric_matches > 0).then(|| var_sum.map(|v| m_to_mm((v / n_m).sqrt()))),
+            watchdog_fault: self.watchdog.is_faulted(),
+        };
+        if !eyes_agree {
+            return Ok(StereoEdgeTrackOutcome {
+                status: ObservationStatus::Ambiguous,
+                quality: 0.0,
+                observation: None,
+                updated_s_mm: hint_s_mm,
+                diagnostics,
+                overlay_left: track_l.outcome.overlay,
+                overlay_right: track_r.outcome.overlay,
+            });
+        }
+
         let edge_pt = [
             0.5 * (obs_l.edge_point_world_m[0] + obs_r.edge_point_world_m[0]),
             0.5 * (obs_l.edge_point_world_m[1] + obs_r.edge_point_world_m[1]),
@@ -321,20 +357,6 @@ impl StereoEdgeTracker {
             calibration_sigma_yaw_deg: cal_yaw,
             saturated_station_frac: 0.5
                 * (cov_l.saturated_station_frac + cov_r.saturated_station_frac),
-        };
-        let n_m = (valid_matches.max(1)) as f64;
-        let diagnostics = StereoDiagnostics {
-            eye_mode: StereoEyeMode::Binocular,
-            valid_matches,
-            median_epipolar_err_px: median_epi,
-            max_epipolar_err_px: max_epi,
-            plane_rms_mm: None,
-            pos_sigma_mm: [
-                m_to_mm((var_sum[0] / n_m).sqrt()),
-                m_to_mm((var_sum[1] / n_m).sqrt()),
-                m_to_mm((var_sum[2] / n_m).sqrt()),
-            ],
-            watchdog_fault: self.watchdog.is_faulted(),
         };
 
         Ok(StereoEdgeTrackOutcome {
@@ -381,12 +403,10 @@ impl StereoEdgeTracker {
             median_epipolar_err_px: 0.0,
             max_epipolar_err_px: 0.0,
             plane_rms_mm: None,
-            pos_sigma_mm: [
-                obs.covariance.map_or(0.5, |c| c.var_lat_mm2.sqrt()),
-                obs.covariance.map_or(0.5, |c| c.var_lat_mm2.sqrt()),
-                obs.covariance
-                    .map_or(1.0, |c| 2.0 * c.calibration_sigma_lat_mm),
-            ],
+            pos_sigma_mm: obs.covariance.map(|c| {
+                let lat = c.var_lat_mm2.sqrt();
+                [lat, lat, 2.0 * c.calibration_sigma_lat_mm]
+            }),
             watchdog_fault: self.watchdog.is_faulted(),
         };
         obs.stereo = Some(diagnostics);
@@ -405,6 +425,34 @@ impl StereoEdgeTracker {
             overlay_right,
         }
     }
+}
+
+/// Whether two eyes see the same edge: the offset between their edge points across the edge (mm)
+/// and the angle between their tangents (deg) against the sum of the eyes' own covariances.
+///
+/// Both covariances contain the calibration error the eyes share, so the test errs on the side of
+/// agreement. Eyes whose covariance is unknown cannot be compared and do not agree.
+fn eyes_agree(l: &LocalEdgeObservation, r: &LocalEdgeObservation) -> bool {
+    let (Some(cl), Some(cr)) = (&l.covariance, &r.covariance) else {
+        return false;
+    };
+    let (tl, tr) = (l.tangent_world, r.tangent_world);
+    let mean = [tl[0] + tr[0], tl[1] + tr[1]];
+    let norm = mean[0].hypot(mean[1]);
+    let d_mm = [0, 1].map(|i| m_to_mm(l.edge_point_world_m[i] - r.edge_point_world_m[i]));
+    let lat_mm = (d_mm[1] * mean[0] - d_mm[0] * mean[1]) / norm;
+    let yaw_deg = (tl[1] * tr[0] - tl[0] * tr[1])
+        .atan2(tl[0] * tr[0] + tl[1] * tr[1])
+        .to_degrees();
+    let (a, b, c) = (
+        cl.var_lat_mm2 + cr.var_lat_mm2,
+        cl.cov_lat_yaw + cr.cov_lat_yaw,
+        cl.var_yaw_deg2 + cr.var_yaw_deg2,
+    );
+    // An undefined distance (opposite tangents, a singular covariance) is no agreement either.
+    let d2 = (c * lat_mm * lat_mm - 2.0 * b * lat_mm * yaw_deg + a * yaw_deg * yaw_deg)
+        / (a * c - b * b);
+    d2 <= EYE_AGREEMENT_CHI2_2_999
 }
 
 /// Mean of two arc-length positions on `curve` (mm). On a closed curve it lies on the shorter arc

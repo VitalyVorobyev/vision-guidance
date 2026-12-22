@@ -465,8 +465,10 @@ pub struct StereoDiagnostics {
     /// Local 3D plane orthogonal RMS when plane fitting ran (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_rms_mm: Option<f64>,
-    /// Propagated 1-sigma 3D position uncertainty `[sx, sy, sz]` (mm).
-    pub pos_sigma_mm: [f64; 3],
+    /// Propagated 1-sigma 3D position uncertainty `[sx, sy, sz]` (mm); `None` when nothing was
+    /// triangulated and it is therefore unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos_sigma_mm: Option<[f64; 3]>,
     /// Whether the rolling epipolar calibration watchdog is currently faulted.
     pub watchdog_fault: bool,
 }

@@ -243,4 +243,104 @@ mod tests {
         let open = Curve::open(square()).unwrap();
         assert!((mean_arc_position_mm(&open, 80.0, 2.0) - 41.0).abs() < 1e-3);
     }
+
+    /// A bright half plane seen by one camera of the rig: the edge is the line `x = edge_x_m` of
+    /// the plane 0.35 m in front of the rig.
+    fn half_plane_view(
+        cam: &CameraCalibration,
+        world_se3_cam: &Isometry3<f64>,
+        world_se3_plane: &Isometry3<f64>,
+        edge_x_m: f64,
+    ) -> vision_metrology::Image<u8> {
+        let model = CalibrationBridge::to_calib_camera(&cam.params).unwrap();
+        let plane_se3_cam = world_se3_plane.inverse() * world_se3_cam;
+        let [w, h] = cam.resolution;
+        let mut data = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let ray =
+                    model.backproject_pixel(&nalgebra::Point2::new(f64::from(x), f64::from(y)));
+                let dir = plane_se3_cam.rotation * ray.direction;
+                let from = plane_se3_cam.translation.vector;
+                let x_m = from.x - dir.x * from.z / dir.z;
+                // One pixel is about 0.67 mm; the ramp is 1.4 mm wide.
+                let t = (0.5 + (x_m - edge_x_m) / 0.0014).clamp(0.0, 1.0);
+                data.push((60.0 + 120.0 * t) as u8);
+            }
+        }
+        vision_metrology::Image::from_vec(w as usize, h as usize, data).unwrap()
+    }
+
+    /// Track the edge at plane `x = 0`, which the right eye sees displaced by `right_shift_m`.
+    fn track_half_plane(right_shift_m: f64, cfg: StereoEdgeConfig) -> StereoEdgeTrackOutcome {
+        use vision_metrology::{Point2f, curve::Curve};
+        let rig = test_stereo_rig(0.080, 0.35, 520.0, [320, 240]);
+        let world_se3_left = rig.left.parent_se3_camera;
+        let world_se3_right = rig.right.parent_se3_camera;
+        // The plane normal points back to the cameras.
+        let world_se3_plane = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let left = half_plane_view(&rig.left, &world_se3_left, &world_se3_plane, 0.0);
+        let right = half_plane_view(
+            &rig.right,
+            &world_se3_right,
+            &world_se3_plane,
+            right_shift_m,
+        );
+        // The bright side is on the left of the travel direction.
+        let prior = Curve::open(
+            (0..=60)
+                .map(|i| Point2f::new(0.0, 60.0 - 2.0 * i as f32))
+                .collect(),
+        )
+        .unwrap();
+        StereoEdgeTracker::new(cfg, None)
+            .track(
+                &left,
+                &right,
+                &rig,
+                &world_se3_left,
+                &world_se3_plane,
+                &prior,
+                60.0,
+                &vg_core::CalibrationUncertainty::default(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn eyes_that_see_the_edge_in_different_places_are_not_fused() {
+        use vg_core::ObservationStatus;
+        let agree = track_half_plane(0.0, StereoEdgeConfig::default());
+        assert_eq!(agree.status, ObservationStatus::Valid);
+        assert_eq!(
+            agree.diagnostics.eye_mode,
+            vg_core::StereoEyeMode::Binocular
+        );
+        let edge = agree.observation.unwrap().edge_point_world_m;
+        assert!(edge[0].abs() < 2e-4, "{edge:?}");
+
+        // 5 mm apart, about 10 sigma of either eye.
+        let split = track_half_plane(0.005, StereoEdgeConfig::default());
+        assert_eq!(split.status, ObservationStatus::Ambiguous);
+        assert!(split.observation.is_none());
+        assert!(split.quality == 0.0);
+    }
+
+    #[test]
+    fn a_position_sigma_without_matches_is_unknown_and_not_zero() {
+        let matched = track_half_plane(0.0, StereoEdgeConfig::default()).diagnostics;
+        assert!(matched.valid_matches >= 4);
+        assert!(matched.pos_sigma_mm.unwrap().iter().all(|s| *s > 0.0));
+        // The edge is at 0.35 m; every match is outside the depth range.
+        let cfg = StereoEdgeConfig {
+            z_min_m: 0.6,
+            ..StereoEdgeConfig::default()
+        };
+        let none = track_half_plane(0.0, cfg).diagnostics;
+        assert_eq!(none.valid_matches, 0);
+        assert_eq!(none.pos_sigma_mm, None);
+    }
 }
