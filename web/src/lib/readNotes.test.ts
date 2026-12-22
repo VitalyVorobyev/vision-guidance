@@ -22,6 +22,12 @@ describe("what the server did not take as written", () => {
     expect(readNotes('{"id":"e4","drop":0}', read)).toHaveLength(1);
   });
 
+  it("says nothing about a laser configuration without a limit on the normal error, or with an empty one", () => {
+    const answer = { gate: { max_yaw_rms_deg: 4.5 } };
+    expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5}}', answer)).toEqual([]);
+    expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5,"max_normal_rms_deg":null}}', answer)).toEqual([]);
+  });
+
   it("does not report what the server leaves out because it is empty", () => {
     expect(readNotes('{"custom_title":null,"calibration_mismatch":{"ext_d_mm":[0,0.0,0]},"render":{"lit_lens_psf":false}}', { calibration_mismatch: {}, render: {} })).toEqual([]);
     expect(readNotes('{"calibration_mismatch":{"ext_d_mm":[0,1,0]}}', { calibration_mismatch: {} })).toHaveLength(1);
