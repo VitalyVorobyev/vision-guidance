@@ -10,6 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Team, roadmap and backlog.** `.claude/agents/` defines the roles that work on this repository, and `AGENTS.md` the rules they share. The roadmap is organised by what a user can do and leads with describing your own cell. The backlog holds open work only; a second review added 37 items (`H51`–`H68`, `F54`–`F66`, `C32`–`C37`). Relaxed gates moved to `docs/dev/results/gates.md`.
 - **Golden log hashes on Linux (`C26`).** CI compares every preset with recorded Linux hashes. Until now only macOS had them, so CI compared nothing.
 - **Corrected photometric physics (`C29`, ADR 0014 amendment).** `calib-light-physics` `cd2021c1` with formulas from etendue's leaf crates: Smith masking, exact dielectric Fresnel. The effect was stated first. Three photometric presets changed, all by less than 2.2 % in every metric; the other 49 golden hashes are identical. Table in [`rendering-and-replay.md`](docs/dev/results/rendering-and-replay.md).
 - **Upstream pins (`C28`, `C2`, `C5`, ADR 0001 amendment).** `etendue` v0.4.0, `vision-metrology` 0.4.1 from crates.io, one nalgebra (0.34.2) in the lockfile. All 52 golden log hashes were identical with only the dependencies changed. `upstream_pins` in every log now also names `calib-light`; the golden hashes leave that string out, so they were re-blessed once with unchanged results. `cargo deny` runs in CI. A newer push to a pull request cancels its running CI.
