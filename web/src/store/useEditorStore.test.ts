@@ -9,10 +9,15 @@ const pending: {
   reject: (e: unknown) => void;
 }[] = [];
 
+/** Requests to read JSON text, answered by hand too. */
+const reads: { config: unknown; resolve: (c: ScenarioConfig) => void; reject: (e: unknown) => void }[] = [];
+
 vi.mock("../api/client", () => ({
   api: {
     previewScene: (config: ScenarioConfig) =>
       new Promise((resolve, reject) => pending.push({ config, resolve, reject })),
+    readConfig: (config: unknown) =>
+      new Promise((resolve, reject) => reads.push({ config, resolve, reject })),
     scenarioConfig: async () => {
       throw new ApiRequestError(null, ["no server"]);
     },
@@ -147,8 +152,9 @@ describe("the server decides whether the draft is valid", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     pending.length = 0;
-    useEditorStore.setState({ preview: null, jsonError: null });
-    store().loadConfig(sampleConfig());
+    reads.length = 0;
+    useEditorStore.setState({ draft: sampleConfig(), entry: null, preview: null });
+    void store().requestPreview();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -195,10 +201,39 @@ describe("the server decides whether the draft is valid", () => {
     pending[0]!.resolve(accepted);
     await flush();
     expect(store().check).toEqual({ state: "checking" });
+  });
+
+  it("reads JSON text on the server before it becomes the draft", async () => {
+    store().setRawJson('{"id":"x"}');
+    expect(store().entry).toEqual({ state: "reading" });
+    await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
+    expect(reads[0]!.config).toEqual({ id: "x" });
+    const read = { ...sampleConfig(), seed: 77 };
+    reads[0]!.resolve(read);
+    await flush();
+    expect(store()).toMatchObject({ draft: read, entry: null, rawJson: '{"id":"x"}', check: { state: "checking" } });
+    expect(pending.pop()!.config).toBe(read);
+  });
+
+  it("keeps broken text and the draft apart, and lets nothing overwrite the text", async () => {
+    const draft = store().draft;
     store().setRawJson("{ broken");
     await vi.advanceTimersByTimeAsync(CHECK_DELAY_MS);
-    expect(pending).toHaveLength(1);
-    expect(store().jsonError).not.toBeNull();
+    expect(reads).toHaveLength(0);
+    expect(store().entry).toMatchObject({ state: "refused" });
+    store().updateDraft((c) => ({ ...c, seed: 1 }));
+    store().formatRawJson();
+    expect(store().saveCurrent("x")).toBeNull();
+    expect(store()).toMatchObject({ rawJson: "{ broken", draft });
+  });
+
+  it("ignores what the server read from older text", async () => {
+    void store().openText('{"id":"old"}');
+    void store().openText('{"id":"new"}');
+    reads[1]!.reject(new ApiRequestError(null, ["no server"]));
+    reads[0]!.resolve(sampleConfig());
+    await flush();
+    expect(store().entry).toEqual({ state: "unavailable", messages: ["no server"] });
   });
 
   it("says why a preset could not be loaded", async () => {

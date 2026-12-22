@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
-import type { ScenarioConfig } from "../types/api";
 import { EditorPreview3D } from "./EditorPreview3D";
 import { ErrorCallout } from "./ErrorCallout";
 import { ControlSection } from "./editor/ControlSection";
@@ -64,7 +63,7 @@ export function ScenarioEditor() {
 
   const draft = useEditorStore((s) => s.draft);
   const rawJson = useEditorStore((s) => s.rawJson);
-  const jsonError = useEditorStore((s) => s.jsonError);
+  const entry = useEditorStore((s) => s.entry);
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
@@ -74,7 +73,8 @@ export function ScenarioEditor() {
 
   const setActiveSection = useEditorStore((s) => s.setActiveSection);
   const loadPreset = useEditorStore((s) => s.loadPreset);
-  const loadConfig = useEditorStore((s) => s.loadConfig);
+  const openText = useEditorStore((s) => s.openText);
+  const readText = useEditorStore((s) => s.readText);
   const updateDraft = useEditorStore((s) => s.updateDraft);
   const setRawJson = useEditorStore((s) => s.setRawJson);
   const formatRawJson = useEditorStore((s) => s.formatRawJson);
@@ -87,23 +87,29 @@ export function ScenarioEditor() {
 
   useEffect(() => {
     // After a failure the user retries; without this guard a missing server is asked in a loop.
-    if (!draft && !loadingConfig && !loadError) {
+    if (!draft && !entry && !loadingConfig && !loadError) {
       void loadPreset(activeScenario);
     }
-  }, [draft, loadingConfig, loadError, activeScenario, loadPreset]);
+  }, [draft, entry, loadingConfig, loadError, activeScenario, loadPreset]);
 
-  // Text that is not JSON never reaches the server.
-  const check: ConfigCheck = jsonError ? { state: "invalid", messages: [jsonError] } : serverCheck;
+  // While the JSON text is not the draft, the verdict is about the text.
+  const check: ConfigCheck = !entry
+    ? serverCheck
+    : entry.state === "reading"
+      ? { state: "checking" }
+      : { state: entry.state === "refused" ? "invalid" : "unavailable", messages: entry.messages };
+  /** The draft, when it is what the user sees; saving or running an older one would mislead. */
+  const current = entry ? null : draft;
 
   const handleExport = () => {
-    if (!draft) return;
-    const blob = new Blob([`${JSON.stringify(draft, null, 2)}\n`], {
+    if (!current) return;
+    const blob = new Blob([`${JSON.stringify(current, null, 2)}\n`], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${slugifyTitle(draft.custom_title?.trim() || draft.id)}.json`;
+    a.download = `${slugifyTitle(current.custom_title?.trim() || current.id)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -112,13 +118,9 @@ export function ScenarioEditor() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as ScenarioConfig;
-      if (!parsed || typeof parsed.id !== "string") {
-        throw new Error("File is not a valid ScenarioConfig JSON");
-      }
-      loadConfig(parsed);
-      toast({ title: `Loaded ${file.name}`, tone: "success" });
+      await openText(await file.text());
+      // Otherwise the messages above the form say what is wrong with the file.
+      if (!useEditorStore.getState().entry) toast({ title: `Loaded ${file.name}`, tone: "success" });
     } catch (err) {
       toast({ title: err instanceof Error ? err.message : String(err), tone: "error" });
     } finally {
@@ -127,8 +129,8 @@ export function ScenarioEditor() {
   };
 
   const handleCopyCli = async () => {
-    if (!draft) return;
-    const cmd = buildCliCommand(draft);
+    if (!current) return;
+    const cmd = buildCliCommand(current);
     await navigator.clipboard.writeText(cmd);
     toast({ title: "CLI command copied", description: cmd, tone: "info" });
   };
@@ -160,6 +162,7 @@ export function ScenarioEditor() {
             aria-label="Custom scenario title"
             placeholder="Custom scenario title…"
             value={draft?.custom_title ?? ""}
+            disabled={!current}
             onChange={(e) => {
               const val = e.target.value;
               updateDraft((c) => ({ ...c, custom_title: val || null }));
@@ -170,7 +173,7 @@ export function ScenarioEditor() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!draft}
+            disabled={!current}
             onClick={() => {
               const saved = saveCurrent();
               if (saved) {
@@ -193,7 +196,7 @@ export function ScenarioEditor() {
                   const id = e.target.value;
                   setSelectedSavedId(id);
                   const found = savedScenarios.find((s) => s.id === id);
-                  if (found) loadConfig(found.config);
+                  if (found) void openText(JSON.stringify(found.config, null, 2));
                 }}
                 className="h-7 rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
               >
@@ -233,22 +236,22 @@ export function ScenarioEditor() {
             <Upload className="size-3.5" />
             Import
           </Button>
-          <Button size="sm" variant="secondary" disabled={!draft} onClick={handleExport}>
+          <Button size="sm" variant="secondary" disabled={!current} onClick={handleExport}>
             <Download className="size-3.5" />
             Export
           </Button>
-          <Button size="sm" variant="secondary" disabled={!draft} onClick={() => void handleCopyCli()}>
+          <Button size="sm" variant="secondary" disabled={!current} onClick={() => void handleCopyCli()}>
             <Copy className="size-3.5" />
             CLI
           </Button>
 
-          {draft && <CheckBadge check={check} />}
+          {(draft || entry) && <CheckBadge check={check} />}
 
           {/* The server decides again on a run, so only a known refusal blocks the button. */}
           <Button
             size="sm"
-            disabled={check.state === "invalid" || running || !draft}
-            onClick={() => draft && void runCustomConfig(draft)}
+            disabled={check.state === "invalid" || running || !current}
+            onClick={() => current && void runCustomConfig(current)}
           >
             {running ? <RefreshCw className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
             Run in Studio
@@ -292,35 +295,47 @@ export function ScenarioEditor() {
                 }
               />
             )}
-            {draft && check.state === "invalid" && (
-              <ErrorCallout title="This configuration cannot run" messages={check.messages} className="mb-3" />
+            {(draft || entry) && check.state === "invalid" && (
+              <ErrorCallout
+                title={entry ? "This JSON cannot be read as a scenario" : "This configuration cannot run"}
+                messages={check.messages}
+                className="mb-3"
+              />
             )}
-            {draft && check.state === "unavailable" && (
+            {(draft || entry) && check.state === "unavailable" && (
               <ErrorCallout
                 tone="warning"
                 title="This configuration could not be checked"
                 messages={check.messages}
                 className="mb-3"
                 actions={
-                  <Button size="sm" variant="secondary" onClick={() => void requestPreview()}>
+                  <Button size="sm" variant="secondary" onClick={() => void (entry ? readText() : requestPreview())}>
                     Check again
                   </Button>
                 }
               />
             )}
-            {!draft ? (
+            {activeSection !== "json" && entry ? (
+              entry.state === "reading" ? (
+                <p className="text-xs text-fg-muted">The server is reading the JSON text…</p>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => setActiveSection("json")}>
+                  Open the JSON section
+                </Button>
+              )
+            ) : !draft && !entry ? (
               !loadError && (
                 <div className="flex items-center gap-2 text-xs text-fg-muted">
                   <FolderOpen className="size-4" /> Loading configuration…
                 </div>
               )
-            ) : activeSection === "task" ? (
+            ) : draft && activeSection === "task" ? (
               <TaskSection draft={draft} update={updateDraft} />
-            ) : activeSection === "scene" ? (
+            ) : draft && activeSection === "scene" ? (
               <SceneSection draft={draft} update={updateDraft} />
-            ) : activeSection === "sensors" ? (
+            ) : draft && activeSection === "sensors" ? (
               <SensorsSection draft={draft} update={updateDraft} />
-            ) : activeSection === "control" ? (
+            ) : draft && activeSection === "control" ? (
               <ControlSection draft={draft} update={updateDraft} />
             ) : (
               <div className="flex h-full min-h-[380px] flex-col gap-2">
@@ -328,7 +343,7 @@ export function ScenarioEditor() {
                   <span className="text-[11px] font-medium text-fg-muted">
                     Full ScenarioConfig JSON (synced live; portable to `vg-cli run --config`)
                   </span>
-                  <Button size="sm" variant="secondary" disabled={jsonError != null} onClick={formatRawJson}>
+                  <Button size="sm" variant="secondary" disabled={!current} onClick={formatRawJson}>
                     Format
                   </Button>
                 </div>
@@ -356,7 +371,7 @@ export function ScenarioEditor() {
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!draft || jsonError != null || check.state === "checking"}
+                disabled={!current || check.state === "checking"}
                 onClick={() => void requestPreview()}
               >
                 <RefreshCw className={`size-3.5 ${check.state === "checking" ? "animate-spin" : ""}`} />

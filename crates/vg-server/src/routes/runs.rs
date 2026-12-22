@@ -96,6 +96,15 @@ pub(crate) async fn run_response_handler(
     Ok(Json(resp))
 }
 
+/// `POST /api/read-config`: the configuration as the server reads it, with every omitted
+/// optional field at its default. Not validated: the Editor's form needs a complete
+/// configuration, also one it is about to repair.
+pub(crate) async fn read_config_handler(
+    ApiJson(req): ApiJson<ConfigPayloadRequest>,
+) -> Json<ScenarioConfig> {
+    Json(req.config)
+}
+
 pub(crate) async fn preview_scene_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,

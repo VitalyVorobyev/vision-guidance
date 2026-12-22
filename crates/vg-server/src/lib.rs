@@ -53,8 +53,9 @@ use routes::{
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     robot::{robot_asset_handler, robot_info_handler},
     runs::{
-        frame_handler, health, preview_scene_handler, run_config_handler, run_handler,
-        run_response_handler, scenario_config_handler, scenarios, stereo_frame_handler,
+        frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
+        run_handler, run_response_handler, scenario_config_handler, scenarios,
+        stereo_frame_handler,
     },
     workpieces::{workpiece_asset_handler, workpieces_handler},
 };
@@ -112,6 +113,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/live/{live_id}", delete(cancel_live_handler))
         .route("/api/live/{live_id}/events", get(live_events_handler))
         .route("/api/runs/{run_id}", get(run_response_handler))
+        .route("/api/read-config", post(read_config_handler))
         .route("/api/preview-scene", post(preview_scene_handler))
         .route("/api/compare", post(compare_handler))
         .route("/api/sweep", post(sweep_handler))
