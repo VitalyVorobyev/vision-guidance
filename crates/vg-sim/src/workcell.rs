@@ -328,6 +328,7 @@ impl Workcell {
             parent_se3_self: Isometry3::identity(),
             manifest: "assets/robots/ur5e/robot.json".to_owned(),
             initial_q: Some(DEFAULT_INITIAL_Q.to_vec()),
+            reflectance: None,
         });
         scene.frames.push(FrameSpec {
             id: "table".to_owned(),

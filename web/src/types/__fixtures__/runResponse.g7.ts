@@ -2067,7 +2067,7 @@ export default {
       "yaw_p95_deg": 0.0,
       "yaw_rms_deg": 0.0
     },
-    "upstream_pins": "etendue@af1b009,vision-metrology@0.4.1,calib-light@c821bcf"
+    "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c"
   },
   "object_asset": {
     "asset_id": "dome_fixture",

@@ -48,3 +48,8 @@ Committing `Cargo.lock` was backlog item H4. It was done in the planning pass of
 - `UPSTREAM_PINS` now also names `calib-light`. The golden hashes leave this string out, so a pin change shows only the presets whose numbers move.
 - `cargo deny check` runs in CI (`deny.toml`): licences, advisories, and the two allowed Git sources.
 - `calib-light-physics` stays at its old revision in this change, because its newer physics moves the photometric presets (`C29`).
+
+## Amendment (2026-12-22, corrected photometric physics)
+
+- `calib-light-physics` is pinned at `cd2021c17f36f0de75ac37cc30b711ae79738819` (`main`, version 0.3.1; there is no release tag with the corrected physics yet).
+- `etendue` moves from the tag `v0.4.0` to `d95ad1969dca7343c630cc89bbf65b7cc28abab4`, the revision that `calib-light` uses. Cargo would otherwise build two copies of `etendue`. No golden hash outside the photometric presets changed. Return to a tag when both have one.
