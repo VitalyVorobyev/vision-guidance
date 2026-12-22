@@ -295,8 +295,9 @@ This list matters more than the list of what it does.
 
 A measurement made on these images shows that the geometry, the timing and the
 algorithms are consistent. It does not show that the perception would work on a real
-image. That is the meaning of "tier B", and it is why the project's roadmap lists
-replayed real (tier R) data as open items. Physically rendered (tier C) frames exist only
+image. That is the meaning of "tier B". The one check on real photographs so far used
+chessboards seen by two robot arms: the edge tracker measured them to 0.16 and 0.27 pixels
+(`docs/dev/results/real-robot.md`). A real workpiece is still an open item. Physically rendered (tier C) frames exist only
 as a few offline datasets that are replayed in tests (`docs/dev/status.md`), and no
 simulation loop runs on them.
 
