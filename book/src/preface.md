@@ -18,16 +18,6 @@ Where a statement is about behaviour, it was checked against the source or again
 command that was run while writing; the commands are printed so that you can run them
 again.
 
-## What is written and what is not
-
-| Chapter | State |
-|---|---|
-| Preface, 1–11 | written |
-| 12 Embedded deployment | written; short, because no device and no recorded image exist |
-| 13 Detecting and following 3D objects | written (task G7: model from mesh, detection, tracking, clutter, the identity study) |
-| 14 Experiments catalogue | written for 29 of the 38 scenario presets that existed before G7 and G8, the nine G7 presets, the five G8 presets, the two removed scenarios and the offline learned-prior study |
-| 15 References | written |
-
 ## How to read it
 
 Chapters 1–4 are foundations: the problem and the loop (1), coordinate frames and
@@ -41,7 +31,8 @@ following a contour or a seam instead of reaching a pose (7), delay and moving p
 recovery (10). Several results in these chapters are weak or negative, and they are
 reported as measured. Chapter 11 describes the one study in which pretrained models
 (SAM 2.1, SAM 3, DINOv3) were run offline and compared with a strengthened classical
-baseline. Chapter 12 states what exists towards embedded deployment, which is little. Chapter 13
+baseline. Chapter 12 states what exists towards embedded deployment, which is little, and what the
+edge tracker measured on real photographs. Chapter 13
 turns from outlines to solids: how a part known only by its mesh is detected, tracked
 and followed in six degrees of freedom, and what a learned proposer did and did not add.
 
@@ -62,7 +53,8 @@ cargo run --release -p vg-cli -- run e0_pbvs_converge
 cargo run --release -p vg-cli -- pose-reach-mc g1_pose_reach_reference --trials 200
 ```
 
-The first build compiles two pinned upstream libraries from Git and takes a few minutes.
+The first build fetches and compiles a few pinned libraries from Git and takes a few
+minutes.
 Throughout the book commands are written in the short form
 
 ```bash
@@ -81,12 +73,18 @@ cargo run --release -p vg-server -- --port 8787    # terminal 1: simulation serv
 cd web && bun install && bun run dev               # terminal 2: web application
 ```
 
-The Studio has four workspaces, selected in the left rail: **Studio** (one run: 3D scene,
-camera image, timeline charts, and an inspector with the tabs *Task*, *Scenario*,
-*Perturb* and *Control*), **Compare** (several runs side by side, with a guidance-law
-mode), **Trials** (Monte Carlo batches with convergence-basin plots) and **Sweep**
-(latency sweeps). The Studio only displays what the Rust runner computes; nothing in this
-book depends on it.
+The left rail selects a workspace:
+
+- **Studio**: one run, with the 3D scene, the camera image, timeline charts and an
+  inspector. The inspector's *Live* tab shows each stage of the pipeline at the playhead;
+  its *Setup* tab holds the settings (*Scenario & workpiece*, *Control*, *Perturbations*).
+- **Vision Lab**: the stored results of the learned-model studies (chapter 11).
+- **Editor**: change any part of a scenario, run it, save it or export it.
+- **Compare**: several runs side by side, with a mode that compares guidance laws.
+- **Trials**: Monte Carlo batches with convergence-basin plots.
+- **Sweep**: latency sweeps.
+
+The Studio displays what the Rust runner computes; nothing in this book depends on it.
 
 ## Evidence tiers: why every number carries a label
 
@@ -98,13 +96,13 @@ five *evidence tiers* (defined in `docs/dev/adr/0008-fidelity-vocabulary.md`):
 |---|---|---|---|
 | **A** | analytical | exact projected features with injected noise, delay and dropouts; no image is formed | implemented, measured |
 | **B** | synthetic image | images from the fast in-process rasteriser, processed by the real perception code | implemented, measured |
-| **C** | physically rendered | images from an offline physically based renderer (Blender Cycles) | implemented as offline datasets replayed in tests; not used in this book's numbers |
-| **R** | replayed real | recorded images from a real camera | ingestion path exists; no real data exists |
+| **C** | physically rendered | images from an offline physically based renderer (Blender Cycles) | implemented as offline datasets replayed in tests; quoted in chapters 11 and 12 |
+| **R** | replayed real | recorded images from a real camera | one offline study on 94 photographs from two robot arms (chapter 12) |
 | **L** | live hardware | a physical camera and robot in the loop | not implemented |
 
-**Every number in this book is tier A or tier B.** A few physically rendered (tier C)
-datasets exist and are replayed in tests; their results are in `docs/dev/status.md`, not
-in this book. No real image has been processed.
+**Every closed-loop number in this book is tier A or tier B.** Physically rendered images
+(tier C) and real photographs (tier R) have only been processed offline, and the text says
+so where they are quoted.
 Learned models have run only offline, in a Python sidecar on rendered images, in the
 studies of chapters 11 and 13; the output of one is replayed from a frozen file in a
 closed-loop preset (chapter 13), where it can only name a region to search. The Studio can
@@ -122,8 +120,8 @@ A measured number is quoted with four things:
 - **N**, the number of trials, with success rates given as a fraction such as 184/200
   and not only as a percentage.
 
-The numbers come from two sources: `docs/dev/status.md` in the repository, and commands
-run while writing. Where both exist they agree, and the command is printed.
+The numbers come from the result files in `docs/dev/results/` in the repository and from
+the commands printed next to them.
 
 ## Notation
 

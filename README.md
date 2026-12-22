@@ -27,8 +27,15 @@ Each clip is a deterministic run replayed in the Studio's presentation mode. The
 
 ## What exists today
 
-- **Everything measured is simulation**, at evidence tier A (analytical) or tier B (synthetic image), plus a few offline tier C datasets (Blender Cycles renders, replayed in tests). The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md). No real image, no closed-loop run on physically rendered images, no hardware and no embedded device yet.
-- **In simulation:** a deterministic closed-loop UR5e workcell. Pose reach to a detected part with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo. Planar contour following with a wrist camera. A delay-compensating estimator, recovery after occlusion, uncertainty propagation, 3D laser-seam following, and following a moving 3D workpiece (simplified models of a real dome fixture and bead snowflake) in 6-DoF with a model-based edge tracker.
+- **Every closed-loop result is simulated**, on images the program draws (evidence tier B) or on exact features with added noise (tier A). A few offline datasets rendered with Blender (tier C) are replayed in tests. The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
+- **Real images were used once, offline.** The edge tracker measured printed chessboard edges in 94 photographs from two robot arms with a median error of 0.16 and 0.27 px ([results](docs/dev/results/real-robot.md)). No real robot has been controlled, and nothing has run on an embedded device.
+- **One simulated cell**: a UR5e, a table, a wrist camera and a camera fixed above the table. The arm moves within speed and acceleration limits; there are no dynamics, contact or collisions. In this cell you can:
+  - reach a pose relative to a detected part, with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo;
+  - follow a planar contour with the wrist camera, also when the part moves, the image arrives late or the view is blocked for a moment;
+  - follow a 3D weld seam with a laser stripe;
+  - detect a 3D part from its CAD model and follow it in six degrees of freedom while it moves;
+  - guide a tool with the fixed camera, even when the arm hides the part;
+  - use a stereo pair on the wrist or above the table, and compare it with one camera under glare.
 - **Learned models** (SAM 3, SAM 2.1, DINOv3, PE-Core) run offline in a Python sidecar on rendered images. None runs inside a control loop. Their output enters a closed-loop run only as one proposal that names a region to search, replayed from a frozen file (the `g7_clutter_learned` preset) or, optionally, requested live once at the start of a Studio run.
 
 ## Read the book
@@ -53,6 +60,18 @@ The server answers only this computer. To open the Studio from another machine, 
 
 For development, run the server (`cargo run --release -p vg-server`) and the UI (`cd web && bun run dev`, port 5174, which proxies `/api` to the server) side by side.
 
+### Use your own part and scene
+
+- **Editor.** The Editor workspace changes the scene, cameras, timing, errors and control settings of any scenario, runs the result, and saves or exports it as JSON.
+- **Your own 3D part.** `scripts/import_workpiece_mesh.py` turns an STL or GLB file into a trackable model (it needs [Blender](https://www.blender.org)). Start the server with `--workpiece-dir <folder>` and the part appears in the Editor under *3D Workpiece*.
+
+  ```bash
+  python3 scripts/import_workpiece_mesh.py part.stl --slug my_part --out-dir my_parts
+  cargo run --release -p vg-server -- --static-dir web/dist --workpiece-dir my_parts
+  ```
+
+The robot and the layout of the cell are fixed in the code today; [describing your own cell](docs/ROADMAP.md) is the next step.
+
 ## How it works
 
 ```text
@@ -74,7 +93,7 @@ The headless Rust runner is the single source of truth. The Studio and the book 
 
 | Document | Contents |
 |---|---|
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Direction, milestones and tracks with acceptance gates. |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Direction and milestones, and how each is judged. |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Queued work, with one GitHub issue per item. |
 | [docs/OPEN-PROBLEMS.md](docs/OPEN-PROBLEMS.md) | Open technical problems and research questions. |
 | [docs/dev/status.md](docs/dev/status.md) | Current state and limits, with links to the measured results. |
