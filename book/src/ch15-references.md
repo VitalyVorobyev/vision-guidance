@@ -320,7 +320,7 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
 - `docs/dev/adr/0006-perturbation-model-and-benchmark-metrics.md` — perturbations,
   benchmark groups and metric definitions used in chapters 8–10.
 - `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` — replay dataset and
-  log comparison, with the amendment that withdraws the tier C renderer (chapter 12).
+  log comparison (chapter 12).
 - `docs/dev/adr/0008-fidelity-vocabulary.md` — evidence tiers.
 - `docs/dev/adr/0010-offline-learned-prior-protocol.md` — the offline protocol and
   provenance manifest of chapter 11.
@@ -333,7 +333,7 @@ quality-driven view planning and online Jacobian estimation (not run in this pro
   critique, survey of model families, and the gate written before the held-out run.
 - `docs/dev/adr/0009-pose-reach-and-guidance-law-interface.md` — the pose-reach task,
   the four laws and the metric definitions of chapter 5.
-- `docs/dev/status.md` — the measured results, with the commands that produce them.
+- `docs/dev/results/` — the measured results, with the commands that produce them.
 - `docs/literature/INDEX.md` and `docs/REFERENCES.md` — curated research knowledge
   base and structured paper summaries.
 - `docs/dev/sim-memory.md` and `docs/dev/sim-memory.jsonl` — untruncated
