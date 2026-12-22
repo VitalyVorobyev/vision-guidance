@@ -6,10 +6,10 @@
 Fails when
 
 * a chapter of the book carries a backlog ID, a milestone, a pull request or issue number, or
-  an ISO date (the references chapter may);
+  a date (the references chapter may);
 * the number of such notes in a crate's Rust comments differs from `RUST_ALLOWANCE`;
 * `AGENTS.md`, `docs/dev/status.md` or `docs/ROADMAP.md` is longer than its word budget;
-* a relative link in a Markdown file points to nothing.
+* a relative link in a Markdown file points to nothing, or a reference link has no target.
 
 Rust comments are not clean yet, so `RUST_ALLOWANCE` holds the exact number of notes in each
 crate. When you clean a crate, write the new number; otherwise the count could grow back
@@ -51,16 +51,24 @@ RUST_ALLOWANCE: dict[str, int] = {
 }
 
 # Process notes. Not reported: `Connectivity::C8`, the processor names "Apple M4" and "M4 Pro",
-# HTML entities, and `F0`, the Fresnel reflectance at normal incidence.
+# HTML entities, `F0`, the Fresnel reflectance at normal incidence, a rule number after a file
+# name ("`AGENTS.md` #1"), and a month with a year only, which is how a citation dates a paper.
+MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+    r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
 PROCESS_NOTES = re.compile(
-    r"""
-      (?<![\w:.\-])(?!F0\b)[HFCTUQRBS]\d{1,3}[a-z]?\b(?!-)   # backlog and open-problem IDs
-    | (?<![\w:.\-])(?<!Apple\ )M\d{1,2}[a-z]?\b(?!-|\ Pro) # milestones
-    | \b(?:SIM|LIT)-\d+\b                                    # ledger and literature IDs
-    | \bPRs?\s?\#?\d+\b                                      # pull requests
-    | (?<![\w&/\#])\#\d{2,4}\b                               # issues
+    rf"""
+      (?<![A-Za-z0-9:.])(?!F0\b)[HFCTUQRBS]\d{{1,3}}[a-z]?(?![A-Za-z0-9])  # backlog, open problems
+    | (?<![A-Za-z0-9:.])(?<!Apple\ )M\d{{1,2}}[a-z]?(?![A-Za-z0-9]|\ Pro)  # milestones
+    | \b(?:SIM|LIT)-\d+\b                                      # ledger and literature IDs
+    | \b(?:PRs?|[Ii]ssues?|[Pp]ull\ [Rr]equests?)\s?\#?\d+\b    # pull requests and issues
+    | (?<![\w&/\#])(?<!\.md`\ )\#\d{{1,4}}\b
     | /(?:issues|pull)/\d+\b
-    | \b20\d\d-\d\d-\d\d\b                                   # ISO dates
+    | \b20\d\d([-/])\d\d?\1\d\d?\b                           # dates: 2026-01-31, 2026/1/31,
+    | \b\d\d?/\d\d?/20\d\d\b                                  # 31/1/2026,
+    | \b\d\d?\.?\ {MONTH}\b\.?(?:,?\ 20\d\d\b)?              # 31 January 2026,
+    | \b{MONTH}\.?\ \d\d?(?:,\ |\ )20\d\d\b                   # January 31, 2026
     | \bPhase\s\d+[a-z]?\b
     """,
     re.VERBOSE,
@@ -69,9 +77,11 @@ PROCESS_NOTES = re.compile(
 LINE_COMMENT = re.compile(r"(?<!:)//.*")
 FENCE = re.compile(r"^\s*(```|~~~)")
 CODE_SPAN = re.compile(r"(`+).+?\1")
-INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
-REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?")
-HTML_LINK = re.compile(r"(?:src|href|srcset)=\"([^\"]+)\"")
+# Only the end of the label, so that `[![alt](image)](target)` gives both links.
+INLINE_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+REFERENCE_TARGET = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?")
+REFERENCE_USE = re.compile(r"\[([^\[\]]+)\]\[([^\[\]]*)\]")
+HTML_LINK = re.compile(r"(?:src|href|srcset)=([\"'])(.+?)\1")
 
 
 def process_notes(text: str) -> list[str]:
@@ -89,21 +99,38 @@ def rust_comment_notes(source: str) -> list[tuple[int, str]]:
     return found
 
 
-def markdown_links(source: str) -> list[tuple[int, str]]:
-    """`(line number, target)` of the links outside code in a Markdown file."""
-    found = []
+def text_lines(source: str) -> list[tuple[int, str]]:
+    """`(line number, line)` of a Markdown file without its code."""
+    lines = []
     in_fence = False
     for number, line in enumerate(source.splitlines(), 1):
         if FENCE.match(line):
             in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        text = CODE_SPAN.sub("x", line)
-        targets = INLINE_LINK.findall(text) + HTML_LINK.findall(text)
-        targets += REFERENCE_LINK.findall(text)
+        elif not in_fence:
+            lines.append((number, CODE_SPAN.sub("x", line)))
+    return lines
+
+
+def markdown_links(source: str) -> list[tuple[int, str]]:
+    """`(line number, target)` of the links outside code in a Markdown file."""
+    found = []
+    for number, text in text_lines(source):
+        targets = INLINE_LINK.findall(text) + [t for _, t in HTML_LINK.findall(text)]
+        targets += [t for _, t in REFERENCE_TARGET.findall(text)]
         found += [(number, target) for target in targets]
     return found
+
+
+def undefined_references(source: str) -> list[tuple[int, str]]:
+    """`(line number, name)` of the reference links whose name has no target in the file."""
+    lines = text_lines(source)
+    defined = {name.casefold() for _, text in lines for name, _ in REFERENCE_TARGET.findall(text)}
+    return [
+        (number, name or label)
+        for number, text in lines
+        for label, name in REFERENCE_USE.findall(text)
+        if (name or label).casefold() not in defined
+    ]
 
 
 def is_relative(target: str) -> bool:
@@ -124,7 +151,7 @@ def repository_files() -> list[str]:
 
 
 def broken_links(files: list[str]) -> list[str]:
-    """Relative links that point to no file or folder of the repository."""
+    """Links that point to no file or folder of the repository, or to no reference."""
     known = set(files)
     for name in files:
         known.update(str(parent) for parent in Path(name).parents)
@@ -132,7 +159,10 @@ def broken_links(files: list[str]) -> list[str]:
     for name in files:
         if not name.endswith(".md"):
             continue
-        for number, target in markdown_links((ROOT / name).read_text(encoding="utf-8")):
+        source = (ROOT / name).read_text(encoding="utf-8")
+        for number, reference in undefined_references(source):
+            problems.append(f"{name}:{number}: reference link without a target: {reference}")
+        for number, target in markdown_links(source):
             if not is_relative(target):
                 continue
             path = target.split("#")[0].split("?")[0]
