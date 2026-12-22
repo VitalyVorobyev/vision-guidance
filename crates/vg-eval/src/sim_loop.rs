@@ -32,9 +32,9 @@ use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
-    CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, ObservationEnvelope,
-    ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand,
-    RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
+    CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, NeesScale,
+    ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent,
+    RobotCommand, RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
@@ -475,6 +475,8 @@ pub(crate) struct StepExtras {
     pub error: TaskError,
     /// Normalised estimation error squared, if scored.
     pub nees: Option<f64>,
+    /// Scale of `nees`.
+    pub nees_scale: NeesScale,
     /// Recovery event of this step.
     pub recovery_event: Option<RecoveryEvent>,
     /// Image overlay of this step.
@@ -504,6 +506,7 @@ impl StepExtras {
             observation,
             error,
             nees: None,
+            nees_scale: NeesScale::HalfChi2Dof2,
             recovery_event: None,
             overlay: None,
             profile_3d_world_m: Vec::new(),
@@ -579,6 +582,7 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
         min_joint_margin_rad: c.min_joint_margin_rad,
         error: e.error,
         nees: e.nees,
+        nees_scale: e.nees_scale,
         recovery_event: e.recovery_event,
         overlay: e.overlay,
         laser: LaserStepExt {

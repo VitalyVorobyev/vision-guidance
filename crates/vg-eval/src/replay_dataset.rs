@@ -422,6 +422,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 },
                 error,
                 nees: None,
+                nees_scale: vg_core::NeesScale::default(),
                 recovery_event: None,
                 overlay: Some(outcome.overlay),
                 profile_3d_world_m: Vec::new(),

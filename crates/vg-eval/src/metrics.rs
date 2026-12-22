@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    ControllerStatus, ExperimentLog, LaserSummaryExt, RunSummary, StageWallMs, StepRecord,
-    TimingSummaryExt,
+    ControllerStatus, ExperimentLog, LaserSummaryExt, NeesScale, RunSummary, StageWallMs,
+    StepRecord, TimingSummaryExt,
 };
 
 use crate::scenarios::AcceptanceGate;
@@ -350,8 +350,7 @@ pub fn summarize_run(
         if let Some(n) = s.nees {
             nees_vals.push(n);
             joint_total += 1;
-            // For 2 DOF normalized NEES = 0.5 * chi2, 95% chi2(2) threshold is 5.991.
-            if 2.0 * n <= 5.991 {
+            if s.nees_scale.is_inside_95(n) {
                 joint_covered += 1;
             }
         }
@@ -566,6 +565,10 @@ pub fn summarize_run(
         mean_time_to_recovery_s,
         false_recovery_count,
         nees_mean,
+        nees_scale: steps
+            .iter()
+            .find(|s| s.nees.is_some())
+            .map_or_else(NeesScale::default, |s| s.nees_scale),
         uncertainty_frame_count,
         uncertainty_coverage_95_pct,
         uncertainty_coverage_95_ci_pct,
@@ -734,6 +737,7 @@ mod tests {
             min_joint_margin_rad: 1.0,
             error: TaskError::default(),
             nees: Some(nees),
+            nees_scale: NeesScale::default(),
             recovery_event: None,
             overlay: None,
             laser: LaserStepExt::default(),
@@ -791,6 +795,35 @@ mod tests {
         let summary = summarize_run(&steps, 1.0, &AcceptanceGate::default());
         assert_eq!(summary.recovery_count, 1);
         assert!((summary.hold_fraction - 0.6).abs() < 1e-9);
+    }
+
+    /// The same number is inside the region of one scale and outside that of the other.
+    #[test]
+    fn joint_coverage_uses_the_quantile_of_the_error_dimension() {
+        for (scale, inside, outside) in [
+            (NeesScale::HalfChi2Dof2, 2.99, 3.01),
+            (NeesScale::Chi2Dof6, 12.5, 12.7),
+        ] {
+            let steps: Vec<StepRecord> = [inside, outside]
+                .iter()
+                .enumerate()
+                .map(|(i, &nees)| {
+                    let mut s = dummy_step(
+                        i,
+                        Some(i as u64),
+                        ControllerStatus::Tracking,
+                        ObservationStatus::Valid,
+                        [0.0, 0.3],
+                        [0.0, 0.5],
+                    );
+                    (s.nees, s.nees_scale) = (Some(nees), scale);
+                    s
+                })
+                .collect();
+            let summary = summarize_run(&steps, 1.0, &AcceptanceGate::default());
+            assert_eq!(summary.joint_coverage_95_pct, Some(50.0), "{scale:?}");
+            assert_eq!(summary.nees_scale, scale);
+        }
     }
 
     #[test]

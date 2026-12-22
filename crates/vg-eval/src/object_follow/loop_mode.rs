@@ -1,12 +1,14 @@
 //! The [`LoopMode`] hooks of the run (capture, deliver, control, score, finish) and the
 //! per-step truth scoring they use.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use nalgebra::{Isometry3, Point3, Vector3};
 use vg_control::{Se3Estimate, Se3UpdateOutcome};
 use vg_core::{
-    CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, ObjectModel, ObjectPoseStep,
-    ObservationStatus, RobotCommand, StepRecord, TaskError,
+    CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, NeesScale, ObjectModel,
+    ObjectPoseStep, ObservationStatus, RobotCommand, StepRecord, TaskError,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 
@@ -20,9 +22,6 @@ use super::{
     FollowFrameCounts, ObjectFollowMode, ObjectFollowOutcome, ObjectFollowReport, PoseErrorStats,
     Stage,
 };
-
-/// χ²₆ 95 % quantile, for the 6-DoF covariance coverage.
-const CHI2_6_95: f64 = 12.591_587;
 
 impl LoopMode for ObjectFollowMode<'_> {
     type Outcome = ObjectFollowOutcome;
@@ -264,12 +263,10 @@ impl LoopMode for ObjectFollowMode<'_> {
                 self.est_symmetry = Some(sym_idx);
             }
             nees = nees_of(&est, &err6);
-            if let Some(n) = nees {
-                self.nees.push((s.t_sim, n));
-            }
         }
         Ok(StepExtras {
             nees,
+            nees_scale: NeesScale::Chi2Dof6,
             overlay: self.overlay.take(),
             object_pose: Some(rec),
             ..StepExtras::new(observation, error)
@@ -300,19 +297,26 @@ impl LoopMode for ObjectFollowMode<'_> {
                 er.push(b);
             }
         }
-        let steady_nees: Vec<f64> = self
-            .nees
+        // Once per camera frame: between frames the filter only predicts, so more steps of the
+        // same frame are not more evidence.
+        let mut seen = HashSet::new();
+        let steady_nees: Vec<f64> = steps
             .iter()
-            .filter(|(t, _)| in_window(*t))
-            .map(|(_, n)| *n)
+            .filter(|s| in_window(s.sim_time_s) && s.observation.status.is_usable())
+            .filter(|s| s.observation.seq.is_some_and(|seq| seen.insert(seq)))
+            .filter_map(|s| s.nees)
             .collect();
         let (nees_mean, coverage_95_pct) = if steady_nees.is_empty() {
             (None, None)
         } else {
             let n = steady_nees.len() as f64;
+            let inside = steady_nees
+                .iter()
+                .filter(|&&x| NeesScale::Chi2Dof6.is_inside_95(x))
+                .count();
             (
                 Some(steady_nees.iter().sum::<f64>() / n),
-                Some(100.0 * steady_nees.iter().filter(|&&x| x <= CHI2_6_95).count() as f64 / n),
+                Some(100.0 * inside as f64 / n),
             )
         };
         let frames = FollowFrameCounts {
@@ -382,7 +386,10 @@ impl LoopMode for ObjectFollowMode<'_> {
         }
         summary.success = summary.failure_reasons.is_empty();
         summary.laser.lock_time_s = report.lock_time_s;
+        // The summary covers the steady window, as the report does.
         summary.nees_mean = report.nees_mean;
+        summary.joint_coverage_95_pct = report.coverage_95_pct;
+        summary.uncertainty_frame_count = steady_nees.len();
         let log = k.experiment_log(steps, summary, Vec::new())?;
         Ok(ObjectFollowOutcome { log, report })
     }

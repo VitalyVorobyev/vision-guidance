@@ -38,7 +38,7 @@ pub use rng::DeterministicRng;
 pub use types::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
     ControllerStatus, ExperimentLog, FidelityTier, LaserJointKind, LaserPlaneCalibration,
-    LaserStepExt, LaserSummaryExt, LocalEdgeObservation, LocalSurfaceSeamObservation,
+    LaserStepExt, LaserSummaryExt, LocalEdgeObservation, LocalSurfaceSeamObservation, NeesScale,
     ObjectDetectCandidate, ObjectDetectEvidence, ObjectPoseObservation, ObjectPoseStep,
     ObjectPoseUpdate, ObjectTrackState, ObservationEnvelope, ObservationStatus, ObservationSummary,
     ObservationTimings, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, Point2Mm,

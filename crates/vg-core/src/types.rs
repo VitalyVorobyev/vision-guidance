@@ -653,6 +653,45 @@ pub struct RobotCommand {
     pub reason: Option<String>,
 }
 
+/// Scale of a normalized estimation error squared (NEES): how many degrees of freedom the error
+/// has and whether the value is divided by them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeesScale {
+    /// `0.5 eᵀP⁻¹e` of a 2-DoF error (lateral and yaw, or lateral and normal): mean 1 when the
+    /// covariance is right.
+    #[default]
+    HalfChi2Dof2,
+    /// `eᵀP⁻¹e` of a 6-DoF pose error: mean 6 when the covariance is right.
+    Chi2Dof6,
+}
+
+impl NeesScale {
+    /// Mean of the value under a correct covariance.
+    #[must_use]
+    pub const fn expected_mean(self) -> f64 {
+        match self {
+            Self::HalfChi2Dof2 => 1.0,
+            Self::Chi2Dof6 => 6.0,
+        }
+    }
+
+    /// Whether `nees` lies inside the 95 % region of a correct covariance: `eᵀP⁻¹e` under the
+    /// 95 % quantile of the chi-square distribution with 2 (5.991) or 6 (12.592) degrees of
+    /// freedom.
+    #[must_use]
+    pub fn is_inside_95(self, nees: f64) -> bool {
+        match self {
+            Self::HalfChi2Dof2 => 2.0 * nees <= 5.991,
+            Self::Chi2Dof6 => nees <= 12.591_587,
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Task-level ground-truth errors computed independently by `vg-eval`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskError {
@@ -971,9 +1010,13 @@ pub struct StepRecord {
     pub min_joint_margin_rad: f64,
     /// Ground-truth task errors for this step.
     pub error: TaskError,
-    /// Normalized estimation error squared against truth (when covariance is reported).
+    /// Normalized estimation error squared against truth (when covariance is reported), on the
+    /// scale [`Self::nees_scale`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nees: Option<f64>,
+    /// Scale of [`Self::nees`]; omitted when it is the default.
+    #[serde(default, skip_serializing_if = "NeesScale::is_default")]
+    pub nees_scale: NeesScale,
     /// Optional multirate recovery / verification event emitted during this step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_event: Option<RecoveryEvent>,
@@ -1158,9 +1201,13 @@ pub struct RunSummary {
     /// Count of false/erroneous relocalization locks accepted.
     #[serde(default)]
     pub false_recovery_count: usize,
-    /// Normalized estimation error squared (NEES) summed over distinct frames' mean.
+    /// Mean normalized estimation error squared (NEES) over distinct camera frames, on the
+    /// scale [`Self::nees_scale`].
     #[serde(default)]
     pub nees_mean: Option<f64>,
+    /// Scale of [`Self::nees_mean`]; omitted when it is the default.
+    #[serde(default, skip_serializing_if = "NeesScale::is_default")]
+    pub nees_scale: NeesScale,
     /// Number of distinct camera frames (`seq`) evaluated for NEES / coverage.
     #[serde(default)]
     pub uncertainty_frame_count: usize,
@@ -1176,7 +1223,8 @@ pub struct RunSummary {
     /// 95% Wilson confidence interval `[low, high]` (%) for planar yaw coverage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_coverage_95_ci_pct: Option<[f64; 2]>,
-    /// Empirical 95% joint (2D lateral+yaw) uncertainty coverage percentage (chi2 <= 5.991, per frame).
+    /// Share of distinct camera frames whose error lies in the joint 95 % region of its
+    /// covariance (%), see [`NeesScale::is_inside_95`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint_coverage_95_pct: Option<f64>,
     /// Fraction of steps in which the controller commanded `ControllerStatus::Hold`.
@@ -1322,6 +1370,7 @@ mod tests {
                 min_joint_margin_rad: 1.5,
                 error: TaskError::default(),
                 nees: None,
+                nees_scale: NeesScale::default(),
                 recovery_event: None,
                 overlay: None,
                 laser: LaserStepExt {
@@ -1363,6 +1412,7 @@ mod tests {
                 mean_time_to_recovery_s: None,
                 false_recovery_count: 0,
                 nees_mean: None,
+                nees_scale: NeesScale::default(),
                 uncertainty_frame_count: 0,
                 uncertainty_coverage_95_pct: None,
                 uncertainty_coverage_95_ci_pct: None,

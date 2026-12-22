@@ -167,7 +167,6 @@ impl<'a> ObjectFollowMode<'a> {
             fov_exit_steps: 0,
             max_coast_s: 0.0,
             reacquire_s: None,
-            nees: Vec::new(),
             follow_cam_mm: Vec::new(),
             stopped: false,
         })

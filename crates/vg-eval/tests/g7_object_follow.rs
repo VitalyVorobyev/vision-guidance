@@ -50,6 +50,37 @@ fn short_run_locks_on_and_follows() {
     );
 }
 
+/// The filter covariance is judged once per camera frame, on six degrees of freedom, and the
+/// summary and the report agree.
+#[test]
+fn covariance_consistency_counts_each_frame_once_on_six_degrees_of_freedom() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.8;
+    cfg.object_follow.as_mut().unwrap().steady_after_lock_s = 0.2;
+    let (log, r) = run(&cfg);
+    let from = r.steady_from_s.unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let per_frame: Vec<f64> = log
+        .steps
+        .iter()
+        .filter(|s| s.sim_time_s >= from && s.observation.status.is_usable())
+        .filter(|s| seen.insert(s.observation.seq))
+        .filter_map(|s| s.nees)
+        .collect();
+    let n = per_frame.len();
+    assert!(n > 10 && n < 25, "{n} frames of a 30 fps camera in 0.6 s");
+    let mean = per_frame.iter().sum::<f64>() / n as f64;
+    let inside = per_frame.iter().filter(|&&x| x <= 12.592).count();
+    let coverage = 100.0 * inside as f64 / n as f64;
+
+    let s = &log.summary;
+    assert!((r.nees_mean.unwrap() - mean).abs() < 1e-9, "{r:?}, {mean}");
+    assert!((r.coverage_95_pct.unwrap() - coverage).abs() < 1e-9);
+    assert_eq!(s.nees_mean, r.nees_mean);
+    assert_eq!(s.joint_coverage_95_pct, r.coverage_95_pct);
+    assert_eq!(s.uncertainty_frame_count, n);
+}
+
 /// The mesh-derived stand-in: occluding contours of the tracker mesh, image drawn from the
 /// finer render mesh.
 #[test]
