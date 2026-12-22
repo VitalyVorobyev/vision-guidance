@@ -90,9 +90,12 @@ pub struct StereoEdgeTrackOutcome {
 /// fallback and epipolar calibration monitoring.
 #[derive(Clone, Debug)]
 pub struct StereoEdgeTracker {
-    cfg: StereoEdgeConfig,
+    pub(super) cfg: StereoEdgeConfig,
     watchdog: StereoCalibrationWatchdog,
     last_plane_world: Option<Isometry3<f64>>,
+    /// A plane height on which only the next image pair is judged. It becomes the tracking plane
+    /// when the eyes agree there.
+    trial_plane_world: Option<Isometry3<f64>>,
     /// The eyes have agreed while their matches gave a height, so the plane height is known.
     height_confirmed: bool,
 }
@@ -105,6 +108,7 @@ impl StereoEdgeTracker {
             watchdog: StereoCalibrationWatchdog::new(cfg.watchdog),
             cfg,
             last_plane_world: initial_plane_world,
+            trial_plane_world: None,
             height_confirmed: false,
         }
     }
@@ -115,7 +119,8 @@ impl StereoEdgeTracker {
         &self.watchdog
     }
 
-    /// Borrow the latest verified 3D tracking plane in world coordinates.
+    /// Borrow the 3D tracking plane in world coordinates: the last one on which the eyes agreed,
+    /// or the initial one before that.
     #[must_use]
     pub const fn last_plane_world(&self) -> Option<&Isometry3<f64>> {
         self.last_plane_world.as_ref()
@@ -126,9 +131,11 @@ impl StereoEdgeTracker {
     /// Two eyes that see the edge in different places are never fused: the outcome is `Ambiguous`.
     /// Where the baseline runs across the edge, a wrong plane height has the same effect as two
     /// different edges, and one image pair cannot tell them apart. Until the eyes have agreed
-    /// once, a disagreement without glare is taken for a wrong height: the plane moves to the
-    /// triangulated height, and the next pair is judged there. After that the height is known and
-    /// a disagreement leaves it alone.
+    /// once, a disagreement without glare is taken for a wrong height: the next pair is judged on
+    /// a trial plane at the triangulated height, which becomes the tracking plane when the eyes
+    /// agree there. After that the height is known and a disagreement leaves it alone.
+    ///
+    /// One eye cannot judge a trial plane, so it always measures on the tracking plane.
     #[allow(clippy::too_many_arguments)]
     pub fn track(
         &mut self,
@@ -141,34 +148,36 @@ impl StereoEdgeTracker {
         hint_s_mm: f64,
         uncertainty: &CalibrationUncertainty,
     ) -> Result<StereoEdgeTrackOutcome> {
-        let active_plane = self.last_plane_world.unwrap_or(*world_se3_table);
+        let tracking_plane = self.last_plane_world.unwrap_or(*world_se3_table);
+        let trial_plane = self.trial_plane_world.take();
+        let mut active_plane = trial_plane.unwrap_or(tracking_plane);
         let assumed_world_se3_right = assumed_world_se3_left * rig.left_se3_right;
+        let track_eyes = |plane: &Isometry3<f64>| -> Result<_> {
+            let eye = |img, cam, world_se3_cam| {
+                track_edge_on_plane(
+                    img,
+                    cam,
+                    world_se3_cam,
+                    plane,
+                    uncertainty,
+                    prior_plane_mm,
+                    hint_s_mm,
+                    &self.cfg.local,
+                )
+            };
+            let l = eye(img_left, &rig.left, assumed_world_se3_left)?;
+            let r = eye(img_right, &rig.right, &assumed_world_se3_right)?;
+            let clean = (is_eye_clean(&l, &self.cfg), is_eye_clean(&r, &self.cfg));
+            Ok((l, r, clean))
+        };
 
-        let track_l = track_edge_on_plane(
-            img_left,
-            &rig.left,
-            assumed_world_se3_left,
-            &active_plane,
-            uncertainty,
-            prior_plane_mm,
-            hint_s_mm,
-            &self.cfg.local,
-        )?;
-        let track_r = track_edge_on_plane(
-            img_right,
-            &rig.right,
-            &assumed_world_se3_right,
-            &active_plane,
-            uncertainty,
-            prior_plane_mm,
-            hint_s_mm,
-            &self.cfg.local,
-        )?;
+        let (mut track_l, mut track_r, mut clean) = track_eyes(&active_plane)?;
+        if trial_plane.is_some() && clean != (true, true) {
+            active_plane = tracking_plane;
+            (track_l, track_r, clean) = track_eyes(&active_plane)?;
+        }
 
-        let clean_l = is_eye_clean(&track_l, &self.cfg);
-        let clean_r = is_eye_clean(&track_r, &self.cfg);
-
-        match (clean_l, clean_r) {
+        match clean {
             (true, true) => {
                 let updated_s_mm = mean_arc_position_mm(
                     prior_plane_mm,
@@ -310,11 +319,14 @@ impl StereoEdgeTracker {
             .observation
             .expect("clean right track has observation");
         let eyes_agree = eyes_agree(&obs_l, &obs_r, rig, assumed_world_se3_left);
+        if eyes_agree {
+            self.last_plane_world = Some(*active_plane);
+        }
         if valid_matches >= 4 {
             self.watchdog.update(median_epi);
             // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
             // Eyes on different edges would triangulate a height that belongs to neither, so a
-            // disagreement moves the plane only while its height is unconfirmed, and then at once.
+            // disagreement gives only a trial height, and only while the height is unconfirmed.
             let no_glare = track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
                 && track_r.saturated_station_frac < NEGLIGIBLE_SATURATION;
             let gain = match (eyes_agree, self.height_confirmed) {
@@ -329,8 +341,12 @@ impl StereoEdgeTracker {
                 let mut updated = *active_plane;
                 updated.translation.vector +=
                     active_plane.rotation * Vector3::new(0.0, 0.0, gain * med_dz);
-                self.last_plane_world = Some(updated);
-                self.height_confirmed |= eyes_agree;
+                if eyes_agree {
+                    self.last_plane_world = Some(updated);
+                    self.height_confirmed = true;
+                } else {
+                    self.trial_plane_world = Some(updated);
+                }
             }
         }
 
