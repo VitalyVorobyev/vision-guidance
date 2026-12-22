@@ -480,7 +480,10 @@ pub(crate) fn build_preview_scene(
                 surf,
                 &(delta_inv * poses.world_se3_cam_eih),
                 &true_cal.eye_in_hand,
-                &true_cal.laser_plane,
+                true_cal
+                    .laser_plane
+                    .as_ref()
+                    .ok_or_else(|| ApiError::bad_request("the cell has no laser plane"))?,
                 noise_dn,
                 &cfg.laser.hazards,
                 &mut frame_rng,
@@ -490,7 +493,7 @@ pub(crate) fn build_preview_scene(
                 &(delta_inv * true_cal.external.parent_se3_camera),
                 &true_cal.external,
                 Some(&(delta_inv * poses.world_se3_cam_eih)),
-                Some(&true_cal.laser_plane),
+                true_cal.laser_plane.as_ref(),
                 noise_dn,
                 &mut frame_rng,
             );

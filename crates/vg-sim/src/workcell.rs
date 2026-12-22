@@ -221,7 +221,7 @@ pub fn default_assumed_calibration(table_centre_world_m: [f64; 3]) -> Calibratio
             UnitQuaternion::identity(),
         ),
         uncertainty: CalibrationUncertainty::default(),
-        laser_plane: vg_core::LaserPlaneCalibration::default(),
+        laser_plane: Some(vg_core::LaserPlaneCalibration::default()),
         version: "nominal-v1".to_owned(),
     }
 }

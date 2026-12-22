@@ -567,9 +567,7 @@ pub(crate) fn track_edge_on_plane(
 mod tests {
     use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
     use nalgebra::{Isometry3, Translation3, UnitQuaternion};
-    use vg_core::{
-        CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
-    };
+    use vg_core::{CalibrationSet, CalibrationUncertainty, CameraCalibration};
 
     use super::*;
 
@@ -599,7 +597,7 @@ mod tests {
                 table_z_sigma_mm,
                 ..CalibrationUncertainty::default()
             },
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: None,
             version: "test".to_owned(),
         })
     }

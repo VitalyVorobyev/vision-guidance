@@ -360,9 +360,7 @@ pub fn extract_unknown_contour(
 mod tests {
     use etendue_core::calibration::{DistortionParams, FxFyCxCy, ProjectionParams, SensorParams};
     use nalgebra::Translation3;
-    use vg_core::{
-        CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
-    };
+    use vg_core::{CalibrationSet, CalibrationUncertainty, CameraCalibration};
 
     use super::*;
 
@@ -396,7 +394,7 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
-            laser_plane: LaserPlaneCalibration::default(),
+            laser_plane: None,
             version: "test".to_owned(),
         });
         let (w, h) = (320usize, 240usize);

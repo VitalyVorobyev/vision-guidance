@@ -5,7 +5,7 @@ use serde::Deserialize;
 use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration,
-    LaserPlaneCalibration, StereoRigCalibration,
+    StereoRigCalibration,
 };
 use vg_eval::{PartSpec, load_gray_png};
 use vg_perception::{
@@ -100,7 +100,7 @@ fn tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
         stereo_ext: None,
         world_se3_table,
         uncertainty: CalibrationUncertainty::default(),
-        laser_plane: LaserPlaneCalibration::default(),
+        laser_plane: None,
         version: "q9-tier-c".to_owned(),
     });
 

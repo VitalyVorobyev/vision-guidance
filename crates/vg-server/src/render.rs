@@ -206,7 +206,7 @@ pub(crate) fn re_render_frame(
                 &(delta_inv * cam_pose),
                 eye_cal,
                 Some(&(delta_inv * step.true_world_se3_cam)),
-                Some(&true_cal.laser_plane),
+                true_cal.laser_plane.as_ref(),
                 noise_dn,
                 &mut frame_rng,
             )
@@ -242,7 +242,10 @@ pub(crate) fn re_render_frame(
                 surf,
                 &(delta_inv * cam_pose),
                 eye_cal,
-                &true_cal.laser_plane,
+                true_cal
+                    .laser_plane
+                    .as_ref()
+                    .ok_or_else(|| ApiError::bad_request("the cell has no laser plane"))?,
                 noise_dn,
                 &cached.cfg.laser.hazards,
                 &mut frame_rng,

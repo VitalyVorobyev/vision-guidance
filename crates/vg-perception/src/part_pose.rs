@@ -634,9 +634,7 @@ mod tests {
         use etendue_core::calibration::{
             CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
         };
-        use vg_core::{
-            CalibrationSet, CalibrationUncertainty, CameraCalibration, LaserPlaneCalibration,
-        };
+        use vg_core::{CalibrationSet, CalibrationUncertainty, CameraCalibration};
 
         let w = 240u32;
         let h = 180u32;
@@ -661,7 +659,7 @@ mod tests {
                 external: cam_cal.clone(),
                 stereo_eih: None,
                 stereo_ext: None,
-                laser_plane: LaserPlaneCalibration::default(),
+                laser_plane: None,
                 world_se3_table: Isometry3::identity(),
                 uncertainty: CalibrationUncertainty {
                     focal_sigma_px,
