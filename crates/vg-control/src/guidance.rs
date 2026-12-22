@@ -507,7 +507,7 @@ mod tests {
         };
         assert!(
             filter
-                .step(Some(&external), &assumed, &cam_now)
+                .step(0.0, Some(&external), &assumed, &cam_now)
                 .unwrap()
                 .is_none()
         );
@@ -526,5 +526,52 @@ mod tests {
         });
         let cmd = law.step(0.01, &robot, &Q, &assumed, Some(&env)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold, "{:?}", cmd.reason);
+    }
+
+    #[test]
+    fn a_camera_clock_ahead_beyond_the_tolerance_never_moves_the_robot() {
+        let (robot, assumed, task, wrist) = off_goal_setup();
+        let cam_now = wrist.assumed_world_se3_camera_at_capture;
+        for (kind, filtered) in GuidanceLawKind::ALL
+            .map(|k| [(k, false), (k, true)])
+            .concat()
+        {
+            let mut law = build_guidance_law(kind, &task, &GuidanceConfig::default());
+            let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+            for i in 0..=50_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = ObservationEnvelope {
+                    seq: u64::from(i / 5),
+                    capture_time_s: f64::from(i / 5) * 0.05 + 0.06,
+                    ..wrist.clone()
+                };
+                let predicted = filter.step(t, Some(&env), &assumed, &cam_now).unwrap();
+                assert!(predicted.is_none(), "t = {t}");
+                // As the pose-reach runner does: the raw frame when the filter has nothing.
+                let input = predicted.as_ref().filter(|_| filtered).or(Some(&env));
+                let cmd = law.step(t, &robot, &Q, &assumed, input).unwrap();
+                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{kind:?}");
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i == 50, "{kind:?} t = {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_pose_filter_forgets_the_part_when_the_control_clock_jumps_back() {
+        let (_, assumed, _, wrist) = off_goal_setup();
+        let cam_now = wrist.assumed_world_se3_camera_at_capture;
+        let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
+        let at = |seq: u64, capture_time_s: f64| ObservationEnvelope {
+            seq,
+            capture_time_s,
+            ..wrist.clone()
+        };
+        let mut step = |t: f64, env: Option<&ObservationEnvelope<PointSetObservation>>| {
+            filter.step(t, env, &assumed, &cam_now).unwrap()
+        };
+        assert!(step(5.0, Some(&at(1, 5.0))).is_some());
+        assert!(step(4.0, None).is_none());
+        assert!(step(4.02, Some(&at(2, 4.01))).is_some());
     }
 }

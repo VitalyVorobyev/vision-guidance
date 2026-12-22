@@ -67,8 +67,8 @@ accident.
 ## The safety state machine
 
 `SafetyMonitor` in `crates/vg-control/src/safety.rs` is consulted by every controller
-at every step. Its logic, shortened (the messages and a check for an invalid capture time are
-left out):
+at every step. Its logic, shortened (the messages, the checks of the time stamps and the
+criteria that a caller may add are left out):
 
 ```rust
 let unhealthy_reason = if !has_payload || !status.is_usable() {
@@ -122,7 +122,13 @@ normal (a dropped frame, a brief occlusion), and a system that needed an operato
 each would be useless. Long losses mean that the scene may have changed in ways the
 controller cannot assess, and resuming automatically would be a guess.
 
-Two properties of the implementation should be known.
+Three properties of the implementation should be known.
+
+**Staleness is judged from time stamps.** A frame stamped more than 40 ms ahead of the control
+clock is refused, also later, when its stamp is no longer in the future. A control clock that
+goes back holds the robot and then stops it. The monitor cannot see a camera clock that runs
+ahead by less than the frame latency plus 40 ms: such frames only look younger than they are.
+The clocks must be synchronised.
 
 **Only the caller can release the latch.** `SafetyMonitor::reset` clears it, and the contour
 and seam controllers expose this as `reset_safety`. No scenario, command or Studio control

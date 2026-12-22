@@ -22,7 +22,7 @@ use vg_core::{
 
 use crate::error::Result;
 use crate::pbvs::estimate_world_se3_object;
-use crate::safety::not_the_wrist_camera;
+use crate::safety::{TimeGuard, not_the_wrist_camera};
 
 /// Tuning parameters for [`TargetPoseFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +57,7 @@ pub struct TargetPoseFilter {
     last_seq: Option<u64>,
     /// Envelope of the last usable measurement (metadata template for predictions).
     last_usable: Option<ObservationEnvelope<PointSetObservation>>,
+    time: TimeGuard,
 }
 
 impl TargetPoseFilter {
@@ -69,6 +70,7 @@ impl TargetPoseFilter {
             state_se3: None,
             last_seq: None,
             last_usable: None,
+            time: TimeGuard::new(),
         }
     }
 
@@ -90,6 +92,10 @@ impl TargetPoseFilter {
     /// calibration the filter reads pixels with) and return the
     /// observation predicted for the current assumed camera pose.
     ///
+    /// A frame stamped further ahead of the control time `t_sim` than
+    /// [`crate::MAX_CAPTURE_LEAD_S`] is skipped for good. When `t_sim` goes back the filter starts
+    /// again.
+    ///
     /// The returned envelope keeps the sequence number, capture time, status and quality of
     /// the last usable measurement — so staleness and prolonged loss remain visible to the
     /// law's safety monitor — but its pixels and `assumed_world_se3_camera_at_capture` refer
@@ -97,15 +103,25 @@ impl TargetPoseFilter {
     /// when a model point does not project into the current view.
     pub fn step(
         &mut self,
+        t_sim: f64,
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_now: &Isometry3<f64>,
     ) -> Result<Option<ObservationEnvelope<PointSetObservation>>> {
+        if self.time.advance(t_sim).is_some() {
+            *self = Self {
+                time: self.time.clone(),
+                ..Self::new(self.cfg)
+            };
+            self.time.restart();
+            self.time.advance(t_sim);
+        }
         if let Some(env) = latest_obs
             && env.status.is_usable()
             && not_the_wrist_camera(env).is_none()
             && let Some(obs) = env.payload.as_ref()
             && self.last_seq != Some(env.seq)
+            && self.time.refusal(t_sim, env).is_none()
         {
             self.last_seq = Some(env.seq);
             if let Some(world_se3_part) = estimate_world_se3_object(env, obs, assumed)? {
@@ -320,7 +336,7 @@ mod tests {
         let mut filter = TargetPoseFilter::new(TargetFilterConfig::default());
         let cam_now = Isometry3::from_parts(Translation3::new(0.01, 0.0, 0.42), cam_cap.rotation);
         let pred = filter
-            .step(Some(&env), &assumed, &cam_now)
+            .step(0.0, Some(&env), &assumed, &cam_now)
             .unwrap()
             .unwrap();
         let recovered = filter.world_se3_part(&assumed).unwrap();

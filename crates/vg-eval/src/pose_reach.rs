@@ -1198,7 +1198,7 @@ impl LoopMode for PoseReachMode<'_> {
         let assumed = k.cell.assumed_calibration();
         let robot = k.cell.robot();
         self.predicted = match self.filter.as_mut() {
-            Some(f) => f.step(self.channel.latest(), assumed, &s.assumed_cam_now)?,
+            Some(f) => f.step(s.t_sim, self.channel.latest(), assumed, &s.assumed_cam_now)?,
             None => None,
         };
         let law_input = self.predicted.as_ref().or(self.channel.latest());
@@ -1214,8 +1214,10 @@ impl LoopMode for PoseReachMode<'_> {
         s: &StepCtx,
         _command: &RobotCommand,
     ) -> Result<StepExtras> {
-        let law_input = self.predicted.as_ref().or(self.channel.latest());
-        let mut observation = base_summary(s.t_sim, law_input, self.max_stale_s);
+        let mut observation = match self.predicted.as_ref() {
+            Some(p) => base_summary(s.t_sim, Some(p), self.max_stale_s),
+            None => self.channel.summary(s.t_sim, self.max_stale_s),
+        };
         observation.is_predicted = self.predicted.is_some();
 
         // Ground-truth scoring: achieved camera pose relative to the true part.

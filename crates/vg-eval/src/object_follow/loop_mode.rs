@@ -12,7 +12,7 @@ use vg_sim::workcell::ResolvedCellPoses;
 
 use crate::frame_sink::EihFrameSink;
 use crate::metrics::summarize_run;
-use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras, base_summary};
+use crate::sim_loop::{Capture, LoopKernel, LoopMode, StepCtx, StepExtras};
 
 use super::gates::gate_failures;
 use super::static_cam::static_report;
@@ -131,7 +131,7 @@ impl LoopMode for ObjectFollowMode<'_> {
     ) -> Result<StepExtras> {
         let info = *self.controller.last_info();
         let latest = self.channel.latest();
-        let observation = base_summary(s.t_sim, latest, self.max_stale_s);
+        let observation = self.channel.summary(s.t_sim, self.max_stale_s);
 
         // Follow error: the achieved true camera against the nearest symmetric true goal.
         // Follow error, measured at the workpiece: where the true camera sees the object

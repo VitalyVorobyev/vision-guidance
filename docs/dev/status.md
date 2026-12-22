@@ -34,6 +34,7 @@ Tracking and control:
 - **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. Most of these parts have corners; the cause is not confirmed.
 - **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 sides were more than 2 px off although reported as valid.
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails it from 80 ms of delay on. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
+- **Staleness needs synchronised clocks.** A camera clock that runs ahead is noticed only when it exceeds the frame latency by 40 ms.
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:

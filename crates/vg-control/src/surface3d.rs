@@ -281,13 +281,9 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
-        if let Some(reason) = self.safety.latched_stop_reason() {
+        if let Err((status, reason)) = self.safety.check_clock(t_sim) {
             self.last_commanded_speed_m_s = 0.0;
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Stopped,
-                reason.to_owned(),
-            ));
+            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
@@ -296,7 +292,7 @@ impl Surface3dController {
         if self.phase != LaserGuidancePhase::Tracking {
             if let Some(env) = latest_obs {
                 if env.status.is_usable()
-                    && self.safety.is_fresh(t_sim, env.capture_time_s)
+                    && self.safety.is_fresh(t_sim, env)
                     && let Some(ref obs) = env.payload
                 {
                     centering_obs = Some(obs);
@@ -939,5 +935,48 @@ mod tests {
             assert_eq!(statuses[49], ControllerStatus::Hold, "sigma {sigma_mm}");
             assert_eq!(statuses[51], ControllerStatus::Stopped, "sigma {sigma_mm}");
         }
+    }
+
+    #[test]
+    fn a_camera_clock_ahead_beyond_the_tolerance_neither_locks_nor_tracks() {
+        let (robot, assumed, env) = seam_setup();
+        // On the lock goal, so that every accepted frame counts towards the lock.
+        let obs = env.payload.as_ref().unwrap();
+        let on_goal = Isometry3::from_parts(
+            Vector3::from(obs.seam_point_world_m).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        ) * Isometry3::translation(0.0, 0.0, -0.35);
+        let mut search = searching(10.0);
+        let mut track = Surface3dController::new(Surface3dControlConfig::default());
+        for i in 0..=60_u32 {
+            let t = f64::from(i) * 0.01;
+            let env = ObservationEnvelope {
+                seq: u64::from(i / 5),
+                capture_time_s: f64::from(i / 5) * 0.05 + 0.06,
+                ..env.clone()
+            };
+            let step = |c: &mut Surface3dController| {
+                c.step(t, &robot, &Q, &assumed, &on_goal, Some(&env))
+                    .unwrap()
+            };
+            assert_eq!(step(&mut search).status, ControllerStatus::Searching);
+            assert_eq!(search.consecutive_lock_frames, 0, "t = {t}");
+            let cmd = step(&mut track);
+            assert_eq!(cmd.status == ControllerStatus::Stopped, i >= 50, "t = {t}");
+            assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "t = {t}");
+        }
+    }
+
+    #[test]
+    fn a_control_clock_that_jumps_back_stops_a_search() {
+        let (robot, assumed, _) = seam_setup();
+        let mut ctrl = searching(8.0);
+        let pose = Isometry3::identity();
+        let mut step = |t: f64| ctrl.step(t, &robot, &Q, &assumed, &pose, None).unwrap();
+        assert_eq!(step(5.0).status, ControllerStatus::Searching);
+        assert_eq!(step(4.0).status, ControllerStatus::Hold);
+        assert_eq!(step(4.4).status, ControllerStatus::Hold);
+        // The default dropout limit is 0.5 s.
+        assert_eq!(step(4.6).status, ControllerStatus::Stopped);
     }
 }
