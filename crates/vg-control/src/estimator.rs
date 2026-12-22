@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::wrap_angle_rad;
 use vg_core::{LocalEdgeObservation, ObservationEnvelope, TaskCovariance2D};
 
+use crate::safety::future_stamp_reason;
+
 const DEG2_TO_RAD2: f64 = (std::f64::consts::PI / 180.0) * (std::f64::consts::PI / 180.0);
 
 fn default_max_predict_s() -> f64 {
@@ -121,7 +123,9 @@ impl EdgeStateEstimator {
     }
 
     /// Incorporate a fresh `ObservationEnvelope<LocalEdgeObservation>` (if `seq` is unseen
-    /// and usable) and predict the compensated state forward to `t_sim`.
+    /// and usable) and predict the compensated state forward to `t_sim`. A frame stamped further
+    /// in the future than [`crate::MAX_CAPTURE_LEAD_S`] is skipped: as the anchor it would never
+    /// grow old.
     ///
     /// Returns `None` if no observation has ever arrived or the prediction horizon
     /// exceeds `cfg.max_predict_s` (signaling `SafetyMonitor` / caller to hold).
@@ -136,7 +140,11 @@ impl EdgeStateEstimator {
             && let Some(obs) = env.payload.as_ref()
             && self.last_seq != Some(env.seq)
         {
-            self.update_with_measurement(env, obs);
+            if future_stamp_reason(t_sim, env.capture_time_s).is_none() {
+                self.update_with_measurement(env, obs);
+            } else {
+                self.last_seq = Some(env.seq);
+            }
         }
 
         let t_cap = self.last_cap_s?;

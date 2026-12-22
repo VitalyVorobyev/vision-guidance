@@ -39,7 +39,7 @@ pub use pbvs::{
     CameraPoseError, PbvsConfig, PbvsController, cartesian_pose_error_cam,
     cartesian_pose_error_frame, cartesian_pose_twist, estimate_world_se3_object,
 };
-pub use safety::{SafetyConfig, SafetyMonitor};
+pub use safety::{MAX_CAPTURE_LEAD_S, SafetyConfig, SafetyMonitor};
 pub use se3_filter::{
     CHI2_6_999, Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,

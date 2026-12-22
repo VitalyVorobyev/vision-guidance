@@ -506,4 +506,27 @@ mod tests {
             assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
         }
     }
+
+    #[test]
+    fn a_frame_from_the_future_does_not_feed_the_delay_filter() {
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            use_delay_filter: true,
+            ..ContourControlConfig::default()
+        });
+        let robot = ur5e_model();
+        let assumed = test_assumed();
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        // Stamped 10 s ahead of the control clock, then every frame is lost.
+        let env = edge_envelope(1, 10.0);
+        let cmd = ctrl.step(0.01, &robot, &q, &assumed, Some(&env)).unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Hold);
+        let lost = ObservationEnvelope {
+            seq: 2,
+            status: ObservationStatus::Lost,
+            payload: None,
+            ..env
+        };
+        let cmd = ctrl.step(1.0, &robot, &q, &assumed, Some(&lost)).unwrap();
+        assert_eq!(cmd.status, ControllerStatus::Stopped, "{:?}", cmd.reason);
+    }
 }
