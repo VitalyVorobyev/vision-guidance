@@ -37,6 +37,7 @@
     "@types/three": "0.187.0",
     "@vitavision/config-ts": "^0.2.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "happy-dom": "^21.0.4",
     "playwright": "1.65.2",
     "tailwindcss": "^4.3.5",
     "typescript": "7.0.2",
