@@ -13,7 +13,9 @@ use vg_sim::{
 };
 
 use crate::error::ApiError;
-use crate::scene::{PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM, stereo_rig_wire};
+use crate::scene::{
+    PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM, display_joint_positions, stereo_rig_wire,
+};
 use crate::state::{CachedRun, EncodedFrame, FrameCamera, FrameKey};
 use crate::wire::{FrameResponse, FrameSource, StereoFrameResponse};
 
@@ -167,6 +169,7 @@ pub(crate) fn re_render_frame(
 
     let mut frame_rng =
         DeterministicRng::new(cached.cfg.seed ^ ((step_index as u64).wrapping_mul(0x9E37_79B9)));
+    let arm_q = display_joint_positions(cached, &step.q);
     let img = if cached.cfg.object_follow.is_some() {
         if occluded {
             let w = res[0] as usize;
@@ -174,7 +177,7 @@ pub(crate) fn re_render_frame(
             let dn = cached.cfg.render.bg_dn.round().clamp(0.0, 255.0) as u8;
             vision_metrology::Image::from_vec(w, h, vec![dn; w * h]).expect("valid image dims")
         } else {
-            // A G8 static camera sees the arm (at the logged encoder angles) and the plate it
+            // A G8 static camera sees the arm where its joints truly are, and the plate it
             // holds; the wrist camera never does.
             let static_cam = is_ext
                 && cached
@@ -189,7 +192,7 @@ pub(crate) fn re_render_frame(
                 cache,
                 &cam_pose,
                 &step.true_world_se3_object,
-                static_cam.then_some(step.q.as_slice()),
+                static_cam.then_some(arm_q.as_slice()),
                 &mut frame_rng,
             )
             .map_err(ApiError::internal)?
@@ -252,7 +255,7 @@ pub(crate) fn re_render_frame(
             )
         }
     } else {
-        let arm_capsules = arm_capsules_for(&cached.cell, &render_cfg, &step.q);
+        let arm_capsules = arm_capsules_for(&cached.cell, &render_cfg, &arm_q);
         render_planar_image_with_occluders(
             cache,
             cached.cell.render_context(),
