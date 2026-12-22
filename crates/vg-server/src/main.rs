@@ -93,7 +93,7 @@ async fn main() -> Result<()> {
     }
     if let Some(log_path) = args.log {
         let raw = fs::read_to_string(&log_path)?;
-        let parsed: ExperimentLog = serde_json::from_str(&raw)?;
+        let parsed = ExperimentLog::from_json(&raw)?;
         let id = state.preload_log(parsed)?;
         info!("preloaded {} as {id}", log_path.display());
     }

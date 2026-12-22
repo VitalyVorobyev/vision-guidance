@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod error;
 pub mod frames;
 pub mod handeye;
+mod log_version;
 pub mod mesh_contour;
 pub mod mesh_raster;
 pub mod model_edges;

@@ -1,0 +1,206 @@
+{
+ "schema_version": 1,
+ "scenario_id": "e5_curved_surface_seam",
+ "fidelity": "synthetic_image",
+ "seed": 502,
+ "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c",
+ "config": {
+  "id": "e5_curved_surface_seam",
+  "gate": {
+   "expect_stopped": false,
+   "max_cross_track_rms_mm": 1.0,
+   "max_final_pos_mm": null,
+   "max_standoff_rms_mm": 1.0,
+   "max_yaw_rms_deg": 3.5,
+   "min_progress_frac": 0.4
+  }
+ },
+ "steps": [
+  {
+   "step": 87,
+   "sim_time_s": 0.87,
+   "wall_step_ms": 0.005833,
+   "q": [
+    0.10659932672581719,
+    -1.219175308522276,
+    1.1004706474694201,
+    -1.240569736075649,
+    -1.6859998558149394,
+    1.701832039523468
+   ],
+   "q_dot": [
+    0.0064378911580409495,
+    -0.0794141244090377,
+    0.10079741416757476,
+    -0.02055218088421165,
+    0.0014076525618209835,
+    0.047538038243035124
+   ],
+   "true_world_se3_tcp": {
+    "rotation": [
+     0.9927634150197833,
+     -0.006052619505908513,
+     0.0978596871656846,
+     -0.06933721384082664
+    ],
+    "translation": [
+     -0.5960827426835115,
+     -0.1863305109850758,
+     0.49027685034581203
+    ]
+   },
+   "true_world_se3_cam": {
+    "rotation": [
+     0.9927634150197833,
+     -0.006052619505908513,
+     0.0978596871656846,
+     -0.06933721384082664
+    ],
+    "translation": [
+     -0.5882770475638034,
+     -0.18087105964514022,
+     0.451427583753442
+    ]
+   },
+   "true_world_se3_object": {
+    "rotation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "translation": [
+     -0.4918999999795717,
+     -0.1333000000462919,
+     0.11289999997265963
+    ]
+   },
+   "assumed_world_se3_tcp": {
+    "rotation": [
+     0.9927634150197833,
+     -0.006052619505908408,
+     0.09785968716568466,
+     -0.06933721384082636
+    ],
+    "translation": [
+     -0.5960827426835121,
+     -0.18633051098507591,
+     0.49027685034581203
+    ]
+   },
+   "assumed_world_se3_cam": {
+    "rotation": [
+     0.9927634150197833,
+     -0.006052619505908408,
+     0.09785968716568466,
+     -0.06933721384082636
+    ],
+    "translation": [
+     -0.5882770475638041,
+     -0.18087105964514033,
+     0.451427583753442
+    ]
+   },
+   "has_ground_truth_poses": true,
+   "observation": {
+    "seq": 18,
+    "status": "delayed",
+    "age_ms": 20.000000000000018,
+    "quality": 1.0,
+    "observed_lateral_mm": null,
+    "sigma_lat_mm": 0.38068138720949474,
+    "perception_lat_err_mm": -0.0018388774003122164,
+    "is_predicted": false
+   },
+   "assumed_calibration_version": "nominal-v1",
+   "command": {
+    "joint_vel_rad_s": [
+     0.006449540431200371,
+     -0.07936980843132495,
+     0.10065700383827912,
+     -0.02045866868279899,
+     0.0014054363349101937,
+     0.045901679638774825
+    ],
+    "tcp_twist_base": [
+     0.031822838321778346,
+     -0.0007076435082846445,
+     0.0032482842498801462,
+     0.007679196304053273,
+     0.005295042907982914,
+     -0.038426724988063383
+    ],
+    "status": "tracking"
+   },
+   "actuator_saturated": false,
+   "manipulability": 0.0934755463395032,
+   "min_joint_margin_rad": 2.04011543608199,
+   "error": {
+    "cross_track_mm": -0.005832278348145065,
+    "along_track_mm": 11.94352701751515,
+    "standoff_mm": -0.7222232500287794,
+    "yaw_deg": 2.443232209278403,
+    "pose_pos_mm": 0.7222467987833958,
+    "pose_rot_deg": 3.4564448720350316,
+    "progress_frac": 0.10860223245228223
+   },
+   "nees": 0.00019891168440424985,
+   "estimated_normal_world": [
+    -0.07922233400875837,
+    -0.1387636234675934,
+    0.9871516998903201
+   ],
+   "groove_area_mm2": 17.123959243281252,
+   "commanded_feed_mm_s": 32.0,
+   "stage_wall_ms": {
+    "control": 0.0013340000000000001
+   }
+  }
+ ],
+ "summary": {
+  "total_steps": 350,
+  "total_sim_time_s": 3.49,
+  "total_wall_time_ms": 210.023417,
+  "cross_track_rms_mm": 0.011038575331390226,
+  "cross_track_p95_mm": 0.019839815205600967,
+  "cross_track_max_mm": 0.028477698167163085,
+  "yaw_rms_deg": 1.6188576323791244,
+  "yaw_p95_deg": 2.65877422462822,
+  "yaw_max_deg": 2.824788527837223,
+  "standoff_rms_mm": 0.3791131889307549,
+  "settling_time_s": null,
+  "overshoot_mm": 0.028477698167163085,
+  "saturation_fraction": 0.20857142857142857,
+  "min_manipulability": 0.08703319211408347,
+  "min_joint_margin_rad": 1.7104594505725725,
+  "tracking_coverage_pct": 99.42857142857143,
+  "lost_steps": 2,
+  "mean_latency_ms": 39.91379310344828,
+  "p95_latency_ms": 60.00000000000006,
+  "final_progress_frac": 0.44752996193695976,
+  "control_jerk_rms_rad_s3": 594.4555443418749,
+  "along_track_speed_err_rms_mm_s": 1.3147910062828911,
+  "recovery_count": 0,
+  "mean_time_to_recovery_s": null,
+  "false_recovery_count": 0,
+  "nees_mean": 0.0019252365542321728,
+  "uncertainty_frame_count": 70,
+  "uncertainty_coverage_95_pct": 100.0,
+  "uncertainty_coverage_95_ci_pct": [
+   94.79769375897331,
+   100.0
+  ],
+  "joint_coverage_95_pct": 100.0,
+  "hold_fraction": 0.005714285714285714,
+  "stage_wall_p50_ms": {
+   "capture": 2.813209,
+   "control": 0.00125
+  },
+  "stage_wall_p95_ms": {
+   "capture": 4.98175,
+   "control": 0.00625
+  },
+  "success": true,
+  "failure_reasons": []
+ }
+}

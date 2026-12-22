@@ -19,8 +19,8 @@ pub struct DiffEmbeddedArgs {
 }
 
 pub fn run(args: DiffEmbeddedArgs) -> Result<()> {
-    let desktop_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&args.desktop)?)?;
-    let device_log: ExperimentLog = serde_json::from_str(&fs::read_to_string(&args.device)?)?;
+    let desktop_log = ExperimentLog::from_json(&fs::read_to_string(&args.desktop)?)?;
+    let device_log = ExperimentLog::from_json(&fs::read_to_string(&args.device)?)?;
     let report = compare_desktop_vs_device(&desktop_log, &device_log, &ParityTolerance::default());
     println!(
         "Log parity comparison (linear twist only): steps={} max_obs_lat_diff={:.4}mm max_sigma_diff={:.4}mm max_twist_diff={:.5}m/s status_mismatches={} mode_mismatches={} passed={}",
