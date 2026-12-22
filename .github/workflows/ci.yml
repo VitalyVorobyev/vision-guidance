@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request replaces the run in progress; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -37,6 +42,18 @@ jobs:
       - name: Mesh importer core tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+  deny:
+    name: Dependency licences and advisories
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+
   regress:
     name: Performance-regression set (release)
     runs-on: ubuntu-latest
@@ -51,6 +68,11 @@ jobs:
       # Re-bless with `cargo run --release -p vg-cli -- regress --bless` when a change is intended.
       - name: Regression check
         run: cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+      # Bit-exact logs and frames. Printed so that hashes for a new platform can be read here.
+      - name: Golden hashes
+        run: |
+          cargo test --release --locked -p vg-eval --test golden_logs -- --ignored --nocapture
+          cargo test --release --locked -p vg-sim --lib frames_without_robot_occluders_are_unchanged -- --nocapture
       # Whole-study tests kept out of the debug `cargo test` run; the multi-seed print-only
       # study (`seed_studies`) stays on demand. Also skipped: the two timing tests and the
       # PNG-writing test of the mesh renderer. A wall-clock assertion on a shared runner is not a
@@ -59,6 +81,7 @@ jobs:
       - name: Ignored whole-study tests
         run: >
           cargo test --release --locked --workspace -- --ignored
+          --skip every_preset_reproduces_its_golden_log_hash
           --skip stereo_glare_win_rates
           --skip mesh_render::tests::timing
           --skip mesh_render::tests::photometric_timing

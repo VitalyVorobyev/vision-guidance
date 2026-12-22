@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use vg_eval::{UPSTREAM_GIT_PINS, UPSTREAM_PINS};
+use vg_eval::{UPSTREAM_CRATE_PINS, UPSTREAM_GIT_PINS, UPSTREAM_PINS};
 
 fn workspace_file(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -53,16 +53,42 @@ fn git_pins_match_the_lockfile_exactly() {
 }
 
 #[test]
-fn logged_pin_string_abbreviates_the_git_pins() {
-    for entry in UPSTREAM_PINS.split(',') {
-        let (repo, short) = entry.split_once('@').expect("name@rev");
-        let (_, full) = UPSTREAM_GIT_PINS
-            .iter()
-            .find(|(r, _)| *r == repo)
-            .unwrap_or_else(|| panic!("{repo} is logged but not pinned"));
+fn crate_pins_match_the_manifest_and_the_lockfile() {
+    let (manifest, lock) = (workspace_file("Cargo.toml"), workspace_file("Cargo.lock"));
+    for (name, version) in UPSTREAM_CRATE_PINS {
         assert!(
-            full.starts_with(short) && short.len() >= 7,
-            "{entry} does not abbreviate {full}"
+            manifest.contains(&format!("{name} = \"={version}\"")),
+            "root Cargo.toml does not pin {name} at exactly {version}"
         );
+        let entries: Vec<&str> = lock
+            .split("[[package]]")
+            .filter(|p| p.contains(&format!("name = \"{name}\"\n")))
+            .collect();
+        assert_eq!(entries.len(), 1, "{name} must be locked once");
+        assert!(entries[0].contains(&format!("version = \"{version}\"")));
     }
+}
+
+/// Invariant 3: two nalgebra versions would split the geometry types.
+#[test]
+fn nalgebra_is_locked_once() {
+    assert_eq!(
+        workspace_file("Cargo.lock")
+            .matches("name = \"nalgebra\"\n")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_logged_pin_string_names_every_pin() {
+    let mut expected: Vec<String> = UPSTREAM_GIT_PINS
+        .iter()
+        .map(|(repo, rev)| format!("{repo}@{}", &rev[..7]))
+        .chain(UPSTREAM_CRATE_PINS.iter().map(|(n, v)| format!("{n}@{v}")))
+        .collect();
+    let mut logged: Vec<&str> = UPSTREAM_PINS.split(',').collect();
+    expected.sort();
+    logged.sort_unstable();
+    assert_eq!(logged, expected);
 }
