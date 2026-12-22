@@ -8,7 +8,7 @@ use vg_eval::{
     list_scenarios,
 };
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, execute_and_cache};
@@ -59,7 +59,7 @@ pub(crate) async fn scenario_config_handler(
 
 pub(crate) async fn run_handler(
     State(state): State<AppState>,
-    Json(req): Json<RunRequest>,
+    ApiJson(req): ApiJson<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
     let jobs = state.jobs.clone();
@@ -69,7 +69,7 @@ pub(crate) async fn run_handler(
 
 pub(crate) async fn run_config_handler(
     State(state): State<AppState>,
-    Json(req): Json<ConfigPayloadRequest>,
+    ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
@@ -98,7 +98,7 @@ pub(crate) async fn run_response_handler(
 
 pub(crate) async fn preview_scene_handler(
     State(state): State<AppState>,
-    Json(req): Json<ConfigPayloadRequest>,
+    ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;

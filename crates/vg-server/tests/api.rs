@@ -1417,3 +1417,100 @@ async fn a_sweep_is_bounded() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(points.as_array().unwrap().len(), 2);
 }
+
+/// Send `body` as it is (not necessarily JSON) and return the status and the raw answer.
+async fn post_raw(
+    app: &axum::Router,
+    uri: &str,
+    content_type: Option<&str>,
+    body: &str,
+) -> (StatusCode, String) {
+    let mut req = Request::builder().method("POST").uri(uri);
+    if let Some(ct) = content_type {
+        req = req.header("content-type", ct);
+    }
+    let resp = app
+        .clone()
+        .oneshot(req.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn malformed_bodies_are_refused_with_the_json_error_shape() {
+    let app = build_router(AppState::new(), None);
+    let json = Some("application/json");
+    for uri in [
+        "/api/run",
+        "/api/run-config",
+        "/api/preview-scene",
+        "/api/live",
+        "/api/compare",
+        "/api/sweep",
+        "/api/pose-reach/compare",
+        "/api/pose-reach/monte-carlo",
+        "/api/learned/propose",
+        "/api/learned/run-guidance",
+        "/api/learned/l4/run-guidance",
+    ] {
+        for (content_type, body, expected) in [
+            (json, "{ not json", StatusCode::BAD_REQUEST),
+            (json, "3", StatusCode::UNPROCESSABLE_ENTITY),
+            (None, "{}", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ] {
+            let (status, text) = post_raw(&app, uri, content_type, body).await;
+            assert_eq!(status, expected, "{uri} {body}: {text}");
+            let answer: Value = serde_json::from_str(&text)
+                .unwrap_or_else(|e| panic!("{uri} {body}: not JSON ({e}): {text}"));
+            assert!(
+                answer["error"].as_str().is_some_and(|m| !m.is_empty()),
+                "{uri} {body}: {text}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_config_with_a_wrong_field_is_refused_naming_the_field() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    let mut config: Value = serde_json::from_slice(&raw).unwrap();
+    config["dt_s"] = serde_json::json!("fast");
+    for uri in ["/api/run-config", "/api/preview-scene"] {
+        let (status, body) = post_json(&app, uri, serde_json::json!({ "config": config })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("config.dt_s"), "{uri}: {message}");
+        assert!(!message.contains("at line"), "{uri}: {message}");
+    }
+}
+
+/// The Editor's validity badge is this answer: every rule of `ScenarioConfig::validate`, one
+/// message each.
+#[tokio::test]
+async fn preview_scene_lists_every_validation_error() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/g7_dome_conveyor_wobble/config").await;
+    let mut config: Value = serde_json::from_slice(&raw).unwrap();
+    config["object_motion"] = serde_json::json!({ "type": "static" });
+    config["part_elevation_mm"] = serde_json::json!(151.0);
+    let (status, body) = post_json(
+        &app,
+        "/api/preview-scene",
+        serde_json::json!({ "config": config }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let errors: Vec<&str> = body["validation_errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("rigid6_dof")));
+    assert!(errors.iter().any(|e| e.contains("part_elevation_mm")));
+}
