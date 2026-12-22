@@ -70,6 +70,9 @@ pub fn run(args: RunArgs) -> Result<()> {
         if let Err(errs) = parsed.validate() {
             bail!("invalid ScenarioConfig: {}", errs.join("; "));
         }
+        for note in parsed.notes() {
+            eprintln!("note: {note}");
+        }
         parsed
     } else {
         ScenarioConfig::preset(args.scenario.context("missing scenario slug")?)

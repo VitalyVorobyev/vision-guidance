@@ -4,6 +4,9 @@
  * would otherwise go unnoticed, because the configuration that is left is valid.
  */
 
+import type { ScenarioConfig } from "../types/api";
+import { configFamily } from "./runFamily";
+
 /** Fields the server leaves out of its answer when they are zero, empty or false. */
 const LEFT_OUT_WHEN_EMPTY = new Set([
   "eih_dtilt_deg",
@@ -104,4 +107,14 @@ export function readNotes(text: string, config: unknown): string[] {
   const notes: string[] = [];
   compare(parseKeepingLiterals(text), config, "", notes);
   return notes;
+}
+
+/** What a reader of a valid configuration may take for something else; as `ScenarioConfig::notes`. */
+export function configNotes(config: ScenarioConfig): string[] {
+  const { max_yaw_rms_deg: yaw, max_normal_rms_deg: normal } = config.gate;
+  return configFamily(config) === "laser" && yaw != null && normal == null
+    ? [
+        "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal error has no limit; gate.max_normal_rms_deg sets one.",
+      ]
+    : [];
 }

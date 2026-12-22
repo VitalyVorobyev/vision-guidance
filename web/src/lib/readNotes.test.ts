@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
-import { readNotes } from "./readNotes";
+import type { ScenarioConfig } from "../types/api";
+import { configNotes, readNotes } from "./readNotes";
 
 const read = { id: "e4", seed: 5, dt_s: 0.01, tilt: [0, 0], gate: { max_mm: null }, title: "a" };
 
@@ -22,7 +23,7 @@ describe("what the server did not take as written", () => {
     expect(readNotes('{"id":"e4","drop":0}', read)).toHaveLength(1);
   });
 
-  it("says nothing about a laser configuration without a limit on the normal error, or with an empty one", () => {
+  it("is nothing for a laser configuration without a limit on the normal error, or with an empty one", () => {
     const answer = { gate: { max_yaw_rms_deg: 4.5 } };
     expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5}}', answer)).toEqual([]);
     expect(readNotes('{"gate":{"max_yaw_rms_deg":4.5,"max_normal_rms_deg":null}}', answer)).toEqual([]);
@@ -79,5 +80,17 @@ describe("what the server did not take as written", () => {
     ]);
     expect(readNotes('{"seed":9007199254740992}', { seed: 9007199254740992 })).toEqual([]);
     expect(readNotes('{"gate":{"max_mm":1e999}}', read)).toEqual(["gate.max_mm was read as null instead of 1e999."]);
+  });
+});
+
+describe("a valid configuration", () => {
+  it("has a note when a laser run limits the rotation and not the normal error", () => {
+    const notes = (id: string, gate: object) => configNotes({ ...e4.log.config, id, gate } as unknown as ScenarioConfig);
+    for (const gate of [{ max_yaw_rms_deg: 4.5 }, { max_yaw_rms_deg: 4.5, max_normal_rms_deg: null }]) {
+      expect(notes("e5_tilted_plane_laser", gate)).toEqual([expect.stringContaining("The normal error has no limit")]);
+      expect(notes("e4_eye_in_hand_contour_follow", gate)).toEqual([]);
+    }
+    expect(notes("e5_tilted_plane_laser", { max_yaw_rms_deg: 4.5, max_normal_rms_deg: 4.5 })).toEqual([]);
+    expect(notes("e5_cross_sensor_calib_watchdog", { max_yaw_rms_deg: null })).toEqual([]);
   });
 });
