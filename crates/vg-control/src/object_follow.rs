@@ -14,7 +14,8 @@
 //!    on the projected model points.
 //!
 //! The controller coasts on the filter prediction for at most `max_coast_s` without a fused
-//! measurement, then holds; after `max_dropout_s` it latches `Stopped`. It only receives task
+//! measurement, then holds; after `max_dropout_s`, which also limits the wait for the first
+//! measurement, it latches `Stopped`. It only receives task
 //! knowledge (`ObjectFollowTask`) and measurements, never the simulated motion.
 
 use etendue_kinematics::RobotModel;
@@ -48,7 +49,8 @@ pub struct ObjectFollowConfig {
     pub lookahead_s: f64,
     /// Longest time to follow the filter prediction without a fused measurement (s).
     pub max_coast_s: f64,
-    /// Time without a fused measurement after which the controller latches `Stopped` (s).
+    /// Time without a fused measurement after which the controller latches `Stopped` (s). The
+    /// first measurement must arrive within the same time, counted from the first step.
     pub max_dropout_s: f64,
     /// Covariance multiplier for measurements from a `Degraded` track.
     pub degraded_cov_inflation: f64,
@@ -124,6 +126,8 @@ pub struct ObjectFollowController {
     fov: FovReferenceGovernor,
     last_seq: Option<u64>,
     goal_symmetry: Option<usize>,
+    /// Time of the first step while no measurement has started the track.
+    acquiring_since_s: Option<f64>,
     stopped: Option<String>,
     info: ObjectFollowStepInfo,
 }
@@ -140,6 +144,7 @@ impl ObjectFollowController {
             task,
             last_seq: None,
             goal_symmetry: None,
+            acquiring_since_s: None,
             stopped: None,
             info: ObjectFollowStepInfo::default(),
         }
@@ -150,6 +155,7 @@ impl ObjectFollowController {
         self.filter.reset();
         self.last_seq = None;
         self.goal_symmetry = None;
+        self.acquiring_since_s = None;
         self.stopped = None;
         self.info = ObjectFollowStepInfo::default();
     }
@@ -241,6 +247,12 @@ impl ObjectFollowController {
             self.goal_symmetry = None;
         }
         let Some(last_update) = self.filter.last_update_s() else {
+            let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
+            if waited > self.cfg.max_dropout_s {
+                let reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
+                self.stopped = Some(reason.clone());
+                return self.hold(dof, ControllerStatus::Stopped, &reason);
+            }
             let reason = refused.map_or_else(
                 || "acquiring object".to_owned(),
                 |r| format!("acquiring object: {r}"),
@@ -678,5 +690,25 @@ mod tests {
             ctl.last_info().update,
             Some(Se3UpdateOutcome::Accepted { .. })
         ));
+    }
+
+    #[test]
+    fn an_object_that_is_never_found_latches_a_stop() {
+        let robot = robot();
+        let assumed = assumed();
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let mut ctl = follower();
+        // The clock does not start at zero. The default dropout limit is 1 s.
+        for (t, expected) in [
+            (50.0, ControllerStatus::Hold),
+            (50.95, ControllerStatus::Hold),
+            (51.05, ControllerStatus::Stopped),
+        ] {
+            let cmd = ctl.step(t, &robot, &q, &assumed, None);
+            assert_eq!(cmd.status, expected, "t = {t}");
+        }
+        ctl.reset();
+        let cmd = ctl.step(52.0, &robot, &q, &assumed, None);
+        assert_eq!(cmd.status, ControllerStatus::Hold);
     }
 }
