@@ -1,0 +1,305 @@
+// @vitest-environment happy-dom
+import { type ReactElement, act } from "react";
+import { type Root, createRoot } from "react-dom/client";
+import { TooltipProvider } from "@vitavision/ui";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../lib/apiError";
+import type { PreviewSceneResponse, RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import e4 from "../types/__fixtures__/runResponse.e4";
+import g7 from "../types/__fixtures__/runResponse.g7";
+
+const configOf = (run: unknown) => structuredClone((run as RunResponse).log.config) as unknown as ScenarioConfig;
+const planar = configOf(e4);
+const platform = configOf(g7);
+/** As the server logs it when the scenario's own surface was used. */
+const laserRun = { ...planar, id: "e5_tilted_plane_laser" };
+const laser: ScenarioConfig = {
+  ...laserRun,
+  surface_3d: {
+    kind: "tilted_plane_seam",
+    origin_world_m: [0.5, 0, 0.015],
+    tilt_x_deg: 9,
+    tilt_y_deg: -10,
+    seam_half_length_m: 0.14,
+    groove_depth_m: 0.0035,
+    groove_half_width_m: 0.0055,
+  },
+};
+
+/** Requests the tests answer by hand. */
+interface Pending<T> {
+  sent: unknown;
+  resolve: (v: T) => void;
+  reject: (e: unknown) => void;
+}
+const reads: Pending<ScenarioConfig>[] = [];
+const previews: Pending<PreviewSceneResponse>[] = [];
+const runs: Pending<RunResponse>[] = [];
+const ask = <T,>(queue: Pending<T>[]) => (sent: unknown) =>
+  new Promise<T>((resolve, reject) => queue.push({ sent, resolve, reject }));
+
+vi.mock("../api/client", () => ({
+  api: {
+    readConfig: ask(reads),
+    previewScene: ask(previews),
+    runConfig: ask(runs),
+    scenarioConfig: () => new Promise(() => {}),
+    workpieces: () => new Promise(() => {}),
+  },
+}));
+vi.mock("./EditorPreview3D", () => ({ EditorPreview3D: () => null }));
+
+const { useEditorStore } = await import("../store/useEditorStore");
+const { useGuidanceStore } = await import("../store/useGuidanceStore");
+const { ScenarioEditor } = await import("./ScenarioEditor");
+const { ComparePanel } = await import("./ComparePanel");
+const { SweepPanel } = await import("./SweepPanel");
+const { SetupTab } = await import("./SettingsTabs");
+const { RangeField } = await import("./editor/shared");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let page: HTMLElement;
+
+const show = (el: ReactElement) => act(async () => root.render(<TooltipProvider>{el}</TooltipProvider>));
+const button = (name: string) =>
+  [...page.querySelectorAll("button")].find((b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name)!;
+const badge = () => page.querySelector('[data-testid="config-check"]')!.textContent!.trim();
+const numberInputs = () =>
+  [...page.querySelectorAll<HTMLInputElement>("[role=tabpanel] input")].filter((i) => i.type !== "file" && !i.readOnly);
+const byLabel = (label: string) => {
+  const l = [...page.querySelectorAll("label")].find((x) => x.textContent?.trim() === label);
+  return (l?.control ?? page.querySelector(`#${CSS.escape(l?.htmlFor ?? "none")}`)) as HTMLInputElement;
+};
+
+async function type(input: HTMLInputElement | HTMLTextAreaElement, text: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** Show the Editor with `draft`, judged valid by the server. */
+async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "sensors" | "control" | "json" = "task") {
+  useEditorStore.setState({
+    draft: structuredClone(draft),
+    rawJson: JSON.stringify(draft, null, 2),
+    entry: null,
+    notes: [],
+    loadError: null,
+    activeSection: section,
+    check: { state: "valid" },
+    savedScenarios: [{ id: "s1", name: "Saved one", updatedAt: "", config: draft }],
+  });
+  await show(<ScenarioEditor />);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  for (const queue of [reads, previews, runs]) queue.length = 0;
+  useGuidanceStore.setState({ running: false, error: null, runData: null });
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  page.remove();
+  vi.useRealTimers();
+});
+
+describe("a number the user types", () => {
+  for (const [name, draft] of Object.entries({ planar, laser, platform })) {
+    for (const section of ["task", "scene", "sensors", "control"] as const) {
+      it(`reaches the draft whatever it is, and stays on screen: ${name}, ${section}`, async () => {
+        await openEditor(draft, section);
+        const count = numberInputs().length;
+        for (let i = 0; i < count; i++) {
+          const input = numberInputs()[i]!;
+          const label = input.labels?.[0]?.textContent ?? input.getAttribute("aria-label") ?? String(i);
+          for (const text of ["-98765.5", "98765.5"]) {
+            const before = useEditorStore.getState().draft;
+            await type(input, text);
+            expect(useEditorStore.getState().draft, `${label} = ${text}`).not.toBe(before);
+          }
+          await act(async () => input.blur());
+          expect(numberInputs()[i]!.value, label).toBe("98765.5");
+        }
+        expect(section === "sensors" || count > 0).toBe(true);
+      });
+    }
+  }
+
+  it("shows the server's message when it is out of range", async () => {
+    await openEditor(planar);
+    await type(byLabel("Duration (s)"), "99");
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect((previews[0]!.sent as ScenarioConfig).duration_s).toBe(99);
+    await act(async () => previews[0]!.reject(new ApiRequestError(400, ["duration_s must be within [0.2, 30.0] s"])));
+    expect(badge()).toBe("Invalid");
+    expect(page.textContent).toContain("duration_s must be within [0.2, 30.0] s");
+  });
+});
+
+describe("a slider", () => {
+  const field = (value: number, onChange = vi.fn()) => (
+    <RangeField label="Speed" value={value} scale={1000} min={15} max={100} step={5} unit="mm/s" onChange={onChange} />
+  );
+
+  it("shows the value it has, also between its steps", async () => {
+    await show(field(0.0325));
+    expect(page.querySelector('[role="slider"]')!.getAttribute("aria-valuenow")).toBe("32.5");
+    expect(page.textContent).toContain("32.5 mm/s");
+  });
+
+  it("gives way to a number input outside its track, which changes nothing when touched", async () => {
+    const onChange = vi.fn();
+    await show(field(0.25, onChange));
+    expect(page.querySelector('[role="slider"]')).toBeNull();
+    const input = byLabel("Speed (mm/s)");
+    expect(input.value).toBe("250");
+    await act(async () => {
+      input.focus();
+      input.blur();
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    await type(input, "50");
+    expect(onChange).toHaveBeenCalledWith(0.05);
+    // The field stays while the user types on, and is a slider again afterwards.
+    await show(field(0.05, onChange));
+    expect(byLabel("Speed (mm/s)")).toBe(input);
+    await act(async () => input.blur());
+    expect(page.querySelector('[role="slider"]')).not.toBeNull();
+  });
+});
+
+describe("the platform motion", () => {
+  const FIELDS = {
+    "Conveyor X (mm/s)": "conveyor_vx_mm_s",
+    "Conveyor Y (mm/s)": "conveyor_vy_mm_s",
+    "Turntable (°/s)": "turntable_deg_s",
+    "Wobble roll (°)": "wobble_roll_deg",
+    "Wobble pitch (°)": "wobble_pitch_deg",
+    "Wobble rate (Hz)": "wobble_freq_hz",
+    "Heave (mm)": "heave_amp_mm",
+    "Heave rate (Hz)": "heave_freq_hz",
+    "Rest height (mm)": "base_height_mm",
+    "Moves from (s)": "start_s",
+  };
+
+  it("changes the named setting to the typed value and keeps the others", async () => {
+    const hidden = { wobble_pitch_phase_deg: 33, pivot_height_mm: -7, ramp_s: 0.4 };
+    const motion = { ...platform.object_motion, ...hidden };
+    for (const [label, key] of Object.entries(FIELDS)) {
+      await openEditor({ ...platform, object_motion: motion as ScenarioConfig["object_motion"] }, "scene");
+      await type(byLabel(label), "12.5");
+      expect(useEditorStore.getState().draft!.object_motion, label).toEqual({ ...motion, [key]: 12.5 });
+    }
+  });
+
+  it("does not tell the user to clear the rest height", async () => {
+    await openEditor(platform, "scene");
+    expect(page.textContent).toContain("keep the rest height");
+  });
+});
+
+describe("the badge and the actions follow the text on screen", () => {
+  const disabled = () => ["Save", "Export", "CLI", "Run in Studio"].map((n) => button(n).disabled);
+  const edit = async (text: string) => {
+    await type(page.querySelector("textarea")!, text);
+    await act(async () => vi.advanceTimersByTime(1000));
+  };
+
+  it("offers the actions for a configuration the server accepted, and runs it", async () => {
+    await openEditor(planar, "json");
+    expect(badge()).toBe("Valid");
+    expect(disabled()).toEqual([false, false, false, false]);
+    await act(async () => button("Run in Studio").click());
+    expect(runs[0]!.sent).toEqual(planar);
+  });
+
+  it("says Checking and offers nothing while the text is unread", async () => {
+    await openEditor(planar, "json");
+    await edit('{"id":"x"}');
+    expect(reads[0]!.sent).toBe('{"id":"x"}');
+    expect(badge()).toBe("Checking");
+    expect(disabled()).toEqual([true, true, true, true]);
+    await act(async () => button("Run in Studio").click());
+    expect(runs).toHaveLength(0);
+  });
+
+  it("says Invalid for text that is not a configuration", async () => {
+    await openEditor(planar, "json");
+    await edit("{ broken");
+    expect(badge()).toBe("Invalid");
+    expect(disabled()).toEqual([true, true, true, true]);
+  });
+
+  it("says Not checked, never Valid, when the server cannot be asked", async () => {
+    await openEditor(planar, "json");
+    await edit('{"id":"x"}');
+    await act(async () => reads[0]!.reject(new ApiRequestError(null, ["no server"])));
+    expect(badge()).toBe("Not checked");
+    await openEditor(planar);
+    await act(async () => useEditorStore.setState({ check: { state: "unavailable", messages: ["busy"] } }));
+    expect(badge()).toBe("Not checked");
+    expect(page.textContent).toContain("busy");
+  });
+
+  it("names the entries the server ignored, until the text is what runs", async () => {
+    await openEditor(planar, "json");
+    await edit(JSON.stringify({ ...planar, part_elevation: 60 }));
+    await act(async () => reads[0]!.resolve(planar));
+    await act(async () => previews[0]!.resolve({} as PreviewSceneResponse));
+    expect(badge()).toBe("Valid, see note");
+    expect(page.textContent).toContain("part_elevation was ignored");
+    await act(async () => button("Replace the text with what runs").click());
+    expect(badge()).toBe("Valid");
+    expect(page.querySelector("textarea")!.value).not.toContain('"part_elevation"');
+  });
+});
+
+describe("a configuration from elsewhere is read by the server first", () => {
+  it("from the saved scenarios", async () => {
+    await openEditor(planar);
+    const select = page.querySelector<HTMLSelectElement>('[aria-label="Load saved custom scenario"]')!;
+    const before = useEditorStore.getState().draft;
+    await act(async () => {
+      select.value = "s1";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(JSON.parse(reads[0]!.sent as string)).toEqual(planar);
+    expect(useEditorStore.getState().draft).toBe(before);
+  });
+
+  it("from a run, with Edit in Scenario Editor", async () => {
+    useEditorStore.setState({ draft: null, entry: null });
+    useGuidanceStore.setState({
+      runData: { log: { config: laserRun } } as unknown as RunResponse,
+      activeScenario: laser.id,
+      scenarios: [{ slug: laser.id, id: laser.id, title: "x", fidelity: "synthetic_image" } as ScenarioDescriptor],
+    });
+    await show(<SetupTab />);
+    await act(async () => button("Edit in Scenario Editor").click());
+    expect(JSON.parse(reads[0]!.sent as string)).toEqual(laserRun);
+    expect(useEditorStore.getState().draft).toBeNull();
+  });
+});
+
+describe("a failure is shown where it was caused", () => {
+  it("in the comparison and in the sweep", async () => {
+    useGuidanceStore.setState({ compareError: ["compare says no"], sweepError: ["sweep says no"] });
+    await show(<ComparePanel />);
+    expect(page.textContent).toContain("compare says no");
+    await show(<SweepPanel />);
+    expect(page.textContent).toContain("sweep says no");
+  });
+
+  it("above the Editor for a failed run", async () => {
+    await openEditor(planar);
+    await act(async () => useGuidanceStore.setState({ error: { source: "editor", messages: ["run says no"] } }));
+    expect(page.textContent).toContain("run says no");
+  });
+});
