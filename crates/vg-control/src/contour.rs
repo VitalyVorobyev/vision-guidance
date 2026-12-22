@@ -127,6 +127,11 @@ impl ContourFollowerController {
         self.safety.latch_stop(reason);
     }
 
+    /// See [`SafetyMonitor::explain_ambiguity`].
+    pub fn explain_ambiguity(&mut self, why: &str) {
+        self.safety.explain_ambiguity(why);
+    }
+
     /// Reset estimator state after an externally verified Tier-3 global recovery.
     pub fn reset_after_recovery(&mut self) {
         self.filter.reinitialize();

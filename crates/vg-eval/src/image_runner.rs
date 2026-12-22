@@ -909,6 +909,9 @@ impl ImageMode {
         }
         self.hint_s_mm = st_outcome.updated_s_mm;
         self.step_overlay = Some(st_outcome.overlay_left);
+        if let Some(why) = st_outcome.ambiguity {
+            self.contour_ctrl.explain_ambiguity(why);
+        }
 
         if st_outcome.diagnostics.watchdog_fault {
             self.last_eih_usable = false;

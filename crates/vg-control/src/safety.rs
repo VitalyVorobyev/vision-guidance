@@ -181,6 +181,7 @@ pub struct SafetyMonitor {
     latched_stop_reason: Option<String>,
     has_seen_healthy: bool,
     in_stale_hold: bool,
+    ambiguity: Option<String>,
     time: TimeGuard,
 }
 
@@ -194,6 +195,7 @@ impl SafetyMonitor {
             latched_stop_reason: None,
             has_seen_healthy: false,
             in_stale_hold: false,
+            ambiguity: None,
             time: TimeGuard::new(),
         }
     }
@@ -205,6 +207,12 @@ impl SafetyMonitor {
         self.has_seen_healthy = false;
         self.in_stale_hold = false;
         self.time.restart();
+    }
+
+    /// What an `Ambiguous` observation means for the caller's sensor. It is added to the reason of
+    /// the hold and of the stop that such observations cause.
+    pub fn explain_ambiguity(&mut self, why: &str) {
+        self.ambiguity = Some(why.to_owned());
     }
 
     /// Clear any transient loss timer (used after acquiring initial seam lock-on).
@@ -300,7 +308,14 @@ impl SafetyMonitor {
 
         let clear_thresh_s = (self.cfg.max_stale_s - self.cfg.stale_clear_margin_s).max(0.0);
         let unhealthy_reason = if !has_payload || !status.is_usable() {
-            Some(format!("observation {status:?}"))
+            let why = self.ambiguity.as_ref();
+            Some(
+                why.filter(|_| status == ObservationStatus::Ambiguous)
+                    .map_or_else(
+                        || format!("observation {status:?}"),
+                        |why| format!("observation {status:?}: {why}"),
+                    ),
+            )
         } else if latest.is_some_and(|env| !(t_sim - env.capture_time_s).is_finite()) {
             // `NaN.max(0.0)` is 0, so without this an unknown age would count as fresh.
             Some("observation has no finite capture time".to_owned())
@@ -607,5 +622,18 @@ mod tests {
         let (status, reason) = mon.check(1.04, Some(&ahead)).unwrap_err();
         assert_eq!(status, ControllerStatus::Hold);
         assert!(reason.contains("ahead of the control clock"), "{reason}");
+    }
+
+    #[test]
+    fn an_ambiguous_observation_is_explained_in_the_hold_and_in_the_stop() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        mon.explain_ambiguity("two readings differ");
+        let reason = |mon: &mut SafetyMonitor, t: f64, status| {
+            mon.check(t, Some(&obs(t, status, Some(1)))).unwrap_err().1
+        };
+        assert!(!reason(&mut mon, 0.0, ObservationStatus::Lost).contains("differ"));
+        assert!(reason(&mut mon, 0.1, ObservationStatus::Ambiguous).contains("differ"));
+        assert!(reason(&mut mon, 0.6, ObservationStatus::Ambiguous).contains("differ"));
+        assert!(mon.latched_stop_reason().unwrap().contains("differ"));
     }
 }
