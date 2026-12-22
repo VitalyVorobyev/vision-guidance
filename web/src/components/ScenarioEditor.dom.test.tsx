@@ -381,26 +381,40 @@ describe("a configuration from elsewhere is read by the server first", () => {
   });
 });
 
+describe("a laser configuration that limits only the rotation", () => {
+  it("has a note until the normal error has a limit too", async () => {
+    const note = "The normal error has no limit";
+    await openEditor({ ...laser, gate: { ...laser.gate, max_yaw_rms_deg: 4.5, max_normal_rms_deg: null } });
+    expect(page.textContent).toContain(note);
+    await act(async () =>
+      useEditorStore.getState().updateDraft((c) => ({ ...c, gate: { ...c.gate, max_normal_rms_deg: 4.5 } })),
+    );
+    expect(page.textContent).not.toContain(note);
+  });
+});
+
 describe("the comparison", () => {
-  it("shows the joint coverage on its scale and a dash for what was not measured", async () => {
-    const run = (summary: object) => ({
-      log: {
-        scenario_id: "x",
-        steps: [],
-        summary: {
-          cross_track_rms_mm: 0,
-          cross_track_max_mm: 0,
-          tracking_coverage_pct: 100,
-          total_wall_time_ms: 1,
-          success: true,
-          uncertainty_coverage_95_pct: 12,
-          ...summary,
-        },
+  const run = (summary: object) => ({
+    log: {
+      scenario_id: "x",
+      steps: [],
+      summary: {
+        cross_track_rms_mm: 0,
+        cross_track_max_mm: 0,
+        tracking_coverage_pct: 100,
+        total_wall_time_ms: 1,
+        success: true,
+        uncertainty_coverage_95_pct: 12,
+        ...summary,
       },
-    });
+    },
+  });
+
+  /** The baseline, candidate and delta cells of the row called `name`. */
+  async function cells(baseline: object, candidate: object, name: string) {
     const compareData = {
-      baseline: run({ nees_mean: 7.657, nees_scale: "chi2_dof6", joint_coverage_95_pct: 99.6 }),
-      candidate: run({ nees_mean: 0.5 }),
+      baseline: run(baseline),
+      candidate: run(candidate),
       comparison: {
         delta_cross_track_rms_mm: 0,
         delta_cross_track_max_mm: 0,
@@ -409,13 +423,28 @@ describe("the comparison", () => {
     } as unknown as ReturnType<typeof useGuidanceStore.getState>["compareData"];
     await act(async () => useGuidanceStore.setState({ compareData, compareError: null }));
     await show(<ComparePanel />);
-    const row = [...page.querySelectorAll("tr")].find((r) => r.textContent!.includes("Mean NEES"))!;
-    expect([...row.querySelectorAll("td")].slice(1).map((c) => c.textContent)).toEqual([
-      "7.66 (ideal 6) / 100%",
+    const row = [...page.querySelectorAll("tr")].find((r) => r.textContent!.startsWith(name));
+    const texts = row && [...row.querySelectorAll("td")].slice(1).map((c) => c.textContent);
+    await act(async () => useGuidanceStore.setState({ compareData: null }));
+    return texts;
+  }
+
+  it("shows the joint coverage on its scale and a dash for what was not measured", async () => {
+    const pose = { nees_mean: 7.657, nees_scale: "chi2_dof6", joint_coverage_95_pct: 99.6 };
+    expect(await cells(pose, { nees_mean: 0.5 }, "Mean NEES")).toEqual([
+      "7.66 (ideal 6) / 99.6%",
       "0.50 (ideal 1) / —",
       "—",
     ]);
-    await act(async () => useGuidanceStore.setState({ compareData: null }));
+  });
+
+  it("names the two angles of a laser run and shows the change of its normal error", async () => {
+    const [a, b] = [{ yaw_rms_deg: 0.047, normal_rms_deg: 0.011 }, { yaw_rms_deg: 47.97, normal_rms_deg: 0.203 }];
+    expect(await cells(a, b, "Rotation About the Normal")).toEqual(["0.047", "47.970", "—"]);
+    expect(await cells(a, b, "Normal Error")).toEqual(["0.011", "0.203", "+0.192"]);
+    expect(await cells(a, { yaw_rms_deg: 1 }, "Normal Error")).toEqual(["0.011", "—", "—"]);
+    expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Yaw RMS")).toEqual(["1.000", "2.000", "—"]);
+    expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Normal Error")).toBeUndefined();
   });
 });
 

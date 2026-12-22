@@ -14,6 +14,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { configNotes } from "../lib/readNotes";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { EditorPreview3D } from "./EditorPreview3D";
@@ -342,6 +343,14 @@ export function ScenarioEditor() {
                     Replace the text with what runs
                   </Button>
                 }
+              />
+            )}
+            {!entry && draft && configNotes(draft).length > 0 && (
+              <ErrorCallout
+                tone="warning"
+                title="One of the two angles has no limit"
+                messages={configNotes(draft)}
+                className="mb-3"
               />
             )}
             {activeSection !== "json" && entry ? (

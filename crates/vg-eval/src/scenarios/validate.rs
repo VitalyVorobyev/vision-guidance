@@ -5,8 +5,26 @@ use vg_core::FidelityTier;
 use vg_sim::Surface3D;
 
 use super::config::ScenarioConfig;
+use crate::runner::{RunnerKind, runner_kind};
 
 impl ScenarioConfig {
+    /// What a reader of a valid configuration may take for something else, one sentence each.
+    #[must_use]
+    pub fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if runner_kind(self) == RunnerKind::Laser
+            && self.gate.max_yaw_rms_deg.is_some()
+            && self.gate.max_normal_rms_deg.is_none()
+        {
+            notes.push(
+                "gate.max_yaw_rms_deg limits the rotation about the surface normal. The normal \
+                 error has no limit; gate.max_normal_rms_deg sets one."
+                    .to_owned(),
+            );
+        }
+        notes
+    }
+
     /// Validate configuration bounds and interval consistency before running or previewing.
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();

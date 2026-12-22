@@ -60,7 +60,7 @@ function uncertaintyText(s: RunSummary): string {
   if (s.nees_mean == null) return "—";
   const expected = s.nees_scale === "chi2_dof6" ? 6 : 1;
   const coverage =
-    s.joint_coverage_95_pct != null ? `${s.joint_coverage_95_pct.toFixed(0)}%` : "—";
+    s.joint_coverage_95_pct != null ? `${s.joint_coverage_95_pct.toFixed(1)}%` : "—";
   return `${s.nees_mean.toFixed(2)} (ideal ${expected}) / ${coverage}`;
 }
 
@@ -106,6 +106,10 @@ export function ComparePanel() {
     const b = compareData.candidate.log.summary;
     const d = compareData.comparison;
     const dYaw = d.delta_yaw_rms_deg;
+    // Only a laser run measures the angle to the surface normal.
+    const laser = a.normal_rms_deg != null || b.normal_rms_deg != null;
+    const dNormal =
+      a.normal_rms_deg != null && b.normal_rms_deg != null ? b.normal_rms_deg - a.normal_rms_deg : null;
     return [
       {
         key: "ct_rms",
@@ -135,22 +139,23 @@ export function ComparePanel() {
       },
       {
         key: "yaw_rms",
-        metric: "Yaw RMS (deg)",
+        metric: laser ? "Rotation About the Normal RMS (deg)" : "Yaw RMS (deg)",
         baseline: a.yaw_rms_deg?.toFixed(3) ?? "—",
         candidate: b.yaw_rms_deg?.toFixed(3) ?? "—",
         delta: dYaw != null ? `${dYaw >= 0 ? "+" : ""}${dYaw.toFixed(3)}` : "—",
         improved:
           dYaw == null ? null : dYaw < -1e-4 ? true : dYaw > 1e-4 ? false : null,
       },
-      ...(a.normal_rms_deg != null || b.normal_rms_deg != null
+      ...(laser
         ? [
             {
               key: "normal_rms",
               metric: "Normal Error RMS (deg)",
               baseline: a.normal_rms_deg?.toFixed(3) ?? "—",
               candidate: b.normal_rms_deg?.toFixed(3) ?? "—",
-              delta: "—",
-              improved: null,
+              delta: dNormal != null ? `${dNormal >= 0 ? "+" : ""}${dNormal.toFixed(3)}` : "—",
+              improved:
+                dNormal == null ? null : dNormal < -1e-4 ? true : dNormal > 1e-4 ? false : null,
             },
           ]
         : []),

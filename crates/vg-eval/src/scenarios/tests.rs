@@ -441,3 +441,25 @@ fn set_point_controller_modes_map_to_guidance_laws_and_keep_their_wire_names() {
         assert_eq!(mode.guidance_law(), law);
     }
 }
+
+#[test]
+fn only_a_laser_configuration_without_a_normal_limit_has_a_note() {
+    for spec in SCENARIOS {
+        assert_eq!(
+            (spec.preset)().notes(),
+            Vec::<String>::new(),
+            "{:?}",
+            spec.id
+        );
+    }
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    cfg.gate.max_normal_rms_deg = None;
+    assert!(
+        cfg.notes()
+            .concat()
+            .contains("The normal error has no limit")
+    );
+    assert_eq!(cfg.validate(), Ok(()));
+    cfg.gate.max_yaw_rms_deg = None;
+    assert_eq!(cfg.notes(), Vec::<String>::new());
+}
