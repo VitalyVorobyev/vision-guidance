@@ -154,14 +154,11 @@ not deliver, and the measurement is worst exactly there. The travel speed is the
 reduced where the curve bends:
 
 $$
-v_t = \frac{v_{\text{nom}}}{1 + c_\kappa\,\lvert\kappa\rvert + u}. \tag{7.6}
+v_t = \frac{v_{\text{nom}}}{1 + c_\kappa\,\lvert\kappa\rvert}. \tag{7.6}
 $$
 
 $c_\kappa$ is a length (`curvature_slowdown_mm`, 20 mm by default, 35 mm in the E4
-scenarios): on a radius equal to $c_\kappa$ the speed is halved. The term $u \ge 0$
-was an additional slow-down from measurement uncertainty, used by the covariance-aware
-policy of chapter 9; that policy was removed after it showed no benefit, and the
-controller now uses $u = 0$.
+scenarios): on a radius equal to $c_\kappa$ the speed is halved.
 
 ### A moving part
 
@@ -207,8 +204,8 @@ let v_world = t_w * v_tangent + obj_ff_vel_world
 
 `bound_mpc` is the optional BoundMPC speed governor (`BoundMpcGovernor` in
 `crates/vg-control/src/governor.rs`, switched off by default). Switched off, it returns
-the nominal speed and the raw lateral error unchanged, and the code is (7.1)–(7.6) with
-$u = 0$. The factor 1000 converts
+the nominal speed and the raw lateral error unchanged, and the code is (7.1)–(7.6).
+The factor 1000 converts
 the curvature from 1/mm to 1/m. `obj_ff_vel_world` and `obj_omega_z` are the velocity
 feedforward of the estimator and are zero without it. The resulting camera twist is
 converted to a flange twist with the assumed hand-eye transform and to joint velocities
@@ -303,9 +300,8 @@ The maximum of 2.75 mm in the closed-loop run is the disturbance itself, seen fo
 few frames it takes to react. A closed loop cannot prevent an error it has not yet
 observed; it bounds how long the error lasts.
 
-The baseline run prints `success=false`. That is a defect of the scenario, not a
-finding: the baseline carries the gate of the closed-loop run (1.0 mm RMS) and can
-never pass it (chapter 14).
+The baseline has no acceptance limit, so its run always prints `success=true`. It is there
+to be compared with, not to pass.
 
 ## Following a seam on a curved surface
 
@@ -397,8 +393,13 @@ as `GrazingRay` when the angle between ray and sheet is below `min_incidence_deg
    plane and transformed to the world with the assumed camera pose at capture time.
 3. **Validity.** The observation is `Lost` if fewer than 24 points are valid or if more
    than 40 % of the detected points were grazing.
-4. **Seam.** The seam is a V-groove, a notch 3.5 mm deep and 11 mm wide in the
-   scenarios. A straight chord is laid through the means of the outer 20 % of the
+   Short stripe fragments and points far from the local median are dropped first: they are
+   usually spatter or reflections.
+4. **Seam.** The scenario states the kind of joint, and each kind has its own fit. A
+   **lap joint** is a step between two parallel sheets: the seam lies at the step, on the
+   lower sheet. A **fillet corner** is the intersection of two straight lines. The basic
+   case is a **V-groove**, a notch 3.5 mm deep and 11 mm wide in the first scenarios. A
+   straight chord is laid through the means of the outer 20 % of the
    profile at either end, which lie on the undisturbed surface. The profile point
    farthest from the chord within the central 60 % is the bottom of the groove; a
    parabola through it and its two neighbours refines the position. The **seam point
@@ -423,7 +424,7 @@ tangent needs motion:
   $\mathbf{t}$, smoothed in the same way.
 - **Sign.** A cross product has two possible signs, and a normal that flips sends the
   camera to the other side of the surface. The sign is chosen to agree with the
-  previous normal (with $+\hat{\mathbf{z}}$ for the first frame).
+  previous normal (with the direction towards the camera for the first frame).
 
 ### The six-degree-of-freedom law
 
@@ -447,17 +448,18 @@ $$
 with $\theta\mathbf{u}$ from $\mathbf{R}^{\top}\mathbf{R}^{*}$ and the desired
 orientation "optical axis along $-\mathbf{n}$, image $x$ along $\mathbf{t}$". Both
 velocities are clamped (0.14 m/s and 0.75 rad/s). The structure is that of (7.3) with
-the two feedback directions merged; there is no curvature feedforward and no speed
-scheduling.
+the two feedback directions merged; there is no curvature feedforward. The travel speed is
+constant, or, as an option, inversely proportional to the measured cross-section of the
+groove, so that a wider gap is passed more slowly.
 
 One detail is specific to the look-ahead of the laser. The stripe lies 18 mm ahead of
 the camera, so the newest measurement describes a place the camera has not reached. The
-controller keeps the last 80 seam samples and uses the one **nearest to the point under
-the camera** as reference:
+controller keeps the last 120 seam samples and uses the place on them **nearest to the
+point under the camera** as reference. Shortened, for a tool on the camera axis:
 
 ```rust
 let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.desired_standoff_m;
-let (ref_pt, t_ref, n_ref) = self.query_nearest_seam_frame(approx_surf_pt);
+let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
 let p_desired = ref_pt + n_ref * self.cfg.desired_standoff_m;
 let e_pos = p_desired - cam_pos_w;
 let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
@@ -465,13 +467,14 @@ let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 
 ### The simulated surface
 
-`crates/vg-sim/src/surface.rs` provides two surfaces with a V-groove seam: a plane
-tilted by 9° and −10°, and a cylindrical panel of 280 mm radius rolled by 8°.
+`crates/vg-sim/src/surface.rs` provides surfaces with a V-groove seam, among them a plane
+tilted by 9° and −10° and a cylindrical panel of 280 mm radius rolled by 8°, and two more
+joints: a lap joint and a fillet corner.
 `render_laser_stripe_image` intersects the **true** laser plane with the surface
 (bisection along each cross-seam line), projects the intersection through the true
 camera and draws a Gaussian stripe of $\sigma = 1.25$ px on a dark image with noise.
-The image contains the stripe and nothing else: no ambient light, no surface texture,
-no speckle, no secondary reflections.
+The image contains the stripe and nothing else: no ambient light, no surface texture and
+no speckle. One scenario adds spatter and a ghost reflection.
 
 ## Showcase: seam following with a laser
 
@@ -481,23 +484,14 @@ vg-cli run e5_curved_surface_seam
 vg-cli run e5_laser_calib_mismatch
 ```
 
-```text
-scenario=e5_tilted_plane_laser ... success=true
-  cross_track: rms=0.0096mm ... max=0.0195mm | yaw: rms=0.0101deg max=0.0267deg | standoff_rms=0.0367mm
-scenario=e5_curved_surface_seam ... success=true
-  cross_track: rms=0.0201mm ... max=0.0653mm | yaw: rms=1.6059deg max=2.9157deg | standoff_rms=0.2542mm
-scenario=e5_laser_calib_mismatch ... success=true
-  cross_track: rms=0.0542mm ... max=0.2140mm | yaw: rms=0.2334deg max=0.5196deg | standoff_rms=14.7988mm
-```
-
 In these runs the column "yaw" holds the angle between the camera's viewing direction
 and the true surface normal. (Tier B, seeds 501, 502 and 503, one run each.)
 
 | Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS |
 |---|---:|---:|---:|
 | Tilted plane | 0.010 mm | 0.037 mm | 0.01° |
-| Cylinder, $R = 280$ mm | 0.020 mm | 0.254 mm | 1.61° |
-| Tilted plane, wrong laser plane | 0.054 mm | 14.799 mm | 0.23° |
+| Cylinder, $R = 280$ mm | 0.011 mm | 0.379 mm | 1.62° |
+| Tilted plane, wrong laser plane | 3.507 mm | **17.993 mm** | 0.20° |
 
 On the plane the camera holds seam, height and tilt to hundredths of a millimetre and
 of a degree. On the cylinder the stand-off and tilt errors are larger: the normal is
@@ -505,41 +499,56 @@ estimated from a 14 mm baseline and smoothed, so on a surface whose normal turns
 continuously the estimate lags, and there is no feedforward for it.
 
 **The third row is the lesson of this section.** The true laser plane is tilted by 1.5°
-and shifted by 2.2 mm relative to the assumed one. The seam is still followed to
-0.05 mm, and the camera still looks along the surface normal. But it flies 14.8 mm
-(RMS; 15.96 mm at the end of the run) from the intended stand-off, and nothing in the
+and shifted by 2.2 mm relative to the assumed one. The camera still looks along the
+surface normal, but it flies 18 mm from the intended stand-off, and nothing in the
 loop reports it: the controller believes its triangulated depth. Equation (7.9)
 predicts the size. An offset error $\delta d$ changes the depth by
 $\delta d/\lvert\mathbf{n}\cdot\mathbf{r}\rvert = 2.2/0.616 = 3.6$ mm; a rotation of
 the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf{r}$ by
 about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
-= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm, which is
-the size of the measured error. (The direction of each contribution was not checked
-separately.)
+= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm, close to the
+measured error.
 
 This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
 a feedback loop removes errors it can observe, and a calibration error along the
-measuring direction is not one of them. The gate of this scenario is set loosely (6 mm
-cross-track RMS) and does not test the stand-off; "success=true" here means that the
-run completed, not that 14.8 mm is acceptable.
+measuring direction is not one of them. The scenario has a stand-off limit of 1 mm and
+prints `success=false`. That is its purpose: it shows an error the loop cannot see.
+
+**A second sensor sees it.** In `e5_cross_sensor_calib_watchdog` the triangulated stripe is
+projected into the overhead camera and compared with the stripe seen there. With the wrong
+laser plane the two differ by 5.24 px (median), with the correct one by 0.39 px, and the
+controller stops after three readings above 3 px. (Tier B, seed 511, one run.)
+
+### Other joints, and finding the seam
+
+| Scenario | What it adds | Cross-track RMS | Stand-off RMS |
+|---|---|---:|---:|
+| `e5_lap_joint_laser` | 3.2 mm lap step | 0.061 mm | 0.042 mm |
+| `e5_fillet_corner_laser` | fillet corner of 95° | 0.023 mm | 0.015 mm |
+| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.326 mm | 0.054 mm |
+| `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.675 mm | 0.089 mm |
+| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.381 mm | 0.031 mm |
+| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 1.396 mm | 0.467 mm |
+
+(Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
+limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
+equation (7.7) says.
 
 ### In the Studio
 
 - An **E4** scenario in the **Studio** workspace: the 3D scene shows the outline, the
   planned path and the camera path; the timeline shows **Cross-track error** and
-  **Yaw error** with the gate as a reference line. In the *Perturb* tab, change the
-  step disturbance and run again. The *Control* tab switches between closed loop and
-  the open-loop baseline; the **Compare** workspace overlays both.
+  **Yaw error** with the gate as a reference line. In the *Setup* tab, change the step
+  disturbance under *Perturbations* and run again. *Control* switches between closed loop
+  and the open-loop baseline; the **Compare** workspace overlays both.
 - An **E5** scenario: the camera view shows the stripe with the detected seam point,
-  the 3D scene the triangulated profile at each step and the estimated normal. On the
-  E5 scenarios the *Perturb* controls for a dropout window and for a disturbance of
-  the part have **no effect**: the laser runner reads neither (chapter 14).
+  the 3D scene the triangulated profile at each step and the estimated normal.
 
 ## Limitations and failure modes
 
-- **Simulation at tiers A and B, one seed per result.** The E5 rows in particular are
-  single runs on a rendered stripe without ambient light, texture, speckle or
-  inter-reflection. Real laser stripes on metal are dominated by exactly those effects.
+- **Simulation at tiers A and B, one seed per result.** The E5 rows in particular are single
+  runs on a rendered stripe without ambient light, texture or speckle. Real laser stripes on
+  metal are dominated by exactly those effects.
 - **Height on a plane is not measured.** The planar law holds the *believed* height
   above the *assumed* table.
 - **Proportional feedback only.** There is no integral action. A constant disturbance,
@@ -547,22 +556,25 @@ run completed, not that 14.8 mm is acceptable.
   of chapter 8 supplies the feedforward.
 - **Curvature feedforward uses the measured curvature**, a second derivative of a
   measured curve, estimated over a 6 mm window. It is noisy, and on the kidney outline
-  the heading error (2.9° RMS in E4) is much larger than on a straight line (0.74°).
+  the heading error (3.0° RMS in E4) is much larger than on a straight line (0.74°).
 - **No look-ahead on the plane.** The planar controller reacts to the curvature under
   the camera. It does not slow down *before* a corner.
 - **Sharp corners are not handled.** At a true corner the curvature is unbounded, the
   tracker's smoother rounds it, and the law cuts it. No scenario contains a path that
   must stop and turn.
-- **The camera is the controlled point.** No tool offset is modelled.
-- **The seam detector assumes a V-groove** deeper than the noise and centred within
-  the middle 60 % of the stripe. A butt joint without a gap, a lap joint or a groove
-  near the image edge would need a different detector.
+- **On the plane the camera is the controlled point.** No tool offset is modelled there. The
+  seam controller can hold a point that trails the laser line.
+- **The seam detector must be told the kind of joint**, and expects the seam near the middle
+  of the stripe. A butt joint without a gap leaves no mark in the profile and is not found.
+- **The end of the seam is not detected.**
+- **Most runs start on the seam.** Except in the two search scenarios the start pose comes from
+  the true seam, and the stripe image has at most 2 grey levels of noise.
 - **The surface frame needs motion.** For the first 14 mm the tangent is a guess. A
   seam that turns sharply relative to the 14 mm baseline is followed with a lag.
 - **The normal's sign is kept by continuity only.** No scenario shows a flip (the runs
   above report none), but nothing other than continuity prevents one.
-- **A wrong laser plane is invisible to the loop** (14.8 mm above).
-- **The E5 scenarios accept dropout and disturbance settings and ignore them.**
+- **A wrong laser plane is invisible to the loop** (18 mm above) unless a second camera
+  checks it. The reported uncertainty does not contain it either.
 
 ## References
 
@@ -576,8 +588,8 @@ path following include eTaSL/eTC (Aertbeliën and De Schutter 2014) and BoundMPC
 (2025); recent industrial seam and surface-scanning work includes TAWP (2026) and
 curvature-adaptive freeform scanning (2026). Full entries in
 [chapter 15](ch15-references.md). Project documents:
-`docs/dev/adr/0003-visual-control-and-safety-policy.md` and the E5 section of
-`docs/dev/status.md`.
+`docs/dev/adr/0003-visual-control-and-safety-policy.md` and
+`docs/dev/results/laser-seam.md`.
 
 ## Exercises
 
