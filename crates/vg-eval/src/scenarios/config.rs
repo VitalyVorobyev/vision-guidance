@@ -138,8 +138,12 @@ pub struct AcceptanceGate {
     pub max_cross_track_rms_mm: Option<f64>,
     /// Maximum acceptable final position error (mm) for setpoint tasks.
     pub max_final_pos_mm: Option<f64>,
-    /// Maximum acceptable yaw / normal orientation RMS (deg).
+    /// Maximum acceptable yaw RMS (deg): the rotation about the path normal.
     pub max_yaw_rms_deg: Option<f64>,
+    /// Maximum acceptable RMS angle between the tool axis and the surface normal (deg), for 3D
+    /// laser surface following.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_normal_rms_deg: Option<f64>,
     /// Maximum acceptable stand-off RMS (mm) for 3D laser surface following.
     #[serde(default)]
     pub max_standoff_rms_mm: Option<f64>,
@@ -166,6 +170,7 @@ impl AcceptanceGate {
         max_cross_track_rms_mm: None,
         max_final_pos_mm: None,
         max_yaw_rms_deg: None,
+        max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
@@ -188,6 +193,9 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.max_yaw_rms_deg {
             out.push(format!("Orientation RMS ≤ {}°", fmt_num(v)));
+        }
+        if let Some(v) = self.max_normal_rms_deg {
+            out.push(format!("Normal error RMS ≤ {}°", fmt_num(v)));
         }
         if let Some(v) = self.min_progress_frac {
             out.push(format!("Path progress ≥ {} %", fmt_num(100.0 * v)));

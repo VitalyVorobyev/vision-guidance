@@ -250,6 +250,7 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<(Regressi
             s.uncertainty_coverage_95_pct,
         );
         insert_opt(&mut metrics, "lock_time_s", s.laser.lock_time_s);
+        insert_opt(&mut metrics, "normal_rms_deg", s.laser.normal_rms_deg);
     }
     let case = RegressionCase {
         id: id.slug().to_owned(),

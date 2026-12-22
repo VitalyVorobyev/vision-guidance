@@ -1091,6 +1091,10 @@ pub struct LaserStepExt {
     /// stripe. That is no evidence of a good calibration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cross_sensor_unevaluated: bool,
+    /// Angle between the tool axis and the true surface normal (deg, unsigned). The rotation
+    /// about the normal is [`TaskError::yaw_deg`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_err_deg: Option<f64>,
 }
 
 /// Aggregated metrics across a complete experiment run.
@@ -1207,6 +1211,10 @@ pub struct LaserSummaryExt {
     /// Fraction of the watchdog's readings that it could judge. Absent without a watchdog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_sensor_evaluated_frac: Option<f64>,
+    /// RMS angle between the tool axis and the true surface normal, over the steps of the other
+    /// error metrics (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_rms_deg: Option<f64>,
 }
 
 /// Complete, replayable experiment log emitted by `vg-eval`.
@@ -1323,6 +1331,7 @@ mod tests {
                     commanded_feed_mm_s: Some(20.0),
                     cross_sensor_residual_px: Some(0.5),
                     cross_sensor_unevaluated: true,
+                    normal_err_deg: Some(0.25),
                 },
                 object_pose: None,
                 timing: TimingStepExt::default(),
@@ -1366,6 +1375,7 @@ mod tests {
                     lock_time_s: Some(2.5),
                     cross_sensor_residual_px: Some(0.75),
                     cross_sensor_evaluated_frac: Some(0.5),
+                    normal_rms_deg: Some(0.35),
                 },
                 timing: TimingSummaryExt::default(),
                 success: true,
@@ -1385,12 +1395,12 @@ mod tests {
         assert!(json.contains(concat!(
             r#""profile_3d_world_m":[[0.1,0.2,0.3]],"estimated_normal_world":[0.0,0.0,1.0],"#,
             r#""groove_area_mm2":12.5,"commanded_feed_mm_s":20.0,"cross_sensor_residual_px":0.5,"#,
-            r#""cross_sensor_unevaluated":true}],"#,
+            r#""cross_sensor_unevaluated":true,"normal_err_deg":0.25}],"#,
             r#""summary""#
         )));
         assert!(json.contains(concat!(
             r#""hold_fraction":0.0,"lock_time_s":2.5,"cross_sensor_residual_px":0.75,"#,
-            r#""cross_sensor_evaluated_frac":0.5,"#,
+            r#""cross_sensor_evaluated_frac":0.5,"normal_rms_deg":0.35,"#,
             r#""success":true"#
         )));
 

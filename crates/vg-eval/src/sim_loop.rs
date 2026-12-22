@@ -491,6 +491,8 @@ pub(crate) struct StepExtras {
     pub cross_sensor_residual_px: Option<f64>,
     /// The cross-sensor watchdog could not judge this frame.
     pub cross_sensor_unevaluated: bool,
+    /// Angle between the tool axis and the true surface normal (deg).
+    pub normal_err_deg: Option<f64>,
     /// G7 object-follow record.
     pub object_pose: Option<vg_core::ObjectPoseStep>,
 }
@@ -510,6 +512,7 @@ impl StepExtras {
             commanded_feed_mm_s: None,
             cross_sensor_residual_px: None,
             cross_sensor_unevaluated: false,
+            normal_err_deg: None,
             object_pose: None,
         }
     }
@@ -585,6 +588,7 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
             commanded_feed_mm_s: e.commanded_feed_mm_s,
             cross_sensor_residual_px: e.cross_sensor_residual_px,
             cross_sensor_unevaluated: e.cross_sensor_unevaluated,
+            normal_err_deg: e.normal_err_deg,
         },
         object_pose: e.object_pose,
         timing: TimingStepExt {

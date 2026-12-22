@@ -364,7 +364,7 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     // Extra pass conditions enforced by the runners on top of the generic gate.
     if runner_kind(cfg) == RunnerKind::Laser && !cfg.gate.expect_stopped {
         if let Some(item) = out.iter_mut().find(|s| s.starts_with("Orientation RMS")) {
-            *item = item.replace("Orientation RMS", "Normal error RMS");
+            *item = item.replace("Orientation RMS", "Rotation about the normal RMS");
         }
         out.push("Estimated surface normal never flips sign".to_owned());
     }

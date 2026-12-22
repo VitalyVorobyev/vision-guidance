@@ -430,6 +430,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 commanded_feed_mm_s: None,
                 cross_sensor_residual_px: None,
                 cross_sensor_unevaluated: false,
+                normal_err_deg: None,
                 object_pose: None,
             },
         ));
@@ -548,6 +549,7 @@ pub fn write_synthetic_replay_dataset(
             max_cross_track_rms_mm: Some(1.0),
             max_final_pos_mm: None,
             max_yaw_rms_deg: None,
+            max_normal_rms_deg: None,
             max_standoff_rms_mm: None,
             expect_stopped: false,
             min_progress_frac: None,
