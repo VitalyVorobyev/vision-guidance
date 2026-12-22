@@ -209,10 +209,10 @@ cargo test --release -p vg-eval --test contour_covariance -- --nocapture
 ```text
 E4 nominal: nees=0.031 lat_cov95=100.0% ct_rms=0.476mm
 E4 calibrated mismatch: nees=0.181 cov95=100.0%
-E4 specular_glare T1: nees=0.804 lat_cov95=94.7% ct_rms=0.726mm
 ```
 
-(Abridged. Tier B, seeds 401, 401 and 505, one run each.)
+(Abridged. Tier B, seed 401, one run each. The test also runs the glare scenario discussed
+below.)
 
 ![Scatter chart of the lateral measurement error of each of 90 camera frames against time. All points lie within plus or minus 0.07 mm of zero. A shaded band from minus 0.668 to plus 0.668 mm marks the reported 95 percent interval, about ten times wider than the scatter.](figures/sigma.svg)
 

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Unit tests of the document check (``scripts/check_docs.py``).
+
+Run: ``python3 -m unittest discover -s scripts -p 'test_*.py'`` (standard library only).
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_docs as docs  # noqa: E402
+
+
+class ProcessNotes(unittest.TestCase):
+    def test_finds_every_kind(self):
+        for text, note in [
+            ("fixed in H42.", "H42"),
+            ("the filter (`F9`)", "F9"),
+            ("open problem Q3a", "Q3a"),
+            ("since milestone M2", "M2"),
+            ("see SIM-0010", "SIM-0010"),
+            ("after LIT-009", "LIT-009"),
+            ("added in PR #5", "PR #5"),
+            ("closed (#141)", "#141"),
+            ("https://github.com/a/b/issues/7", "/issues/7"),
+            ("measured 2026-12-22", "2026-12-22"),
+            ("in Phase 4b", "Phase 4b"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(docs.process_notes(text), [note])
+
+    def test_ignores_technical_names(self):
+        for text in [
+            "scenarios E0 to E6, G1, G7 and G8",
+            "the study `l1_clutter`, L1",
+            "Connectivity::C8",
+            "a 12-core Apple M4 or M4 Pro",
+            "Fresnel reflectance F0",
+            "ADR 0012, EMVA 1288, UR5e, i.MX95",
+            "colour #191919 and &#39;",
+            "page 2026-1",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(docs.process_notes(text), [])
+
+
+class RustComments(unittest.TestCase):
+    def test_reads_comments_only(self):
+        source = 'let h = "H42";\nlet x = 1; // see H42\n/// Doc of F7.\nlet u = "http://a/F9";\n'
+        self.assertEqual(docs.rust_comment_notes(source), [(2, "H42"), (3, "F7")])
+
+    def test_allowance_only_shrinks(self):
+        over, lower = docs.compare_with_allowance({"a": 3, "b": 1, "new": 1}, {"a": 2, "b": 4})
+        self.assertEqual([line.split(":")[0] for line in over], ["a", "new"])
+        self.assertEqual([line.split(":")[0] for line in lower], ["b"])
+
+
+class Links(unittest.TestCase):
+    def test_skips_code(self):
+        source = "[a](x.md) `[b](y.md)`\n```\n[c](z.md)\n```\n[d]: w.md\n<img src=\"p.png\">\n"
+        self.assertEqual(docs.markdown_links(source), [(1, "x.md"), (5, "w.md"), (6, "p.png")])
+
+    def test_relative_targets(self):
+        self.assertTrue(docs.is_relative("../a.md#b"))
+        for target in ["https://a.b", "mailto:a@b.c", "#top", "//cdn"]:
+            self.assertFalse(docs.is_relative(target), target)
+
+    def test_reports_missing_files_only(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(docs, "ROOT", Path(root)):
+            (Path(root) / "docs").mkdir()
+            (Path(root) / "docs/a.md").write_text(
+                "[ok](../b.md#x) [folder](../docs/) [bad](c.md)\n", encoding="utf-8"
+            )
+            (Path(root) / "b.md").write_text("b\n", encoding="utf-8")
+            problems = docs.broken_links(["b.md", "docs/a.md"])
+        self.assertEqual(problems, ["docs/a.md:1: broken link: c.md"])
+
+
+class Budget(unittest.TestCase):
+    def test_counts_words(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(docs, "ROOT", Path(root)):
+            (Path(root) / "a.md").write_text("one two three\n", encoding="utf-8")
+            self.assertEqual(docs.budget_problems({"a.md": 3}), [])
+            self.assertEqual(docs.budget_problems({"a.md": 2}), ["a.md: 3 words, budget 2"])
+
+
+if __name__ == "__main__":
+    unittest.main()
