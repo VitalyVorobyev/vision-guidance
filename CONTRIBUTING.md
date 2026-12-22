@@ -18,37 +18,38 @@ All work lands on `main` via focused, reviewable pull requests merged one by one
 
 ## Quality Gates
 
-Every PR must pass the jobs of [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the same commands locally before opening it.
+Every PR must pass the jobs of [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the same commands locally before opening it. A pull request that changes documents only skips the Rust jobs (`rust-tests`, `regress`, `whole-study`); `scripts/ci_docs_only.py` lists what counts as a document, and any other path runs everything. The final job `rust` ("Rust check, clippy, test") passes only if each of the three succeeded or was skipped for that reason; branch protection requires it.
 
-**Rust (job `rust`)**
+**Rust (job `rust-tests`)**
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-python3 scripts/build_workpiece_models.py --check        # tracking models are current
-python3 -m unittest discover -s scripts -p 'test_*.py'   # mesh importer core
 ```
 
-`--locked` makes a stale `Cargo.lock` an error, as in CI. The job also fails if anything under `assets/privatepieces/` is tracked by git (local workpieces are never committed).
+CI runs the same tests with `cargo nextest run --workspace --locked` (tests of different binaries side by side, about half the time; `.config/nextest.toml`) and the documentation tests with `cargo test --doc`. `--locked` makes a stale `Cargo.lock` an error, as in CI. The job also fails if anything under `assets/privatepieces/` is tracked by git (local workpieces are never committed).
 
-**Performance-regression set and whole-study tests (job `regress`, release build, slow)**
+**Performance-regression set and whole-study tests (jobs `regress` and `whole-study`, release build, slow)**
 
 ```bash
 cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
-cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates \
+cargo test --release --locked --workspace -- --ignored \
+  --skip every_preset_reproduces_its_golden_log_hash --skip stereo_glare_win_rates \
   --skip mesh_render::tests::timing --skip mesh_render::tests::photometric_timing \
   --skip mesh_render::tests::write_example_pngs
 ```
 
-`regress --check` runs the gate of every preset and the fixed-seed pose-reach Monte Carlo cases and compares them with `crates/vg-eval/regression/baseline.json`; re-bless with `regress --bless` only when a change is intended, and explain it in the family's file in `docs/dev/results/`. The `--ignored` run holds the whole-study tests. Four ignored tests are left out of CI and stay runnable locally: `stereo_glare_win_rates` (the multi-seed, print-only study in `seed_studies`), the mesh renderer's `timing` and `photometric_timing` (a wall-clock assertion on a shared runner is not a correctness gate) and `write_example_pngs` (writes example images). Run one with, for example, `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
+`regress --check` runs every preset once and the fixed-seed pose-reach Monte Carlo cases. It compares gates and metrics with `crates/vg-eval/regression/baseline.json` and the hash of every preset's log with `crates/vg-eval/tests/golden/log_hashes.json`. The CI job `regress` runs it in two shards (`--shard 1/2`, `--shard 2/2`), each case in exactly one of them.
 
-**Golden log hashes.** `crates/vg-eval/tests/golden_logs.rs` (part of the `--ignored` run) compares a hash of every preset's log with `tests/golden/log_hashes.json`. Floating-point results differ between platforms, so the file is keyed by `<arch>-<os>` and has `aarch64-macos` and `x86_64-linux`. A change that moves a preset must update both, or CI fails:
+The `--ignored` run holds the whole-study tests. The CI job `whole-study` runs it in two parts: the tests named in `LONG_TESTS` in `ci.yml`, and every other one; the second part also repeats the golden frame test of `vg-sim` in the release build. The five skipped tests stay runnable locally: `every_preset_reproduces_its_golden_log_hash` (the hash comparison that `regress --check` already makes), `stereo_glare_win_rates` (the multi-seed, print-only study in `seed_studies`), the mesh renderer's `timing` and `photometric_timing` (a wall-clock assertion on a shared runner is not a correctness gate) and `write_example_pngs` (writes example images). Run one with, for example, `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
 
-- macOS: `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`.
-- Linux: run the same command there, or copy the new values from the "Golden hashes" step of the failed CI run.
+**Re-blessing.** Only when a change is intended; explain it in the family's file in `docs/dev/results/`. `vg-cli regress --bless` rewrites the baseline and the golden hashes of the platform it runs on. Floating-point results differ between platforms, so the hash file is keyed by `<arch>-<os>` and has `aarch64-macos` and `x86_64-linux`. A change that moves a preset must update both, or CI fails:
 
-On any other platform the test prints that it skips.
+- macOS: `regress --bless`, or only the hashes with `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`.
+- Linux: run the same there, or copy the values that the failed `regress` jobs print under "measured hashes" (each shard prints its own presets).
+
+On any other platform the comparison prints that it skips. `tests/regression_baseline.rs` lists the presets that fail their gate by design; a baseline with any other failing case fails `cargo test`.
 
 **Web Studio (job `web`)**, when `web/` changes:
 
@@ -58,11 +59,13 @@ cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && 
 
 `bun run test:e2e` (a browser smoke test of the Studio) is not in CI; run it locally after Studio changes (it needs `cargo build --release -p vg-server`, `bun run build` and Playwright's Chromium; backlog `C3`).
 
-**ML sidecar and simulation ledger (job `ml`)**
+**ML sidecar, simulation ledger and Python scripts (job `ml`)**
 
 ```bash
 uv run --project ml --locked --with pytest --with httpx pytest ml/tests
 python3 scripts/sim_ledger.py --check
+python3 scripts/build_workpiece_models.py --check        # tracking models are current
+python3 -m unittest discover -s scripts -p 'test_*.py'   # mesh importer core, CI path rules
 ```
 
 The pytest run includes the ledger check (`ml/tests/test_sim_and_literature.py`); run `python3 scripts/sim_ledger.py --render` first after editing `docs/dev/sim-memory.jsonl`. No model is downloaded and no credentials are needed.

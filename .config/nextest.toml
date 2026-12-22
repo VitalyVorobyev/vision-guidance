@@ -1,0 +1,9 @@
+# CI runs the test suite with cargo-nextest, which runs tests of all binaries side by side.
+
+# The longest tests start first, so that none of them runs alone at the end.
+[[profile.default.overrides]]
+filter = '''
+  test(=lit_and_overlap_frozen_learned_priors_replay_and_reproduce_recorded_results)
+  | test(=photometric_metallic_glare_and_cross_polarized_are_deterministic_and_safe)
+'''
+priority = 100
