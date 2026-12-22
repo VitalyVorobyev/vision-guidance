@@ -30,6 +30,7 @@ use std::collections::VecDeque;
 use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
+use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
     CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, ObservationEnvelope,
     ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RobotCommand,
@@ -154,8 +155,15 @@ fn interpolate_q_history(
     fallback.to_vec()
 }
 
-/// Observation status as the controller sees it at `t_sim`: a usable observation older
-/// than `max_stale_s` is reported [`ObservationStatus::Stale`].
+/// Whether the controllers accept the age of a frame stamped `stamp_s` at `t_sim`: at most
+/// `max_stale_s` old, and at most [`MAX_CAPTURE_LEAD_S`] ahead of the control clock.
+pub(crate) fn age_is_accepted(t_sim: f64, stamp_s: f64, max_stale_s: f64) -> bool {
+    let age_s = t_sim - stamp_s;
+    age_s <= max_stale_s + 1e-9 && age_s >= -MAX_CAPTURE_LEAD_S - 1e-9
+}
+
+/// Observation status as the controller sees it at `t_sim`: a usable observation whose age it
+/// does not accept ([`age_is_accepted`]) is reported [`ObservationStatus::Stale`].
 pub(crate) fn effective_obs_status<T>(
     t_sim: f64,
     env: &ObservationEnvelope<T>,
@@ -163,10 +171,10 @@ pub(crate) fn effective_obs_status<T>(
 ) -> ObservationStatus {
     if !env.status.is_usable() {
         env.status
-    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9 {
-        ObservationStatus::Stale
-    } else {
+    } else if age_is_accepted(t_sim, env.capture_time_s, max_stale_s) {
         env.status
+    } else {
+        ObservationStatus::Stale
     }
 }
 
@@ -204,7 +212,8 @@ pub(crate) fn lost_summary() -> ObservationSummary {
     }
 }
 
-/// Sequence, effective status, age and quality of `env` at `t_sim`; the payload-specific
+/// Sequence, effective status, age (negative for a frame stamped ahead of the control clock)
+/// and quality of `env` at `t_sim`; the payload-specific
 /// fields are left empty for the mode to fill. `None` gives [`lost_summary`].
 #[must_use]
 pub(crate) fn base_summary<T>(
@@ -216,7 +225,7 @@ pub(crate) fn base_summary<T>(
         Some(env) => ObservationSummary {
             seq: Some(env.seq),
             status: effective_obs_status(t_sim, env, max_stale_s),
-            age_ms: (t_sim - env.capture_time_s).max(0.0) * 1000.0,
+            age_ms: (t_sim - env.capture_time_s) * 1000.0,
             quality: env.quality,
             ..lost_summary()
         },
@@ -784,4 +793,34 @@ pub(crate) fn run_loop<M: LoopMode>(
         steps.push(record);
     }
     mode.finish(k, steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_from_the_future_is_logged_as_such() {
+        let env = |capture_time_s| ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s,
+            arrival_time_s: capture_time_s,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: vg_core::ObservationTimings::default(),
+            payload: Some(()),
+        };
+        let at_1s = |capture_time_s| base_summary(1.0, Some(&env(capture_time_s)), 0.25);
+        // Within the clock tolerance of the controllers: usable, 30 ms ahead.
+        let ahead = at_1s(1.03);
+        assert_eq!(ahead.status, ObservationStatus::Valid);
+        assert!((ahead.age_ms + 30.0).abs() < 1e-9, "{}", ahead.age_ms);
+        // Beyond it the controllers refuse the frame, and the log says so.
+        assert_eq!(at_1s(1.5).status, ObservationStatus::Stale);
+        assert_eq!(at_1s(0.9).status, ObservationStatus::Valid);
+        assert_eq!(at_1s(0.7).status, ObservationStatus::Stale);
+    }
 }
