@@ -17,6 +17,7 @@ const fn seam_gate(cross_track_mm: f64, normal_deg: f64, standoff_mm: f64) -> Ac
         expect_stopped: false,
         min_progress_frac: Some(0.4),
         min_watchdog_evaluated_frac: None,
+        expect_calibration_fault: false,
     }
 }
 
@@ -173,6 +174,7 @@ pub(crate) fn cross_sensor_calib_watchdog() -> ScenarioConfig {
         // Every reading: the overhead view of this cell shows the whole panel and no arm, so
         // nothing can hide the stripe.
         min_watchdog_evaluated_frac: Some(1.0),
+        expect_calibration_fault: true,
         ..STOP_GATE
     };
     cfg

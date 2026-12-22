@@ -154,6 +154,10 @@ pub struct AcceptanceGate {
     /// watchdog that sees no stripe cannot pass as a healthy one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_watchdog_evaluated_frac: Option<f64>,
+    /// Require a calibration watchdog to report a fault. Lost observations stop the robot too, so
+    /// a stop alone does not show that the watchdog found the fault.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expect_calibration_fault: bool,
 }
 
 impl AcceptanceGate {
@@ -166,6 +170,7 @@ impl AcceptanceGate {
         expect_stopped: false,
         min_progress_frac: None,
         min_watchdog_evaluated_frac: None,
+        expect_calibration_fault: false,
     };
 
     /// Human-readable pass criteria, one line per active threshold.
@@ -192,6 +197,9 @@ impl AcceptanceGate {
                 "Watchdog can judge ≥ {:.0} % of its readings",
                 100.0 * v
             ));
+        }
+        if self.expect_calibration_fault {
+            out.push("Watchdog reports a calibration fault".to_owned());
         }
         if self.expect_stopped {
             out.push("Controller latches a safe stop before the run ends".to_owned());

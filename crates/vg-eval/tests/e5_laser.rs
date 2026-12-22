@@ -343,6 +343,17 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
         Some(1.0)
     );
 
+    // The same run with the right calibration: lost frames stop the robot, the watchdog does not.
+    let mut lost = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
+    lost.laser_mismatch = Default::default();
+    lost.timing.dropout_windows = vec![(1.0, 2.8)];
+    let summary = run_laser_scenario(&lost).unwrap().log.summary;
+    assert!(!summary.success);
+    assert_eq!(
+        summary.failure_reasons,
+        ["no watchdog reported a calibration fault"]
+    );
+
     // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
     let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     nom_cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;

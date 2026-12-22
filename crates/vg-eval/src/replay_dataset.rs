@@ -552,6 +552,7 @@ pub fn write_synthetic_replay_dataset(
             expect_stopped: false,
             min_progress_frac: None,
             min_watchdog_evaluated_frac: None,
+            expect_calibration_fault: false,
         },
         frames: entries,
     };

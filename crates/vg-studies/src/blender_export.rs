@@ -294,6 +294,7 @@ pub fn export_blender_trajectory(
         expect_stopped: false,
         min_progress_frac: None,
         min_watchdog_evaluated_frac: None,
+        expect_calibration_fault: false,
     };
 
     let manifest_lit = ReplayDatasetManifest {
