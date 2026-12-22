@@ -14,6 +14,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Fixed (critical review, 2026-12)
 
+- **Wrist stereo on closed contours (`H50`).** The tracker could jump to the opposite side of the part and stop. The published result under glare (0.015 mm) came from such stopped runs and is withdrawn. After the fix wrist stereo follows the edge with 0.031 mm against 0.701 mm for one camera (30 of 30 seeds of one scene).
 - **Safety holes in the controllers (`H29`–`H34`).** A latched stop is honoured while the contour delay filter coasts. A non-finite observation, twist or joint position gives a zero `Hold` command instead of NaN joint velocities. Seam acquisition times out per phase on elapsed time and ignores stale frames. The field-of-view governor acts on saturated and singular commands. The cross-sensor watchdog no longer reads "no stripe seen" as healthy. The laser seam sigma includes the hand-eye rotation over the camera distance. Only laser NEES and coverage move (e.g. `e5_variable_gap_adaptive_speed` coverage 29.8 % → 65.5 %, `e5_spatter_and_moving_seam` 72.2 % → 97.2 %); every tracking error and gate is unchanged ([table](docs/dev/results/laser-seam.md)).
 
 - **Evidence integrity (`H35`–`H39`).**

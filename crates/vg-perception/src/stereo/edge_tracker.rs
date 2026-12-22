@@ -144,7 +144,19 @@ impl StereoEdgeTracker {
 
         match (clean_l, clean_r) {
             (true, true) => {
-                self.fuse_binocular(rig, assumed_world_se3_left, &active_plane, track_l, track_r)
+                let updated_s_mm = mean_arc_position_mm(
+                    prior_plane_mm,
+                    track_l.outcome.updated_s_mm,
+                    track_r.outcome.updated_s_mm,
+                );
+                self.fuse_binocular(
+                    rig,
+                    assumed_world_se3_left,
+                    &active_plane,
+                    track_l,
+                    track_r,
+                    updated_s_mm,
+                )
             }
             (true, false) => {
                 if track_r.saturated_station_frac < 0.05
@@ -207,6 +219,7 @@ impl StereoEdgeTracker {
         active_plane: &Isometry3<f64>,
         track_l: CameraEdgeTrack,
         track_r: CameraEdgeTrack,
+        updated_s_mm: f64,
     ) -> Result<StereoEdgeTrackOutcome> {
         let pair = CalibratedStereoPair::from_rig(rig, self.cfg.pixel_sigma_px)?;
         let mut epi_errs = Vec::new();
@@ -339,7 +352,7 @@ impl StereoEdgeTracker {
                 overlay: obs_l.overlay,
                 stereo: Some(diagnostics),
             }),
-            updated_s_mm: 0.5 * (track_l.outcome.updated_s_mm + track_r.outcome.updated_s_mm),
+            updated_s_mm,
             diagnostics,
             overlay_left: track_l.outcome.overlay,
             overlay_right: track_r.outcome.overlay,
@@ -392,6 +405,18 @@ impl StereoEdgeTracker {
             overlay_right,
         }
     }
+}
+
+/// Mean of two arc-length positions on `curve` (mm). On a closed curve it lies on the shorter arc
+/// between them: 2 mm before and 4 mm after the start average to 1 mm, not to the far side.
+pub(super) fn mean_arc_position_mm(curve: &Curve, a_mm: f64, b_mm: f64) -> f64 {
+    if !curve.is_closed() {
+        return 0.5 * (a_mm + b_mm);
+    }
+    let length = f64::from(curve.length());
+    let half = 0.5 * length;
+    let a_to_b = (b_mm - a_mm + half).rem_euclid(length) - half;
+    (a_mm + 0.5 * a_to_b).rem_euclid(length)
 }
 
 pub(super) fn is_eye_clean(track: &CameraEdgeTrack, cfg: &StereoEdgeConfig) -> bool {

@@ -461,7 +461,7 @@ Three further reservations applied.
 The glare scene of this section is a regression preset, hidden from the Studio's
 scenario list. A viewpoint that does help under the same glare is a second, fixed view:
 the `stereo-glare` study puts a calibrated stereo pair on the wrist and, over 30 seeds,
-reduces the cross-track RMS from 0.701 mm (fixed mono camera) to 0.015 mm (tier B, lit
+reduces the cross-track RMS from 0.701 mm (fixed mono camera) to 0.031 mm (tier B, lit
 model, `vg-cli study stereo-glare --seeds 30`; Compare preset *G2: Passive Wrist Stereo vs Mono (Glare)*).
 
 ## Limitations and failure modes

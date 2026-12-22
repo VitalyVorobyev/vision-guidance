@@ -219,4 +219,28 @@ mod tests {
             "watchdog should flag 0.25 deg stereo pitch drift"
         );
     }
+
+    /// Around the start of a closed contour the plain mean of the two eyes' positions is half
+    /// the contour away from both.
+    #[test]
+    fn the_eyes_mean_position_stays_between_them_across_the_start_of_a_closed_contour() {
+        use super::edge_tracker::mean_arc_position_mm;
+        use vision_metrology::{Point2f, curve::Curve};
+        let corners = [[0.0, 0.0], [40.0, 0.0], [40.0, 10.0], [0.0, 10.0]];
+        let square = || corners.iter().map(|p| Point2f::new(p[0], p[1])).collect();
+        let closed = Curve::closed(square()).unwrap();
+        for (a, b, mean) in [
+            (98.0, 4.0, 1.0),
+            (4.0, 98.0, 1.0),
+            (10.0, 14.0, 12.0),
+            (96.0, 2.0, 99.0),
+        ] {
+            assert!(
+                (mean_arc_position_mm(&closed, a, b) - mean).abs() < 1e-3,
+                "{a} {b}"
+            );
+        }
+        let open = Curve::open(square()).unwrap();
+        assert!((mean_arc_position_mm(&open, 80.0, 2.0) - 41.0).abs() < 1e-3);
+    }
 }
