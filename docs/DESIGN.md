@@ -42,13 +42,13 @@ Evidence is labelled with one of five tiers, defined in [ADR 0008](dev/adr/0008-
 |---|---|---|---|---|
 | A | analytical | Fast controller development and Monte Carlo | Project exact geometry into camera observations; inject noise, bias, delay, visibility and outliers. Only expose the observation type assumed by the algorithm. | implemented |
 | B | synthetic image | Closed-loop perception and CI | Rasterise simple parts, edges, textures, glare and laser stripes at the current pose with blur, noise and deterministic seeds (`vg-sim`). | implemented |
-| C | physically rendered | Optical robustness, model evaluation and datasets | Offline physically based rendering: `vg-cli export-blender` + `scripts/render_tier_c_blender.py` (Blender Cycles), replayed in CI from committed frames (`R2`, `T6`). Slow rendering is acceptable in offline simulated time. | implemented for the E4 contour task; not yet for G7 |
-| R | replayed real | Sim-to-real check of perception | Recorded real camera images with poses and calibration, replayed offline. | ingestion path exists, **no real image processed yet**; public datasets identified (`F42`) |
+| C | physically rendered | Optical robustness, model evaluation and datasets | Offline physically based rendering: `vg-cli export-blender` + `scripts/render_tier_c_blender.py` (Blender Cycles), replayed in CI from committed frames (`R2`, `T6`). Slow rendering is acceptable in offline simulated time. | implemented for E4 contours, stereo pose, sequences and part variants; not for G7 |
+| R | replayed real | Sim-to-real check of perception | Recorded real camera images with poses and calibration, replayed offline. | one open-loop study on images of calibration boards from two robot arms ([real-robot.md](dev/results/real-robot.md)); no real workpiece yet |
 | L | live hardware | Physical validation | Real camera and robot in the loop, behind independent safety functions. | **not implemented**, out of CI |
 
 The tiers need not be implemented together. A controller that consumes estimated geometry may share its interface across all of them. Raw-image perception is exercised in B and above, not falsely credited in A. Keep labels and ground-truth passes private to evaluation unless a deliberately named oracle baseline is being run.
 
-The PNG replay manifest (`vg_eval::ReplayDatasetManifest`, `vg-cli replay-dataset`) is an **ingestion format**, not a tier: it can carry tier B, C or R images and declares which. So far it has carried tier B and tier C frames.
+The PNG replay manifest (`vg_eval::ReplayDatasetManifest`, `vg-cli replay-dataset`) is an **ingestion format**, not a tier: it can carry tier B, C or R images and declares which. It has carried tier B and tier C frames; the real-image study uses its own format (`vg-real-views/1`).
 
 A simulated stand-in must be named as one. The coarse region prior used by the E2/E6 scenarios is generated from ground truth and perturbed inside the evaluation harness (`truth_perturbed_sim`); it is a declared simulation of a coarse segmenter and results that use it are not learned-model evidence.
 

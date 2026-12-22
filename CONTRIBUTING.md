@@ -57,7 +57,7 @@ On any other platform the comparison prints that it skips. `tests/regression_bas
 cd web && bun install --frozen-lockfile && bun run typecheck && bun run test && bun run build
 ```
 
-`bun run test:e2e` (a browser smoke test of the Studio) is not in CI; run it locally after Studio changes (it needs `cargo build --release -p vg-server`, `bun run build` and Playwright's Chromium; backlog `C3`).
+`bun run test:e2e` (a browser smoke test of the Studio) is not in CI; run it locally after Studio changes (it needs `cargo build --release -p vg-server`, `bun run build` and Playwright's Chromium).
 
 **ML sidecar, simulation ledger and Python scripts (job `ml`)**
 
@@ -97,20 +97,20 @@ The script starts its own server on port 8799, steps the playhead frame by frame
 
 Whenever reporting numerical results in `docs/dev/results/`, PR descriptions, or commit messages:
 
-- State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. A, B and C (offline Blender Cycles datasets) exist today; L does not. See `status.md` for R. Do not use "Mode A/B/C/D".
+- State the **fidelity tier** as defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md): **A** `analytical`, **B** `synthetic-image`, **C** `physically-rendered`, **R** `replayed-real`, or **L** `live-physical`. A, B, C and one R study exist; L does not (see `status.md`). Do not use "Mode A/B/C/D".
 - State the **prior source** when a region prior is involved: classical, simulated (`truth_perturbed_sim`), or a named learned model with its weights version and licence. A simulated prior is never reported as a learned-model result.
 - Record the **scenario ID**, **seed**, **simulated duration**, and **wall-clock duration** (from `--release` builds for performance/timing numbers).
 - Report failures, saturation, dropped/stale frames, and limitations alongside nominal successes.
 - Never extrapolate metrics from one fidelity tier to another without re-running.
 
-## Statistical Protocol (T9)
+## Statistical Protocol
 
 Every multi-seed comparison or success-rate claim in `docs/dev/results/` or papers/PRs must be backed by a reproducible repository command (`vg-cli study …` or `vg-cli pose-reach-mc …`) and follow these reporting rules:
 
-- **Success rates & proportions (e.g., 95% coverage):** state counts `k/n`, exact rate `%`, two-sided **Wilson 95% score interval**, and **one-sided 95% Wilson lower bound** (`vg_eval::wilson_interval_95`, `vg_eval::wilson_lower_95_one_sided`). Count observation-level coverage once per distinct camera frame (`seq`), never repeated across intermediate control ticks (`H22`).
+- **Success rates & proportions (e.g., 95% coverage):** state counts `k/n`, exact rate `%`, two-sided **Wilson 95% score interval**, and **one-sided 95% Wilson lower bound** (`vg_eval::wilson_interval_95`, `vg_eval::wilson_lower_95_one_sided`). Count observation-level coverage once per distinct camera frame (`seq`), never repeated across intermediate control ticks.
 - **What a seed varies:** say it. If only image noise changes between seeds, N counts noise draws on one scene, not scenes, and a p-value says nothing about other parts, poses or motions. Claims about robustness need a new scene per seed. Never report a fix on the seeds that exposed the failure.
-- **Paired comparisons across seeds (e.g., active vs fixed view, policy ablation, estimator on/off):** run matched seed pairs (`N >= 30` for viewpoint/policy claims; `N >= 10` for large dynamic-tracking effects) with independent confounds separated (`H13`). Report **wins/N**, two-sided **exact binomial paired sign-test p-value** (`p < 0.05` required before claiming a winner), **mean paired margin**, and **Student-t 95% CI**.
-- **Throughput normalization alongside RMS (`H13`):** always report `final_progress_frac` and `hold_fraction` next to cross-track/yaw RMS so a controller that achieves low RMS by standing in `Hold` is never presented as outperforming a moving baseline.
+- **Paired comparisons across seeds (e.g., active vs fixed view, policy ablation, estimator on/off):** run matched seed pairs (`N >= 30` for viewpoint/policy claims; `N >= 10` for large dynamic-tracking effects) with independent confounds separated. Report **wins/N**, two-sided **exact binomial paired sign-test p-value** (`p < 0.05` required before claiming a winner), **mean paired margin**, and **Student-t 95% CI**.
+- **Throughput normalization alongside RMS:** always report `final_progress_frac` and `hold_fraction` next to cross-track/yaw RMS so a controller that achieves low RMS by standing in `Hold` is never presented as outperforming a moving baseline.
 - **No scratch-program citations:** every benchmark number in `docs/dev/results/` must come from a checked-in `vg-cli` command or integration test.
 
 ## Upstream Coordination
