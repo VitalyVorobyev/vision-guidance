@@ -256,6 +256,13 @@ describe("the server decides whether the draft is valid", () => {
     expect(store().check).toEqual({ state: "valid" });
   });
 
+  it("drops the verdict about the draft once other text is typed", async () => {
+    store().setRawJson("{ half typed");
+    pending[0]!.resolve(accepted);
+    await flush();
+    expect(store()).toMatchObject({ check: { state: "checking" }, preview: null });
+  });
+
   it("asks about the draft that saving changed", async () => {
     pending[0]!.resolve(accepted);
     await flush();
@@ -270,9 +277,10 @@ describe("the server decides whether the draft is valid", () => {
     presets[0]!.reject(new ApiRequestError(null, ["late"]));
     await flush();
     expect(store()).toMatchObject({ loadingConfig: true, loadError: null });
+    useEditorStore.setState({ notes: ["about the text before"] });
     presets[1]!.resolve({ ...sampleConfig(), id: "b" });
     await flush();
-    expect(store()).toMatchObject({ loadingConfig: false, draft: { id: "b" } });
+    expect(store()).toMatchObject({ loadingConfig: false, draft: { id: "b" }, notes: [] });
   });
 
   const newer: Record<string, () => void> = {

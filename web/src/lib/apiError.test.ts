@@ -42,3 +42,10 @@ describe("requests", () => {
     expect(errorMessages(err)[0]).toContain("Cannot reach the Studio server");
   });
 });
+
+describe("which answers refuse the request's content", () => {
+  it("are 400, 413 and 422, not a busy, failing or missing server", () => {
+    const refusing = [400, 403, 404, 413, 422, 429, 500, null].filter((s) => new ApiRequestError(s, ["x"]).refusesContent);
+    expect(refusing).toEqual([400, 413, 422]);
+  });
+});

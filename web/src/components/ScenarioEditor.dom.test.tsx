@@ -35,6 +35,7 @@ interface Pending<T> {
 const reads: Pending<ScenarioConfig>[] = [];
 const previews: Pending<PreviewSceneResponse>[] = [];
 const runs: Pending<RunResponse>[] = [];
+const presets: Pending<ScenarioConfig>[] = [];
 const ask = <T,>(queue: Pending<T>[]) => (sent: unknown) =>
   new Promise<T>((resolve, reject) => queue.push({ sent, resolve, reject }));
 
@@ -43,7 +44,7 @@ vi.mock("../api/client", () => ({
     readConfig: ask(reads),
     previewScene: ask(previews),
     runConfig: ask(runs),
-    scenarioConfig: () => new Promise(() => {}),
+    scenarioConfig: ask(presets),
     workpieces: () => new Promise(() => {}),
   },
 }));
@@ -99,7 +100,7 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
 
 beforeEach(() => {
   vi.useFakeTimers();
-  for (const queue of [reads, previews, runs]) queue.length = 0;
+  for (const queue of [reads, previews, runs, presets]) queue.length = 0;
   useGuidanceStore.setState({ running: false, error: null, runData: null });
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
@@ -261,7 +262,80 @@ describe("the badge and the actions follow the text on screen", () => {
   });
 });
 
+describe("a configuration the server refused", () => {
+  it("cannot be run, and the scene shown is marked as the last accepted one", async () => {
+    await openEditor(planar);
+    await act(async () =>
+      useEditorStore.setState({ preview: {} as PreviewSceneResponse, check: { state: "invalid", messages: ["no"] } }),
+    );
+    expect(button("Run in Studio").disabled).toBe(true);
+    expect(page.textContent).toContain("Shows the last accepted configuration");
+    await act(async () => useEditorStore.setState({ check: { state: "valid" } }));
+    expect(button("Run in Studio").disabled).toBe(false);
+    expect(page.textContent).not.toContain("Shows the last accepted configuration");
+  });
+});
+
+describe("Export", () => {
+  it("writes the configuration that runs, not the text it was read from", async () => {
+    const files: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => (files.push(b as Blob), "blob:x"));
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await openEditor(planar);
+    await act(async () => useEditorStore.setState({ rawJson: JSON.stringify({ ...planar, part_elevation: 60 }) }));
+    await act(async () => button("Export").click());
+    vi.restoreAllMocks();
+    expect(JSON.parse(await files[0]!.text())).toEqual(planar);
+  });
+});
+
+describe("the choices of the form", () => {
+  const radio = (name: string) =>
+    [...page.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((r) => r.textContent?.includes(name))!;
+
+  it("do not offer tier A for a laser scenario, which would only mislabel its log", async () => {
+    await openEditor(laser);
+    expect(radio("Tier A").disabled).toBe(true);
+    await openEditor(planar);
+    expect(radio("Tier A").disabled).toBe(false);
+  });
+
+  it("give a 3D part with a table-plane motion its preset's motion back", async () => {
+    await openEditor({ ...platform, object_motion: { type: "static" } }, "scene");
+    await act(async () => button("Use the scenario's own motion").click());
+    expect(presets[0]!.sent).toBe(platform.id);
+    await act(async () => presets[0]!.resolve(platform));
+    expect(useEditorStore.getState().draft).toEqual(platform);
+  });
+
+  it("refuse a seed the page cannot hold, with the reason", async () => {
+    await openEditor(planar);
+    await type(byLabel("Seed"), "9007199254740993");
+    expect(useEditorStore.getState().draft!.seed).toBe(planar.seed);
+    expect(page.textContent).toContain(`The largest seed this page keeps exactly is 9007199254740991. The seed is still ${planar.seed}.`);
+    expect(byLabel("Seed").getAttribute("aria-invalid")).toBe("true");
+    await type(byLabel("Seed"), "9007199254740991");
+    expect(useEditorStore.getState().draft!.seed).toBe(9007199254740991);
+    expect(page.textContent).not.toContain("The largest seed");
+  });
+});
+
 describe("a configuration from elsewhere is read by the server first", () => {
+  it("from a file", async () => {
+    await openEditor(planar);
+    const before = useEditorStore.getState().draft;
+    const input = page.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const text = '{ "id": "from a file" }';
+    Object.defineProperty(input, "files", { value: [new File([text], "a.json")] });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(reads[0]!.sent).toBe(text);
+    expect(useEditorStore.getState().draft).toBe(before);
+  });
+
   it("from the saved scenarios", async () => {
     await openEditor(planar);
     const select = page.querySelector<HTMLSelectElement>('[aria-label="Load saved custom scenario"]')!;
