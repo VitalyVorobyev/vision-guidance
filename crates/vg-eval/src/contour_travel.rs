@@ -2,8 +2,9 @@
 
 use vg_sim::ShapeOutline;
 
-/// Furthest the closest contour point may move in one step (mm). A tool moves well under 1 mm
-/// per step; the limit keeps the closest point from jumping across the part.
+/// Furthest the closest contour point may move in one step (mm). A tool moves less than 1 mm per
+/// step and a disturbance shifts the part by a few millimetres at once; the limit keeps the
+/// closest point from jumping across the part. A larger shift is not counted.
 const MAX_STEP_MM: f64 = 10.0;
 
 /// Net travel of a tool along a closed contour, measured from where it started. It is counted
@@ -123,9 +124,8 @@ mod tests {
     #[test]
     fn a_tool_just_behind_the_start_has_no_progress() {
         // Start next to the first vertex, where the arc length wraps from 160 to 0.
-        for start in [0.2, 159.8, 60.0] {
-            let mut t = ContourTravel::new(square(), outside(start), [1.0, 0.0]);
-            t.direction = 1.0;
+        for (start, along) in [(0.2, [1.0, 0.0]), (159.8, [0.0, -1.0]), (60.0, [0.0, 1.0])] {
+            let mut t = ContourTravel::new(square(), outside(start), along);
             assert_eq!(t.advance_to(outside(start)), 0.0);
             let behind = t.advance_to(outside(start - 2.0));
             assert!((behind + 2.0).abs() < 1.1, "start {start}: {behind}");
