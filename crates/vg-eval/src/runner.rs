@@ -30,25 +30,21 @@ use crate::wall_clock::WallClock;
 use vg_core::Pose2D;
 use vg_sim::Surface3D;
 
-/// Pinned upstream revisions recorded inside every [`ExperimentLog`] (`upstream_pins`).
-///
-/// Short forms of the `etendue` and `vision-metrology` entries of [`UPSTREAM_GIT_PINS`].
-/// `calib-light-physics` is pinned too but is not in this string: adding it changes the
-/// `upstream_pins` value of every log and therefore every golden log hash, so it waits
-/// for a deliberate re-bless.
-pub const UPSTREAM_PINS: &str = "etendue@c412a90,vision-metrology@74faeee";
+/// Upstream versions recorded inside every [`ExperimentLog`] (`upstream_pins`): the short
+/// revision of each entry of [`UPSTREAM_GIT_PINS`] and the version of each of
+/// [`UPSTREAM_CRATE_PINS`].
+pub const UPSTREAM_PINS: &str = "etendue@af1b009,vision-metrology@0.4.1,calib-light@c821bcf";
 
 /// Every Git dependency pinned in the root `Cargo.toml`, as `(repository, full revision)`.
 ///
-/// `tests/upstream_pins.rs` checks this list, and [`UPSTREAM_PINS`], against `Cargo.lock`.
-pub const UPSTREAM_GIT_PINS: [(&str, &str); 3] = [
-    ("etendue", "c412a90574de95efd1d8cfc2fd1e78f7bac01d85"),
-    (
-        "vision-metrology",
-        "74faeee364c224157bedd55f5e2b4fac999c64e2",
-    ),
+/// `tests/upstream_pins.rs` checks these lists, and [`UPSTREAM_PINS`], against `Cargo.lock`.
+pub const UPSTREAM_GIT_PINS: [(&str, &str); 2] = [
+    ("etendue", "af1b0096e513af0fa63b1b80a4e1eb179a7bae1f"),
     ("calib-light", "c821bcf0c090bada90763dcf140071b1b068f73e"),
 ];
+
+/// Upstream measurement crates taken from crates.io at an exact version.
+pub const UPSTREAM_CRATE_PINS: [(&str, &str); 1] = [("vision-metrology", "0.4.1")];
 
 fn setpoint_target_points_m() -> Vec<[f64; 3]> {
     vec![

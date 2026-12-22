@@ -27,8 +27,9 @@ for the tool, a straight line, or the pose of a known part.
 
 The image operators belong to the pinned upstream library `vision-metrology`; the crate
 `vg-perception` composes them. **Where this chapter describes what an operator does
-internally, it describes the upstream code at the pinned revision** (`74faeee`, see the
-workspace `Cargo.toml`), which was read for this purpose. The upstream library works in
+internally, it describes the upstream code at revision `74faeee`**, which was read for this
+purpose. The workspace has since moved to release 0.4.1, with identical results for every
+preset. The upstream library works in
 pixels and millimetres with `f32`; conversion happens in `vg_core::bridge` (chapter 2).
 
 ## Why an edge can be located below one pixel

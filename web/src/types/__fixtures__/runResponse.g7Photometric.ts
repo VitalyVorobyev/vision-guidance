@@ -1117,7 +1117,7 @@ export default {
       "yaw_p95_deg": 0.0,
       "yaw_rms_deg": 0.0
     },
-    "upstream_pins": "etendue@c412a90,vision-metrology@74faeee"
+    "upstream_pins": "etendue@af1b009,vision-metrology@0.4.1,calib-light@c821bcf"
   },
   "object_asset": {
     "asset_id": "turned_housing",

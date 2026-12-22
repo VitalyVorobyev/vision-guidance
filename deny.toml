@@ -1,0 +1,42 @@
+# cargo-deny: `cargo deny --locked check`. Runs in CI on every pull request.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+ignore = [
+    # Both through etendue's URDF reader, which here parses only the UR5e model in this
+    # repository, never input from outside.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml: parses only the committed URDF" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml: parses only the committed URDF" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained macro crate below nalgebra, no replacement upstream" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Two versions of nalgebra would split the geometry types (invariant 3 in AGENTS.md).
+multiple-versions = "allow"
+deny = []
+# `crates/vg-eval/tests/upstream_pins.rs` checks that nalgebra is locked once.
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    "https://github.com/VitalyVorobyev/etendue",
+    "https://github.com/VitalyVorobyev/calib-light",
+]

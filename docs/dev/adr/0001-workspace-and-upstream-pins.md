@@ -37,4 +37,14 @@ Committing `Cargo.lock` was backlog item H4. It was done in the planning pass of
 - **`Cargo.lock` is committed.** The statement above that it is listed in `.gitignore` is history. CI builds with `--locked`, so every crates.io dependency is pinned by the lockfile and "zero duplicated crates in the lockfile" can be checked from the repository.
 - A third upstream is pinned to a Git revision: `calib-light-physics` (`calib-light` at `c821bcf0c090bada90763dcf140071b1b068f73e` since 2026-12-10, `d9c4e32a` before), used by the tier B photometric renderers in `vg-sim`.
 - `vg_eval::UPSTREAM_GIT_PINS` lists all three pins with full revisions; `crates/vg-eval/tests/upstream_pins.rs` checks it against `Cargo.lock` and the root `Cargo.toml`.
-- The `upstream_pins` string recorded in every `ExperimentLog` (`vg_eval::UPSTREAM_PINS`) still names only `etendue` and `vision-metrology`. Adding `calib-light-physics` to it changes every log and every golden log hash, so it is left for a change that re-blesses the golden hashes on purpose.
+- The `upstream_pins` string recorded in every `ExperimentLog` (`vg_eval::UPSTREAM_PINS`) still names only `etendue` and `vision-metrology`. Adding `calib-light-physics` to it changes every log and every golden log hash, so it is left for a change that re-blesses the golden hashes on purpose. (Done in the next amendment.)
+
+## Amendment (2026-12-22, release pins)
+
+- `etendue` is pinned at the commit of its tag `v0.4.0` (`af1b0096e513af0fa63b1b80a4e1eb179a7bae1f`), 223 commits after the first pin. It brings `vision-calibration-core` 1.3.0.
+- `vision-metrology` comes from crates.io at exactly `0.4.1`; the Git pin is gone.
+- **One nalgebra.** `vision-metrology` 0.4 accepts nalgebra 0.34 and 0.35. The lockfile resolves it to 0.34.2, the version `etendue` and `calibration-rs` use. A test checks that nalgebra is locked once.
+- **No result moved.** All 52 golden log hashes were identical before and after the update (aarch64-macos), with only the dependencies changed.
+- `UPSTREAM_PINS` now also names `calib-light`. The golden hashes leave this string out, so a pin change shows only the presets whose numbers move.
+- `cargo deny check` runs in CI (`deny.toml`): licences, advisories, and the two allowed Git sources.
+- `calib-light-physics` stays at its old revision in this change, because its newer physics moves the photometric presets (`C29`).

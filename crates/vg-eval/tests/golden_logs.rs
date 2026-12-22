@@ -2,7 +2,8 @@
 //! hashes with `tests/golden/log_hashes.json`.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed input `config` removed (so config schema changes do not count as result changes),
+//! the echoed input `config` and the `upstream_pins` string removed (a schema or version change
+//! is not a result change; `tests/upstream_pins.rs` checks the pins),
 //! plus the pose-reach report (G1) or the E5 laser diagnostics. Floating-point results can
 //! differ between platforms (system `libm`), so hashes are stored per platform key
 //! (`<arch>-<os>`); a platform without recorded hashes is skipped with a message.
@@ -12,7 +13,7 @@
 //! VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored   # re-bless
 //! ```
 //!
-//! A hash may change only in a commit that explains why and re-measures `docs/dev/status.md`.
+//! A hash may change only in a commit that explains why and re-measures `docs/dev/results/`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -66,6 +67,7 @@ fn canonical<T: serde::Serialize>(x: &T) -> String {
     let mut v = serde_json::to_value(x).expect("serialize");
     if let Value::Object(map) = &mut v {
         map.remove("config");
+        map.remove("upstream_pins");
     }
     scrub(&mut v);
     serde_json::to_string(&v).expect("canonical json")
@@ -136,7 +138,10 @@ fn every_preset_reproduces_its_golden_log_hash() {
     }
 
     let Some(expected) = file.get(&key) else {
-        eprintln!("no golden hashes recorded for {key}; skipping (bless with VG_BLESS=1)");
+        eprintln!(
+            "no golden hashes recorded for {key}; skipping (bless with VG_BLESS=1). Measured:\n{}",
+            serde_json::to_string_pretty(&current).unwrap()
+        );
         return;
     };
     let mut diffs = Vec::new();
