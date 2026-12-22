@@ -626,6 +626,16 @@ pub enum ControllerStatus {
     SingularityGuard,
 }
 
+impl ControllerStatus {
+    /// Whether the robot follows its target: the command is the one the control law asked for,
+    /// at most slowed down to respect a speed limit. `SingularityGuard` is not: damping changes
+    /// the direction of the motion.
+    #[must_use]
+    pub const fn is_following(self) -> bool {
+        matches!(self, Self::Tracking | Self::LimitSaturated)
+    }
+}
+
 /// Command emitted by a visual controller at one simulation step.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RobotCommand {
@@ -695,7 +705,8 @@ pub struct ObservationSummary {
     pub seq: Option<u64>,
     /// Observation validity status.
     pub status: ObservationStatus,
-    /// End-to-end age `t_sim - capture_time_s` in milliseconds.
+    /// End-to-end age `t_sim - capture_time_s` in milliseconds; negative when the camera clock
+    /// is ahead.
     pub age_ms: f64,
     /// Scalar observation quality in `[0.0, 1.0]`.
     pub quality: f64,

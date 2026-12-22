@@ -93,6 +93,11 @@ describe("story phase", () => {
     expect(storyPhase(step(0, { track_state: "degraded", est_world_se3_object: EST }), false)).toBe("track");
     expect(storyPhase(step(0, { track_state: "tracked", est_world_se3_object: EST }, "hold"), false)).toBe("track");
     expect(storyPhase(step(0, { track_state: "tracked", est_world_se3_object: EST }), false)).toBe("follow");
+    // A command slowed down to a speed limit still follows; singularity damping bends the motion.
+    const limited = step(0, { track_state: "tracked", est_world_se3_object: EST }, "limit_saturated");
+    expect(storyPhase(limited, false)).toBe("follow");
+    const damped = step(0, { track_state: "tracked", est_world_se3_object: EST }, "singularity_guard");
+    expect(storyPhase(damped, false)).toBe("track");
   });
 
   it("states a detection's verdict honestly", () => {
@@ -126,6 +131,11 @@ describe("status strip", () => {
     expect(r.detect.value).toBe("2 cand. · margin 40/6");
     expect(r.track.value).toBe("80 % inl. · σ 0.5 mm");
     expect(r.follow.value).toBe("1.23 mm · 0.10°");
+  });
+
+  it("keeps the error on screen while a speed limit slows the robot down", () => {
+    const limited = steps.map((s) => ({ ...s, command: { ...s.command, status: "limit_saturated" as const } }));
+    expect(stripReadout({ ...run, log: { ...run.log, steps: limited } }, latest, 1).follow.value).toBe("1.23 mm · 0.10°");
   });
 
   it("reports coasting while lost", () => {
@@ -301,6 +311,7 @@ describe("static camera (G8)", () => {
   it("guides through a hidden part only while the controller tracks", () => {
     const lost = { track_state: "lost" as const, est_world_se3_object: EST };
     expect(storyPhase(step(0, lost), false, false, true)).toBe("follow");
+    expect(storyPhase(step(0, lost, "limit_saturated"), false, false, true)).toBe("follow");
     expect(storyPhase(step(0, lost, "hold"), false, false, true)).toBe("track");
     expect(storyPhase(step(0, { track_state: "tracked" }), false, false, true)).toBe("detect");
   });
