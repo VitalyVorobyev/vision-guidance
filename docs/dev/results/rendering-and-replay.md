@@ -49,3 +49,18 @@ Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye
 | `tier_b_lit` (`SyntheticImage`) | `vg-sim` Lit | 100.0% (`15/15`) | 0.072 | −0.055 mm | 0.5008 | Crisp step edge; analytical Phong shading |
 | `tier_b_photometric` (`SyntheticImage`) | `vg-sim` + `calib-light-physics` (`CrossPolarized`) | 100.0% (`15/15`) | 0.053 | −0.036 mm | 0.5008 | Closer to Cycles (`delta = −0.036 mm`) |
 | `e4_tier_c_cycles` (`PhysicallyRendered`) | Blender `5.2.2 LTS` Cycles (`64 spp`, `METAL`) | **100.0%** (`15/15`) | **0.017** | — | **0.5008** | Linear `Raw` CMOS (`9..216 DN`, `0%` clipped); `crates/vg-studies/tests/tier_c_replay.rs` runs in CI without Blender |
+
+## Corrected photometric physics (`C29`, 2026-12-22)
+
+`calib-light-physics` moves from `c821bcf0` to `cd2021c1`. Its formulas now come from etendue's leaf crates. What changes for the scenes here:
+
+- **Masking.** Smith's masking function for GGX replaces Schlick's approximation with `k = (α + 1)² / 8`. That form darkens smooth surfaces too much. The specular lobe gets brighter by 4 % at 30° incidence and view, 11 % at 45°, 28 % at 60° and 88 % at 75° (roughness 0.14).
+- **Dielectric Fresnel.** The exact formula replaces Schlick's: up to 27 % more at 60° for `F0 = 0.04`, no change at normal incidence. Conductors already used the exact formula.
+- **Lens blur, readout and irradiance** come from `etendue-optics` and `etendue-radiometry`. No change of the formulas is known, small numerical differences are possible.
+
+**Expectation, stated before the first run:**
+
+1. Only the four photometric presets change: `e4_harsh_photometric`, `e4_photometric_metallic_glare`, `e4_photometric_cross_polarized` and `g7_housing_turntable_photometric`. Every other golden hash stays identical.
+2. The planar presets look almost straight down (incidence below 30°), so they barely move: cross-track RMS within ±10 % of 0.474 and 0.483 mm, both gates pass. The glare preset still ends in its declared safe stop.
+3. The housing is seen at about 45°. Its metal faces get brighter by 10 to 25 %. It still locks on at once and is never lost; follow RMS within ±10 % of 0.173 mm, estimate within ±20 % of 0.110 mm and 0.080°.
+4. `study g7-photometric --seeds 12`: `photometric` still measures position better than `lit` in at least 10 of 12 pairs, and its mean stays within ±20 % of 0.113 mm.
