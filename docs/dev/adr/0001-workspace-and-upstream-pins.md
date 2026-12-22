@@ -22,19 +22,13 @@
 - Reproducible builds on any machine and in GitHub Actions CI without local sibling checkouts.
 - Upgrading upstream revisions is an explicit, reviewable single-commit change in `Cargo.toml`.
 
-## Amendment (2026-12-05, roadmap and docs clean-up)
+## Amendment (2026-12-05)
 
-The consequence "Reproducible builds on any machine" is overstated as written. The original text above is kept as history; the accurate statement is:
+"Reproducible builds on any machine" needs two pins: the upstream revisions in `Cargo.toml` and a committed `Cargo.lock` for every other dependency. The lockfile is committed since 2026-12-06. Bit-exact simulation (same seed, same binary) is a separate property and has its own tests.
 
-- The **upstream source revisions** of `etendue` and `vision-metrology` are pinned to immutable Git commits in `Cargo.toml`, so those two dependencies are reproducible.
-- `Cargo.lock` is listed in `.gitignore` and is **not committed**. Every other dependency (crates.io, including `nalgebra 0.34.x` patch releases and all transitive crates) is resolved at build time, so two machines, or the same machine on two days, can build against different versions. Builds are therefore not reproducible in the strict sense, and "zero duplicated crates in the lockfile" cannot be verified from the repository.
-- Bit-exact *simulation* reproducibility (same seed, same binary) is a separate property and is tested.
+## Amendment (2026-12-08)
 
-Committing `Cargo.lock` was backlog item H4. It was done in the planning pass of 2026-12-06: the lockfile is committed and CI builds with `--locked`.
-
-## Amendment (2026-12-08, workspace cleanup B11)
-
-- **`Cargo.lock` is committed.** The statement above that it is listed in `.gitignore` is history. CI builds with `--locked`, so every crates.io dependency is pinned by the lockfile and "zero duplicated crates in the lockfile" can be checked from the repository.
+- **`Cargo.lock` is committed.** CI builds with `--locked`, so every crates.io dependency is pinned by the lockfile and "zero duplicated crates in the lockfile" can be checked from the repository.
 - A third upstream is pinned to a Git revision: `calib-light-physics` (`calib-light` at `c821bcf0c090bada90763dcf140071b1b068f73e` since 2026-12-10, `d9c4e32a` before), used by the tier B photometric renderers in `vg-sim`.
 - `vg_eval::UPSTREAM_GIT_PINS` lists all three pins with full revisions; `crates/vg-eval/tests/upstream_pins.rs` checks it against `Cargo.lock` and the root `Cargo.toml`.
 - The `upstream_pins` string recorded in every `ExperimentLog` (`vg_eval::UPSTREAM_PINS`) still names only `etendue` and `vision-metrology`. Adding `calib-light-physics` to it changes every log and every golden log hash, so it is left for a change that re-blesses the golden hashes on purpose. (Done in the next amendment.)

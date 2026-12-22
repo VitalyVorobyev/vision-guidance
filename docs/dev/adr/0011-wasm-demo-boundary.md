@@ -63,8 +63,8 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 6. **Build and embedding.** `book/build-demos.sh` runs `wasm-pack build --target web
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
-   `wasm-bindgen` is pinned exactly because `Cargo.lock` is not committed (ADR 0001). The
-   script fails if the binary exceeds 1.5 MB (measured: 966 kB, 396 kB with `gzip -9`).
+   `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
+   the same version. The script fails if the binary exceeds 1.5 MB (measured: 966 kB, 396 kB with `gzip -9`).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
    one with `<div class="vg-demo" data-demo="...">`. `book/theme/demos-loader.js` (on every
    page, under 2 kB) does nothing without such an element and otherwise loads the modules
