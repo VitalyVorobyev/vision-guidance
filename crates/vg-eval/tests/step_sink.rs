@@ -3,8 +3,11 @@
 use std::ops::ControlFlow;
 
 use serde_json::Value;
-use vg_core::StepRecord;
-use vg_eval::{RunCancelled, RunOptions, ScenarioConfig, ScenarioId, StepSink, run_scenario_with};
+use vg_core::{StepRecord, StereoRigMode};
+use vg_eval::{
+    CapturedEihFrame, RunCancelled, RunOptions, ScenarioConfig, ScenarioId, StepSink,
+    run_scenario_with,
+};
 use vision_metrology::Image;
 
 #[derive(Default)]
@@ -73,6 +76,59 @@ fn a_step_sink_sees_every_step_and_leaves_the_log_unchanged() {
         assert_eq!(sink.steps, (0..live.steps.len()).collect::<Vec<_>>());
         assert_eq!(sink.images > 0, images, "{id:?}: images {}", sink.images);
     }
+}
+
+/// Every runner family, and every stereo rig of the families that read one: the log is the
+/// same without a sink, with a frame sink and with a step sink.
+#[test]
+fn watching_a_run_never_changes_it() {
+    let mut cases = vec![
+        short(ScenarioId::E0PbvsConverge, 0.2),
+        short(ScenarioId::E0LineFollowDisturbance, 0.2),
+        short(ScenarioId::E4OpenLoopBaseline, 0.2),
+        short(ScenarioId::E5TiltedPlaneLaser, 0.2),
+        short(ScenarioId::E5OverheadGuidedLaserLock, 0.2),
+        short(ScenarioId::G1PoseReachReference, 0.2),
+        short(ScenarioId::G7DomeConveyorWobble, 0.2),
+        short(ScenarioId::G8StaticGuide, 0.2),
+    ];
+    for id in [
+        ScenarioId::E4EyeInHandContourFollow,
+        ScenarioId::G1PoseReachNominal,
+    ] {
+        for rig in [
+            StereoRigMode::Mono,
+            StereoRigMode::WristStereo,
+            StereoRigMode::CeilingStereo,
+            StereoRigMode::DualStereo,
+        ] {
+            let mut cfg = short(id, 0.2);
+            cfg.stereo_rig = rig;
+            cases.push(cfg);
+        }
+    }
+    let mut changed = Vec::new();
+    for cfg in &cases {
+        let plain = canonical(&run_scenario_with(cfg, RunOptions::default()).unwrap());
+        let mut frames: Vec<CapturedEihFrame> = Vec::new();
+        let mut steps = Counter::default();
+        let runs = [
+            (
+                "frame sink",
+                run_scenario_with(cfg, RunOptions::with_frame_sink(&mut frames)),
+            ),
+            (
+                "step sink",
+                run_scenario_with(cfg, RunOptions::with_step_sink(&mut steps)),
+            ),
+        ];
+        for (sink, log) in runs {
+            if canonical(&log.unwrap()) != plain {
+                changed.push(format!("{:?} {:?}: {sink}", cfg.id, cfg.stereo_rig));
+            }
+        }
+    }
+    assert!(changed.is_empty(), "a sink changed the run: {changed:#?}");
 }
 
 #[test]
