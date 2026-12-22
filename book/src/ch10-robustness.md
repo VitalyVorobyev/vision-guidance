@@ -225,13 +225,13 @@ counterpart `e0_lost_observation_stop` behaves the same.)
 vg-cli run e5_grazing_ray_guard
 ```
 
-Here the assumed laser plane is set nearly parallel to the viewing rays. Every sample
-is rejected as grazing (chapter 7), no observation is ever valid, and the controller
-holds from the first step and stops at 0.50 s. The robot never moves; the zero errors
-in the printed summary are the absence of data, not an accuracy. The scenario shows that an ill-conditioned
-triangulation is refused, which is the intended behaviour. It does not show a
-*transition* from tracking into a grazing condition, which is what would occur in
-practice. (Tier B, seed 504, one run.)
+Here the assumed laser plane is set nearly parallel to the viewing rays. Every sample is
+rejected as grazing (chapter 7), no observation is ever valid, and the controller holds from
+the first step and stops at 0.50 s. The robot never moves; the zero errors in the printed
+summary are the absence of data, not an accuracy. The scenario shows that an ill-conditioned
+triangulation is refused, which is the intended behaviour. It does not show a *transition*
+from tracking into a grazing condition, which is what would occur in practice. (Tier B, seed
+504, one run.)
 
 ### Occlusion with a jump, recovered
 
