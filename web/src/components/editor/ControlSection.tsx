@@ -287,11 +287,13 @@ function LaserControl({ draft, update }: SectionProps) {
           {mm_s(control.min_speed_m_s)}–{mm_s(control.max_speed_m_s)} mm/s.
         </p>
       )}
-      <Switch
-        checked={control.search_enabled}
-        onCheckedChange={(v) => set({ search_enabled: v })}
-        label="Enable blind / approach acquisition phase"
-      />
+      {runnerReads(draft).laserSearch && (
+        <Switch
+          checked={control.search_enabled}
+          onCheckedChange={(v) => set({ search_enabled: v })}
+          label="Enable blind / approach acquisition phase"
+        />
+      )}
     </>
   );
 }

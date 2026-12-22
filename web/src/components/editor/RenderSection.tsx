@@ -22,7 +22,7 @@ const DEFAULT_PHOTOMETRIC_CONFIG: PhotometricConfig = {
 };
 
 export function RenderSection({ draft, update }: SectionProps) {
-  const isLaser = familyFlags(configFamily(draft)).laser;
+  const { laser: isLaser, objectFollow: isObject } = familyFlags(configFamily(draft));
   const reads = runnerReads(draft);
   if (!reads.image) return null;
 
@@ -35,7 +35,8 @@ export function RenderSection({ draft, update }: SectionProps) {
             value={draft.render.shading}
             options={[
               { value: "lit", label: "Lit cell (ADR 0012)" },
-              { value: "flat", label: "Flat 2-level" },
+              // The renderer of 3D parts has no flat shading.
+              ...(isObject && draft.render.shading !== "flat" ? [] : [{ value: "flat" as const, label: "Flat 2-level" }]),
               { value: "photometric", label: "Photometric (SI)" },
             ]}
             onValueChange={(v) =>

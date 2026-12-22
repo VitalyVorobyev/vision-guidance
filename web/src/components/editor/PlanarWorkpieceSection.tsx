@@ -1,6 +1,7 @@
 import { NumberField, type SectionProps } from "./shared";
 import { Section } from "@vitavision/ui";
 import type { ShapePreset } from "../../types/api";
+import { runnerReads } from "../../lib/runnerReads";
 import { onRadioKeyDown, radioTabStop } from "../../lib/radioKeys";
 import { ShapeThumbnail } from "../WorkpieceGlyph";
 import { PartPlaneFields, PartPoseFields } from "./PartPlacement";
@@ -15,35 +16,43 @@ const SHAPE_CHOICES: { value: ShapePreset; label: string }[] = [
 ];
 
 export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
+  const reads = runnerReads(draft);
   const tabStop = radioTabStop(SHAPE_CHOICES, draft.shape_preset);
   return (
     <Section title="Planar Workpiece & Start Pose">
       <div className="flex flex-col gap-3">
-        <div role="radiogroup" aria-label="Workpiece shape" onKeyDown={onRadioKeyDown} className="grid grid-cols-3 gap-1.5">
-          {SHAPE_CHOICES.map((opt) => {
-            const active = opt.value === draft.shape_preset;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                tabIndex={opt.value === tabStop ? 0 : -1}
-                onClick={() => update((c) => ({ ...c, shape_preset: opt.value }))}
-                className={`flex flex-col items-center gap-1 rounded-control border px-1.5 py-1.5 text-[11px] transition-colors ${
-                  active
-                    ? "border-signal bg-signal/12 font-medium text-fg"
-                    : "border-line bg-ground/50 text-fg-muted hover:border-fg-muted/50 hover:text-fg"
-                }`}
-              >
-                <ShapeThumbnail shape={opt.value} className="h-6 w-9" />
-                <span className="truncate">{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {reads.shape ? (
+          <div role="radiogroup" aria-label="Workpiece shape" onKeyDown={onRadioKeyDown} className="grid grid-cols-3 gap-1.5">
+            {SHAPE_CHOICES.map((opt) => {
+              const active = opt.value === draft.shape_preset;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={opt.value === tabStop ? 0 : -1}
+                  onClick={() => update((c) => ({ ...c, shape_preset: opt.value }))}
+                  className={`flex flex-col items-center gap-1 rounded-control border px-1.5 py-1.5 text-[11px] transition-colors ${
+                    active
+                      ? "border-signal bg-signal/12 font-medium text-fg"
+                      : "border-line bg-ground/50 text-fg-muted hover:border-fg-muted/50 hover:text-fg"
+                  }`}
+                >
+                  <ShapeThumbnail shape={opt.value} className="h-6 w-9" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-[11px] leading-snug text-fg-muted">
+            Without images the run follows a straight edge lying flat on the table. The part's shape,
+            height and tilt need Tier B (Task section).
+          </p>
+        )}
         <PartPoseFields draft={draft} update={update} />
-        <PartPlaneFields draft={draft} update={update} />
+        {reads.partPlane && <PartPlaneFields draft={draft} update={update} />}
         <div className="grid grid-cols-2 gap-2">
           <NumberField
             label="Contour offset (mm)"
@@ -57,22 +66,24 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
               }))
             }
           />
-          <NumberField
-            label="Start ΔZ (mm)"
-            value={draft.initial_offset_mm_deg[2]}
-            step={5}
-            onChange={(v) =>
-              update((c) => ({
-                ...c,
-                initial_offset_mm_deg: [
-                  c.initial_offset_mm_deg[0],
-                  c.initial_offset_mm_deg[1],
-                  v,
-                  c.initial_offset_mm_deg[3],
-                ],
-              }))
-            }
-          />
+          {reads.startOffset && (
+            <NumberField
+              label="Start ΔZ (mm)"
+              value={draft.initial_offset_mm_deg[2]}
+              step={5}
+              onChange={(v) =>
+                update((c) => ({
+                  ...c,
+                  initial_offset_mm_deg: [
+                    c.initial_offset_mm_deg[0],
+                    c.initial_offset_mm_deg[1],
+                    v,
+                    c.initial_offset_mm_deg[3],
+                  ],
+                }))
+              }
+            />
+          )}
         </div>
       </div>
     </Section>

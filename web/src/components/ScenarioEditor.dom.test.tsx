@@ -394,5 +394,26 @@ describe("a failure is shown where it was caused", () => {
     await openEditor(planar);
     await act(async () => useGuidanceStore.setState({ error: { source: "editor", messages: ["run says no"] } }));
     expect(page.textContent).toContain("run says no");
+    await type(byLabel("Duration (s)"), "5");
+    expect(page.textContent, "while the user repairs it").toContain("run says no");
+    const saved = page.querySelector<HTMLSelectElement>('[aria-label="Load saved custom scenario"]')!;
+    await act(async () => {
+      saved.value = "s1";
+      saved.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(page.textContent, "for another configuration").not.toContain("run says no");
+  });
+
+  it("and not above the preset opened after it", async () => {
+    await openEditor(planar);
+    const scenarios = [{ slug: laser.id, id: laser.id, title: "x", fidelity: "synthetic_image" } as ScenarioDescriptor];
+    await act(async () => useGuidanceStore.setState({ scenarios, error: { source: "editor", messages: ["run says no"] } }));
+    const list = page.querySelector<HTMLSelectElement>("#editor-preset-select")!;
+    await act(async () => {
+      list.value = laser.id;
+      list.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(presets[0]!.sent).toBe(laser.id);
+    expect(page.textContent).not.toContain("run says no");
   });
 });
