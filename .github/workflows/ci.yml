@@ -14,9 +14,37 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# `rust-tests`, `regress` and `whole-study` are skipped for a pull request that changes documents
+# only. If `changes` fails, its output is empty and they run. The final job `rust` collects them.
 jobs:
-  rust:
-    name: Rust check, clippy, test
+  changes:
+    name: Find out what changed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # a pull request is checked out as its merge commit
+      - name: Classify the changed paths
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            git -c core.quotePath=true diff --name-only --no-renames HEAD^1 HEAD | tee changed.txt
+            docs_only="$(python3 scripts/ci_docs_only.py < changed.txt)"
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
+  rust-tests:
+    name: Rust format, clippy, tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +52,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
       - name: No local workpieces are committed
         run: |
           tracked="$(git ls-files assets/privatepieces)"
@@ -35,12 +65,15 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.154
+      # The tests of `cargo test --workspace`. nextest runs tests of different binaries side by
+      # side; it does not run documentation tests.
       - name: Test
-        run: cargo test --workspace --locked
-      - name: Workpiece tracking models are current
-        run: python3 scripts/build_workpiece_models.py --check
-      - name: Mesh importer core tests
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+        run: cargo nextest run --workspace --locked --no-fail-fast
+      - name: Documentation tests
+        run: cargo test --workspace --locked --doc
 
   deny:
     name: Dependency licences and advisories
@@ -55,37 +88,90 @@ jobs:
           arguments: --locked
 
   regress:
-    name: Performance-regression set (release)
+    name: Regression set and golden hashes, release (${{ matrix.shard }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          shared-key: release-regress
+          save-if: false # `whole-study` saves the cache; it builds every target
       # Every preset gate (Studio showcases and regression presets) plus fixed-seed pose-reach
-      # Monte Carlo summaries, compared with crates/vg-eval/regression/baseline.json.
+      # Monte Carlo summaries, compared with crates/vg-eval/regression/baseline.json, and the
+      # bit-exact log hash of each preset run, compared with tests/golden/log_hashes.json.
+      # Each case is in exactly one shard. When hashes differ, the measured ones are printed so
+      # that the Linux values can be copied from here.
       # Re-bless with `cargo run --release -p vg-cli -- regress --bless` when a change is intended.
-      - name: Regression check
-        run: cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
-      # Bit-exact logs and frames. Printed so that hashes for a new platform can be read here.
-      - name: Golden hashes
-        run: |
-          cargo test --release --locked -p vg-eval --test golden_logs -- --ignored --nocapture
-          cargo test --release --locked -p vg-sim --lib frames_without_robot_occluders_are_unchanged -- --nocapture
-      # Whole-study tests kept out of the debug `cargo test` run; the multi-seed print-only
-      # study (`seed_studies`) stays on demand. Also skipped: the two timing tests and the
-      # PNG-writing test of the mesh renderer. A wall-clock assertion on a shared runner is not a
-      # correctness gate, and the PNG writer only produces example images. All three stay
-      # runnable locally (see CONTRIBUTING.md).
-      - name: Ignored whole-study tests
+      - name: Regression check and golden log hashes
         run: >
-          cargo test --release --locked --workspace -- --ignored
-          --skip every_preset_reproduces_its_golden_log_hash
-          --skip stereo_glare_win_rates
-          --skip mesh_render::tests::timing
-          --skip mesh_render::tests::photometric_timing
-          --skip mesh_render::tests::write_example_pngs
+          cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  whole-study:
+    name: Ignored whole-study tests, release (${{ matrix.part }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [long, rest]
+    env:
+      # Tests of the `long` part. The `rest` part runs every other ignored test, so a new or
+      # renamed test cannot be left out.
+      LONG_TESTS: scene_study_full
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-regress
+          save-if: ${{ matrix.part == 'rest' }}
+      # Left out here: the golden log hashes (the `regress` job compares them), the multi-seed
+      # print-only study (`seed_studies`), the two timing tests and the PNG-writing test of the
+      # mesh renderer. A wall-clock assertion on a shared runner is not a correctness gate, and
+      # the PNG writer only produces example images. All stay runnable locally (CONTRIBUTING.md).
+      - name: Ignored whole-study tests
+        run: |
+          select=()
+          for name in $LONG_TESTS; do
+            if [ "$PART" = rest ]; then select+=(--skip); fi
+            select+=("$name")
+          done
+          cargo test --release --locked --workspace -- --ignored "${select[@]}" \
+            --skip every_preset_reproduces_its_golden_log_hash \
+            --skip stereo_glare_win_rates \
+            --skip mesh_render::tests::timing \
+            --skip mesh_render::tests::photometric_timing \
+            --skip mesh_render::tests::write_example_pngs
+      # Bit-exact frames of the release build. `--workspace` reuses the binaries built above.
+      - name: Golden frame hashes
+        if: ${{ matrix.part == 'rest' }}
+        run: cargo test --release --locked --workspace --lib frames_without_robot_occluders_are_unchanged -- --nocapture
+
+  # Branch protection requires this check by name, so it stands for every Rust job.
+  rust:
+    name: Rust check, clippy, test
+    needs: [changes, rust-tests, regress, whole-study]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every Rust job succeeded, or was skipped for a documentation change
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '.changes.outputs.docs_only as $docs_only | del(.changes) | all(.[];
+            .result == "success" or (.result == "skipped" and $docs_only == "true"))' <<< "$NEEDS"
 
   web:
     name: Web Studio typecheck, test and build
@@ -117,6 +203,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.13.10"
+      - name: Workpiece tracking models are current
+        run: python3 scripts/build_workpiece_models.py --check
+      - name: Tests of the Python scripts
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       # No `learned` extra: no torch, no model download, no credentials. The tests check the
       # protocol, the mask-to-polygon code and the frozen prior files against their manifest.
       - name: Pytest (model-free)

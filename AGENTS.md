@@ -83,12 +83,13 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --release --locked -p vg-cli -- regress --check --wall-factor 8
-cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_rates \
+cargo test --release --locked --workspace -- --ignored \
+  --skip every_preset_reproduces_its_golden_log_hash --skip stereo_glare_win_rates \
   --skip mesh_render::tests::timing --skip mesh_render::tests::photometric_timing \
   --skip mesh_render::tests::write_example_pngs
 ```
 
-`regress --check` and the release `--ignored` run are the slow gates (minutes); run them whenever Rust code that changes a result is touched. If a result moves on purpose, re-bless (`regress --bless`) and say why in the family's results file.
+`regress --check` (preset gates, tracked metrics and golden log hashes) and the release `--ignored` run are the slow gates (minutes); run them whenever Rust code that changes a result is touched. CI splits them over the jobs `regress` and `whole-study`. If a result moves on purpose, re-bless (`regress --bless`) and say why in the family's results file.
 
 Also, when the matching files change (exact commands in [`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
