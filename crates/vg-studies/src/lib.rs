@@ -75,7 +75,7 @@ pub use static_camera_study::{
     format_static_comparison_markdown, format_static_study_markdown, run_static_camera_study,
 };
 pub use studies::{
-    PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport,
+    PairedStudyComparison, StudyArmSummary, StudyConfig, StudyKind, StudyReport, StudyTrialRow,
     exact_sign_test_p_value, format_study_markdown, run_study,
 };
 pub use variant_transfer::{
