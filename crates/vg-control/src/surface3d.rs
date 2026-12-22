@@ -519,7 +519,17 @@ impl Surface3dController {
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
         let dof = robot.dof();
-        if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+        let max_sigma_mm = self.cfg.max_pos_sigma_mm;
+        let too_uncertain = |env: &ObservationEnvelope<LocalSurfaceSeamObservation>| {
+            let [x, y, z] = env.payload.as_ref()?.pos_sigma_mm;
+            let sigma_mm = x.hypot(y).hypot(z);
+            (sigma_mm.is_nan() || sigma_mm > max_sigma_mm).then(|| {
+                format!(
+                    "laser 3D position uncertainty exceeds safety bound ({sigma_mm:.2} mm > {max_sigma_mm:.2} mm)"
+                )
+            })
+        };
+        if let Err((status, reason)) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
             self.last_commanded_speed_m_s = 0.0;
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
@@ -528,21 +538,6 @@ impl Surface3dController {
             .payload
             .as_ref()
             .expect("safety verified payload exists");
-
-        let sigma_3d_mm = obs.pos_sigma_mm[0]
-            .hypot(obs.pos_sigma_mm[1])
-            .hypot(obs.pos_sigma_mm[2]);
-        if sigma_3d_mm > self.cfg.max_pos_sigma_mm {
-            self.last_commanded_speed_m_s = 0.0;
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Hold,
-                format!(
-                    "laser 3D position uncertainty exceeds safety bound ({sigma_3d_mm:.2} mm > {:.2} mm)",
-                    self.cfg.max_pos_sigma_mm
-                ),
-            ));
-        }
 
         if self.last_seq != Some(env.seq) {
             self.last_seq = Some(env.seq);
@@ -920,6 +915,29 @@ mod tests {
                 resumed.tcp_twist_base,
                 fresh.tcp_twist_base
             );
+        }
+    }
+
+    #[test]
+    fn a_lasting_position_uncertainty_latches_a_stop() {
+        let (robot, assumed, mut env) = seam_setup();
+        // 7.8 mm (3D) against the 5 mm bound, then an uncertainty that is not a number.
+        for sigma_mm in [4.5, f64::NAN] {
+            let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+            env.payload.as_mut().unwrap().pos_sigma_mm = [sigma_mm; 3];
+            let mut statuses = Vec::new();
+            for i in 0..=60_u32 {
+                let t = f64::from(i) * 0.01;
+                env.seq = u64::from(i);
+                env.capture_time_s = t;
+                let cmd = ctrl
+                    .step(t, &robot, &Q, &assumed, &Isometry3::identity(), Some(&env))
+                    .unwrap();
+                statuses.push(cmd.status);
+            }
+            // The default dropout limit is 0.5 s.
+            assert_eq!(statuses[49], ControllerStatus::Hold, "sigma {sigma_mm}");
+            assert_eq!(statuses[51], ControllerStatus::Stopped, "sigma {sigma_mm}");
         }
     }
 }
