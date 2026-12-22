@@ -43,7 +43,12 @@ cargo test --release --locked --workspace -- --ignored --skip stereo_glare_win_r
 
 `regress --check` runs the gate of every preset and the fixed-seed pose-reach Monte Carlo cases and compares them with `crates/vg-eval/regression/baseline.json`; re-bless with `regress --bless` only when a change is intended, and explain it in the family's file in `docs/dev/results/`. The `--ignored` run holds the whole-study tests. Four ignored tests are left out of CI and stay runnable locally: `stereo_glare_win_rates` (the multi-seed, print-only study in `seed_studies`), the mesh renderer's `timing` and `photometric_timing` (a wall-clock assertion on a shared runner is not a correctness gate) and `write_example_pngs` (writes example images). Run one with, for example, `cargo test --release -p vg-sim mesh_render::tests::timing -- --ignored --nocapture`.
 
-**Golden log hashes.** `crates/vg-eval/tests/golden_logs.rs` (part of the `--ignored` run) compares a hash of every preset's log with `tests/golden/log_hashes.json`. Floating-point results differ between platforms, so the file is keyed by `<arch>-<os>` and has only `aarch64-macos`. The hashes are therefore checked on Apple-silicon macOS only. On any other platform, including the Linux CI runner, the test prints "no golden hashes recorded for <key>; skipping" (visible with `--nocapture`) and compares nothing; CI relies on `regress --check`, whose tolerances are not platform-exact. Re-bless on a Mac with `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`. A Linux key is backlog `C26`.
+**Golden log hashes.** `crates/vg-eval/tests/golden_logs.rs` (part of the `--ignored` run) compares a hash of every preset's log with `tests/golden/log_hashes.json`. Floating-point results differ between platforms, so the file is keyed by `<arch>-<os>` and has `aarch64-macos` and `x86_64-linux`. A change that moves a preset must update both, or CI fails:
+
+- macOS: `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`.
+- Linux: run the same command there, or copy the new values from the "Golden hashes" step of the failed CI run.
+
+On any other platform the test prints that it skips.
 
 **Web Studio (job `web`)**, when `web/` changes:
 
