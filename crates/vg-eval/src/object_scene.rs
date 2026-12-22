@@ -1199,7 +1199,7 @@ pub fn survey_fingerprint(img: &Image<u8>) -> Vec<f32> {
 /// Resolve a frozen-file path relative to the working directory or the workspace root.
 #[must_use]
 pub fn resolve_proposal_path(path: &str) -> std::path::PathBuf {
-    crate::hybrid_eval::resolve_prior_path(path)
+    crate::install::resolve_prior_path(path)
 }
 
 // ------------------------------------------------------------------------------------------

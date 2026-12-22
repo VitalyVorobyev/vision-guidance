@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
-    ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, object_follow_workcell,
-    run_object_follow_with, run_pose_reach_with, run_scenario_with, scene_shape_for_config,
-    surface_for_scenario,
+    ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
+    object_follow_workcell, run_object_follow_with, run_pose_reach_with, run_scenario_with,
+    scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
@@ -22,41 +22,9 @@ use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
 
-/// Directory holding `<robot id>/meshes/` in a source checkout (`assets/robots`).
-pub(crate) fn default_robot_assets_dir() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/robots"))
-}
-
-/// Directory holding `<asset>/<asset>.glb` workpiece display meshes (`assets/workpieces`).
-pub(crate) fn default_workpiece_assets_dir() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/workpieces"
-    ))
-}
-
-/// Directory holding frozen learned-prior studies (`assets/priors/learned`).
-pub(crate) fn default_learned_priors_dir() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/priors/learned"
-    ))
-}
-
-/// Directory holding L4 Tier C variant-transfer images & manifests (`assets/datasets/l4_variant_tier_c`).
-pub(crate) fn default_l4_dataset_dir() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/datasets/l4_variant_tier_c"
-    ))
-}
-
-/// Directory holding frozen L4 correspondence proposals (`assets/priors/learned/l4_variant_tier_c`).
-pub(crate) fn default_l4_priors_dir() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/priors/learned/l4_variant_tier_c"
-    ))
+/// `dir` in the unpacked release or the source checkout.
+fn installed(dir: &str) -> Arc<PathBuf> {
+    Arc::new(install_root().path().join(dir))
 }
 
 /// Upper bound on encoded frame bytes cached per run before the oldest entries are dropped.
@@ -282,12 +250,12 @@ impl AppState {
             runs: Arc::new(Mutex::new(RunStore::default())),
             lives: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(RwLock::new(1)),
-            robot_assets_dir: Arc::new(default_robot_assets_dir()),
-            workpiece_assets_dir: Arc::new(default_workpiece_assets_dir()),
+            robot_assets_dir: installed("assets/robots"),
+            workpiece_assets_dir: installed("assets/workpieces"),
             workpieces: Arc::new(WorkpieceLibrary::builtin_only()),
-            learned_priors_dir: Arc::new(default_learned_priors_dir()),
-            l4_dataset_dir: Arc::new(default_l4_dataset_dir()),
-            l4_priors_dir: Arc::new(default_l4_priors_dir()),
+            learned_priors_dir: installed("assets/priors/learned"),
+            l4_dataset_dir: installed("assets/datasets/l4_variant_tier_c"),
+            l4_priors_dir: installed("assets/priors/learned/l4_variant_tier_c"),
             ml_url: Arc::new(ml_url),
             allowed_hosts: Arc::new(LOOPBACK_HOSTS.iter().map(|h| (*h).to_owned()).collect()),
             jobs: JobGate::new(),
@@ -296,7 +264,7 @@ impl AppState {
     }
 
     /// Serve robot meshes from `dir` (which holds `<robot id>/meshes/`) instead of the
-    /// source checkout's `assets/robots`.
+    /// installed `assets/robots`.
     #[must_use]
     pub fn with_robot_assets_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.robot_assets_dir = Arc::new(dir.into());

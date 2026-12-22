@@ -8,11 +8,13 @@ use anyhow::Result;
 use clap::Parser;
 use tracing::{info, warn};
 use vg_core::{ExperimentLog, WorkpieceLibrary};
+use vg_eval::install_root;
 use vg_server::{AppState, build_router};
 
 #[derive(Parser)]
 #[command(
     name = "vg-server",
+    version,
     about = "HTTP/JSON backend for Vision Guidance Studio"
 )]
 struct Args {
@@ -26,11 +28,12 @@ struct Args {
     /// Listen port.
     #[arg(long, default_value_t = 8787)]
     port: u16,
-    /// Optional path to built SPA directory (e.g. `web/dist`).
+    /// Directory of the built web page, e.g. `web/dist` (default: `web/` of an unpacked
+    /// release; a development build serves no page without this option).
     #[arg(long)]
     static_dir: Option<PathBuf>,
-    /// Directory holding `<robot id>/meshes/*.glb` (default: this checkout's `assets/robots`;
-    /// fill it with `scripts/fetch-robot-meshes.sh`).
+    /// Directory holding `<robot id>/meshes/*.glb` (default: `assets/robots` of the
+    /// release or the checkout; in a checkout, `scripts/fetch-robot-meshes.sh` fills it).
     #[arg(long)]
     robot_assets_dir: Option<PathBuf>,
     /// Local, uncommitted workpiece directory holding `<slug>/model.json` (and optionally
@@ -66,6 +69,7 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    install_root().check()?;
     let mut state = AppState::new();
     if let Some(url) = args.ml_url {
         state = state.with_ml_url(url);
@@ -106,7 +110,8 @@ async fn main() -> Result<()> {
     for host in args.allow_host {
         state = state.with_allowed_host(host);
     }
-    let app = build_router(state, args.static_dir);
+    let static_dir = args.static_dir.or_else(|| install_root().web_dir());
+    let app = build_router(state, static_dir);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!("vg-server listening on http://{addr}");
     axum::serve(listener, app).await?;

@@ -4,7 +4,7 @@
 //! The Studio is a local tool without accounts. It must still not answer a page the user happens
 //! to have open: a foreign page can send requests to `127.0.0.1`, and with DNS rebinding it can
 //! make them look same-origin. So the API checks the `Host` and `Origin` of every request and
-//! sends no CORS headers.
+//! sends no CORS headers. The web page checks the `Host` only: a link on another site may open it.
 
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
 use vg_eval::object_scene::ProposalSource;
-use vg_eval::{ExternalPriorMode, ScenarioConfig, resolve_prior_path};
+use vg_eval::{ExternalPriorMode, InstallRoot, ScenarioConfig, install_root};
 
 use crate::error::ApiError;
 
@@ -41,25 +41,33 @@ fn host_name(authority: &str) -> &str {
     authority.split(':').next().unwrap_or(authority)
 }
 
-/// Why a request may not use the API, or `None`.
-fn refusal(headers: &HeaderMap, uri: &Uri, allowed: &[String]) -> Option<&'static str> {
-    let is_allowed = |authority: &str| {
-        let name = host_name(authority);
-        allowed.iter().any(|a| a.eq_ignore_ascii_case(name))
-    };
+/// Whether `authority` (`host[:port]`) names an allowed host.
+fn is_allowed(authority: &str, allowed: &[String]) -> bool {
+    let name = host_name(authority);
+    allowed.iter().any(|a| a.eq_ignore_ascii_case(name))
+}
+
+/// Why a request is addressed to the wrong host, or `None`.
+fn host_refusal(headers: &HeaderMap, uri: &Uri, allowed: &[String]) -> Option<&'static str> {
     let host = match headers.get(header::HOST) {
         Some(v) => Some(v.to_str().unwrap_or_default()),
         None => uri.authority().map(axum::http::uri::Authority::as_str),
     };
-    if host.is_some_and(|h| !is_allowed(h)) {
-        return Some("this server does not answer to that host name (see `--allow-host`)");
+    host.is_some_and(|h| !is_allowed(h, allowed))
+        .then_some("this server does not answer to that host name (see `--allow-host`)")
+}
+
+/// Why a request may not use the API, or `None`.
+fn refusal(headers: &HeaderMap, uri: &Uri, allowed: &[String]) -> Option<&'static str> {
+    if let Some(why) = host_refusal(headers, uri, allowed) {
+        return Some(why);
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
         let from = origin.to_str().ok().and_then(|o| {
             o.strip_prefix("http://")
                 .or_else(|| o.strip_prefix("https://"))
         });
-        if !from.is_some_and(is_allowed) {
+        if !from.is_some_and(|o| is_allowed(o, allowed)) {
             return Some("requests from other origins are refused");
         }
     }
@@ -79,22 +87,39 @@ pub(crate) async fn same_origin(
     next: Next,
 ) -> Response {
     match refusal(req.headers(), req.uri(), &allowed) {
-        Some(why) => ApiError {
-            status: StatusCode::FORBIDDEN,
-            error: why.to_owned(),
-            validation_errors: None,
-        }
-        .into_response(),
+        Some(why) => forbidden(why),
         None => next.run(req).await,
     }
 }
 
-/// Files named by `cfg` must be JSON files under this checkout's `assets/` (or `assets/` in
-/// the working directory), of at most [`MAX_CONFIG_FILE_BYTES`]. The command line, which the
-/// user types, has no such limit.
+/// Middleware for the web page and its files: answer only requests addressed to an allowed host.
+pub(crate) async fn known_host(
+    State(allowed): State<Arc<Vec<String>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    match host_refusal(req.headers(), req.uri(), &allowed) {
+        Some(why) => forbidden(why),
+        None => next.run(req).await,
+    }
+}
+
+fn forbidden(why: &str) -> Response {
+    ApiError {
+        status: StatusCode::FORBIDDEN,
+        error: why.to_owned(),
+        validation_errors: None,
+    }
+    .into_response()
+}
+
+/// Files named by `cfg` must be JSON files under the `assets/` of the unpacked release or, in
+/// a development build, of the source checkout (or `assets/` in the working directory), of at
+/// most [`MAX_CONFIG_FILE_BYTES`]. The command line, which the user types, has no such limit.
 pub(crate) fn check_config_files(cfg: &ScenarioConfig) -> Result<(), ApiError> {
+    let root = install_root();
     if let ExternalPriorMode::FrozenJsonPrior { path } = &cfg.external_prior_mode {
-        check_asset_file(path)?;
+        check_asset_file(root, path)?;
     }
     if let Some(ProposalSource::Frozen { path, .. }) = cfg
         .object_follow
@@ -102,12 +127,12 @@ pub(crate) fn check_config_files(cfg: &ScenarioConfig) -> Result<(), ApiError> {
         .and_then(|of| of.scene.as_ref())
         .map(|scene| &scene.proposals)
     {
-        check_asset_file(path)?;
+        check_asset_file(root, path)?;
     }
     Ok(())
 }
 
-fn check_asset_file(path: &str) -> Result<(), ApiError> {
+fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {
     let refuse = |why: &str| Err(ApiError::bad_request(format!("file `{path}`: {why}")));
     let mut parts = Path::new(path).components();
     let under_assets = parts.next() == Some(Component::Normal("assets".as_ref()))
@@ -115,12 +140,12 @@ fn check_asset_file(path: &str) -> Result<(), ApiError> {
     if !under_assets || !path.ends_with(".json") {
         return refuse("only relative paths to JSON files under `assets/` are accepted");
     }
-    let Ok(file) = resolve_prior_path(path).canonicalize() else {
+    let Ok(file) = root.resolve(path).canonicalize() else {
         return refuse("no such file");
     };
     // The checks above are on the text; this one follows symbolic links.
     let roots = [
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        root.path().join("assets"),
         Path::new("assets").to_path_buf(),
     ];
     let inside = roots
@@ -183,6 +208,8 @@ impl JobGate {
 mod tests {
     use super::*;
 
+    const CHECKOUT_FILE: &str = "assets/priors/learned/l4_variant_tier_c/manifest.json";
+
     fn check(pairs: &[(&'static str, &'static str)]) -> bool {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
@@ -223,9 +250,64 @@ mod tests {
             "docs/x.json",
             "",
         ] {
-            assert!(check_asset_file(bad).is_err(), "{bad}");
+            assert!(check_asset_file(install_root(), bad).is_err(), "{bad}");
         }
-        assert!(check_asset_file("assets/priors/learned/l4_variant_tier_c/manifest.json").is_ok());
+        assert!(check_asset_file(install_root(), CHECKOUT_FILE).is_ok());
+    }
+
+    /// The assets of a package replace those of the checkout, and nothing outside them is read.
+    #[test]
+    fn in_a_package_only_its_own_assets_are_read() {
+        let top = std::env::temp_dir().join(format!("vg-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let dir = top.join("package");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        for name in [
+            "assets/vision-guidance-release.json",
+            "assets/own.json",
+            "outside.json",
+            "vg-server",
+        ] {
+            std::fs::write(dir.join(name), "{}").unwrap();
+        }
+        std::fs::write(top.join("secret.json"), "{}").unwrap();
+        let root = InstallRoot::of_executable(Some(&dir.join("vg-server")));
+        assert!(matches!(root, InstallRoot::Package(_)));
+
+        assert!(check_asset_file(&root, "assets/own.json").is_ok());
+        let absolute = top.join("secret.json").display().to_string();
+        for bad in [
+            "outside.json",
+            "assets/../outside.json",
+            "assets/../../secret.json",
+            absolute.as_str(),
+            CHECKOUT_FILE,
+        ] {
+            assert!(check_asset_file(&root, bad).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(top.join("secret.json"), dir.join("assets/file_link.json")).unwrap();
+            symlink(&top, dir.join("assets/dir_link")).unwrap();
+            // Under the assets of the checkout, which a package does not add to its own.
+            let checkout = install_root().path().join(CHECKOUT_FILE);
+            symlink(checkout, dir.join("assets/checkout_link.json")).unwrap();
+            symlink(
+                dir.join("assets/own.json"),
+                dir.join("assets/inner_link.json"),
+            )
+            .unwrap();
+            for bad in [
+                "assets/file_link.json",
+                "assets/dir_link/secret.json",
+                "assets/checkout_link.json",
+            ] {
+                assert!(check_asset_file(&root, bad).is_err(), "{bad}");
+            }
+            assert!(check_asset_file(&root, "assets/inner_link.json").is_ok());
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[tokio::test]
