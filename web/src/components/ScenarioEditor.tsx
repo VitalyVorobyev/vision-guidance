@@ -32,10 +32,12 @@ const SECTIONS: { id: EditorSection; label: string }[] = [
 ];
 
 /** The verdict on the draft, in one word; the messages are listed above the form. */
-function CheckBadge({ check }: { check: ConfigCheck }) {
+function CheckBadge({ check, partlyRead }: { check: ConfigCheck; partlyRead: boolean }) {
   const [tone, Icon, label, tip] =
     check.state === "valid"
-      ? (["normal", CheckCircle2, "Valid", "The server accepts this configuration."] as const)
+      ? partlyRead
+        ? (["warning", AlertTriangle, "Valid, see note", "The server accepts what it read, which differs from the JSON."] as const)
+        : (["normal", CheckCircle2, "Valid", "The server accepts this configuration."] as const)
       : check.state === "checking"
         ? (["neutral", Loader2, "Checking", "Waiting for the server's verdict on this configuration."] as const)
         : check.state === "invalid"
@@ -64,6 +66,7 @@ export function ScenarioEditor() {
   const draft = useEditorStore((s) => s.draft);
   const rawJson = useEditorStore((s) => s.rawJson);
   const entry = useEditorStore((s) => s.entry);
+  const notes = useEditorStore((s) => s.notes);
   const loadingConfig = useEditorStore((s) => s.loadingConfig);
   const activeSection = useEditorStore((s) => s.activeSection);
   const savedScenarios = useEditorStore((s) => s.savedScenarios);
@@ -245,7 +248,7 @@ export function ScenarioEditor() {
             CLI
           </Button>
 
-          {(draft || entry) && <CheckBadge check={check} />}
+          {(draft || entry) && <CheckBadge check={check} partlyRead={!entry && notes.length > 0} />}
 
           {/* The server decides again on a run, so only a known refusal blocks the button. */}
           <Button
@@ -311,6 +314,19 @@ export function ScenarioEditor() {
                 actions={
                   <Button size="sm" variant="secondary" onClick={() => void (entry ? readText() : requestPreview())}>
                     Check again
+                  </Button>
+                }
+              />
+            )}
+            {!entry && notes.length > 0 && (
+              <ErrorCallout
+                tone="warning"
+                title="The JSON was not read as written"
+                messages={notes}
+                className="mb-3"
+                actions={
+                  <Button size="sm" variant="secondary" onClick={formatRawJson}>
+                    Replace the text with what runs
                   </Button>
                 }
               />

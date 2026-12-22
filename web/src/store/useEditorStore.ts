@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
+import { readNotes } from "../lib/readNotes";
 import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
 
 export type EditorSection = "task" | "scene" | "sensors" | "control" | "json";
@@ -37,13 +38,19 @@ export const CHECK_DELAY_MS = 240;
 
 const STORAGE_KEY = "vg-custom-scenarios-v1";
 
+/** Enough of a saved scenario to list it; the server reads its configuration when it is opened. */
+function isSaved(v: unknown): v is SavedCustomScenario {
+  const s = v as Partial<SavedCustomScenario> | null;
+  return typeof s?.id === "string" && typeof s.name === "string" && typeof s.config === "object" && s.config !== null;
+}
+
 function loadSavedFromStorage(): SavedCustomScenario[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedCustomScenario[]) : [];
+    return Array.isArray(parsed) ? parsed.filter(isSaved) : [];
   } catch {
     return [];
   }
@@ -102,6 +109,8 @@ interface EditorState {
   /** The JSON section's text: the draft's, unless `entry` says otherwise. */
   rawJson: string;
   entry: TextEntry | null;
+  /** What the server ignored or changed in the JSON the draft came from (`readNotes`). */
+  notes: string[];
   loadingConfig: boolean;
   /** The preset that could not be loaded, and why. */
   loadError: { slug: string; messages: string[] } | null;
@@ -120,6 +129,7 @@ interface EditorState {
   setRawJson: (text: string) => void;
   /** Have the server read the JSON text; what it returns becomes the draft. */
   readText: () => Promise<void>;
+  /** Replace the JSON text with the draft's. */
   formatRawJson: () => void;
   saveCurrent: (name?: string) => SavedCustomScenario | null;
   deleteSaved: (id: string) => void;
@@ -129,6 +139,8 @@ interface EditorState {
 
 let checkTimer: ReturnType<typeof setTimeout> | null = null;
 let checkSeq = 0;
+/** Counts what the user did that decides the draft; a preset that arrives after a later one is dropped. */
+let sourceSeq = 0;
 
 /** Forget any pending or running check: its answer is about an older draft. */
 function supersedeCheck(): void {
@@ -149,6 +161,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   draft: null,
   rawJson: "",
   entry: null,
+  notes: [],
   loadingConfig: false,
   loadError: null,
   activeSection: "task",
@@ -159,23 +172,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setActiveSection: (activeSection) => set({ activeSection }),
 
   loadPreset: async (slug) => {
+    const seq = ++sourceSeq;
     set({ loadingConfig: true, loadError: null });
     try {
       const cfg = await api.scenarioConfig(slug);
+      if (seq !== sourceSeq) return;
       set({
         draft: cfg,
         rawJson: JSON.stringify(cfg, null, 2),
         entry: null,
+        notes: [],
         loadingConfig: false,
       });
       void get().requestPreview();
     } catch (err) {
+      if (seq !== sourceSeq) return;
       set({ loadingConfig: false, loadError: { slug, messages: errorMessages(err) } });
     }
   },
 
   openText: async (text) => {
-    set({ rawJson: text, loadError: null });
+    sourceSeq++;
+    set({ rawJson: text, notes: [], loadError: null, loadingConfig: false });
     await get().readText();
   },
 
@@ -183,36 +201,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { draft: cur, entry } = get();
     // The draft's text would replace the text the user is still working on.
     if (!cur || entry) return;
+    sourceSeq++;
     const next = mutator(cur);
     set({
       draft: next,
       rawJson: JSON.stringify(next, null, 2),
       loadError: null,
+      loadingConfig: false,
     });
     scheduleCheck();
   },
 
   setRawJson: (text) => {
+    sourceSeq++;
     supersedeCheck();
-    set({ rawJson: text, entry: { state: "reading" } });
+    set({ rawJson: text, entry: { state: "reading" }, notes: [], loadingConfig: false });
     checkTimer = setTimeout(() => void get().readText(), CHECK_DELAY_MS);
   },
 
   readText: async () => {
     supersedeCheck();
     const seq = checkSeq;
-    let parsed: unknown;
+    const text = get().rawJson;
     try {
-      parsed = JSON.parse(get().rawJson);
+      JSON.parse(text);
     } catch (err) {
       set({ entry: { state: "refused", messages: [`This is not valid JSON. ${errorMessages(err).join(" ")}`] } });
       return;
     }
     set({ entry: { state: "reading" } });
     try {
-      const draft = await api.readConfig(parsed);
+      const draft = await api.readConfig(text);
       if (seq !== checkSeq) return;
-      set({ draft, entry: null, loadError: null });
+      set({ draft, entry: null, notes: readNotes(text, draft), loadError: null });
       await get().requestPreview();
     } catch (err) {
       if (seq !== checkSeq) return;
@@ -224,7 +245,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   formatRawJson: () => {
     const { draft, entry } = get();
     if (!draft || entry) return;
-    set({ rawJson: JSON.stringify(draft, null, 2) });
+    set({ rawJson: JSON.stringify(draft, null, 2), notes: [] });
   },
 
   saveCurrent: (name) => {
@@ -247,6 +268,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       rawJson: JSON.stringify(copy, null, 2),
       savedScenarios: next,
     });
+    void get().requestPreview();
     return entry;
   },
 
