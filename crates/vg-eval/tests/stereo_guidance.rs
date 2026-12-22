@@ -3,8 +3,7 @@
 use vg_control::GuidanceLawKind;
 use vg_core::{ControllerStatus, FidelityTier, RecoveryEventKind, StereoRigMode};
 use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach, run_scenario};
-use vg_sim::StereoCalibrationMismatch;
-use vg_sim::{Surface3D, Workcell};
+use vg_sim::{CalibrationMismatch, StereoCalibrationMismatch, Surface3D, Workcell};
 
 #[test]
 fn g1_stereo_converges_on_elevated_tilted_part_where_mono_fails() {
@@ -155,4 +154,32 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
     );
     assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
     assert!((0.15..0.35).contains(&s.final_progress_frac));
+}
+
+/// A stereo rig measures all six degrees of freedom of the part, so a camera that stands 5 mm
+/// higher than believed, or tilted, shows in the detection error.
+#[test]
+fn the_detection_error_counts_height_and_tilt() {
+    let last_detection = |mismatch: CalibrationMismatch| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+        cfg.stereo_rig = StereoRigMode::WristStereo;
+        cfg.duration_s = 0.3;
+        cfg.calibration_mismatch = mismatch;
+        run_pose_reach(&cfg).unwrap().report.detection.last.unwrap()
+    };
+    let nominal = last_detection(CalibrationMismatch::default());
+    assert!(nominal.pos_err_mm < 1.0, "{nominal:?}");
+
+    let high = last_detection(CalibrationMismatch {
+        eih_dz_mm: 5.0,
+        ..CalibrationMismatch::default()
+    });
+    assert!((high.pos_err_mm - 5.0).abs() < 1.0, "{high:?}");
+    assert!(high.tilt_err_deg < 0.5, "{high:?}");
+
+    let tilted = last_detection(CalibrationMismatch {
+        eih_dtilt_deg: [2.0, 0.0],
+        ..CalibrationMismatch::default()
+    });
+    assert!((tilted.tilt_err_deg - 2.0).abs() < 0.5, "{tilted:?}");
 }

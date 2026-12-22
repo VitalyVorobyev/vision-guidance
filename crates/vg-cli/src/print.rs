@@ -36,11 +36,13 @@ pub fn print_pose_reach(r: &PoseReachReport) {
     );
     if let Some(d) = &r.detection.first {
         println!(
-            "  first part-pose measurement: err={:.3}mm / {:.3}deg (over the run: rms {:.3}mm / {:.3}deg, n={})",
+            "  first part-pose measurement: err={:.3}mm / yaw {:.3}deg / tilt {:.3}deg (over the run: rms {:.3}mm / {:.3}deg / {:.3}deg, n={})",
             d.pos_err_mm,
             d.yaw_err_deg,
+            d.tilt_err_deg,
             r.detection.pos_err_rms_mm,
             r.detection.yaw_err_rms_deg,
+            r.detection.tilt_err_rms_deg,
             r.detection.count
         );
     }
