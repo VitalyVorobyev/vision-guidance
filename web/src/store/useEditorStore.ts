@@ -22,6 +22,16 @@ export type ConfigCheck =
   | { state: "invalid"; messages: string[] }
   | { state: "unavailable"; messages: string[] };
 
+/**
+ * JSON text that is not the draft (yet): the server is reading it, cannot read it, or could not
+ * be asked. Only a configuration the server returned becomes the draft, so the form always gets
+ * a complete one.
+ */
+export type TextEntry =
+  | { state: "reading" }
+  | { state: "refused"; messages: string[] }
+  | { state: "unavailable"; messages: string[] };
+
 /** Quiet time after an edit before the draft is sent to the server. */
 export const CHECK_DELAY_MS = 240;
 
@@ -87,9 +97,11 @@ export function buildCliCommand(cfg: ScenarioConfig): string {
 }
 
 interface EditorState {
+  /** Always complete, as the server returned it or the form changed it. */
   draft: ScenarioConfig | null;
+  /** The JSON section's text: the draft's, unless `entry` says otherwise. */
   rawJson: string;
-  jsonError: string | null;
+  entry: TextEntry | null;
   loadingConfig: boolean;
   /** The preset that could not be loaded, and why. */
   loadError: { slug: string; messages: string[] } | null;
@@ -101,9 +113,13 @@ interface EditorState {
 
   setActiveSection: (s: EditorSection) => void;
   loadPreset: (slug: string) => Promise<void>;
-  loadConfig: (cfg: ScenarioConfig) => void;
+  /** Take a saved or imported configuration, as JSON text. */
+  openText: (text: string) => Promise<void>;
   updateDraft: (mutator: (prev: ScenarioConfig) => ScenarioConfig) => void;
+  /** The JSON section's text changed; the server reads it after a pause. */
   setRawJson: (text: string) => void;
+  /** Have the server read the JSON text; what it returns becomes the draft. */
+  readText: () => Promise<void>;
   formatRawJson: () => void;
   saveCurrent: (name?: string) => SavedCustomScenario | null;
   deleteSaved: (id: string) => void;
@@ -132,7 +148,7 @@ function scheduleCheck(): void {
 export const useEditorStore = create<EditorState>((set, get) => ({
   draft: null,
   rawJson: "",
-  jsonError: null,
+  entry: null,
   loadingConfig: false,
   loadError: null,
   activeSection: "task",
@@ -149,7 +165,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({
         draft: cfg,
         rawJson: JSON.stringify(cfg, null, 2),
-        jsonError: null,
+        entry: null,
         loadingConfig: false,
       });
       void get().requestPreview();
@@ -158,25 +174,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  loadConfig: (cfg) => {
-    const clone = JSON.parse(JSON.stringify(cfg)) as ScenarioConfig;
-    set({
-      draft: clone,
-      rawJson: JSON.stringify(clone, null, 2),
-      jsonError: null,
-      loadError: null,
-    });
-    void get().requestPreview();
+  openText: async (text) => {
+    set({ rawJson: text, loadError: null });
+    await get().readText();
   },
 
   updateDraft: (mutator) => {
-    const cur = get().draft;
-    if (!cur) return;
+    const { draft: cur, entry } = get();
+    // The draft's text would replace the text the user is still working on.
+    if (!cur || entry) return;
     const next = mutator(cur);
     set({
       draft: next,
       rawJson: JSON.stringify(next, null, 2),
-      jsonError: null,
       loadError: null,
     });
     scheduleCheck();
@@ -184,29 +194,42 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setRawJson: (text) => {
     supersedeCheck();
-    set({ rawJson: text });
+    set({ rawJson: text, entry: { state: "reading" } });
+    checkTimer = setTimeout(() => void get().readText(), CHECK_DELAY_MS);
+  },
+
+  readText: async () => {
+    supersedeCheck();
+    const seq = checkSeq;
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(text) as ScenarioConfig;
-      if (!parsed || typeof parsed !== "object" || typeof parsed.id !== "string") {
-        set({ jsonError: "JSON must represent a valid ScenarioConfig with an `id` field." });
-        return;
-      }
-      set({ draft: parsed, jsonError: null });
-      scheduleCheck();
+      parsed = JSON.parse(get().rawJson);
     } catch (err) {
-      set({ jsonError: err instanceof Error ? err.message : String(err) });
+      set({ entry: { state: "refused", messages: [`This is not valid JSON. ${errorMessages(err).join(" ")}`] } });
+      return;
+    }
+    set({ entry: { state: "reading" } });
+    try {
+      const draft = await api.readConfig(parsed);
+      if (seq !== checkSeq) return;
+      set({ draft, entry: null, loadError: null });
+      await get().requestPreview();
+    } catch (err) {
+      if (seq !== checkSeq) return;
+      const refused = err instanceof ApiRequestError && err.refusesContent;
+      set({ entry: { state: refused ? "refused" : "unavailable", messages: errorMessages(err) } });
     }
   },
 
   formatRawJson: () => {
-    const cur = get().draft;
-    if (!cur) return;
-    set({ rawJson: JSON.stringify(cur, null, 2), jsonError: null });
+    const { draft, entry } = get();
+    if (!draft || entry) return;
+    set({ rawJson: JSON.stringify(draft, null, 2) });
   },
 
   saveCurrent: (name) => {
     const cur = get().draft;
-    if (!cur) return null;
+    if (!cur || get().entry) return null;
     const trimmed = name?.trim() || cur.custom_title?.trim() || `${cur.id} copy`;
     const copy: ScenarioConfig = { ...JSON.parse(JSON.stringify(cur)), custom_title: trimmed };
     const id = `${slugifyTitle(trimmed)}_${Date.now().toString(36)}`;
@@ -234,8 +257,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   requestPreview: async () => {
-    const { draft, jsonError } = get();
-    if (!draft || jsonError) return;
+    const { draft, entry } = get();
+    if (!draft || entry) return;
     supersedeCheck();
     const seq = checkSeq;
     set({ check: { state: "checking" } });

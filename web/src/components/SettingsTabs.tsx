@@ -6,7 +6,7 @@ import { FIDELITY_NAME, FIDELITY_TAG, experimentOf, shortTitle } from "../lib/sc
 import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
 import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
-import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
+import type { ControllerMode, ShapePreset, StereoRigMode } from "../types/api";
 import { onRadioKeyDown, radioTabStop } from "../lib/radioKeys";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
@@ -52,7 +52,7 @@ function ScenarioHeaderRow() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const runData = useGuidanceStore((s) => s.runData);
   const setWorkspaceTab = useGuidanceStore((s) => s.setWorkspaceTab);
-  const loadConfig = useEditorStore((s) => s.loadConfig);
+  const openText = useEditorStore((s) => s.openText);
   const loadPreset = useEditorStore((s) => s.loadPreset);
   const setBrowserOpen = useViewStore((s) => s.setBrowserOpen);
   if (!meta) return <p className="text-[11px] text-fg-muted">Loading scenarios…</p>;
@@ -60,7 +60,7 @@ function ScenarioHeaderRow() {
   const handleOpenInEditor = () => {
     const raw = runData?.log.config;
     if (raw && typeof (raw as { id?: unknown }).id === "string") {
-      loadConfig(raw as unknown as ScenarioConfig);
+      void openText(JSON.stringify(raw, null, 2));
     } else {
       void loadPreset(activeScenario);
     }

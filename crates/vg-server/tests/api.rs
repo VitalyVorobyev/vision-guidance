@@ -1446,6 +1446,7 @@ async fn malformed_bodies_are_refused_with_the_json_error_shape() {
     for uri in [
         "/api/run",
         "/api/run-config",
+        "/api/read-config",
         "/api/preview-scene",
         "/api/live",
         "/api/compare",
@@ -1486,6 +1487,46 @@ async fn a_config_with_a_wrong_field_is_refused_naming_the_field() {
         assert!(message.contains("config.dt_s"), "{uri}: {message}");
         assert!(!message.contains("at line"), "{uri}: {message}");
     }
+}
+
+/// The Editor's form gets only what this returns, so it must be complete even when the text the
+/// user wrote is not, and must not refuse a configuration that is merely invalid.
+#[tokio::test]
+async fn read_config_completes_optional_fields_and_names_a_missing_one() {
+    let app = build_router(AppState::new(), None);
+    let (_, raw) = get_json(&app, "/api/scenarios/e4_eye_in_hand_contour_follow/config").await;
+    let preset: Value = serde_json::from_slice(&raw).unwrap();
+    let read = |config: Value| {
+        let app = app.clone();
+        async move {
+            post_json(
+                &app,
+                "/api/read-config",
+                serde_json::json!({ "config": config }),
+            )
+            .await
+        }
+    };
+
+    let (status, same) = read(preset.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(same, preset);
+
+    let mut partial = preset.clone();
+    let fields = partial.as_object_mut().unwrap();
+    for optional in ["render", "laser", "laser_mismatch", "external_prior_mode"] {
+        assert!(fields.remove(optional).is_some(), "{optional}");
+    }
+    fields.insert("dt_s".to_owned(), serde_json::json!(-1.0));
+    let (status, completed) = read(partial).await;
+    assert_eq!(status, StatusCode::OK);
+    for key in preset.as_object().unwrap().keys() {
+        assert!(completed.get(key).is_some(), "{key} is missing");
+    }
+
+    let (status, body) = read(serde_json::json!({ "id": preset["id"] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body["error"].as_str().unwrap().contains("missing field `"));
 }
 
 /// The Editor's validity badge is this answer: every rule of `ScenarioConfig::validate`, one

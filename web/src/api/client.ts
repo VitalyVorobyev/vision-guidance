@@ -75,6 +75,13 @@ export const api = {
       body: JSON.stringify({ config }),
     }),
 
+  /** A configuration of unknown shape as the server reads it: complete, but not validated. */
+  readConfig: (config: unknown) =>
+    requestJson<ScenarioConfig>("/api/read-config", {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    }),
+
   previewScene: (config: ScenarioConfig) =>
     requestJson<PreviewSceneResponse>("/api/preview-scene", {
       method: "POST",

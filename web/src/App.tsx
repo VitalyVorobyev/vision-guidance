@@ -11,6 +11,7 @@ import { Activity, ChartScatter, Eye, GitCompare, ScanSearch, SlidersHorizontal 
 import { CameraStage2D } from "./components/CameraStage2D";
 import { CompareWorkspace } from "./components/CompareWorkspace";
 import { MonteCarloPanel } from "./components/MonteCarloPanel";
+import { EditorBoundary } from "./components/EditorBoundary";
 import { Inspector } from "./components/Inspector";
 import { LiveBudgetBar } from "./components/LiveBudgetBar";
 import { ScenarioEditor } from "./components/ScenarioEditor";
@@ -108,7 +109,9 @@ export function App() {
     ) : workspaceTab === "vision" ? (
       <VisionLabPanel />
     ) : workspaceTab === "editor" ? (
-      <ScenarioEditor />
+      <EditorBoundary>
+        <ScenarioEditor />
+      </EditorBoundary>
     ) : workspaceTab === "compare" ? (
       <CompareWorkspace />
     ) : workspaceTab === "mc" ? (
