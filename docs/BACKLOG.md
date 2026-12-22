@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H74, C38, F67.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H75, C38, F67.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -31,7 +31,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H62 | Watching a ceiling-stereo run changes its result. | eval | ✱ | [#187](https://github.com/VitalyVorobyev/vision-guidance/issues/187) |
 | H63 | Laser runs start from the truth and cap their noise. | eval | ✱ | [#188](https://github.com/VitalyVorobyev/vision-guidance/issues/188) |
 | H64 | Pose-reach detection error leaves out height and tilt. | eval | ✱ | [#189](https://github.com/VitalyVorobyev/vision-guidance/issues/189) |
-| H65 | The Editor breaks moving-part scenarios and hides failures. | web |  | [#190](https://github.com/VitalyVorobyev/vision-guidance/issues/190) |
 | H67 | Small defects: zero passes, offset validity, absolute time. | perception |  | [#192](https://github.com/VitalyVorobyev/vision-guidance/issues/192) |
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
 | H71 | Further holds never end in a stop: too few correspondences, failed ray-plane intersection, failed look, degenerate homography, resolver holds. | control |  | [#221](https://github.com/VitalyVorobyev/vision-guidance/issues/221) |
@@ -47,6 +46,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 |---|---|---|---|---|
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
+| H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
 | F54 | Describe a cell in a file. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
