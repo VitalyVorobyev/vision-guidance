@@ -1,6 +1,6 @@
 # Following a moving 3D workpiece (G7)
 
-Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. NEES values are those of a 6-DoF pose, not divided by the dimension: 6 is consistent. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
+Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. NEES values are those of a 6-DoF pose, not divided by the dimension: 6 is consistent. The values above the last section count every control step; the [last section](#nees-once-per-camera-frame-2026-12-22-tier-b) has the presets' values per camera frame. Tiers are defined in [ADR 0008](../adr/0008-fidelity-vocabulary.md); the current state and the known limitations are in [`status.md`](../status.md).
 
 ## G7 Following a moving 3D workpiece (tier B, ADR 0016)
 
@@ -330,3 +330,25 @@ Measured (release, 2026-12-08):
 - **Model tolerance.** A tracker mesh decimated from a detailed CAD part does not fit its own image exactly: on a local workpiece, the residual at the true pose stayed above the fixed 0.5 px `Degraded` threshold, so every track was `Degraded` and every detection ambiguous, although the best hypothesis was right. The tracker now adds the model tolerance, projected at the object's range, in quadrature to the `Degraded` threshold and the verification tolerance, and to its covariance floor (ADR 0016 addendum). The stand-in's 33 µm is 0.08 px at 0.45 m and changes little. With the default configuration the local workpiece now locks on and follows, and its cold start has no confidently wrong result; its numbers are not published here.
 - **What the render-mesh/tracker-mesh split shows, and what it does not.** The wrist image is drawn from the 24k-triangle render mesh with interpolated normals. The tracker matches contours of its 4k-triangle mesh and crease chains from the full mesh, so its decimation error is in the measured numbers, and smooth shading no longer marks the facet edges it searches for (cap shading roughness 49.7 against 171.6 for the facets, `mesh_render` test). Both meshes are still the same CAD geometry in the same renderer and camera model: manufacturing deviation, real materials, real optics and calibration error are not in it, so tier B still overstates real accuracy.
 - **Built-ins unchanged.** The dome and snowflake models have none of the four optional fields, so their samples, renders, thresholds and detections are the same as before: golden log hashes and `regress` metrics are unchanged, with one entry added for the new preset.
+
+## NEES once per camera frame (2026-12-22, tier B)
+
+The mean NEES and the coverage of the filter counted every control step of the steady window. Between two frames the filter only predicts, so these steps repeat one measurement. Both now count each camera frame once, at the first control step that uses it. The joint coverage in the log's summary also compared this 6-DoF value with the limit for two degrees of freedom (5.991 instead of 12.592). One run per preset (release, preset seeds, `vg-cli regress`); follow and estimate errors do not change:
+
+| Scenario | Mean NEES before | now | Joint 95 % coverage in the summary before | now | Frames |
+|---|---:|---:|---:|---:|---:|
+| `g7_dome_conveyor_wobble` | 0.544 | 0.813 | 100 % | 100 % | 240 |
+| `g7_snowflake_turntable_tilt` | 5.160 | 7.657 | 1.3 % | 99.6 % | 240 |
+| `g7_occlusion_reacquire` | 1.063 | 1.586 | 99.1 % | 100 % | 147 |
+| `g7_dome_fast_motion` | 1.142 | 1.694 | 90.0 % | 100 % | 60 |
+| `g7_clutter_proposals` | 0.722 | 1.050 | 69.4 % | 100 % | 54 |
+| `g7_clutter_learned` | 1.104 | 1.577 | 62.5 % | 100 % | 39 |
+| `g7_clutter_classical` (follows the wrong part) | 87 411 | 119 712 | 0 % | 0 % | 46 |
+| `g7_housing_turntable` | 0.222 | 0.325 | 100 % | 100 % | 240 |
+| `g7_housing_turntable_photometric` | 0.184 | 0.265 | 100 % | 100 % | 240 |
+
+- The value belongs to the prediction that the controller uses at that step, not to the state at the capture time.
+- The mean rises by about half because the value falls from step to step after a frame (dome: 0.82, 0.55, 0.37), while the covariance of the prediction grows.
+- **One run does not show whether the covariance is right.** The position errors of neighbouring frames are strongly correlated (0.91 to 0.99 per axis for the dome, the snowflake and `g8_static_guide`), so a run holds few independent errors, whatever its number of frames. A coverage of 100 % or a mean above 6 in one run is no evidence either way. That takes many seeds, as in the study with latency and robot errors above.
+- The study tables above have not been measured again.
+- **Yaw and progress are absent** from the log of an object-follow run. They were 0 and the elapsed time.

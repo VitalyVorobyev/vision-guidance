@@ -454,12 +454,12 @@ vg-cli run e1_external_line_open_loop
 ```
 
 ```text
-scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=280 sim=2.79s wall=54.43ms success=true
-  cross_track: rms=0.0391mm p95=0.1027mm max=0.1714mm | yaw: rms=0.0064deg max=0.0064deg | standoff_rms=0.0657mm
+scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=380 sim=3.79s wall=90.97ms success=true
+  cross_track: rms=0.0478mm p95=0.1367mm max=0.1877mm | yaw: rms=0.0064deg max=0.0064deg | standoff_rms=0.0680mm
 ```
 
 One overhead image, one detected segment, lifted to the table and followed open-loop
-by the robot (chapter 7 explains "open-loop"). The camera ends up 0.039 mm RMS from the
+by the robot (chapter 7 explains "open-loop"). The camera ends up 0.048 mm RMS from the
 true edge and 0.006° off its direction: this is the accuracy of the line measurement
 and of the calibration together, with nothing moving in the scene. (Tier B, seed 201,
 one run.)

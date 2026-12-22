@@ -10,7 +10,8 @@ use vg_eval::{RegressionReport, ScenarioConfig, ScenarioId, list_scenarios, run_
 
 /// Presets that show a failure on purpose.
 const FAIL_BY_DESIGN: [ScenarioId; 3] = [
-    // Laser-plane error that nothing corrects: stand-off bias.
+    // Laser-plane error that nothing corrects: stand-off bias, and a steady turn away from the
+    // seam until the stripe is lost.
     ScenarioId::E5LaserCalibMismatch,
     // Default PBVS law under a hand-eye error; the Monte Carlo case shows the laws that pass.
     ScenarioId::G1PoseReachCalibMismatch,
@@ -34,8 +35,9 @@ const KNOWN_DEFECTS: [KnownDefect; 2] = [
         id: ScenarioId::E5VariableGapAdaptiveSpeed,
         rotation_rms_deg: 7.007,
         limit_deg: 4.5,
-        cause: "the torch trails the laser stripe by the look-ahead, and the seam heading is \
-                fitted to history points behind it, so the heading lags a seam that turns",
+        cause: "the first 14 mm of seam get the camera's x axis as their direction, not marked \
+                as unknown, and the tool, 18 mm behind the stripe, steers by those samples until \
+                about 1.1 s while the seam turns by 16 degrees",
     },
     KnownDefect {
         id: ScenarioId::E5SpatterAndMovingSeam,

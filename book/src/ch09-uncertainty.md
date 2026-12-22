@@ -201,7 +201,9 @@ however many control steps use it.
 ## Showcase: testing the covariance
 
 The values are part of the `ExperimentLog` summary (`nees_mean`,
-`uncertainty_coverage_95_pct`); `vg-cli run` does not print them. The test suite does:
+`uncertainty_coverage_95_pct`). `vg-cli run` prints them on the line `uncertainty:`,
+together with the NEES of a consistent covariance. A test runs the scenario with an exact
+and with a wrong calibration:
 
 ```bash
 cargo test --release -p vg-eval --test contour_covariance -- --nocapture

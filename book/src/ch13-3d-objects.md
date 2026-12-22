@@ -224,13 +224,13 @@ seeds should be near the dimension, 6 (chapter 9).
 |---|---|---|
 | Mean pose NEES, tracking from a 3 mm / 3° prior | 4.0 (dome), 6.8 (snowflake); ideal 6 | B, 24 noise seeds |
 | Error of that tracking | dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003° | B, one seed |
-| Mean NEES of the filter during following | 0.54 (dome conveyor), 5.16 (snowflake), 1.06 (occlusion), 1.14 (fast), 0.22 (housing); ideal 6 | B, one seed each |
+| Mean NEES of the filter during following | 0.81 (dome conveyor), 7.66 (snowflake), 1.59 (occlusion), 1.69 (fast), 0.33 (housing); ideal 6 | B, one seed each |
 
 The dome's tracker covariance is somewhat conservative (4.0 against 6), the snowflake's
-slightly optimistic (6.8). The filter's NEES while following is far below 6 for the dome:
-the covariance it is given is larger than the error needs. These are consistent with an
-honest covariance of the right order, not with a calibrated one; the snowflake figure
-says it can err in the other direction. They are the numbers of a simulator that draws
+slightly optimistic (6.8). These are consistent with an honest covariance of the right
+order, not with a calibrated one. The values of the filter are from one run each. The errors
+of neighbouring frames in a run are strongly correlated, so one run cannot show whether the
+filter's covariance is right. They are the numbers of a simulator that draws
 the image from the model being matched, and the floor is where that would show first on a real
 camera. The depth along the optical axis is the weakest direction from one camera, and
 the covariance reports it as the weakest.
@@ -483,13 +483,13 @@ Measured follow errors at the workpiece, **tier B, one seed each** (preset seeds
 
 | Scenario | Motion | Follow RMS | NEES (ideal 6) |
 |---|---|---|---:|
-| `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.213 mm / 0.231° | 0.54 |
-| `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.580 mm / 0.493° | 5.16 |
-| `g7_occlusion_reacquire` | 60 % of the image covered for 0.6 s | 0.527 mm / 0.286° | 1.06 |
-| `g7_dome_fast_motion` | 60 mm/s, 30°/s | 0.401 mm / 0.207° | 1.14 |
-| `g7_housing_turntable` | imported mesh, 10 mm/s, 10°/s, 4° wobble, 0.45 m | 0.208 mm / 0.198° | 0.22 |
-| `g7_clutter_proposals` | cluttered table, simulated labelled proposal | 0.58 mm / 0.16° | 0.72 |
-| `g7_clutter_learned` | cluttered table, frozen SAM 2.1 + DINOv3 proposal | 0.75 mm / 0.22° | 1.10 |
+| `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.213 mm / 0.231° | 0.81 |
+| `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.580 mm / 0.493° | 7.66 |
+| `g7_occlusion_reacquire` | 60 % of the image covered for 0.6 s | 0.527 mm / 0.286° | 1.59 |
+| `g7_dome_fast_motion` | 60 mm/s, 30°/s | 0.401 mm / 0.207° | 1.69 |
+| `g7_housing_turntable` | imported mesh, 10 mm/s, 10°/s, 4° wobble, 0.45 m | 0.208 mm / 0.198° | 0.33 |
+| `g7_clutter_proposals` | cluttered table, simulated labelled proposal | 0.58 mm / 0.16° | 1.05 |
+| `g7_clutter_learned` | cluttered table, frozen SAM 2.1 + DINOv3 proposal | 0.75 mm / 0.22° | 1.58 |
 | `g7_clutter_classical` | cluttered table, classical search only | 173.6 mm / 35.8° (the wrong part) | — |
 
 In the occlusion preset the occluder hides the part for 18 lost frames; the controller
