@@ -15,7 +15,7 @@ export function TaskSection({ draft, update }: SectionProps) {
               ariaLabel="Fidelity tier"
               value={draft.fidelity}
               options={[
-                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser },
+                { value: "analytical", label: "Tier A · Analytical", disabled: isLaser || draft.object_follow != null },
                 { value: "synthetic_image", label: "Tier B · Synthetic" },
               ]}
               onValueChange={(v) => update((c) => ({ ...c, fidelity: v }))}
