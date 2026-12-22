@@ -1,6 +1,6 @@
 # Tier R: first test on real robot images (pre-registration)
 
-Written on 2026-12-22, **before** any tracker of this repository was run on these images. What is known at this point: the calibration results that `calibration-rs` published for both datasets, including the residuals of the robot chain listed under *Known beforehand*. What is not known: anything the edge tracker does on them.
+Written on 2026-12-22 and completed the same day (which views lack a camera, how R4 and R5 are averaged), **before** any tracker of this repository was run on these images. What is known at this point: the calibration results that `calibration-rs` published for both datasets, including the residuals of the robot chain listed under *Known beforehand*. What is not known: anything the edge tracker does on them.
 
 ## Question
 
@@ -16,10 +16,10 @@ This study checks each on photographs taken by cameras on real robot arms.
 
 | Set | Robot, cameras | Views | Board | Rights |
 |---|---|---|---|---|
-| DS8 (Tabb and Ahmad Yousef 2017, [doi:10.15482/USDA.ADC/1340592](https://doi.org/10.15482/USDA.ADC/1340592)) | Denso VS-6577GM-B; two JAI BB-500, 1228 × 1029 | 33 of 42, two cameras each | chessboard, 10 × 14 inner corners, 52 mm | US public domain |
+| DS8 (Tabb and Ahmad Yousef 2017, [doi:10.15482/USDA.ADC/1340592](https://doi.org/10.15482/USDA.ADC/1340592)) | Denso VS-6577GM-B; two JAI BB-500, 1228 × 1029 | 33 of 42; 64 images, 31 stereo pairs | chessboard, 10 × 14 inner corners, 52 mm | US public domain |
 | kuka_1 (Ali et al. 2019, Sensors 19(12) 2837) | KUKA arm; one camera, 1928 × 1208 | 30 | chessboard, 17 × 28 inner corners, 20 mm | not redistributed; `scripts/fetch-real-datasets.sh` downloads it |
 
-The views are the ones `calibration-rs` 1.3.0 kept for its calibration. The third DS8 camera (640 × 480, consumer grade) is left out. Eight DS8 views (every fourth of the 33, starting at the first) with both cameras are committed so that CI can repeat the measurement; the full sets run locally.
+The views are the ones `calibration-rs` 1.3.0 kept for its calibration. The third DS8 camera (640 × 480, consumer grade) is left out. In two DS8 views one of the two cameras did not see the whole board, so that image is missing. Eight DS8 views (0, 4, …, 28 of the 33, 15 images) are committed so that CI can repeat the measurement; the hypotheses are decided on the full sets, which run locally.
 
 ## Inputs
 
@@ -49,8 +49,8 @@ Errors are perpendicular to the edge, in the image (undistorted, px) and on the 
 | R1 | The tracker finds the edges. | At least 95 % of the sides give a valid observation, per dataset. |
 | R2 | It measures them to a fraction of a pixel. | The median over views of the per-view RMS of A is at most 0.30 px, and at least 90 % of the views are below 0.50 px. |
 | R3 | Feedback removes the robot-chain error. | A is smaller than B (per-view RMS) in more views than chance allows: two-sided sign test, p < 0.01, per dataset. The median ratio B / A is at least 5. |
-| R4 | Stereo reconstructs the grid. | Median epipolar residual at most 0.5 px; RMS to the grid at most 1.0 mm. |
-| R5 | Uncorrelated sigmas cannot describe a real hand-eye calibration; the joint covariance can. | D1 has a mean normalised squared error outside [0.3, 3]; D2 inside it. |
+| R4 | Stereo reconstructs the grid. | Over all corners of all pairs: median epipolar residual at most 0.5 px, RMS distance to the grid at most 1.0 mm. |
+| R5 | Uncorrelated sigmas cannot describe a real hand-eye calibration; the joint covariance can. | Mean over all sides of a dataset: the normalised squared error of D1 is outside [0.3, 3], that of D2 inside it, on both datasets. |
 
 A gate that fails is reported as failed. Parameters are not changed after the first run; a later change is a new experiment with its own entry.
 
