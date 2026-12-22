@@ -77,3 +77,16 @@ The controller, the filter and their settings stay as they are. Nothing is tuned
 - Motion blur: the 3D renderer has none. The 8 ms exposure acts only as delay.
 - Joint errors that depend on load or temperature, lens errors, and errors between camera and robot clock.
 - Real images of moving parts. This is tier B.
+
+## Addendum: S3 again after a defect was fixed
+
+Written on 2026-12-22, **after** the runs above and **before** the run described here.
+
+S3 failed: wrist stereo won 7 of 23 decided pairs, and 17 of its 30 runs stopped at 0.57 s. The cause was a defect in the stereo tracker, not the glare (`H50`): it jumped to the opposite side of a closed contour. The published 0.015 mm came from runs that had stopped in the same way.
+
+The failed S3 stays in the results. The claim gets one new test, on scenes nobody has seen:
+
+- **S3b:** `vg-cli study stereo-glare --seeds 30 --base-seed 45000`, on the code with the fix of `H50`. No other setting changes.
+- **Gate:** as for S3. Wrist stereo wins at least 24 of the decided pairs, and the mean margin is above 0 with its 95 % interval.
+
+**Expected.** The gate holds. Plates and kidneys are measured to below 0.1 mm. Some brackets stay unscored in both arms, because the single camera also loses the edge at their corners.
