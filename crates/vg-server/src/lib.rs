@@ -139,14 +139,20 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .with_state(state)
         .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn_with_state(
-            allowed_hosts,
+            std::sync::Arc::clone(&allowed_hosts),
             guard::same_origin,
         ))
         .layer(TraceLayer::new_for_http());
 
     if let Some(dir) = static_dir {
         let index = dir.join("index.html");
-        api.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)))
+        let page = Router::new()
+            .fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)))
+            .layer(axum::middleware::from_fn_with_state(
+                allowed_hosts,
+                guard::known_host,
+            ));
+        api.fallback_service(page)
     } else {
         api
     }

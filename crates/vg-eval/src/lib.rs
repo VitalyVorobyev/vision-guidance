@@ -5,6 +5,7 @@ pub mod frame_sink;
 pub mod golden;
 pub mod hybrid_eval;
 pub mod image_runner;
+pub mod install;
 pub mod laser_runner;
 pub mod metrics;
 pub mod object_follow;
@@ -23,12 +24,13 @@ pub use hybrid_eval::{
     E2HybridAblationCase, E2HybridAblationReport, PerturbedMaskPriorProvider,
     TRUTH_PERTURBED_SIM_LICENSE, TRUTH_PERTURBED_SIM_PROVIDER, TRUTH_PERTURBED_SIM_VERSION,
     e2_cluttered_scene_and_render, extract_external_overlay_for_run, generate_frozen_prior_assets,
-    resolve_prior_path, run_e2_hybrid_ablation,
+    run_e2_hybrid_ablation,
 };
 pub use image_runner::{
     E2ShapeResult, E2SuiteReport, external_render_config, run_e2_contour_suite,
     scene_shape_for_config,
 };
+pub use install::{InstallRoot, install_root, resolve_prior_path};
 pub use laser_runner::{
     E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, surface_for_scenario,
 };

@@ -1381,6 +1381,42 @@ async fn foreign_pages_cannot_use_the_api() {
 }
 
 #[tokio::test]
+async fn the_page_answers_only_to_allowed_hosts() {
+    let dir = std::env::temp_dir().join(format!("vg-page-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "page").unwrap();
+    std::fs::write(dir.join("app.js"), "script").unwrap();
+    let state = AppState::new().with_allowed_host("lab-pc");
+    let app = build_router(state, Some(dir.clone()));
+    for uri in ["/", "/app.js"] {
+        for host in [
+            "127.0.0.1:8787",
+            "localhost:8787",
+            "[::1]:8787",
+            "lab-pc:8787",
+        ] {
+            let (status, _) = status_with(&app, "GET", uri, &[("host", host)]).await;
+            assert_eq!(status, StatusCode::OK, "{uri} {host}");
+        }
+        for host in [
+            "rebound.example",
+            "rebound.example:8787",
+            "127.0.0.1.example",
+        ] {
+            let (status, _) = status_with(&app, "GET", uri, &[("host", host)]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} {host}");
+        }
+    }
+    // A link on another site opens the page, but cannot reach the API.
+    let link = [("host", "127.0.0.1:8787"), ("sec-fetch-site", "cross-site")];
+    let (status, _) = status_with(&app, "GET", "/", &link).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = status_with(&app, "GET", "/api/health", &link).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
 async fn a_configuration_cannot_name_a_file_outside_assets() {
     let app = build_router(AppState::new(), None);
     let (_, raw) = get_json(

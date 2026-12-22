@@ -7,7 +7,7 @@
 //! a chosen error level, at evidence tier B (synthetic image). They say nothing about
 //! how any real segmentation model would behave.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -25,6 +25,7 @@ use vg_sim::{PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, rend
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
+use crate::install::resolve_prior_path;
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::{compare_logs, run_scenario};
 
@@ -137,22 +138,6 @@ impl RegionPriorProvider for PerturbedMaskPriorProvider {
             closed: self.closed,
         })
     }
-}
-
-/// Resolve a frozen prior path relative to CWD or workspace root (`CARGO_MANIFEST_DIR/../..`).
-#[must_use]
-pub fn resolve_prior_path(path: &str) -> PathBuf {
-    let direct = Path::new(path);
-    if direct.exists() {
-        return direct.to_path_buf();
-    }
-    let from_ws = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path);
-    if from_ws.exists() {
-        return from_ws;
-    }
-    direct.to_path_buf()
 }
 
 /// Simulate the output of a coarse external segmenter as a pixel-polygon [`PriorProposal`].
