@@ -20,3 +20,9 @@ Experiments E0–E4 require comparing PBVS, IBVS, open-loop path replay, and clo
 
 - Lost or delayed observations fail visibly and safely without silent ground-truth fallback.
 - PBVS, IBVS, open-loop, and contour-following controllers share the same `DlsVelocityResolver` and `KinematicActuator` boundary for fair ablation.
+
+## Amendment (2026-12-22)
+
+- `LimitSaturated` also covers the Cartesian speed limits of the resolver, not only the joint limits. Under `Tracking` and `LimitSaturated` the robot follows its target (`ControllerStatus::is_following`); scoring counts both as following, and only `saturation_fraction` tells them apart. A joint velocity system or an interaction matrix that cannot be inverted gives `Hold`.
+- `Hold` also applies to an observation stamped more than `MAX_CAPTURE_LEAD_S` ahead of the control clock and to one from a camera the law is not calibrated for. Both escalate to `Stopped` like a lost observation.
+- `max_dropout_s` also limits how long a laser seam position may stay too uncertain and how long a followed object may stay unacquired before `Stopped` is latched.

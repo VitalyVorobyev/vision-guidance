@@ -273,7 +273,8 @@ for (v, j) in q_dot.iter().zip(model.active_joints()) {
 Scaling all joints together matters. Clipping each joint separately would change the
 direction of the flange motion, and the camera would leave the path the control law
 intended. Uniform scaling keeps the direction and only slows the motion down; the status
-becomes `LimitSaturated`.
+becomes `LimitSaturated`, as it does when the requested flange velocity itself exceeds the
+Cartesian speed limits and is scaled down before it is resolved.
 
 ## The actuator model
 
