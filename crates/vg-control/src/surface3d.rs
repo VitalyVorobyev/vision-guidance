@@ -111,7 +111,8 @@ pub struct Surface3dControlConfig {
     /// Peak lateral sweep speed during search (m/s).
     #[serde(default = "default_search_sweep_speed_m_s")]
     pub search_sweep_speed_m_s: f64,
-    /// Maximum allowed time before latching `Stopped` if seam lock is never acquired (s).
+    /// Maximum time each acquisition phase (overhead approach, then wrist search) may take before
+    /// latching `Stopped`, counted from the start of that phase (s).
     #[serde(default = "default_search_timeout_s")]
     pub search_timeout_s: f64,
     /// Consecutive fresh valid seam observations required to latch tracking lock.
@@ -194,6 +195,8 @@ pub struct Surface3dController {
     approach_target: Option<Isometry3<f64>>,
     search_origin_cam: Option<Isometry3<f64>>,
     search_started_s: Option<f64>,
+    /// When the current acquisition phase (`Approaching` or `Searching`) began.
+    acquisition_started_s: Option<f64>,
     consecutive_lock_frames: usize,
     last_lock_seq: Option<u64>,
     last_seq: Option<u64>,
@@ -217,6 +220,7 @@ impl Surface3dController {
             approach_target: None,
             search_origin_cam: None,
             search_started_s: None,
+            acquisition_started_s: None,
             consecutive_lock_frames: 0,
             last_lock_seq: None,
             last_seq: None,
@@ -234,12 +238,14 @@ impl Surface3dController {
         self.last_lock_seq = None;
         self.search_origin_cam = None;
         self.search_started_s = None;
+        self.acquisition_started_s = None;
         self.history.clear();
     }
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state).
     pub fn reset_safety(&mut self) {
         self.safety.reset();
+        self.acquisition_started_s = None;
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
@@ -287,6 +293,7 @@ impl Surface3dController {
         if self.phase != LaserGuidancePhase::Tracking {
             if let Some(env) = latest_obs {
                 if env.status.is_usable()
+                    && self.safety.is_fresh(t_sim, env.capture_time_s)
                     && let Some(ref obs) = env.payload
                 {
                     centering_obs = Some(obs);
@@ -320,6 +327,27 @@ impl Surface3dController {
             }
         }
 
+        if self.phase != LaserGuidancePhase::Tracking {
+            let started = *self.acquisition_started_s.get_or_insert(t_sim);
+            if t_sim - started >= self.cfg.search_timeout_s {
+                let what = match self.phase {
+                    LaserGuidancePhase::Approaching => "seam approach",
+                    _ => "seam search",
+                };
+                let msg = format!(
+                    "{what} timed out after {:.2} s without lock-on",
+                    self.cfg.search_timeout_s
+                );
+                self.safety.latch_stop(msg.clone());
+                self.last_commanded_speed_m_s = 0.0;
+                return Ok(DlsVelocityResolver::zero_command(
+                    dof,
+                    ControllerStatus::Stopped,
+                    msg,
+                ));
+            }
+        }
+
         match self.phase {
             LaserGuidancePhase::Approaching => {
                 if let Some(obs) = centering_obs {
@@ -338,6 +366,7 @@ impl Surface3dController {
                         self.phase = LaserGuidancePhase::Searching;
                         self.search_origin_cam = Some(*assumed_world_se3_cam_now);
                         self.search_started_s = Some(t_sim);
+                        self.acquisition_started_s = Some(t_sim);
                     } else {
                         let mut v_world = e_pos * self.cfg.gain_pos;
                         let v_norm = v_world.norm();
@@ -400,19 +429,6 @@ impl Surface3dController {
         // `Searching` raster sweep (also handles transition from `Approaching` at target).
         let search_t0 = *self.search_started_s.get_or_insert(t_sim);
         let t_elapsed = (t_sim - search_t0).max(0.0);
-        if t_sim >= self.cfg.search_timeout_s {
-            let msg = format!(
-                "seam search timed out after {:.2} s without lock-on",
-                self.cfg.search_timeout_s
-            );
-            self.safety.latch_stop(msg.clone());
-            self.last_commanded_speed_m_s = 0.0;
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Stopped,
-                msg,
-            ));
-        }
 
         let origin = *self
             .search_origin_cam
@@ -748,5 +764,124 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cmd.status, ControllerStatus::Hold);
+    }
+
+    fn seam_setup() -> (
+        RobotModel,
+        AssumedCalibration,
+        ObservationEnvelope<LocalSurfaceSeamObservation>,
+    ) {
+        let cam_cal = CameraCalibration {
+            params: etendue_core::calibration::CameraParams::new(
+                ProjectionParams::Pinhole,
+                DistortionParams::None,
+                SensorParams::Identity,
+                FxFyCxCy {
+                    fx: 1000.0,
+                    fy: 1000.0,
+                    cx: 320.0,
+                    cy: 240.0,
+                },
+            ),
+            resolution: [640, 480],
+            parent_se3_camera: Isometry3::identity(),
+        };
+        let assumed = AssumedCalibration::new(CalibrationSet {
+            eye_in_hand: cam_cal.clone(),
+            external: cam_cal,
+            stereo_eih: None,
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            laser_plane: LaserPlaneCalibration::default(),
+            version: "test".to_owned(),
+        });
+        let env = ObservationEnvelope {
+            seq: 1,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: 0.0,
+            arrival_time_s: 0.01,
+            frame_id: "world".to_owned(),
+            assumed_world_se3_camera_at_capture: Isometry3::identity(),
+            quality: 0.9,
+            status: ObservationStatus::Valid,
+            timings: Default::default(),
+            payload: Some(LocalSurfaceSeamObservation {
+                seam_point_world_m: [0.4, 0.0, 0.0],
+                tangent_world: [1.0, 0.0, 0.0],
+                normal_world: [0.0, 0.0, 1.0],
+                binormal_world: [0.0, -1.0, 0.0],
+                mean_mm_per_px: 0.1,
+                valid_points: 50,
+                grazing_rejected: 0,
+                pos_sigma_mm: [0.1, 0.1, 0.1],
+                profile_points_world_m: Vec::new(),
+                joint_kind: LaserJointKind::VGroove,
+                groove_area_mm2: 19.25,
+                groove_width_mm: 5.0,
+                spatter_rejected: 0,
+            }),
+        };
+        (ur5e_model(), assumed, env)
+    }
+
+    const Q: [f64; 6] = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+
+    fn searching(timeout_s: f64) -> Surface3dController {
+        Surface3dController::new(Surface3dControlConfig {
+            search_enabled: true,
+            search_timeout_s: timeout_s,
+            ..Surface3dControlConfig::default()
+        })
+    }
+
+    #[test]
+    fn search_timeout_counts_from_the_start_of_the_search() {
+        let (robot, assumed, _) = seam_setup();
+        let mut ctrl = searching(1.0);
+        let pose = Isometry3::identity();
+        // The clock does not start at zero (a cell that has been running for a while).
+        for (t, expected) in [
+            (100.0, ControllerStatus::Searching),
+            (100.9, ControllerStatus::Searching),
+            (101.1, ControllerStatus::Stopped),
+        ] {
+            let cmd = ctrl.step(t, &robot, &Q, &assumed, &pose, None).unwrap();
+            assert_eq!(cmd.status, expected, "t = {t}");
+        }
+    }
+
+    #[test]
+    fn pulling_in_to_a_frozen_frame_times_out() {
+        let (robot, assumed, env) = seam_setup();
+        let mut ctrl = searching(1.0);
+        let pose = Isometry3::identity();
+        let mut last = ControllerStatus::Searching;
+        // The camera repeats one valid frame forever; the arm never reaches lock-on.
+        for i in 0..200 {
+            let t = f64::from(i) * 0.01;
+            last = ctrl
+                .step(t, &robot, &Q, &assumed, &pose, Some(&env))
+                .unwrap()
+                .status;
+        }
+        assert_eq!(last, ControllerStatus::Stopped);
+    }
+
+    #[test]
+    fn approach_times_out() {
+        let (robot, assumed, _) = seam_setup();
+        let mut ctrl = searching(1.0);
+        ctrl.set_approach_target(Isometry3::translation(0.3, 0.0, 0.0));
+        let pose = Isometry3::identity();
+        let mut last = ControllerStatus::Approaching;
+        for i in 0..200 {
+            let t = f64::from(i) * 0.01;
+            last = ctrl
+                .step(t, &robot, &Q, &assumed, &pose, None)
+                .unwrap()
+                .status;
+        }
+        assert_eq!(last, ControllerStatus::Stopped);
     }
 }
