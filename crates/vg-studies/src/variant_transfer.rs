@@ -1521,6 +1521,51 @@ pub fn format_l4_markdown(report: &L4StudyReport) -> String {
     out
 }
 
+/// Licence and confidence of a transferred contour, from what was known when it was made.
+///
+/// A learned method carries the licence the manifest records for its model and the mean of the
+/// model's own keypoint confidences. The classical method is this repository's code and has no
+/// score, so its confidence is the share of keypoints that found an image edge to snap to.
+/// Neither uses the ground truth the inspection row was scored with.
+fn proposal_provenance(
+    priors_dir: &Path,
+    scene_id: &str,
+    row: &L4MethodInspection,
+) -> Result<(String, f32)> {
+    if !row.is_learned {
+        let n = row.coarse_keypoints_px.len().max(1) as f32;
+        let snapped = row
+            .coarse_keypoints_px
+            .iter()
+            .zip(&row.snapped_keypoints_px)
+            .filter(|(a, b)| a != b)
+            .count() as f32;
+        return Ok(("MIT OR Apache-2.0".to_owned(), snapped / n));
+    }
+    let read = |p: std::path::PathBuf| {
+        std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))
+    };
+    let manifest: L4CorrespondenceManifest =
+        serde_json::from_str(&read(priors_dir.join("manifest.json"))?)?;
+    let license = manifest
+        .methods
+        .get(&row.method)
+        .and_then(|m| m.get("license"))
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| format!("no licence recorded for L4 method `{}`", row.method))?
+        .to_owned();
+    let prop: L4SceneProposal = serde_json::from_str(&read(
+        priors_dir
+            .join(&row.method)
+            .join(format!("{scene_id}.json")),
+    )?)?;
+    if prop.confidences.is_empty() {
+        bail!("L4 method `{}` reports no confidence", row.method);
+    }
+    let mean = prop.confidences.iter().sum::<f64>() / prop.confidences.len() as f64;
+    Ok((license, mean.clamp(0.0, 1.0) as f32))
+}
+
 /// Build a closed-loop UR5e `G6` teach-and-repeat [`ScenarioConfig`] driven by the transferred
 /// & snapped 16-point contour from an L4 variant scene and method (`POST /api/learned/l4/run-guidance`).
 pub fn build_g6_run_config_for_l4_scene(
@@ -1572,12 +1617,13 @@ pub fn build_g6_run_config_for_l4_scene(
         bail!("transferred contour fell outside external camera FOV");
     }
 
+    let (license, confidence) = proposal_provenance(priors_dir, scene_id, row)?;
     let proposal = PriorProposal {
         provider: format!("l4_{}", row.provider),
         model_version: row.model_version.clone(),
-        license: "Apache-2.0".to_owned(),
+        license,
         wall_ms: row.model_wall_ms.unwrap_or(row.rust_wall_ms),
-        confidence: (1.0 - row.wrong_feature_pct / 100.0).clamp(0.1, 0.99) as f32,
+        confidence,
         boundary_px: mask_polygon_px,
         closed: true,
     };
@@ -1605,6 +1651,7 @@ pub fn build_g6_run_config_for_l4_scene(
         max_yaw_rms_deg: None,
         max_standoff_rms_mm: None,
         expect_stopped: false,
+        min_progress_frac: None,
     };
     Ok(cfg)
 }

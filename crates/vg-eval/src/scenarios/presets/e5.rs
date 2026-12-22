@@ -6,7 +6,8 @@ use vg_sim::{LaserCalibrationMismatch, LaserRenderHazards, ObjectMotion};
 use super::e4;
 use crate::scenarios::{AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId};
 
-/// A laser-seam gate on cross-track, normal (yaw) and stand-off RMS.
+/// A laser-seam gate on cross-track, normal (yaw) and stand-off RMS, for a run that covers at
+/// least 40 % of the seam.
 const fn seam_gate(cross_track_mm: f64, normal_deg: f64, standoff_mm: f64) -> AcceptanceGate {
     AcceptanceGate {
         max_cross_track_rms_mm: Some(cross_track_mm),
@@ -14,6 +15,7 @@ const fn seam_gate(cross_track_mm: f64, normal_deg: f64, standoff_mm: f64) -> Ac
         max_yaw_rms_deg: Some(normal_deg),
         max_standoff_rms_mm: Some(standoff_mm),
         expect_stopped: false,
+        min_progress_frac: Some(0.4),
     }
 }
 

@@ -18,9 +18,18 @@ type Matrix6Ext = nalgebra::Matrix6<f64>;
 /// The predicted-robot mask of a static-camera capture (G8): the arm and plate at the
 /// **encoder** joints through the nominal model, in the **assumed** camera frame. `None` when
 /// the scenario turns the prediction off (the ablation).
-pub(super) fn static_mask(st: &StaticState, k: &LoopKernel<'_>) -> Option<OcclusionMask> {
+pub(super) fn static_mask(
+    st: &StaticState,
+    k: &LoopKernel<'_>,
+    s: &StepCtx,
+) -> Option<OcclusionMask> {
     st.spec.mask.predict.then(|| OcclusionMask {
-        occluders: predicted_occluders(k.cell, &k.q, st.plate.as_ref(), &st.assumed_world_se3_cam),
+        occluders: predicted_occluders(
+            k.cell,
+            &s.cap_q,
+            st.plate.as_ref(),
+            &st.assumed_world_se3_cam,
+        ),
         margin_m: st.spec.mask.margin_mm * 1e-3,
         margin_px: st.spec.mask.margin_px,
         min_visible_fraction: st.spec.mask.min_visible_fraction,

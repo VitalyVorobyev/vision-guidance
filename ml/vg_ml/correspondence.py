@@ -423,7 +423,9 @@ class PeCoreSmallExtractor(_BaseViTFeatureExtractor):
         seed_everything(0)
         self.torch = torch
         self.model = (
-            timm.create_model(f"hf-hub:{self.card.repo_id}", pretrained=True)
+            timm.create_model(
+                f"hf-hub:{self.card.repo_id}@{self.card.revision}", pretrained=True
+            )
             .to(device=device, dtype=torch.float32)
             .eval()
         )

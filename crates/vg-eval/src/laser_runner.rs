@@ -640,11 +640,11 @@ impl LoopMode for LaserMode {
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, t_sim, &img);
         }
-        let travel_hint = s.assumed_cam_now.rotation * Vector3::x();
+        let travel_hint = s.assumed_cam_cap.rotation * Vector3::x();
         let outcome = self.tracker.extract(
             &img,
             cell.assumed_calibration(),
-            &s.assumed_cam_now,
+            &s.assumed_cam_cap,
             [travel_hint.x, travel_hint.y, travel_hint.z],
         )?;
         self.total_grazing_rejected += outcome.grazing_rejected;
@@ -685,13 +685,7 @@ impl LoopMode for LaserMode {
         }
         k.push(
             &mut self.channel,
-            Capture::eih(
-                t_sim,
-                s.assumed_cam_now,
-                outcome.status,
-                outcome.quality,
-                outcome.observation,
-            ),
+            Capture::eih(s, outcome.status, outcome.quality, outcome.observation),
         );
         Ok(())
     }

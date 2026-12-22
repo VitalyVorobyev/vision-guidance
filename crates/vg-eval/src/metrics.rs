@@ -67,6 +67,13 @@ pub fn wilson_lower_95_one_sided(k: usize, n: usize) -> f64 {
     (center - half).clamp(0.0, 1.0)
 }
 
+/// Whether `value` breaks the upper bound `max`. A value that is not a number breaks every
+/// bound: `NaN > max` is false, so a plain comparison would let it pass.
+#[must_use]
+pub(crate) fn exceeds(value: f64, max: f64) -> bool {
+    value.is_nan() || value > max
+}
+
 fn rms(values: &[f64]) -> f64 {
     if values.is_empty() {
         return 0.0;
@@ -403,11 +410,23 @@ pub fn summarize_run(
     };
 
     let mut failure_reasons = Vec::new();
+    if steps.is_empty() {
+        failure_reasons.push("the run recorded no step".to_owned());
+    }
+    for (name, v) in [
+        ("cross_track_rms_mm", cross_track_rms_mm),
+        ("yaw_rms_deg", yaw_rms_deg),
+        ("standoff_rms_mm", standoff_rms_mm),
+    ] {
+        if !v.is_finite() {
+            failure_reasons.push(format!("{name} is not finite"));
+        }
+    }
     if is_acquisition_run && lock_idx.is_none() && !gate.expect_stopped {
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
     if let Some(max_ct) = gate.max_cross_track_rms_mm
-        && cross_track_rms_mm > max_ct
+        && exceeds(cross_track_rms_mm, max_ct)
     {
         failure_reasons.push(format!(
             "cross_track_rms_mm {cross_track_rms_mm:.3} > gate {max_ct:.3}"
@@ -415,7 +434,7 @@ pub fn summarize_run(
     }
     if let Some(max_pos) = gate.max_final_pos_mm
         && let Some(last) = steps.last()
-        && last.error.pose_pos_mm > max_pos
+        && exceeds(last.error.pose_pos_mm, max_pos)
     {
         failure_reasons.push(format!(
             "final pose_pos_mm {:.3} > gate {max_pos:.3}",
@@ -423,12 +442,12 @@ pub fn summarize_run(
         ));
     }
     if let Some(max_yaw) = gate.max_yaw_rms_deg
-        && yaw_rms_deg > max_yaw
+        && exceeds(yaw_rms_deg, max_yaw)
     {
         failure_reasons.push(format!("yaw_rms_deg {yaw_rms_deg:.3} > gate {max_yaw:.3}"));
     }
     if let Some(max_so) = gate.max_standoff_rms_mm
-        && standoff_rms_mm > max_so
+        && exceeds(standoff_rms_mm, max_so)
     {
         failure_reasons.push(format!(
             "standoff_rms_mm {standoff_rms_mm:.3} > gate {max_so:.3}"
@@ -439,6 +458,24 @@ pub fn summarize_run(
         .any(|s| s.command.status == ControllerStatus::Stopped);
     if gate.expect_stopped && !saw_stopped {
         failure_reasons.push("expected controller to latch Stopped on observation loss".to_owned());
+    }
+    if !gate.expect_stopped
+        && let Some(s) = steps
+            .iter()
+            .find(|s| s.command.status == ControllerStatus::Stopped)
+    {
+        failure_reasons.push(format!(
+            "controller stopped unexpectedly at {:.2} s ({})",
+            s.sim_time_s,
+            s.command.reason.as_deref().unwrap_or("no reason given")
+        ));
+    }
+    if let Some(min) = gate.min_progress_frac
+        && (final_progress_frac.is_nan() || final_progress_frac < min)
+    {
+        failure_reasons.push(format!(
+            "final_progress_frac {final_progress_frac:.3} < gate {min:.3}"
+        ));
     }
     // Accepting an injected false relocalization proposal is a failure in every scenario;
     // the count is non-zero only when `inject_false_proposals` is set and the gate let one in.
@@ -737,5 +774,58 @@ mod tests {
         let ci = summary.uncertainty_coverage_95_ci_pct.unwrap();
         assert!(ci[0] < 50.0 && ci[1] > 50.0);
         assert!(summary.joint_coverage_95_pct.is_some());
+    }
+
+    fn tracking_steps(n: usize) -> Vec<StepRecord> {
+        (0..n)
+            .map(|i| {
+                dummy_step(
+                    i,
+                    Some(i as u64),
+                    ControllerStatus::Tracking,
+                    ObservationStatus::Valid,
+                    [0.1, 0.1],
+                    [0.1, 0.1],
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_gate_fails_on_a_value_that_is_not_a_number() {
+        let gate = AcceptanceGate::default();
+        let mut steps = tracking_steps(5);
+        assert!(summarize_run(&steps, 1.0, &gate).success);
+        steps[2].error.cross_track_mm = f64::NAN;
+        let s = summarize_run(&steps, 1.0, &gate);
+        assert!(!s.success, "NaN cross-track must fail: {s:?}");
+        assert!(!summarize_run(&[], 1.0, &gate).success, "no step must fail");
+    }
+
+    #[test]
+    fn an_unexpected_stop_fails_and_an_expected_one_passes() {
+        let mut steps = tracking_steps(5);
+        steps[4].command.status = ControllerStatus::Stopped;
+        assert!(!summarize_run(&steps, 1.0, &AcceptanceGate::NONE).success);
+        let expect = AcceptanceGate {
+            expect_stopped: true,
+            ..AcceptanceGate::NONE
+        };
+        assert!(summarize_run(&steps, 1.0, &expect).success);
+    }
+
+    #[test]
+    fn standing_still_fails_a_progress_gate() {
+        let gate = AcceptanceGate {
+            min_progress_frac: Some(0.2),
+            ..AcceptanceGate::default()
+        };
+        let mut steps = tracking_steps(5);
+        for s in &mut steps {
+            s.error.progress_frac = 0.0;
+        }
+        assert!(!summarize_run(&steps, 1.0, &gate).success);
+        steps[4].error.progress_frac = 0.25;
+        assert!(summarize_run(&steps, 1.0, &gate).success);
     }
 }

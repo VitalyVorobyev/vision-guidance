@@ -60,7 +60,7 @@ impl ObjectFollowMode<'_> {
             &img,
             assumed,
             &self.model,
-            &s.assumed_cam_now,
+            &s.assumed_cam_cap,
             &hint,
             &sc.spec,
             proposals.as_deref(),
@@ -134,13 +134,13 @@ impl ObjectFollowMode<'_> {
         self.channel.push_with(
             &timing,
             &mut k.rng,
-            Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+            Capture::eih(s, status, quality, payload),
         );
         let record = understanding_record(
             &source,
             attempt,
             s.t_sim,
-            &s.assumed_cam_now,
+            &s.assumed_cam_cap,
             &result,
             self.detect_evidence.clone(),
         );

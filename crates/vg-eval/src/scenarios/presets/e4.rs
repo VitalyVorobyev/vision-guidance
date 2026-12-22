@@ -9,7 +9,7 @@ use vg_sim::{
     RenderConfig, Shading, TimingPerturbations,
 };
 
-use super::base;
+use super::{MIN_CONTOUR_PROGRESS, base};
 use crate::scenarios::{AcceptanceGate, ControllerMode, ScenarioConfig, ScenarioId, ShapePreset};
 
 pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
@@ -46,6 +46,7 @@ pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
                 // 3.0 until ADR 0012: the flat model averaged 2.96 deg over 10 seeds (max 2.98),
                 // the lit model 3.05 deg. The gate sat on the measured value, not above it.
                 max_yaw_rms_deg: Some(3.5),
+                min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
                 ..AcceptanceGate::NONE
             },
         )
@@ -134,7 +135,12 @@ pub(crate) fn photometric_metallic_glare() -> ScenarioConfig {
         id: ScenarioId::E4PhotometricMetallicGlare,
         seed: 407,
         render: coaxial_steel_render(PhotometricPolarization::Unpolarized),
-        gate: AcceptanceGate::NONE,
+        // The glare hides the edge from the first frame on: the run never tracks, and what it
+        // can show is that the controller stops instead of following a false edge.
+        gate: AcceptanceGate {
+            expect_stopped: true,
+            ..AcceptanceGate::NONE
+        },
         ..eye_in_hand_contour_follow()
     }
 }
@@ -147,6 +153,7 @@ pub(crate) fn photometric_cross_polarized() -> ScenarioConfig {
         gate: AcceptanceGate {
             max_cross_track_rms_mm: Some(0.55),
             max_yaw_rms_deg: Some(4.0),
+            min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
             ..AcceptanceGate::NONE
         },
         ..eye_in_hand_contour_follow()
@@ -188,6 +195,7 @@ pub(crate) fn specular_glare() -> ScenarioConfig {
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(0.90),
         max_yaw_rms_deg: Some(10.0),
+        min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };
     cfg

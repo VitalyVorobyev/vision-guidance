@@ -52,6 +52,7 @@ pub(crate) fn line_follow_disturbance() -> ScenarioConfig {
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(1.6),
                 max_yaw_rms_deg: Some(1.5),
+                min_progress_frac: Some(0.8),
                 ..AcceptanceGate::NONE
             },
         )
@@ -76,6 +77,7 @@ pub(crate) fn calibration_mismatch() -> ScenarioConfig {
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(5.0),
                 max_yaw_rms_deg: Some(3.0),
+                min_progress_frac: Some(0.8),
                 ..AcceptanceGate::NONE
             },
         )

@@ -526,25 +526,19 @@ impl LoopMode for AnalyticalMode {
                 noise_px,
                 &mut k.rng,
             )?;
-            k.push(
-                &mut self.pt,
-                Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
-            );
+            k.push(&mut self.pt, Capture::eih(s, status, quality, payload));
         } else {
             let (status, quality, payload) = observe_local_edge_mode_a(
                 cell.true_calibration(),
                 cell.assumed_calibration(),
                 &s.poses.world_se3_cam_eih,
-                &s.assumed_cam_now,
+                &s.assumed_cam_cap,
                 &s.poses.world_se3_tcp,
                 &s.true_world_se3_object,
                 noise_px,
                 &mut k.rng,
             )?;
-            k.push(
-                &mut self.edge,
-                Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
-            );
+            k.push(&mut self.edge, Capture::eih(s, status, quality, payload));
         }
         Ok(())
     }

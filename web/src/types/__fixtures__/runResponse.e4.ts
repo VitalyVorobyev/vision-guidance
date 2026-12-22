@@ -353,7 +353,8 @@ export default {
         "max_cross_track_rms_mm": 1.0,
         "max_final_pos_mm": null,
         "max_standoff_rms_mm": null,
-        "max_yaw_rms_deg": 3.5
+        "max_yaw_rms_deg": 3.5,
+        "min_progress_frac": 0.15
       },
       "global_reloc_delay_s": 0.08,
       "global_reloc_fps": 0.0,

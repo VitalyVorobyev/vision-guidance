@@ -22,6 +22,10 @@ pub const REGRESSION_MC_TRIALS: usize = 10;
 /// Base seed of the pose-reach Monte Carlo case.
 pub const REGRESSION_MC_BASE_SEED: u64 = 1000;
 
+/// A Monte Carlo case passes when at least one law variant reaches this success rate, i.e.
+/// the task is solvable; the per-law rates are tracked as metrics.
+pub const REGRESSION_MC_MIN_SUCCESS: f64 = 0.9;
+
 /// One measured regression case.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegressionCase {
@@ -59,7 +63,13 @@ pub struct RegressionOptions {
     pub skip_monte_carlo: bool,
 }
 
-/// Tolerance band for metric comparison: `|cur - base| <= abs + rel * |base|`.
+/// Absolute tolerance of a metric in millimetres or degrees (`_mm`, `_deg`). The general
+/// [`RegressionTolerance::abs`] would let a 0.002 mm result triple unnoticed. Linux CI and an
+/// Apple M4 agree to 1e-4 on these metrics, so this leaves a tenfold margin.
+pub const ABS_TOL_MM_DEG: f64 = 0.001;
+
+/// Tolerance band for metric comparison: `|cur - base| <= abs + rel * |base|`, with `abs`
+/// capped at [`ABS_TOL_MM_DEG`] for metrics in millimetres and degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RegressionTolerance {
     /// Relative tolerance.
@@ -218,7 +228,10 @@ fn monte_carlo_case(id: ScenarioId) -> Result<RegressionCase> {
         id: format!("{MC_CASE_PREFIX}{}", id.slug()),
         category: id.category(),
         seed: REGRESSION_MC_BASE_SEED,
-        passed: true,
+        passed: report
+            .summary
+            .iter()
+            .any(|law| law.success_rate >= REGRESSION_MC_MIN_SUCCESS),
         wall_ms: report.wall_time_ms,
         metrics,
     })
@@ -256,8 +269,13 @@ pub fn run_regression(opts: &RegressionOptions) -> Result<RegressionReport> {
     })
 }
 
-fn within(base: f64, cur: f64, tol: &RegressionTolerance) -> bool {
-    (cur - base).abs() <= tol.abs + tol.rel * base.abs()
+fn within(key: &str, base: f64, cur: f64, tol: &RegressionTolerance) -> bool {
+    let abs = if key.ends_with("_mm") || key.ends_with("_deg") {
+        tol.abs.min(ABS_TOL_MM_DEG)
+    } else {
+        tol.abs
+    };
+    (cur - base).abs() <= abs + tol.rel * base.abs()
 }
 
 /// Compare `current` against `baseline`. Cases absent from `current` are ignored when the
@@ -295,7 +313,7 @@ pub fn compare_regression(
             base.metrics.keys().chain(cur.metrics.keys()).collect();
         for key in keys {
             match (base.metrics.get(key), cur.metrics.get(key)) {
-                (Some(&b), Some(&c)) if !within(b, c, tol) => {
+                (Some(&b), Some(&c)) if !within(key, b, c, tol) => {
                     diffs.push(diff(&base.id, key, format!("{b:.6}"), format!("{c:.6}")));
                 }
                 (Some(&b), None) => diffs.push(diff(&base.id, key, format!("{b:.6}"), "—".into())),
@@ -385,7 +403,7 @@ mod tests {
             ..RegressionTolerance::default()
         };
         let same = report(vec![
-            case("a", true, 0.405, 150.0),
+            case("a", true, 0.408, 150.0),
             case("b", false, 1.0, 50.0),
         ]);
         assert!(compare_regression(&base, &same, &tol, true).is_empty());
@@ -398,6 +416,15 @@ mod tests {
             ["passed", "cross_track_rms_mm", "wall_ms", "missing"]
         );
         assert!(compare_regression(&base, &worse, &tol, false).len() == 3);
+    }
+
+    #[test]
+    fn a_small_millimetre_metric_may_not_triple() {
+        let tol = RegressionTolerance::default();
+        assert!(!within("final_pos_err_mm", 0.0019, 0.0060, &tol));
+        assert!(within("final_pos_err_mm", 0.0019, 0.0021, &tol));
+        assert!(within("hold_fraction", 0.0019, 0.0060, &tol));
+        assert!(!within("final_pos_err_mm", 0.0019, f64::NAN, &tol));
     }
 
     #[test]

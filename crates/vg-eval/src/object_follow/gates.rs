@@ -1,6 +1,7 @@
 //! The pass/fail gates of an object-follow report.
 
 use super::{ObjectFollowGates, ObjectFollowReport};
+use crate::metrics::exceeds;
 
 pub(super) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Vec<String> {
     let mut out = Vec::new();
@@ -22,37 +23,37 @@ pub(super) fn gate_failures(r: &ObjectFollowReport, g: &ObjectFollowGates) -> Ve
     if have_steady {
         if let Some(m) = g.max_follow_rms_mm {
             check(
-                r.follow.rms_mm > m,
+                exceeds(r.follow.rms_mm, m),
                 format!("follow RMS {:.2} mm > {m} mm", r.follow.rms_mm),
             );
         }
         if let Some(m) = g.max_follow_rms_deg {
             check(
-                r.follow.rms_deg > m,
+                exceeds(r.follow.rms_deg, m),
                 format!("follow RMS {:.2}° > {m}°", r.follow.rms_deg),
             );
         }
         if let Some(m) = g.max_follow_p95_mm {
             check(
-                r.follow.p95_mm > m,
+                exceeds(r.follow.p95_mm, m),
                 format!("follow p95 {:.2} mm > {m} mm", r.follow.p95_mm),
             );
         }
         if let Some(m) = g.max_follow_p95_deg {
             check(
-                r.follow.p95_deg > m,
+                exceeds(r.follow.p95_deg, m),
                 format!("follow p95 {:.2}° > {m}°", r.follow.p95_deg),
             );
         }
         if let Some(m) = g.max_est_rms_mm {
             check(
-                r.estimate.rms_mm > m,
+                exceeds(r.estimate.rms_mm, m),
                 format!("estimate RMS {:.2} mm > {m} mm", r.estimate.rms_mm),
             );
         }
         if let Some(m) = g.max_est_rms_deg {
             check(
-                r.estimate.rms_deg > m,
+                exceeds(r.estimate.rms_deg, m),
                 format!("estimate RMS {:.2}° > {m}°", r.estimate.rms_deg),
             );
         }

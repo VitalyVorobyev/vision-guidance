@@ -1030,6 +1030,8 @@ export interface ObjectFollowSpec {
   occluder: FollowOccluder | null;
   steady_after_lock_s: number;
   gates: ObjectFollowGates;
+  /** Where the task expects the part at t = 0; absent when it is at `initial_object_pose`. */
+  station?: { x_m: number; y_m: number; yaw_rad: number };
   /** Cluttered scene with a survey step (ADR 0017); absent for a single part. */
   scene?: SceneSpec;
   /** G8: a static (eye-to-hand) camera guides a tool frame to the part (ADR 0018); absent for G7. */
@@ -1429,7 +1431,10 @@ export interface AcceptanceGate {
   max_final_pos_mm: number | null;
   max_yaw_rms_deg: number | null;
   max_standoff_rms_mm?: number | null;
+  /** Without it, a run in which the controller stops fails. */
   expect_stopped: boolean;
+  /** Minimum fraction of the path covered by the end of the run. */
+  min_progress_frac?: number | null;
 }
 
 export type PhotometricMaterialPreset =
