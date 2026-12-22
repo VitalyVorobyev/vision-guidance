@@ -49,6 +49,8 @@ Choose a scenario with the scenario button in the header: the browser groups the
 
 Optional: the 3D view draws the UR5e from its real link meshes (about 10 MB, BSD-3-Clause) when they are installed, and from simple shapes otherwise. To install them from an [`etendue`](https://github.com/VitalyVorobyev/etendue) checkout next to this repository, run `scripts/fetch-robot-meshes.sh`.
 
+The server answers only this computer. To open the Studio from another machine, start it with `--host 0.0.0.0 --allow-host <name or address of this computer>`; there is no login, so do this only on a network you trust.
+
 For development, run the server (`cargo run --release -p vg-server`) and the UI (`cd web && bun run dev`, port 5174, which proxies `/api` to the server) side by side.
 
 ## How it works

@@ -34,8 +34,9 @@ pub(crate) async fn pose_reach_compare_handler(
         ));
     }
 
-    let resp =
-        tokio::task::spawn_blocking(move || -> Result<PoseReachCompareResponse, ApiError> {
+    let jobs = state.jobs.clone();
+    let resp = jobs
+        .run(move || -> Result<PoseReachCompareResponse, ApiError> {
             let start = std::time::Instant::now();
             let mut rows = Vec::with_capacity(laws.len());
             let mut runs = Vec::with_capacity(laws.len());
@@ -67,12 +68,12 @@ pub(crate) async fn pose_reach_compare_handler(
                 wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
             })
         })
-        .await
-        .map_err(ApiError::internal)??;
+        .await?;
     Ok(Json(resp))
 }
 
 pub(crate) async fn pose_reach_monte_carlo_handler(
+    State(state): State<AppState>,
     Json(req): Json<PoseReachMonteCarloRequest>,
 ) -> Result<Json<MonteCarloReport>, ApiError> {
     let cfg = build_config_from_request(&req.run)?;
@@ -124,11 +125,12 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     let base_seed = req.base_seed.unwrap_or(1000);
     let trials = req.trials;
     // CPU-bound batch: keep it off the async workers.
-    let report = tokio::task::spawn_blocking(move || {
-        run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(ApiError::internal)?;
+    let report = state
+        .jobs
+        .run(move || {
+            run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)
+                .map_err(ApiError::internal)
+        })
+        .await?;
     Ok(Json(report))
 }

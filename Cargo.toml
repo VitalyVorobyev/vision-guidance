@@ -53,7 +53,7 @@ png = "0.18"
 tokio = { version = "1", features = ["full"] }
 futures-util = { version = "0.3", default-features = false }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["compression-gzip", "cors", "fs", "trace"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

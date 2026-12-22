@@ -230,3 +230,16 @@ async fn a_run_that_never_streams_is_dropped_by_delete_and_pose_reach_is_refused
     assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
     assert!(text.contains("pose-reach"), "{text}");
 }
+
+#[tokio::test]
+async fn abandoned_live_runs_free_their_places() {
+    let ttl = std::time::Duration::from_millis(200);
+    let app = build_router(AppState::new().with_live_pending_ttl(ttl), None);
+    let body = short_config(&app, 0.5).await;
+    let start = || call(&app, "POST", "/api/live", Some(&body));
+    assert_eq!(start().await.0, StatusCode::OK);
+    assert_eq!(start().await.0, StatusCode::OK);
+    assert_eq!(start().await.0, StatusCode::TOO_MANY_REQUESTS);
+    tokio::time::sleep(ttl * 2).await;
+    assert_eq!(start().await.0, StatusCode::OK, "expired places are free");
+}

@@ -11,7 +11,7 @@ use vg_eval::{
 use crate::error::ApiError;
 use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::scene::build_preview_scene;
-use crate::state::{AppState, FrameCamera, check_workpiece, execute_and_cache};
+use crate::state::{AppState, FrameCamera, check_config, execute_and_cache};
 use crate::wire::{
     ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest, RunResponse,
     StereoFrameQuery, StereoFrameResponse,
@@ -62,9 +62,8 @@ pub(crate) async fn run_handler(
     Json(req): Json<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
-    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
-        .await
-        .map_err(ApiError::internal)??;
+    let jobs = state.jobs.clone();
+    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
     Ok(Json(resp))
 }
 
@@ -74,9 +73,8 @@ pub(crate) async fn run_config_handler(
 ) -> Result<Json<RunResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
-    let resp = tokio::task::spawn_blocking(move || execute_and_cache(&state, cfg))
-        .await
-        .map_err(ApiError::internal)??;
+    let jobs = state.jobs.clone();
+    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
     Ok(Json(resp))
 }
 
@@ -104,7 +102,7 @@ pub(crate) async fn preview_scene_handler(
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
-    check_workpiece(&state, &cfg)?;
+    check_config(&state, &cfg)?;
     let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg, &state.workpieces))
         .await
         .map_err(ApiError::internal)??;
