@@ -375,6 +375,8 @@ export interface StepRecord {
   groove_area_mm2?: number | null;
   commanded_feed_mm_s?: number | null;
   cross_sensor_residual_px?: number | null;
+  /** The cross-sensor watchdog saw too little of the stripe to judge this frame. Absent = false. */
+  cross_sensor_unevaluated?: boolean;
   /** G7 object-follow runs only: the filter estimate and its truth scoring. */
   object_pose?: ObjectPoseStep | null;
   /** Host wall time per pipeline stage of this step. Absent on wasm runs and older logs. */
@@ -589,6 +591,8 @@ export interface RunSummary {
   prior_provenance?: string | null;
   lock_time_s?: number | null;
   cross_sensor_residual_px?: number | null;
+  /** Fraction of the watchdog's readings that it could judge. Absent without a watchdog. */
+  cross_sensor_evaluated_frac?: number | null;
   success: boolean;
   failure_reasons: string[];
 }
@@ -1437,6 +1441,8 @@ export interface AcceptanceGate {
   expect_stopped: boolean;
   /** Minimum fraction of the path covered by the end of the run. */
   min_progress_frac?: number | null;
+  /** Minimum fraction of the cross-sensor watchdog's readings that it could judge. */
+  min_watchdog_evaluated_frac?: number | null;
 }
 
 export type PhotometricMaterialPreset =

@@ -429,6 +429,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
                 groove_area_mm2: None,
                 commanded_feed_mm_s: None,
                 cross_sensor_residual_px: None,
+                cross_sensor_unevaluated: false,
                 object_pose: None,
             },
         ));
@@ -550,6 +551,7 @@ pub fn write_synthetic_replay_dataset(
             max_standoff_rms_mm: None,
             expect_stopped: false,
             min_progress_frac: None,
+            min_watchdog_evaluated_frac: None,
         },
         frames: entries,
     };

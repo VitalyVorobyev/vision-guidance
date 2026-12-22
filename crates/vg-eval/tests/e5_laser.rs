@@ -1,9 +1,9 @@
-use vg_core::{ControllerStatus, RecoveryEventKind};
+use vg_core::{CalibrationBridge, ControllerStatus, RecoveryEventKind};
 use vg_eval::{
-    LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario,
-    with_editable_fields,
+    AcceptanceGate, LaserSensorMode, ScenarioConfig, ScenarioId, run_laser_scenario, run_scenario,
+    surface_for_scenario, with_editable_fields,
 };
-use vg_sim::Surface3D;
+use vg_sim::{Surface3D, Workcell};
 
 #[test]
 fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_normal_flips() {
@@ -338,6 +338,10 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
         fault_res > 3.0,
         "expected watchdog residual > 3.0 px on mismatch, got {fault_res:.2}"
     );
+    assert_eq!(
+        fault.log.summary.laser.cross_sensor_evaluated_frac,
+        Some(1.0)
+    );
 
     // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
     let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
@@ -404,4 +408,67 @@ fn e5_run_is_the_same_with_its_surface_written_out() {
     };
     *tilt_x_deg += 1.0;
     assert!(simulated_result(&written_out) != expected);
+}
+
+/// The preset demands that the watchdog judges every reading. That holds only if the overhead
+/// camera sees the whole panel, so that the stripe cannot leave the image.
+#[test]
+fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
+    assert_eq!(cfg.gate.min_watchdog_evaluated_frac, Some(1.0));
+    let cell = Workcell::new(&Default::default()).unwrap();
+    let ext = &cell.true_calibration().inner().external;
+    let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
+    let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
+    let origin = surface.origin_world_m();
+    let mesh = surface.sample_mesh(8, 9, surface.panel_half_width_m());
+    let mut margin_px = f64::INFINITY;
+    for p in &mesh.positions_local_m {
+        let world = nalgebra::Point3::new(
+            origin[0] + f64::from(p[0]),
+            origin[1] + f64::from(p[1]),
+            origin[2] + f64::from(p[2]),
+        );
+        let px = camera
+            .project_point(&ext.parent_se3_camera.inverse_transform_point(&world))
+            .expect("the panel is in front of the camera");
+        let [w, h] = ext.resolution.map(f64::from);
+        margin_px = margin_px.min(px.x).min(px.y).min(w - px.x).min(h - px.y);
+    }
+    println!("panel margin in the overhead image: {margin_px:.1} px");
+    assert!(
+        margin_px > 0.0,
+        "panel leaves the image by {:.1} px",
+        -margin_px
+    );
+}
+
+/// A watchdog that never sees the stripe does not stop the robot, but the log and the gate say so.
+#[test]
+fn a_watchdog_that_never_sees_the_stripe_is_reported() {
+    let table = Workcell::new(&Default::default())
+        .unwrap()
+        .table_centre_world_m();
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;
+    cfg.duration_s = 1.0;
+    cfg.gate = AcceptanceGate {
+        min_watchdog_evaluated_frac: Some(1.0),
+        ..AcceptanceGate::NONE
+    };
+    // Beside the overhead camera's view, within the robot's reach.
+    cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
+        origin_world_m: [table[0], table[1] - 0.24, table[2] + 0.015],
+        tilt_x_deg: 0.0,
+        tilt_y_deg: 0.0,
+        seam_half_length_m: 0.10,
+        groove_depth_m: 0.0035,
+        groove_half_width_m: 0.0055,
+    });
+    let log = run_laser_scenario(&cfg).unwrap().log;
+    assert!(log.steps.iter().any(|s| s.laser.cross_sensor_unevaluated));
+    let s = log.summary;
+    assert_eq!(s.laser.cross_sensor_evaluated_frac, Some(0.0));
+    assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
+    assert!(s.failure_reasons[0].starts_with("watchdog judged 0 of "));
 }

@@ -90,6 +90,7 @@ function LiveValue({
               : `age ${o.age_ms.toFixed(0)} ms · q ${o.quality.toFixed(2)}`}
             {laser && step.groove_area_mm2 != null && ` · A ${step.groove_area_mm2.toFixed(1)} mm²`}
             {laser && step.cross_sensor_residual_px != null && ` · wd ${step.cross_sensor_residual_px.toFixed(2)} px`}
+            {laser && step.cross_sensor_unevaluated && " · wd sees no stripe"}
           </span>
         </span>
       );
@@ -771,6 +772,14 @@ function GoalCard({ run }: { run: RunResponse }) {
                     <td className="py-1 pr-2 text-fg-muted">Watchdog residual</td>
                     <td colSpan={3} className="py-1 text-right font-mono text-fg">
                       {sum.cross_sensor_residual_px.toFixed(2)} px
+                    </td>
+                  </tr>
+                )}
+                {laser && sum.cross_sensor_evaluated_frac != null && (
+                  <tr className="border-t border-line/60">
+                    <td className="py-1 pr-2 text-fg-muted">Watchdog readings judged</td>
+                    <td colSpan={3} className="py-1 text-right font-mono text-fg">
+                      {(100 * sum.cross_sensor_evaluated_frac).toFixed(0)} %
                     </td>
                   </tr>
                 )}

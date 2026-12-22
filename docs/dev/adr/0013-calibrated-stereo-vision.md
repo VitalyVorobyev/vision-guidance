@@ -42,3 +42,8 @@ Rather than creating an isolated stereo experiment family, calibrated stereo is 
 - `CalibrationSet`, `PointSetObservation`, and `LocalEdgeObservation` gain backward-compatible optional fields (`#[serde(default)]`); all serialized logs from monocular runs remain valid.
 - Stereo pose estimation (~0.34–0.44 mm/pt single-ray depth sigma at nominal geometry, ~0.07–0.09 mm plane fit over contour inliers) runs purely in Rust using `etendue` + `vision-metrology`, with no new upstream forks or external dependencies.
 - Multi-task guidance integration (`F21`) and Studio visualization (`F22`) build directly on these contracts in subsequent PRs.
+
+## Amendment (2026-12-22)
+
+- `StereoEdgeTracker` fuses the two eyes only when their edges agree within the eyes' covariances and the rig's declared uncertainty. Otherwise the observation is `Ambiguous`, which holds and then stops the robot; the reason names calibration as a possible cause.
+- Where the baseline runs across the edge, a wrong plane height has the same effect as two different edges, and one image pair cannot tell them apart. Until the eyes have agreed once, a disagreement without glare is taken as a wrong height and moves the plane for the next pair. A first lock on two different parallel edges can therefore be accepted at a false height. After the first agreement a disagreement leaves the height alone.

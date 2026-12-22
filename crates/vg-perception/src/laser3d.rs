@@ -1032,8 +1032,8 @@ pub fn localize_surface_from_overhead(
 
 /// Grey level (DN, 8-bit image) from which an overhead pixel counts as lit by the laser.
 const STRIPE_MIN_DN: u8 = 215;
-/// Widest bright section (px) across the projected profile that is still a laser stripe. A stripe
-/// is a few pixels wide in the overhead view; a bright panel or a highlight is wider.
+/// Widest bright section (px) across the projected profile that can be a laser stripe. A stripe is
+/// a few pixels wide in the overhead view; a bright panel and most highlights are wider.
 const STRIPE_MAX_WIDTH_PX: i64 = 8;
 /// Fewest profile points that must each see the stripe before the reading is judged.
 const STRIPE_MIN_POINTS: usize = 8;
@@ -1045,6 +1045,11 @@ const STRIPE_MIN_POINTS: usize = 8;
 /// The image is searched across the projected profile, and the nearest bright section must be
 /// thin. When fewer than half of the projected points, or fewer than 8, see such a stripe (it is
 /// out of view, or lies on a surface as bright as itself), the reading is not evaluated.
+///
+/// The check knows the stripe only by its brightness and width. It takes another thin bright line
+/// that runs along the profile, such as a highlight on an edge, for the stripe, and then misses a
+/// calibration error or reports one that does not exist. An error along the stripe is invisible
+/// as well, as long as half of the profile still lies beside it.
 pub fn check_overhead_stripe_consistency(
     overhead_image: &Image<u8>,
     assumed: &AssumedCalibration,
@@ -1445,6 +1450,31 @@ mod tests {
         assert!(
             bad.evaluated && bad.fault && bad.residual_px > 15.0,
             "{bad:?}"
+        );
+    }
+
+    #[test]
+    fn a_cell_without_a_laser_plane_gives_an_error_and_no_measurement() {
+        let with_plane = test_calibration();
+        let cam_pose = Isometry3::from_parts(
+            Translation3::new(0.45, 0.0, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let step = |v: f64| if v < 0.0 { 0.0 } else { 0.004 };
+        let image = render_synthetic_profile_image(&with_plane, &cam_pose, step, &[]);
+        let mut set = with_plane.inner().clone();
+        set.laser_plane = None;
+        let err = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+            .extract(
+                &image,
+                &AssumedCalibration::new(set),
+                &cam_pose,
+                [1.0, 0.0, 0.0],
+            )
+            .expect_err("no plane, no measurement");
+        assert!(
+            err.to_string().contains("no calibrated laser plane"),
+            "{err}"
         );
     }
 }

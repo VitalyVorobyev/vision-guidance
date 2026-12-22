@@ -2501,6 +2501,7 @@ pub fn build_closed_loop_config_for_l1_scene(
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
+        min_watchdog_evaluated_frac: None,
     };
     Ok(cfg)
 }

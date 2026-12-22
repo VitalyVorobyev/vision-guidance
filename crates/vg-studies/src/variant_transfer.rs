@@ -1652,6 +1652,7 @@ pub fn build_g6_run_config_for_l4_scene(
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
+        min_watchdog_evaluated_frac: None,
     };
     Ok(cfg)
 }

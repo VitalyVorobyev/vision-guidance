@@ -408,6 +408,14 @@ pub fn summarize_run(
         Some(residuals.iter().sum::<f64>() / residuals.len() as f64)
     };
 
+    let blind = steps
+        .iter()
+        .filter(|s| s.laser.cross_sensor_unevaluated)
+        .count();
+    let readings = residuals.len() + blind;
+    let cross_sensor_evaluated_frac =
+        (readings > 0).then(|| residuals.len() as f64 / readings as f64);
+
     let mut failure_reasons = Vec::new();
     if steps.is_empty() {
         failure_reasons.push("the run recorded no step".to_owned());
@@ -476,6 +484,14 @@ pub fn summarize_run(
             "final_progress_frac {final_progress_frac:.3} < gate {min:.3}"
         ));
     }
+    if let Some(min) = gate.min_watchdog_evaluated_frac
+        && cross_sensor_evaluated_frac.is_none_or(|f| f < min)
+    {
+        failure_reasons.push(format!(
+            "watchdog judged {} of {readings} readings, gate {min:.3}",
+            residuals.len()
+        ));
+    }
     // Accepting an injected false relocalization proposal is a failure in every scenario;
     // the count is non-zero only when `inject_false_proposals` is set and the gate let one in.
     if false_recovery_count > 0 {
@@ -530,6 +546,7 @@ pub fn summarize_run(
         laser: LaserSummaryExt {
             lock_time_s,
             cross_sensor_residual_px,
+            cross_sensor_evaluated_frac,
         },
         timing: stage_wall_summary(steps),
         success: failure_reasons.is_empty(),
@@ -857,5 +874,40 @@ mod tests {
         assert_eq!((free.recovery_count, clamped.recovery_count), (1, 1));
         // Only this one asks whether the command was limited.
         assert!(free.saturation_fraction == 0.0 && clamped.saturation_fraction > 0.5);
+    }
+
+    #[test]
+    fn a_watchdog_that_judges_too_little_fails_its_gate() {
+        let run = |judged: usize, blind: usize| {
+            let steps: Vec<StepRecord> = (0..judged + blind)
+                .map(|i| {
+                    let mut s = dummy_step(
+                        i,
+                        Some(i as u64),
+                        ControllerStatus::Tracking,
+                        ObservationStatus::Valid,
+                        [0.1, 0.3],
+                        [0.1, 0.5],
+                    );
+                    if i < judged {
+                        s.laser.cross_sensor_residual_px = Some(0.4);
+                    } else {
+                        s.laser.cross_sensor_unevaluated = true;
+                    }
+                    s
+                })
+                .collect();
+            let gate = AcceptanceGate {
+                min_watchdog_evaluated_frac: Some(0.9),
+                ..AcceptanceGate::NONE
+            };
+            let s = summarize_run(&steps, 1.0, &gate);
+            (s.laser.cross_sensor_evaluated_frac, s.success)
+        };
+        assert_eq!(run(9, 1), (Some(0.9), true));
+        assert_eq!(run(8, 2), (Some(0.8), false));
+        assert_eq!(run(0, 10), (Some(0.0), false));
+        // Without a single reading there is nothing to pass on.
+        assert_eq!(run(0, 0), (None, false));
     }
 }

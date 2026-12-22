@@ -517,8 +517,11 @@ prints `success=false`. That is its purpose: it shows an error the loop cannot s
 
 **A second sensor sees it.** In `e5_cross_sensor_calib_watchdog` the triangulated stripe is
 projected into the overhead camera and compared with the stripe seen there. With the wrong
-laser plane the two differ by 5.24 px (median), with the correct one by 0.39 px, and the
-controller stops after three readings above 3 px. (Tier B, seed 511, one run.)
+laser plane the two differ by 5.51 px (median), with the correct one by 0.50 px, and the
+controller stops after three readings above 3 px. (Tier B, seed 511, one run.) The check knows
+the stripe only by its brightness and width: a highlight that runs along the stripe looks the
+same to it. When the overhead camera sees too little of the stripe, the check judges nothing and
+the robot goes on; the log marks these frames.
 
 ### Other joints, and finding the seam
 
