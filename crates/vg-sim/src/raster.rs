@@ -179,6 +179,15 @@ pub fn subpixel_offset(n: usize, k: usize) -> [f64; 2] {
     ]
 }
 
+/// Most pixels of a simulated camera: a 4096 x 3072 sensor fits. The rays of one camera take
+/// 88 bytes per pixel with 2 x 2 sub-samples and 280 with the largest number of them.
+pub const MAX_IMAGE_PIXELS: u64 = 13_000_000;
+
+/// Whether an image of this size is within [`MAX_IMAGE_PIXELS`].
+pub(crate) fn image_fits(resolution: [u32; 2]) -> bool {
+    u64::from(resolution[0]) * u64::from(resolution[1]) <= MAX_IMAGE_PIXELS
+}
+
 impl RayCache {
     /// Precompute per-pixel unit-depth camera rays from `CameraParams` and `resolution`.
     pub fn build(params: &CameraParams, resolution: [u32; 2]) -> Result<Self> {

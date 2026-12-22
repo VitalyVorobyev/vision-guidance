@@ -8,6 +8,8 @@ use nalgebra::{Isometry3, Vector3};
 use serde_json::Value;
 use vg_core::CalibrationBridge;
 
+use crate::raster::{MAX_IMAGE_PIXELS, image_fits};
+
 use super::{CELL_FORMAT, CellSpec, Checked, StereoRole, StereoUncertainty, anchored_pose};
 
 /// Largest deviation of a laser plane normal's length from 1.
@@ -16,6 +18,23 @@ const UNIT_NORMAL_TOLERANCE: f64 = 1e-6;
 /// is drawn. Below both, the two describe one laser written with fewer digits.
 const SHEET_TOLERANCE_DEG: f64 = 0.05;
 const SHEET_TOLERANCE_MM: f64 = 0.1;
+
+/// Smallest and largest side of the tabletop (m). Its texture takes 16 MB per square metre.
+const TABLE_SIDE_M: [f64; 2] = [0.01, 4.0];
+/// Largest side of the robot pedestal and of the light panel (m).
+const MAX_PEDESTAL_SIDE_M: f64 = 4.0;
+const MAX_LIGHT_SIDE_M: f64 = 20.0;
+/// Largest radius of an arm capsule (m).
+const MAX_CAPSULE_RADIUS_M: f64 = 1.0;
+/// Largest thickness of the part and length of a scratch (mm).
+const MAX_THICKNESS_MM: f64 = 200.0;
+const MAX_SCRATCH_LEN_MM: f64 = 200.0;
+/// Limits of the work per pixel, per texture and per camera ray.
+const MAX_LIGHT_SAMPLES: usize = 64;
+const MAX_SCRATCHES: usize = 1000;
+const MAX_UNDISTORT_ITERS: u64 = 100;
+/// Most entries of any list in the file. Following the frames takes time with their square.
+const MAX_LIST_LEN: usize = 256;
 
 /// Collects problems, so that one reading of a file shows them all.
 #[derive(Default)]
@@ -35,9 +54,20 @@ impl Issues {
         }
     }
 
-    /// `value > 0`. Values that are not finite are reported by [`check_finite`].
+    /// `value > 0`. Values that are not finite are reported by [`check_values`].
     fn positive(&mut self, path: &str, value: f64) {
         self.require(value > 0.0, path, format!("must be > 0, got {value}"));
+    }
+
+    /// `0 < value <= max`, for a size that decides how much is computed or allocated.
+    fn size(&mut self, path: &str, value: f64, max: f64, unit: &str) {
+        self.positive(path, value);
+        self.at_most(path, value, max, unit);
+    }
+
+    fn at_most(&mut self, path: &str, value: f64, max: f64, unit: &str) {
+        let message = format!("must be at most {max} {unit}, got {value}");
+        self.require(value <= max, path, message);
     }
 
     fn not_negative(&mut self, path: &str, value: f64) {
@@ -115,19 +145,27 @@ fn written(spec: &CellSpec) -> Value {
     serde_json::to_value(spec).unwrap_or(Value::Null)
 }
 
-/// Every number must be finite. JSON has no other numbers and writes them as `null`.
-fn check_finite(value: &Value, path: &str, issues: &mut Issues) {
+/// Every number must be finite, and no list too long. JSON writes a number that is not finite
+/// as `null`.
+fn check_values(value: &Value, path: &str, issues: &mut Issues) {
     match value {
         Value::Null => issues.push(path, "must be a finite number"),
         Value::Object(map) => {
             for (key, value) in map {
                 let dot = if path.is_empty() { "" } else { "." };
-                check_finite(value, &format!("{path}{dot}{key}"), issues);
+                check_values(value, &format!("{path}{dot}{key}"), issues);
             }
+        }
+        Value::Array(items) if items.len() > MAX_LIST_LEN => {
+            let n = items.len();
+            issues.push(
+                path,
+                format!("must have at most {MAX_LIST_LEN} entries, got {n}"),
+            );
         }
         Value::Array(items) => {
             for (i, value) in items.iter().enumerate() {
-                check_finite(value, &format!("{path}[{i}]"), issues);
+                check_values(value, &format!("{path}[{i}]"), issues);
             }
         }
         _ => {}
@@ -137,7 +175,7 @@ fn check_finite(value: &Value, path: &str, issues: &mut Issues) {
 pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_format(Some(&Value::String(spec.format.clone())))?;
     let mut issues = Issues::default();
-    check_finite(&written(spec), "", &mut issues);
+    check_values(&written(spec), "", &mut issues);
     issues.finish()?;
 
     // The rules below follow frames, so the scene must be sound first.
@@ -308,6 +346,20 @@ fn check_camera_model(path: &str, camera: &CameraSpec, issues: &mut Issues) {
             format!("the principal point must be in the image, 0 to {size} px, got {c}"),
         );
     }
+    let [w, h] = camera.resolution;
+    issues.require(
+        image_fits(camera.resolution),
+        format!("{path}.resolution"),
+        format!("must have at most {MAX_IMAGE_PIXELS} pixels, got {w} x {h}"),
+    );
+    // Every model that solves for the undistorted ray names its steps `iters`.
+    let params = serde_json::to_value(&camera.params).unwrap_or(Value::Null);
+    let iters = params["distortion"]["iters"].as_u64().unwrap_or(0);
+    issues.require(
+        iters <= MAX_UNDISTORT_ITERS,
+        format!("{path}.params.distortion.iters"),
+        format!("must be at most {MAX_UNDISTORT_ITERS}, got {iters}"),
+    );
     if let Err(e) = CalibrationBridge::to_vm_camera(&camera.params) {
         issues.push(format!("{path}.params"), e.to_string());
     }
@@ -417,11 +469,17 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
     }
 
     for (i, c) in spec.arm_capsules.iter().enumerate() {
-        issues.positive(&format!("arm_capsules[{i}].radius_m"), c.radius_m);
+        let path = format!("arm_capsules[{i}].radius_m");
+        issues.size(&path, c.radius_m, MAX_CAPSULE_RADIUS_M, "m");
     }
     for i in 0..2 {
-        issues.positive(&format!("table_size_m[{i}]"), spec.table_size_m[i]);
-        issues.positive(&format!("pedestal_size_m[{i}]"), spec.pedestal_size_m[i]);
+        let (path, side) = (format!("table_size_m[{i}]"), spec.table_size_m[i]);
+        let [min, max] = TABLE_SIDE_M;
+        let too_small = format!("must be at least {min} m, got {side}");
+        issues.require(side >= min, &path, too_small);
+        issues.at_most(&path, side, max, "m");
+        let path = format!("pedestal_size_m[{i}]");
+        issues.size(&path, spec.pedestal_size_m[i], MAX_PEDESTAL_SIDE_M, "m");
     }
 
     let a = &spec.appearance;
@@ -432,12 +490,12 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
         format!("rotation quaternion must have length 1, got {norm}"),
     );
     for i in 0..2 {
-        issues.positive(&format!("appearance.light.size_m[{i}]"), a.light.size_m[i]);
-        issues.require(
-            a.light.samples[i] > 0,
-            format!("appearance.light.samples[{i}]"),
-            "must be at least 1",
-        );
+        let path = format!("appearance.light.size_m[{i}]");
+        issues.size(&path, a.light.size_m[i], MAX_LIGHT_SIDE_M, "m");
+        let (path, n) = (format!("appearance.light.samples[{i}]"), a.light.samples[i]);
+        issues.require(n > 0, &path, "must be at least 1");
+        let too_many = format!("must be at most {MAX_LIGHT_SAMPLES}, got {n}");
+        issues.require(n <= MAX_LIGHT_SAMPLES, &path, too_many);
         issues.positive(
             &format!("appearance.part.roughness[{i}]"),
             a.part.roughness[i],
@@ -449,7 +507,17 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
         "appearance.exposure_dn_per_albedo",
         a.exposure_dn_per_albedo,
     );
-    issues.positive("appearance.part.thickness_mm", a.part.thickness_mm);
+    issues.size(
+        "appearance.part.thickness_mm",
+        a.part.thickness_mm,
+        MAX_THICKNESS_MM,
+        "mm",
+    );
+    let (path, n) = ("appearance.table.scratches", a.table.scratches);
+    let too_many = format!("must be at most {MAX_SCRATCHES}, got {n}");
+    issues.require(n <= MAX_SCRATCHES, path, too_many);
+    let path = "appearance.table.max_scratch_len_mm";
+    issues.at_most(path, a.table.max_scratch_len_mm, MAX_SCRATCH_LEN_MM, "mm");
     for (name, value) in [
         ("table.grain_contrast", a.table.grain_contrast),
         ("table.max_scratch_len_mm", a.table.max_scratch_len_mm),

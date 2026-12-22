@@ -714,7 +714,7 @@ fn sizes_and_uncertainties_must_be_possible() {
             "/table_size_m/1",
             "table_size_m[1]",
             json!(0.0),
-            "must be > 0",
+            "at least 0.01 m",
         ),
         (
             "/pedestal_size_m/0",
@@ -749,6 +749,130 @@ fn sizes_and_uncertainties_must_be_possible() {
     ] {
         rejects(path, message, set(at, value));
     }
+}
+
+/// Each of these numbers decides how much the simulator allocates or computes, so a slip such as
+/// millimetres for metres must be found before anything is built. Only the check runs here.
+#[test]
+fn sizes_that_would_exhaust_the_computer_are_rejected() {
+    for (at, path, value, message) in [
+        (
+            "/table_size_m/0",
+            "table_size_m[0]",
+            json!(4.1),
+            "at most 4 m, got 4.1",
+        ),
+        (
+            "/table_size_m",
+            "table_size_m[0]",
+            json!([600.0, 0.5]),
+            "at most 4 m, got 600",
+        ),
+        (
+            "/pedestal_size_m/0",
+            "pedestal_size_m[0]",
+            json!(250.0),
+            "at most 4 m",
+        ),
+        (
+            "/arm_capsules/0/radius_m",
+            "arm_capsules[0].radius_m",
+            json!(60.0),
+            "at most 1 m",
+        ),
+        (
+            "/appearance/light/size_m/0",
+            "appearance.light.size_m[0]",
+            json!(800.0),
+            "at most 20 m",
+        ),
+        (
+            "/appearance/light/samples/1",
+            "appearance.light.samples[1]",
+            json!(65),
+            "at most 64",
+        ),
+        (
+            "/appearance/table/scratches",
+            "appearance.table.scratches",
+            json!(1001),
+            "at most 1000",
+        ),
+        (
+            "/appearance/table/max_scratch_len_mm",
+            "appearance.table.max_scratch_len_mm",
+            json!(201.0),
+            "at most 200 mm",
+        ),
+        (
+            "/appearance/part/thickness_mm",
+            "appearance.part.thickness_mm",
+            json!(201.0),
+            "at most 200 mm",
+        ),
+        (
+            "/scene/cameras/1/resolution",
+            "scene.cameras[1].resolution",
+            json!([4096, 3174]),
+            "at most 13000000 pixels, got 4096 x 3174",
+        ),
+        (
+            "/scene/cameras/1/resolution",
+            "scene.cameras[1].resolution",
+            json!([4294967295_u32, 4294967295_u32]),
+            "at most 13000000 pixels",
+        ),
+        (
+            "/scene/cameras/0/params/distortion/iters",
+            "scene.cameras[0].params.distortion.iters",
+            json!(101),
+            "at most 100",
+        ),
+    ] {
+        rejects(path, message, set(at, value));
+    }
+
+    // The largest values that are allowed.
+    for (at, value) in [
+        ("/table_size_m", json!([4.0, 4.0])),
+        ("/appearance/light/samples", json!([64, 64])),
+        ("/appearance/table/scratches", json!(1000)),
+        ("/scene/cameras/1/resolution", json!([4096, 3072])),
+    ] {
+        assert!(problems(set(at, value)).is_empty(), "{at}");
+    }
+}
+
+#[test]
+fn long_lists_are_rejected() {
+    let capsules = |n: usize| {
+        move |d: &mut Value| {
+            let one = d["arm_capsules"][0].clone();
+            d["arm_capsules"] = vec![one; n].into();
+        }
+    };
+    assert!(problems(capsules(256)).is_empty());
+    rejects(
+        "arm_capsules",
+        "at most 256 entries, got 257",
+        capsules(257),
+    );
+    rejects("scene.frames", "at most 256 entries", |d| {
+        let one = d["scene"]["frames"][0].clone();
+        d["scene"]["frames"] = vec![one; 300].into();
+    });
+}
+
+/// A scenario may enlarge the wrist camera, so the limit holds there as well.
+#[test]
+fn an_enlarged_wrist_camera_keeps_the_image_limit() {
+    let mut spec = Cell::ur5e_bench().spec().clone();
+    let wrist = &mut spec.scene.cameras[0];
+    (wrist.resolution, wrist.params.intrinsics.cx) = ([4096, 3072], 2048.0);
+    let cell = Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap();
+    let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
+    let error = cell.with_eye_in_hand_scale(4.0).err().unwrap().to_string();
+    assert!(error.contains("13000000 pixels"), "{error}");
 }
 
 /// Nobody measured a value that the file leaves out, so none is filled in.
