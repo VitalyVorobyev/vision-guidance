@@ -438,6 +438,7 @@ pub fn summarize_run(
     for (name, v) in [
         ("cross_track_rms_mm", cross_track_rms_mm),
         ("yaw_rms_deg", yaw_rms_deg.unwrap_or(0.0)),
+        ("normal_rms_deg", normal_rms_deg.unwrap_or(0.0)),
         ("standoff_rms_mm", standoff_rms_mm),
     ] {
         if !v.is_finite() {
@@ -838,6 +839,32 @@ mod tests {
             let summary = summarize_run(&steps, 1.0, &AcceptanceGate::default());
             assert_eq!(summary.joint_coverage_95_pct, Some(50.0), "{scale:?}");
             assert_eq!(summary.nees_scale, scale);
+        }
+    }
+
+    #[test]
+    fn an_angle_that_is_not_a_number_fails_a_run_without_limits() {
+        let step = || {
+            dummy_step(
+                0,
+                Some(1),
+                ControllerStatus::Tracking,
+                ObservationStatus::Valid,
+                [0.0, 0.3],
+                [0.0, 0.5],
+            )
+        };
+        let (mut yaw, mut normal) = (step(), step());
+        yaw.error.yaw_deg = Some(f64::NAN);
+        normal.laser.normal_err_deg = Some(f64::NAN);
+        for (step, name) in [(yaw, "yaw_rms_deg"), (normal, "normal_rms_deg")] {
+            let gate = AcceptanceGate {
+                max_yaw_rms_deg: None,
+                ..AcceptanceGate::default()
+            };
+            let summary = summarize_run(&[step], 1.0, &gate);
+            assert!(!summary.success);
+            assert_eq!(summary.failure_reasons, [format!("{name} is not finite")]);
         }
     }
 
