@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Callout, Tabs } from "@vitavision/ui";
+import { Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { ErrorCallout } from "./ErrorCallout";
 import { MapMakerTab } from "./MapMakerTab";
 import { SetupTab } from "./SettingsTabs";
 import { TaskTab } from "./TaskTab";
@@ -32,11 +33,7 @@ export function Inspector() {
         aria-labelledby={`inspector-tab-${tab}`}
         className="min-h-0 flex-1 overflow-y-auto p-2.5"
       >
-        {error && (
-          <Callout tone="error" title="Simulation error" className="mb-3">
-            {error}
-          </Callout>
-        )}
+        {error && <ErrorCallout title="The run failed" messages={error.messages} className="mb-3" />}
         {tab === "live" ? <TaskTab /> : tab === "setup" ? <SetupTab /> : <MapMakerTab />}
       </div>
     </div>

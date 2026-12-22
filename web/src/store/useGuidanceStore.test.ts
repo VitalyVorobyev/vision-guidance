@@ -1,12 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunRequest, RunResponse } from "../types/api";
+import { ApiRequestError } from "../lib/apiError";
+import type { CompareResponse, RunRequest, RunResponse, ScenarioConfig } from "../types/api";
 
 /** Run requests the test answers by hand, in any order. */
 const pending: { req: RunRequest; resolve: (r: RunResponse) => void }[] = [];
 
+/** Comparison requests, answered by hand too. */
+const compares: { preset: string; resolve: (r: CompareResponse) => void; reject: (e: unknown) => void }[] = [];
+
 vi.mock("../api/client", () => ({
   api: {
     run: (req: RunRequest) => new Promise<RunResponse>((resolve) => pending.push({ req, resolve })),
+    runConfig: () => Promise.reject(new ApiRequestError(400, ["a", "b"])),
+    sweep: () => Promise.reject(new ApiRequestError(429, ["busy"])),
+    comparePreset: (preset: string) =>
+      new Promise((resolve, reject) => compares.push({ preset, resolve, reject })),
     // Frames are not under test: never answer.
     frame: () => new Promise(() => {}),
     stereoFrame: () => new Promise(() => {}),
@@ -60,5 +68,45 @@ describe("run requests are latest-wins", () => {
     s = useGuidanceStore.getState();
     expect(s.runData?.log.scenario_id).toBe("e1_external_line_open_loop");
     expect(s.running).toBe(false);
+  });
+});
+
+describe("failures are kept for the place that caused them", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const config = { id: "g7_dome_conveyor_wobble" } as unknown as ScenarioConfig;
+
+  beforeEach(() => {
+    compares.length = 0;
+    useGuidanceStore.setState({ error: null, running: false, compareError: null, sweepError: null });
+  });
+
+  it("marks a failed run with where it was started", async () => {
+    await useGuidanceStore.getState().runCustomConfig(config);
+    expect(useGuidanceStore.getState().error).toEqual({ source: "editor", messages: ["a", "b"] });
+    useGuidanceStore.setState({ activeCustomConfig: config });
+    await useGuidanceStore.getState().runSimulation();
+    expect(useGuidanceStore.getState().error).toEqual({ source: "studio", messages: ["a", "b"] });
+    useGuidanceStore.setState({ activeCustomConfig: null });
+  });
+
+  it("does not report a failed comparison or sweep as a failed run", async () => {
+    const run = useGuidanceStore.getState().runCompare("e0_pbvs_vs_ibvs");
+    compares[0]!.reject(new ApiRequestError(500, ["no"]));
+    await run;
+    await useGuidanceStore.getState().runLatencySweep();
+    const s = useGuidanceStore.getState();
+    expect(s).toMatchObject({ compareError: ["no"], compareData: null, sweepError: ["busy"], sweepData: [], error: null });
+  });
+
+  it("shows the comparison picked last, whichever answers first", async () => {
+    const { runCompare } = useGuidanceStore.getState();
+    void runCompare("e0_pbvs_vs_ibvs");
+    void runCompare("contour_bound_mpc");
+    const answer = { baseline: null } as unknown as CompareResponse;
+    compares[1]!.resolve(answer);
+    compares[0]!.reject(new ApiRequestError(500, ["no"]));
+    await tick();
+    expect(useGuidanceStore.getState()).toMatchObject({ comparePreset: "contour_bound_mpc", compareError: null });
+    expect(useGuidanceStore.getState().compareData).toBe(answer);
   });
 });

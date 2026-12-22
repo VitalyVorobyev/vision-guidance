@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api/client";
+import { errorMessages } from "../lib/apiError";
 import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
 import { HEALTHY, type MeshHealth } from "../lib/robotScene";
@@ -59,6 +60,15 @@ export type ComparePresetId =
   | "e0_pbvs_vs_ibvs"
   | "e0_calib_mismatch";
 
+/** Where a run was started, so its failure is shown there. */
+export type RunSource = "studio" | "editor";
+
+/** Why the last run failed; cleared when the next one starts. */
+export interface RunError {
+  source: RunSource;
+  messages: string[];
+}
+
 interface GuidanceState {
   workspaceTab: WorkspaceTab;
   setWorkspaceTab: (t: WorkspaceTab) => void;
@@ -97,7 +107,7 @@ interface GuidanceState {
   runData: RunResponse | null;
   activeCustomConfig: ScenarioConfig | null;
   running: boolean;
-  error: string | null;
+  error: RunError | null;
   runSimulation: () => Promise<void>;
   /**
    * Run the scenario on screen live (F33): the server streams steps and tracker images while it
@@ -109,7 +119,8 @@ interface GuidanceState {
   stopLive: () => void;
   /** Budget statistics of the live run on screen or just finished; null for normal runs. */
   live: LiveStats | null;
-  runCustomConfig: (config: ScenarioConfig) => Promise<void>;
+  /** Run a configuration from the Editor (or, with `source`, again from the Studio). */
+  runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
   loadExternalRun: (data: RunResponse) => void;
   /** True when a run parameter changed since the run on screen was computed. */
@@ -146,10 +157,14 @@ interface GuidanceState {
   comparePreset: ComparePresetId;
   compareData: CompareResponse | null;
   loadingCompare: boolean;
+  /** Why the last comparison failed. */
+  compareError: string[] | null;
   runCompare: (preset?: ComparePresetId) => Promise<void>;
 
   sweepData: SweepPoint[];
   loadingSweep: boolean;
+  /** Why the last sweep failed. */
+  sweepError: string[] | null;
   runLatencySweep: () => Promise<void>;
 
   /** The robot's mesh manifest and availability; null until loaded or on an older server. */
@@ -344,6 +359,8 @@ let paramsRev = 0;
  * dropped, so it never replaces the newer selection or clears its loading state.
  */
 let runSeq = 0;
+/** The same for comparisons. */
+let compareSeq = 0;
 
 type ScheduledStereoFrame = StereoFrameResponse & { camera: CameraId };
 
@@ -630,7 +647,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   live: null,
 
-  runCustomConfig: async (config) => {
+  runCustomConfig: async (config, source = "editor") => {
     abortLive();
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
@@ -663,17 +680,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       requestFrame();
     } catch (err) {
       if (seq !== runSeq) return;
-      set({
-        running: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      set({ running: false, error: { source, messages: errorMessages(err) } });
     }
   },
 
   runSimulation: async () => {
     const s = get();
     if (s.activeCustomConfig) {
-      await get().runCustomConfig(s.activeCustomConfig);
+      await get().runCustomConfig(s.activeCustomConfig, "studio");
       return;
     }
     abortLive();
@@ -701,10 +715,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       requestFrame();
     } catch (err) {
       if (seq !== runSeq) return;
-      set({
-        running: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
     }
   },
 
@@ -718,7 +729,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       started = await api.live(s.activeCustomConfig ? { config: s.activeCustomConfig } : buildRunRequest(s));
     } catch (err) {
       if (seq !== runSeq) return;
-      set({ running: false, error: err instanceof Error ? err.message : String(err) });
+      set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
       return;
     }
     if (seq !== runSeq) {
@@ -733,7 +744,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const fail = (message: string) => {
       if (h !== liveHandle) return;
       abortLive("failed", message);
-      set({ running: false, error: message });
+      set({ running: false, error: { source: "studio", messages: [message] } });
     };
     const json = <T,>(e: Event): T => JSON.parse((e as MessageEvent<string>).data) as T;
 
@@ -799,7 +810,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         })
         .catch((err: unknown) => {
           if (seq !== runSeq) return;
-          set({ error: err instanceof Error ? err.message : String(err) });
+          set({ error: { source: "studio", messages: errorMessages(err) } });
         });
     });
     es.onerror = () => {
@@ -901,33 +912,33 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   comparePreset: "e4_feedback_vs_open",
   compareData: null,
   loadingCompare: false,
+  compareError: null,
   runCompare: async (preset) => {
     const p = preset ?? get().comparePreset;
-    set({ comparePreset: p, loadingCompare: true });
+    const seq = ++compareSeq;
+    set({ comparePreset: p, loadingCompare: true, compareError: null });
     try {
       const data = await api.comparePreset(p);
+      if (seq !== compareSeq) return;
       set({ compareData: data, loadingCompare: false });
     } catch (err) {
-      set({
-        loadingCompare: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (seq !== compareSeq) return;
+      // The older result belongs to another preset: it must not stand under this one's name.
+      set({ compareData: null, loadingCompare: false, compareError: errorMessages(err) });
     }
   },
 
   sweepData: [],
   loadingSweep: false,
+  sweepError: null,
   runLatencySweep: async () => {
     const s = get();
-    set({ loadingSweep: true });
+    set({ loadingSweep: true, sweepError: null });
     try {
       const pts = await api.sweep(s.activeScenario, [0, 20, 40, 60, 80, 100, 120], s.seed);
       set({ sweepData: pts, loadingSweep: false });
     } catch (err) {
-      set({
-        loadingSweep: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      set({ sweepData: [], loadingSweep: false, sweepError: errorMessages(err) });
     }
   },
 

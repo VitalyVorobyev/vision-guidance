@@ -4,6 +4,7 @@ import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui"
 import { GitCompare, RefreshCw } from "lucide-react";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
+import { ErrorCallout } from "./ErrorCallout";
 
 const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   {
@@ -66,6 +67,7 @@ export function ComparePanel() {
   const comparePreset = useGuidanceStore((s) => s.comparePreset);
   const compareData = useGuidanceStore((s) => s.compareData);
   const loadingCompare = useGuidanceStore((s) => s.loadingCompare);
+  const compareError = useGuidanceStore((s) => s.compareError);
   const runCompare = useGuidanceStore((s) => s.runCompare);
 
   const errorSeries: Series[] = useMemo(() => {
@@ -202,6 +204,8 @@ export function ComparePanel() {
         </Button>
       </div>
 
+      {compareError && <ErrorCallout title="The comparison failed" messages={compareError} />}
+
       {compareData ? (
         <>
           <ReadoutStrip
@@ -249,7 +253,7 @@ export function ComparePanel() {
         </>
       ) : (
         <div className="grid flex-1 place-items-center text-xs text-fg-muted">
-          Running paired experiment comparison…
+          {loadingCompare ? "Running paired experiment comparison…" : "No comparison to show. Pick one above."}
         </div>
       )}
     </div>

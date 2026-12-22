@@ -3,12 +3,14 @@ import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, Table, type Column } from "@vitavision/ui";
 import { Activity, RefreshCw } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { ErrorCallout } from "./ErrorCallout";
 import type { StepRecord, SweepPoint } from "../types/api";
 
 export function SweepPanel() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const sweepData = useGuidanceStore((s) => s.sweepData);
   const loadingSweep = useGuidanceStore((s) => s.loadingSweep);
+  const sweepError = useGuidanceStore((s) => s.sweepError);
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
@@ -118,6 +120,8 @@ export function SweepPanel() {
           Run 0–120 ms Sweep
         </Button>
       </div>
+
+      {sweepError && <ErrorCallout title="The sweep failed" messages={sweepError} />}
 
       {sweepData.length > 0 && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
