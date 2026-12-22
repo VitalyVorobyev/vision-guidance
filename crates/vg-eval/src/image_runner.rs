@@ -1330,7 +1330,7 @@ impl LoopMode for ImageMode {
             },
             |p| p.exposure_s,
         );
-        let arm_capsules = arm_capsules_for(cell, &render_cfg, &k.q);
+        let arm_capsules = arm_capsules_for(cell, &render_cfg, &k.true_q);
         let scene_shape = Rc::clone(&self.scene_shape);
         let render = EihRender {
             cell,
