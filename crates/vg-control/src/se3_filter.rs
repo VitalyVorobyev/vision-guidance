@@ -43,7 +43,10 @@ pub struct Se3FilterConfig {
     pub extra_rot_sigma_rad: f64,
     /// NIS gate (χ²₆ quantile); measurements above it are rejected.
     pub nis_gate: f64,
-    /// Consecutive rejections after which the filter re-initialises from the measurement.
+    /// Consecutive rejected measurements that must agree with each other before the filter
+    /// re-initialises from the last of them. They agree when each passes `nis_gate` (squared
+    /// Mahalanobis distance, dimensionless) against a constant-velocity track started from the
+    /// first of them.
     pub reinit_after_rejects: u32,
 }
 
@@ -88,7 +91,8 @@ pub enum Se3UpdateOutcome {
         /// Normalised innovation squared.
         nis: f64,
     },
-    /// Too many consecutive rejections: state re-initialised from this measurement.
+    /// Enough consecutive rejections that agree with each other
+    /// ([`Se3FilterConfig::reinit_after_rejects`]): state re-initialised from this measurement.
     Reinitialized {
         /// Normalised innovation squared that triggered the reset.
         nis: f64,
@@ -158,17 +162,45 @@ impl Se3Estimate {
     }
 }
 
+/// A second track, built from measurements the main one rejects.
+#[derive(Clone, Copy, Debug)]
+struct Candidate {
+    track: Se3Estimate,
+    /// Measurements in the track, all in agreement.
+    agreeing: u32,
+}
+
+/// A measurement compared with a track predicted to its capture time.
+struct Innovation {
+    pred: Se3Estimate,
+    /// Measured rotation, unwrapped to the symmetric copy nearest the prediction.
+    r_meas: UnitQuaternion<f64>,
+    /// `[δp; δθ]` from the prediction to the measurement (m, rad).
+    y: Vec6,
+    s_inv: Matrix6<f64>,
+    /// Normalised innovation squared (dimensionless).
+    nis: f64,
+}
+
 /// Constant-velocity error-state Kalman filter on SE(3).
 #[derive(Clone, Debug)]
 pub struct Se3CvFilter {
     cfg: Se3FilterConfig,
     symmetry: Vec<UnitQuaternion<f64>>,
     state: Option<Se3Estimate>,
-    consecutive_rejects: u32,
+    candidate: Option<Candidate>,
 }
 
 fn so3_exp(w: &Vector3<f64>) -> UnitQuaternion<f64> {
     UnitQuaternion::from_scaled_axis(*w)
+}
+
+/// `H`: the pose block of the error state.
+fn pose_selector() -> Mat6x12 {
+    let mut h = Mat6x12::zeros();
+    h.fixed_view_mut::<6, 6>(0, 0)
+        .copy_from(&Matrix6::identity());
+    h
 }
 
 fn so3_log(q: &UnitQuaternion<f64>) -> Vector3<f64> {
@@ -188,14 +220,14 @@ impl Se3CvFilter {
             cfg,
             symmetry: sym,
             state: None,
-            consecutive_rejects: 0,
+            candidate: None,
         }
     }
 
     /// Forget the state.
     pub fn reset(&mut self) {
         self.state = None;
-        self.consecutive_rejects = 0;
+        self.candidate = None;
     }
 
     /// Whether a measurement has initialised the filter.
@@ -290,7 +322,8 @@ impl Se3CvFilter {
         best
     }
 
-    fn initialize(&mut self, m: &Se3Measurement) {
+    /// The state of a track that starts with `m`.
+    fn started_from(&self, m: &Se3Measurement) -> Se3Estimate {
         let r = self.measurement_noise(m);
         let mut cov = Mat12::zeros();
         cov.fixed_view_mut::<6, 6>(0, 0).copy_from(&r);
@@ -298,20 +331,94 @@ impl Se3CvFilter {
             cov[(i, i)] = self.cfg.init_vel_sigma_m_s.powi(2);
             cov[(i + 3, i + 3)] = self.cfg.init_ang_vel_sigma_rad_s.powi(2);
         }
-        self.state = Some(Se3Estimate {
+        Se3Estimate {
             t_s: m.capture_time_s,
             world_se3_object: m.world_se3_object,
             velocity_m_s: Vector3::zeros(),
             angular_velocity_rad_s: Vector3::zeros(),
             covariance: cov,
+        }
+    }
+
+    fn initialize(&mut self, m: &Se3Measurement) {
+        self.state = Some(self.started_from(m));
+        self.candidate = None;
+    }
+
+    /// Compare `m` with `track` at the capture time. `None` when the innovation covariance is
+    /// singular.
+    fn innovation(&self, track: &Se3Estimate, m: &Se3Measurement) -> Option<Innovation> {
+        let pred = self.propagate(track, m.capture_time_s);
+        let r_meas = self.unwrap(&m.world_se3_object, &pred.world_se3_object.rotation);
+        let mut y = Vec6::zeros();
+        y.fixed_rows_mut::<3>(0).copy_from(
+            &(m.world_se3_object.translation.vector - pred.world_se3_object.translation.vector),
+        );
+        y.fixed_rows_mut::<3>(3).copy_from(&so3_log(
+            &(r_meas * pred.world_se3_object.rotation.inverse()),
+        ));
+
+        let h = pose_selector();
+        let s = h * pred.covariance * h.transpose() + self.measurement_noise(m);
+        let s_inv = s.try_inverse()?;
+        let nis = (y.transpose() * s_inv * y)[(0, 0)];
+        Some(Innovation {
+            pred,
+            r_meas,
+            y,
+            s_inv,
+            nis,
+        })
+    }
+
+    /// The track updated with the measurement `m` that gave `inn`.
+    fn fused(&self, inn: &Innovation, m: &Se3Measurement) -> Se3Estimate {
+        let pred = &inn.pred;
+        let h = pose_selector();
+        let k = pred.covariance * h.transpose() * inn.s_inv;
+        let dx: Vec12 = k * inn.y;
+        let ikh = Mat12::identity() - k * h;
+        let cov =
+            ikh * pred.covariance * ikh.transpose() + k * self.measurement_noise(m) * k.transpose();
+
+        let p = pred.world_se3_object.translation.vector + dx.fixed_rows::<3>(0);
+        let r = so3_exp(&dx.fixed_rows::<3>(3).into_owned()) * pred.world_se3_object.rotation;
+        Se3Estimate {
+            t_s: m.capture_time_s,
+            world_se3_object: Isometry3::from_parts(Translation3::from(p), r),
+            velocity_m_s: pred.velocity_m_s + dx.fixed_rows::<3>(6),
+            angular_velocity_rad_s: pred.angular_velocity_rad_s + dx.fixed_rows::<3>(9),
+            covariance: 0.5 * (cov + cov.transpose()),
+        }
+    }
+
+    /// Add a rejected measurement to the candidate track, or start a new one from it when the
+    /// two disagree. Returns how many rejected measurements now agree.
+    fn extend_candidate(&mut self, m: &Se3Measurement) -> u32 {
+        let extended = match &self.candidate {
+            // Older than the candidate: it neither supports nor contradicts it.
+            Some(c) if m.capture_time_s < c.track.t_s => return c.agreeing,
+            Some(c) => self
+                .innovation(&c.track, m)
+                .filter(|inn| inn.nis <= self.cfg.nis_gate)
+                .map(|inn| Candidate {
+                    track: self.fused(&inn, m),
+                    agreeing: c.agreeing + 1,
+                }),
+            None => None,
+        };
+        let candidate = extended.unwrap_or_else(|| Candidate {
+            track: self.started_from(m),
+            agreeing: 1,
         });
-        self.consecutive_rejects = 0;
+        self.candidate = Some(candidate);
+        candidate.agreeing
     }
 
     /// Fuse one measurement taken at `m.capture_time_s`, with the control clock at `t_now_s`.
     ///
     /// A measurement with a non-finite time, pose or covariance is rejected without touching the
-    /// state or the count that leads to a re-initialisation.
+    /// state or the measurements that lead to a re-initialisation.
     pub fn update(&mut self, t_now_s: f64, m: &Se3Measurement) -> Se3UpdateOutcome {
         let pose = &m.world_se3_object;
         if !m.capture_time_s.is_finite()
@@ -331,52 +438,25 @@ impl Se3CvFilter {
         if m.capture_time_s < prev.t_s {
             return Se3UpdateOutcome::OutOfOrder;
         }
-        let pred = self.propagate(&prev, m.capture_time_s);
-        let r_meas = self.unwrap(&m.world_se3_object, &pred.world_se3_object.rotation);
-        let mut y = Vec6::zeros();
-        y.fixed_rows_mut::<3>(0).copy_from(
-            &(m.world_se3_object.translation.vector - pred.world_se3_object.translation.vector),
-        );
-        y.fixed_rows_mut::<3>(3).copy_from(&so3_log(
-            &(r_meas * pred.world_se3_object.rotation.inverse()),
-        ));
-
-        let mut h = Mat6x12::zeros();
-        h.fixed_view_mut::<6, 6>(0, 0)
-            .copy_from(&Matrix6::identity());
-        let s = h * pred.covariance * h.transpose() + self.measurement_noise(m);
-        let Some(s_inv) = s.try_inverse() else {
+        let Some(inn) = self.innovation(&prev, m) else {
             return Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
         };
-        let nis = (y.transpose() * s_inv * y)[(0, 0)];
+        let nis = inn.nis;
         if nis.is_nan() || nis > self.cfg.nis_gate {
-            self.consecutive_rejects += 1;
-            if self.consecutive_rejects >= self.cfg.reinit_after_rejects {
+            if self.extend_candidate(m) >= self.cfg.reinit_after_rejects {
                 self.initialize(&Se3Measurement {
-                    world_se3_object: Isometry3::from_parts(m.world_se3_object.translation, r_meas),
+                    world_se3_object: Isometry3::from_parts(
+                        m.world_se3_object.translation,
+                        inn.r_meas,
+                    ),
                     ..*m
                 });
                 return Se3UpdateOutcome::Reinitialized { nis };
             }
             return Se3UpdateOutcome::Rejected { nis };
         }
-        self.consecutive_rejects = 0;
-
-        let k = pred.covariance * h.transpose() * s_inv;
-        let dx: Vec12 = k * y;
-        let ikh = Mat12::identity() - k * h;
-        let cov =
-            ikh * pred.covariance * ikh.transpose() + k * self.measurement_noise(m) * k.transpose();
-
-        let p = pred.world_se3_object.translation.vector + dx.fixed_rows::<3>(0);
-        let r = so3_exp(&dx.fixed_rows::<3>(3).into_owned()) * pred.world_se3_object.rotation;
-        self.state = Some(Se3Estimate {
-            t_s: m.capture_time_s,
-            world_se3_object: Isometry3::from_parts(Translation3::from(p), r),
-            velocity_m_s: pred.velocity_m_s + dx.fixed_rows::<3>(6),
-            angular_velocity_rad_s: pred.angular_velocity_rad_s + dx.fixed_rows::<3>(9),
-            covariance: 0.5 * (cov + cov.transpose()),
-        });
+        self.candidate = None;
+        self.state = Some(self.fused(&inn, m));
         Se3UpdateOutcome::Accepted { nis }
     }
 }
@@ -624,6 +704,79 @@ mod tests {
                     .all(|v| v.is_finite())
             );
             assert!(e.covariance.iter().all(|v| v.is_finite()));
+        }
+    }
+
+    /// Feed `n` measurements after a settled track, each displaced along x by `offset_m(k)`.
+    fn after_a_settled_track(
+        n: u32,
+        offset_m: impl Fn(u32) -> f64,
+    ) -> (Se3CvFilter, Vec<Se3UpdateOutcome>) {
+        let mut f = Se3CvFilter::new(quiet(), &[]);
+        let dt = 0.033;
+        for k in 0..30 {
+            let t = f64::from(k) * dt;
+            f.update(t, &meas(t, truth(t), 0.3e-3, 0.002));
+        }
+        let outcomes = (0..n)
+            .map(|k| {
+                let t = f64::from(30 + k) * dt;
+                let mut pose = truth(t);
+                pose.translation.vector.x += offset_m(k);
+                f.update(t, &meas(t, pose, 0.3e-3, 0.002))
+            })
+            .collect();
+        (f, outcomes)
+    }
+
+    #[test]
+    fn scattered_outliers_never_reinitialise_the_track() {
+        // Each measurement is 20 to 60 mm off, and at least 20 mm from the one before it.
+        let scatter = [0.020, -0.040, 0.060, -0.020, 0.040, -0.060];
+        let (f, outcomes) = after_a_settled_track(6, |k| scatter[k as usize]);
+        for o in &outcomes {
+            assert!(
+                matches!(o, Se3UpdateOutcome::Rejected { .. }),
+                "{outcomes:?}"
+            );
+        }
+        let e = f.predict_to(35.0 * 0.033).unwrap();
+        let err =
+            (e.world_se3_object.translation.vector - truth(35.0 * 0.033).translation.vector).norm();
+        assert!(err < 1e-3, "track error {err} m");
+    }
+
+    #[test]
+    fn one_scattered_outlier_restarts_the_count_of_agreeing_rejections() {
+        let jump = |k: u32| if k == 1 { -0.040 } else { 0.020 };
+        let (_, outcomes) = after_a_settled_track(5, jump);
+        assert!(
+            outcomes[..4]
+                .iter()
+                .all(|o| matches!(o, Se3UpdateOutcome::Rejected { .. })),
+            "{outcomes:?}"
+        );
+        assert!(matches!(
+            outcomes[4],
+            Se3UpdateOutcome::Reinitialized { .. }
+        ));
+    }
+
+    #[test]
+    fn rejections_that_differ_only_in_rotation_disagree_too() {
+        let mut f = Se3CvFilter::new(quiet(), &[]);
+        f.update(0.0, &meas(0.0, truth(0.0), 0.3e-3, 0.002));
+        // The pose turns by 90 degrees about another axis in every frame.
+        for (k, axis) in [Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()]
+            .into_iter()
+            .enumerate()
+        {
+            let t = 0.033 * (k + 1) as f64;
+            let mut pose = truth(t);
+            pose.rotation =
+                UnitQuaternion::from_axis_angle(&axis, std::f64::consts::FRAC_PI_2) * pose.rotation;
+            let out = f.update(t, &meas(t, pose, 0.3e-3, 0.002));
+            assert!(matches!(out, Se3UpdateOutcome::Rejected { .. }), "{out:?}");
         }
     }
 }
