@@ -2,14 +2,14 @@
 
 Audit conducted 2026-12-03 against local checkouts and published registries; the `vision-metrology` gap list was re-checked against the pinned revision on 2026-12-05 when it was merged in from `docs/ECOSYSTEM.md`. **Do not modify upstream checkouts or open issues without explicit authorization.**
 
-> **Pins updated 2026-12-22 (`C28`):** `etendue` v0.4.0, `vision-metrology` 0.4.1, `vision-calibration-core` 1.3.0. The gap lists below were written against the earlier revisions; only the entries marked *(0.4)* were checked again.
+> **Pins updated 2026-12-22 (`C28`):** `etendue` `d95ad19` (after v0.4.0), `vision-metrology` 0.4.1, `vision-calibration-core` 1.5.0, `calib-light` `cd2021c` (`C29`). The gap lists below were written against the earlier revisions; only the entries marked *(0.4)* were checked again.
 
-## 1. `etendue` (v0.4.0, `af1b0096e513af0fa63b1b80a4e1eb179a7bae1f`)
+## 1. `etendue` (`d95ad1969dca7343c630cc89bbf65b7cc28abab4`, after v0.4.0)
 
 - **What already works well for online guidance**:
   - `etendue-kinematics::RobotModel` (`from_urdf_str`, `tcp_pose`, `tcp_jacobian`, `manipulability`, `ik`, `link_poses`, `active_joints`, `check_q`) runs deterministically per step with `libm` transcendentals and in-order `J·J^T` summation.
   - `etendue-scene::FrameGraph::resolve` resolves the full attachment tree incrementally given per-link poses.
-  - `etendue-core::calibration` re-exports `vision-calibration-core` (1.3.0) on `nalgebra = "0.34"`. *(0.4)*
+  - `etendue-core::calibration` re-exports `vision-calibration-core` (1.5.0) on `nalgebra = "0.34"`. *(0.4)*
 - **Gaps observed**:
   1. `etendue-kinematics::scenario` (`compile`, `bake`) is offline stop-and-shoot trajectory baking; it does not expose a stateful step-by-step velocity/acceleration-bounded kinematic actuator.
   2. `etendue-scene::FrameGraph` assumes non-robot entities (workpieces, fixtures) are rigidly fixed to their parent frame; moving an independent workpiece requires updating poses externally or adding dynamic entity support.
@@ -48,7 +48,7 @@ This is the single list of `vision-metrology` gaps relevant to guidance. Verifie
 
 Upstream issues #73, #89 and #90 (multi-observation fusion, adaptive measurement placement, metric composition) were named in the original list as existing and not to be duplicated; their current state was not re-checked.
 
-## 3. `calibration-rs` (`vision-calibration-core` 1.3.0 through `etendue` v0.4.0)
+## 3. `calibration-rs` (`vision-calibration-core` 1.5.0 through `etendue`)
 
 - `vision-calibration-core` is used only as `etendue_core::calibration`, so its version follows `etendue`. The current release is 1.6.0.
 
@@ -64,7 +64,7 @@ Upstream issues #73, #89 and #90 (multi-observation fusion, adaptive measurement
   
   Gotcha worth documenting upstream: with VSM shadows three.js also draws every shadow *receiver* into the shadow map, so a mesh with `receiveShadow` casts a shadow even with `castShadow = false`.
 
-## 5. `calib-light` / `calib-light-physics` (`c821bcf0c090bada90763dcf140071b1b068f73e`, since 2026-12-10; `d9c4e32a` before)
+## 5. `calib-light` / `calib-light-physics` (`cd2021c17f36f0de75ac37cc30b711ae79738819`, since 2026-12-22; `c821bcf0` before)
 
 - **Shared extraction (`calib-light#18`, 2026-12-07):** Instead of duplicating physical radiometry, BRDF/Fresnel polarization, thin-lens DoF optics, and EMVA 1288 readout in `vg-sim`, pure-Rust physics modules were extracted into `crates/calib-light-physics` inside `VitalyVorobyev/calib-light` (depending strictly on `nalgebra = "0.34"`, `serde`, `thiserror`, and `rand` with `default-features = false` — zero `calib-targets`, `ringgrid`, `microlp`, `rayon`, `image`, or `getrandom`).
 - **Generalized occlusion hooks:** `source_irradiance_at_with_occluder_fn` and `evaluate_surface_electrons_with_occluder_fn` accept world-frame segment occlusion closures so `vg-sim::photometric` injects UR5e arm link capsules (`F16`) cleanly without upstream coupling to `etendue`.

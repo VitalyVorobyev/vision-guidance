@@ -1252,7 +1252,7 @@ mod tests {
             scenario_id: "unit-roundtrip".to_owned(),
             fidelity: FidelityTier::Analytical,
             seed: 7,
-            upstream_pins: "etendue@af1b009,vision-metrology@0.4.1,calib-light@c821bcf".to_owned(),
+            upstream_pins: "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c".to_owned(),
             config: serde_json::json!({"dt_s": 0.01}),
             steps: vec![StepRecord {
                 step: 0,

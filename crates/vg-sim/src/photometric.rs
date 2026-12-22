@@ -10,6 +10,8 @@ use std::f64::consts::{PI, SQRT_2};
 
 use calib_light_physics::camera::{CameraSpec, imx287_with_8mm_smount};
 use calib_light_physics::material::{DiffuseCoupling, SurfaceModel, TargetMaterial};
+use calib_light_physics::optics::PointBlur;
+use calib_light_physics::photometry::CameraPhotometry;
 use calib_light_physics::radiometry::evaluate_surface_electrons_with_occluder_fn;
 use calib_light_physics::sensor::{convolve_separable_aniso_serial, readout_pixel_emva1288};
 use calib_light_physics::source::{BeamProfile, MountFrame, PolarizationState, ResolvedSource};
@@ -606,6 +608,13 @@ struct SampleElectronsResult {
     is_table: bool,
 }
 
+/// The camera's blur for a point on the optical axis at depth `z_m`.
+pub(crate) fn on_axis_blur(cam: &CameraSpec, z_m: f64, wavelength_nm: f64) -> PointBlur {
+    cam.blur_model()
+        .expect("`build_camera_spec` keeps the lens and focus in the optics model's domain")
+        .point_blur_or_unresolved(&Point3::new(0.0, 0.0, z_m), wavelength_nm)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn eval_point_electrons(
     p_world: Point3<f64>,
@@ -618,6 +627,7 @@ fn eval_point_electrons(
     arm_capsules: &[ArmCapsule],
     material: &TargetMaterial,
     cam_spec: &CameraSpec,
+    photometry: &CameraPhotometry,
     cfg: &PhotometricConfig,
 ) -> (f64, f64, bool) {
     let mut any_arm_shadow = false;
@@ -629,7 +639,7 @@ fn eval_point_electrons(
         z_cam_m,
         white_fraction,
         sources,
-        |p0, p1| {
+        |_, p0, p1| {
             // Note: `p0` is `p_src`, `p1` is `p_world` inside `evaluate_surface_electrons_with_occluder_fn`.
             if arm_capsules.is_empty() {
                 false
@@ -641,7 +651,7 @@ fn eval_point_electrons(
         cfg.wavelength_nm,
         material,
         cam_spec.polarizer,
-        |c, z, wl| cam_spec.electrons_per_unit_radiance(c, z, wl),
+        |c, _, wl| photometry.electrons_per_unit_radiance(c, wl),
     );
     if !arm_capsules.is_empty() && !sources.is_empty() {
         let p_mid = Point3::from(sources[sources.len() / 2].position_world_m);
@@ -669,6 +679,7 @@ fn sample_photometric_ray(
     part_mat: &TargetMaterial,
     table_mat: &TargetMaterial,
     cam_spec: &CameraSpec,
+    photometry: &CameraPhotometry,
 ) -> SampleElectronsResult {
     let cam_origin = Point3::from(world_se3_camera.translation.vector);
     let dir_cam = Vector3::new(ray_cam_unit_z[0], ray_cam_unit_z[1], ray_cam_unit_z[2]).normalize();
@@ -716,6 +727,7 @@ fn sample_photometric_ray(
                     shadow_arm_capsules,
                     table_mat,
                     cam_spec,
+                    photometry,
                     &render_cfg.photometric,
                 );
                 return SampleElectronsResult {
@@ -747,6 +759,7 @@ fn sample_photometric_ray(
             shadow_arm_capsules,
             table_mat,
             cam_spec,
+            photometry,
             &render_cfg.photometric,
         );
         return SampleElectronsResult {
@@ -822,6 +835,7 @@ fn sample_photometric_ray(
             shadow_arm_capsules,
             part_mat,
             cam_spec,
+            photometry,
             &render_cfg.photometric,
         );
         total_e += c_top * e_p * contact_shadow;
@@ -870,6 +884,7 @@ fn sample_photometric_ray(
                 shadow_arm_capsules,
                 part_mat,
                 cam_spec,
+                photometry,
                 &render_cfg.photometric,
             );
             total_e += c_wall * e_w;
@@ -917,6 +932,7 @@ fn sample_photometric_ray(
                 shadow_arm_capsules,
                 table_mat,
                 cam_spec,
+                photometry,
                 &render_cfg.photometric,
             );
             let shade_att = 0.25 + 0.75 * vis * ao;
@@ -955,6 +971,7 @@ pub fn render_planar_image_photometric_with_diagnostics(
     let h = cache.height();
     let p_cfg = &cfg.photometric;
     let cam_spec = build_camera_spec(w, h, cache.intrinsics(), p_cfg);
+    let photometry = cam_spec.photometry();
     let part_mat = p_cfg.part_material.planar_legacy_material();
     let table_mat = p_cfg.table_material.planar_legacy_material();
 
@@ -1039,6 +1056,7 @@ pub fn render_planar_image_photometric_with_diagnostics(
                     &part_mat,
                     &table_mat,
                     &cam_spec,
+                    &photometry,
                 );
                 sum_e += sample.total_e;
                 sum_spec_e += sample.specular_e;
@@ -1073,7 +1091,9 @@ pub fn render_planar_image_photometric_with_diagnostics(
         .abs()
         .clamp(0.15, 2.0);
     let (psf_sx, psf_sy, mean_coc_px) = if p_cfg.enable_dof {
-        cam_spec.effective_psf_aniso_px(Vector3::z(), z_obj_cam, p_cfg.wavelength_nm)
+        let blur = on_axis_blur(&cam_spec, z_obj_cam, p_cfg.wavelength_nm);
+        let (sx, sy) = blur.kernel_sigmas_px();
+        (sx, sy, blur.coc_px)
     } else {
         (0.0, 0.0, 0.0)
     };
@@ -1162,6 +1182,26 @@ pub fn render_planar_image_photometric_with_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_lens_setting_a_config_can_ask_for_has_a_blur_model() {
+        for f_number in [0.0, 1.2, 4.0, 1e6] {
+            for focus_distance_m in [0.0, 0.1, 5.0, 1e6] {
+                let cfg = PhotometricConfig {
+                    f_number,
+                    focus_distance_m,
+                    enable_dof: true,
+                    ..PhotometricConfig::default()
+                };
+                let cam = build_camera_spec(320, 240, [400.0, 400.0, 160.0, 120.0], &cfg);
+                let (sx, sy) = on_axis_blur(&cam, 0.3, 525.0).kernel_sigmas_px();
+                assert!(
+                    sx.is_finite() && sy.is_finite(),
+                    "{f_number} {focus_distance_m}"
+                );
+            }
+        }
+    }
     use crate::raster::Shading;
     use crate::shapes::PlanarShape;
     use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};

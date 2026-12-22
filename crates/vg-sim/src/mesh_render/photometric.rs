@@ -75,8 +75,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::slice;
 
-use calib_light_physics::camera::CameraSpec;
 use calib_light_physics::material::{DiffuseCoupling, SurfaceModel, TargetMaterial};
+use calib_light_physics::photometry::CameraPhotometry;
 use calib_light_physics::radiometry::evaluate_surface_electrons_with_occluder_fn;
 use calib_light_physics::sensor::{convolve_separable_aniso_banded, readout_pixel_emva1288};
 use calib_light_physics::source::{PolarizationState, ResolvedSource};
@@ -90,7 +90,8 @@ use super::shadow::{run_workers, shadow_lights};
 use super::{MeshScene, NO_HIT, Renderer, look_at};
 use crate::lighting::CellRenderContext;
 use crate::photometric::{
-    PhotometricConfig, PhotometricMaterialPreset, build_camera_spec, resolve_photometric_sources,
+    PhotometricConfig, PhotometricMaterialPreset, build_camera_spec, on_axis_blur,
+    resolve_photometric_sources,
 };
 use crate::raster::{MAX_SUPERSAMPLE, RayCache};
 
@@ -142,7 +143,7 @@ impl FrameInfo {
 
 /// Light rig, materials and shadow maps of one frame.
 pub(super) struct PhotoFrame {
-    cam: CameraSpec,
+    photometry: CameraPhotometry,
     wavelength_nm: f64,
     ambient_w_m2: f64,
     camera_pol: PolarizationState,
@@ -212,7 +213,7 @@ impl PhotoFrame {
             wavelength_nm: cfg.wavelength_nm,
             ambient_w_m2: cfg.ambient_w_m2.max(0.0),
             camera_pol: cam.polarizer,
-            cam,
+            photometry: cam.photometry(),
             sources,
             source_light,
             n_lights: lights.len(),
@@ -228,8 +229,8 @@ impl PhotoFrame {
         let cos_cam = at.cos_cam.clamp(0.05, 1.0);
         let z_cam = at.z_cam.max(1e-3);
         let k_e = self
-            .cam
-            .electrons_per_unit_radiance(cos_cam, z_cam, self.wavelength_nm);
+            .photometry
+            .electrons_per_unit_radiance(cos_cam, self.wavelength_nm);
         // Upstream takes one `cos_theta_cam` for two things: the argument of the electrons
         // callback (ignored here: the off-axis vignetting is already in `k_e`) and, for the
         // ambient term, the view cosine of the Fresnel-complement coupling and the cover
@@ -250,7 +251,7 @@ impl PhotoFrame {
                 z_cam,
                 at.white,
                 slice::from_ref(src),
-                |_, _| false,
+                |_, _, _| false,
                 0.0,
                 self.wavelength_nm,
                 at.material,
@@ -269,7 +270,7 @@ impl PhotoFrame {
                 z_cam,
                 at.white,
                 &[],
-                |_, _| false,
+                |_, _, _| false,
                 self.ambient_w_m2,
                 self.wavelength_nm,
                 at.material,
@@ -1026,8 +1027,7 @@ pub(super) fn blur<'e>(
             .focus_depth_m
             .unwrap_or(cam.focus_distance_m)
             .clamp(0.05, 5.0);
-        let (sx, sy, _) = cam.effective_psf_aniso_px(Vector3::z(), z, cfg.wavelength_nm);
-        (sx, sy)
+        on_axis_blur(&cam, z, cfg.wavelength_nm).kernel_sigmas_px()
     } else {
         (0.0, 0.0)
     };

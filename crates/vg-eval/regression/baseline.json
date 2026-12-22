@@ -1,6 +1,6 @@
 {
   "schema": "vg-regression/1",
-  "upstream_pins": "etendue@af1b009,vision-metrology@0.4.1,calib-light@c821bcf",
+  "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c",
   "cases": [
     {
       "id": "e0_pbvs_converge",
@@ -318,16 +318,16 @@
       "passed": true,
       "wall_ms": 12407.187208,
       "metrics": {
-        "cross_track_p95_mm": 0.9233146067325997,
-        "cross_track_rms_mm": 0.48283490069062385,
-        "final_progress_frac": 0.28410755415909045,
+        "cross_track_p95_mm": 0.9227067548589432,
+        "cross_track_rms_mm": 0.4826616520261523,
+        "final_progress_frac": 0.284122489374853,
         "hold_fraction": 0.0044444444444444444,
-        "nees_mean": 0.00856527063670322,
+        "nees_mean": 0.00855264146649832,
         "recovery_count": 0.0,
-        "standoff_rms_mm": 0.0014576845260346797,
+        "standoff_rms_mm": 0.0014577607583425454,
         "tracking_coverage_pct": 99.55555555555556,
         "uncertainty_coverage_95_pct": 100.0,
-        "yaw_rms_deg": 2.9007194992718586
+        "yaw_rms_deg": 2.9024908264326643
       }
     },
     {
@@ -850,15 +850,15 @@
       "passed": true,
       "wall_ms": 9540.037666,
       "metrics": {
-        "estimate_rms_deg": 0.07972403322798928,
-        "estimate_rms_mm": 0.10961372114129887,
-        "follow_p95_mm": 0.36059984434144166,
-        "follow_rms_deg": 0.20458795575349162,
-        "follow_rms_mm": 0.17333154737252696,
+        "estimate_rms_deg": 0.07860697578216386,
+        "estimate_rms_mm": 0.10897517266996277,
+        "follow_p95_mm": 0.3596823576243316,
+        "follow_rms_deg": 0.20427612178961987,
+        "follow_rms_mm": 0.17215565782586886,
         "fov_exit_steps": 0.0,
         "lock_time_s": 0.0,
         "lost_after_lock": 0.0,
-        "nees_mean": 0.18776768401734237,
+        "nees_mean": 0.1837705691112835,
         "symmetry_flips": 0.0
       }
     },
