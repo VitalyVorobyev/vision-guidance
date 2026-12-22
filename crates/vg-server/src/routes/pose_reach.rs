@@ -5,7 +5,7 @@ use axum::extract::State;
 use vg_control::GuidanceLawKind;
 use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo};
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
 use crate::state::{AppState, execute_and_cache};
 use crate::wire::{
@@ -16,7 +16,7 @@ use crate::{MAX_MC_TRIALS_TIER_A, MAX_MC_TRIALS_TIER_B};
 
 pub(crate) async fn pose_reach_compare_handler(
     State(state): State<AppState>,
-    Json(req): Json<PoseReachCompareRequest>,
+    ApiJson(req): ApiJson<PoseReachCompareRequest>,
 ) -> Result<Json<PoseReachCompareResponse>, ApiError> {
     let base_cfg = build_config_from_request(&req.run)?;
     let Some(spec) = base_cfg.pose_reach.as_ref() else {
@@ -74,7 +74,7 @@ pub(crate) async fn pose_reach_compare_handler(
 
 pub(crate) async fn pose_reach_monte_carlo_handler(
     State(state): State<AppState>,
-    Json(req): Json<PoseReachMonteCarloRequest>,
+    ApiJson(req): ApiJson<PoseReachMonteCarloRequest>,
 ) -> Result<Json<MonteCarloReport>, ApiError> {
     let cfg = build_config_from_request(&req.run)?;
     if cfg.pose_reach.is_none() {

@@ -7,7 +7,7 @@ use vg_core::StereoRigMode;
 use vg_eval::{ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, run_sweep};
 use vg_sim::{CalibrationMismatch, ObjectMotion};
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
 use crate::state::{AppState, execute_and_cache};
 use crate::wire::{CompareRequest, CompareResponse, SweepRequest};
@@ -15,7 +15,7 @@ use crate::{MAX_SWEEP_DELAY_MS, MAX_SWEEP_DELAYS};
 
 pub(crate) async fn compare_handler(
     State(state): State<AppState>,
-    Json(req): Json<CompareRequest>,
+    ApiJson(req): ApiJson<CompareRequest>,
 ) -> Result<Json<CompareResponse>, ApiError> {
     let (base_cfg, cand_cfg) = match req.preset.as_deref() {
         Some("e4_feedback_vs_open") => (
@@ -113,7 +113,7 @@ pub(crate) async fn compare_handler(
 
 pub(crate) async fn sweep_handler(
     State(state): State<AppState>,
-    Json(req): Json<SweepRequest>,
+    ApiJson(req): ApiJson<SweepRequest>,
 ) -> Result<Json<Vec<SweepPoint>>, ApiError> {
     let id = ScenarioId::from_slug(&req.scenario)
         .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;

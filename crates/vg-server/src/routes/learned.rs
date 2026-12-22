@@ -11,7 +11,7 @@ use vg_studies::{
     l1_study_catalog, load_frozen_l1_proposal, render_l1_scene_gray,
 };
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::ml_bridge;
 use crate::render::encode_gray_png_base64;
 use crate::state::{AppState, execute_and_cache};
@@ -130,7 +130,7 @@ pub(crate) async fn learned_scene_handler(
 
 pub(crate) async fn learned_propose_handler(
     State(state): State<AppState>,
-    Json(req): Json<LiveProposeRequest>,
+    ApiJson(req): ApiJson<LiveProposeRequest>,
 ) -> Result<Json<LiveProposeResponse>, ApiError> {
     let (_study_id, _label, opts) = learned_study_spec(&req.study)?;
     let scene_id = req.scene_id.clone();
@@ -185,7 +185,7 @@ pub(crate) async fn learned_propose_handler(
 
 pub(crate) async fn learned_run_guidance_handler(
     State(state): State<AppState>,
-    Json(req): Json<RunLearnedGuidanceRequest>,
+    ApiJson(req): ApiJson<RunLearnedGuidanceRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let (study_id, _label, opts) = learned_study_spec(&req.study)?;
     let priors_dir = state.learned_priors_dir.join(study_id);

@@ -10,7 +10,7 @@ use vg_studies::{
     l4_catalog,
 };
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::state::{AppState, execute_and_cache};
 use crate::wire::RunResponse;
 
@@ -70,7 +70,7 @@ pub(crate) async fn l4_image_handler(
 
 pub(crate) async fn l4_run_guidance_handler(
     State(state): State<AppState>,
-    Json(req): Json<RunL4GuidanceRequest>,
+    ApiJson(req): ApiJson<RunL4GuidanceRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let ds = state.l4_dataset_dir.clone();
     let pr = state.l4_priors_dir.clone();

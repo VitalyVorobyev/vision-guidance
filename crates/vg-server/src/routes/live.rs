@@ -37,7 +37,7 @@ use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRec
 use vg_eval::StepSink;
 use vision_metrology::Image;
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::render::encode_gray_png_base64;
 use crate::routes::runs::build_config_from_request;
 use crate::scene::{link_keyframe, link_sample, to_run_response};
@@ -72,7 +72,7 @@ pub(crate) struct LiveStarted {
 
 pub(crate) async fn start_live_handler(
     State(state): State<AppState>,
-    Json(req): Json<LiveRequest>,
+    ApiJson(req): ApiJson<LiveRequest>,
 ) -> Result<Json<LiveStarted>, ApiError> {
     let cfg = match req {
         LiveRequest::Config(c) => {

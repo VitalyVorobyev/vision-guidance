@@ -1,8 +1,12 @@
-//! [`ApiError`]: the JSON error body (`error`, optional `validation_errors`) and its status.
+//! [`ApiError`]: the JSON error body (`error`, optional `validation_errors`) and its status, and
+//! [`ApiJson`], the body extractor that answers a malformed request with it.
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use serde::de::DeserializeOwned;
 use vg_eval::OverrideError;
 
 /// Typed HTTP API error wrapper.
@@ -76,6 +80,45 @@ impl From<OverrideError> for ApiError {
         match err {
             OverrideError::Invalid(errors) => Self::validation(errors),
             OverrideError::NotApplicable(msg) => Self::bad_request(msg),
+        }
+    }
+}
+
+/// A JSON request body. Unlike [`Json`], a body that cannot be read is refused with an
+/// [`ApiError`], so every error of the API has the same shape.
+pub(crate) struct ApiJson<T>(pub(crate) T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let Json(value) = Json::<T>::from_request(req, state).await?;
+        Ok(Self(value))
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        let status = rejection.status();
+        let text = rejection.body_text();
+        let error = match &rejection {
+            // `config.dt_s: invalid type: string "a", expected f64 at line 1 column 90`: the
+            // field path is useful, the position in the compacted body is not.
+            JsonRejection::JsonDataError(_) => {
+                let detail = text.split_once(": ").map_or(text.as_str(), |(_, d)| d);
+                let detail = detail.rsplit_once(" at line ").map_or(detail, |(d, _)| d);
+                format!("the request has a missing or unusable field: {detail}")
+            }
+            _ => text,
+        };
+        Self {
+            status,
+            error,
+            validation_errors: None,
         }
     }
 }
