@@ -51,7 +51,7 @@ pub struct LaserSeamTrackerConfig {
     /// Joint profile geometry expected on the laser stripe.
     #[serde(default)]
     pub joint_kind: LaserJointKind,
-    /// Maximum allowable 3D jump relative to local 7-point median before rejecting spatter/glare (m).
+    /// Maximum allowable 3D jump relative to the local 15-point median before rejecting spatter/glare (m).
     #[serde(default = "default_max_profile_jump_m")]
     pub max_profile_jump_m: f64,
     /// Minimum geometric prominence (V-groove depth or lap step height, m) to accept lock.

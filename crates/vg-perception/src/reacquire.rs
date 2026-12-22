@@ -43,7 +43,7 @@ pub struct GlobalPoseProposal {
 /// Outcome of the Tier-3 geometric consistency gate on native eye-in-hand pixels.
 #[derive(Clone, Debug)]
 pub enum GlobalVerifyOutcome {
-    /// Verified on native eye-in-hand image; update active contour prior and reset EKF.
+    /// Verified on the native eye-in-hand image: the contour prior to continue with.
     Accepted {
         /// Verified updated prior curve in table coordinates (mm).
         updated_prior_table_mm: Curve,
