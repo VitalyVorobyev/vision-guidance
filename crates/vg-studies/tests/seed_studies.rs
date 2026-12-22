@@ -7,7 +7,7 @@
 //! Recorded in `docs/dev/status.md` (ADR 0012 / T9 / C9).
 
 use vg_sim::Shading;
-use vg_studies::{StudyConfig, StudyKind, format_study_markdown, run_study};
+use vg_studies::{SceneSampling, StudyConfig, StudyKind, format_study_markdown, run_study};
 
 /// Win rates of wrist stereo over the fixed monocular view on the E4 specular glare scene
 /// under both shading models.
@@ -21,6 +21,7 @@ fn stereo_glare_win_rates() {
             base_seed: 505,
             seed_stride: 7919,
             shading,
+            scenes: SceneSampling::PerSeed,
         })
         .unwrap();
         println!("{}", format_study_markdown(&report));

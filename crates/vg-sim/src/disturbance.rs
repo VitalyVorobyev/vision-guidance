@@ -439,6 +439,10 @@ pub struct CalibrationMismatch {
     pub eih_dz_mm: f64,
     /// True hand-eye yaw offset around tool0 Z relative to assumed (deg).
     pub eih_dyaw_deg: f64,
+    /// True hand-eye tilt relative to assumed: rotation vector about the camera's X and Y
+    /// (deg), applied after the yaw.
+    #[serde(default, skip_serializing_if = "is_zero2")]
+    pub eih_dtilt_deg: [f64; 2],
     /// True eye-to-hand (external camera) offset relative to the assumed `world_se3_camera`,
     /// along the assumed camera's X, Y, Z (mm): `true = assumed · Δ` (ADR 0018).
     #[serde(default, skip_serializing_if = "is_zero3")]
@@ -447,6 +451,10 @@ pub struct CalibrationMismatch {
     /// a rotation vector in the camera frame).
     #[serde(default, skip_serializing_if = "is_zero3")]
     pub ext_drot_deg: [f64; 3],
+}
+
+fn is_zero2(v: &[f64; 2]) -> bool {
+    v.iter().all(|x| *x == 0.0)
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -479,7 +487,7 @@ impl CalibrationMismatch {
     #[must_use]
     pub fn apply_to_true(&self, assumed: &CalibrationSet) -> CalibrationSet {
         let mut out = assumed.clone();
-        let delta = Isometry3::from_parts(
+        let mut delta = Isometry3::from_parts(
             Translation3::new(
                 mm_to_m(self.eih_dx_mm),
                 mm_to_m(self.eih_dy_mm),
@@ -487,6 +495,10 @@ impl CalibrationMismatch {
             ),
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), self.eih_dyaw_deg.to_radians()),
         );
+        if !is_zero2(&self.eih_dtilt_deg) {
+            let [x, y] = self.eih_dtilt_deg.map(f64::to_radians);
+            delta.rotation *= UnitQuaternion::from_scaled_axis(Vector3::new(x, y, 0.0));
+        }
         out.eye_in_hand.parent_se3_camera *= delta;
         if let Some(ref mut rig) = out.stereo_eih {
             let rig_se3_left =

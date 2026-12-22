@@ -21,10 +21,12 @@
 pub mod benchmark;
 pub mod blender_export;
 pub mod embedded_contract;
+mod g7_realistic;
 pub mod learned_study;
 pub mod mapmaker;
 pub mod object_follow_study;
 pub mod real_robot;
+pub mod scene_draw;
 pub mod scene_study;
 pub mod sequence_tracking;
 pub mod static_camera_study;
@@ -56,6 +58,7 @@ pub use object_follow_study::{
     ColdStartTrial, format_cold_start_markdown, run_cold_start_study,
 };
 pub use real_robot::{RealRobotReport, format_real_robot_markdown, run_real_robot_eval};
+pub use scene_draw::{RobotErrorLevel, SceneSampling, draw_planar_scene};
 pub use scene_study::{
     MARKED_TWIN_STRIPES, Rate, SceneGateResult, SceneGateSpec, SceneStudyArm, SceneStudyArmSummary,
     SceneStudyConfig, SceneStudyReport, SceneStudyTrial, apply_twin_condition, default_arms,
