@@ -67,7 +67,7 @@ Either placement can carry a second camera. A calibrated stereo pair measures de
 instead of assuming it, and sees a highlight at two different places on the part.
 
 The simulated cell has both: a 320 × 240 pixel wrist camera and a 640 × 480 pixel
-overhead camera (`vg_sim::workcell::default_assumed_calibration`).
+overhead camera (the cell file `assets/cells/ur5e-bench.json`).
 
 ## The tasks this project studies
 
