@@ -184,7 +184,7 @@ export function ControlSection({ draft, update }: SectionProps) {
                     }
                     label="Delay-compensating edge filter"
                   />
-                  <Field label="External prior mode">
+                  <Field as="group" label="External prior mode">
                     <ChoiceGroup<ExternalPriorMode["mode"]>
                       ariaLabel="External prior mode"
                       value={draft.external_prior_mode.mode}

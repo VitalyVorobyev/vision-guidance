@@ -1,4 +1,5 @@
 import { Tooltip } from "@vitavision/ui";
+import { onRadioKeyDown, onRadioKeyDownFocusOnly, radioTabStop } from "../lib/radioKeys";
 
 export interface ChoiceOption<T extends string> {
   value: T;
@@ -15,15 +16,25 @@ interface ChoiceGroupProps<T extends string> {
   onValueChange: (value: T) => void;
   columns?: 2 | 3 | 4;
   ariaLabel: string;
+  /**
+   * `automatic` (the default): an arrow key chooses the option it moves to. `manual`: it only
+   * moves the focus, and Space or Enter chooses; for choices that start work on the server.
+   */
+  activation?: "automatic" | "manual";
   className?: string;
 }
 
+/**
+ * A choice among a few options, laid out in a grid or wrapping row, with per-option notes,
+ * tooltips and disabling, which `SegmentedControl` of `@vitavision/ui` does not have.
+ */
 export function ChoiceGroup<T extends string>({
   value,
   options,
   onValueChange,
   columns,
   ariaLabel,
+  activation = "automatic",
   className = "",
 }: ChoiceGroupProps<T>) {
   const layoutCls =
@@ -35,8 +46,15 @@ export function ChoiceGroup<T extends string>({
           ? "grid grid-cols-4 gap-1"
           : "flex flex-wrap gap-1";
 
+  const tabStop = radioTabStop(options, value);
+
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={`${layoutCls} ${className}`}>
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      onKeyDown={activation === "manual" ? onRadioKeyDownFocusOnly : onRadioKeyDown}
+      className={`${layoutCls} ${className}`}
+    >
       {options.map((opt) => {
         const active = value === opt.value;
         const btn = (
@@ -45,6 +63,7 @@ export function ChoiceGroup<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={opt.value === tabStop ? 0 : -1}
             disabled={opt.disabled}
             onClick={() => onValueChange(opt.value)}
             className={`inline-flex items-center justify-center gap-1 rounded-control border px-2 py-1 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-signal disabled:opacity-45 ${

@@ -7,6 +7,7 @@ import { useViewStore } from "../store/useViewStore";
 import { lawColour } from "../lib/poseReach";
 import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
 import type { ControllerMode, ScenarioConfig, ShapePreset, StereoRigMode } from "../types/api";
+import { onRadioKeyDown, radioTabStop } from "../lib/radioKeys";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ShapeThumbnail, type WorkpieceShapeKind } from "./WorkpieceGlyph";
 
@@ -101,8 +102,9 @@ function WorkpieceGrid({
   disabled: boolean;
   onChange: (v: ShapePreset) => void;
 }) {
+  const tabStop = radioTabStop(SHAPE_CHOICES, value);
   return (
-    <div role="radiogroup" aria-label="Workpiece shape" className="grid grid-cols-3 gap-1.5">
+    <div role="radiogroup" aria-label="Workpiece shape" onKeyDown={onRadioKeyDown} className="grid grid-cols-3 gap-1.5">
       {SHAPE_CHOICES.map((opt) => {
         const active = opt.value === value;
         return (
@@ -111,6 +113,7 @@ function WorkpieceGrid({
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={opt.value === tabStop ? 0 : -1}
             disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={`flex flex-col items-center gap-1 rounded-control border px-1.5 py-1.5 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-signal disabled:cursor-not-allowed disabled:opacity-45 ${
@@ -139,7 +142,7 @@ function GuidanceLawCompact() {
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div role="radiogroup" aria-label="Guidance law" className="grid grid-cols-2 gap-1.5">
+      <div role="radiogroup" aria-label="Guidance law" onKeyDown={onRadioKeyDown} className="grid grid-cols-2 gap-1.5">
         {laws.map((l, i) => {
           const active = l.id === guidanceLaw;
           return (
@@ -148,6 +151,7 @@ function GuidanceLawCompact() {
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={l.id === (current ?? laws[0])?.id ? 0 : -1}
               onClick={() => setParams({ guidanceLaw: l.id })}
               className={`flex items-center justify-between gap-1 rounded-control border px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-signal ${
                 active
@@ -403,7 +407,7 @@ export function SetupTab() {
         )}
         {/* G7 runs one 640 × 480 wrist camera; the server rejects a stereo rig there. */}
         <div className={`mt-2.5 flex-col gap-1.5 ${isObjectFollow ? "hidden" : "flex"}`}>
-          <Field label="Stereo camera rig">
+          <Field as="group" label="Stereo camera rig">
             <ChoiceGroup
               ariaLabel="Stereo camera rig"
               value={stereoRig}

@@ -1,6 +1,7 @@
 import type { SectionProps } from "./shared";
 import { Field, NumberInput, Section } from "@vitavision/ui";
 import type { ShapePreset } from "../../types/api";
+import { onRadioKeyDown, radioTabStop } from "../../lib/radioKeys";
 import { ShapeThumbnail } from "../WorkpieceGlyph";
 
 const SHAPE_CHOICES: { value: ShapePreset; label: string }[] = [
@@ -13,10 +14,11 @@ const SHAPE_CHOICES: { value: ShapePreset; label: string }[] = [
 ];
 
 export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
+  const tabStop = radioTabStop(SHAPE_CHOICES, draft.shape_preset);
   return (
     <Section title="Planar Workpiece & Start Pose">
       <div className="flex flex-col gap-3">
-        <div role="radiogroup" aria-label="Workpiece shape" className="grid grid-cols-3 gap-1.5">
+        <div role="radiogroup" aria-label="Workpiece shape" onKeyDown={onRadioKeyDown} className="grid grid-cols-3 gap-1.5">
           {SHAPE_CHOICES.map((opt) => {
             const active = opt.value === draft.shape_preset;
             return (
@@ -25,6 +27,7 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={opt.value === tabStop ? 0 : -1}
                 onClick={() => update((c) => ({ ...c, shape_preset: opt.value }))}
                 className={`flex flex-col items-center gap-1 rounded-control border px-1.5 py-1.5 text-[11px] transition-colors ${
                   active

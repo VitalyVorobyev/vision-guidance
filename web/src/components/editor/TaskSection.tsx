@@ -10,7 +10,7 @@ export function TaskSection({ draft, update }: SectionProps) {
     <div className="flex flex-col gap-4">
       <Section title="Execution & Fidelity">
         <div className="flex flex-col gap-3">
-          <Field label="Fidelity tier">
+          <Field as="group" label="Fidelity tier">
             <ChoiceGroup<FidelityTier>
               ariaLabel="Fidelity tier"
               value={draft.fidelity}

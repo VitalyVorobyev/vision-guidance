@@ -193,6 +193,7 @@ export function ComparePanel() {
           <GitCompare className="size-4 text-signal" />
           <ChoiceGroup
             ariaLabel="Comparison preset"
+            activation="manual"
             value={comparePreset}
             options={COMPARE_PRESETS}
             onValueChange={(p) => void runCompare(p)}
