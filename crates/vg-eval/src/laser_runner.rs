@@ -330,14 +330,14 @@ impl LaserMode {
                 &self.surface,
                 &(delta_0_inv * true_poses_0.world_se3_cam_ext_left),
                 &true_stereo_ext.left,
-                cfg.render.noise_std_dn.min(2.0),
+                cfg.render.noise_std_dn,
                 &mut k.rng,
             );
             let img_r = render_surface_stereo_view(
                 &self.surface,
                 &(delta_0_inv * true_poses_0.world_se3_cam_ext_right),
                 &true_stereo_ext.right,
-                cfg.render.noise_std_dn.min(2.0),
+                cfg.render.noise_std_dn,
                 &mut k.rng,
             );
             localize_surface_from_stereo_overhead(
@@ -374,7 +374,7 @@ impl LaserMode {
                 true_ext,
                 Some(&(delta_0_inv * true_poses_0.world_se3_cam_eih)),
                 true_laser,
-                cfg.render.noise_std_dn.min(2.0),
+                cfg.render.noise_std_dn,
                 &mut k.rng,
             );
             localize_surface_from_overhead(&ov_img, cell.assumed_calibration(), 0.015)?.map(|p| {
@@ -431,7 +431,7 @@ impl LaserMode {
             true_ext,
             Some(cam_in_unmoved),
             true_laser,
-            k.cfg.render.noise_std_dn.min(2.0),
+            k.cfg.render.noise_std_dn,
             &mut k.rng,
         );
         let wd = check_overhead_stripe_consistency(
@@ -620,7 +620,7 @@ impl LoopMode for LaserMode {
         let occluded = cfg
             .render_occlusion_window
             .is_some_and(|(s, e)| t_sim >= s && t_sim <= e);
-        let noise_dn = cfg.render.noise_std_dn.min(3.5);
+        let noise_dn = cfg.render.noise_std_dn;
         let cam_in_unmoved = self.surface_delta_inv * s.poses.world_se3_cam_eih;
         let img = if occluded {
             let w = true_eih.resolution[0] as usize;
