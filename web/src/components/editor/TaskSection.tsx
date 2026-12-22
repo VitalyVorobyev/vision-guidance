@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { configFamily, familyFlags } from "../../lib/runFamily";
 import { Field, Section, Switch } from "@vitavision/ui";
 import type { FidelityTier } from "../../types/api";
@@ -6,6 +7,8 @@ import { NumberField, OptionalNumberField, type SectionProps } from "./shared";
 
 export function TaskSection({ draft, update }: SectionProps) {
   const isLaser = familyFlags(configFamily(draft)).laser;
+  // The seed in use when a larger one than the page can hold was typed.
+  const [keptSeed, setKeptSeed] = useState<number | null>(null);
   return (
     <div className="flex flex-col gap-4">
       <Section title="Execution & Fidelity">
@@ -41,7 +44,16 @@ export function TaskSection({ draft, update }: SectionProps) {
               label="Seed"
               value={draft.seed}
               step={1}
-              onChange={(v) => update((c) => ({ ...c, seed: v }))}
+              error={
+                keptSeed === draft.seed
+                  ? `The largest seed this page keeps exactly is ${Number.MAX_SAFE_INTEGER}. The seed is still ${keptSeed}.`
+                  : undefined
+              }
+              onChange={(v) => {
+                const tooLarge = v > Number.MAX_SAFE_INTEGER;
+                setKeptSeed(tooLarge ? draft.seed : null);
+                if (!tooLarge) update((c) => ({ ...c, seed: v }));
+              }}
             />
           </div>
         </div>
