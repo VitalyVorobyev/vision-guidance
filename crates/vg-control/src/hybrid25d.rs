@@ -30,7 +30,7 @@ use vg_core::{
 use crate::error::Result;
 use crate::guidance::PoseReachTask;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
-use crate::safety::{SafetyConfig, SafetyMonitor};
+use crate::safety::{SafetyConfig, SafetyMonitor, not_the_wrist_camera};
 
 /// Tuning parameters for [`Hybrid25dController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -256,7 +256,10 @@ impl Hybrid25dController {
         latest_obs: Option<&ObservationEnvelope<PointSetObservation>>,
     ) -> Result<RobotCommand> {
         let dof = model.dof();
-        if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
+        if let Err((status, reason)) =
+            self.safety
+                .check_with(t_sim, latest_obs, not_the_wrist_camera)
+        {
             return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
         let env = latest_obs.expect("safety verified payload exists");
@@ -472,7 +475,7 @@ mod tests {
         ];
         let env_stereo = ObservationEnvelope {
             seq: 1,
-            camera_id: CameraId::EyeInHandLeft,
+            camera_id: CameraId::EyeInHand,
             capture_time_s: 0.0,
             arrival_time_s: 0.0,
             frame_id: "cam".to_owned(),

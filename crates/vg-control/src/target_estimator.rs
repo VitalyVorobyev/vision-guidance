@@ -22,6 +22,7 @@ use vg_core::{
 
 use crate::error::Result;
 use crate::pbvs::estimate_world_se3_object;
+use crate::safety::not_the_wrist_camera;
 
 /// Tuning parameters for [`TargetPoseFilter`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,7 +86,8 @@ impl TargetPoseFilter {
         })
     }
 
-    /// Incorporate `latest_obs` (when it is a new usable measurement) and return the
+    /// Incorporate `latest_obs` (when it is a new usable measurement of the wrist camera, whose
+    /// calibration the filter reads pixels with) and return the
     /// observation predicted for the current assumed camera pose.
     ///
     /// The returned envelope keeps the sequence number, capture time, status and quality of
@@ -101,6 +103,7 @@ impl TargetPoseFilter {
     ) -> Result<Option<ObservationEnvelope<PointSetObservation>>> {
         if let Some(env) = latest_obs
             && env.status.is_usable()
+            && not_the_wrist_camera(env).is_none()
             && let Some(obs) = env.payload.as_ref()
             && self.last_seq != Some(env.seq)
         {
