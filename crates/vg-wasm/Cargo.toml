@@ -21,8 +21,7 @@ vg-control = { workspace = true }
 vg-core = { workspace = true }
 vg-eval = { workspace = true }
 vg-sim = { workspace = true }
-# Exact pins: wasm-pack downloads the wasm-bindgen CLI of the same version, and
-# Cargo.lock is not committed in this workspace (ADR 0001).
+# Exact pin: wasm-pack downloads the wasm-bindgen CLI of the same version.
 wasm-bindgen = "=0.2.130"
 serde-wasm-bindgen = "=0.6.5"
 
