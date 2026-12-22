@@ -422,7 +422,9 @@ class PeCoreEmbedder:
         from .correspondence import PE_CORE_S16
 
         self.card = PE_CORE_S16
-        self.model = timm.create_model(f"hf-hub:{PE_CORE_S16.repo_id}", pretrained=True).to(
+        self.model = timm.create_model(
+            f"hf-hub:{PE_CORE_S16.repo_id}@{PE_CORE_S16.revision}", pretrained=True
+        ).to(
             device=device, dtype=torch.float32
         ).eval()
         self.device = device

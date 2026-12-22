@@ -144,7 +144,12 @@ pub struct AcceptanceGate {
     #[serde(default)]
     pub max_standoff_rms_mm: Option<f64>,
     /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
+    /// Without it, a run in which the controller stops fails.
     pub expect_stopped: bool,
+    /// Minimum fraction of the task path covered by the end of the run, so that a controller
+    /// that stands still cannot pass on a small tracking error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_progress_frac: Option<f64>,
 }
 
 impl AcceptanceGate {
@@ -155,6 +160,7 @@ impl AcceptanceGate {
         max_yaw_rms_deg: None,
         max_standoff_rms_mm: None,
         expect_stopped: false,
+        min_progress_frac: None,
     };
 
     /// Human-readable pass criteria, one line per active threshold.
@@ -172,6 +178,9 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.max_yaw_rms_deg {
             out.push(format!("Orientation RMS ≤ {}°", fmt_num(v)));
+        }
+        if let Some(v) = self.min_progress_frac {
+            out.push(format!("Path progress ≥ {} %", fmt_num(100.0 * v)));
         }
         if self.expect_stopped {
             out.push("Controller latches a safe stop before the run ends".to_owned());

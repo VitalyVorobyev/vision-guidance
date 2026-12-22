@@ -19,6 +19,7 @@ pub(crate) fn external_line_open_loop() -> ScenarioConfig {
             AcceptanceGate {
                 max_cross_track_rms_mm: Some(0.5),
                 max_yaw_rms_deg: Some(1.5),
+                min_progress_frac: Some(0.8),
                 ..AcceptanceGate::NONE
             },
         )

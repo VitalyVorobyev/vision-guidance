@@ -26,6 +26,10 @@ use super::config::{
 };
 use super::id::ScenarioId;
 
+/// Progress floor of the wrist-camera contour presets, which cover 23 to 30 % of the contour in
+/// their run time. It is there to fail a run that stands still, not one that is a little slow.
+const MIN_CONTOUR_PROGRESS: f64 = 0.15;
+
 /// The analytical (tier A) base every preset family starts from: a straight edge, static
 /// part, default timing, actuator and control parameters, and a `[35, -25, 40] mm, 12 deg`
 /// start offset.

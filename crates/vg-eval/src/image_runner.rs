@@ -1,7 +1,6 @@
 //! Image-driven tier B experiment runners for E1 (external LSD),
 //! E2 (unknown contour extraction & topology), and E4 (eye-in-hand contour following).
 
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
@@ -529,7 +528,26 @@ impl ImageCaches {
 }
 
 /// Latest live eye-in-hand capture: time, image, assumed camera pose (H16).
-type EihFrame = (f64, Image<u8>, Isometry3<f64>);
+struct EihFrame {
+    /// True exposure time (s).
+    capture_time_s: f64,
+    /// Exposure time as stamped (s).
+    stamp_s: f64,
+    image: Image<u8>,
+    /// Assumed camera pose at the stamped time.
+    assumed_world_se3_cam: Isometry3<f64>,
+}
+
+impl EihFrame {
+    fn new(s: &StepCtx, image: &Image<u8>) -> Self {
+        Self {
+            capture_time_s: s.t_sim,
+            stamp_s: s.cap_stamp_s,
+            image: image.clone(),
+            assumed_world_se3_cam: s.assumed_cam_cap,
+        }
+    }
+}
 
 /// A Tier-3 relocalisation proposal in the evaluation loop, with the evaluation-only mark
 /// of the adversarial proposals the runner injects (scored, never shown to perception).
@@ -609,7 +627,6 @@ struct ImageMode {
     reacq_cfg: ReacquireConfig,
     stereo_edge_tracker: Option<StereoEdgeTracker>,
     hint_s_mm: f64,
-    q_history: VecDeque<(f64, Vec<f64>)>,
     total_curve_len_mm: f64,
     prev_cam_pos: Option<Vector3<f64>>,
     prior_provenance: Option<String>,
@@ -740,7 +757,6 @@ impl ImageMode {
             reacq_cfg: ReacquireConfig::default(),
             stereo_edge_tracker,
             hint_s_mm: 0.0,
-            q_history: VecDeque::with_capacity(256),
             total_curve_len_mm,
             prev_cam_pos: None,
             prior_provenance: acq.provenance,
@@ -785,6 +801,7 @@ impl ImageMode {
                 Capture {
                     camera: CameraId::External,
                     capture_time_s: s.t_sim,
+                    stamp_s: s.cap_stamp_s,
                     assumed_world_se3_camera: self.assumed_ext_cam,
                     status: ObservationStatus::Valid,
                     quality: f64::from(prop.score),
@@ -814,6 +831,7 @@ impl ImageMode {
                     Capture {
                         camera: CameraId::External,
                         capture_time_s: s.t_sim,
+                        stamp_s: s.cap_stamp_s,
                         assumed_world_se3_camera: self.assumed_ext_cam,
                         status: ObservationStatus::Delayed,
                         quality: 0.91,
@@ -865,13 +883,13 @@ impl ImageMode {
             .stereo_eih
             .as_ref()
             .context("assumed calibration missing stereo_eih rig")?;
-        let (assumed_left_now, _) = cell.assumed_world_se3_cam_eih_stereo(&k.q);
+        let (assumed_left_now, _) = cell.assumed_world_se3_cam_eih_stereo(&s.cap_q);
         let eih_l = render.render(cache_l, &s.poses.world_se3_cam_eih_left, &mut k.rng);
         let eih_r = render.render(cache_r, &s.poses.world_se3_cam_eih_right, &mut k.rng);
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, s.t_sim, &eih_l);
         }
-        self.latest_eih_frame = Some((s.t_sim, eih_l.clone(), s.assumed_cam_now));
+        self.latest_eih_frame = Some(EihFrame::new(s, &eih_l));
 
         let st_outcome = st_tracker.track(
             &eih_l,
@@ -908,13 +926,7 @@ impl ImageMode {
             }
             k.push(
                 &mut self.edge,
-                Capture::eih(
-                    s.t_sim,
-                    s.assumed_cam_now,
-                    ObservationStatus::Lost,
-                    0.0,
-                    None,
-                ),
+                Capture::eih(s, ObservationStatus::Lost, 0.0, None),
             );
         } else {
             self.last_eih_usable = st_outcome.status.is_usable();
@@ -928,8 +940,7 @@ impl ImageMode {
             k.push(
                 &mut self.edge,
                 Capture::eih(
-                    s.t_sim,
-                    s.assumed_cam_now,
+                    s,
                     st_outcome.status,
                     st_outcome.quality,
                     st_outcome.observation,
@@ -951,23 +962,12 @@ impl ImageMode {
     ) -> Result<()> {
         let cfg = k.cfg;
         let cell = k.cell;
-        // Unmodeled camera-to-robot clock synchronization error (`F10`).
-        let has_clock_err = cfg.timing.clock_offset_s != 0.0 || cfg.timing.clock_drift_ppm != 0.0;
-        let (cap_stamp_s, assumed_cam_for_cap) = if has_clock_err {
-            let stamp_s =
-                s.t_sim + cfg.timing.clock_offset_s + 1e-6 * cfg.timing.clock_drift_ppm * s.t_sim;
-            let q_at_stamp = interpolate_q_history(&self.q_history, stamp_s, &k.q);
-            (stamp_s, cell.assumed_world_se3_cam_eih(&q_at_stamp))
-        } else {
-            (s.t_sim, s.assumed_cam_now)
-        };
-
         let eih_img = render.render(&self.caches.eih, &s.poses.world_se3_cam_eih, &mut k.rng);
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, s.t_sim, &eih_img);
         }
         // Record every live eye-in-hand capture (occluded or not) with its exposure timestamp (H16).
-        self.latest_eih_frame = Some((s.t_sim, eih_img.clone(), s.assumed_cam_now));
+        self.latest_eih_frame = Some(EihFrame::new(s, &eih_img));
 
         let tracker_cfg = LocalTrackerConfig {
             reject_glare_stations: cfg.reject_glare_stations,
@@ -978,7 +978,7 @@ impl ImageMode {
                 &eih_img,
                 self.prev_eih_img.as_ref(),
                 cell.assumed_calibration(),
-                &assumed_cam_for_cap,
+                &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
                 &tracker_cfg,
@@ -997,7 +997,7 @@ impl ImageMode {
             track_local_edge(
                 &eih_img,
                 cell.assumed_calibration(),
-                &assumed_cam_for_cap,
+                &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
                 &tracker_cfg,
@@ -1022,13 +1022,7 @@ impl ImageMode {
 
         k.push(
             &mut self.edge,
-            Capture::eih(
-                cap_stamp_s,
-                assumed_cam_for_cap,
-                outcome.status,
-                outcome.quality,
-                outcome.observation,
-            ),
+            Capture::eih(s, outcome.status, outcome.quality, outcome.observation),
         );
         Ok(())
     }
@@ -1048,17 +1042,18 @@ impl ImageMode {
         else {
             return Ok(());
         };
-        let Some((eih_cap_s, ref cur_eih_img, ref cur_cam_pose)) = self.latest_eih_frame else {
+        let Some(frame) = self.latest_eih_frame.as_ref() else {
             return Ok(());
         };
-        if !(eih_cap_s >= g_env.capture_time_s - k.cam_period_s
-            && (t_sim - eih_cap_s) <= cfg.contour.safety.max_stale_s + 1e-9)
+        if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
+            && (t_sim - frame.stamp_s) <= cfg.contour.safety.max_stale_s + 1e-9)
         {
             return Ok(());
         }
-        let cur_cam_pose = *cur_cam_pose;
+        let cur_cam_pose = frame.assumed_world_se3_cam;
+        let (eih_cap_s, eih_stamp_s) = (frame.capture_time_s, frame.stamp_s);
         match verify_global_proposal(
-            cur_eih_img,
+            &frame.image,
             k.cell.assumed_calibration(),
             &cur_cam_pose,
             &prop,
@@ -1099,13 +1094,15 @@ impl ImageMode {
                     self.edge.push_with(
                         &instant_timing,
                         &mut k.rng,
-                        Capture::eih(
-                            eih_cap_s,
-                            cur_cam_pose,
-                            track.status,
-                            track.quality,
-                            track.observation,
-                        ),
+                        Capture {
+                            camera: CameraId::EyeInHand,
+                            capture_time_s: eih_cap_s,
+                            stamp_s: eih_stamp_s,
+                            assumed_world_se3_camera: cur_cam_pose,
+                            status: track.status,
+                            quality: track.quality,
+                            payload: track.observation,
+                        },
                     );
                     self.step_overlay = Some(track.overlay);
                     self.recovery_event = Some(RecoveryEvent {
@@ -1281,10 +1278,6 @@ impl LoopMode for ImageMode {
     }
 
     fn begin_step(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
-        if self.q_history.len() >= 256 {
-            self.q_history.pop_front();
-        }
-        self.q_history.push_back((s.t_sim, k.q.clone()));
         let cam_pos_now = s.poses.world_se3_cam_eih.translation.vector;
         self.cam_vel_world = self.prev_cam_pos.map_or([0.0; 3], |prev| {
             let d = (cam_pos_now - prev) / k.cfg.dt_s.max(1e-6);
@@ -1416,43 +1409,4 @@ impl LoopMode for ImageMode {
         }
         k.experiment_log(steps, summary, self.planned_path_world_m)
     }
-}
-
-fn interpolate_q_history(
-    history: &VecDeque<(f64, Vec<f64>)>,
-    t_query: f64,
-    fallback: &[f64],
-) -> Vec<f64> {
-    if history.is_empty() {
-        return fallback.to_vec();
-    }
-    if t_query <= history.front().expect("non-empty").0 {
-        return history.front().expect("non-empty").1.clone();
-    }
-    let last = history.back().expect("non-empty");
-    if t_query >= last.0 {
-        if history.len() >= 2 {
-            let prev = &history[history.len() - 2];
-            let dt = (last.0 - prev.0).max(1e-6);
-            let extra = (t_query - last.0).min(0.15);
-            return last
-                .1
-                .iter()
-                .zip(&prev.1)
-                .map(|(ql, qp)| ql + ((ql - qp) / dt) * extra)
-                .collect();
-        }
-        return last.1.clone();
-    }
-    for ((t0, q0), (t1, q1)) in history.iter().zip(history.iter().skip(1)) {
-        if t_query >= *t0 && t_query <= *t1 {
-            let alpha = ((t_query - t0) / (t1 - t0).max(1e-9)).clamp(0.0, 1.0);
-            return q0
-                .iter()
-                .zip(q1)
-                .map(|(a, b)| a + alpha * (b - a))
-                .collect();
-        }
-    }
-    fallback.to_vec()
 }

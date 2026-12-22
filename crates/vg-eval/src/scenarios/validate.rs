@@ -125,6 +125,20 @@ impl ScenarioConfig {
                         .to_owned(),
                 );
             }
+            if let Some(st) = of.station {
+                if ![st.x_m, st.y_m, st.yaw_rad].iter().all(|v| v.is_finite())
+                    || st.x_m.abs() > 0.5
+                    || st.y_m.abs() > 0.5
+                {
+                    errors.push("object_follow.station must be finite and on the table".to_owned());
+                }
+                if of.scene.is_some() || of.static_camera.is_some() {
+                    errors.push(
+                        "object_follow.station applies to a single part under the wrist camera; scene and static_camera have their own"
+                            .to_owned(),
+                    );
+                }
+            }
             if let Some(o) = of.occluder
                 && !(o.start_s.is_finite() && o.end_s.is_finite() && o.start_s <= o.end_s)
             {

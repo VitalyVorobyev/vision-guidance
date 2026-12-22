@@ -25,6 +25,7 @@
 //! The golden-log guard (`crates/vg-eval/tests/golden_logs.rs`) checks this for every preset.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 
 use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
@@ -114,6 +115,45 @@ pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
     }
 }
 
+fn interpolate_q_history(
+    history: &VecDeque<(f64, Vec<f64>)>,
+    t_query: f64,
+    fallback: &[f64],
+) -> Vec<f64> {
+    if history.is_empty() {
+        return fallback.to_vec();
+    }
+    if t_query <= history.front().expect("non-empty").0 {
+        return history.front().expect("non-empty").1.clone();
+    }
+    let last = history.back().expect("non-empty");
+    if t_query >= last.0 {
+        if history.len() >= 2 {
+            let prev = &history[history.len() - 2];
+            let dt = (last.0 - prev.0).max(1e-6);
+            let extra = (t_query - last.0).min(0.15);
+            return last
+                .1
+                .iter()
+                .zip(&prev.1)
+                .map(|(ql, qp)| ql + ((ql - qp) / dt) * extra)
+                .collect();
+        }
+        return last.1.clone();
+    }
+    for ((t0, q0), (t1, q1)) in history.iter().zip(history.iter().skip(1)) {
+        if t_query >= *t0 && t_query <= *t1 {
+            let alpha = ((t_query - t0) / (t1 - t0).max(1e-9)).clamp(0.0, 1.0);
+            return q0
+                .iter()
+                .zip(q1)
+                .map(|(a, b)| a + alpha * (b - a))
+                .collect();
+        }
+    }
+    fallback.to_vec()
+}
+
 /// Observation status as the controller sees it at `t_sim`: a usable observation older
 /// than `max_stale_s` is reported [`ObservationStatus::Stale`].
 pub(crate) fn effective_obs_status<T>(
@@ -188,9 +228,11 @@ pub(crate) fn base_summary<T>(
 pub(crate) struct Capture<T> {
     /// Sensor that captured it.
     pub camera: CameraId,
-    /// Exposure time stamp (s).
+    /// True exposure time (s): decides dropouts and arrival.
     pub capture_time_s: f64,
-    /// Assumed camera pose at capture.
+    /// Exposure time stamp as the camera clock reports it (s).
+    pub stamp_s: f64,
+    /// Assumed camera pose at the stamped time.
     pub assumed_world_se3_camera: Isometry3<f64>,
     /// Status reported by perception.
     pub status: ObservationStatus,
@@ -201,18 +243,18 @@ pub(crate) struct Capture<T> {
 }
 
 impl<T> Capture<T> {
-    /// An eye-in-hand capture.
+    /// An eye-in-hand capture of this step.
     pub(crate) const fn eih(
-        capture_time_s: f64,
-        assumed_world_se3_camera: Isometry3<f64>,
+        s: &StepCtx,
         status: ObservationStatus,
         quality: f64,
         payload: Option<T>,
     ) -> Self {
         Self {
             camera: CameraId::EyeInHand,
-            capture_time_s,
-            assumed_world_se3_camera,
+            capture_time_s: s.t_sim,
+            stamp_s: s.cap_stamp_s,
+            assumed_world_se3_camera: s.assumed_cam_cap,
             status,
             quality,
             payload,
@@ -253,6 +295,7 @@ impl<T: Clone> ObsChannel<T> {
             cap.quality,
             cap.payload,
         );
+        self.queue.restamp_latest(cap.stamp_s);
     }
 
     /// Hand over the next observation that has arrived by `t_sim` without storing it.
@@ -298,6 +341,8 @@ pub(crate) struct LoopKernel<'a> {
     pub n_steps: usize,
     /// Per-stage wall time of the current step.
     pub stages: StageTimer,
+    /// Recent encoder angles by robot time; filled only when the camera clock is off (`F10`).
+    q_history: VecDeque<(f64, Vec<f64>)>,
     run_clock: WallClock,
     /// Wall time spent inside the [`StepSink`] (pacing, encoding): not part of the run.
     sink_wall_ms: f64,
@@ -327,9 +372,26 @@ impl<'a> LoopKernel<'a> {
             cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
             n_steps: (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize,
             stages: StageTimer::default(),
+            q_history: VecDeque::new(),
             run_clock,
             sink_wall_ms: 0.0,
         }
+    }
+
+    /// The camera's time stamp for an exposure at `t_sim`, and the encoder angles a consumer
+    /// that trusts the stamp looks up for it (unmodelled camera-to-robot clock error, `F10`).
+    fn capture_clock(&mut self, t_sim: f64) -> (f64, Vec<f64>) {
+        let t = &self.cfg.timing;
+        if t.clock_offset_s == 0.0 && t.clock_drift_ppm == 0.0 {
+            return (t_sim, self.q.clone());
+        }
+        if self.q_history.len() >= 256 {
+            self.q_history.pop_front();
+        }
+        self.q_history.push_back((t_sim, self.q.clone()));
+        let stamp_s = t_sim + t.clock_offset_s + 1e-6 * t.clock_drift_ppm * t_sim;
+        let q = interpolate_q_history(&self.q_history, stamp_s, &self.q);
+        (stamp_s, q)
     }
 
     /// The eye-in-hand camera timer has elapsed at `t_sim`.
@@ -372,6 +434,13 @@ pub(crate) struct StepCtx {
     pub true_world_se3_object: Isometry3<f64>,
     /// Assumed eye-in-hand camera pose from the encoder angles.
     pub assumed_cam_now: Isometry3<f64>,
+    /// Time stamp the camera puts on an exposure taken now (`t_sim` plus any clock error).
+    pub cap_stamp_s: f64,
+    /// Encoder angles looked up for [`Self::cap_stamp_s`].
+    pub cap_q: Vec<f64>,
+    /// Assumed eye-in-hand camera pose at [`Self::cap_q`]. Perception of a capture uses this;
+    /// [`Self::assumed_cam_now`] is for control, which reads the robot directly.
+    pub assumed_cam_cap: Isometry3<f64>,
 }
 
 /// The mode-specific part of a [`StepRecord`].
@@ -634,12 +703,17 @@ pub(crate) fn run_loop<M: LoopMode>(
         let poses = cell.resolve_true_poses(&k.true_q);
         let true_world_se3_object = mode.true_world_se3_object(&k, &poses, t_sim);
         let assumed_cam_now = cell.assumed_world_se3_cam_eih(&k.q);
+        let (cap_stamp_s, cap_q) = k.capture_clock(t_sim);
+        let assumed_cam_cap = cell.assumed_world_se3_cam_eih(&cap_q);
         let s = StepCtx {
             step_idx,
             t_sim,
             poses,
             true_world_se3_object,
             assumed_cam_now,
+            cap_stamp_s,
+            cap_q,
+            assumed_cam_cap,
         };
 
         mode.begin_step(&mut k, &s)?;

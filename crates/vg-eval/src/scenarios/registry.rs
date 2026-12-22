@@ -227,7 +227,7 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         category: Regression,
         title: "E4: Photometric Metallic Glare (Coaxial Unpolarized)",
         description: "Brushed-steel workpiece under unpolarized coaxial ring LED illumination with Conductor Fresnel glare, DoF, EMVA 1288 noise, and UR5e arm shadows (calib-light-physics).",
-        goal: "Trace a brushed-steel contour under unpolarized coaxial ring illumination rendered by the shared calib-light-physics SI radiometry, Conductor GGX Fresnel BRDF, DoF, EMVA 1288 sensor noise, and UR5e arm shadows/occlusion.",
+        goal: "Stop safely: the unpolarized coaxial ring blinds the edge tracker from the first frame, and the controller must not follow a false edge. A brushed-steel contour rendered by the shared calib-light-physics SI radiometry, Conductor GGX Fresnel BRDF, DoF, EMVA 1288 sensor noise, and UR5e arm shadows/occlusion.",
         extra_criteria: &[],
         preset: e4::photometric_metallic_glare,
     },

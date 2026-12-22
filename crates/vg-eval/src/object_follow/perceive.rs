@@ -19,6 +19,7 @@ use vision_metrology::Image;
 use crate::sim_loop::{LoopKernel, Stage as TimedStage, StepCtx};
 
 use super::ObjectFollowMode;
+use super::setup::nominal_station;
 use super::static_cam::static_mask;
 
 /// Most overlay segments / points stored per frame.
@@ -36,7 +37,7 @@ impl ObjectFollowMode<'_> {
         {
             return None;
         }
-        let est = self.controller.filter().predict_to(s.t_sim)?;
+        let est = self.controller.filter().predict_to(s.cap_stamp_s)?;
         Some(self.perception_cam(s).inverse() * est.world_se3_object)
     }
 
@@ -45,7 +46,7 @@ impl ObjectFollowMode<'_> {
     fn perception_cam(&self, s: &StepCtx) -> Isometry3<f64> {
         self.stat
             .as_ref()
-            .map_or(s.assumed_cam_now, |st| st.assumed_world_se3_cam)
+            .map_or(s.assumed_cam_cap, |st| st.assumed_world_se3_cam)
     }
 
     /// The tracker of this run's camera, with the predicted robot of this capture (`mask`, see
@@ -95,18 +96,16 @@ impl ObjectFollowMode<'_> {
         self.frames.detections += 1;
         self.detection_this_step = true;
         // Task knowledge: the nominal support height on the assumed table and where the
-        // object should be (the last estimate, else the nominal station).
+        // object should be (the last estimate, else the nominal station, which is not where
+        // the simulator put the part unless the two were configured alike).
         let assumed = k.cell.assumed_calibration().inner();
+        let nominal = nominal_station(k.cfg);
         let station = assumed.world_se3_table
-            * Translation3::new(
-                k.cfg.initial_object_pose.x_m,
-                k.cfg.initial_object_pose.y_m,
-                self.motion.base_height_mm * 1e-3,
-            );
+            * Translation3::new(nominal.x_m, nominal.y_m, self.motion.base_height_mm * 1e-3);
         let center = self
             .controller
             .filter()
-            .predict_to(s.t_sim)
+            .predict_to(s.cap_stamp_s)
             .map_or(station.translation.vector, |e| {
                 e.world_se3_object.translation.vector
             });
@@ -122,7 +121,7 @@ impl ObjectFollowMode<'_> {
                 img,
                 k.cell.assumed_calibration(),
                 &self.model,
-                &s.assumed_cam_now,
+                &s.assumed_cam_cap,
                 &hint,
                 &self.spec.tracker,
             )?,
@@ -237,7 +236,7 @@ impl ObjectFollowMode<'_> {
     ) -> Result<(ObservationStatus, f64, Option<ObjectPoseObservation>)> {
         // G8: the predicted robot of this capture, built once for tracking or detection, the
         // overlay and the scoring.
-        let mask = self.stat.as_ref().and_then(|st| static_mask(st, k));
+        let mask = self.stat.as_ref().and_then(|st| static_mask(st, k, s));
         self.search_blind = false;
         let outcome = match self.tracking_prior(s) {
             Some(prior) => {

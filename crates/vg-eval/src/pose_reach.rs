@@ -47,7 +47,7 @@ use vg_sim::{
 };
 
 use crate::frame_sink::{EihFrameSink, RunOptions};
-use crate::metrics::summarize_run;
+use crate::metrics::{exceeds, summarize_run};
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
@@ -918,7 +918,7 @@ impl<'a> PoseReachMode<'a> {
                     .stereo_eih
                     .as_ref()
                     .context("assumed stereo_eih missing")?,
-                cell.assumed_world_se3_cam_eih_stereo(&k.q).0,
+                cell.assumed_world_se3_cam_eih_stereo(&s.cap_q).0,
                 &s.poses.world_se3_cam_eih_left,
                 &s.poses.world_se3_cam_eih_right,
                 StereoPartPoseConfig {
@@ -965,7 +965,7 @@ impl<'a> PoseReachMode<'a> {
                     &m,
                     watchdog,
                     k.cell.assumed_calibration(),
-                    &s.assumed_cam_now,
+                    &s.assumed_cam_cap,
                     &self.task,
                     self.resolution,
                     &self.goal_pixels,
@@ -1006,7 +1006,7 @@ impl<'a> PoseReachMode<'a> {
                 &image,
                 &self.part_model,
                 cell.assumed_calibration(),
-                &s.assumed_cam_now,
+                &s.assumed_cam_cap,
                 &self.spec.perception,
             ) {
                 Ok(m) => {
@@ -1149,10 +1149,7 @@ impl LoopMode for PoseReachMode<'_> {
             }
             out
         };
-        k.push(
-            &mut self.channel,
-            Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
-        );
+        k.push(&mut self.channel, Capture::eih(s, status, quality, payload));
         Ok(())
     }
 
@@ -1322,7 +1319,6 @@ fn score_run(
     let (final_pos, final_rot) = steps.last().map_or((f64::INFINITY, f64::INFINITY), |s| {
         (s.error.pose_pos_mm, s.error.pose_rot_deg)
     });
-    let success = steps.last().is_some_and(within);
     let mut settled = None;
     for s in steps.iter().rev() {
         if within(s) {
@@ -1359,13 +1355,13 @@ fn score_run(
         .any(|s| s.command.status == ControllerStatus::Stopped);
 
     let mut failure_reasons = Vec::new();
-    if final_pos > tol.pos_mm {
+    if exceeds(final_pos, tol.pos_mm) {
         failure_reasons.push(format!(
             "final position error {final_pos:.3} mm > tolerance {:.3} mm",
             tol.pos_mm
         ));
     }
-    if final_rot > tol.rot_deg {
+    if exceeds(final_rot, tol.rot_deg) {
         failure_reasons.push(format!(
             "final orientation error {final_rot:.3} deg > tolerance {:.3} deg",
             tol.rot_deg
@@ -1378,7 +1374,7 @@ fn score_run(
     PoseReachMetrics {
         final_pos_err_mm: final_pos,
         final_rot_err_deg: final_rot,
-        success,
+        success: failure_reasons.is_empty(),
         time_to_converge_s: settled,
         path_length_mm: m_to_mm(path_m),
         start_distance_mm: steps.first().map_or(0.0, |s| s.error.pose_pos_mm),

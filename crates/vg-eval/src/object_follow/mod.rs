@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use vg_control::{ObjectFollowConfig, ObjectFollowController};
 use vg_core::{
     CameraCalibration, CameraProjection, DeterministicRng, FidelityTier, ObjectDetectEvidence,
-    ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D, StaticViewStep,
-    WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
+    ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D, Pose2D,
+    StaticViewStep, WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
@@ -48,8 +48,8 @@ mod static_cam;
 mod survey;
 
 pub use setup::{
-    object_follow_model, object_follow_start_q, object_follow_true_pose, object_follow_workcell,
-    render_object_follow_view, render_object_follow_view_with_robot,
+    nominal_station, object_follow_model, object_follow_start_q, object_follow_true_pose,
+    object_follow_workcell, render_object_follow_view, render_object_follow_view_with_robot,
 };
 
 /// Desired camera pose relative to the object: looking at the model centre from `standoff_m`
@@ -175,6 +175,12 @@ pub struct ObjectFollowSpec {
     pub steady_after_lock_s: f64,
     /// Gates.
     pub gates: ObjectFollowGates,
+    /// Where the task expects the part at `t = 0` (table frame). The detector searches around
+    /// it and the run starts with the camera over it. The part itself starts at
+    /// `ScenarioConfig::initial_object_pose`, which perception and control never see. Absent:
+    /// the part sits exactly on its station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<Pose2D>,
     /// Cluttered scene with a survey step before detection (ADR 0017). Absent: one part at
     /// the nominal station, detected from the start pose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +208,7 @@ impl Default for ObjectFollowSpec {
             occluder: None,
             steady_after_lock_s: 2.0,
             gates: ObjectFollowGates::default(),
+            station: None,
             scene: None,
             static_camera: None,
         }

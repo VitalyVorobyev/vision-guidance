@@ -67,10 +67,11 @@ impl LoopMode for ObjectFollowMode<'_> {
         }
         let (status, quality, payload) = self.perceive(k, s, &img)?;
         let capture = match &self.stat {
-            None => Capture::eih(s.t_sim, s.assumed_cam_now, status, quality, payload),
+            None => Capture::eih(s, status, quality, payload),
             Some(st) => Capture {
                 camera: CameraId::External,
                 capture_time_s: s.t_sim,
+                stamp_s: s.cap_stamp_s,
                 assumed_world_se3_camera: st.assumed_world_se3_cam,
                 status,
                 quality,

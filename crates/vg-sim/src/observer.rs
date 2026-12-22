@@ -135,6 +135,14 @@ impl<T: Clone> ObservationQueue<T> {
         });
     }
 
+    /// Replace the exposure time stamp of the observation queued last. The stamp is what the
+    /// camera's clock reports; arrival keeps following the true exposure time.
+    pub fn restamp_latest(&mut self, stamp_s: f64) {
+        if let Some(env) = self.pending.back_mut() {
+            env.capture_time_s = stamp_s;
+        }
+    }
+
     /// Pop the most recent observation whose `arrival_time_s <= current_time_s`.
     pub fn poll_ready(&mut self, current_time_s: f64) -> Option<ObservationEnvelope<T>> {
         let mut latest = None;

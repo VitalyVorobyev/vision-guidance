@@ -595,16 +595,16 @@ command (the staleness logic above) or by running the detector off the control t
 Read these numbers for what they are. They are the cost of the same code on one laptop-class
 machine, while it also renders the camera image and encodes PNGs for the browser; they are
 not the latency of a camera, a transport or a target board, and not hardware-in-the-loop.
-The per-stage tables are in `docs/dev/status.md`.
+The per-stage tables are in `docs/dev/results/tooling.md`.
 
 ## Limitations and failure modes
 
 - **Simulation, single seeds.** Every result of this chapter is one run at tier A or
   B.
-- **Time is perfect in the simulator.** Capture time and joint state are read in the
-  same step, the delay is known exactly, and clocks do not drift. A real system must
-  synchronise camera and robot clocks; this project has no model of a synchronisation
-  error and no experiment on it.
+- **Time is perfect by default.** Capture time and joint state are read in the same step
+  and the delay is known exactly. `timing.clock_offset_s` and `timing.clock_drift_ppm` put
+  the camera clock ahead of the robot clock in every runner, so that an image is paired
+  with the wrong robot pose, but no preset uses them and there is no multi-seed study.
 - **Perception is instantaneous inside the simulator** and only its delivery is
   delayed. A slow tracker whose own search window lags behind a fast-moving edge is not
   modelled.

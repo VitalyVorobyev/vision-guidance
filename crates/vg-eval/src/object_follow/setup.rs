@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
-use vg_core::{DeterministicRng, ObjectModel, WorkpieceLibrary};
+use vg_core::{DeterministicRng, ObjectModel, Pose2D, WorkpieceLibrary};
 use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
     MeshRenderConfig, ObjectMotion, RayCache, Workcell, render_mesh_scene, robot_occluders,
@@ -157,9 +157,20 @@ pub fn object_follow_true_pose(
         * motion.table_se3_object(&object_start_pose(cfg)?, t))
 }
 
-/// Start joints of an object-follow run: the goal camera over the object at `t = 0`, offset
-/// by the spec's start offset. The simulator chooses the start from truth; the controller
-/// never sees it. A cluttered scene (ADR 0017) starts at its survey pose instead.
+/// The nominal station of an object-follow run: what the task knows about where the part
+/// starts (`ObjectFollowSpec::station`).
+#[must_use]
+pub fn nominal_station(cfg: &ScenarioConfig) -> Pose2D {
+    cfg.object_follow
+        .as_ref()
+        .and_then(|s| s.station)
+        .unwrap_or(cfg.initial_object_pose)
+}
+
+/// Start joints of an object-follow run: the goal camera over a part on its **nominal
+/// station**, offset by the spec's start offset, through the **assumed** calibration. Where
+/// the simulator really put the part does not enter. A cluttered scene (ADR 0017) starts at
+/// its survey pose instead.
 ///
 /// # Errors
 /// `cfg` is not an object-follow scenario, its workpiece is unknown, or the start pose is
@@ -194,15 +205,17 @@ pub(super) fn start_q_for_model(
         UnitQuaternion::from_axis_angle(&Vector3::z_axis(), roll.to_radians()),
     );
     let goal = spec.goal.object_se3_cam(model);
-    let start_cam = object_follow_true_pose(cfg, cell, 0.0)? * goal * offset;
+    let ObjectMotion::Rigid6Dof(motion) = cfg.object_motion else {
+        bail!("object following needs a rigid6_dof object motion");
+    };
+    let assumed = cell.assumed_calibration().inner();
+    let world_se3_station =
+        assumed.world_se3_table * motion.table_se3_object(&nominal_station(cfg), 0.0);
+    let start_cam = world_se3_station * goal * offset;
     solve_camera_ik(
         cell,
         &start_cam,
-        &cell
-            .true_calibration()
-            .inner()
-            .eye_in_hand
-            .parent_se3_camera,
+        &assumed.eye_in_hand.parent_se3_camera,
         &DEFAULT_INITIAL_Q,
         "object-follow start pose out of reach",
     )

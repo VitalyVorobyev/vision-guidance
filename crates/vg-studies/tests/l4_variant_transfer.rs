@@ -89,6 +89,12 @@ fn l4_tier_c_variant_transfer_replays_deterministically_and_drives_g6() {
         "dinov3_vits16_interm",
     )
     .expect("build G6 config from L4 transferred contour");
+    // The run carries the model's own licence and confidence, not a constant or a truth score.
+    let vg_eval::ExternalPriorMode::InlinePrior { proposal } = &cfg.external_prior_mode else {
+        panic!("expected an inline prior");
+    };
+    assert_eq!(proposal.license, "DINOv3 License");
+    assert!((0.9..1.0).contains(&proposal.confidence));
     let log = run_scenario(&cfg).expect("execute G6 closed-loop run");
     assert!(!log.steps.is_empty());
     assert!(

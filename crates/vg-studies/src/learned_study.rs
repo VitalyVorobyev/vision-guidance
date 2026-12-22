@@ -2500,6 +2500,7 @@ pub fn build_closed_loop_config_for_l1_scene(
         max_yaw_rms_deg: None,
         max_standoff_rms_mm: None,
         expect_stopped: false,
+        min_progress_frac: None,
     };
     Ok(cfg)
 }

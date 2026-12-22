@@ -3,7 +3,7 @@
 use vg_core::Pose2D;
 use vg_sim::ObjectMotion;
 
-use super::e4;
+use super::{MIN_CONTOUR_PROGRESS, e4};
 use crate::scenarios::{
     AcceptanceGate, ExternalPriorMode, ScenarioConfig, ScenarioId, ShapePreset,
 };
@@ -30,6 +30,7 @@ fn offset_path_on(
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(max_cross_track_rms_mm),
         max_yaw_rms_deg: Some(4.0),
+        min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };
     cfg

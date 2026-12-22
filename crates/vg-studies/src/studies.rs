@@ -750,7 +750,8 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
             for k in 0..n {
                 let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
                 // Seeded placement of the workpiece at t = 0 (both arms identical): ±20 mm,
-                // ±30° about the preset station. Render noise also follows the seed.
+                // ±30° about the preset station. The run is told only the station, so the search
+                // and the start camera do not know the offset. Render noise follows the seed.
                 let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
                 let base = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
                 let p0 = base.initial_object_pose;
@@ -767,6 +768,7 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     };
                     c.render.shading = cfg.shading;
                     if let Some(of) = c.object_follow.as_mut() {
+                        of.station = Some(p0);
                         of.follow.feedforward = feedforward;
                     }
                     c
@@ -803,8 +805,8 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
             for k in 0..n {
                 let seed = cfg.base_seed + (k as u64) * cfg.seed_stride;
                 // Seeded placement of the workpiece at t = 0 (every arm identical), as in
-                // `G7Feedforward`: ±20 mm, ±30° about the preset station. The twins share
-                // the station, the motion and the gates.
+                // `G7Feedforward`: ±20 mm, ±30° about the preset station. The run is told
+                // only the station. The twins share the station, the motion and the gates.
                 let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
                 let p0 = ScenarioConfig::preset(ScenarioId::G7HousingTurntable).initial_object_pose;
                 let placed = Pose2D {
@@ -812,10 +814,16 @@ pub fn run_study(cfg: &StudyConfig) -> Result<StudyReport> {
                     y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
                     yaw_rad: p0.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
                 };
-                let make = |id: ScenarioId| ScenarioConfig {
-                    seed,
-                    initial_object_pose: placed,
-                    ..ScenarioConfig::preset(id)
+                let make = |id: ScenarioId| {
+                    let mut c = ScenarioConfig {
+                        seed,
+                        initial_object_pose: placed,
+                        ..ScenarioConfig::preset(id)
+                    };
+                    if let Some(of) = c.object_follow.as_mut() {
+                        of.station = Some(p0);
+                    }
+                    c
                 };
                 let lit = make(ScenarioId::G7HousingTurntable);
                 let photo = make(ScenarioId::G7HousingTurntablePhotometric);
