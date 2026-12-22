@@ -295,6 +295,20 @@ mod tests {
         /// One frame of an edge that lies `height_m` above the assumed plane and that the right
         /// eye sees displaced by `right_shift_m`.
         fn track(&mut self, height_m: f64, right_shift_m: f64) -> StereoEdgeTrackOutcome {
+            self.track_views(height_m, right_shift_m, false)
+        }
+
+        /// One frame in which the right eye sees nothing.
+        fn track_left_only(&mut self, height_m: f64) -> StereoEdgeTrackOutcome {
+            self.track_views(height_m, 0.0, true)
+        }
+
+        fn track_views(
+            &mut self,
+            height_m: f64,
+            right_shift_m: f64,
+            right_blank: bool,
+        ) -> StereoEdgeTrackOutcome {
             use vision_metrology::{Point2f, curve::Curve};
             let true_plane = self.assumed_plane * Isometry3::translation(0.0, 0.0, height_m);
             let view = |cam: &CameraCalibration, shift| {
@@ -307,10 +321,16 @@ mod tests {
                     .collect(),
             )
             .unwrap();
+            let right = if right_blank {
+                let [w, h] = self.rig.right.resolution.map(|n| n as usize);
+                vision_metrology::Image::from_vec(w, h, vec![40; w * h]).unwrap()
+            } else {
+                view(&self.rig.right, right_shift_m)
+            };
             self.tracker
                 .track(
                     &view(&self.rig.left, 0.0),
-                    &view(&self.rig.right, right_shift_m),
+                    &right,
                     &self.rig,
                     &self.rig.left.parent_se3_camera,
                     &self.assumed_plane,
@@ -357,6 +377,48 @@ mod tests {
                 err_mm.abs() < 0.5,
                 "{height_mm} mm: height off by {err_mm} mm"
             );
+        }
+    }
+
+    /// A height that no agreement has confirmed is only a trial for the next pair of images.
+    #[test]
+    fn an_unconfirmed_height_is_never_used_for_a_measurement() {
+        use vg_core::{ObservationStatus, StereoEyeMode};
+        let one_eye_first = AcrossEdge::new(StereoEdgeConfig::default())
+            .track_left_only(0.02)
+            .observation
+            .unwrap();
+        let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+        let out = scene.track(0.02, 0.0);
+        assert_eq!(out.status, ObservationStatus::Ambiguous);
+        assert_eq!(scene.height_m(), 0.0, "the trial height is not reported");
+        // One eye cannot judge the trial height, so it measures on the initial plane.
+        let out = scene.track_left_only(0.02);
+        assert_eq!(out.diagnostics.eye_mode, StereoEyeMode::LeftOnly);
+        let obs = out.observation.unwrap();
+        assert_eq!(obs.edge_point_world_m, one_eye_first.edge_point_world_m);
+        // The height still recovers with both eyes, and one eye then uses it.
+        for _ in 0..3 {
+            scene.track(0.02, 0.0);
+        }
+        assert!((scene.height_m() - 0.02).abs() < 5e-4);
+        let obs = scene.track_left_only(0.02).observation.unwrap();
+        assert!(obs.edge_point_world_m[0].abs() < 3e-4, "{obs:?}");
+    }
+
+    /// The agreement itself confirms the trial height, also when no match gives a new one.
+    #[test]
+    fn a_trial_height_on_which_the_eyes_agree_is_kept() {
+        use vg_core::ObservationStatus;
+        let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+        assert_eq!(scene.track(0.02, 0.0).status, ObservationStatus::Ambiguous);
+        // The edge is at 0.33 m; every match is outside the depth range.
+        scene.tracker.cfg.z_min_m = 0.6;
+        for i in 0..3 {
+            let out = scene.track(0.02, 0.0);
+            assert_eq!(out.diagnostics.valid_matches, 0);
+            assert_eq!(out.status, ObservationStatus::Valid, "frame {i}");
+            assert!((scene.height_m() - 0.02).abs() < 5e-4, "frame {i}");
         }
     }
 
