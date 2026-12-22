@@ -663,8 +663,8 @@ seed 702, a fixed delay set with `--delay-ms`):
 | Delay | IBVS result |
 |---|---|
 | 160 ms | success, 0.329 mm, converged at 1.33 s |
-| 240 ms | latched stop after 0.5 s, 63.8 mm from the goal |
-| 320 ms | latched stop after 0.5 s; the camera never moves |
+| 240 ms | holds from about 0.26 s, latched stop 0.5 s later (about 0.76 s), 63.8 mm from the goal |
+| 320 ms | holds from the start, latched stop at 0.5 s; the camera never moves |
 
 ```bash
 vg-cli run g1_pose_reach_nominal --law ibvs --delay-ms 240

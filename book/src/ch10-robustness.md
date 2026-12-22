@@ -46,7 +46,7 @@ them).
 
 `ObservationStatus` describes a measurement: `Valid`, `Delayed` (valid, with a known
 delay), `Stale`, `Lost`, `Ambiguous`, `OutOfView`. Only `Valid` and `Delayed` are
-*usable*:
+*usable* (from `crates/vg-core/src/types.rs`):
 
 ```rust
 pub const fn is_usable(self) -> bool {
@@ -67,7 +67,8 @@ accident.
 ## The safety state machine
 
 `SafetyMonitor` in `crates/vg-control/src/safety.rs` is consulted by every controller
-at every step. Its logic, shortened:
+at every step. Its logic, shortened (the messages and a check for an invalid capture time are
+left out):
 
 ```rust
 let unhealthy_reason = if !has_payload || !status.is_usable() {

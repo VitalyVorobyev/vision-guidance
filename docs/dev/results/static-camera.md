@@ -31,13 +31,13 @@ Every preset is hidden at the end on truth where its gate asks for it (occluded,
 | Object position error RMS (last visible frame) | ≤ 1.0 mm | 0.656 mm | 0.656 mm | pass |
 | Object rotation error RMS | ≤ 0.5° | 0.045° (tilt 0.038°, yaw 0.024°) | same | pass |
 | Confidently wrong cold starts | 0 | 0/50 (one-sided 95 % bound ≤ 5.1 %); 0 ambiguous | same | pass |
-| Mean position NEES (3 DoF) | [1.5, 6] | 2.91 (median 2.21, max 12.2) | 2.91 | pass |
+| Mean position NEES (3 DoF, 3 is consistent) | [1.5, 6] | 2.91 (median 2.21, max 12.2) | 2.91 | pass |
 | Part hidden by the robot at the end | 50/50 | 50/50 by the tracker's verdict | **50/50 on truth** (95 % CI [92.9, 100] %; the true hidden share at the last capture 76.6–100 %, median 89.9 %, threshold 60 %); tracker's verdict also 50/50 | pass |
 | Final tool error, p95, part hidden | ≤ 1.5 mm | 1.093 mm (RMS 0.712, max 1.407; 50/50 within 1.5 mm, CI [92.9, 100] %); rotation p95 0.172° | same | pass |
 
 Further arms of the re-run (same seeds, placements and calibration draws, so paired; raw outputs not committed, commands in ADR 0018):
 
-| Arm | Object position RMS | Mean NEES | Final tool p95 (RMS, max) | Hidden at end: truth / tracker | Mask recall / false-mask (pooled) |
+| Arm | Object position RMS | Mean position NEES (3 is consistent) | Final tool p95 (RMS, max) | Hidden at end: truth / tracker | Mask recall / false-mask (pooled) |
 |---|---|---|---|---|---|
 | Main (gated) | 0.656 mm | 2.91 | 1.093 mm (0.712, 1.407) | 50/50 / 50/50 | 99.98 % / 11.6 % |
 | `--no-mask` (ablation) | 0.659 mm | 2.88 | 1.121 mm (0.701, 1.292) | 50/50 / 0/50 | — (nothing masked) |

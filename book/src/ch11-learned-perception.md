@@ -695,8 +695,9 @@ all occluded frames and recovered within one frame. The learned method shows no 
 **Transferring a taught path to a part with other proportions.** No similarity transform maps one
 part onto the other, so this is where dense features could add something. On 16 held-out variants
 the features of DINOv3 reduced the mean error of the transferred points to 5.8 mm, against 10.5 mm
-for a similarity fit. The target was 2 mm, no learned variant reached it on any part, and the
-difference is not significant (11 against 5 parts, $p = 0.21$; `vg-cli l4-eval`).
+for a similarity fit. The difference is not significant (11 against 5 parts, $p = 0.21$). The
+target was a mean error of at most 2 mm with at most 2 of 16 points on a wrong feature. The
+similarity fit met it on 2 of the 16 parts, the learned variants on none (`vg-cli l4-eval`).
 
 ## In the Studio
 

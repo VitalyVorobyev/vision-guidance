@@ -25,6 +25,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 | `e2_unknown_contour_suite` (`vg-cli run`, offset-path follow on `kidney`) | B | 202 | 0.99 s / 74 ms | 0.391 / max 0.482 | 2.177 | **Passes** (`H1`, `H8`): `-3.0 mm` lateral offset path tracked cleanly (`success=true`) |
 | `e4_eye_in_hand_contour_follow` (Closed-Loop) | B | 401 | 4.49 s / 0.99 s | 0.476 / max 2.747 | 3.043 | Unseen `Kidney`, `20 Hz` `EdgeTracker`, `4.5 mm / 2 deg` step shift; `final 0.236 mm`, **3.05×** lower RMS than open-loop (`vg-cli compare`) |
 | `e4_open_loop_baseline` | B | 401 | 4.49 s / 75 ms | 1.449 / max 3.292 | 3.364 | Same disturbance without live feedback (`final 3.292 mm`). Uncompensated reference baseline (`H3`: `max_cross_track_rms_mm = None`, `success=true`) |
+| `e4_servo_lag_burst_loss` | B | 405 | — | 0.603 / max 3.020 | 2.51 | Actuator lag, staged latency and burst loss: usable observations 86.0 %, mean observation age 53.7 ms (`vg-cli run`, one run). The 0.603 mm and 86.0 % are also in `baseline.json`; the maximum and the age were recorded in commit `c52358d` |
 | `e4_occlusion_hold_stop` | B | 403 | 2.49 s / 0.41 s | 0.214 / max 0.240 | 2.277 | Full-frame occlusion triggers `Hold` (0.82 s) -> latched `Stopped` (1.32 s) |
 
 Under the flat model (before ADR 0012) the same rows were: E1 0.044 / 0.179 mm; E2 refined boundary 0.028 / 0.042 / 0.036 / 0.039 mm; E2 run 0.543 mm, yaw 6.065°; E4 0.485 / 2.745 mm, yaw 2.938°, 3.02× better than open loop (1.466 mm). The lit images move the refined E2 boundaries by 0.01–0.02 mm (still about 1/15 of a pixel) and the E4 yaw RMS from just under to just over 3.0°.
@@ -70,6 +71,10 @@ NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_
 | `e4_specular_glare` (fixed view, nominal policy; release, 2026-12-08) | None | 505 | 0.726 / p95 0.956 | 0.245 / 0.005 | **0.804** | **94.7%** / — | Same glare scene with the camera held perpendicular; current `T1` glare check (`contour_covariance.rs`: NEES `<= 1.2`, Lat Cov95 `>= 80%`). Yaw coverage not re-measured |
 | `e3_multirate_occlusion_recovery` | None | 303 | 5.426 / 15.500 | 0.230 / 0.095 | 0.019 | 100.0% / 100.0% | `70` tracked frames (`2.95` s wall excluded during occlusion) |
 | `e0_calibration_mismatch` (tier A) | `3 mm / 1.5 deg` | 104 | 3.281 / 3.325 | 0.899 / 0.000 | **197.056** | **0.0% / 0.0%** | `75` frames; unmodeled 3 mm / 1.5° error far outside prior |
+
+**Perception error behind the clean E4 row** (`vg-cli run e4_eye_in_hand_contour_follow`, seed 401, one run, 90 frames, lit model, recorded in commit `c52358d`): lateral error RMS 0.067 mm, maximum 0.092 mm, mean offset +0.062 mm, against a reported standard deviation of 0.341 mm.
+
+**Tracking with a calibration error of the declared size** (`0.25 mm / 0.15 deg`, seed 401, one run of the test `uncertainty_control`, flat image model, recorded in commit `a2dc627`): 0.585 mm cross-track RMS against 0.485 mm without the error, and a constant measurement bias of −0.22 mm. The tracking error was not measured again under the lit model.
 
 **`N = 30` uncertainty-policy study — closed, negative, code removed 2026-12-08.** Measured with `vg-cli study uncertainty-ablation --seeds 30 --base-seed 406 --shading lit` (release, 270.7 s total wall) before the `CovarianceAware` / `HeuristicConfidenceGate` policies, `MeasurementConsistencyGate`, the scenario and the study were removed; the command no longer exists and the code is in git history. The numbers remain the evidence for the removal:
 
@@ -147,6 +152,8 @@ The delay filter (`EdgeStateEstimator`, `contour.use_delay_filter`) was fixed in
 | `e3_multirate_occlusion_recovery` | `[0.85, 1.35] s` occlusion + `[14.0, 16.0] mm, 12°` jump + `4 Hz` `ShapeMatcher` | 303 | 5.426 | 3.54 | 1.27 | Gate `7.5 mm / 6.0°`. Live post-occlusion Tier-3 accept at `1.59 s` (`H16`); post-recovery (`t >= 2.2 s`) **`0.047 mm / 2.25°`**, `final 0.032 mm` |
 | `e3_false_proposal_rejection` | 3 adversarial `+28/-22 mm, +25 deg` global proposals | 304 | 0.364 | 2.36 | 1.34 | `rejected = 3/3`, **`false_recovery_count = 0`** |
 
+**Log of the false proposals** (`vg-cli run e3_false_proposal_rejection`, seed 304, one run, flat image model, recorded in commit `a2dc627`, when the jump limit was 24 mm; it is 35 mm now). At 0.99 s a false proposal was rejected because it lay 28.6 mm from the camera, more than the limit of 24.0 mm. At 1.89 s and 2.78 s the check against the live wrist image rejected a false proposal. At 2.34 s a true proposal was accepted with a shift of 3.8 mm, after the part's step at 2.0 s.
+
 **Reproducible `N = 10` dynamic-estimator study (`vg-cli study dynamic-estimator --seeds 10 --base-seed 301 --shading lit`, release, 46.2 s total wall):**
 - `e3_dynamic_constant_velocity`: filter **on** `0.121 [0.120, 0.122] mm` vs **off** `0.875 [0.870, 0.881] mm` — wins **10/10** (`p = 0.0020`, mean margin `+0.754 mm`, 95% CI `[+0.749, +0.760]`).
 - `e3_dynamic_sinusoidal`: filter **on** `0.365 [0.360, 0.371] mm` vs **off** `1.440 [1.436, 1.444] mm` — wins **10/10** (`p = 0.0020`, mean margin `+1.074 mm`, 95% CI `[+1.068, +1.081]`).
@@ -175,23 +182,23 @@ Commands: `vg-cli e2-hybrid --seed 203` (the five E2 rows; the yaw figure is `vg
 
 The studies above change only the image noise. Here every seed draws its own part (kidney, plate or L-bracket), pose, motion and glare. Claims and gates were committed before the runs: [`honest-robustness-preregistration.md`](../../research/honest-robustness-preregistration.md). Tier B, release, base seed 42000, stride 7919.
 
-A run that stops, or covers less than 15 % of the contour, has no error to score. It loses against a scored run and is left out of the means.
+A run that stops, or covers less than 15 % of the contour, has no error to score. It loses against a scored run and is left out of the means. A pair is *decided* when at least one of its runs is scored. The two means of a row are over the scored runs of each arm, so they can cover different scenes and are not a paired comparison.
 
 | Claim | Pairs won | Mean error, scored runs | Unscored runs | Gate |
 |---|---|---|---|---|
-| S1 Delay filter, constant velocity (N = 30) | 13 of 13 decided | 0.157 against 1.233 mm | 17 with, 23 without | **fail**: 24 wins needed |
-| S2 Delay filter, sinusoid (N = 30) | 30 of 30 | 0.392 against 1.349 mm | 0 with, 1 without | **pass** |
+| S1 Delay filter, constant velocity (N = 30) | 13 of 13 decided | 0.157 (13 runs) against 1.233 mm (7 runs) | 17 with, 23 without | **fail**: 24 wins needed |
+| S2 Delay filter, sinusoid (N = 30) | 30 of 30 | 0.392 (30 runs) against 1.349 mm (29 runs) | 0 with, 1 without | **pass** |
 | S3 Wrist stereo under glare (N = 30) | 7 of 23 decided | see below | 20 stereo, 9 mono | **fail**: defect `H50` |
-| S3b The same after the fix, new seeds (N = 30) | 30 of 30 | 0.064 against 0.360 mm | 0 stereo, 1 mono | **pass** |
-| S4 BoundMPC (N = 30) | 23 of 30 | 0.159 against 0.244 mm | 3 with, 0 without | **fail**: 24 wins needed |
-| S5 Cross-polarisation (N = 20) | 20 of 20 | 0.340 mm, no scored run without | 0 with, 20 without | **pass** |
+| S3b The same after the fix, new seeds (N = 30) | 30 of 30 | 0.064 (30 runs) against 0.360 mm (29 runs) | 0 stereo, 1 mono | **pass** |
+| S4 BoundMPC (N = 30) | 23 of 30 | 0.159 (27 runs) against 0.244 mm (30 runs) | 3 with, 0 without | **fail**: 24 wins needed |
+| S5 Cross-polarisation (N = 20) | 20 of 20 | 0.340 mm (20 runs), no scored run without | 0 with, 20 without | **pass** |
 
 **What it means**
 
-- **S1.** With the filter the error is far smaller wherever both runs finish. But the follower often loses the edge of a part that moves at constant speed: 11 of 30 runs stop with the filter, 22 without. Corners are the likely cause: with the filter 1 of 5 kidneys stops, 3 of 13 plates and 7 of 12 brackets (`F52`). The published 10 of 10 used one kidney.
+- **S1.** The filter wins all 13 decided pairs. 13 runs with it and 7 without are scored, so in 6 of these pairs it wins only because the other run has no score. In the 7 pairs scored on both sides its error is smaller every time. But the follower often loses the edge of a part that moves at constant speed: 11 of 30 runs stop with the filter, 22 without. Corners are the likely cause: with the filter 1 of 5 kidneys stops, 3 of 13 plates and 7 of 12 brackets (`F52`). The published 10 of 10 used one kidney.
 - **S2.** The claim holds on all shapes. The error is similar to the published one.
 - **S3.** 17 stereo runs stopped at 0.57 s. This led to the defect `H50`, which also invalidated the published result. The failed study stays here as it was measured.
 - **S3b.** After the fix the claim holds on 30 scenes that had not been used before (base seed 45000): mean margin +0.295 mm (95 % interval 0.166 to 0.424), and no stereo run stops. The advantage is smaller than on the published scene, because the glare does not always lie on the path.
-- **S4.** BoundMPC missed its gate by one pair (p = 0.005). Its smaller error comes partly from driving slower: it covers 0.298 of the contour against 0.390. The published study found equal progress on one kidney. Whether it is better at the same average speed is open (`F53`).
+- **S4.** BoundMPC missed its gate by one pair (p = 0.005). Three of its seven losses are runs without a score. Its smaller error comes partly from driving slower: it covers 0.298 of the contour against 0.390. The published study found equal progress on one kidney. Whether it is better at the same average speed is open (`F53`).
 - **S5.** The claim holds. Without the polariser no run starts. With it, 19 of 20 runs stay below the 0.55 mm limit of the preset, but only 7 also meet its yaw limit.
 - **Few runs meet their preset's own limits** (3 to 7 of 30 in S1, S2 and S4). With the delay filter on, every scored run that misses them misses only the yaw limit. Those limits were set on one part.

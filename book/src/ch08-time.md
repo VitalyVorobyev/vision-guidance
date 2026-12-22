@@ -103,7 +103,7 @@ when reading results:
 Frames are also lost. Independent random loss is the mild case: with a loss
 probability of 10 %, two consecutive losses occur only 1 % of the time. Real loss tends
 to come in **bursts** (a busy bus, a processing overrun that drops several frames).
-`BurstDropModel` is a two-state Markov chain evaluated once per frame:
+`BurstDropModel` is a two-state Markov chain evaluated once per frame (shortened):
 
 ```rust
 if self.in_burst_drop {
@@ -131,7 +131,7 @@ controller is told about the loss instead of silently reusing the previous frame
 ## Exposure-time pose association
 
 Every observation travels in an envelope (`ObservationEnvelope` in
-`crates/vg-core/src/types.rs`):
+`crates/vg-core/src/types.rs`; most field comments are left out):
 
 ```rust
 pub struct ObservationEnvelope<T> {
@@ -218,11 +218,12 @@ the joint encoders. It is as good as the world is static between frames.
 ## Staleness and hold
 
 The safety monitor (`crates/vg-control/src/safety.rs`; chapter 10) applies one rule to
-age:
+age (shortened):
 
 ```rust
-} else if age_s > self.cfg.max_stale_s {
-    Some(format!("observation stale ({:.1} ms > {:.1} ms)", age_s * 1000.0, self.cfg.max_stale_s * 1000.0))
+} else if age_s > self.cfg.max_stale_s + STALE_EPS {
+    self.in_stale_hold = true;
+    Some(/* "observation stale" */)
 ```
 
 An observation older than `max_stale_s` (0.25 s by default) is not used; the command is
@@ -385,7 +386,7 @@ Three limits protect the controller. $v_n$ is clamped to ±80 mm/s and $\omega$ 
 ### Prediction to "now"
 
 At every control step the estimator extrapolates from the capture time $t_k$ of the anchor
-to the present, $\Delta = t_{\text{now}} - t_k$:
+to the present, $\Delta = t_{\text{now}} - t_k$ (shortened):
 
 ```rust
 let n_shift_m = self.x[0] * dt_pred;
@@ -471,11 +472,15 @@ position error, not the yaw error.
 **Does it hold for other parts?** `vg-cli study dynamic-estimator` repeats the comparison
 with a new part, pose and motion for every seed (tier B, N = 30):
 
-- Sinusoidal motion: the filter wins 30 of 30, 0.392 mm against 1.349 mm.
-- Constant velocity: the filter wins all 13 pairs in which both runs finish, 0.157 mm
-  against 1.233 mm. But 11 of 30 runs stop early with the filter, and 22 of 30 without.
-  Most of them are plates and brackets, so corners are the likely cause. The target set
-  before the study, 24 wins, was missed.
+- Sinusoidal motion: the filter wins 30 of 30. The mean error is 0.392 mm with it (30 runs)
+  and 1.349 mm without (29 runs).
+- Constant velocity: many runs lose the part. 11 of 30 stop early with the filter and 22 of
+  30 without. A run that stops, or covers less than 15 % of the outline, has no error to
+  score and loses against a run that has one. That leaves 13 scored runs with the filter and
+  7 without, and 13 pairs with a winner. The filter wins all 13. The mean errors, 0.157 mm
+  and 1.233 mm, are over these 13 and 7 runs, so they are not a paired comparison. Most of
+  the parts that are lost are plates and brackets, so corners are the likely cause. The target
+  set before the study, 24 wins, was missed.
 
 The filter is not a cure for losing the edge of a moving part.
 
