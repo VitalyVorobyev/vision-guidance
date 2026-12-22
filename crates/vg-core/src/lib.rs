@@ -4,6 +4,7 @@
 pub mod bridge;
 pub mod error;
 pub mod frames;
+pub mod handeye;
 pub mod mesh_contour;
 pub mod mesh_raster;
 pub mod model_edges;
@@ -19,6 +20,7 @@ pub mod workpiece;
 pub use bridge::CalibrationBridge;
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
+pub use handeye::{HandEyeCalibration, perturb_right};
 pub use mesh_contour::{CONTOUR_GRAZING_DEG, ContourEdge, ContourEdges};
 pub use mesh_raster::{DepthRaster, RasterIntrinsics, ray_triangle_normalized};
 pub use model_edges::{ModelEdgeSample, visible_model_edge_samples};
