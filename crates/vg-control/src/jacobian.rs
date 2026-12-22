@@ -70,6 +70,14 @@ pub fn camera_twist_to_tcp_base_twist(
     [v_tcp_b.x, v_tcp_b.y, v_tcp_b.z, w_b.x, w_b.y, w_b.z]
 }
 
+/// Append `text` to the reasons collected so far.
+fn add_reason(reason: &mut Option<String>, text: &str) {
+    *reason = Some(match reason.take() {
+        Some(r) => format!("{r}; {text}"),
+        None => text.to_owned(),
+    });
+}
+
 /// Resolves Cartesian TCP twists into bounded joint velocities via damped least squares.
 #[derive(Clone, Debug)]
 pub struct DlsVelocityResolver {
@@ -87,7 +95,8 @@ impl DlsVelocityResolver {
     /// at joint configuration `q`.
     ///
     /// A twist above the Cartesian speed limits, or joint velocities above theirs, are scaled
-    /// down as a whole, and `Tracking` becomes `LimitSaturated` with the limit as the reason.
+    /// down as a whole. `Tracking` then becomes `LimitSaturated`; every other status stays, since it
+    /// names a phase. The limit is added to the reason in both cases.
     ///
     /// A non-finite twist, joint position or solution gives a zero `Hold` command: the speed
     /// clamps below compare with `>`, which a NaN would pass. So does a singular system, which
@@ -130,19 +139,18 @@ impl DlsVelocityResolver {
             for val in &mut twist {
                 *val *= cart_scale;
             }
-            if status == ControllerStatus::Tracking {
+            if status.is_following() {
                 status = ControllerStatus::LimitSaturated;
-                out_reason = Some("Cartesian speed limit saturated".to_owned());
             }
+            add_reason(&mut out_reason, "Cartesian speed limit saturated");
         }
 
         let (_, jac) = model.tcp_jacobian(q);
         let manip = model.manipulability(q);
         let lambda = self.cfg.damping(manip);
-        if manip < self.cfg.manipulability_threshold && nominal_status == ControllerStatus::Tracking
-        {
+        if manip < self.cfg.manipulability_threshold && nominal_status.is_following() {
             status = ControllerStatus::SingularityGuard;
-            out_reason = Some(format!("low manipulability {manip:.5}"));
+            add_reason(&mut out_reason, &format!("low manipulability {manip:.5}"));
         }
 
         let jjt = &jac * jac.transpose();
@@ -176,13 +184,10 @@ impl DlsVelocityResolver {
             for v in &mut q_dot {
                 *v *= joint_scale;
             }
-            if matches!(
-                status,
-                ControllerStatus::Tracking | ControllerStatus::LimitSaturated
-            ) {
+            if status.is_following() {
                 status = ControllerStatus::LimitSaturated;
-                out_reason = Some("joint velocity limit saturated".to_owned());
             }
+            add_reason(&mut out_reason, "joint velocity limit saturated");
         }
 
         RobotCommand {
@@ -351,5 +356,30 @@ pub(crate) mod tests {
         assert_eq!(cmd.status, ControllerStatus::Hold, "{:?}", cmd.reason);
         assert!(cmd.reason.unwrap().contains("singular"));
         assert_eq!(cmd.joint_vel_rad_s, vec![0.0]);
+    }
+
+    #[test]
+    fn limiting_is_reported_in_every_phase() {
+        let model = ur5e_model();
+        let q = [0.1, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.2];
+        let resolver = DlsVelocityResolver::new(DlsConfig::default());
+        let fast = [0.4, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let turning = [0.0, 0.0, 0.0, 0.0, 0.0, 2.0];
+        for status in [ControllerStatus::Searching, ControllerStatus::Approaching] {
+            for (twist, limit) in [(fast, "Cartesian"), (turning, "joint")] {
+                let cmd = resolver.resolve(&model, &q, twist, status, Some("why".to_owned()));
+                assert_eq!(cmd.status, status);
+                let reason = cmd.reason.unwrap();
+                assert!(reason.contains(limit), "{reason}");
+                assert!(reason.starts_with("why; "), "{reason}");
+            }
+        }
+        // A caller that slowed the motion down itself still gets the singularity warning.
+        let stretched = [0.1, -FRAC_PI_2, 0.0, 0.0, 0.0, 0.0];
+        let slow = [0.01, 0.0, 0.0, 0.0, 0.0, 0.0];
+        for nominal in [ControllerStatus::Tracking, ControllerStatus::LimitSaturated] {
+            let cmd = resolver.resolve(&model, &stretched, slow, nominal, None);
+            assert_eq!(cmd.status, ControllerStatus::SingularityGuard);
+        }
     }
 }

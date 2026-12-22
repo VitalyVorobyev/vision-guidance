@@ -243,9 +243,10 @@ impl Surface3dController {
     }
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
-    /// unfinished search restarts from the camera pose of the next step.
+    /// unfinished search restarts from the camera pose of the next step, and its lock count from 0.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
+        self.consecutive_lock_frames = 0;
         self.acquisition_started_s = None;
         self.search_started_s = None;
         self.search_origin_cam = None;
@@ -368,16 +369,9 @@ impl Surface3dController {
                         self.acquisition_started_s = Some(t_sim);
                     } else {
                         let mut v_world = e_pos * self.cfg.gain_pos;
-                        let v_norm = v_world.norm();
-                        if v_norm > self.cfg.max_linear_m_s {
-                            v_world *= self.cfg.max_linear_m_s / v_norm;
-                        }
                         let r_err = assumed_world_se3_cam_now.rotation.inverse() * tgt.rotation;
                         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-                        let w_norm = w_cam.norm();
-                        if w_norm > self.cfg.max_angular_rad_s {
-                            w_cam *= self.cfg.max_angular_rad_s / w_norm;
-                        }
+                        let limited = self.limit_speed(&mut v_world, &mut w_cam);
                         self.last_commanded_speed_m_s = v_world.norm();
                         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
                         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
@@ -394,7 +388,7 @@ impl Surface3dController {
                             q,
                             tcp_twist,
                             ControllerStatus::Approaching,
-                            None,
+                            limited,
                         ));
                     }
                 } else {
@@ -443,16 +437,9 @@ impl Surface3dController {
         let mut v_world = (p_desired - assumed_world_se3_cam_now.translation.vector)
             * self.cfg.gain_pos
             + lat_dir * (self.cfg.search_sweep_speed_m_s * (omega * t_elapsed).cos());
-        let v_norm = v_world.norm();
-        if v_norm > self.cfg.max_linear_m_s {
-            v_world *= self.cfg.max_linear_m_s / v_norm;
-        }
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * origin.rotation;
         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-        let w_norm = w_cam.norm();
-        if w_norm > self.cfg.max_angular_rad_s {
-            w_cam *= self.cfg.max_angular_rad_s / w_norm;
-        }
+        let limited = self.limit_speed(&mut v_world, &mut w_cam);
         self.last_commanded_speed_m_s = 0.0;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
@@ -463,7 +450,21 @@ impl Surface3dController {
 
         Ok(self
             .resolver
-            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, None))
+            .resolve(robot, q, tcp_twist, ControllerStatus::Searching, limited))
+    }
+
+    /// Slow the camera down to this controller's own speed limits, keeping both directions.
+    /// Returns the reason to report when a limit acted.
+    fn limit_speed(&self, v_world: &mut Vector3<f64>, w_cam: &mut Vector3<f64>) -> Option<String> {
+        let (v_norm, w_norm) = (v_world.norm(), w_cam.norm());
+        let (v_max, w_max) = (self.cfg.max_linear_m_s, self.cfg.max_angular_rad_s);
+        if v_norm > v_max {
+            *v_world *= v_max / v_norm;
+        }
+        if w_norm > w_max {
+            *w_cam *= w_max / w_norm;
+        }
+        (v_norm > v_max || w_norm > w_max).then(|| "seam controller speed limit".to_owned())
     }
 
     fn step_pull_in(
@@ -484,17 +485,10 @@ impl Surface3dController {
         let e_pos = p_goal - cam_pos_w;
         let e_perp = e_pos - obs_t * e_pos.dot(&obs_t);
         let mut v_world = e_perp * self.cfg.gain_pos;
-        let v_norm = v_world.norm();
-        if v_norm > self.cfg.max_linear_m_s {
-            v_world *= self.cfg.max_linear_m_s / v_norm;
-        }
         let r_desired = desired_surface_camera_rotation(obs_t, obs_n);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-        let w_norm = w_cam.norm();
-        if w_norm > self.cfg.max_angular_rad_s {
-            w_cam *= self.cfg.max_angular_rad_s / w_norm;
-        }
+        let limited = self.limit_speed(&mut v_world, &mut w_cam);
         self.last_commanded_speed_m_s = 0.0;
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
@@ -502,7 +496,7 @@ impl Surface3dController {
         let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
-        Ok(self.resolver.resolve(robot, q, tcp_twist, status, None))
+        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
     }
 
     fn step_tracking(
@@ -588,18 +582,16 @@ impl Surface3dController {
         let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 
         let mut v_world = t_ref * feed_speed + e_perp * self.cfg.gain_pos;
-        let v_norm = v_world.norm();
-        if v_norm > self.cfg.max_linear_m_s {
-            v_world *= self.cfg.max_linear_m_s / v_norm;
-        }
 
         let r_desired = desired_surface_camera_rotation(t_ref, n_ref);
         let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
         let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-        let w_norm = w_cam.norm();
-        if w_norm > self.cfg.max_angular_rad_s {
-            w_cam *= self.cfg.max_angular_rad_s / w_norm;
-        }
+        let limited = self.limit_speed(&mut v_world, &mut w_cam);
+        let status = if limited.is_some() {
+            ControllerStatus::LimitSaturated
+        } else {
+            ControllerStatus::Tracking
+        };
 
         let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
         let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
@@ -608,9 +600,7 @@ impl Surface3dController {
         let tcp_twist =
             camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
 
-        Ok(self
-            .resolver
-            .resolve(robot, q, tcp_twist, ControllerStatus::Tracking, None))
+        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
     }
 
     fn query_nearest_seam_frame(
@@ -978,5 +968,47 @@ mod tests {
         assert_eq!(step(4.4).status, ControllerStatus::Hold);
         // The default dropout limit is 0.5 s.
         assert_eq!(step(4.6).status, ControllerStatus::Stopped);
+    }
+
+    #[test]
+    fn the_controllers_own_speed_limits_are_reported() {
+        let (robot, assumed, env) = seam_setup();
+        let far = Isometry3::translation(0.0, 0.3, 0.0);
+        let step = |mut c: Surface3dController, obs| {
+            c.step(0.01, &robot, &Q, &assumed, &far, obs).unwrap()
+        };
+        let cmd = step(
+            Surface3dController::new(Surface3dControlConfig::default()),
+            Some(&env),
+        );
+        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
+        assert!(cmd.reason.unwrap().contains("speed limit"));
+        // A phase of its own keeps its status, and the reason names the limit.
+        let cmd = step(searching(1.0), Some(&env));
+        assert_eq!(cmd.status, ControllerStatus::Searching);
+        assert!(cmd.reason.unwrap().contains("speed limit"));
+        let mut approach = searching(1.0);
+        approach.set_approach_target(Isometry3::identity());
+        let cmd = step(approach, None);
+        assert_eq!(cmd.status, ControllerStatus::Approaching);
+        assert!(cmd.reason.unwrap().contains("speed limit"));
+    }
+
+    #[test]
+    fn reset_starts_the_lock_count_again() {
+        let (robot, assumed, env) = seam_setup();
+        let mut ctrl = searching(8.0);
+        let obs = env.payload.as_ref().unwrap();
+        let on_goal = Isometry3::translation(
+            obs.seam_point_world_m[0],
+            obs.seam_point_world_m[1],
+            obs.seam_point_world_m[2] + 0.35,
+        );
+        let _ = ctrl
+            .step(0.0, &robot, &Q, &assumed, &on_goal, Some(&env))
+            .unwrap();
+        assert_eq!(ctrl.consecutive_lock_frames, 1);
+        ctrl.reset_safety();
+        assert_eq!(ctrl.consecutive_lock_frames, 0);
     }
 }
