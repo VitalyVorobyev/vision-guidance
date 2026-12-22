@@ -242,10 +242,13 @@ impl Surface3dController {
         self.history.clear();
     }
 
-    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state).
+    /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
+    /// unfinished search restarts from the camera pose of the next step.
     pub fn reset_safety(&mut self) {
         self.safety.reset();
         self.acquisition_started_s = None;
+        self.search_started_s = None;
+        self.search_origin_cam = None;
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
@@ -883,5 +886,40 @@ mod tests {
                 .status;
         }
         assert_eq!(last, ControllerStatus::Stopped);
+    }
+
+    #[test]
+    fn reset_restarts_the_search_from_the_current_pose() {
+        let (robot, assumed, _) = seam_setup();
+        let mut ctrl = searching(1.0);
+        let start = Isometry3::identity();
+        let mut t = 0.0;
+        while ctrl
+            .step(t, &robot, &Q, &assumed, &start, None)
+            .unwrap()
+            .status
+            != ControllerStatus::Stopped
+        {
+            t += 0.01;
+        }
+        // The operator moves the arm 200 mm away and resets a minute later.
+        ctrl.reset_safety();
+        let moved = Isometry3::translation(0.2, 0.0, 0.0);
+        let resumed = ctrl
+            .step(t + 60.0, &robot, &Q, &assumed, &moved, None)
+            .unwrap();
+        // The command must equal that of a new controller started at the same pose.
+        let fresh = searching(1.0)
+            .step(t + 60.0, &robot, &Q, &assumed, &moved, None)
+            .unwrap();
+        assert_eq!(resumed.status, ControllerStatus::Searching);
+        for (a, b) in resumed.tcp_twist_base.iter().zip(&fresh.tcp_twist_base) {
+            assert!(
+                (a - b).abs() < 1e-12,
+                "resumed {:?} fresh {:?}",
+                resumed.tcp_twist_base,
+                fresh.tcp_twist_base
+            );
+        }
     }
 }
