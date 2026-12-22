@@ -95,6 +95,7 @@ export function ComparePanel() {
     const a = compareData.baseline.log.summary;
     const b = compareData.candidate.log.summary;
     const d = compareData.comparison;
+    const dYaw = d.delta_yaw_rms_deg;
     return [
       {
         key: "ct_rms",
@@ -125,11 +126,11 @@ export function ComparePanel() {
       {
         key: "yaw_rms",
         metric: "Yaw RMS (deg)",
-        baseline: a.yaw_rms_deg.toFixed(3),
-        candidate: b.yaw_rms_deg.toFixed(3),
-        delta: `${d.delta_yaw_rms_deg >= 0 ? "+" : ""}${d.delta_yaw_rms_deg.toFixed(3)}`,
+        baseline: a.yaw_rms_deg?.toFixed(3) ?? "—",
+        candidate: b.yaw_rms_deg?.toFixed(3) ?? "—",
+        delta: dYaw != null ? `${dYaw >= 0 ? "+" : ""}${dYaw.toFixed(3)}` : "—",
         improved:
-          d.delta_yaw_rms_deg < -1e-4 ? true : d.delta_yaw_rms_deg > 1e-4 ? false : null,
+          dYaw == null ? null : dYaw < -1e-4 ? true : dYaw > 1e-4 ? false : null,
       },
       {
         key: "cov",

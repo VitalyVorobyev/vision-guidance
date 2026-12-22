@@ -6,6 +6,7 @@ export interface RunGates {
   crossTrackRmsMm?: number | undefined;
   standoffRmsMm?: number | undefined;
   yawRmsDeg?: number | undefined;
+  normalRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
   expectStopped?: boolean | undefined;
   manipulabilityGuard?: number | undefined;
@@ -26,6 +27,7 @@ export function gatesOf(run: RunResponse | null): RunGates {
     crossTrackRmsMm: num(g?.max_cross_track_rms_mm),
     standoffRmsMm: num(g?.max_standoff_rms_mm),
     yawRmsDeg: num(g?.max_yaw_rms_deg),
+    normalRmsDeg: num(g?.max_normal_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),
     expectStopped: g?.expect_stopped === true,
     manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),

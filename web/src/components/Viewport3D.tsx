@@ -66,14 +66,22 @@ function StepStatus({ run }: { run: RunResponse }) {
           ct {step.error.cross_track_mm >= 0 ? "+" : "−"}
           {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · standoff{" "}
           {step.error.standoff_mm >= 0 ? "+" : "−"}
-          {Math.abs(step.error.standoff_mm).toFixed(2)} mm · normal{" "}
-          {Math.abs(step.error.yaw_deg).toFixed(2)}° · {step.command.status}
+          {Math.abs(step.error.standoff_mm).toFixed(2)} mm
+          {step.normal_err_deg != null && <> · normal {step.normal_err_deg.toFixed(2)}°</>} ·{" "}
+          {step.command.status}
         </span>
       ) : (
         <span>
           error {step.error.cross_track_mm >= 0 ? "+" : "−"}
-          {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · yaw {step.error.yaw_deg >= 0 ? "+" : "−"}
-          {Math.abs(step.error.yaw_deg).toFixed(1)}° · {step.command.status}
+          {Math.abs(step.error.cross_track_mm).toFixed(2)} mm
+          {step.error.yaw_deg != null && (
+            <>
+              {" "}
+              · yaw {step.error.yaw_deg >= 0 ? "+" : "−"}
+              {Math.abs(step.error.yaw_deg).toFixed(1)}°
+            </>
+          )}{" "}
+          · {step.command.status}
         </span>
       )}
     </div>

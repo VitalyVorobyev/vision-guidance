@@ -418,7 +418,8 @@ function Plots({ run }: { run: RunResponse }) {
         },
       });
     }
-    const yaw = steps.map((s) => s.error.yaw_deg);
+    // Laser runs plot the normal error here, contour runs the yaw error.
+    const yaw = steps.map((s) => (laser ? s.normal_err_deg : s.error.yaw_deg) ?? NaN);
     const age = steps.map((s) => (s.observation.status === "lost" ? NaN : s.observation.age_ms));
     const manip = steps.map((s) => s.manipulability);
     return {
@@ -432,7 +433,7 @@ function Plots({ run }: { run: RunResponse }) {
       manip,
       crossSeries,
       standoffSeries: [{ name: "Standoff error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: standoff[i]! })) }] as Series[],
-      yawSeries: [{ name: "Yaw error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: yaw[i]! })) }] as Series[],
+      yawSeries: [{ name: laser ? "Normal error" : "Yaw error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: yaw[i]! })) }] as Series[],
       ageSeries: ageEnvelope(steps),
       manipSeries: [{ name: "Manipulability", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: manip[i]! })) }] as Series[],
     };
@@ -473,14 +474,16 @@ function Plots({ run }: { run: RunResponse }) {
         ]
       : [];
   const yawRefs: RefLine[] =
-    gates.yawRmsDeg != null
-      ? laser
-        ? [{ value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` }]
-        : [
+    laser
+      ? gates.normalRmsDeg != null
+        ? [{ value: gates.normalRmsDeg, label: `RMS limit ${gates.normalRmsDeg}°` }]
+        : []
+      : gates.yawRmsDeg != null
+        ? [
             { value: gates.yawRmsDeg, label: `RMS limit ${gates.yawRmsDeg}°` },
             { value: -gates.yawRmsDeg, label: `−${gates.yawRmsDeg}°` },
           ]
-      : [];
+        : [];
   const manipRefs: RefLine[] =
     gates.manipulabilityGuard != null
       ? [{ value: gates.manipulabilityGuard, label: `guard ${gates.manipulabilityGuard}` }]
