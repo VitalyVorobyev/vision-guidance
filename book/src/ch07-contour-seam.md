@@ -506,8 +506,9 @@ predicts the size. An offset error $\delta d$ changes the depth by
 $\delta d/\lvert\mathbf{n}\cdot\mathbf{r}\rvert = 2.2/0.616 = 3.6$ mm; a rotation of
 the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf{r}$ by
 about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
-= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm, close to the
-measured error.
+= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm. The measured
+error is somewhat larger. The estimate leaves out that this run has no valid measurement on
+23 % of its steps and also drifts across the seam.
 
 This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
 a feedback loop removes errors it can observe, and a calibration error along the
