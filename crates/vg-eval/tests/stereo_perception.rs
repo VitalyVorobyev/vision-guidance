@@ -65,7 +65,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     let img_ext_l = render_planar_image(
         &cache_ext_l,
         cell.render_context(),
-        &poses.world_se3_cam_ext_left,
+        &poses.world_se3_cam_ext_stereo.unwrap().0,
         &true_world_se3_part,
         &shape,
         &render_cfg,
@@ -74,7 +74,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     let img_ext_r = render_planar_image(
         &cache_ext_r,
         cell.render_context(),
-        &poses.world_se3_cam_ext_right,
+        &poses.world_se3_cam_ext_stereo.unwrap().1,
         &true_world_se3_part,
         &shape,
         &render_cfg,
@@ -95,7 +95,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
         (meas_ext.world_se3_part.translation.vector - true_world_se3_part.translation.vector)
             .norm(),
     );
-    let true_n_cam = (poses.world_se3_cam_ext_left.inverse().rotation
+    let true_n_cam = (poses.world_se3_cam_ext_stereo.unwrap().0.inverse().rotation
         * (true_world_se3_part.rotation * Vector3::z()))
     .normalize();
     let meas_n_cam = Vector3::from_row_slice(&meas_ext.surface_normal_cam).normalize();
@@ -122,7 +122,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
         "ceiling stereo total 3D rotation error {rot_err_deg:.3} deg >= 1.5 deg"
     );
     for (i, &fp) in model.feature_points_m.iter().enumerate() {
-        let p_true_cam = poses.world_se3_cam_ext_left.inverse()
+        let p_true_cam = poses.world_se3_cam_ext_stereo.unwrap().0.inverse()
             * (true_world_se3_part * Point3::from_slice(&fp));
         let depth_err_mm = m_to_mm((meas_ext.feature_depths_m[i] - p_true_cam.z).abs());
         assert!(
@@ -134,7 +134,9 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     // Also verify WristStereo recovers the same elevated/tilted pose cleanly.
     let eih_rig_true = truth.stereo_eih.as_ref().unwrap();
     let eih_rig_assumed = assumed.stereo_eih.as_ref().unwrap();
-    let (assumed_eih_l, _) = cell.assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q);
+    let (assumed_eih_l, _) = cell
+        .assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q)
+        .unwrap();
     let cache_eih_l =
         RayCache::build(&eih_rig_true.left.params, eih_rig_true.left.resolution).unwrap();
     let cache_eih_r =
@@ -142,7 +144,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     let img_eih_l = render_planar_image(
         &cache_eih_l,
         cell.render_context(),
-        &poses.world_se3_cam_eih_left,
+        &poses.world_se3_cam_eih_stereo.unwrap().0,
         &true_world_se3_part,
         &shape,
         &render_cfg,
@@ -151,7 +153,7 @@ fn stereo_part_pose_recovers_elevated_and_tilted_part_without_table_assumption()
     let img_eih_r = render_planar_image(
         &cache_eih_r,
         cell.render_context(),
-        &poses.world_se3_cam_eih_right,
+        &poses.world_se3_cam_eih_stereo.unwrap().1,
         &true_world_se3_part,
         &shape,
         &render_cfg,
@@ -184,7 +186,9 @@ fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
     let assumed = cell.assumed_calibration().inner();
     let eih_true = truth.stereo_eih.as_ref().unwrap();
     let eih_assumed = assumed.stereo_eih.as_ref().unwrap();
-    let (assumed_eih_l, _) = cell.assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q);
+    let (assumed_eih_l, _) = cell
+        .assumed_world_se3_cam_eih_stereo(&DEFAULT_INITIAL_Q)
+        .unwrap();
 
     // On `Plate(90, 70)`, `s = 0` starts at the `+X` boundary (`x_obj = +45 mm, y_obj = 0`).
     // Shift the plate so `[+45, 0]` sits directly under the Left eye in the table plane,
@@ -205,7 +209,7 @@ fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
     )
     .unwrap();
     let cam_l_in_table = poses.world_se3_table.inverse()
-        * Point3::from(poses.world_se3_cam_eih_left.translation.vector);
+        * Point3::from(poses.world_se3_cam_eih_stereo.unwrap().0.translation.vector);
     let world_se3_obj = poses.world_se3_table
         * Isometry3::translation(cam_l_in_table.x - 0.045, cam_l_in_table.y, 0.0);
 
@@ -225,7 +229,7 @@ fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
     let img_l = render_planar_image(
         &cache_l,
         cell.render_context(),
-        &poses.world_se3_cam_eih_left,
+        &poses.world_se3_cam_eih_stereo.unwrap().0,
         &world_se3_obj,
         &shape,
         &render_cfg,
@@ -234,7 +238,7 @@ fn stereo_edge_tracker_falls_back_to_clean_eye_under_directional_glare() {
     let img_r = render_planar_image(
         &cache_r,
         cell.render_context(),
-        &poses.world_se3_cam_eih_right,
+        &poses.world_se3_cam_eih_stereo.unwrap().1,
         &world_se3_obj,
         &shape,
         &render_cfg,

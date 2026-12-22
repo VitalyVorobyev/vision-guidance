@@ -1,4 +1,5 @@
-//! UR5e workcell backed by `etendue-scene` and `etendue-kinematics`.
+//! The simulated cell: the true scene and the true and assumed calibration, derived from a cell
+//! file ([`crate::cell`]) and a scenario's deviations.
 
 use std::f64::consts::FRAC_PI_2;
 use std::sync::{Arc, OnceLock};
@@ -7,10 +8,7 @@ use etendue_core::calibration::{
     BrownConrady5, CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
 };
 use etendue_kinematics::RobotModel;
-use etendue_scene::{
-    CameraSpec, CameraTemplate, FrameGraph, FrameRef, FrameSpec, ImageX, RigLayout, RigSpec,
-    RobotManifest, RobotSpec, SCENE_VERSION, SceneSpec,
-};
+use etendue_scene::{CameraTemplate, FrameGraph, FrameRef, ImageX, RigLayout, SceneSpec};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::downward_camera_pose;
@@ -20,13 +18,13 @@ use vg_core::{
 };
 
 use crate::appearance::CellAppearance;
+use crate::cell::{Cell, StereoRole, true_scene};
 use crate::disturbance::{
     CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch,
 };
 use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
 
-const UR5E_URDF: &str = include_str!("../../../assets/robots/ur5e/robot.urdf");
 /// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
 /// built from. Its `visuals` name the per-link meshes (`meshes/<link>.glb`, link frame) that
 /// a viewer may attach to the poses of [`Workcell::link_poses_world`].
@@ -68,27 +66,28 @@ pub struct ExternalCameraOverride {
     pub table_se3_camera: Isometry3<f64>,
 }
 
-/// Resolved UR5e workcell with eye-in-hand camera, external overhead camera,
-/// and worktable frame.
+/// A cell in simulation: its file, the true scene, and the true and the assumed calibration.
 #[derive(Clone)]
 pub struct Workcell {
-    model: RobotModel,
+    cell: Cell,
     scene: SceneSpec,
     frame_graph: FrameGraph,
+    frames: CellFrames,
     true_cal: TrueCalibration,
     assumed_cal: AssumedCalibration,
-    table_centre_world_m: [f64; 3],
-    cam_eih_frame_idx: usize,
-    cam_eih_left_frame_idx: usize,
-    cam_eih_right_frame_idx: usize,
-    cam_ext_frame_idx: usize,
-    cam_ext_left_frame_idx: usize,
-    cam_ext_right_frame_idx: usize,
-    tcp_frame_idx: usize,
-    table_frame_idx: usize,
-    base_frame_idx: usize,
-    appearance: CellAppearance,
     render_ctx: OnceLock<Arc<CellRenderContext>>,
+}
+
+/// Indices in the frame graph of the scene items with a role.
+#[derive(Clone, Copy, Debug)]
+struct CellFrames {
+    base: usize,
+    tcp: usize,
+    table: usize,
+    cam_eih: usize,
+    cam_ext: usize,
+    stereo_eih: Option<[usize; 2]>,
+    stereo_ext: Option<[usize; 2]>,
 }
 
 /// Build standard pinhole + mild Brown-Conrady camera intrinsics for a given resolution.
@@ -226,17 +225,93 @@ pub fn default_assumed_calibration(table_centre_world_m: [f64; 3]) -> Calibratio
     }
 }
 
+/// How the true cell differs from its cell file. The errors of the joint encoders act in the
+/// loop ([`crate::ActuatorLimits::joint_bias_rad`]) and do not change the cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CellDeviations {
+    /// Errors of the wrist camera's and the external camera's mounting.
+    pub cameras: CalibrationMismatch,
+    /// Error of the laser's light sheet.
+    pub laser: LaserCalibrationMismatch,
+    /// Errors within the stereo pairs.
+    pub stereo: StereoCalibrationMismatch,
+}
+
 impl Workcell {
-    /// Load the bundled UR5e model and construct a two-camera planar workcell.
+    /// The simulated cell of `cell`: perception and control get its calibration as the assumed
+    /// one, and `deviations` move the true sensors away from it.
     ///
-    /// The worktable centre in world coordinates is aligned directly under the
-    /// eye-in-hand camera at `DEFAULT_INITIAL_Q` with ~0.35 m nominal stand-off.
+    /// # Errors
+    /// - [`SimError::MissingRole`] when the cell lacks a wrist camera, an external camera or a
+    ///   laser plane;
+    /// - [`SimError::InvalidConfig`] for `force_grazing_incidence`, which changes the assumed
+    ///   calibration and is therefore another cell, not a deviation.
+    pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
+        if deviations.laser.force_grazing_incidence {
+            return Err(SimError::InvalidConfig(
+                "force_grazing_incidence is not a deviation: it changes the assumed laser plane"
+                    .to_owned(),
+            ));
+        }
+        let assumed = cell.assumed_calibration()?;
+        let truth = deviations.cameras.apply_to_true(&assumed);
+        let truth = deviations.laser.apply_to_set(&truth);
+        let truth = deviations.stereo.apply_to_true(&truth);
+        Self::assemble(cell.clone(), assumed, truth)
+    }
+
+    fn assemble(cell: Cell, assumed: CalibrationSet, truth: CalibrationSet) -> Result<Self> {
+        let scene = true_scene(cell.spec(), &assumed, &truth);
+        scene.validate()?;
+        let robot = cell.robot();
+        let graph = FrameGraph::build(&scene, &[robot.links().to_vec()])?;
+        let frame = |id: &str| {
+            graph
+                .index_of(id)
+                .ok_or_else(|| SimError::InvalidConfig(format!("no frame `{id}` in the cell")))
+        };
+        let roles = &cell.spec().roles;
+        let camera = |role: &Option<String>, name| {
+            frame(role.as_deref().ok_or(SimError::MissingRole(name))?)
+        };
+        let pair = |role: &Option<StereoRole>| {
+            role.as_ref()
+                .map(|s| Ok::<_, SimError>([frame(&s.left)?, frame(&s.right)?]))
+                .transpose()
+        };
+        let link = |name: &str| frame(FrameRef::robot_link(&roles.robot, name).as_str());
+        let frames = CellFrames {
+            base: link(&robot.links()[robot.base_link()])?,
+            tcp: link(&roles.tool)?,
+            table: frame(&roles.table)?,
+            cam_eih: camera(&roles.wrist_camera, "wrist_camera")?,
+            cam_ext: camera(&roles.external_camera, "external_camera")?,
+            stereo_eih: pair(&roles.wrist_stereo)?,
+            stereo_ext: pair(&roles.external_stereo)?,
+        };
+        Ok(Self {
+            cell,
+            scene,
+            frame_graph: graph,
+            frames,
+            true_cal: TrueCalibration::new(truth),
+            assumed_cal: AssumedCalibration::new(assumed),
+            render_ctx: OnceLock::new(),
+        })
+    }
+
+    /// The built-in cell ([`Cell::ur5e_bench`]) with errors of the camera mounting.
+    ///
+    /// # Errors
+    /// As [`Self::from_cell`].
     pub fn new(mismatch: &CalibrationMismatch) -> Result<Self> {
         Self::new_with_laser(mismatch, &LaserCalibrationMismatch::default())
     }
 
-    /// Load the bundled UR5e model and construct a two-camera planar workcell with
-    /// independent hand-eye AND laser-plane calibration mismatches.
+    /// [`Self::new`] with an error of the laser plane.
+    ///
+    /// # Errors
+    /// As [`Self::from_cell`].
     pub fn new_with_laser(
         mismatch: &CalibrationMismatch,
         laser_mismatch: &LaserCalibrationMismatch,
@@ -248,8 +323,10 @@ impl Workcell {
         )
     }
 
-    /// Load the bundled UR5e model and construct the monocular + calibrated stereo workcell
-    /// with independent hand-eye, laser-plane, and stereo extrinsic calibration mismatches.
+    /// [`Self::new_with_laser`] with errors within the stereo pairs.
+    ///
+    /// # Errors
+    /// As [`Self::from_cell`].
     pub fn new_with_calibration(
         mismatch: &CalibrationMismatch,
         laser_mismatch: &LaserCalibrationMismatch,
@@ -258,199 +335,45 @@ impl Workcell {
         Self::new_with_external(mismatch, laser_mismatch, stereo_mismatch, None)
     }
 
-    /// [`Self::new_with_calibration`] with the monocular external camera replaced by
-    /// `external` (a static eye-to-hand camera, G8) before the true and assumed calibration
-    /// sets and the frame graph are derived. The ceiling stereo rig keeps its default pose.
-    /// `None` is exactly [`Self::new_with_calibration`].
+    /// [`Self::new_with_calibration`] with the external camera of the built-in cell replaced by
+    /// `external` ([`Cell::with_external_camera`]). The external stereo pair stays.
+    ///
+    /// # Errors
+    /// As [`Self::from_cell`], and when `external` is not a valid camera.
     pub fn new_with_external(
         mismatch: &CalibrationMismatch,
         laser_mismatch: &LaserCalibrationMismatch,
         stereo_mismatch: &StereoCalibrationMismatch,
         external: Option<&ExternalCameraOverride>,
     ) -> Result<Self> {
-        let manifest: RobotManifest = serde_json::from_str(UR5E_MANIFEST_JSON)?;
-        let model = RobotModel::from_urdf_str(UR5E_URDF, &manifest)?;
-
-        let tcp_at_init = model.tcp_pose(&DEFAULT_INITIAL_Q);
-        // Place table directly below initial TCP at ~0.39 m below tool0 (~0.35 m below cam_eih).
-        let table_centre = [
-            tcp_at_init.translation.vector.x,
-            tcp_at_init.translation.vector.y,
-            tcp_at_init.translation.vector.z - 0.39,
-        ];
-
-        let mut assumed_set = default_assumed_calibration(table_centre);
-        if let Some(ext) = external {
-            assumed_set.external = CameraCalibration {
-                params: ext.params.clone(),
-                resolution: ext.resolution,
-                parent_se3_camera: assumed_set.world_se3_table * ext.table_se3_camera,
-            };
+        let mut cell = Cell::ur5e_bench().clone();
+        if let Some(external) = external {
+            cell = cell.with_external_camera(external)?;
         }
         if laser_mismatch.force_grazing_incidence {
-            assumed_set = laser_mismatch.apply_to_set(&assumed_set);
+            // Another laser mounting, known to the controller as well.
+            let assumed = laser_mismatch.apply_to_set(&cell.assumed_calibration()?);
+            let truth = stereo_mismatch.apply_to_true(&mismatch.apply_to_true(&assumed));
+            return Self::assemble(cell, assumed, truth);
         }
-        let true_set_eih = mismatch.apply_to_true(&assumed_set);
-        let true_set_laser = if laser_mismatch.force_grazing_incidence {
-            true_set_eih
-        } else {
-            laser_mismatch.apply_to_set(&true_set_eih)
+        let deviations = CellDeviations {
+            cameras: *mismatch,
+            laser: *laser_mismatch,
+            stereo: *stereo_mismatch,
         };
-        let true_set = stereo_mismatch.apply_to_true(&true_set_laser);
+        Self::from_cell(&cell, &deviations)
+    }
 
-        let eih_rig = true_set
-            .stereo_eih
-            .as_ref()
-            .expect("default calibration provides wrist stereo rig");
-        let ext_rig = true_set
-            .stereo_ext
-            .as_ref()
-            .expect("default calibration provides ceiling stereo rig");
-        let eih_layout = default_stereo_rig_layout(
-            WRIST_STEREO_BASELINE_M,
-            0.35,
-            eih_rig.left.params.clone(),
-            eih_rig.left.resolution,
-        );
-        let ext_layout = default_stereo_rig_layout(
-            CEILING_STEREO_BASELINE_M,
-            0.72,
-            ext_rig.left.params.clone(),
-            ext_rig.left.resolution,
-        );
-
-        let mut scene = SceneSpec::new();
-        scene.version = SCENE_VERSION;
-        scene.description = Some("vision-guidance UR5e workcell (mono + stereo)".to_owned());
-        scene.robots.push(RobotSpec {
-            id: UR5E_ROBOT_ID.to_owned(),
-            parent: FrameRef::world(),
-            parent_se3_self: Isometry3::identity(),
-            manifest: "assets/robots/ur5e/robot.json".to_owned(),
-            initial_q: Some(DEFAULT_INITIAL_Q.to_vec()),
-            reflectance: None,
-        });
-        scene.frames.push(FrameSpec {
-            id: "table".to_owned(),
-            parent: FrameRef::world(),
-            parent_se3_self: true_set.world_se3_table,
-        });
-        scene.rigs.push(RigSpec {
-            id: "rig_eih".to_owned(),
-            parent: FrameRef::robot_link("ur5e", "tool0"),
-            parent_se3_self: true_set.eye_in_hand.parent_se3_camera,
-            layout: Some(eih_layout),
-        });
-        scene.rigs.push(RigSpec {
-            id: "rig_ext".to_owned(),
-            parent: FrameRef::world(),
-            parent_se3_self: true_set.external.parent_se3_camera,
-            layout: Some(ext_layout),
-        });
-        scene.cameras.push(CameraSpec {
-            id: "cam_eih".to_owned(),
-            parent: FrameRef::robot_link("ur5e", "tool0"),
-            parent_se3_self: true_set.eye_in_hand.parent_se3_camera,
-            params: true_set.eye_in_hand.params.clone(),
-            resolution: true_set.eye_in_hand.resolution,
-            optics: None,
-        });
-        scene.cameras.push(CameraSpec {
-            id: "cam_ext".to_owned(),
-            parent: FrameRef::world(),
-            parent_se3_self: true_set.external.parent_se3_camera,
-            params: true_set.external.params.clone(),
-            resolution: true_set.external.resolution,
-            optics: None,
-        });
-        scene.cameras.push(CameraSpec {
-            id: "rig_eih_cam0".to_owned(),
-            parent: FrameRef::from("rig_eih"),
-            parent_se3_self: true_set.eye_in_hand.parent_se3_camera.inverse()
-                * eih_rig.left.parent_se3_camera,
-            params: eih_rig.left.params.clone(),
-            resolution: eih_rig.left.resolution,
-            optics: None,
-        });
-        scene.cameras.push(CameraSpec {
-            id: "rig_eih_cam1".to_owned(),
-            parent: FrameRef::from("rig_eih"),
-            parent_se3_self: true_set.eye_in_hand.parent_se3_camera.inverse()
-                * eih_rig.right.parent_se3_camera,
-            params: eih_rig.right.params.clone(),
-            resolution: eih_rig.right.resolution,
-            optics: None,
-        });
-        scene.cameras.push(CameraSpec {
-            id: "rig_ext_cam0".to_owned(),
-            parent: FrameRef::from("rig_ext"),
-            parent_se3_self: true_set.external.parent_se3_camera.inverse()
-                * ext_rig.left.parent_se3_camera,
-            params: ext_rig.left.params.clone(),
-            resolution: ext_rig.left.resolution,
-            optics: None,
-        });
-        scene.cameras.push(CameraSpec {
-            id: "rig_ext_cam1".to_owned(),
-            parent: FrameRef::from("rig_ext"),
-            parent_se3_self: true_set.external.parent_se3_camera.inverse()
-                * ext_rig.right.parent_se3_camera,
-            params: ext_rig.right.params.clone(),
-            resolution: ext_rig.right.resolution,
-            optics: None,
-        });
-        scene.validate()?;
-
-        let robot_links = vec![model.links().to_vec()];
-        let frame_graph = FrameGraph::build(&scene, &robot_links)?;
-
-        let cam_eih_frame_idx = frame_graph.index_of("cam_eih").expect("cam_eih in graph");
-        let cam_eih_left_frame_idx = frame_graph
-            .index_of("rig_eih_cam0")
-            .expect("rig_eih_cam0 in graph");
-        let cam_eih_right_frame_idx = frame_graph
-            .index_of("rig_eih_cam1")
-            .expect("rig_eih_cam1 in graph");
-        let cam_ext_frame_idx = frame_graph.index_of("cam_ext").expect("cam_ext in graph");
-        let cam_ext_left_frame_idx = frame_graph
-            .index_of("rig_ext_cam0")
-            .expect("rig_ext_cam0 in graph");
-        let cam_ext_right_frame_idx = frame_graph
-            .index_of("rig_ext_cam1")
-            .expect("rig_ext_cam1 in graph");
-        let tcp_frame_idx = frame_graph
-            .index_of("ur5e/tool0")
-            .expect("ur5e/tool0 in graph");
-        let table_frame_idx = frame_graph.index_of("table").expect("table in graph");
-        let base_frame_idx = frame_graph
-            .index_of("ur5e/base")
-            .expect("ur5e/base in graph");
-
-        Ok(Self {
-            model,
-            scene,
-            frame_graph,
-            true_cal: TrueCalibration::new(true_set),
-            assumed_cal: AssumedCalibration::new(assumed_set),
-            table_centre_world_m: table_centre,
-            cam_eih_frame_idx,
-            cam_eih_left_frame_idx,
-            cam_eih_right_frame_idx,
-            cam_ext_frame_idx,
-            cam_ext_left_frame_idx,
-            cam_ext_right_frame_idx,
-            tcp_frame_idx,
-            table_frame_idx,
-            base_frame_idx,
-            appearance: CellAppearance::default(),
-            render_ctx: OnceLock::new(),
-        })
+    /// The cell file and robot this simulation was built from: assumed values only.
+    #[must_use]
+    pub const fn cell(&self) -> &Cell {
+        &self.cell
     }
 
     /// The cell's appearance: overhead light, tabletop and part material (ADR 0012).
     #[must_use]
     pub const fn appearance(&self) -> &CellAppearance {
-        &self.appearance
+        &self.cell.spec().appearance
     }
 
     /// Scale the eye-in-hand camera's resolution and intrinsics by `factor` in both the true
@@ -500,9 +423,9 @@ impl Workcell {
         self.render_ctx.get_or_init(|| {
             Arc::new(CellRenderContext::new(
                 self.true_cal.inner().world_se3_table,
-                TABLE_TOP_SIZE_M,
-                FLOOR_Z_WORLD_M,
-                self.appearance.clone(),
+                self.cell.spec().table_size_m,
+                self.cell.spec().floor_z_m,
+                self.appearance().clone(),
             ))
         })
     }
@@ -510,10 +433,10 @@ impl Workcell {
     /// Borrow the underlying `etendue_kinematics::RobotModel`.
     #[must_use]
     pub const fn robot(&self) -> &RobotModel {
-        &self.model
+        self.cell.robot()
     }
 
-    /// Borrow the validated `etendue_scene::SceneSpec`.
+    /// The true scene: the cell file's scene with every deviation applied (simulator only).
     #[must_use]
     pub const fn scene(&self) -> &SceneSpec {
         &self.scene
@@ -533,25 +456,30 @@ impl Workcell {
 
     /// Nominal worktable centre in world coordinates (metres).
     #[must_use]
-    pub const fn table_centre_world_m(&self) -> [f64; 3] {
-        self.table_centre_world_m
+    pub fn table_centre_world_m(&self) -> [f64; 3] {
+        self.assumed_cal
+            .inner()
+            .world_se3_table
+            .translation
+            .vector
+            .into()
     }
 
     /// Resolve true world poses at joint state `q`.
     #[must_use]
     pub fn resolve_true_poses(&self, q: &[f64]) -> ResolvedCellPoses {
-        let link_poses = self.model.link_poses(q);
+        let link_poses = self.robot().link_poses(q);
         let world_frames = self.frame_graph.resolve(|_, link_idx| link_poses[link_idx]);
+        let f = &self.frames;
+        let pair = |p: Option<[usize; 2]>| p.map(|[l, r]| (world_frames[l], world_frames[r]));
         ResolvedCellPoses {
-            world_se3_base: world_frames[self.base_frame_idx],
-            world_se3_tcp: world_frames[self.tcp_frame_idx],
-            world_se3_cam_eih: world_frames[self.cam_eih_frame_idx],
-            world_se3_cam_eih_left: world_frames[self.cam_eih_left_frame_idx],
-            world_se3_cam_eih_right: world_frames[self.cam_eih_right_frame_idx],
-            world_se3_cam_ext: world_frames[self.cam_ext_frame_idx],
-            world_se3_cam_ext_left: world_frames[self.cam_ext_left_frame_idx],
-            world_se3_cam_ext_right: world_frames[self.cam_ext_right_frame_idx],
-            world_se3_table: world_frames[self.table_frame_idx],
+            world_se3_base: world_frames[f.base],
+            world_se3_tcp: world_frames[f.tcp],
+            world_se3_cam_eih: world_frames[f.cam_eih],
+            world_se3_cam_eih_stereo: pair(f.stereo_eih),
+            world_se3_cam_ext: world_frames[f.cam_ext],
+            world_se3_cam_ext_stereo: pair(f.stereo_ext),
+            world_se3_table: world_frames[f.table],
         }
     }
 
@@ -559,44 +487,40 @@ impl Workcell {
     /// and current joint positions `q` (no ground truth leaked!).
     #[must_use]
     pub fn assumed_world_se3_cam_eih(&self, q: &[f64]) -> Isometry3<f64> {
-        let base_se3_tcp = self.model.tcp_pose(q);
+        let base_se3_tcp = self.robot().tcp_pose(q);
         base_se3_tcp * self.assumed_cal.inner().eye_in_hand.parent_se3_camera
     }
 
-    /// Compute assumed wrist stereo `(left, right)` camera poses in world using
-    /// `AssumedCalibration` and joint state `q`.
+    /// Assumed wrist stereo `(left, right)` camera poses in the world at joint state `q`; `None`
+    /// for a cell without the pair.
     #[must_use]
-    pub fn assumed_world_se3_cam_eih_stereo(&self, q: &[f64]) -> (Isometry3<f64>, Isometry3<f64>) {
-        let base_se3_tcp = self.model.tcp_pose(q);
-        if let Some(rig) = &self.assumed_cal.inner().stereo_eih {
-            (
-                base_se3_tcp * rig.left.parent_se3_camera,
-                base_se3_tcp * rig.right.parent_se3_camera,
-            )
-        } else {
-            let p = self.assumed_world_se3_cam_eih(q);
-            (p, p)
-        }
+    pub fn assumed_world_se3_cam_eih_stereo(
+        &self,
+        q: &[f64],
+    ) -> Option<(Isometry3<f64>, Isometry3<f64>)> {
+        let rig = self.assumed_cal.inner().stereo_eih.as_ref()?;
+        let base_se3_tcp = self.robot().tcp_pose(q);
+        Some((
+            base_se3_tcp * rig.left.parent_se3_camera,
+            base_se3_tcp * rig.right.parent_se3_camera,
+        ))
     }
 
-    /// Compute assumed overhead ceiling stereo `(left, right)` camera poses in world.
+    /// Assumed external stereo `(left, right)` camera poses in the world; `None` for a cell
+    /// without the pair.
     #[must_use]
-    pub fn assumed_world_se3_cam_ext_stereo(&self) -> (Isometry3<f64>, Isometry3<f64>) {
-        if let Some(rig) = &self.assumed_cal.inner().stereo_ext {
-            (rig.left.parent_se3_camera, rig.right.parent_se3_camera)
-        } else {
-            let p = self.assumed_cal.inner().external.parent_se3_camera;
-            (p, p)
-        }
+    pub fn assumed_world_se3_cam_ext_stereo(&self) -> Option<(Isometry3<f64>, Isometry3<f64>)> {
+        let rig = self.assumed_cal.inner().stereo_ext.as_ref()?;
+        Some((rig.left.parent_se3_camera, rig.right.parent_se3_camera))
     }
 
-    /// Return all UR5e link poses in world frame for 3D visualization.
+    /// All robot link poses in the world frame, for 3D visualization.
     #[must_use]
     pub fn link_poses_world(&self, q: &[f64]) -> Vec<LinkPose> {
-        self.model
+        self.robot()
             .link_poses(q)
             .into_iter()
-            .zip(self.model.links().iter())
+            .zip(self.robot().links().iter())
             .map(|(iso, name)| LinkPose {
                 name: name.clone(),
                 world_se3_link: iso,
@@ -610,20 +534,16 @@ impl Workcell {
 pub struct ResolvedCellPoses {
     /// Robot base in world (`world_se3_base`).
     pub world_se3_base: Isometry3<f64>,
-    /// Robot TCP (`ur5e/tool0`) in world (`world_se3_tcp`).
+    /// Robot tool link in world (`world_se3_tcp`).
     pub world_se3_tcp: Isometry3<f64>,
     /// True monocular eye-in-hand camera pose in world (`world_se3_cam_eih`).
     pub world_se3_cam_eih: Isometry3<f64>,
-    /// True left wrist stereo camera pose in world (`world_se3_rig_eih_cam0`).
-    pub world_se3_cam_eih_left: Isometry3<f64>,
-    /// True right wrist stereo camera pose in world (`world_se3_rig_eih_cam1`).
-    pub world_se3_cam_eih_right: Isometry3<f64>,
+    /// True wrist stereo `(left, right)` camera poses in world, if the cell has the pair.
+    pub world_se3_cam_eih_stereo: Option<(Isometry3<f64>, Isometry3<f64>)>,
     /// True monocular external overhead camera pose in world (`world_se3_cam_ext`).
     pub world_se3_cam_ext: Isometry3<f64>,
-    /// True left ceiling stereo camera pose in world (`world_se3_rig_ext_cam0`).
-    pub world_se3_cam_ext_left: Isometry3<f64>,
-    /// True right ceiling stereo camera pose in world (`world_se3_rig_ext_cam1`).
-    pub world_se3_cam_ext_right: Isometry3<f64>,
+    /// True external stereo `(left, right)` camera poses in world, if the cell has the pair.
+    pub world_se3_cam_ext_stereo: Option<(Isometry3<f64>, Isometry3<f64>)>,
     /// True worktable pose in world (`world_se3_table`).
     pub world_se3_table: Isometry3<f64>,
 }
@@ -719,21 +639,21 @@ mod tests {
         let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
         let p_table = Point3::from(cell.table_centre_world_m());
 
-        let eih_baseline = (poses.world_se3_cam_eih_right.translation.vector
-            - poses.world_se3_cam_eih_left.translation.vector)
+        let eih_baseline = (poses.world_se3_cam_eih_stereo.unwrap().1.translation.vector
+            - poses.world_se3_cam_eih_stereo.unwrap().0.translation.vector)
             .norm();
-        let ext_baseline = (poses.world_se3_cam_ext_right.translation.vector
-            - poses.world_se3_cam_ext_left.translation.vector)
+        let ext_baseline = (poses.world_se3_cam_ext_stereo.unwrap().1.translation.vector
+            - poses.world_se3_cam_ext_stereo.unwrap().0.translation.vector)
             .norm();
         assert_relative_eq!(eih_baseline, WRIST_STEREO_BASELINE_M, epsilon = 1e-9);
         assert_relative_eq!(ext_baseline, CEILING_STEREO_BASELINE_M, epsilon = 1e-9);
 
         // Both eyes converge tightly on the table centre (x ≈ 0, y ≈ 0 in camera frames).
         for cam in [
-            &poses.world_se3_cam_eih_left,
-            &poses.world_se3_cam_eih_right,
-            &poses.world_se3_cam_ext_left,
-            &poses.world_se3_cam_ext_right,
+            &poses.world_se3_cam_eih_stereo.unwrap().0,
+            &poses.world_se3_cam_eih_stereo.unwrap().1,
+            &poses.world_se3_cam_ext_stereo.unwrap().0,
+            &poses.world_se3_cam_ext_stereo.unwrap().1,
         ] {
             let p_cam = cam.inverse() * p_table;
             assert_relative_eq!(p_cam.x, 0.0, epsilon = 1e-5);
@@ -742,11 +662,11 @@ mod tests {
         }
 
         // Classical stereo ImageX::Common aligns image +Y rows across left and right eyes.
-        let y_eih_l = poses.world_se3_cam_eih_left.rotation * Vector3::y();
-        let y_eih_r = poses.world_se3_cam_eih_right.rotation * Vector3::y();
+        let y_eih_l = poses.world_se3_cam_eih_stereo.unwrap().0.rotation * Vector3::y();
+        let y_eih_r = poses.world_se3_cam_eih_stereo.unwrap().1.rotation * Vector3::y();
         assert_relative_eq!(y_eih_l.dot(&y_eih_r), 1.0, epsilon = 1e-9);
-        let y_ext_l = poses.world_se3_cam_ext_left.rotation * Vector3::y();
-        let y_ext_r = poses.world_se3_cam_ext_right.rotation * Vector3::y();
+        let y_ext_l = poses.world_se3_cam_ext_stereo.unwrap().0.rotation * Vector3::y();
+        let y_ext_r = poses.world_se3_cam_ext_stereo.unwrap().1.rotation * Vector3::y();
         assert_relative_eq!(y_ext_l.dot(&y_ext_r), 1.0, epsilon = 1e-9);
     }
 
@@ -810,7 +730,8 @@ mod tests {
         assert!(t_eih.baseline_m() > WRIST_STEREO_BASELINE_M + 0.0005);
         // True FrameGraph left/right poses match TruthCalibration::stereo_eih.
         let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
-        let rel_poses = poses.world_se3_cam_eih_left.inverse() * poses.world_se3_cam_eih_right;
+        let rel_poses = poses.world_se3_cam_eih_stereo.unwrap().0.inverse()
+            * poses.world_se3_cam_eih_stereo.unwrap().1;
         assert_relative_eq!(
             rel_poses.translation.vector,
             t_eih.left_se3_right.translation.vector,

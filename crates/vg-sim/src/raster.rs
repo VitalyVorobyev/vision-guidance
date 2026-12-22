@@ -1242,7 +1242,7 @@ mod tests {
         let img_l = render_planar_image(
             &cache_l,
             cell.render_context(),
-            &poses.world_se3_cam_eih_left,
+            &poses.world_se3_cam_eih_stereo.unwrap().0,
             &world_se3_obj,
             &shape,
             &cfg,
@@ -1251,7 +1251,7 @@ mod tests {
         let img_r = render_planar_image(
             &cache_r,
             cell.render_context(),
-            &poses.world_se3_cam_eih_right,
+            &poses.world_se3_cam_eih_stereo.unwrap().1,
             &world_se3_obj,
             &shape,
             &cfg,
@@ -1279,8 +1279,8 @@ mod tests {
         let cam_l = CalibrationBridge::to_calib_camera(&stereo_eih.left.params).unwrap();
         let cam_r = CalibrationBridge::to_calib_camera(&stereo_eih.right.params).unwrap();
         let p_obj = Point3::origin();
-        let p_l = poses.world_se3_cam_eih_left.inverse() * (world_se3_obj * p_obj);
-        let p_r = poses.world_se3_cam_eih_right.inverse() * (world_se3_obj * p_obj);
+        let p_l = poses.world_se3_cam_eih_stereo.unwrap().0.inverse() * (world_se3_obj * p_obj);
+        let p_r = poses.world_se3_cam_eih_stereo.unwrap().1.inverse() * (world_se3_obj * p_obj);
         let proj_l = cam_l.project_point(&p_l).unwrap();
         let proj_r = cam_r.project_point(&p_r).unwrap();
         let measured_disp = u_l - u_r;

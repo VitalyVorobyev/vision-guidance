@@ -322,17 +322,22 @@ impl LaserMode {
                 .stereo_ext
                 .as_ref()
                 .context("assumed calibration missing stereo_ext rig")?;
-            let (assumed_ext_left, _) = cell.assumed_world_se3_cam_ext_stereo();
+            let (assumed_ext_left, _) = cell
+                .assumed_world_se3_cam_ext_stereo()
+                .context("the cell has no external stereo pair")?;
+            let (true_left, true_right) = true_poses_0
+                .world_se3_cam_ext_stereo
+                .context("the cell has no external stereo pair")?;
             let img_l = render_surface_stereo_view(
                 &self.surface,
-                &(delta_0_inv * true_poses_0.world_se3_cam_ext_left),
+                &(delta_0_inv * true_left),
                 &true_stereo_ext.left,
                 cfg.render.noise_std_dn,
                 &mut k.rng,
             );
             let img_r = render_surface_stereo_view(
                 &self.surface,
-                &(delta_0_inv * true_poses_0.world_se3_cam_ext_right),
+                &(delta_0_inv * true_right),
                 &true_stereo_ext.right,
                 cfg.render.noise_std_dn,
                 &mut k.rng,

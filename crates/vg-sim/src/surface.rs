@@ -1232,14 +1232,14 @@ mod tests {
         let mut rng_b = DeterministicRng::new(33);
         let img_l = render_surface_stereo_view(
             &surf,
-            &poses.world_se3_cam_eih_left,
+            &poses.world_se3_cam_eih_stereo.unwrap().0,
             &stereo_eih.left,
             1.5,
             &mut rng_a,
         );
         let img_l_dup = render_surface_stereo_view(
             &surf,
-            &poses.world_se3_cam_eih_left,
+            &poses.world_se3_cam_eih_stereo.unwrap().0,
             &stereo_eih.left,
             1.5,
             &mut rng_b,
@@ -1249,7 +1249,7 @@ mod tests {
         let mut rng_r = DeterministicRng::new(33);
         let img_r = render_surface_stereo_view(
             &surf,
-            &poses.world_se3_cam_eih_right,
+            &poses.world_se3_cam_eih_stereo.unwrap().1,
             &stereo_eih.right,
             1.5,
             &mut rng_r,

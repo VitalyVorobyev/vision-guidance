@@ -13,6 +13,19 @@ pub enum SimError {
     #[error("scene validation error: {0}")]
     Scene(#[from] etendue_scene::ValidationError),
 
+    /// A cell file, or the robot it names, cannot be used.
+    #[error("cell file {file}: {error}")]
+    Cell {
+        /// The cell file.
+        file: String,
+        /// Every problem found, each with the path of its field.
+        error: etendue_scene::ValidationError,
+    },
+
+    /// The cell lacks an item that the simulator needs. Nothing takes its place.
+    #[error("the cell file has no `{0}`, which this simulation needs")]
+    MissingRole(&'static str),
+
     /// JSON parsing failure for bundled robot manifest.
     #[error("manifest JSON error: {0}")]
     Json(#[from] serde_json::Error),
