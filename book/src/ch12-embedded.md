@@ -2,7 +2,7 @@
 
 ## The idea
 
-Everything in this book runs on a desktop computer, on images made by the simulator.
+Almost everything in this book runs on a desktop computer, on images made by the simulator.
 A deployed guidance system runs on an embedded computer beside the robot, on images
 from a camera. Two questions separate the one from the other.
 
@@ -16,9 +16,10 @@ from a camera. Two questions separate the one from the other.
    tolerances: a *parity contract*.
 
 The project has a file format for the first and a comparison function for the second.
-**It has nothing else.** No camera image has been recorded, no embedded device has run
-the code, and no device log exists. This chapter is short because there is little to
-report, and it says exactly what the two pieces do.
+**It has nothing else.** No embedded device has run the code, and no device log exists.
+Real photographs have been measured only one at a time (section "Real photographs"
+below), not as a recorded sequence. This chapter is short because there is little to
+report, and it says exactly what the pieces do.
 
 ## A replay dataset
 
@@ -31,6 +32,7 @@ pub struct ReplayDatasetManifest {
     pub schema_version: u32,
     pub dataset_id: String,
     pub fidelity: FidelityTier,
+    pub provenance: Option<ReplayDatasetProvenance>,
     pub assumed_calibration: CalibrationSet,
     pub shape_preset: Option<ShapePreset>,
     pub initial_prior_table_mm: Vec<[f32; 2]>,
@@ -52,6 +54,8 @@ pub struct ReplayFrameEntry {
     pub assumed_world_se3_camera: Isometry3<f64>,
     pub q_at_capture: Vec<f64>,
     pub optional_true_world_se3_object: Option<Isometry3<f64>>,
+    pub optional_true_world_se3_camera: Option<Isometry3<f64>>,
+    pub optional_true_world_se3_tcp: Option<Isometry3<f64>>,
 }
 ```
 
@@ -79,9 +83,9 @@ What replay is and is not:
   log without any check. A manifest can claim any tier.
 - **Errors need truth.** With a true object pose per frame (available for simulated
   data only) the log contains errors against the true shape. Without it, the logged
-  "cross-track error" is the tracker's own measured lateral offset. The log fields
-  named `true_world_se3_tcp` and `true_world_se3_cam` are filled with the *assumed*
-  camera pose in both cases.
+  "cross-track error" is the tracker's own measured lateral offset. Assumed and true
+  camera poses are logged in separate fields, and `has_ground_truth_poses` says whether
+  the true ones came from the dataset; if not, they hold the identity.
 
 ## The parity contract
 
@@ -138,14 +142,18 @@ that the tracker gives the same kind of result on a stored PNG as on an image in
 memory. Since the frames come from the same rasteriser, it says nothing about recorded
 images.
 
-A manifest written this way can be replayed from the command line:
+A manifest can be replayed from the command line:
 
 ```bash
 vg-cli replay-dataset --manifest path/to/manifest.json --out replay.json
 ```
 
-There is no command that writes a dataset; the writer is a library function used by
-the test.
+**Physically rendered frames.** The same 15 poses were also rendered with Blender's path
+tracer (tier C) and are committed in `assets/datasets/e4_tier_c_cycles`. All 15 frames are
+tracked, with a mean measurement error of 0.017 mm, against 0.072 mm on the simulator's
+images of the same poses (15 frames, one trajectory, seed 401). The replayed trajectory is
+the recorded one, so this compares images, not robot behaviour. The test
+`crates/vg-studies/tests/tier_c_replay.rs` repeats it without Blender.
 
 The comparison can be run on any two logs:
 
@@ -164,13 +172,37 @@ checks that small alterations (0.012 mm, 1 mm/s) pass and large ones (an offset 
 0.95 mm, one changed status) fail. It tests the comparison function. It is not a
 comparison between two machines.
 
-For an impression of what a failing comparison looks like, two *different* desktop
-runs can be compared, for example the E4 run with the log of `e4_harsh_photometric`:
-the command reports a maximum difference of the observed offset of 0.147 mm, above the
-0.05 mm tolerance, and exits with a non-zero status. This compares two scenarios, not
-two platforms, and serves only to show the mechanism.
+To see a comparison fail, compare the logs of two different scenarios.
 
 There is no Studio view for this chapter.
+
+## Real photographs
+
+The edge tracker has been run once on real images (tier R): 94 photographs of chessboards,
+taken by cameras on two robot arms, with recorded joint angles and calibration. This is not
+a replay dataset, since the photographs are single views and not a sequence in time. For
+each side of a printed square the tracker's edge is compared with the corners another
+detector found in the same image.
+
+| Median error per image | Arm 1 (64 images) | Arm 2 (30 images) |
+|---|---:|---:|
+| Tracked edge against the reference corners | 0.155 px / 0.216 mm | 0.269 px / 0.168 mm |
+| Edge predicted from the robot pose and calibration alone | 1.883 px / 2.565 mm | 1.469 px / 0.919 mm |
+
+Two lessons carry over to the simulation. The tracker measures a real printed edge to a
+fraction of a pixel with the settings used in this book. And the robot's reported pose
+together with its calibration is wrong by one to three millimetres, an error most presets
+set to zero.
+
+Two of the five checks fixed before the run failed: the stereo pair could not reconstruct
+the board within 1 mm, and the predicted uncertainty did not match the error. In two images
+the tracker also reported a wrong edge as valid, because its search window reached past the
+corner of a square. The board is flat, matte and high in contrast. It is not a workpiece,
+and no robot moved in response to a measurement.
+
+```bash
+vg-cli real-eval        # the committed subset: 8 poses, 15 images of arm 1
+```
 
 ## What would be needed
 
@@ -178,10 +210,7 @@ For the record, the steps between the present state and a parity result, none of
 has been taken:
 
 1. Record images from a real camera with synchronised joint data, with calibration
-   performed on that camera (tier R), or render physically based images (tier C). The
-   project has no recording from such a camera with joint data over time; its real images
-   are single photographs of a calibration board. It has a few offline tier C datasets (Blender Cycles, replayed
-   in tests), none of them from a device camera.
+   performed on that camera (tier R).
 2. Build the perception and control crates for the embedded target and run a replay
    dataset there, writing an `ExperimentLog`.
 3. Compare that log with the desktop log of the same dataset.
@@ -192,8 +221,8 @@ has been taken:
 
 - **No device log exists.** Every statement about embedded behaviour would be
   speculation; the book makes none.
-- **No real image exists** in the repository. The replay path has run only on tier B
-  frames from the simulator's own rasteriser.
+- **No recorded sequence exists.** The replay path has run on simulator frames (tier B)
+  and on Blender renders (tier C), never on images from a real camera.
 - **The comparison covers linear twist only**, with tolerances that were chosen, not
   derived.
 - **Replay is open-loop**, one step per frame, for one task.
@@ -202,8 +231,10 @@ has been taken:
 ## References
 
 No literature is cited for this chapter. Project documents (listed in
-[chapter 15](ch15-references.md)): `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md` (with its
-amendment) and `docs/dev/adr/0008-fidelity-vocabulary.md`.
+[chapter 15](ch15-references.md)): `docs/dev/adr/0007-replay-and-embedded-imx95-contract.md`,
+`docs/dev/adr/0008-fidelity-vocabulary.md`,
+`docs/dev/adr/0019-real-robot-image-evaluation.md` and
+`docs/dev/results/real-robot.md`.
 
 ## Exercises
 
