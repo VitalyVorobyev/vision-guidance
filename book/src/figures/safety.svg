@@ -14,12 +14,13 @@
 <text x="229.0" y="36.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >no payload, status not</text>
 <text x="229.0" y="50.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >usable, or age &gt; max_stale_s</text>
 <line x1="270.0" y1="116.0" x2="192.0" y2="116.0" stroke="#191919" stroke-width="1.6" marker-end="url(#ak)"/>
-<text x="229.0" y="146.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >a usable, fresh</text>
-<text x="229.0" y="160.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >observation arrives</text>
+<text x="229.0" y="146.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >usable observation again,</text>
+<text x="229.0" y="160.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >age &lt;= 0.23 s if it was stale,</text>
+<text x="229.0" y="174.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >after at least 0.03 s</text>
 <line x1="420.0" y1="101.0" x2="498.0" y2="101.0" stroke="#191919" stroke-width="1.6" marker-end="url(#ak)"/>
 <text x="459.0" y="36.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >unhealthy for</text>
 <text x="459.0" y="50.0" font-size="11" fill="#191919" text-anchor="middle" font-weight="normal" >max_dropout_s</text>
-<text x="575.0" y="160.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >no way out: a new</text>
-<text x="575.0" y="174.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >controller must be built</text>
+<text x="575.0" y="160.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >stays stopped until the</text>
+<text x="575.0" y="174.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="normal" >caller resets it</text>
 <text x="40.0" y="226.0" font-size="11" fill="#666666" text-anchor="start" font-weight="normal" >Defaults: max_stale_s = 0.25 s, max_dropout_s = 0.50 s (SafetyConfig). The dropout clock starts at the first unhealthy step.</text>
 </svg>
