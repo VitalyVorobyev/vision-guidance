@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api/client";
+import { ApiRequestError, errorMessages } from "../lib/apiError";
 import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
 
 export type EditorSection = "task" | "scene" | "sensors" | "control" | "json";
@@ -10,6 +11,19 @@ export interface SavedCustomScenario {
   updatedAt: string;
   config: ScenarioConfig;
 }
+
+/**
+ * The server's verdict on the draft on screen. `unavailable`: it could not be asked, or failed
+ * while answering, so nothing is known about the draft.
+ */
+export type ConfigCheck =
+  | { state: "checking" }
+  | { state: "valid" }
+  | { state: "invalid"; messages: string[] }
+  | { state: "unavailable"; messages: string[] };
+
+/** Quiet time after an edit before the draft is sent to the server. */
+export const CHECK_DELAY_MS = 240;
 
 const STORAGE_KEY = "vg-custom-scenarios-v1";
 
@@ -32,148 +46,6 @@ function persistSaved(list: SavedCustomScenario[]): void {
   } catch {
     // Ignore storage quota errors cleanly.
   }
-}
-
-/** Client-side mirror of `ScenarioConfig::validate()` for instant validation feedback. */
-export function validateDraftLocal(cfg: ScenarioConfig): string[] {
-  const errors: string[] = [];
-  if (!Number.isFinite(cfg.dt_s) || cfg.dt_s < 0.001 || cfg.dt_s > 0.1) {
-    errors.push("dt_s must be within [0.001, 0.1] s");
-  }
-  if (!Number.isFinite(cfg.duration_s) || cfg.duration_s < 0.2 || cfg.duration_s > 30) {
-    errors.push("duration_s must be within [0.2, 30.0] s");
-  }
-  if (!Number.isFinite(cfg.timing.camera_fps) || cfg.timing.camera_fps < 0.5 || cfg.timing.camera_fps > 200) {
-    errors.push("timing.camera_fps must be within [0.5, 200] Hz");
-  }
-  if (!Number.isFinite(cfg.timing.delay_s) || cfg.timing.delay_s < 0) {
-    errors.push("timing.delay_s must be >= 0");
-  }
-  if (!Number.isFinite(cfg.timing.jitter_s) || cfg.timing.jitter_s < 0) {
-    errors.push("timing.jitter_s must be >= 0");
-  }
-  if (!Number.isFinite(cfg.timing.pixel_noise_std_px) || cfg.timing.pixel_noise_std_px < 0) {
-    errors.push("timing.pixel_noise_std_px must be >= 0");
-  }
-  if (
-    !Number.isFinite(cfg.timing.random_dropout_prob) ||
-    cfg.timing.random_dropout_prob < 0 ||
-    cfg.timing.random_dropout_prob > 1
-  ) {
-    errors.push("timing.random_dropout_prob must be in [0, 1]");
-  }
-  if (cfg.render_occlusion_window) {
-    const [a, b] = cfg.render_occlusion_window;
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a) {
-      errors.push("render_occlusion_window must satisfy 0 <= start < end");
-    }
-  }
-  for (let i = 0; i < cfg.timing.dropout_windows.length; i++) {
-    const [a, b] = cfg.timing.dropout_windows[i]!;
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a) {
-      errors.push(`timing.dropout_windows[${i}] must satisfy 0 <= start < end`);
-    }
-  }
-  if (
-    !Number.isFinite(cfg.actuator.velocity_scale) ||
-    cfg.actuator.velocity_scale < 0.01 ||
-    cfg.actuator.velocity_scale > 2
-  ) {
-    errors.push("actuator.velocity_scale must be in [0.01, 2.0]");
-  }
-  if (
-    !Number.isFinite(cfg.actuator.accel_scale) ||
-    cfg.actuator.accel_scale < 0.01 ||
-    cfg.actuator.accel_scale > 2
-  ) {
-    errors.push("actuator.accel_scale must be in [0.01, 2.0]");
-  }
-  if (
-    !Number.isFinite(cfg.contour.desired_standoff_m) ||
-    cfg.contour.desired_standoff_m < 0.1 ||
-    cfg.contour.desired_standoff_m > 1.0
-  ) {
-    errors.push("contour.desired_standoff_m must be in [0.10, 1.0] m");
-  }
-  if (cfg.surface_3d) {
-    const s = cfg.surface_3d;
-    if (!Number.isFinite(s.seam_half_length_m) || s.seam_half_length_m <= 0.01) {
-      errors.push("surface_3d.seam_half_length_m must be > 0.01 m");
-    }
-    if (s.kind === "cylindrical_fillet_seam") {
-      if (!Number.isFinite(s.radius_m) || s.radius_m < 0.05 || s.radius_m > 5.0) {
-        errors.push("surface_3d.radius_m must be in [0.05, 5.0] m");
-      }
-      if (Math.abs(s.roll_deg) > 45) {
-        errors.push("surface_3d.roll_deg must be within [-45, 45] deg");
-      }
-    } else {
-      if (Math.abs(s.tilt_x_deg) > 45 || Math.abs(s.tilt_y_deg) > 45) {
-        errors.push("surface_3d tilt angles must be within [-45, 45] deg");
-      }
-    }
-    if (s.kind === "tilted_plane_seam" || s.kind === "cylindrical_fillet_seam") {
-      if (!Number.isFinite(s.groove_depth_m) || s.groove_depth_m < 0 || s.groove_depth_m > 0.03) {
-        errors.push("surface_3d.groove_depth_m must be in [0, 0.03] m");
-      }
-      if (
-        !Number.isFinite(s.groove_half_width_m) ||
-        s.groove_half_width_m < 0.0005 ||
-        s.groove_half_width_m > 0.05
-      ) {
-        errors.push("surface_3d.groove_half_width_m must be in [0.0005, 0.05] m");
-      }
-    } else if (s.kind === "lap_joint_seam") {
-      if (!Number.isFinite(s.step_height_m) || s.step_height_m < 0.001 || s.step_height_m > 0.025) {
-        errors.push("surface_3d.step_height_m must be in [0.001, 0.025] m");
-      }
-    } else if (s.kind === "fillet_corner_seam") {
-      if (!Number.isFinite(s.dihedral_deg) || s.dihedral_deg < 85 || s.dihedral_deg > 155) {
-        errors.push("surface_3d.dihedral_deg must be in [85, 155] deg");
-      }
-    } else if (s.kind === "curved_variable_gap_seam") {
-      if (Math.abs(s.lateral_amp_m) > 0.04) {
-        errors.push("surface_3d.lateral_amp_m must be in [-0.04, 0.04] m");
-      }
-      if (!Number.isFinite(s.lateral_wavelength_m) || s.lateral_wavelength_m < 0.03) {
-        errors.push("surface_3d.lateral_wavelength_m must be >= 0.03 m");
-      }
-    }
-  }
-  if (cfg.laser) {
-    if (cfg.laser.control.tool_lookahead_m < 0 || cfg.laser.control.tool_lookahead_m > 0.08) {
-      errors.push("laser.control.tool_lookahead_m must be in [0, 0.08] m");
-    }
-    if (
-      cfg.laser.hazards.ghost_reflection_strength < 0 ||
-      cfg.laser.hazards.ghost_reflection_strength > 1
-    ) {
-      errors.push("laser.hazards.ghost_reflection_strength must be in [0, 1]");
-    }
-  }
-  const gates: [string, number | null | undefined][] = [
-    ["gate.max_cross_track_rms_mm", cfg.gate.max_cross_track_rms_mm],
-    ["gate.max_final_pos_mm", cfg.gate.max_final_pos_mm],
-    ["gate.max_yaw_rms_deg", cfg.gate.max_yaw_rms_deg],
-    ["gate.max_standoff_rms_mm", cfg.gate.max_standoff_rms_mm],
-  ];
-  for (const [k, v] of gates) {
-    if (v != null && (!Number.isFinite(v) || v <= 0)) {
-      errors.push(`${k} must be > 0`);
-    }
-  }
-  if (cfg.part_elevation_mm != null) {
-    if (!Number.isFinite(cfg.part_elevation_mm) || cfg.part_elevation_mm < -20 || cfg.part_elevation_mm > 150) {
-      errors.push("part_elevation_mm must be in [-20, 150] mm");
-    }
-  }
-  if (cfg.part_tilt_deg != null) {
-    const [r, p] = cfg.part_tilt_deg;
-    if (!Number.isFinite(r) || !Number.isFinite(p) || Math.abs(r) > 25 || Math.abs(p) > 25) {
-      errors.push("part_tilt_deg roll and pitch must be within [-25, 25] deg");
-    }
-  }
-  return errors;
 }
 
 export function slugifyTitle(title: string): string {
@@ -219,11 +91,13 @@ interface EditorState {
   rawJson: string;
   jsonError: string | null;
   loadingConfig: boolean;
+  /** The preset that could not be loaded, and why. */
+  loadError: { slug: string; messages: string[] } | null;
   activeSection: EditorSection;
   savedScenarios: SavedCustomScenario[];
+  /** The scene of the last draft the server accepted. */
   preview: PreviewSceneResponse | null;
-  previewLoading: boolean;
-  previewError: string | null;
+  check: ConfigCheck;
 
   setActiveSection: (s: EditorSection) => void;
   loadPreset: (slug: string) => Promise<void>;
@@ -233,17 +107,26 @@ interface EditorState {
   formatRawJson: () => void;
   saveCurrent: (name?: string) => SavedCustomScenario | null;
   deleteSaved: (id: string) => void;
+  /** Send the draft to the server; its answer is both the verdict (`check`) and the preview. */
   requestPreview: () => Promise<void>;
 }
 
-let previewTimer: ReturnType<typeof setTimeout> | null = null;
-let previewSeq = 0;
+let checkTimer: ReturnType<typeof setTimeout> | null = null;
+let checkSeq = 0;
 
-function schedulePreview(): void {
-  if (previewTimer) clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => {
+/** Forget any pending or running check: its answer is about an older draft. */
+function supersedeCheck(): void {
+  if (checkTimer) clearTimeout(checkTimer);
+  checkTimer = null;
+  checkSeq++;
+}
+
+function scheduleCheck(): void {
+  supersedeCheck();
+  useEditorStore.setState({ check: { state: "checking" } });
+  checkTimer = setTimeout(() => {
     void useEditorStore.getState().requestPreview();
-  }, 240);
+  }, CHECK_DELAY_MS);
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -251,16 +134,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   rawJson: "",
   jsonError: null,
   loadingConfig: false,
+  loadError: null,
   activeSection: "task",
   savedScenarios: loadSavedFromStorage(),
   preview: null,
-  previewLoading: false,
-  previewError: null,
+  check: { state: "checking" },
 
   setActiveSection: (activeSection) => set({ activeSection }),
 
   loadPreset: async (slug) => {
-    set({ loadingConfig: true, previewError: null });
+    set({ loadingConfig: true, loadError: null });
     try {
       const cfg = await api.scenarioConfig(slug);
       set({
@@ -271,10 +154,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       void get().requestPreview();
     } catch (err) {
-      set({
-        loadingConfig: false,
-        previewError: err instanceof Error ? err.message : String(err),
-      });
+      set({ loadingConfig: false, loadError: { slug, messages: errorMessages(err) } });
     }
   },
 
@@ -284,7 +164,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       draft: clone,
       rawJson: JSON.stringify(clone, null, 2),
       jsonError: null,
-      previewError: null,
+      loadError: null,
     });
     void get().requestPreview();
   },
@@ -297,11 +177,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       draft: next,
       rawJson: JSON.stringify(next, null, 2),
       jsonError: null,
+      loadError: null,
     });
-    schedulePreview();
+    scheduleCheck();
   },
 
   setRawJson: (text) => {
+    supersedeCheck();
     set({ rawJson: text });
     try {
       const parsed = JSON.parse(text) as ScenarioConfig;
@@ -310,7 +192,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         return;
       }
       set({ draft: parsed, jsonError: null });
-      schedulePreview();
+      scheduleCheck();
     } catch (err) {
       set({ jsonError: err instanceof Error ? err.message : String(err) });
     }
@@ -354,23 +236,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   requestPreview: async () => {
     const { draft, jsonError } = get();
     if (!draft || jsonError) return;
-    const localErrors = validateDraftLocal(draft);
-    if (localErrors.length > 0) {
-      set({ previewError: localErrors[0] ?? "Invalid configuration", previewLoading: false });
-      return;
-    }
-    const seq = ++previewSeq;
-    set({ previewLoading: true, previewError: null });
+    supersedeCheck();
+    const seq = checkSeq;
+    set({ check: { state: "checking" } });
     try {
       const preview = await api.previewScene(draft);
-      if (seq !== previewSeq) return;
-      set({ preview, previewLoading: false, previewError: null });
+      if (seq !== checkSeq) return;
+      set({ preview, check: { state: "valid" } });
     } catch (err) {
-      if (seq !== previewSeq) return;
-      set({
-        previewLoading: false,
-        previewError: err instanceof Error ? err.message : String(err),
-      });
+      if (seq !== checkSeq) return;
+      const refused = err instanceof ApiRequestError && err.refusesContent;
+      set({ check: { state: refused ? "invalid" : "unavailable", messages: errorMessages(err) } });
     }
   },
 }));
