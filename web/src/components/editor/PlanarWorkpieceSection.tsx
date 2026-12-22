@@ -1,5 +1,5 @@
-import type { SectionProps } from "./shared";
-import { Field, NumberInput, Section } from "@vitavision/ui";
+import { NumberField, type SectionProps } from "./shared";
+import { Section } from "@vitavision/ui";
 import type { ShapePreset } from "../../types/api";
 import { onRadioKeyDown, radioTabStop } from "../../lib/radioKeys";
 import { ShapeThumbnail } from "../WorkpieceGlyph";
@@ -45,40 +45,34 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
         <PartPoseFields draft={draft} update={update} />
         <PartPlaneFields draft={draft} update={update} />
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Contour offset (mm)">
-            <NumberInput
-              value={draft.contour_offset_mm}
-              min={-15}
-              max={15}
-              step={0.5}
-              onValueChange={(v) =>
-                update((c) => ({
-                  ...c,
-                  contour_offset_mm: v,
-                  contour: { ...c.contour, desired_lateral_offset_mm: v },
-                }))
-              }
-            />
-          </Field>
-          <Field label="Start ΔZ (mm)">
-            <NumberInput
-              value={draft.initial_offset_mm_deg[2]}
-              min={-60}
-              max={120}
-              step={5}
-              onValueChange={(v) =>
-                update((c) => ({
-                  ...c,
-                  initial_offset_mm_deg: [
-                    c.initial_offset_mm_deg[0],
-                    c.initial_offset_mm_deg[1],
-                    v,
-                    c.initial_offset_mm_deg[3],
-                  ],
-                }))
-              }
-            />
-          </Field>
+          <NumberField
+            label="Contour offset (mm)"
+            value={draft.contour_offset_mm}
+            step={0.5}
+            onChange={(v) =>
+              update((c) => ({
+                ...c,
+                contour_offset_mm: v,
+                contour: { ...c.contour, desired_lateral_offset_mm: v },
+              }))
+            }
+          />
+          <NumberField
+            label="Start ΔZ (mm)"
+            value={draft.initial_offset_mm_deg[2]}
+            step={5}
+            onChange={(v) =>
+              update((c) => ({
+                ...c,
+                initial_offset_mm_deg: [
+                  c.initial_offset_mm_deg[0],
+                  c.initial_offset_mm_deg[1],
+                  v,
+                  c.initial_offset_mm_deg[3],
+                ],
+              }))
+            }
+          />
         </div>
       </div>
     </Section>

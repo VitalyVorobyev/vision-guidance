@@ -1,11 +1,19 @@
-import { Field, NumberInput, Section, Slider } from "@vitavision/ui";
+import { Section } from "@vitavision/ui";
 import type { LaserRunConfig, Surface3D } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
-import { defaultLaserConfig, type SectionProps } from "./shared";
+import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
 
 export function Surface3DSection({ draft, update }: SectionProps) {
   const surf = draft.surface_3d;
-  if (!surf) return null;
+  if (!surf) {
+    return (
+      <Section title="3D Seam Surface (Laser Triangulation)">
+        <p className="text-[11px] leading-snug text-fg-muted">
+          This configuration names no surface, so the scenario's own is used. Load the preset to edit it.
+        </p>
+      </Section>
+    );
+  }
   const setSurface = (next: Surface3D) => update((c) => ({ ...c, surface_3d: next }));
   const laserCfg = defaultLaserConfig(draft);
   const updateLaser = (fn: (prev: LaserRunConfig) => LaserRunConfig) =>
@@ -84,183 +92,156 @@ export function Surface3DSection({ draft, update }: SectionProps) {
         />
         {surf.kind === "cylindrical_fillet_seam" ? (
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Cylinder radius">
-              <Slider
-                value={surf.radius_m * 1000}
-                min={100}
-                max={600}
-                step={10}
-                readout={`${Math.round(surf.radius_m * 1000)} mm`}
-                onValueChange={(v) => setSurface({ ...surf, radius_m: v / 1000 })}
-              />
-            </Field>
-            <Field label="Roll angle">
-              <Slider
-                value={surf.roll_deg}
-                min={-25}
-                max={25}
-                step={0.5}
-                readout={`${surf.roll_deg.toFixed(1)}°`}
-                onValueChange={(v) => setSurface({ ...surf, roll_deg: v })}
-              />
-            </Field>
+            <RangeField
+              label="Cylinder radius"
+              value={surf.radius_m}
+              scale={1000}
+              min={100}
+              max={600}
+              step={10}
+              unit="mm"
+              onChange={(v) => setSurface({ ...surf, radius_m: v })}
+            />
+            <RangeField
+              label="Roll angle"
+              value={surf.roll_deg}
+              min={-25}
+              max={25}
+              step={0.5}
+              unit="°"
+              onChange={(v) => setSurface({ ...surf, roll_deg: v })}
+            />
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Tilt X (roll)">
-              <Slider
-                value={surf.tilt_x_deg}
-                min={-25}
-                max={25}
-                step={0.5}
-                readout={`${surf.tilt_x_deg.toFixed(1)}°`}
-                onValueChange={(v) => setSurface({ ...surf, tilt_x_deg: v })}
-              />
-            </Field>
-            <Field label="Tilt Y (pitch)">
-              <Slider
-                value={surf.tilt_y_deg}
-                min={-25}
-                max={25}
-                step={0.5}
-                readout={`${surf.tilt_y_deg.toFixed(1)}°`}
-                onValueChange={(v) => setSurface({ ...surf, tilt_y_deg: v })}
-              />
-            </Field>
+            <RangeField
+              label="Tilt X (roll)"
+              value={surf.tilt_x_deg}
+              min={-25}
+              max={25}
+              step={0.5}
+              unit="°"
+              onChange={(v) => setSurface({ ...surf, tilt_x_deg: v })}
+            />
+            <RangeField
+              label="Tilt Y (pitch)"
+              value={surf.tilt_y_deg}
+              min={-25}
+              max={25}
+              step={0.5}
+              unit="°"
+              onChange={(v) => setSurface({ ...surf, tilt_y_deg: v })}
+            />
           </div>
         )}
         <div className="grid grid-cols-3 gap-2">
-          <Field label="Seam ±len (mm)">
-            <NumberInput
-              value={Math.round(surf.seam_half_length_m * 1000)}
-              min={30}
-              max={250}
-              step={5}
-              onValueChange={(v) => setSurface({ ...surf, seam_half_length_m: v / 1000 })}
-            />
-          </Field>
+          <NumberField
+            label="Seam ±len (mm)"
+            value={surf.seam_half_length_m}
+            scale={1000}
+            step={5}
+            onChange={(v) => setSurface({ ...surf, seam_half_length_m: v })}
+          />
           {(surf.kind === "tilted_plane_seam" || surf.kind === "cylindrical_fillet_seam") && (
             <>
-              <Field label="Groove depth (mm)">
-                <NumberInput
-                  value={Number((surf.groove_depth_m * 1000).toFixed(2))}
-                  min={0.5}
-                  max={12}
-                  step={0.2}
-                  onValueChange={(v) => setSurface({ ...surf, groove_depth_m: v / 1000 })}
-                />
-              </Field>
-              <Field label="Half-width (mm)">
-                <NumberInput
-                  value={Number((surf.groove_half_width_m * 1000).toFixed(2))}
-                  min={1}
-                  max={20}
-                  step={0.2}
-                  onValueChange={(v) => setSurface({ ...surf, groove_half_width_m: v / 1000 })}
-                />
-              </Field>
+              <NumberField
+                label="Groove depth (mm)"
+                value={surf.groove_depth_m}
+                scale={1000}
+                step={0.2}
+                onChange={(v) => setSurface({ ...surf, groove_depth_m: v })}
+              />
+              <NumberField
+                label="Half-width (mm)"
+                value={surf.groove_half_width_m}
+                scale={1000}
+                step={0.2}
+                onChange={(v) => setSurface({ ...surf, groove_half_width_m: v })}
+              />
             </>
           )}
           {surf.kind === "lap_joint_seam" && (
-            <Field label="Step height (mm)">
-              <NumberInput
-                value={Number((surf.step_height_m * 1000).toFixed(2))}
-                min={1}
-                max={15}
-                step={0.2}
-                onValueChange={(v) => setSurface({ ...surf, step_height_m: v / 1000 })}
-              />
-            </Field>
+            <NumberField
+              label="Step height (mm)"
+              value={surf.step_height_m}
+              scale={1000}
+              step={0.2}
+              onChange={(v) => setSurface({ ...surf, step_height_m: v })}
+            />
           )}
           {surf.kind === "fillet_corner_seam" && (
-            <Field label="Dihedral (°)">
-              <NumberInput
-                value={Number(surf.dihedral_deg.toFixed(1))}
-                min={85}
-                max={150}
-                step={2}
-                onValueChange={(v) => setSurface({ ...surf, dihedral_deg: v })}
-              />
-            </Field>
+            <NumberField
+              label="Dihedral (°)"
+              value={surf.dihedral_deg}
+              step={2}
+              onChange={(v) => setSurface({ ...surf, dihedral_deg: v })}
+            />
           )}
           {surf.kind === "curved_variable_gap_seam" && (
             <>
-              <Field label="S-amp (mm)">
-                <NumberInput
-                  value={Number((surf.lateral_amp_m * 1000).toFixed(1))}
-                  min={0}
-                  max={30}
-                  step={1}
-                  onValueChange={(v) => setSurface({ ...surf, lateral_amp_m: v / 1000 })}
-                />
-              </Field>
-              <Field label="Max depth (mm)">
-                <NumberInput
-                  value={Number((surf.groove_depth_max_m * 1000).toFixed(2))}
-                  min={1}
-                  max={12}
-                  step={0.2}
-                  onValueChange={(v) => setSurface({ ...surf, groove_depth_max_m: v / 1000 })}
-                />
-              </Field>
+              <NumberField
+                label="S-amp (mm)"
+                value={surf.lateral_amp_m}
+                scale={1000}
+                step={1}
+                onChange={(v) => setSurface({ ...surf, lateral_amp_m: v })}
+              />
+              <NumberField
+                label="Max depth (mm)"
+                value={surf.groove_depth_max_m}
+                scale={1000}
+                step={0.2}
+                onChange={(v) => setSurface({ ...surf, groove_depth_max_m: v })}
+              />
             </>
           )}
         </div>
         <div className="grid grid-cols-3 gap-2 border-t border-line pt-2">
-          <Field label="Panel ΔX (mm)">
-            <NumberInput
-              value={laserCfg.panel_pose_offset_mm_deg[0]}
-              min={-95}
-              max={95}
-              step={5}
-              onValueChange={(v) =>
-                updateLaser((l) => ({
-                  ...l,
-                  panel_pose_offset_mm_deg: [
-                    v,
-                    l.panel_pose_offset_mm_deg[1],
-                    l.panel_pose_offset_mm_deg[2],
-                  ],
-                }))
-              }
-            />
-          </Field>
-          <Field label="Panel ΔY (mm)">
-            <NumberInput
-              value={laserCfg.panel_pose_offset_mm_deg[1]}
-              min={-95}
-              max={95}
-              step={5}
-              onValueChange={(v) =>
-                updateLaser((l) => ({
-                  ...l,
-                  panel_pose_offset_mm_deg: [
-                    l.panel_pose_offset_mm_deg[0],
-                    v,
-                    l.panel_pose_offset_mm_deg[2],
-                  ],
-                }))
-              }
-            />
-          </Field>
-          <Field label="Panel ΔYaw (°)">
-            <NumberInput
-              value={laserCfg.panel_pose_offset_mm_deg[2]}
-              min={-30}
-              max={30}
-              step={2}
-              onValueChange={(v) =>
-                updateLaser((l) => ({
-                  ...l,
-                  panel_pose_offset_mm_deg: [
-                    l.panel_pose_offset_mm_deg[0],
-                    l.panel_pose_offset_mm_deg[1],
-                    v,
-                  ],
-                }))
-              }
-            />
-          </Field>
+          <NumberField
+            label="Panel ΔX (mm)"
+            value={laserCfg.panel_pose_offset_mm_deg[0]}
+            step={5}
+            onChange={(v) =>
+              updateLaser((l) => ({
+                ...l,
+                panel_pose_offset_mm_deg: [
+                  v,
+                  l.panel_pose_offset_mm_deg[1],
+                  l.panel_pose_offset_mm_deg[2],
+                ],
+              }))
+            }
+          />
+          <NumberField
+            label="Panel ΔY (mm)"
+            value={laserCfg.panel_pose_offset_mm_deg[1]}
+            step={5}
+            onChange={(v) =>
+              updateLaser((l) => ({
+                ...l,
+                panel_pose_offset_mm_deg: [
+                  l.panel_pose_offset_mm_deg[0],
+                  v,
+                  l.panel_pose_offset_mm_deg[2],
+                ],
+              }))
+            }
+          />
+          <NumberField
+            label="Panel ΔYaw (°)"
+            value={laserCfg.panel_pose_offset_mm_deg[2]}
+            step={2}
+            onChange={(v) =>
+              updateLaser((l) => ({
+                ...l,
+                panel_pose_offset_mm_deg: [
+                  l.panel_pose_offset_mm_deg[0],
+                  l.panel_pose_offset_mm_deg[1],
+                  v,
+                ],
+              }))
+            }
+          />
         </div>
       </div>
     </Section>

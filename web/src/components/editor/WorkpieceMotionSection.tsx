@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { SectionProps } from "./shared";
-import { Button, Field, NumberInput, Section } from "@vitavision/ui";
+import { NumberField, type SectionProps } from "./shared";
+import { Button, Section } from "@vitavision/ui";
 import { api } from "../../api/client";
 import { errorMessages } from "../../lib/apiError";
 import { PLATFORM_FIELDS, motionChoices, sceneKind } from "../../lib/editorScene";
@@ -31,20 +31,19 @@ function PlatformMotionFields({ motion, update }: { motion: Motion6Dof; update: 
   return (
     <div className="grid grid-cols-3 gap-2">
       {PLATFORM_FIELDS.map(({ key, label, step }) => (
-        <Field key={key} label={label}>
-          <NumberInput
-            // A setting the JSON leaves out: the server uses its default.
-            value={motion[key] ?? null}
-            step={step}
-            onValueChange={(v) =>
-              update((c) =>
-                c.object_motion.type === "rigid6_dof"
-                  ? { ...c, object_motion: { ...c.object_motion, [key]: v } }
-                  : c,
-              )
-            }
-          />
-        </Field>
+        <NumberField
+          key={key}
+          label={label}
+          value={motion[key] ?? null}
+          step={step}
+          onChange={(v) =>
+            update((c) =>
+              c.object_motion.type === "rigid6_dof"
+                ? { ...c, object_motion: { ...c.object_motion, [key]: v } }
+                : c,
+            )
+          }
+        />
       ))}
     </div>
   );
@@ -86,8 +85,8 @@ export function WorkpieceMotionSection({ draft, update }: SectionProps) {
       <div className="flex flex-col gap-3">
         {isObject ? (
           <p className="text-[11px] leading-snug text-fg-muted">
-            The part rides on a platform that drifts, turns, wobbles and heaves; set all to zero for
-            a part at rest.
+            The part rides on a platform that drifts, turns, wobbles and heaves. For a part at rest
+            set these to zero, but keep the rest height.
           </p>
         ) : (
           <ChoiceGroup<MotionType>
@@ -109,149 +108,122 @@ export function WorkpieceMotionSection({ draft, update }: SectionProps) {
         )}
         {draft.object_motion.type === "step_shift" && (
           <div className="grid grid-cols-3 gap-2">
-            <Field label="At (s)">
-              <NumberInput
-                value={draft.object_motion.at_s}
-                min={0}
-                max={draft.duration_s}
-                step={0.1}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "step_shift"
-                      ? { ...c, object_motion: { ...c.object_motion, at_s: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="ΔY (mm)">
-              <NumberInput
-                value={draft.object_motion.delta_y_mm}
-                min={-25}
-                max={25}
-                step={0.5}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "step_shift"
-                      ? { ...c, object_motion: { ...c.object_motion, delta_y_mm: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="ΔYaw (°)">
-              <NumberInput
-                value={draft.object_motion.delta_yaw_deg}
-                min={-25}
-                max={25}
-                step={0.5}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "step_shift"
-                      ? { ...c, object_motion: { ...c.object_motion, delta_yaw_deg: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
+            <NumberField
+              label="At (s)"
+              value={draft.object_motion.at_s}
+              step={0.1}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "step_shift"
+                    ? { ...c, object_motion: { ...c.object_motion, at_s: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="ΔY (mm)"
+              value={draft.object_motion.delta_y_mm}
+              step={0.5}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "step_shift"
+                    ? { ...c, object_motion: { ...c.object_motion, delta_y_mm: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="ΔYaw (°)"
+              value={draft.object_motion.delta_yaw_deg}
+              step={0.5}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "step_shift"
+                    ? { ...c, object_motion: { ...c.object_motion, delta_yaw_deg: v } }
+                    : c,
+                )
+              }
+            />
           </div>
         )}
         {draft.object_motion.type === "constant_velocity" && (
           <div className="grid grid-cols-3 gap-2">
-            <Field label="Vx (mm/s)">
-              <NumberInput
-                value={draft.object_motion.vx_mm_s}
-                min={-40}
-                max={40}
-                step={1}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "constant_velocity"
-                      ? { ...c, object_motion: { ...c.object_motion, vx_mm_s: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="Vy (mm/s)">
-              <NumberInput
-                value={draft.object_motion.vy_mm_s}
-                min={-40}
-                max={40}
-                step={1}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "constant_velocity"
-                      ? { ...c, object_motion: { ...c.object_motion, vy_mm_s: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="ω (°/s)">
-              <NumberInput
-                value={draft.object_motion.omega_deg_s}
-                min={-30}
-                max={30}
-                step={0.5}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "constant_velocity"
-                      ? { ...c, object_motion: { ...c.object_motion, omega_deg_s: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
+            <NumberField
+              label="Vx (mm/s)"
+              value={draft.object_motion.vx_mm_s}
+              step={1}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "constant_velocity"
+                    ? { ...c, object_motion: { ...c.object_motion, vx_mm_s: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="Vy (mm/s)"
+              value={draft.object_motion.vy_mm_s}
+              step={1}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "constant_velocity"
+                    ? { ...c, object_motion: { ...c.object_motion, vy_mm_s: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="ω (°/s)"
+              value={draft.object_motion.omega_deg_s}
+              step={0.5}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "constant_velocity"
+                    ? { ...c, object_motion: { ...c.object_motion, omega_deg_s: v } }
+                    : c,
+                )
+              }
+            />
           </div>
         )}
         {draft.object_motion.type === "sinusoidal" && (
           <div className="grid grid-cols-3 gap-2">
-            <Field label="Amp Y (mm)">
-              <NumberInput
-                value={draft.object_motion.amp_y_mm}
-                min={0}
-                max={25}
-                step={0.5}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "sinusoidal"
-                      ? { ...c, object_motion: { ...c.object_motion, amp_y_mm: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="Freq (Hz)">
-              <NumberInput
-                value={draft.object_motion.freq_hz}
-                min={0.05}
-                max={5}
-                step={0.05}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "sinusoidal"
-                      ? { ...c, object_motion: { ...c.object_motion, freq_hz: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
-            <Field label="Start (s)">
-              <NumberInput
-                value={draft.object_motion.start_s}
-                min={0}
-                max={draft.duration_s}
-                step={0.1}
-                onValueChange={(v) =>
-                  update((c) =>
-                    c.object_motion.type === "sinusoidal"
-                      ? { ...c, object_motion: { ...c.object_motion, start_s: v } }
-                      : c,
-                  )
-                }
-              />
-            </Field>
+            <NumberField
+              label="Amp Y (mm)"
+              value={draft.object_motion.amp_y_mm}
+              step={0.5}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "sinusoidal"
+                    ? { ...c, object_motion: { ...c.object_motion, amp_y_mm: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="Freq (Hz)"
+              value={draft.object_motion.freq_hz}
+              step={0.05}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "sinusoidal"
+                    ? { ...c, object_motion: { ...c.object_motion, freq_hz: v } }
+                    : c,
+                )
+              }
+            />
+            <NumberField
+              label="Start (s)"
+              value={draft.object_motion.start_s}
+              step={0.1}
+              onChange={(v) =>
+                update((c) =>
+                  c.object_motion.type === "sinusoidal"
+                    ? { ...c, object_motion: { ...c.object_motion, start_s: v } }
+                    : c,
+                )
+              }
+            />
           </div>
         )}
       </div>

@@ -1,4 +1,5 @@
-import { NumberInput, Switch, Tooltip } from "@vitavision/ui";
+import { useState } from "react";
+import { Field, NumberInput, Slider, Switch, Tooltip } from "@vitavision/ui";
 import { Info } from "lucide-react";
 import type { LaserRunConfig, ScenarioConfig, StereoCalibrationMismatch } from "../../types/api";
 
@@ -38,36 +39,110 @@ export function TipLabel({ label, tip }: { label: string; tip: string }) {
   );
 }
 
+/** `value` in the field's unit, without the noise of the conversion (0.035 m is 35 mm). */
+function inUnit(value: number, scale: number): number {
+  return Number((value * scale).toPrecision(12));
+}
+
+interface NumberProps {
+  label: string;
+  /** The draft's own value; null when the configuration leaves it out. */
+  value: number | null | undefined;
+  /** Field units per draft unit: 1000 for a length in metres shown in millimetres. */
+  scale?: number;
+  step: number;
+  onChange: (v: number) => void;
+}
+
+/**
+ * A number of the draft. It has no limits: `NumberInput` drops a value outside them without a
+ * word, while the server says which values it refuses and why.
+ */
+export function NumberField({ label, value, scale = 1, step, onChange }: NumberProps) {
+  return (
+    <Field label={label}>
+      <NumberInput
+        value={value == null ? null : inUnit(value, scale)}
+        step={step}
+        onValueChange={(v) => onChange(v / scale)}
+      />
+    </Field>
+  );
+}
+
+/**
+ * A number usually set by dragging. `min` and `max` are only the track's ends: a value outside
+ * them gets a number input, because the slider would draw it at an end and move it there at the
+ * first touch.
+ */
+export function RangeField({
+  label,
+  value,
+  scale = 1,
+  min,
+  max,
+  step,
+  unit,
+  onChange,
+}: NumberProps & { value: number; min: number; max: number; unit: string }) {
+  const shown = inUnit(value, scale);
+  // While the user types, passing through the track's range must not take the field away.
+  const [typing, setTyping] = useState(false);
+  if (typing || shown < min || shown > max) {
+    return (
+      <Field label={unit ? `${label} (${unit})` : label}>
+        <NumberInput
+          value={shown}
+          step={step}
+          onFocus={() => setTyping(true)}
+          onBlur={() => setTyping(false)}
+          onValueChange={(v) => onChange(v / scale)}
+        />
+      </Field>
+    );
+  }
+  return (
+    <Field label={label}>
+      <Slider
+        value={shown}
+        min={min}
+        max={max}
+        step={step}
+        readout={unit === "°" || unit === "%" ? `${shown}${unit}` : `${shown} ${unit}`.trim()}
+        onValueChange={(v) => onChange(v / scale)}
+      />
+    </Field>
+  );
+}
+
 export function OptionalNumberField({
   label,
   value,
-  step = 0.1,
-  min = 0.05,
-  max = 50,
+  step,
+  start,
   onChange,
   tip,
 }: {
   label: string;
   value: number | null | undefined;
-  step?: number;
-  min?: number;
-  max?: number;
+  step: number;
+  /** The value it gets when switched on. */
+  start: number;
   onChange: (v: number | null) => void;
   tip?: string;
 }) {
-  const enabled = value != null;
   return (
     <div className="flex items-center justify-between gap-2 rounded-control border border-line bg-ground/40 px-2 py-1.5">
       <div className="flex items-center gap-1.5 text-xs text-fg">
         <Switch
-          checked={enabled}
-          onCheckedChange={(on) => onChange(on ? Math.max(min, min + step) : null)}
+          checked={value != null}
+          onCheckedChange={(on) => onChange(on ? start : null)}
           label={tip ? <TipLabel label={label} tip={tip} /> : label}
         />
       </div>
-      {enabled ? (
+      {value != null ? (
         <div className="w-24">
-          <NumberInput value={value!} min={min} max={max} step={step} onValueChange={onChange} />
+          <NumberInput aria-label={label} value={value} step={step} onValueChange={onChange} />
         </div>
       ) : (
         <span className="font-mono text-[11px] text-fg-muted">off</span>
