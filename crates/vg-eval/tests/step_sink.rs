@@ -3,7 +3,7 @@
 use std::ops::ControlFlow;
 
 use serde_json::Value;
-use vg_core::{StepRecord, StereoRigMode};
+use vg_core::{ControllerStatus, RecoveryEventKind, StepRecord, StereoRigMode};
 use vg_eval::{
     CapturedEihFrame, RunCancelled, RunOptions, ScenarioConfig, ScenarioId, StepSink,
     run_scenario_with,
@@ -78,8 +78,8 @@ fn a_step_sink_sees_every_step_and_leaves_the_log_unchanged() {
     }
 }
 
-/// Every runner family, and every stereo rig of the families that read one: the log is the
-/// same without a sink, with a frame sink and with a step sink.
+/// Every runner family, every stereo rig of the families that read one, and the stages that act
+/// late or once: the log is the same without a sink, with a frame sink and with a step sink.
 #[test]
 fn watching_a_run_never_changes_it() {
     let mut cases = vec![
@@ -92,6 +92,30 @@ fn watching_a_run_never_changes_it() {
         short(ScenarioId::G7DomeConveyorWobble, 0.2),
         short(ScenarioId::G8StaticGuide, 0.2),
     ];
+    // Runs long enough for their stage to act, and what the log shows of it.
+    type Reached = fn(&StepRecord) -> bool;
+    let late: [(ScenarioConfig, Reached); 3] = [
+        (
+            // The global relocaliser captures from 0.25 s on and answers at 1.09 s.
+            short(ScenarioId::E3MultirateOcclusionRecovery, 1.2),
+            |s| {
+                s.recovery_event
+                    .as_ref()
+                    .is_some_and(|e| e.kind == RecoveryEventKind::Tier3GlobalProposalRejected)
+            },
+        ),
+        (short(ScenarioId::E5CrossSensorCalibWatchdog, 0.2), |s| {
+            s.command.status == ControllerStatus::Stopped
+        }),
+        (short(ScenarioId::G7ClutterProposals, 0.6), |s| {
+            s.object_pose.as_ref().is_some_and(|o| o.scene.is_some())
+        }),
+    ];
+    for (cfg, reached) in &late {
+        let log = run_scenario_with(cfg, RunOptions::default()).unwrap();
+        assert!(log.steps.iter().any(reached), "{:?} too short", cfg.id);
+        cases.push(cfg.clone());
+    }
     for id in [
         ScenarioId::E4EyeInHandContourFollow,
         ScenarioId::G1PoseReachNominal,
