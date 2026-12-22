@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::wrap_angle_rad;
 use vg_core::{LocalEdgeObservation, ObservationEnvelope, TaskCovariance2D};
 
-use crate::safety::future_stamp_reason;
+use crate::safety::TimeGuard;
 
 const DEG2_TO_RAD2: f64 = (std::f64::consts::PI / 180.0) * (std::f64::consts::PI / 180.0);
 
@@ -72,6 +72,7 @@ pub struct EdgeStateEstimator {
     last_residual_rms_px: f64,
     last_cov: Option<TaskCovariance2D>,
     last_rejected: bool,
+    time: TimeGuard,
     // State: [normal_vel_m_s, omega_rad_s]
     x: SVector<f64, 2>,
     p: SMatrix<f64, 2, 2>,
@@ -94,6 +95,7 @@ impl EdgeStateEstimator {
             last_residual_rms_px: 0.0,
             last_cov: None,
             last_rejected: false,
+            time: TimeGuard::new(),
             x: SVector::zeros(),
             p: SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3])),
         }
@@ -106,6 +108,7 @@ impl EdgeStateEstimator {
         self.last_support = 1.0;
         self.last_residual_rms_px = 0.0;
         self.last_rejected = false;
+        self.time.restart();
         self.x = SVector::zeros();
         self.p = SMatrix::from_diagonal(&SVector::from([1e-4, 1e-3]));
     }
@@ -124,8 +127,9 @@ impl EdgeStateEstimator {
 
     /// Incorporate a fresh `ObservationEnvelope<LocalEdgeObservation>` (if `seq` is unseen
     /// and usable) and predict the compensated state forward to `t_sim`. A frame stamped further
-    /// in the future than [`crate::MAX_CAPTURE_LEAD_S`] is skipped: as the anchor it would never
-    /// grow old.
+    /// in the future than [`crate::MAX_CAPTURE_LEAD_S`] is skipped for good: as the anchor it would
+    /// never grow old. When `t_sim` goes back the anchor is dropped, since it belongs to another
+    /// time base.
     ///
     /// Returns `None` if no observation has ever arrived or the prediction horizon
     /// exceeds `cfg.max_predict_s` (signaling `SafetyMonitor` / caller to hold).
@@ -135,16 +139,17 @@ impl EdgeStateEstimator {
         latest_obs: Option<&ObservationEnvelope<LocalEdgeObservation>>,
         assumed_world_se3_cam_now: &nalgebra::Isometry3<f64>,
     ) -> Option<EstimatedEdgeState> {
+        if self.time.advance(t_sim).is_some() {
+            self.reinitialize();
+            self.time.advance(t_sim);
+        }
         if let Some(env) = latest_obs
             && env.status.is_usable()
             && let Some(obs) = env.payload.as_ref()
             && self.last_seq != Some(env.seq)
+            && self.time.refusal(t_sim, env).is_none()
         {
-            if future_stamp_reason(t_sim, env.capture_time_s).is_none() {
-                self.update_with_measurement(env, obs);
-            } else {
-                self.last_seq = Some(env.seq);
-            }
+            self.update_with_measurement(env, obs);
         }
 
         let t_cap = self.last_cap_s?;
@@ -555,5 +560,29 @@ mod tests {
         let est = filter.step(0.02, Some(&env), &cam_pose).unwrap();
         assert!((est.observation.support - 0.58).abs() < 1e-9);
         assert!((est.observation.residual_rms_px - 2.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_refused_frame_never_becomes_the_anchor() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam = Isometry3::identity();
+        let ahead = make_env(1, 0.05, [0.0; 3], 0.0);
+        for t in [0.0, 0.01, 0.02, 0.05, 0.1] {
+            assert!(filter.step(t, Some(&ahead), &cam).is_none(), "t = {t}");
+        }
+    }
+
+    #[test]
+    fn a_clock_that_jumps_back_drops_the_anchor() {
+        let mut filter = EdgeStateEstimator::new(EdgeFilterConfig::default());
+        let cam = Isometry3::identity();
+        let env = make_env(1, 5.0, [0.0; 3], 0.0);
+        assert!(filter.step(5.02, Some(&env), &cam).is_some());
+        // No backward extrapolation, neither far back nor within the horizon.
+        assert!(filter.step(4.0, None, &cam).is_none());
+        assert!(filter.step(4.01, None, &cam).is_none());
+        // It starts again from a frame of the new time base.
+        let env = make_env(2, 4.02, [0.0; 3], 0.0);
+        assert!(filter.step(4.03, Some(&env), &cam).is_some());
     }
 }

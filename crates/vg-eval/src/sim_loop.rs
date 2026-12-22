@@ -155,15 +155,14 @@ fn interpolate_q_history(
     fallback.to_vec()
 }
 
-/// Whether the controllers accept the age of a frame stamped `stamp_s` at `t_sim`: at most
-/// `max_stale_s` old, and at most [`MAX_CAPTURE_LEAD_S`] ahead of the control clock.
-pub(crate) fn age_is_accepted(t_sim: f64, stamp_s: f64, max_stale_s: f64) -> bool {
-    let age_s = t_sim - stamp_s;
-    age_s <= max_stale_s + 1e-9 && age_s >= -MAX_CAPTURE_LEAD_S - 1e-9
+/// Whether a frame stamped `stamp_s` and first seen at `t_sim` is one that the controllers
+/// refuse: its stamp is more than [`MAX_CAPTURE_LEAD_S`] ahead of the control clock.
+pub(crate) fn is_from_future(t_sim: f64, stamp_s: f64) -> bool {
+    stamp_s - t_sim > MAX_CAPTURE_LEAD_S + 1e-9
 }
 
-/// Observation status as the controller sees it at `t_sim`: a usable observation whose age it
-/// does not accept ([`age_is_accepted`]) is reported [`ObservationStatus::Stale`].
+/// Observation status as the controller sees it at `t_sim`: a usable observation older than
+/// `max_stale_s` or from the future ([`is_from_future`]) is reported [`ObservationStatus::Stale`].
 pub(crate) fn effective_obs_status<T>(
     t_sim: f64,
     env: &ObservationEnvelope<T>,
@@ -171,10 +170,12 @@ pub(crate) fn effective_obs_status<T>(
 ) -> ObservationStatus {
     if !env.status.is_usable() {
         env.status
-    } else if age_is_accepted(t_sim, env.capture_time_s, max_stale_s) {
-        env.status
-    } else {
+    } else if (t_sim - env.capture_time_s) > max_stale_s + 1e-9
+        || is_from_future(t_sim, env.capture_time_s)
+    {
         ObservationStatus::Stale
+    } else {
+        env.status
     }
 }
 
@@ -276,6 +277,9 @@ impl<T> Capture<T> {
 pub(crate) struct ObsChannel<T> {
     queue: ObservationQueue<T>,
     latest: Option<ObservationEnvelope<T>>,
+    /// `latest` was delivered with a time stamp too far ahead of the control clock. The
+    /// controllers refuse such a frame for good, also when its lead has shrunk.
+    latest_from_future: bool,
 }
 
 impl<T: Clone> ObsChannel<T> {
@@ -284,6 +288,7 @@ impl<T: Clone> ObsChannel<T> {
         Self {
             queue: ObservationQueue::new(),
             latest: None,
+            latest_from_future: false,
         }
     }
 
@@ -315,6 +320,7 @@ impl<T: Clone> ObsChannel<T> {
     /// Deliver the next observation that has arrived by `t_sim` into [`Self::latest`].
     pub(crate) fn poll(&mut self, t_sim: f64) {
         if let Some(env) = self.queue.poll_ready(t_sim) {
+            self.latest_from_future = is_from_future(t_sim, env.capture_time_s);
             self.latest = Some(env);
         }
     }
@@ -322,6 +328,15 @@ impl<T: Clone> ObsChannel<T> {
     /// The latest delivered observation.
     pub(crate) const fn latest(&self) -> Option<&ObservationEnvelope<T>> {
         self.latest.as_ref()
+    }
+
+    /// [`base_summary`] of the latest delivered observation.
+    pub(crate) fn summary(&self, t_sim: f64, max_stale_s: f64) -> ObservationSummary {
+        let mut summary = base_summary(t_sim, self.latest(), max_stale_s);
+        if self.latest_from_future && summary.status.is_usable() {
+            summary.status = ObservationStatus::Stale;
+        }
+        summary
     }
 }
 

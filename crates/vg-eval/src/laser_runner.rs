@@ -27,8 +27,7 @@ use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
-    solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
 
@@ -473,7 +472,7 @@ impl LaserMode {
         t_sim: f64,
     ) -> (ObservationSummary, Option<f64>) {
         let latest = self.channel.latest();
-        let mut summary = base_summary(t_sim, latest, cfg.contour.safety.max_stale_s);
+        let mut summary = self.channel.summary(t_sim, cfg.contour.safety.max_stale_s);
         let Some(env) = latest else {
             return (summary, None);
         };

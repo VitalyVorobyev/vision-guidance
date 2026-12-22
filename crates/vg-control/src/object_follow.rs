@@ -29,7 +29,7 @@ use vg_core::{
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
-use crate::safety::future_stamp_reason;
+use crate::safety::TimeGuard;
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -129,6 +129,7 @@ pub struct ObjectFollowController {
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
     stopped: Option<String>,
+    time: TimeGuard,
     info: ObjectFollowStepInfo,
 }
 
@@ -146,6 +147,7 @@ impl ObjectFollowController {
             goal_symmetry: None,
             acquiring_since_s: None,
             stopped: None,
+            time: TimeGuard::new(),
             info: ObjectFollowStepInfo::default(),
         }
     }
@@ -157,6 +159,7 @@ impl ObjectFollowController {
         self.goal_symmetry = None;
         self.acquiring_since_s = None;
         self.stopped = None;
+        self.time.restart();
         self.info = ObjectFollowStepInfo::default();
     }
 
@@ -176,6 +179,7 @@ impl ObjectFollowController {
         &mut self,
         t_sim: f64,
         env: &ObservationEnvelope<ObjectPoseObservation>,
+        refused: bool,
     ) -> Option<Se3UpdateOutcome> {
         if self.last_seq == Some(env.seq) {
             return None;
@@ -187,6 +191,9 @@ impl ObjectFollowController {
         let obs = env.payload.as_ref()?;
         if !obs.track_state.is_usable() {
             return None;
+        }
+        if refused {
+            return Some(Se3UpdateOutcome::FutureStamp);
         }
         let world_se3_cam = env.assumed_world_se3_camera_at_capture;
         let mut cov = covariance_camera_to_world(&obs.covariance, &world_se3_cam.rotation);
@@ -237,8 +244,15 @@ impl ObjectFollowController {
         if let Some(reason) = self.stopped.clone() {
             return self.hold(dof, ControllerStatus::Stopped, &reason);
         }
-        self.info.update = latest.and_then(|env| self.fuse(t_sim, env));
-        let refused = latest.and_then(|env| future_stamp_reason(t_sim, env.capture_time_s));
+        if let Some(fault) = self.time.advance(t_sim) {
+            let (status, reason) = (fault.status(self.cfg.max_dropout_s), fault.reason.clone());
+            if status == ControllerStatus::Stopped {
+                self.stopped = Some(reason.clone());
+            }
+            return self.hold(dof, status, &reason);
+        }
+        let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
+        self.info.update = latest.and_then(|env| self.fuse(t_sim, env, refused.is_some()));
         if matches!(
             self.info.update,
             Some(Se3UpdateOutcome::Reinitialized { .. })
@@ -249,7 +263,10 @@ impl ObjectFollowController {
         let Some(last_update) = self.filter.last_update_s() else {
             let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
             if waited > self.cfg.max_dropout_s {
-                let reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
+                let mut reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
+                if let Some(r) = refused {
+                    reason = format!("{reason}: {r}");
+                }
                 self.stopped = Some(reason.clone());
                 return self.hold(dof, ControllerStatus::Stopped, &reason);
             }
@@ -259,7 +276,7 @@ impl ObjectFollowController {
             );
             return self.hold(dof, ControllerStatus::Hold, &reason);
         };
-        // Negative only within the clock tolerance: the filter refuses later stamps.
+        // Negative only within the clock tolerance: later stamps are refused.
         let coast = (t_sim - last_update).max(0.0);
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
@@ -710,5 +727,45 @@ mod tests {
         ctl.reset();
         let cmd = ctl.step(52.0, &robot, &q, &assumed, None);
         assert_eq!(cmd.status, ControllerStatus::Hold);
+    }
+
+    #[test]
+    fn a_camera_clock_ahead_beyond_the_tolerance_latches_a_stop() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        for offset_s in [0.05, 0.06, 0.08, 0.10] {
+            let mut ctl = follower();
+            for i in 0..=110_u32 {
+                let env = wrist_env(u64::from(i / 5), f64::from(i / 5) * 0.05 + offset_s, cam);
+                let cmd = ctl.step(f64::from(i) * 0.01, &robot, &q, &assumed, Some(&env));
+                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0));
+                // The default dropout limit is 1 s.
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i > 100, "offset {offset_s}, step {i}");
+                assert!(cmd.reason.unwrap().contains("ahead"), "step {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_control_clock_that_jumps_back_holds_and_then_stops() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut ctl = follower();
+        let cmd = ctl.step(5.0, &robot, &q, &assumed, Some(&wrist_env(1, 5.0, cam)));
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        for i in 0..=100_u32 {
+            let t = 4.0 + f64::from(i) * 0.01;
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(&wrist_env(2, t, cam)));
+            let stopped = cmd.status == ControllerStatus::Stopped;
+            assert!(stopped || cmd.status == ControllerStatus::Hold, "t = {t}");
+            assert_eq!(stopped, i == 100, "t = {t}");
+            assert!(cmd.reason.unwrap().contains("control clock"));
+        }
+        ctl.reset();
+        let cmd = ctl.step(1.0, &robot, &q, &assumed, Some(&wrist_env(3, 1.0, cam)));
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
     }
 }

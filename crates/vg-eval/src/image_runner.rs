@@ -35,8 +35,8 @@ use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_run};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, age_is_accepted, base_summary,
-    lost_summary, run_loop, solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
+    run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
 
@@ -1046,7 +1046,8 @@ impl ImageMode {
             return Ok(());
         };
         if !(frame.stamp_s >= g_env.capture_time_s - k.cam_period_s
-            && age_is_accepted(t_sim, frame.stamp_s, cfg.contour.safety.max_stale_s))
+            && (t_sim - frame.stamp_s) <= cfg.contour.safety.max_stale_s + 1e-9
+            && !is_from_future(frame.capture_time_s, frame.stamp_s))
         {
             return Ok(());
         }
@@ -1138,7 +1139,7 @@ impl ImageMode {
             );
         }
         let latest = self.edge.latest();
-        let mut summary = base_summary(s.t_sim, latest, cfg.contour.safety.max_stale_s);
+        let mut summary = self.edge.summary(s.t_sim, cfg.contour.safety.max_stale_s);
         let Some(env) = latest else {
             return (summary, None);
         };

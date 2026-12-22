@@ -7,11 +7,13 @@ const STALE_EPS: f64 = 1e-9;
 
 /// Largest lead of a capture time over the control clock that counts as clock jitter (s).
 ///
-/// An exposure cannot be later than the control step that reads it, so a lead means that the
-/// camera and robot clocks disagree, by at least that much. The age of such a frame is
-/// understated by the disagreement, so the limit also bounds how far a frame can exceed
-/// `max_stale_s` unnoticed. 40 ms is one frame period of a 25 Hz camera and covers the 30 ms
-/// camera clock offset of the simulated clock-error runs.
+/// An exposure cannot be later than the control step that first reads it, so a lead shows that
+/// the camera clock is ahead of the robot clock. The lead is the clock offset **minus the
+/// latency** of the frame: an offset smaller than the latency plus this limit stays hidden, and
+/// the frame then looks younger than it is by that offset. Time stamps alone cannot show it.
+/// `max_stale_s` therefore limits the true age only when the clocks are synchronised.
+/// 40 ms is one frame period of a 25 Hz camera and covers the 30 ms camera clock offset of the
+/// simulated clock-error runs.
 pub const MAX_CAPTURE_LEAD_S: f64 = 0.04;
 
 /// Why an exposure stamped `capture_time_s` cannot be used at `t_now_s`, when its stamp lies
@@ -25,6 +27,85 @@ pub(crate) fn future_stamp_reason(t_now_s: f64, capture_time_s: f64) -> Option<S
             MAX_CAPTURE_LEAD_S * 1000.0
         )
     })
+}
+
+/// A control clock that went back. Ages, timers and predictions that span the jump mean nothing.
+#[derive(Clone, Debug)]
+pub(crate) struct ClockFault {
+    pub(crate) reason: String,
+    /// Control time that has passed since the jump (s), further jumps back not subtracted.
+    pub(crate) lasted_s: f64,
+}
+
+impl ClockFault {
+    /// `Hold`, and `Stopped` once the fault has lasted `max_dropout_s`.
+    pub(crate) fn status(&self, max_dropout_s: f64) -> ControllerStatus {
+        if self.lasted_s >= max_dropout_s - STALE_EPS {
+            ControllerStatus::Stopped
+        } else {
+            ControllerStatus::Hold
+        }
+    }
+}
+
+/// What a filter or controller needs to remember to judge time. All of them use this one, so
+/// that they refuse the same frames.
+#[derive(Clone, Debug)]
+pub(crate) struct TimeGuard {
+    now_s: Option<f64>,
+    clock_fault: Option<ClockFault>,
+    /// The frame refused last, and why. Frames arrive in sequence, so one is enough.
+    refused: Option<(CameraId, u64, String)>,
+}
+
+impl TimeGuard {
+    pub(crate) const fn new() -> Self {
+        Self {
+            now_s: None,
+            clock_fault: None,
+            refused: None,
+        }
+    }
+
+    /// Take note of the control time. Returns the fault while there is one: a clock that went
+    /// back stays a fault until [`Self::restart`].
+    pub(crate) fn advance(&mut self, t_now_s: f64) -> Option<&ClockFault> {
+        let step_s = self.now_s.map_or(0.0, |last| t_now_s - last);
+        self.now_s = Some(t_now_s);
+        if let Some(fault) = &mut self.clock_fault {
+            fault.lasted_s += step_s.max(0.0);
+        } else if step_s < -STALE_EPS {
+            self.clock_fault = Some(ClockFault {
+                reason: format!("control clock jumped back by {:.1} ms", -step_s * 1000.0),
+                lasted_s: 0.0,
+            });
+        }
+        self.clock_fault.as_ref()
+    }
+
+    /// Start in a new time base. A refused frame stays refused.
+    pub(crate) fn restart(&mut self) {
+        self.now_s = None;
+        self.clock_fault = None;
+    }
+
+    /// Why the stamp of `env` cannot be used at `t_now_s` ([`future_stamp_reason`]). The first
+    /// look at a frame decides: its lead shrinks while it waits, but the clocks still disagree.
+    pub(crate) fn refusal<T>(
+        &mut self,
+        t_now_s: f64,
+        env: &ObservationEnvelope<T>,
+    ) -> Option<String> {
+        if let Some((camera, seq, reason)) = &self.refused
+            && *seq == env.seq
+            && *camera == env.camera_id
+        {
+            return Some(reason.clone());
+        }
+        let reason = future_stamp_reason(t_now_s, env.capture_time_s)?;
+        self.refused = Some((env.camera_id.clone(), env.seq, reason.clone()));
+        Some(reason)
+    }
 }
 
 const fn default_stale_clear_margin_s() -> f64 {
@@ -82,6 +163,7 @@ pub struct SafetyMonitor {
     latched_stop_reason: Option<String>,
     has_seen_healthy: bool,
     in_stale_hold: bool,
+    time: TimeGuard,
 }
 
 impl SafetyMonitor {
@@ -94,6 +176,7 @@ impl SafetyMonitor {
             latched_stop_reason: None,
             has_seen_healthy: false,
             in_stale_hold: false,
+            time: TimeGuard::new(),
         }
     }
 
@@ -103,6 +186,7 @@ impl SafetyMonitor {
         self.latched_stop_reason = None;
         self.has_seen_healthy = false;
         self.in_stale_hold = false;
+        self.time.restart();
     }
 
     /// Clear any transient loss timer (used after acquiring initial seam lock-on).
@@ -124,13 +208,29 @@ impl SafetyMonitor {
         self.latched_stop_reason.as_deref()
     }
 
-    /// Whether an exposure at `capture_time_s` is recent enough to act on at `t_sim`
-    /// (`max_stale_s`, without hysteresis). `false` for a non-finite age and for a capture time
-    /// further in the future than [`MAX_CAPTURE_LEAD_S`].
-    #[must_use]
-    pub fn is_fresh(&self, t_sim: f64, capture_time_s: f64) -> bool {
-        t_sim - capture_time_s <= self.cfg.max_stale_s + STALE_EPS
-            && future_stamp_reason(t_sim, capture_time_s).is_none()
+    /// Whether `env` is recent enough to act on at `t_sim` (`max_stale_s`, without hysteresis).
+    /// `false` for a non-finite age and for a frame first seen more than [`MAX_CAPTURE_LEAD_S`]
+    /// before its own capture time.
+    pub fn is_fresh<T>(&mut self, t_sim: f64, env: &ObservationEnvelope<T>) -> bool {
+        self.time.refusal(t_sim, env).is_none()
+            && t_sim - env.capture_time_s <= self.cfg.max_stale_s + STALE_EPS
+    }
+
+    /// Check what does not depend on an observation: a latched stop, and a control clock that
+    /// went back, which holds and latches `Stopped` after `max_dropout_s`. [`Self::check`]
+    /// includes it; a controller that moves without calling that must call this in every step.
+    pub fn check_clock(&mut self, t_sim: f64) -> Result<(), (ControllerStatus, String)> {
+        if let Some(reason) = &self.latched_stop_reason {
+            return Err((ControllerStatus::Stopped, reason.clone()));
+        }
+        let Some(fault) = self.time.advance(t_sim) else {
+            return Ok(());
+        };
+        let (status, reason) = (fault.status(self.cfg.max_dropout_s), fault.reason.clone());
+        if status == ControllerStatus::Stopped {
+            self.latched_stop_reason = Some(reason.clone());
+        }
+        Err((status, reason))
     }
 
     /// Evaluate observation health at `t_sim`.
@@ -154,9 +254,8 @@ impl SafetyMonitor {
         latest: Option<&ObservationEnvelope<T>>,
         defect: impl FnOnce(&ObservationEnvelope<T>) -> Option<String>,
     ) -> Result<ObservationStatus, (ControllerStatus, String)> {
-        if let Some(reason) = &self.latched_stop_reason {
-            return Err((ControllerStatus::Stopped, reason.clone()));
-        }
+        self.check_clock(t_sim)?;
+        let refused = latest.and_then(|env| self.time.refusal(t_sim, env));
 
         let (status, age_s, has_payload) = match latest {
             None => (ObservationStatus::Lost, 0.0, false),
@@ -173,9 +272,7 @@ impl SafetyMonitor {
         } else if latest.is_some_and(|env| !(t_sim - env.capture_time_s).is_finite()) {
             // `NaN.max(0.0)` is 0, so without this an unknown age would count as fresh.
             Some("observation has no finite capture time".to_owned())
-        } else if let Some(reason) =
-            latest.and_then(|env| future_stamp_reason(t_sim, env.capture_time_s))
-        {
+        } else if let Some(reason) = refused {
             Some(reason)
         } else if age_s > self.cfg.max_stale_s + STALE_EPS {
             self.in_stale_hold = true;
@@ -347,7 +444,7 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         // The camera clock runs 10 s ahead of the robot clock: the true age is unknown.
         let ahead = |t: f64| obs(t + 10.0, ObservationStatus::Valid, Some(1));
-        assert!(!mon.is_fresh(0.1, 10.1));
+        assert!(!mon.is_fresh(0.1, &ahead(0.1)));
         let (status, reason) = mon.check(0.1, Some(&ahead(0.1))).unwrap_err();
         assert_eq!(status, ControllerStatus::Hold);
         assert!(reason.contains("ahead"), "{reason}");
@@ -363,7 +460,76 @@ mod tests {
         let mut mon = SafetyMonitor::new(SafetyConfig::default());
         // 30 ms is the camera-to-robot clock offset the simulated clock-error runs use.
         let early = obs(0.13, ObservationStatus::Valid, Some(1));
-        assert!(mon.is_fresh(0.1, 0.13));
+        assert!(mon.is_fresh(0.1, &early));
         assert!(mon.check(0.1, Some(&early)).is_ok());
+    }
+
+    /// Drive `mon` for 1 s at 100 Hz with a 20 Hz camera whose clock is `offset_s` ahead and whose
+    /// frames arrive at once. Returns when it latched the stop, and how often it allowed motion.
+    fn with_clock_offset(offset_s: f64) -> (Option<f64>, usize) {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        let (mut stopped, mut allowed) = (None, 0);
+        for i in 0..100_u32 {
+            let t = f64::from(i) * 0.01;
+            let mut env = obs(
+                f64::from(i / 5) * 0.05 + offset_s,
+                ObservationStatus::Valid,
+                Some(1),
+            );
+            env.seq = u64::from(i / 5);
+            match mon.check(t, Some(&env)) {
+                Ok(_) => allowed += 1,
+                Err((ControllerStatus::Stopped, _)) if stopped.is_none() => stopped = Some(t),
+                Err(_) => {}
+            }
+        }
+        (stopped, allowed)
+    }
+
+    #[test]
+    fn a_refused_frame_is_refused_for_good() {
+        // Each frame is seen five times, and its lead shrinks by 10 ms each time.
+        for offset_s in [0.05, 0.06, 0.08, 0.10] {
+            let (stopped, allowed) = with_clock_offset(offset_s);
+            assert_eq!(allowed, 0, "offset {offset_s}");
+            // The default dropout limit.
+            assert_eq!(stopped, Some(0.5), "offset {offset_s}");
+        }
+        assert_eq!(with_clock_offset(0.03), (None, 100));
+    }
+
+    #[test]
+    fn a_control_clock_that_jumps_back_holds_and_then_stops() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        let good = |seq: u64, t: f64| ObservationEnvelope {
+            seq,
+            ..obs(t, ObservationStatus::Valid, Some(1))
+        };
+        assert!(mon.check(5.0, Some(&good(1, 5.0))).is_ok());
+        // Good frames in the new time base do not help: no age or timer can be trusted.
+        for (i, expected) in [(0, "hold"), (10, "hold"), (49, "hold"), (50, "stop")] {
+            let t = 4.0 + f64::from(i) * 0.01;
+            let (status, reason) = mon.check(t, Some(&good(2, t))).unwrap_err();
+            let stop = status == ControllerStatus::Stopped;
+            assert_eq!(if stop { "stop" } else { "hold" }, expected, "t = {t}");
+            assert!(reason.contains("control clock"), "{reason}");
+        }
+        mon.reset();
+        assert!(mon.check(1.0, Some(&good(3, 1.0))).is_ok());
+    }
+
+    #[test]
+    fn a_control_clock_that_keeps_jumping_back_still_stops() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        let mut last = ControllerStatus::Tracking;
+        for i in 0..200_u32 {
+            // 10 ms forwards, then 10 ms back.
+            let t = 1.0 + 0.01 * f64::from(i % 2);
+            if let Err((status, _)) = mon.check(t, Some(&obs(t, ObservationStatus::Valid, Some(1))))
+            {
+                last = status;
+            }
+        }
+        assert_eq!(last, ControllerStatus::Stopped);
     }
 }

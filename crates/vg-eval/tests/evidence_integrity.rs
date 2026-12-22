@@ -1,7 +1,7 @@
 //! The simulator's truth must not reach what a run is told, and an unmodelled clock error must
 //! act on every runner (`H35`, `H37`).
 
-use vg_core::{Pose2D, WorkpieceLibrary};
+use vg_core::{ControllerStatus, ObservationStatus, Pose2D, WorkpieceLibrary};
 use vg_eval::object_follow::{object_follow_start_q, object_follow_workcell, run_object_follow};
 use vg_eval::pose_reach::run_pose_reach;
 use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
@@ -98,4 +98,47 @@ fn a_clock_offset_acts_on_every_runner() {
     let (sync, late) = (follow(0.0), follow(0.030));
     println!("G7: {sync:.3} -> {late:.3} mm");
     assert_ne!(sync, late);
+}
+
+/// Run `id` without latency and with a camera clock `offset_s` ahead, further than the
+/// controllers accept. The robot must not move, must end in the latched stop, and the log must
+/// not call any frame usable.
+fn assert_stops_without_moving(id: ScenarioId, offset_s: f64) {
+    let mut c = ScenarioConfig::preset(id);
+    c.timing.clock_offset_s = offset_s;
+    c.timing.delay_s = 0.0;
+    c.timing.jitter_s = 0.0;
+    let log = run_scenario(&c).unwrap();
+    for s in &log.steps {
+        let what = format!("{id:?}, offset {offset_s}, t = {}", s.sim_time_s);
+        assert!(
+            matches!(
+                s.command.status,
+                ControllerStatus::Hold | ControllerStatus::Stopped
+            ),
+            "{what}: {:?}",
+            s.command
+        );
+        assert_eq!(s.observation.status, ObservationStatus::Stale, "{what}");
+    }
+    let last = &log.steps.last().unwrap().command;
+    assert_eq!(last.status, ControllerStatus::Stopped, "{id:?}");
+    assert!(last.reason.as_ref().unwrap().contains("ahead"), "{last:?}");
+}
+
+#[test]
+fn a_clock_offset_beyond_the_tolerance_stops_the_run() {
+    for offset_s in [0.05, 0.06, 0.08, 0.10] {
+        assert_stops_without_moving(ScenarioId::E0PbvsConverge, offset_s);
+        assert_stops_without_moving(ScenarioId::E0LineFollowDisturbance, offset_s);
+    }
+}
+
+#[test]
+#[ignore = "renders image runs; slow in debug"]
+fn a_clock_offset_beyond_the_tolerance_stops_an_image_run() {
+    for offset_s in [0.05, 0.06, 0.08, 0.10] {
+        assert_stops_without_moving(ScenarioId::E4EyeInHandContourFollow, offset_s);
+        assert_stops_without_moving(ScenarioId::E5TiltedPlaneLaser, offset_s);
+    }
 }

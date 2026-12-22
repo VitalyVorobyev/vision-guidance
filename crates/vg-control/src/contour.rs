@@ -148,49 +148,39 @@ impl ContourFollowerController {
         let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
         self.last_is_predicted = false;
 
-        // A latched stop outranks everything, including the delay filter's coasting, which skips
-        // `SafetyMonitor::check` while frames are lost.
-        if let Some(reason) = self.safety.latched_stop_reason() {
-            return Ok(DlsVelocityResolver::zero_command(
-                dof,
-                ControllerStatus::Stopped,
-                reason.to_owned(),
-            ));
+        // A latched stop and a clock fault outrank everything, including the delay filter's
+        // coasting, which skips `SafetyMonitor::check` while frames are lost.
+        if let Err((status, reason)) = self.safety.check_clock(t_sim) {
+            return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
         }
 
         let mut obj_ff_vel_world = Vector3::zeros();
         let mut obj_omega_z = 0.0_f64;
 
         let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
-            if let Some(est) = self
+            let est = self
                 .filter
-                .step(t_sim, latest_obs, &assumed_world_se3_cam_now)
+                .step(t_sim, latest_obs, &assumed_world_se3_cam_now);
+            // Without an estimate there is nothing to follow: a frame that the filter did not
+            // take is not used in its place.
+            let unfiltered = est.is_none();
+            let usable = latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some());
+            if (usable || unfiltered)
+                && let Err((status, reason)) = self.safety.check_with(t_sim, latest_obs, |_| {
+                    unfiltered.then(|| "delay filter has no estimate".to_owned())
+                })
             {
-                // Keep SafetyMonitor synchronized when observation is healthy or short-predicted.
-                if latest_obs.is_some_and(|e| e.status.is_usable() && e.payload.is_some()) {
-                    if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
-                        return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
-                    }
-                } else {
-                    self.last_is_predicted = est.is_predicted;
-                }
-                obj_ff_vel_world = Vector3::new(
-                    est.object_normal_vel_world_m_s[0],
-                    est.object_normal_vel_world_m_s[1],
-                    0.0,
-                );
-                obj_omega_z = est.object_omega_rad_s;
-                est.observation
-            } else {
-                if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
-                    return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
-                }
-                let env = latest_obs.expect("safety verified payload exists");
-                env.payload
-                    .as_ref()
-                    .expect("safety verified payload")
-                    .clone()
+                return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
             }
+            let est = est.expect("the check refuses a step without an estimate");
+            self.last_is_predicted = !usable && est.is_predicted;
+            obj_ff_vel_world = Vector3::new(
+                est.object_normal_vel_world_m_s[0],
+                est.object_normal_vel_world_m_s[1],
+                0.0,
+            );
+            obj_omega_z = est.object_omega_rad_s;
+            est.observation
         } else {
             if let Err((status, reason)) = self.safety.check(t_sim, latest_obs) {
                 return Ok(DlsVelocityResolver::zero_command(dof, status, reason));
@@ -529,5 +519,59 @@ mod tests {
         };
         let cmd = ctrl.step(1.0, &robot, &q, &assumed, Some(&lost)).unwrap();
         assert_eq!(cmd.status, ControllerStatus::Stopped, "{:?}", cmd.reason);
+    }
+
+    #[test]
+    fn a_camera_clock_ahead_beyond_the_tolerance_latches_a_stop() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        for (use_delay_filter, offset_s) in [false, true]
+            .into_iter()
+            .flat_map(|f| [0.05, 0.06, 0.08, 0.10].map(|o| (f, o)))
+        {
+            let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+                use_delay_filter,
+                ..ContourControlConfig::default()
+            });
+            for i in 0..=60_u32 {
+                let env = edge_envelope(u64::from(i / 5), f64::from(i / 5) * 0.05 + offset_s);
+                let t = f64::from(i) * 0.01;
+                let cmd = ctrl.step(t, &robot, &q, &assumed, Some(&env)).unwrap();
+                let what = format!("filter {use_delay_filter}, offset {offset_s}, t = {t}");
+                assert!(cmd.joint_vel_rad_s.iter().all(|v| *v == 0.0), "{what}");
+                let stopped = cmd.status == ControllerStatus::Stopped;
+                assert_eq!(stopped, i >= 50, "{what}: {:?}", cmd.reason);
+            }
+        }
+    }
+
+    #[test]
+    fn a_control_clock_that_jumps_back_stops_a_coasting_follower() {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            use_delay_filter: true,
+            ..ContourControlConfig::default()
+        });
+        let env = edge_envelope(1, 5.0);
+        let cmd = ctrl.step(5.0, &robot, &q, &assumed, Some(&env)).unwrap();
+        assert!(cmd.status.is_following());
+        let lost = ObservationEnvelope {
+            seq: 2,
+            status: ObservationStatus::Lost,
+            payload: None,
+            ..env
+        };
+        // Coasting on the filter, then the clock goes back to a time after the last good frame.
+        let cmd = ctrl.step(5.1, &robot, &q, &assumed, Some(&lost)).unwrap();
+        assert!(cmd.status.is_following());
+        for i in 0..=50_u32 {
+            let t = 5.05 + f64::from(i) * 0.01;
+            let cmd = ctrl.step(t, &robot, &q, &assumed, Some(&lost)).unwrap();
+            let stopped = cmd.status == ControllerStatus::Stopped;
+            assert!(stopped || cmd.status == ControllerStatus::Hold, "t = {t}");
+            assert_eq!(stopped, i == 50, "t = {t}");
+            assert!(cmd.reason.unwrap().contains("control clock"));
+        }
     }
 }

@@ -23,8 +23,7 @@ use crate::metrics::{SweepPoint, compute_2d_nees, summarize_run};
 use crate::pose_reach::sample_draw;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
 use crate::sim_loop::{
-    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
-    solve_camera_ik,
+    Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
 use vg_core::Pose2D;
@@ -399,7 +398,7 @@ impl AnalyticalMode {
     ) -> (vg_core::ObservationSummary, Option<f64>) {
         let t_sim = s.t_sim;
         let latest = self.edge.latest();
-        let mut summary = base_summary(t_sim, latest, cfg.contour.safety.max_stale_s);
+        let mut summary = self.edge.summary(t_sim, cfg.contour.safety.max_stale_s);
         let Some(env) = latest else {
             return (summary, None);
         };
@@ -576,10 +575,7 @@ impl LoopMode for AnalyticalMode {
     ) -> Result<StepExtras> {
         let cfg = k.cfg;
         let (mut observation, nees) = if self.law.is_some() {
-            (
-                base_summary(s.t_sim, self.pt.latest(), cfg.pbvs.safety.max_stale_s),
-                None,
-            )
+            (self.pt.summary(s.t_sim, cfg.pbvs.safety.max_stale_s), None)
         } else {
             self.edge_summary(cfg, s)
         };
