@@ -5,6 +5,28 @@ use vg_core::{ControllerStatus, ObservationEnvelope, ObservationStatus};
 
 const STALE_EPS: f64 = 1e-9;
 
+/// Largest lead of a capture time over the control clock that counts as clock jitter (s).
+///
+/// An exposure cannot be later than the control step that reads it, so a lead means that the
+/// camera and robot clocks disagree, by at least that much. The age of such a frame is
+/// understated by the disagreement, so the limit also bounds how far a frame can exceed
+/// `max_stale_s` unnoticed. 40 ms is one frame period of a 25 Hz camera and covers the 30 ms
+/// camera clock offset of the simulated clock-error runs.
+pub const MAX_CAPTURE_LEAD_S: f64 = 0.04;
+
+/// Why an exposure stamped `capture_time_s` cannot be used at `t_now_s`, when its stamp lies
+/// further in the future than [`MAX_CAPTURE_LEAD_S`]. A lead that is not a number is refused too.
+pub(crate) fn future_stamp_reason(t_now_s: f64, capture_time_s: f64) -> Option<String> {
+    let lead_s = capture_time_s - t_now_s;
+    (lead_s.is_nan() || lead_s > MAX_CAPTURE_LEAD_S + STALE_EPS).then(|| {
+        format!(
+            "observation time stamp is {:.1} ms ahead of the control clock (limit {:.1} ms)",
+            lead_s * 1000.0,
+            MAX_CAPTURE_LEAD_S * 1000.0
+        )
+    })
+}
+
 const fn default_stale_clear_margin_s() -> f64 {
     0.02
 }
@@ -90,10 +112,12 @@ impl SafetyMonitor {
     }
 
     /// Whether an exposure at `capture_time_s` is recent enough to act on at `t_sim`
-    /// (`max_stale_s`, without hysteresis). `false` for a non-finite age.
+    /// (`max_stale_s`, without hysteresis). `false` for a non-finite age and for a capture time
+    /// further in the future than [`MAX_CAPTURE_LEAD_S`].
     #[must_use]
     pub fn is_fresh(&self, t_sim: f64, capture_time_s: f64) -> bool {
         t_sim - capture_time_s <= self.cfg.max_stale_s + STALE_EPS
+            && future_stamp_reason(t_sim, capture_time_s).is_none()
     }
 
     /// Evaluate observation health at `t_sim`.
@@ -124,6 +148,10 @@ impl SafetyMonitor {
         } else if latest.is_some_and(|env| !(t_sim - env.capture_time_s).is_finite()) {
             // `NaN.max(0.0)` is 0, so without this an unknown age would count as fresh.
             Some("observation has no finite capture time".to_owned())
+        } else if let Some(reason) =
+            latest.and_then(|env| future_stamp_reason(t_sim, env.capture_time_s))
+        {
+            Some(reason)
         } else if age_s > self.cfg.max_stale_s + STALE_EPS {
             self.in_stale_hold = true;
             Some(format!(
@@ -285,5 +313,30 @@ mod tests {
             mon.check(0.1, Some(&bad)).unwrap_err().0,
             ControllerStatus::Hold
         );
+    }
+
+    #[test]
+    fn a_capture_time_in_the_future_is_not_fresh() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        // The camera clock runs 10 s ahead of the robot clock: the true age is unknown.
+        let ahead = |t: f64| obs(t + 10.0, ObservationStatus::Valid, Some(1));
+        assert!(!mon.is_fresh(0.1, 10.1));
+        let (status, reason) = mon.check(0.1, Some(&ahead(0.1))).unwrap_err();
+        assert_eq!(status, ControllerStatus::Hold);
+        assert!(reason.contains("ahead"), "{reason}");
+        // It escalates like any other loss.
+        assert_eq!(
+            mon.check(0.65, Some(&ahead(0.65))).unwrap_err().0,
+            ControllerStatus::Stopped
+        );
+    }
+
+    #[test]
+    fn clock_jitter_within_the_tolerance_stays_healthy() {
+        let mut mon = SafetyMonitor::new(SafetyConfig::default());
+        // 30 ms is the camera-to-robot clock offset the simulated clock-error runs use.
+        let early = obs(0.13, ObservationStatus::Valid, Some(1));
+        assert!(mon.is_fresh(0.1, 0.13));
+        assert!(mon.check(0.1, Some(&early)).is_ok());
     }
 }

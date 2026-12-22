@@ -28,6 +28,7 @@ use vg_core::{
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::pbvs::cartesian_pose_error_frame;
+use crate::safety::future_stamp_reason;
 use crate::se3_filter::{
     Se3CvFilter, Se3Estimate, Se3FilterConfig, Se3Measurement, Se3UpdateOutcome,
     covariance_camera_to_world,
@@ -167,6 +168,7 @@ impl ObjectFollowController {
 
     fn fuse(
         &mut self,
+        t_sim: f64,
         env: &ObservationEnvelope<ObjectPoseObservation>,
     ) -> Option<Se3UpdateOutcome> {
         if self.last_seq == Some(env.seq) {
@@ -185,11 +187,14 @@ impl ObjectFollowController {
         if obs.track_state == ObjectTrackState::Degraded {
             cov *= self.cfg.degraded_cov_inflation;
         }
-        Some(self.filter.update(&Se3Measurement {
-            capture_time_s: env.capture_time_s,
-            world_se3_object: world_se3_cam * obs.camera_se3_object,
-            covariance: cov,
-        }))
+        Some(self.filter.update(
+            t_sim,
+            &Se3Measurement {
+                capture_time_s: env.capture_time_s,
+                world_se3_object: world_se3_cam * obs.camera_se3_object,
+                covariance: cov,
+            },
+        ))
     }
 
     fn choose_symmetry(&self, est: &Isometry3<f64>, cam_now: &Isometry3<f64>) -> usize {
@@ -226,7 +231,8 @@ impl ObjectFollowController {
         if let Some(reason) = self.stopped.clone() {
             return self.hold(dof, ControllerStatus::Stopped, &reason);
         }
-        self.info.update = latest.and_then(|env| self.fuse(env));
+        self.info.update = latest.and_then(|env| self.fuse(t_sim, env));
+        let refused = latest.and_then(|env| future_stamp_reason(t_sim, env.capture_time_s));
         if matches!(
             self.info.update,
             Some(Se3UpdateOutcome::Reinitialized { .. })
@@ -235,8 +241,13 @@ impl ObjectFollowController {
             self.goal_symmetry = None;
         }
         let Some(last_update) = self.filter.last_update_s() else {
-            return self.hold(dof, ControllerStatus::Hold, "acquiring object");
+            let reason = refused.map_or_else(
+                || "acquiring object".to_owned(),
+                |r| format!("acquiring object: {r}"),
+            );
+            return self.hold(dof, ControllerStatus::Hold, &reason);
         };
+        // Negative only within the clock tolerance: the filter refuses later stamps.
         let coast = (t_sim - last_update).max(0.0);
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
@@ -249,7 +260,11 @@ impl ObjectFollowController {
         };
         self.info.estimate = Some(est);
         if coast > self.cfg.max_coast_s {
-            return self.hold(dof, ControllerStatus::Hold, "coasting limit reached");
+            let reason = refused.map_or_else(
+                || "coasting limit reached".to_owned(),
+                |r| format!("coasting limit reached: {r}"),
+            );
+            return self.hold(dof, ControllerStatus::Hold, &reason);
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
@@ -295,7 +310,7 @@ impl ObjectFollowController {
         );
         let cmd = self
             .resolver
-            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None);
+            .resolve(model, q, tcp_twist, ControllerStatus::Tracking, refused);
         self.govern_fov(model, q, assumed, &est.world_se3_object, &cam_now, cmd)
     }
 
@@ -596,5 +611,72 @@ mod tests {
         let mut wrist = ObjectFollowController::new(ObjectFollowConfig::default(), task(None));
         let _ = wrist.step(0.01, &robot, &q, &assumed, Some(&env));
         assert!(wrist.last_info().pos_err_mm > 10.0);
+    }
+
+    fn wrist_env(
+        seq: u64,
+        t: f64,
+        world_se3_cam: Isometry3<f64>,
+    ) -> ObservationEnvelope<ObjectPoseObservation> {
+        ObservationEnvelope {
+            seq,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: t,
+            arrival_time_s: t,
+            frame_id: "cam_eih".to_owned(),
+            assumed_world_se3_camera_at_capture: world_se3_cam,
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            timings: ObservationTimings::default(),
+            payload: Some(ObjectPoseObservation {
+                object_id: WorkpieceAssetId::DomeFixture.into(),
+                camera_se3_object: goal().inverse(),
+                covariance: nalgebra::Matrix6::zeros(),
+                inlier_ratio: 1.0,
+                residual_px: 0.1,
+                n_samples: 200,
+                symmetry_index: 0,
+                track_state: ObjectTrackState::Tracked,
+            }),
+        }
+    }
+
+    fn follower() -> ObjectFollowController {
+        ObjectFollowController::new(
+            ObjectFollowConfig::default(),
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: Vec::new(),
+                tool0_se3_controlled: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_frame_from_the_future_neither_starts_nor_blocks_the_track() {
+        let robot = robot();
+        let assumed = assumed();
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let mut ctl = follower();
+        // One frame stamped 100 s ahead of the control clock.
+        let cmd = ctl.step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 100.0, cam)));
+        assert_eq!(cmd.status, ControllerStatus::Hold);
+        assert!(cmd.reason.unwrap().contains("ahead"));
+        assert!(!ctl.filter().is_initialized());
+        // The next good frame starts the track.
+        let cmd = ctl.step(0.04, &robot, &q, &assumed, Some(&wrist_env(2, 0.04, cam)));
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        assert_eq!(ctl.last_info().update, Some(Se3UpdateOutcome::Initialized));
+        // A later future stamp is refused as well, and good frames are still fused.
+        let cmd = ctl.step(0.08, &robot, &q, &assumed, Some(&wrist_env(3, 100.0, cam)));
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        assert!(cmd.reason.unwrap().contains("ahead"));
+        let _ = ctl.step(0.12, &robot, &q, &assumed, Some(&wrist_env(4, 0.12, cam)));
+        assert!(matches!(
+            ctl.last_info().update,
+            Some(Se3UpdateOutcome::Accepted { .. })
+        ));
     }
 }

@@ -14,6 +14,8 @@ use nalgebra::{
 use serde::{Deserialize, Serialize};
 use vg_core::ObjectPoseUpdate;
 
+use crate::safety::future_stamp_reason;
+
 type Mat12 = SMatrix<f64, 12, 12>;
 type Mat6x12 = SMatrix<f64, 6, 12>;
 type Vec6 = SVector<f64, 6>;
@@ -93,10 +95,14 @@ pub enum Se3UpdateOutcome {
     },
     /// Capture time earlier than the last fused one: dropped.
     OutOfOrder,
+    /// Capture time further ahead of the control clock than [`crate::MAX_CAPTURE_LEAD_S`]:
+    /// dropped. Taking it would make every later good measurement out of order.
+    FutureStamp,
 }
 
 impl Se3UpdateOutcome {
-    /// The logged kind of this update ([`vg_core::ObjectPoseStep::update`]).
+    /// The logged kind of this update ([`vg_core::ObjectPoseStep::update`]). A future stamp is
+    /// logged as out of order, the other way a capture time can disagree with the clock.
     #[must_use]
     pub const fn kind(self) -> ObjectPoseUpdate {
         match self {
@@ -104,7 +110,7 @@ impl Se3UpdateOutcome {
             Self::Accepted { .. } => ObjectPoseUpdate::Accepted,
             Self::Rejected { .. } => ObjectPoseUpdate::Rejected,
             Self::Reinitialized { .. } => ObjectPoseUpdate::Reinitialized,
-            Self::OutOfOrder => ObjectPoseUpdate::OutOfOrder,
+            Self::OutOfOrder | Self::FutureStamp => ObjectPoseUpdate::OutOfOrder,
         }
     }
 
@@ -115,7 +121,7 @@ impl Se3UpdateOutcome {
             Self::Accepted { nis } | Self::Rejected { nis } | Self::Reinitialized { nis } => {
                 Some(nis)
             }
-            Self::Initialized | Self::OutOfOrder => None,
+            Self::Initialized | Self::OutOfOrder | Self::FutureStamp => None,
         }
     }
 }
@@ -302,11 +308,11 @@ impl Se3CvFilter {
         self.consecutive_rejects = 0;
     }
 
-    /// Fuse one measurement taken at `m.capture_time_s`.
+    /// Fuse one measurement taken at `m.capture_time_s`, with the control clock at `t_now_s`.
     ///
     /// A measurement with a non-finite time, pose or covariance is rejected without touching the
     /// state or the count that leads to a re-initialisation.
-    pub fn update(&mut self, m: &Se3Measurement) -> Se3UpdateOutcome {
+    pub fn update(&mut self, t_now_s: f64, m: &Se3Measurement) -> Se3UpdateOutcome {
         let pose = &m.world_se3_object;
         if !m.capture_time_s.is_finite()
             || !pose.translation.vector.iter().all(|v| v.is_finite())
@@ -314,6 +320,9 @@ impl Se3CvFilter {
             || !m.covariance.iter().all(|v| v.is_finite())
         {
             return Se3UpdateOutcome::Rejected { nis: f64::INFINITY };
+        }
+        if future_stamp_reason(t_now_s, m.capture_time_s).is_some() {
+            return Se3UpdateOutcome::FutureStamp;
         }
         let Some(prev) = self.state else {
             self.initialize(m);
@@ -428,7 +437,7 @@ mod tests {
         let mut f = Se3CvFilter::new(quiet(), &[]);
         for k in 0..200 {
             let t = f64::from(k) * 0.02;
-            f.update(&meas(t, truth(t), 1e-5, 1e-5));
+            f.update(t, &meas(t, truth(t), 1e-5, 1e-5));
         }
         let e = f.predict_to(4.5).unwrap();
         let err = truth(4.5).inverse() * e.world_se3_object;
@@ -467,7 +476,7 @@ mod tests {
                     Translation3::from(tr.translation.vector + dp),
                     so3_exp(&dth) * tr.rotation,
                 );
-                f.update(&meas(t, noisy, sp, sr));
+                f.update(t, &meas(t, noisy, sp, sr));
             }
             let e = f.estimate().unwrap();
             let tr = truth(e.t_s);
@@ -490,7 +499,7 @@ mod tests {
         let mut f = Se3CvFilter::new(quiet(), &[]);
         for k in 0..100 {
             let t = f64::from(k) * 0.02;
-            f.update(&meas(t, truth(t), 1e-5, 1e-5));
+            f.update(t, &meas(t, truth(t), 1e-5, 1e-5));
         }
         let ahead = f.predict_to(2.08).unwrap();
         let err =
@@ -507,17 +516,17 @@ mod tests {
         let mut f = Se3CvFilter::new(quiet(), &[]);
         for k in 0..30 {
             let t = f64::from(k) * 0.033;
-            f.update(&meas(t, truth(t), 0.3e-3, 0.002));
+            f.update(t, &meas(t, truth(t), 0.3e-3, 0.002));
         }
         let t = 30.0 * 0.033;
         let mut bad = truth(t);
         bad.translation.vector.x += 0.020;
         assert!(matches!(
-            f.update(&meas(t, bad, 0.3e-3, 0.002)),
+            f.update(t, &meas(t, bad, 0.3e-3, 0.002)),
             Se3UpdateOutcome::Rejected { .. }
         ));
         assert_eq!(
-            f.update(&meas(0.5, truth(0.5), 0.3e-3, 0.002)),
+            f.update(0.5, &meas(0.5, truth(0.5), 0.3e-3, 0.002)),
             Se3UpdateOutcome::OutOfOrder
         );
         // Persistent disagreement re-initialises.
@@ -526,7 +535,7 @@ mod tests {
                 let tk = t + f64::from(k) * 0.033;
                 let mut b = truth(tk);
                 b.translation.vector.x += 0.020;
-                f.update(&meas(tk, b, 0.3e-3, 0.002))
+                f.update(tk, &meas(tk, b, 0.3e-3, 0.002))
             })
             .collect();
         assert!(matches!(outcomes[0], Se3UpdateOutcome::Rejected { .. }));
@@ -557,7 +566,7 @@ mod tests {
                 // The detector reports an equivalent pose rotated by 90° about object +Z.
                 m *= sym[1];
             }
-            let out = f.update(&meas(t, m, 0.3e-3, 0.003));
+            let out = f.update(t, &meas(t, m, 0.3e-3, 0.003));
             assert!(
                 !matches!(
                     out,
@@ -588,17 +597,23 @@ mod tests {
         bad_cov.covariance[(2, 2)] = f64::NAN;
         for bad in [bad_pose, bad_cov] {
             let mut f = Se3CvFilter::new(quiet(), &[]);
-            assert!(matches!(f.update(&bad), Se3UpdateOutcome::Rejected { .. }));
+            assert!(matches!(
+                f.update(0.0, &bad),
+                Se3UpdateOutcome::Rejected { .. }
+            ));
             assert!(!f.is_initialized());
 
-            f.update(&meas(0.0, truth(0.0), 1e-3, 1e-3));
+            f.update(0.0, &meas(0.0, truth(0.0), 1e-3, 1e-3));
             // More rejections than `reinit_after_rejects`: it must not re-initialise from them.
             for k in 1..8 {
                 let m = Se3Measurement {
                     capture_time_s: f64::from(k) * 0.02,
                     ..bad
                 };
-                assert!(matches!(f.update(&m), Se3UpdateOutcome::Rejected { .. }));
+                assert!(matches!(
+                    f.update(m.capture_time_s, &m),
+                    Se3UpdateOutcome::Rejected { .. }
+                ));
             }
             let e = f.estimate().unwrap();
             assert!(
