@@ -71,8 +71,6 @@ fn lacking_sensors(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     .collect()
 }
 
-const TABLE_ROTATION: &str = "roles.table.parent_se3_self.rotation";
-
 /// Fields that `cell` states and a run of `cfg` in it does not use. A field of a camera or a rig
 /// is named by its role, such as `roles.wrist_camera.resolution`.
 fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
@@ -155,8 +153,6 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
             ceiling || ceiling_laser || roles.external_stereo.is_none(),
         ),
         ("laser_plane", laser || spec.laser_plane.is_none()),
-        // The panel of a laser run lies along the axes of the world.
-        (TABLE_ROTATION, !laser || overhead && !ceiling_laser),
         ("roles.wrist_camera.params", !blind),
         ("roles.wrist_camera.resolution", !blind),
         (
@@ -246,16 +242,18 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     if let (Some(panel), Some(table)) = (&cfg.surface_3d, table) {
         let mut preset = cfg.clone();
         preset.surface_3d = None;
-        let here = surface_for_scenario(&preset, table.translation.vector.into()).origin_world_m();
-        let there = panel.origin_world_m();
-        let by = |i: usize| m_to_mm(there[i] - here[i]);
-        let away = by(0).hypot(by(1)).hypot(by(2));
-        if away > 1e-6 {
+        let here = surface_for_scenario(&preset, &table).world_se3_origin();
+        let there = panel.world_se3_origin();
+        let by = (there.translation.vector - here.translation.vector).map(m_to_mm);
+        let turn_deg = there.rotation.angle_to(&here.rotation).to_degrees();
+        if by.norm() > 1e-6 || turn_deg > 1e-6 {
             notes.mismatch.push(format!(
-                "surface_3d puts the panel {away:.1} mm from its place on this cell's table \
-                 ({:.1} mm in height). It is stated in the world frame; loading the scenario \
-                 again in the Editor, or `export-config --cell`, writes it for this cell",
-                by(2)
+                "surface_3d puts the panel {:.1} mm from its place on this cell's table \
+                 ({:.1} mm in height) and turns it by {turn_deg:.1} deg. It is stated in the \
+                 world frame; loading the scenario again in the Editor, or \
+                 `export-config --cell`, writes it for this cell",
+                by.norm(),
+                by.z
             ));
         }
     }
@@ -271,13 +269,6 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
              for them: {}",
             fields.join(", ")
         )),
-    }
-    let turned = table.map_or(0.0, |t| t.rotation.angle().to_degrees());
-    if turned > 1e-6 && unused.contains(&TABLE_ROTATION) {
-        notes.ignored.push(format!(
-            "{TABLE_ROTATION}: the table is turned by {turned:.1} deg, but the panel of this run \
-             lies along the axes of the world"
-        ));
     }
     let static_camera = cfg.object_follow.as_ref();
     if static_camera.is_some_and(|f| f.static_camera.is_some()) {

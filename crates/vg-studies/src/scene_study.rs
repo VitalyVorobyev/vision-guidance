@@ -433,8 +433,7 @@ fn run_scene(
         .collect();
     let inside = |p: &nalgebra::Isometry3<f64>| {
         let t = p.translation.vector;
-        (t.x - hint.search_center_m[0]).abs() <= hint.search_half_extent_m[0]
-            && (t.y - hint.search_center_m[1]).abs() <= hint.search_half_extent_m[1]
+        hint.contains(t.x, t.y)
     };
     let twin_in_view = frame
         .distractors

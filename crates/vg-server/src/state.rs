@@ -515,7 +515,7 @@ pub(crate) fn build_cached_run(
     let given = cell;
     let cell = scenario_workcell(given, &cfg)?;
     let surface_3d = if cfg.id.is_e5_laser() {
-        Some(surface_for_scenario(&cfg, cell.table_centre_world_m()))
+        Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table()))
     } else {
         None
     };

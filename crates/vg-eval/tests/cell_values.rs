@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nalgebra::{Quaternion, Unit, UnitQuaternion, Vector3};
 use serde_json::{Number, Value, json};
 use vg_control::GuidanceLawKind;
-use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
+use vg_core::{ExperimentLog, FidelityTier, RunSummary, StereoRigMode};
 use vg_eval::golden::{RunHashes, ScenarioRun};
 use vg_eval::{
     ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
@@ -218,22 +218,6 @@ fn a_stated_value_that_a_reader_would_expect_in_the_result_gets_a_sentence() {
         reach,
         ["uncertainty: this run uses none of the uncertainties in the file"]
     );
-
-    let field = "roles.table.parent_se3_self.rotation";
-    let turned = edited("turned-table", |d| {
-        let (sin, cos) = 0.15_f64.sin_cos();
-        d["scene"]["frames"][0]["parent_se3_self"]["rotation"] = json!([0.0, 0.0, sin, cos]);
-    });
-    let laser = ScenarioId::E5TiltedPlaneLaser;
-    let about = |cell: &Cell, id| ignored(cell, id).into_iter().find(|n| n.contains(field));
-    assert_eq!(about(built_in, laser), None, "nothing is lost");
-    assert_eq!(
-        about(&turned, ScenarioId::G1PoseReachNominal),
-        None,
-        "it is used"
-    );
-    let note = about(&turned, laser).expect("the panel ignores it");
-    assert!(note.contains("turned by 17.2 deg"), "{note}");
 
     // Each of them is in the list as well.
     for descriptor in list_scenarios() {
@@ -864,30 +848,21 @@ fn every_preset_is_free_of_the_values_that_it_is_said_not_to_use() {
     assert!(differ.is_empty(), "{differ:?}");
 }
 
-/// The scenarios whose first steps depend on the direction of the cell in the world. Robot,
-/// cameras, table and part turn together, so nothing should change. The panel of a laser run lies
-/// along the axes of the world, the external camera takes the end of a line with the larger world
-/// `x` as its end, and the grid on which a part is searched has fixed directions.
-const DEPEND_ON_THE_WORLD_AXES: [&str; 18] = [
-    "e1_external_line_open_loop",
-    "e5_blind_search_and_lock",
-    "e5_cross_sensor_calib_watchdog",
-    "e5_curved_surface_seam",
-    "e5_fillet_corner_laser",
-    "e5_lap_joint_laser",
-    "e5_laser_calib_mismatch",
-    "e5_overhead_guided_laser_lock",
-    "e5_spatter_and_moving_seam",
-    "e5_tilted_plane_laser",
-    "e5_variable_gap_adaptive_speed",
-    "g7_dome_conveyor_wobble",
-    "g7_dome_fast_motion",
-    "g7_housing_turntable",
-    "g7_housing_turntable_photometric",
-    "g7_occlusion_reacquire",
-    "g7_snowflake_turntable_tilt",
-    "g8_static_guide",
-];
+/// The built-in cell turned by 217 deg: no axis of the bench is near one of the world, and `+X`
+/// points the other way. Robot, cameras, table and part turn together, so no run may change.
+fn cell_turned_as_a_whole() -> Cell {
+    home_turned_to(217.0_f64.to_radians())
+}
+
+/// Every preset, and the overhead view of a laser run with the ceiling pair.
+fn every_way_to_run() -> Vec<ScenarioConfig> {
+    let ids = list_scenarios().into_iter().map(|d| d.id);
+    let mut runs: Vec<_> = ids.map(ScenarioConfig::preset).collect();
+    let mut pair = ScenarioConfig::preset(ScenarioId::E5OverheadGuidedLaserLock);
+    pair.stereo_rig = StereoRigMode::CeilingStereo;
+    runs.push(pair);
+    runs
+}
 
 /// Largest difference (mm or deg) of the true errors in the first four steps. Later, rounding
 /// can change which edge points pass a threshold.
@@ -905,20 +880,50 @@ fn difference_at_the_start(a: &ExperimentLog, b: &ExperimentLog) -> f64 {
 
 #[test]
 #[ignore = "runs the start of every preset; use --release and --ignored"]
-fn only_the_known_scenarios_depend_on_the_direction_of_the_cell() {
-    let turned = [37.0_f64, 180.0].map(|deg| home_turned_to(deg.to_radians()));
-    let ids: Vec<_> = list_scenarios().into_iter().map(|d| d.id).collect();
-    let differ = Mutex::new(BTreeSet::new());
-    on_all_cores(&ids, |&id| {
-        let cfg = short(id, 0.2);
-        let straight = run(Cell::built_in(), &cfg).expect("runs");
-        let there = turned.each_ref().map(|cell| run(cell, &cfg).expect("runs"));
-        let by = there.map(|log| difference_at_the_start(&straight, &log));
-        println!("{} {:.1e} {:.1e}", id.slug(), by[0], by[1]);
-        if by.iter().any(|&d| d > 1e-4) {
-            differ.lock().unwrap().insert(id.slug());
+fn no_run_starts_differently_in_a_turned_cell() {
+    let turned = cell_turned_as_a_whole();
+    let differ = Mutex::new(Vec::new());
+    on_all_cores(&every_way_to_run(), |cfg| {
+        let mut cfg = cfg.clone();
+        cfg.duration_s = cfg.duration_s.min(0.2);
+        let [here, there] = [Cell::built_in(), &turned].map(|cell| run(cell, &cfg).expect("runs"));
+        let by = difference_at_the_start(&here, &there);
+        if by > 1e-4 {
+            let line = format!("{} {:?}: {by:.1e}", cfg.id.slug(), cfg.stereo_rig);
+            differ.lock().unwrap().push(line);
         }
     });
-    let known = BTreeSet::from(DEPEND_ON_THE_WORLD_AXES);
-    assert_eq!(differ.into_inner().unwrap(), known);
+    let differ = differ.into_inner().unwrap();
+    assert!(differ.is_empty(), "\n{}", differ.join("\n"));
+}
+
+/// Rounding changes the RMS error of a whole run by up to 0.013 mm. `e5_laser_calib_mismatch`
+/// turns away from the seam, and a turn of the cell by 7e-8 deg changes its error by 2 mm. Its
+/// stand-off error, 18 mm, changes by 0.2 mm.
+#[test]
+#[ignore = "runs every preset, before a release; use --release and --ignored"]
+fn no_whole_run_differs_in_a_turned_cell() {
+    let turned = cell_turned_as_a_whole();
+    let differ = Mutex::new(Vec::new());
+    on_all_cores(&every_way_to_run(), |cfg| {
+        let [here, there] =
+            [Cell::built_in(), &turned].map(|cell| run(cell, cfg).expect("runs").summary);
+        let by_standoff = cfg.id == ScenarioId::E5LaserCalibMismatch;
+        let rms = |s: &RunSummary| {
+            let mm = if by_standoff {
+                s.standoff_rms_mm
+            } else {
+                s.cross_track_rms_mm
+            };
+            mm.expect("an RMS error")
+        };
+        let by = (rms(&here) - rms(&there)).abs();
+        let limit = if by_standoff { 0.5 } else { 0.02 };
+        if here.success != there.success || by > limit {
+            let line = format!("{} {:?}: {by:.4} mm", cfg.id.slug(), cfg.stereo_rig);
+            differ.lock().unwrap().push(line);
+        }
+    });
+    let differ = differ.into_inner().unwrap();
+    assert!(differ.is_empty(), "\n{}", differ.join("\n"));
 }

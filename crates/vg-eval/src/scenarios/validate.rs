@@ -202,9 +202,13 @@ impl ScenarioConfig {
             }
         }
         if let Some(surf) = &self.surface_3d {
+            if !surf.yaw_deg().is_finite() || surf.yaw_deg().abs() > 180.0 {
+                errors.push("surface_3d.yaw_deg must be within [-180, 180]".to_owned());
+            }
             match surf {
                 Surface3D::TiltedPlaneSeam {
                     origin_world_m,
+                    yaw_deg: _,
                     tilt_x_deg,
                     tilt_y_deg,
                     seam_half_length_m,
@@ -236,6 +240,7 @@ impl ScenarioConfig {
                 }
                 Surface3D::CylindricalFilletSeam {
                     origin_world_m,
+                    yaw_deg: _,
                     radius_m,
                     roll_deg,
                     seam_half_length_m,
@@ -267,6 +272,7 @@ impl ScenarioConfig {
                 }
                 Surface3D::LapJointSeam {
                     origin_world_m,
+                    yaw_deg: _,
                     tilt_x_deg,
                     tilt_y_deg,
                     seam_half_length_m,
@@ -292,6 +298,7 @@ impl ScenarioConfig {
                 }
                 Surface3D::FilletCornerSeam {
                     origin_world_m,
+                    yaw_deg: _,
                     tilt_x_deg,
                     tilt_y_deg,
                     seam_half_length_m,
@@ -315,6 +322,7 @@ impl ScenarioConfig {
                 }
                 Surface3D::CurvedVariableGapSeam {
                     origin_world_m,
+                    yaw_deg: _,
                     tilt_x_deg,
                     tilt_y_deg,
                     seam_half_length_m,

@@ -2,7 +2,7 @@
 //! oriented distance transform of the image edges, the detection samples of the model, the
 //! hidden-line test, and the masked mean cost of a hypothesis.
 
-use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Point3, Rotation2, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_core::{AssumedCalibration, CameraCalibration, DepthRaster, ObjectModel, ObjectProposal};
 use vision_metrology::Image;
 
@@ -316,9 +316,11 @@ pub(super) fn search_hypotheses(
         (p.z > 1e-3).then(|| [cam.fx * p.x / p.z + cam.cx, cam.fy * p.y / p.z + cam.cy])
     };
 
-    // The search box on the support plane: the hint area, clipped to the region's footprint.
+    // The search box on the support plane: the hint area, clipped to the region's footprint. Its
+    // coordinates are along the axes of the area.
+    let axes = Rotation2::new(hint.axes_yaw_rad);
     let (center, half) = match region {
-        None => (hint.search_center_m, hint.search_half_extent_m),
+        None => (area_center(hint), hint.search_half_extent_m),
         Some(r) => match region_footprint(cam, world_se3_camera, hint, r) {
             Some(b) => b,
             // The region does not meet the support plane inside the hint area.
@@ -338,7 +340,7 @@ pub(super) fn search_hypotheses(
     let ny = ((2.0 * half[1] / cfg.detect_step_m).floor() as usize) + 1;
     let mut scored: Vec<(f32, f64, f64, f64)> = Vec::with_capacity(nx * ny * cfg.detect_yaw_steps);
     for k in 0..cfg.detect_yaw_steps {
-        let yaw = period * k as f64 / cfg.detect_yaw_steps as f64;
+        let yaw = hint.axes_yaw_rad + period * k as f64 / cfg.detect_yaw_steps as f64;
         let rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
         let view = detection_view_samples(model, hint, world_se3_camera, &rot, 3e-3);
         let hidden = cfg
@@ -357,10 +359,11 @@ pub(super) fn search_hypotheses(
             .collect();
         let centre_rot = rot * centre_obj;
         for iy in 0..ny {
-            let y = center[1] - half[1] + iy as f64 * cfg.detect_step_m;
+            let along_y = center[1] - half[1] + iy as f64 * cfg.detect_step_m;
             for ix in 0..nx {
-                let x = center[0] - half[0] + ix as f64 * cfg.detect_step_m;
-                let origin = Vector3::new(x, y, hint.world_z_m);
+                let along_x = center[0] - half[0] + ix as f64 * cfg.detect_step_m;
+                let at = axes * Vector2::new(along_x, along_y);
+                let origin = Vector3::new(at.x, at.y, hint.world_z_m);
                 if let Some(r) = region {
                     let pc = cam_se3_world * Point3::from(origin + centre_rot);
                     if !cam
@@ -395,7 +398,7 @@ pub(super) fn search_hypotheses(
                     rotated.len(),
                     mask.map(|m| m.min_visible_fraction),
                 );
-                scored.push((mean, x, y, yaw));
+                scored.push((mean, at.x, at.y, yaw));
             }
         }
     }
@@ -431,6 +434,13 @@ pub(super) fn search_hypotheses(
     }
 }
 
+/// Centre of the hint area along the area's own axes.
+fn area_center(hint: &SupportPlaneHint) -> [f64; 2] {
+    let axes = Rotation2::new(hint.axes_yaw_rad);
+    axes.inverse_transform_vector(&Vector2::from(hint.search_center_m))
+        .into()
+}
+
 /// Axis-aligned support-plane box (centre, half extents) of `region`'s outline back-projected
 /// through the assumed camera onto the plane `z = hint.world_z_m`, clipped to the hint area.
 /// `None` when the outline misses the plane or the hint area.
@@ -440,6 +450,8 @@ fn region_footprint(
     hint: &SupportPlaneHint,
     region: &ObjectProposal,
 ) -> Option<([f64; 2], [f64; 2])> {
+    let axes = Rotation2::new(hint.axes_yaw_rad);
+    let area = area_center(hint);
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for [u, v] in region.outline_px() {
         let ray = cam
@@ -455,7 +467,7 @@ fn region_footprint(
         if t <= 0.0 {
             return None;
         }
-        let p = o + d * t;
+        let p = axes.inverse_transform_vector(&(o + d * t).xy());
         for i in 0..2 {
             lo[i] = lo[i].min(p[i]);
             hi[i] = hi[i].max(p[i]);
@@ -464,8 +476,8 @@ fn region_footprint(
     let mut center = [0.0; 2];
     let mut half = [0.0; 2];
     for i in 0..2 {
-        let a = lo[i].max(hint.search_center_m[i] - hint.search_half_extent_m[i]);
-        let b = hi[i].min(hint.search_center_m[i] + hint.search_half_extent_m[i]);
+        let a = lo[i].max(area[i] - hint.search_half_extent_m[i]);
+        let b = hi[i].min(area[i] + hint.search_half_extent_m[i]);
         if b < a || a.is_nan() || b.is_nan() {
             return None;
         }

@@ -480,8 +480,7 @@ pub(crate) fn build_preview_scene(
                 static_cam,
             )?);
         } else if let Some(ref surf) = initial.surface_3d {
-            let origin = surf.origin_world_m();
-            let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+            let world_se3_origin = surf.world_se3_origin();
             let delta_inv = (initial.world_se3_object * world_se3_origin.inverse()).inverse();
             let noise_dn = cfg.render.noise_std_dn;
             let eih_img = render_laser_stripe_image_with_hazards(

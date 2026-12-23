@@ -114,6 +114,7 @@ impl ObjectFollowMode<'_> {
             world_z_m: station.translation.vector.z,
             search_center_m: [center.x, center.y],
             search_half_extent_m: [half, half],
+            axes_yaw_rad: assumed.world_se3_table.rotation.euler_angles().2,
         };
         let clock = k.stages.start();
         let det = match &self.stat {
@@ -461,6 +462,7 @@ mod tests {
             world_z_m: aim.z,
             search_center_m: [aim.x, aim.y],
             search_half_extent_m: [0.03, 0.03],
+            axes_yaw_rad: 0.0,
         };
         let blind = detect_object_pose_masked_in(
             &img,

@@ -630,7 +630,7 @@ fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
     let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let ext = &cell.true_calibration().inner().external;
     let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
-    let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
+    let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table());
     let origin = surface.origin_world_m();
     let mesh = surface.sample_mesh(8, 9, surface.panel_half_width_m());
     let mut margin_px = f64::INFINITY;
@@ -670,6 +670,7 @@ fn a_watchdog_that_never_sees_the_stripe_is_reported() {
     // Beside the overhead camera's view, within the robot's reach.
     cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [table[0], table[1] - 0.24, table[2] + 0.015],
+        yaw_deg: 0.0,
         tilt_x_deg: 0.0,
         tilt_y_deg: 0.0,
         seam_half_length_m: 0.10,

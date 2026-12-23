@@ -958,8 +958,8 @@ pub fn localize_surface_from_overhead(
     } else {
         axis = axis.normalize();
     }
-    // Canonicalize travel direction along +X_table.
-    if axis.x < 0.0 {
+    // The seam runs towards the table's +X.
+    if axis.dot(&(world_se3_panel.rotation * Vector3::x())) < 0.0 {
         axis = -axis;
     }
 

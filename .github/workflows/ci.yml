@@ -164,6 +164,7 @@ jobs:
             --skip every_preset_reproduces_its_golden_log_hash \
             --skip every_preset_runs_the_same_with_the_renamed_arm \
             --skip every_preset_is_free_of_the_values_that_it_is_said_not_to_use \
+            --skip no_whole_run_differs_in_a_turned_cell \
             --skip stereo_glare_win_rates \
             --skip mesh_render::tests::timing \
             --skip mesh_render::tests::photometric_timing \

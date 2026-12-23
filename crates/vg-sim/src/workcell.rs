@@ -422,15 +422,16 @@ impl Workcell {
         &self.assumed_cal
     }
 
+    /// Nominal pose of the table: its centre and its direction.
+    #[must_use]
+    pub fn nominal_world_se3_table(&self) -> &Isometry3<f64> {
+        &self.assumed_cal.inner().world_se3_table
+    }
+
     /// Nominal worktable centre in world coordinates (metres).
     #[must_use]
     pub fn table_centre_world_m(&self) -> [f64; 3] {
-        self.assumed_cal
-            .inner()
-            .world_se3_table
-            .translation
-            .vector
-            .into()
+        self.nominal_world_se3_table().translation.vector.into()
     }
 
     /// Resolve true world poses at joint state `q`.

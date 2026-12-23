@@ -81,8 +81,8 @@ pub fn extract_line_lsd(
             mm_to_m(f64::from(p2_mm.y)),
             0.0,
         );
-    // Canonicalize travel direction along +X_world when horizontal.
-    if end_world_m.x < start_world_m.x {
+    // The line runs towards the table's +X.
+    if p2_mm.x < p1_mm.x {
         std::mem::swap(&mut start_world_m, &mut end_world_m);
     }
 

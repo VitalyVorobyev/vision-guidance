@@ -160,6 +160,7 @@ fn detector_finds_both_workpieces_from_a_cold_start() {
             world_z_m: support.z,
             search_center_m: [centre.x, centre.y],
             search_half_extent_m: [0.03, 0.03],
+            axes_yaw_rad: 0.0,
         };
         let det = detect_object_pose(&img, &rig.calib, model, &cam, &hint, &cfg).unwrap();
         let best = det.best.as_ref().expect("a hypothesis");
@@ -255,6 +256,7 @@ fn cold_start_detection_is_right_or_honestly_ambiguous() {
                 world_z_m: obj.translation.vector.z,
                 search_center_m: [station.translation.vector.x, station.translation.vector.y],
                 search_half_extent_m: [0.03, 0.03],
+                axes_yaw_rad: 0.0,
             };
             let det = detect_object_pose(&img, &rig.calib, model, &cam, &hint, &cfg).unwrap();
             let best = det.best.expect("a hypothesis");

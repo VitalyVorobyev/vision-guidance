@@ -39,18 +39,36 @@ Many seeds miss these two gates with either robot, and the seed of the preset fa
 
 The difference between the robots comes from the joint acceleration limit: with ten times the acceleration they agree, at the preset's seed too (0.772 and 0.771 mm, 1.376 and 1.381 deg). It is not the cause of the failures: more acceleration does not help `e0_ibvs_converge`, and the median error of the UR5e gets worse. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it.
 
+The bench of this cell is turned, so the correction in the next section moved the RMS error of 19 of the 52 runs; no verdict changed. RMS errors before and after, mm: `e5_overhead_guided_laser_lock` 0.302 and 0.373, `e5_blind_search_and_lock` 0.706 and 0.667, `e5_variable_gap_adaptive_speed` 1.278 and 1.402, `e5_lap_joint_laser` 0.059 and 0.098, `e1_external_line_open_loop` 0.044 and 0.041, `g8_static_guide` 165.0 and 158.2 (over the whole approach). `e5_laser_calib_mismatch` fails as before, but now as with the UR5e: 0.041 and 0.812 mm, yaw 0.12 and 50.5 deg. The others moved by less than 0.1 mm.
+
 No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail. The number depends on the home position: 13 to 21, by the choice of the inverse kinematics solution.
 
 `crates/vg-eval/tests/other_robot.rs` keeps pose reach, contour following and part following passing in this cell.
 
 ## A cell turned as a whole
 
-Robot, cameras and table of the built-in cell are turned together about the vertical by 37, 90 and 180 deg, or moved by 0.5 m. Only the numbers of the world frame change, so every run should stay the same but for rounding. A move and a turn of 1e-9 deg give the size of rounding: at most 2.6 mm in one step, where it changes which points pass a threshold, and no verdict changes.
+Robot, cameras and table of the built-in cell are turned together about the vertical by 37, 90, 180 or 217 deg, or moved by 0.5 m. Only the numbers of the world frame change, so every run should stay the same but for rounding. Turns by 1e-9 to 7e-8 deg show the size of rounding: up to 2.6 mm in one step, where it changes which points pass a threshold, and up to 0.013 mm in the RMS error of a run (without `e5_laser_calib_mismatch`, see below).
 
-| Runs | Change with a turn | Cause |
+Three things followed the axes of the world. Now they follow the table that the system is told about:
+
+| What | Before | Now |
 |---|---|---|
-| E5, all but the grazing guard | From the first steps. **`e5_overhead_guided_laser_lock` fails** at 37 deg (1.447 mm, gate 0.9 mm; yaw 3.72 deg, gate 3.5 deg) and at 90 deg (1.350 mm, 3.71 deg); 0.381 mm at 0 deg, 0.885 mm at 180 deg. These are values of the old score, which measured the camera; with the new one the values at 0 deg are 0.114 mm for this run and 3.18 mm for `e5_laser_calib_mismatch`, and the other angles are not measured yet. The largest change is that of `e5_laser_calib_mismatch`, which fails at every angle: 3.51 mm and 48.0 deg at 0 deg, 0.079 mm and 0.10 deg at 37 deg | The panel lies along the axes of the world and does not turn with the table. At 37 and 90 deg it reaches the lower border of the overhead image, the localisation finds nothing, and the arm searches |
-| `e1_external_line_open_loop` | 0.0520 to 0.0448 mm at 90 and 180 deg | The end of the line is the one with the larger world `x` |
-| G7 and G8 with a part search | `g7_housing_turntable_photometric` 1.465 to 1.863 mm at 37 deg, the other G7 runs less. `g8_static_guide` 159.2 to 166.0 mm at 180 deg, an RMS over the whole approach | The first search uses a grid of yaw angles and positions along the world axes. With a grid that turns with the cell, all runs agree to 1e-3 mm, except two G7 clutter runs, whose search box also lies along the world axes |
+| The panel of a laser run, its shift and its motion | It did not turn with the table. **`e5_overhead_guided_laser_lock` failed** at 37 deg (1.447 mm, gate 0.9 mm; yaw 3.72 deg, gate 3.5 deg) and at 90 deg (1.350 mm, 3.71 deg) | A panel has a yaw (`surface_3d.yaw_deg`), which a preset takes from the table. A panel that a scenario states itself keeps its numbers, and 0 is the default |
+| The direction of travel: the end of the line of `e1_external_line_open_loop`, and of the seam in the overhead view of one camera or of the pair | The end with the larger world `x`. `e1_external_line_open_loop` 0.0520 mm at 0 deg, 0.0448 mm at 90 and 180 deg | The end with the larger `x` of the table |
+| The first search for a part (G7, G8): its area, its grid of positions and yaw angles, and the box around a proposal | Along the world axes. `g7_housing_turntable_photometric` 1.465 mm at 0 deg, 1.863 mm at 37 deg; `g8_static_guide` 159.2 mm at 0 deg, 166.0 mm at 180 deg, an RMS over the whole approach | Along the axes of the table |
 
-No other run changes by more than rounding. `only_the_known_scenarios_depend_on_the_direction_of_the_cell` in `crates/vg-eval/tests/cell_values.rs` holds the list of the 18 scenarios whose first four steps change, and fails when a scenario joins or leaves it.
+The table of the built-in cell lies along the world axes, so **no preset of the built-in cell moved**: all hashes and baseline values are the same as before.
+
+**After the change** all 52 presets ran at 37, 90 and 180 deg, and `e5_overhead_guided_laser_lock` with the ceiling pair as well. No verdict changes. The RMS error changes by at most 0.013 mm, which is rounding, in every preset but `e5_laser_calib_mismatch`:
+
+| RMS error, mm | 0 deg | 37 deg | 90 deg | 180 deg |
+|---|---|---|---|---|
+| `e5_overhead_guided_laser_lock` before | 0.381 | 1.447 (fails) | 1.350 (fails) | 0.885 |
+| `e5_overhead_guided_laser_lock` now | 0.381 | 0.381 | 0.381 | 0.381 |
+| `e5_laser_calib_mismatch` before (fails) | 3.51 | 0.079 | 0.041 | 3.73 |
+| `e5_laser_calib_mismatch` now (fails) | 3.51 | 5.33 | 3.54 | 4.56 |
+
+Two tests in `crates/vg-eval/tests/cell_values.rs` turn the cell by 217 deg and list no exception. In CI, the first four steps of every preset may differ by at most 1e-4 mm or deg. Before a release, whole runs must give the same verdict and the same RMS error within 0.02 mm; of `e5_laser_calib_mismatch` the stand-off error is compared instead, within 0.5 mm. Both tests fail when the panel, the line and the search grid, or the two seam directions, follow the world again.
+
+- **The border of the overhead image.** At 37 and 90 deg the panel that did not turn reached the lower border of the overhead image, so the localisation dropped it and the arm searched blind. In the built-in cell the panel ends at row 446 of 480, 34 pixels from the border. A panel that lies a little lower in the image is lost in the same way: the localisation accepts only an outline that is wholly in view, and does not say that it saw a cut one.
+- **`e5_laser_calib_mismatch` is unstable.** Its error is a tilt and an offset of the laser plane in the frame of the wrist camera, not along a world axis. The run turns away from the seam (77 deg after 3 s) until the stripe is lost, and its cross-track error then depends on the last digits: a turn of the cell by 7e-8 deg changes it by 2.0 mm. The stand-off error is the figure to compare. It is 17.8 to 18.0 mm at every angle, and the RMS yaw error is 46.5 to 48.0 deg. That the error seemed to go away at 37 and 90 deg was an effect of the panel, which did not turn with the arm.

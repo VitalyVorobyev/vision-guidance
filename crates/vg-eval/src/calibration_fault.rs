@@ -167,7 +167,7 @@ mod tests {
         let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
         let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
-        let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
+        let surface = surface_for_scenario(&cfg, cell.nominal_world_se3_table());
         let cam = initial_wrist_camera_pose(&cfg, &surface);
         // A panel that moved together with the camera.
         let moved = Isometry3::translation(0.01, -0.02, 0.0);

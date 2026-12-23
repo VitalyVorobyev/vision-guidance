@@ -152,6 +152,7 @@ pub fn run_cold_start_study(
             hint_station.translation.vector.y,
         ],
         search_half_extent_m: [half, half],
+        axes_yaw_rad: assumed_table.rotation.euler_angles().2,
     };
     let up = assumed_table.rotation * Vector3::z_axis();
 

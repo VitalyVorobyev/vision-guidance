@@ -1,12 +1,20 @@
 //! Parametric 3D curved surfaces with engraved V-groove seams, analytical Darboux frames,
 //! ray/laser-sheet intersection, and tier B Gaussian laser-stripe image synthesis.
 
-use nalgebra::{Isometry3, Point3, Rotation3, Translation3, Vector3};
+use nalgebra::{Isometry3, Point3, Rotation3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
     CalibrationBridge, CameraCalibration, DeterministicRng, LaserJointKind, LaserPlaneCalibration,
 };
 use vision_metrology::Image;
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "the signature serde asks for"
+)]
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
 
 /// True 3D workpiece surface and seam geometry in world coordinates (SI metres).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,6 +24,9 @@ pub enum Surface3D {
     TiltedPlaneSeam {
         /// Seam origin `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
+        /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
         tilt_x_deg: f64,
         /// Pitch around local `+Y` axis (deg).
@@ -31,6 +42,9 @@ pub enum Surface3D {
     CylindricalFilletSeam {
         /// Arch crest center `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
+        /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        yaw_deg: f64,
         /// Cylinder curvature radius in `(u, z)` plane (m).
         radius_m: f64,
         /// Cross-seam roll tilt around `+X` (deg).
@@ -46,6 +60,9 @@ pub enum Surface3D {
     LapJointSeam {
         /// Lower root corner `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
+        /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
         tilt_x_deg: f64,
         /// Pitch around local `+Y` axis (deg).
@@ -59,6 +76,9 @@ pub enum Surface3D {
     FilletCornerSeam {
         /// Root crease `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
+        /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
         tilt_x_deg: f64,
         /// Pitch around local `+Y` axis (deg).
@@ -72,6 +92,9 @@ pub enum Surface3D {
     CurvedVariableGapSeam {
         /// Seam origin `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
+        /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
         tilt_x_deg: f64,
         /// Pitch around local `+Y` axis (deg).
@@ -151,6 +174,27 @@ impl Surface3D {
             | Self::FilletCornerSeam { origin_world_m, .. }
             | Self::CurvedVariableGapSeam { origin_world_m, .. } => origin_world_m,
         }
+    }
+
+    /// Turn about the vertical (deg).
+    #[must_use]
+    pub const fn yaw_deg(&self) -> f64 {
+        match *self {
+            Self::TiltedPlaneSeam { yaw_deg, .. }
+            | Self::CylindricalFilletSeam { yaw_deg, .. }
+            | Self::LapJointSeam { yaw_deg, .. }
+            | Self::FilletCornerSeam { yaw_deg, .. }
+            | Self::CurvedVariableGapSeam { yaw_deg, .. } => yaw_deg,
+        }
+    }
+
+    /// The panel's own frame: its origin, turned by its yaw. The tilts are not part of it.
+    #[must_use]
+    pub fn world_se3_origin(&self) -> Isometry3<f64> {
+        Isometry3::from_parts(
+            Translation3::from(self.origin_world_m()),
+            UnitQuaternion::from_axis_angle(&Vector3::z_axis(), self.yaw_deg().to_radians()),
+        )
     }
 
     /// Seam arc half-length along `+u` (metres).
@@ -262,18 +306,21 @@ impl Surface3D {
         match *self {
             Self::TiltedPlaneSeam {
                 origin_world_m,
+                yaw_deg,
                 tilt_x_deg,
                 tilt_y_deg,
                 ..
             }
             | Self::LapJointSeam {
                 origin_world_m,
+                yaw_deg,
                 tilt_x_deg,
                 tilt_y_deg,
                 ..
             }
             | Self::FilletCornerSeam {
                 origin_world_m,
+                yaw_deg,
                 tilt_x_deg,
                 tilt_y_deg,
                 ..
@@ -281,11 +328,11 @@ impl Surface3D {
                 let rot = Rotation3::from_euler_angles(
                     tilt_x_deg.to_radians(),
                     tilt_y_deg.to_radians(),
-                    0.0,
+                    yaw_deg.to_radians(),
                 );
                 let iso = Isometry3::from_parts(
                     Translation3::new(origin_world_m[0], origin_world_m[1], origin_world_m[2]),
-                    nalgebra::UnitQuaternion::from_rotation_matrix(&rot),
+                    UnitQuaternion::from_rotation_matrix(&rot),
                 );
                 let p = iso * Point3::new(u, v, g);
                 let t = rot * Vector3::x();
@@ -294,6 +341,7 @@ impl Surface3D {
             }
             Self::CurvedVariableGapSeam {
                 origin_world_m,
+                yaw_deg,
                 tilt_x_deg,
                 tilt_y_deg,
                 ..
@@ -301,11 +349,11 @@ impl Surface3D {
                 let rot = Rotation3::from_euler_angles(
                     tilt_x_deg.to_radians(),
                     tilt_y_deg.to_radians(),
-                    0.0,
+                    yaw_deg.to_radians(),
                 );
                 let iso = Isometry3::from_parts(
                     Translation3::new(origin_world_m[0], origin_world_m[1], origin_world_m[2]),
-                    nalgebra::UnitQuaternion::from_rotation_matrix(&rot),
+                    UnitQuaternion::from_rotation_matrix(&rot),
                 );
                 let (vc, dvc, _, _) = self.variable_gap_params(u);
                 let v_eval = if include_profile { v } else { vc };
@@ -316,6 +364,7 @@ impl Surface3D {
             }
             Self::CylindricalFilletSeam {
                 origin_world_m,
+                yaw_deg,
                 radius_m,
                 roll_deg,
                 ..
@@ -328,10 +377,11 @@ impl Surface3D {
                 let local_t = Vector3::new(c, 0.0, -s).normalize();
                 let local_n = Vector3::new(s, 0.0, c).normalize();
 
-                let roll = Rotation3::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0);
+                let roll =
+                    Rotation3::from_euler_angles(roll_deg.to_radians(), 0.0, yaw_deg.to_radians());
                 let iso = Isometry3::from_parts(
                     Translation3::new(origin_world_m[0], origin_world_m[1], origin_world_m[2]),
-                    nalgebra::UnitQuaternion::from_rotation_matrix(&roll),
+                    UnitQuaternion::from_rotation_matrix(&roll),
                 );
                 let p = iso * local_p;
                 let t = roll * local_t;
@@ -503,12 +553,12 @@ impl Surface3D {
         pts
     }
 
-    /// Sample a triangulated mesh in surface-origin-local coordinates (`p_world - origin_world_m`).
+    /// Sample a triangulated mesh in the panel's own frame ([`Self::world_se3_origin`]).
     #[must_use]
     pub fn sample_mesh(&self, nu: usize, nv: usize, half_v_m: f64) -> SurfaceMesh3D {
         let nu = nu.max(4);
         let nv_target = nv.max(7);
-        let origin = self.origin_world_m();
+        let origin_se3_world = self.world_se3_origin().inverse();
         let half_u = self.seam_half_length_m().max(0.01);
         let half_v = half_v_m.max(self.panel_half_width_m());
 
@@ -592,7 +642,7 @@ impl Surface3D {
             let v_vals = v_profile(iu, side_n, u);
             for &v in &v_vals {
                 let (pw, _, _) = self.eval_surface_point_and_normal(u, v, true);
-                let local = Vector3::new(pw[0] - origin[0], pw[1] - origin[1], pw[2] - origin[2]);
+                let local = (origin_se3_world * Point3::from(pw)).coords;
                 grid_pts.push(local);
                 positions_local_m.push([local.x as f32, local.y as f32, local.z as f32]);
             }
@@ -633,11 +683,9 @@ impl Surface3D {
         for iu in 0..nu {
             let u = -half_u + (2.0 * half_u) * (iu as f64 / (nu - 1) as f64);
             let f = self.eval_seam(u);
-            seam_curve_local_m.push([
-                (f.point_world_m[0] - origin[0] + 0.0005 * f.normal_world[0]) as f32,
-                (f.point_world_m[1] - origin[1] + 0.0005 * f.normal_world[1]) as f32,
-                (f.point_world_m[2] - origin[2] + 0.0005 * f.normal_world[2]) as f32,
-            ]);
+            let above = Point3::from(f.point_world_m) + 0.0005 * Vector3::from(f.normal_world);
+            let local = origin_se3_world * above;
+            seam_curve_local_m.push([local.x as f32, local.y as f32, local.z as f32]);
         }
 
         SurfaceMesh3D {
@@ -887,18 +935,15 @@ fn render_surface_mesh_image(
     };
 
     let cam_se3_world = world_se3_cam.inverse();
-    let origin = surface.origin_world_m();
+    let world_se3_origin = surface.world_se3_origin();
     let mesh = surface.sample_mesh(40, 49, surface.panel_half_width_m());
-    let light_dir = Vector3::new(0.12, -0.18, 0.98).normalize();
+    // The light hangs over the panel and turns with it.
+    let light_dir = world_se3_origin.rotation * Vector3::new(0.12, -0.18, 0.98).normalize();
 
     let mut proj: Vec<Option<[f64; 3]>> = Vec::with_capacity(mesh.positions_local_m.len());
     let mut world_pts: Vec<Vector3<f64>> = Vec::with_capacity(mesh.positions_local_m.len());
     for p in &mesh.positions_local_m {
-        let pw = Point3::new(
-            origin[0] + f64::from(p[0]),
-            origin[1] + f64::from(p[1]),
-            origin[2] + f64::from(p[2]),
-        );
+        let pw = world_se3_origin * Point3::from(p.map(f64::from));
         world_pts.push(pw.coords);
         let pc = cam_se3_world * pw;
         if pc.z > 0.05 {
@@ -962,10 +1007,11 @@ fn render_surface_mesh_image(
                     if z < zbuf[idx] {
                         zbuf[idx] = z;
                         fb[idx] = if textured_stereo {
-                            let pw = (world_pts[i0] * w0 + world_pts[i1] * w1 + world_pts[i2] * w2)
-                                * inv;
-                            let xm = pw.x * 1000.0;
-                            let ym = pw.y * 1000.0;
+                            let at =
+                                |i: usize| Vector3::from(mesh.positions_local_m[i].map(f64::from));
+                            let p = (at(i0) * w0 + at(i1) * w1 + at(i2) * w2) * inv;
+                            let xm = p.x * 1000.0;
+                            let ym = p.y * 1000.0;
                             let micro = 12.0
                                 * (std::f64::consts::TAU * 0.16 * xm).sin()
                                 * (std::f64::consts::TAU * 0.13 * ym).cos()
@@ -1038,6 +1084,7 @@ mod tests {
     fn sample_mesh_captures_groove_depth_and_valid_indices() {
         let surf = Surface3D::TiltedPlaneSeam {
             origin_world_m: [0.45, 0.0, 0.015],
+            yaw_deg: 0.0,
             tilt_x_deg: 9.0,
             tilt_y_deg: -10.0,
             seam_half_length_m: 0.14,
@@ -1069,6 +1116,7 @@ mod tests {
         let origin = cell.table_centre_world_m();
         let surf = Surface3D::TiltedPlaneSeam {
             origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+            yaw_deg: 0.0,
             tilt_x_deg: 9.0,
             tilt_y_deg: -10.0,
             seam_half_length_m: 0.14,
@@ -1079,7 +1127,7 @@ mod tests {
         let n0 = Vector3::from_row_slice(&f0.normal_world);
         let p0 = Vector3::from_row_slice(&f0.point_world_m);
         let cam_pos = p0 + n0 * 0.35;
-        let rot = nalgebra::UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
+        let rot = UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
         let eih_pose = Isometry3::from_parts(Translation3::from(cam_pos), rot);
         let mut rng = DeterministicRng::new(42);
         let img = render_surface_overhead_image(
@@ -1108,6 +1156,7 @@ mod tests {
         let surfaces = vec![
             Surface3D::LapJointSeam {
                 origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                yaw_deg: 0.0,
                 tilt_x_deg: 6.0,
                 tilt_y_deg: -7.0,
                 seam_half_length_m: 0.14,
@@ -1115,6 +1164,7 @@ mod tests {
             },
             Surface3D::FilletCornerSeam {
                 origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                yaw_deg: 0.0,
                 tilt_x_deg: 5.0,
                 tilt_y_deg: -6.0,
                 seam_half_length_m: 0.14,
@@ -1122,6 +1172,7 @@ mod tests {
             },
             Surface3D::CurvedVariableGapSeam {
                 origin_world_m: [origin[0], origin[1], origin[2] + 0.015],
+                yaw_deg: 0.0,
                 tilt_x_deg: 7.0,
                 tilt_y_deg: -8.0,
                 seam_half_length_m: 0.14,
@@ -1144,7 +1195,7 @@ mod tests {
             let n0 = Vector3::from_row_slice(&f0.normal_world);
             let p0 = Vector3::from_row_slice(&f0.point_world_m);
             let cam_pos = p0 + n0 * 0.35;
-            let rot = nalgebra::UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
+            let rot = UnitQuaternion::from_euler_angles(std::f64::consts::PI, 0.0, 0.0);
             let eih_pose = Isometry3::from_parts(Translation3::from(cam_pos), rot);
             let hits = surf.intersect_laser_sheet(&eih_pose, &true_cal.laser_plane.unwrap(), 160);
             assert!(
@@ -1192,6 +1243,7 @@ mod tests {
         let origin = cell.table_centre_world_m();
         let surf = Surface3D::TiltedPlaneSeam {
             origin_world_m: [origin[0], origin[1], origin[2] + 0.020],
+            yaw_deg: 0.0,
             tilt_x_deg: 8.0,
             tilt_y_deg: -7.0,
             seam_half_length_m: 0.14,
@@ -1226,5 +1278,86 @@ mod tests {
         );
         assert_ne!(img_l.data(), img_r.data());
         assert!(img_l.data().iter().filter(|&&v| v > 70).count() > 2000);
+    }
+
+    /// A yaw turns the panel about the vertical through its origin and changes nothing else.
+    #[test]
+    fn a_yaw_turns_every_kind_of_panel_as_a_whole() {
+        let origin_world_m = [0.3, -0.2, 0.1];
+        let panels = |yaw_deg| {
+            let (tilt_x_deg, tilt_y_deg, seam_half_length_m) = (6.0, -8.0, 0.14);
+            let (groove_depth_m, groove_half_width_m) = (0.0035, 0.0055);
+            [
+                Surface3D::TiltedPlaneSeam {
+                    origin_world_m,
+                    yaw_deg,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    groove_depth_m,
+                    groove_half_width_m,
+                },
+                Surface3D::CylindricalFilletSeam {
+                    origin_world_m,
+                    yaw_deg,
+                    radius_m: 0.28,
+                    roll_deg: 8.0,
+                    seam_half_length_m,
+                    groove_depth_m,
+                    groove_half_width_m,
+                },
+                Surface3D::LapJointSeam {
+                    origin_world_m,
+                    yaw_deg,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    step_height_m: 0.004,
+                },
+                Surface3D::FilletCornerSeam {
+                    origin_world_m,
+                    yaw_deg,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    dihedral_deg: 100.0,
+                },
+                Surface3D::CurvedVariableGapSeam {
+                    origin_world_m,
+                    yaw_deg,
+                    tilt_x_deg,
+                    tilt_y_deg,
+                    seam_half_length_m,
+                    lateral_amp_m: 0.012,
+                    lateral_wavelength_m: 0.24,
+                    groove_depth_min_m: 0.002,
+                    groove_depth_max_m: 0.0048,
+                    groove_half_width_min_m: 0.0038,
+                    groove_half_width_max_m: 0.008,
+                },
+            ]
+        };
+        for (straight, turned) in panels(0.0).iter().zip(&panels(37.0)) {
+            let turn = turned.world_se3_origin() * straight.world_se3_origin().inverse();
+            assert!((turn.rotation.angle().to_degrees() - 37.0).abs() < 1e-9);
+            for u in [-0.1, 0.0, 0.07] {
+                let (a, b) = (straight.eval_seam(u), turned.eval_seam(u));
+                let there = turn * Point3::from(a.point_world_m);
+                assert!((there - Point3::from(b.point_world_m)).norm() < 1e-12);
+                for (from, to) in [
+                    (a.tangent_world, b.tangent_world),
+                    (a.normal_world, b.normal_world),
+                    (a.binormal_world, b.binormal_world),
+                ] {
+                    assert!((turn * Vector3::from(from) - Vector3::from(to)).norm() < 1e-12);
+                }
+            }
+            // The mesh is stated in the panel's own frame.
+            let meshes = [straight, turned].map(|s| s.sample_mesh(8, 15, 0.065));
+            let points = meshes[0].positions_local_m.iter();
+            for (p, q) in points.zip(&meshes[1].positions_local_m) {
+                assert!(p.iter().zip(q).all(|(p, q)| (p - q).abs() < 1e-6));
+            }
+        }
     }
 }
