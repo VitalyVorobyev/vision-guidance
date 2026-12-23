@@ -146,6 +146,38 @@ For each view, hand-eye and board pose were re-estimated from the other views wi
 
 The laser limit compares the norm of the three sigmas, which is 1.89 times the seam sigma. It is reached at 2.65 mm. In the simulator the controller defines the torch point in the camera frame, so the hand-eye error cancels in its commands; the score counts it. A real torch sits on the flange, where it does not cancel; the limit is kept for that case.
 
+## Baseline on the old filter
+
+`vg-cli nees-gate baseline`, 720 runs, seeds from 63000, commit 8049267, 2026-12-23. The follower reports its filter's covariance only, so N1, N2, N4, N5 and N9 are scored on that. "Expected" is the linear model for this filter. Mean NEES, 95 % interval over seeds.
+
+| Check | Cell | Expected | Measured | Verdict |
+|---|---|---:|---:|---|
+| N1 position | KUKA, dome | 7.0 | 5.7 [4.4, 7.1], 59 runs | undecided |
+| N1 position | KUKA, housing | 6.5 | 5.3 [4.1, 6.7] | fail |
+| N1 position | DS8, dome | 74 | 63 [50, 77], 58 runs | undecided |
+| N1 position | DS8, housing | 67 | 56 [44, 69] | fail |
+| N2 position | KUKA, dome | 2.4 | 2.0 [1.6, 2.5] | pass |
+| N2 position | KUKA, housing | 2.3 | 2.0 [1.6, 2.4] | pass |
+| N2 position | DS8, dome | 25 | 22 [17, 26], 59 runs | undecided |
+| N2 position | DS8, housing | 23 | 20 [16, 24] | fail |
+| N4 position | hand-eye 5 mrad | 26 | 22 [17, 27] | fail |
+| N4 six values | hand-eye 5 mrad | 46 | 39 [31, 47] | fail |
+| N5 position | about the part | 4.8 | 4.6 [3.9, 5.5] | fail |
+| N5 six values | about the part | 13 | 1206 [10, 3597]; 11.5 [10.2, 12.8] without one run | fail |
+| N6 position | static camera | 3.2 | 3.1 [2.4, 3.7] | pass |
+| N9 position | dome, KUKA and DS8 | 0.17 | 0.21 | undecided |
+| N9 six values | dome, KUKA and DS8 | 0.82 | 1.00 | undecided |
+| N9 position | three housing cells of N1 and N4 | 0.22 | 0.22 | pass |
+| N9 six values | the same | 0.33 | 0.32 | pass |
+| N9 position | N5 | 0.22 | 0.23 | pass |
+| N9 six values | N5 | 0.33 | 1195 [0.3, 3585]; 0.32 without one run | **fail** |
+
+N3, and N5 without correlations, have no value before step 3.
+
+- **The model holds.** Once the runs named below are left out, every interval of N1, N2, N4, N5 and N6 contains its expected value, except the six values of N5, which end at 12.8 where 13 was expected. N1, N2 and N4 lie 13 to 19 % below the expectation together, because the cells share their random draws: this is one deviation, not eight. Only the dome's N9 is above its expected value (0.21 and 1.00 against 0.17 and 0.82), far below the limit.
+- **Four dome runs never find the part** and stop: seed 363922 in three of the four cells, seed 395598 in one. Their cells are undecided.
+- **One run follows a wrong pose to the end** (N5, seed 981604): the estimated rotation is 95° off, the follower reports no fault and does not stop. The position NEES of that run is 2.6 and looks normal; only N9 with six values and the scenario's own limits show it.
+
 ## Limits of this evidence
 
 - The gate's power comes from a linear model in Python with the errors above, not from the simulator.

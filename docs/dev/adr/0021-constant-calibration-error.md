@@ -126,7 +126,7 @@ N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 
 - such an error of any size on a part or motion that the cells do not contain, such as the snowflake (`H82`, [below](#consequences));
 - a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
 
-**Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it. The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
+**Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it, and neither is a run that never finds the part or locks onto a wrong pose: the baseline had both ([appendix](0021-appendix.md#baseline-on-the-old-filter)), and one such run leaves a gate undecided or failed. The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
 
 | Planted fault | Caught by | Passes N1, N2, N4, N5 at most (simulated) |
 |---|---|---:|
