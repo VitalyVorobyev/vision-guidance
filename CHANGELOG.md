@@ -94,6 +94,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Added
 
+- **A cell file can state its tool (`H98`, step 1 of ADR 0022).** `tools` holds the pose of the tip in the tool link. `vg-cli cell` prints it the way robot controllers show it, says where the tool points, and whether the wrist camera sees the point under the tip. No controller steers the tip yet, so contour and seam runs are refused in a cell with a tool.
 - **Studies with a new scene per seed, and G7 with real robot errors (`H42`, `F43`, `SIM-0024`).** The contour studies draw a new part, pose, motion and glare for every seed (`--fixed-scene` for the old behaviour), count stopped runs as lost, and list every trial in the JSON report. New study `g7-realistic`. Gates were committed first.
   - Passed: delay filter on oscillating parts, wrist stereo under glare after the fix of `H50` (cross-track only, see `H84`), cross-polarisation, cold start (0 of 600 confidently wrong), G7 following with the errors of two real arms (0.38 to 0.42 mm).
   - Failed: delay filter at constant speed (11 of 30 runs stop), BoundMPC (one pair short), G7 pose in the robot frame (up to 3.7 mm; covariance too small with DS8 errors).
