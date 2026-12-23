@@ -29,7 +29,7 @@ Each clip is a deterministic run replayed in the Studio's presentation mode. The
 
 - **Every closed-loop result is simulated**, on images the program draws (evidence tier B) or on exact features with added noise (tier A). A few offline datasets rendered with Blender (tier C) are replayed in tests. The tiers are defined in [ADR 0008](docs/dev/adr/0008-fidelity-vocabulary.md).
 - **Real images were used once, offline.** The edge tracker measured printed chessboard edges in 94 photographs from two robot arms with a median error of 0.16 and 0.27 px ([results](docs/dev/results/real-robot.md)). No real robot has been controlled, and nothing has run on an embedded device.
-- **One simulated cell**: a UR5e, a table, a wrist camera and a camera fixed above the table. The arm moves within speed and acceleration limits; there are no dynamics, contact or collisions. In this cell you can:
+- **One built-in simulated cell**: a UR5e, a table, a wrist camera and a camera fixed above the table. Other cells, such as the example with an ABB IRB 1200, are loaded from a file. The arm moves within speed and acceleration limits; there are no dynamics, contact or collisions. In this cell you can:
   - reach a pose relative to a detected part, with four guidance laws (look-then-move, PBVS, IBVS, hybrid 2.5D) compared by Monte Carlo;
   - follow a planar contour with the wrist camera, also when the part moves, the image arrives late or the view is blocked for a moment;
   - follow a 3D weld seam with a laser stripe;
@@ -69,8 +69,17 @@ For development, run the server (`cargo run --release -p vg-server`) and the UI 
   python3 scripts/import_workpiece_mesh.py part.stl --slug my_part --out-dir my_parts
   cargo run --release -p vg-server -- --static-dir web/dist --workpiece-dir my_parts
   ```
+- **Your own robot cell.** A cell file describes the robot, the cameras and the table; [the book](book/src/cell-file.md) explains its fields. Start from the example with an ABB IRB 1200 and change its values:
 
-The robot and the layout of the cell are fixed in the code today; [describing your own cell](docs/ROADMAP.md) is the next step.
+  ```bash
+  mkdir -p my_cells/cells my_cells/robots
+  python3 scripts/fetch_robot.py abb_irb1200_5_90
+  cp -R assets/robots/abb_irb1200_5_90 my_cells/robots/
+  cp assets/cells/irb1200-bench.json my_cells/cells/my-cell.json
+  cargo run --release -p vg-server -- --static-dir web/dist --cell-dir my_cells
+  ```
+
+  The cell appears in the *Cell* menu in the header. Contour following is only right when the wrist camera sits on the tool axis; [a tool point in the cell file](docs/ROADMAP.md) comes next.
 
 ## How it works
 
