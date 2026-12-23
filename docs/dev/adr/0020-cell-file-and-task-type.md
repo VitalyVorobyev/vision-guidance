@@ -45,7 +45,7 @@ The task is not explicit either. `runner_kind` infers it from a scenario ID, fro
 6. **The built-in cell becomes `assets/cells/ur5e-bench.json`** and is loaded like any other. `Workcell::from_cell` takes a cell and the deviations. Every runner takes the cell as an argument; the presets, studies and the Studio pass the built-in one. `crates/vg-sim/src/cell/built_in.rs` is the only file of the program that names the robot, and CI searches the rest for its name, links and joints (`scripts/check_robot_names.py`).
 7. **`force_grazing_incidence` is not a deviation.** It changes the laser plane that guidance is given as well as the true one, so it describes another cell. `Workcell::from_cell` rejects it. Step 3 replaces it by a cell file; until then one constructor for it remains.
 
-8. **The run log names its cell**: `ExperimentLog.cell` holds the name and a hash of the cell's content, its robot's manifest and URDF. With the configuration, the seed and the program version it says what a run depends on, but for the files that the configuration refers to (a local workpiece, a frozen prior). Golden hashes leave the field out, like the configuration and the version strings: they compare results, not inputs.
+8. **The run log names its cell**: `ExperimentLog.cell` holds the name and a hash of the cell's content, its robot's manifest and URDF. With the configuration, the seed, the program version (`program`) and the hashes of the files that the configuration refers to (`files`: a local workpiece, a frozen prior) it says what a run depends on. Golden hashes leave these fields out, like the configuration and the version strings: they compare results, not inputs.
 
 ## Steps
 

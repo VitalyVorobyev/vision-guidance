@@ -14,6 +14,7 @@ vg-core ──────> vg-sim ───────────┐
 Direct edges besides the chain above:
 vg-core, vg-control, vg-sim, vg-eval ─────────> vg-cli
 vg-core, vg-control, vg-sim, vg-perception, vg-eval ──> vg-server
+vg-program ───────────────────────────────────> vg-cli, vg-server
 vg-core, vg-sim, vg-perception, vg-control ───> vg-studies
 vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ── wasm-bindgen ──> book/src/demos/ (browser)
 ```
@@ -26,8 +27,9 @@ vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ──
 | `vg-control` | `vg-core` |
 | `vg-eval` | `vg-core`, `vg-sim`, `vg-perception`, `vg-control` |
 | `vg-studies` | `vg-core`, `vg-sim`, `vg-perception`, `vg-control`, `vg-eval` |
-| `vg-cli` | `vg-core`, `vg-control`, `vg-sim`, `vg-eval`, `vg-studies` |
-| `vg-server` | `vg-core`, `vg-control`, `vg-sim`, `vg-perception`, `vg-eval`, `vg-studies` |
+| `vg-program` | — |
+| `vg-cli` | `vg-core`, `vg-control`, `vg-sim`, `vg-eval`, `vg-studies`, `vg-program` |
+| `vg-server` | `vg-core`, `vg-control`, `vg-sim`, `vg-perception`, `vg-eval`, `vg-studies`, `vg-program` |
 | `vg-wasm` | `vg-core`, `vg-sim`, `vg-control`, `vg-eval` |
 
 ### Crate purposes
@@ -40,6 +42,7 @@ vg-core, vg-sim, vg-control, vg-eval ─────────> vg-wasm ──
 | `vg-control` | Damped-least-squares Jacobian velocity resolver, the guidance-law interface with look-then-move, PBVS, IBVS and hybrid 2.5D (`guidance`, `pbvs`, `ibvs`, `hybrid25d`), static-target pose filter (`target_estimator`), contour follower with curvature feedforward (`contour`), 2-state linear workpiece-velocity Kalman filter (`estimator`: `EdgeStateEstimator`, horizon tied to `max_stale_s`), opt-in governors (`governor`: `BoundMpcGovernor` corridor speed governor with anti-windup integral for the contour follower, `FovReferenceGovernor` field-of-view reference governor for pose reach; both `enabled: false` by default), SE(3) constant-velocity error-state filter with NIS gate and symmetry unwrap (`se3_filter`), the G7 object follower (`object_follow`: PBVS on the predicted goal plus velocity feedforward, coast/hold/stop, FOV governor on projected model points), 6-DOF surface/seam controller (`surface3d`, with `max_pos_sigma_mm` observability hold), resettable `Hold` → `Stopped` safety monitor with staleness hysteresis (`safety`). |
 | `vg-eval` | Deterministic scenario runners (analytical, image, laser, pose reach) as `LoopMode`s over one shared loop core (`sim_loop.rs`: `LoopKernel`, `run_loop`, `StepRecord`/`ExperimentLog` assembly, RNG-order contract, [ADR 0015](adr/0015-simulation-loop-core.md)) selected by `runner_kind`, truth-perturbed simulation prior (`PerturbedMaskPriorProvider`) and its frozen fixture generator (`generate_frozen_prior_assets`, used by the E2/E6 presets), scenario catalog and metadata, independent metric evaluation (per-frame NEES/coverage with Wilson 95% bounds, `hold_fraction`) and gates, scenario categories (`Showcase` for the Studio, `Regression` for the regression set), performance-regression set against a committed baseline (`regression.rs`, `crates/vg-eval/regression/baseline.json`), E2 contour suite, coarse-prior ablation, latency sweeps, Wilson intervals, PNG replay-dataset ingestion (`load_gray_png` / `save_gray_png`), log comparison contract, passive frame sink (`RunOptions { frame_sink }`). Every runner takes a `vg_sim::Cell`. Entry points: `run_scenario` (built-in cell) / `run_scenario_with`, `run_pose_reach` / `run_pose_reach_with`, `run_laser_scenario` / `run_laser_scenario_with`; the crate root re-exports only `vg-eval`'s own items. |
 | `vg-studies` | Research studies over the `vg-eval` runners: learned-prior study (`learned_study`), sequence tracking (`sequence_tracking`), variant transfer (`variant_transfer`), tier C Blender export (`blender_export`), desktop-vs-device log contract (`embedded_contract`, ADR 0007), multi-seed benchmark (`benchmark`), paired statistical studies (`studies`, `vg-cli study`), the G7 cold-start and scene-understanding studies (`object_follow_study`, `scene_study`), G7 with real timing and robot errors (`g7_realistic`), the G8 static-camera study (`static_camera_study`), the check of the reported pose covariance (`nees_gate`, ADR 0021), the evaluation of real robot images (`real_robot`) and the MEANDER MapMaker digest (`mapmaker`). Uses only the public `vg-eval` API. The regression set stays in `vg-eval`: it uses neither the benchmark nor the studies. |
+| `vg-program` | Version and commit of the running program (`PROGRAM`), which its `build.rs` asks git for. It is compiled again with every commit, so only the two programs may depend on it. |
 | `vg-cli` | Headless CLI over `vg-eval` and `vg-studies` for scripted and agent-driven runs (`regress`, `study`, `--estimator`, `bench`, `sweep`, etc.); reference in [`crates/vg-cli/README.md`](../../crates/vg-cli/README.md). |
 | `vg-wasm` | WebAssembly bindings for the book's live demos (ADR 0011). |
 | `vg-server` | Axum HTTP/JSON API over `vg-eval` and `vg-studies` (and `vg-sim` for frame re-rendering): scenarios (showcases by default, `?include=regression` for all presets), run, compare, sweep, pose-reach law comparison and Monte Carlo, per-step frames, robot mesh assets, Vision Lab learned-study inspection & closed-loop handoff, plus optional `--ml-url` HTTP proxy to `vg-ml-server`; optionally hosts the built SPA and preloads a saved log. No accounts: requests must come from and be addressed to loopback, `--host` or `--allow-host`; a configuration may only name JSON files under `assets/`; simulations are admitted through one bounded gate (`guard.rs`). |
@@ -67,6 +70,7 @@ Notice the strict separation:
 | `config.rs` | `ScenarioConfig` and its sub-configs (`LaserRunConfig`, `AcceptanceGate`, `ShapePreset`, `ControllerMode`, `ExternalPriorMode`). `ScenarioConfig::preset(id)` calls the registry entry's constructor. |
 | `presets/{e0,e1,e2,e3,e4,e5,e6,g1,g7,g8}.rs` | One constructor per scenario, plus the family helpers (`presets/mod.rs::base` is the shared E0 base). |
 | `validate.rs` | `ScenarioConfig::validate`, the only bounds check for presets, editor files, CLI configs and request overrides. |
+| `content.rs` | `ScenarioConfig::content_refs`: every file that a configuration names (local workpieces, frozen priors and proposals). `run_files.rs` reads them once per run, puts their hashes into `ExperimentLog.files` and compares a saved log with the files that are here (`doubtful_files`). |
 | `overrides.rs` | `ScenarioOverrides`: the optional run-request knobs, `apply` (set fields, validate, then reject knobs of another family) and `build(id)`. Used by `vg-server` (`RunRequest::overrides`), `vg-cli run` / `pose-reach-mc` / `compare` and `vg-wasm` (`PoseReachOptions::overrides`). |
 | `catalog.rs` | `ScenarioDescriptor`, `list_scenarios` (iterates `SCENARIOS`), success criteria, scheduled events, pipeline stages, `guidance_law_catalog`. |
 
