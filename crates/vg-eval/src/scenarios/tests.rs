@@ -343,6 +343,20 @@ fn empty_overrides_build_the_preset() {
     }
 }
 
+/// A frame is dated to the middle of its exposure, so only half of the exposure is latency.
+#[test]
+fn a_descriptor_names_the_latency_that_a_frame_has() {
+    for (id, latency) in [
+        (ScenarioId::E4ServoLagBurstLoss, "≈ 29.0 ms ± 4.0 ms"),
+        (ScenarioId::G1PoseReachLatency, "≈ 118.0 ms ± 20.0 ms"),
+    ] {
+        let all = list_scenarios();
+        let pipeline = &all.iter().find(|d| d.id == id).unwrap().pipeline;
+        let named = pipeline.iter().any(|s| s.detail.contains(latency));
+        assert!(named, "{pipeline:?}");
+    }
+}
+
 #[test]
 fn delay_override_clamps_negative_values_and_replaces_staged_latency_on_pose_reach() {
     let cfg = ScenarioOverrides {

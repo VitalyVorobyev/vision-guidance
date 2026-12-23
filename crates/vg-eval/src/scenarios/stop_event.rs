@@ -4,8 +4,8 @@
 //! when the controller can know it, and the limits of its own safety settings.
 
 use vg_control::{GuidanceLawKind, SafetyConfig};
+use vg_core::StopCause;
 use vg_core::frames::m_to_mm;
-use vg_core::{ObservationTimings, StopCause};
 use vg_sim::ObjectMotion;
 
 use super::catalog::ScenarioEventKind;
@@ -221,17 +221,7 @@ impl ScenarioConfig {
         let t = &self.timing;
         t.pipeline_latency.map_or_else(
             || [-t.jitter_s, t.jitter_s].map(|j| (t.delay_s + j).max(0.0)),
-            |p| {
-                [-p.inference_jitter_s, p.inference_jitter_s].map(|j| {
-                    ObservationTimings {
-                        exposure_s: p.exposure_s.max(0.0),
-                        readout_s: p.readout_transfer_s.max(0.0),
-                        inference_s: (p.inference_mean_s + j).max(0.0),
-                        transport_s: p.transport_s.max(0.0),
-                    }
-                    .total_delay_s()
-                })
-            },
+            |p| [-p.inference_jitter_s, p.inference_jitter_s].map(|j| p.stages(j).total_delay_s()),
         )
     }
 

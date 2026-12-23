@@ -1635,7 +1635,7 @@ fn describe_perturbations(cfg: &ScenarioConfig) -> String {
     let latency = if let Some(p) = cfg.timing.pipeline_latency {
         format!(
             "staged latency {:.0} ms ± {:.0} ms",
-            (0.5 * p.exposure_s + p.readout_transfer_s + p.inference_mean_s + p.transport_s) * 1e3,
+            p.stages(0.0).total_delay_s() * 1e3,
             p.inference_jitter_s * 1e3
         )
     } else {
