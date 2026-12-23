@@ -44,6 +44,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Fixed (critical review, 2026-12)
 
+- **A cell that is turned as a whole gives the same runs (`H92`).** The laser panel, the seam direction and the first search for a part follow the table; before, `e5_overhead_guided_laser_lock` failed at 37° and 90°. A panel that a scenario states itself has a new field `yaw_deg`. A run says when such a panel points away from the direction of travel.
 - **Remaining scores (`H76`).** No preset changed its verdict.
   - A calibration fault that a watchdog reports without a real one fails the run.
   - Progress of a laser run is the travel along the seam. A tool that stood still 60 mm along it used to pass.

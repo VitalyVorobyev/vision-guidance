@@ -299,7 +299,6 @@ fn a_run_with_another_camera_than_the_cell_says_so() {
     assert!(guide.ignored.iter().any(|n| n.contains("static camera")));
 }
 
-/// The panel of an exported laser scenario is stated in the world, so it fits one cell.
 #[test]
 fn a_panel_that_points_away_from_the_table_is_named_if_the_overhead_view_guides() {
     let note = |id: ScenarioId, turn_deg: f64| {
@@ -321,6 +320,7 @@ fn a_panel_that_points_away_from_the_table_is_named_if_the_overhead_view_guides(
     }
 }
 
+/// The panel of an exported laser scenario is stated in the world, so it fits one cell.
 #[test]
 fn a_panel_from_another_cell_is_named() {
     let higher = edited("higher-table", |d| {

@@ -46,7 +46,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
 | H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
-| H92 | The laser panel, the end of the E1 line and the grid of the part search follow the world axes, not the table. | sim | ✱ | [#262](https://github.com/VitalyVorobyev/vision-guidance/issues/262) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
 | H95 | A run in the server has no memory limit and does not stop when its page is closed. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
