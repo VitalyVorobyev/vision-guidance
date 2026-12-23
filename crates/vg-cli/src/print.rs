@@ -74,6 +74,13 @@ pub fn print_summary(log: &ExperimentLog) {
         measured(s.standoff_rms_mm, 4, "mm"),
         measured(s.final_standoff_mm, 4, "mm")
     );
+    if s.height_approach_s.is_some() {
+        println!(
+            "  at height after: {} {}",
+            measured(s.height_approach_mm, 1, "mm"),
+            measured(s.height_approach_s, 2, "s")
+        );
+    }
     if s.laser.normal_rms_deg.is_some() {
         println!(
             "  normal error: rms={}",

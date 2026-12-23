@@ -152,6 +152,10 @@ pub struct AcceptanceGate {
     /// hides an error that comes late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_final_standoff_mm: Option<f64>,
+    /// Longest approach to the height, as a fraction of the path. With this limit the stand-off
+    /// RMS counts from the first step at which the error is within `max_standoff_rms_mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height_approach_frac: Option<f64>,
     /// Require the controller to enter `Stopped` before the run ends (loss-safety test).
     /// Without it, a run in which the controller stops fails.
     pub expect_stopped: bool,
@@ -183,6 +187,7 @@ impl AcceptanceGate {
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,
+        max_height_approach_frac: None,
         expect_stopped: false,
         min_progress_frac: None,
         min_tracking_coverage_pct: None,
@@ -202,6 +207,12 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.max_final_standoff_mm {
             out.push(format!("Final standoff error ≤ {} mm", fmt_num(v)));
+        }
+        if let Some(v) = self.max_height_approach_frac {
+            out.push(format!(
+                "At height within {} % of the path",
+                fmt_num(100.0 * v)
+            ));
         }
         if let Some(v) = self.max_final_pos_mm {
             out.push(format!("Final position error ≤ {} mm", fmt_num(v)));
@@ -247,21 +258,30 @@ impl Default for AcceptanceGate {
 /// Largest stand-off limit of a contour run with a stereo rig (mm), as for the laser seams.
 const MAX_STEREO_STANDOFF_MM: f64 = 1.0;
 
+/// Longest approach to the height in a contour run with a stereo rig, as a fraction of the path.
+const MAX_HEIGHT_APPROACH_FRAC: f64 = 0.10;
+
 impl ScenarioConfig {
-    /// The configuration that a run is scored and logged with. A stereo rig measures the height of
-    /// the part, so a contour run that uses one must also keep it: a gate that limits the
-    /// cross-track error and not the stand-off gets the same limit for both, at most 1 mm. The
-    /// limit holds for the RMS and for the end of the run.
+    /// The configuration that a run is scored and logged with. A contour run with a stereo rig is
+    /// judged by the height of the tool too: a gate without a stand-off limit gets that of the
+    /// cross-track error, at most 1 mm. The tool must reach the height within the first tenth of
+    /// the path. From there on the limit holds for the RMS, and also for the end of the run.
+    ///
+    /// Only the wrist pair measures the height during the motion. The ceiling pair measures it
+    /// before the start, and such a run fails if the tool does not keep the height.
     #[must_use]
     pub fn with_stereo_height_limit(mut self) -> Self {
         if self.stereo_rig != StereoRigMode::Mono
             && crate::runner::runner_kind(&self) == crate::runner::RunnerKind::Image
         {
             let gate = &mut self.gate;
-            gate.max_standoff_rms_mm = gate.max_standoff_rms_mm.or(gate
-                .max_cross_track_rms_mm
-                .map(|mm| mm.min(MAX_STEREO_STANDOFF_MM)));
-            gate.max_final_standoff_mm = gate.max_final_standoff_mm.or(gate.max_standoff_rms_mm);
+            let limit_mm = *gate.max_standoff_rms_mm.get_or_insert(
+                gate.max_cross_track_rms_mm
+                    .map_or(MAX_STEREO_STANDOFF_MM, |mm| mm.min(MAX_STEREO_STANDOFF_MM)),
+            );
+            gate.max_final_standoff_mm.get_or_insert(limit_mm);
+            gate.max_height_approach_frac
+                .get_or_insert(MAX_HEIGHT_APPROACH_FRAC);
         }
         self
     }

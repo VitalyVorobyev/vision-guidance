@@ -140,8 +140,19 @@ pub fn summarize_run(
         .filter_map(|s| s.error.cross_track_mm)
         .collect();
     let yaws: Vec<f64> = eval_steps.iter().filter_map(|s| s.error.yaw_deg).collect();
+    // A gate with an approach limit judges the height from the first step within the limit.
+    let at_height = gate.max_height_approach_frac.map(|_| {
+        eval_steps.iter().find(|s| {
+            let limit_mm = gate.max_standoff_rms_mm.unwrap_or(f64::INFINITY);
+            s.error
+                .standoff_mm
+                .is_some_and(|mm| !exceeds(mm.abs(), limit_mm))
+        })
+    });
+    let height_from_s = at_height.flatten().map_or(0.0, |s| s.sim_time_s);
     let standoffs: Vec<f64> = eval_steps
         .iter()
+        .filter(|s| s.sim_time_s >= height_from_s)
         .filter_map(|s| s.error.standoff_mm)
         .collect();
 
@@ -480,6 +491,18 @@ pub fn summarize_run(
             }
         }
     }
+    if let (Some(at_height), Some(max)) = (at_height, gate.max_height_approach_frac) {
+        match at_height.map(|s| s.error.progress_frac) {
+            Some(Some(frac)) if !exceeds(frac, max) => {}
+            Some(Some(frac)) => failure_reasons.push(format!(
+                "height approach took {frac:.3} of the path > gate {max:.3}"
+            )),
+            Some(None) => failure_reasons.push(format!(
+                "height approach not measured along the path, gate {max:.3}"
+            )),
+            None => failure_reasons.push("the tool was never at height".to_owned()),
+        }
+    }
     let saw_stopped = steps
         .iter()
         .any(|s| s.command.status == ControllerStatus::Stopped);
@@ -556,6 +579,8 @@ pub fn summarize_run(
         yaw_max_deg,
         standoff_rms_mm,
         final_standoff_mm,
+        height_approach_mm: at_height.flatten().map(|s| s.error.along_track_mm),
+        height_approach_s: at_height.flatten().map(|s| s.sim_time_s),
         settling_time_s,
         overshoot_mm,
         saturation_fraction,
@@ -900,6 +925,63 @@ mod tests {
             assert_eq!(summary.joint_coverage_95_pct, Some(50.0), "{scale:?}");
             assert_eq!(summary.nees_scale, scale);
         }
+    }
+
+    /// The height counts from the first step within the limit, and the way there has its own.
+    #[test]
+    fn the_height_counts_from_the_end_of_the_approach() {
+        let gate = AcceptanceGate {
+            max_standoff_rms_mm: Some(1.0),
+            max_final_standoff_mm: Some(1.0),
+            max_height_approach_frac: Some(0.1),
+            ..AcceptanceGate::NONE
+        };
+        // Stand-off error (mm) and progress of each step.
+        let run = |steps: &[(f64, f64)]| {
+            let steps: Vec<StepRecord> = steps
+                .iter()
+                .enumerate()
+                .map(|(i, &(standoff_mm, frac))| {
+                    let mut s = dummy_step(
+                        i,
+                        Some(i as u64),
+                        ControllerStatus::Tracking,
+                        ObservationStatus::Valid,
+                        [0.0, 0.3],
+                        [0.0, 0.5],
+                    );
+                    s.error.standoff_mm = Some(standoff_mm);
+                    s.error.progress_frac = Some(frac);
+                    s.error.along_track_mm = 200.0 * frac;
+                    s
+                })
+                .collect();
+            summarize_run(&steps, 1.0, &gate)
+        };
+
+        let good = run(&[(-10.0, 0.0), (-3.0, 0.05), (-0.6, 0.1), (0.6, 0.3)]);
+        assert!(good.success, "{:?}", good.failure_reasons);
+        assert!((good.standoff_rms_mm.unwrap() - 0.6).abs() < 1e-12);
+        assert_eq!(good.height_approach_mm, Some(20.0));
+        assert!(good.height_approach_s.unwrap() > 0.0);
+
+        let reasons = |steps: &[(f64, f64)]| run(steps).failure_reasons.join("; ");
+        assert_eq!(
+            reasons(&[(-10.0, 0.0), (-0.6, 0.11)]),
+            "height approach took 0.110 of the path > gate 0.100"
+        );
+        // Through the right height and out again.
+        assert_eq!(
+            reasons(&[(-10.0, 0.0), (0.0, 0.05), (4.0, 0.1), (0.0, 0.2)]),
+            "standoff_rms_mm 2.309 > gate 1.000"
+        );
+        let never = run(&[(-10.0, 0.0), (-9.0, 0.2)]);
+        assert!(
+            never
+                .failure_reasons
+                .contains(&"the tool was never at height".to_owned())
+        );
+        assert_eq!(never.height_approach_mm, None);
     }
 
     #[test]
