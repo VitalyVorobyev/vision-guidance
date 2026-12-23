@@ -18,6 +18,7 @@ export function SweepPanel() {
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
   const otherCell = useOtherCell();
+  const otherChanges = useGuidanceStore((s) => Object.keys(s.changes).some((k) => k !== "seed"));
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const sweptMeta = scenarios.find((d) => d.slug === sweepScenario);
   // These runs guide to a pose and follow no contour, so they have no contour errors.
@@ -154,6 +155,12 @@ export function SweepPanel() {
         </Button>
       </div>
 
+      {otherChanges && (
+        <p className="text-xs text-fg">
+          A sweep uses the scenario with its own settings and, if you have changed it, your seed. Your other changes
+          have no effect on it.
+        </p>
+      )}
       <BuiltInOnly what="A sweep" />
       {sweepError && <ErrorCallout title={`The sweep of ${sweepScenario} failed`} messages={sweepError} />}
 

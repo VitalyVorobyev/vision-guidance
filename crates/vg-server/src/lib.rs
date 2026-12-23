@@ -44,8 +44,8 @@ pub use wire::{
     LINK_POSE_STRIDE, LightWire, LinkFrames, LoggedRun, OutlineWire, PartWire, PedestalWire,
     PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
     PoseReachMonteCarloRequest, PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest,
-    RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse, StereoRigWire, SurfaceMeshWire,
-    SweepRequest, TableWire, WorkpieceWire,
+    RunResponse, SavedRun, ScenarioEntry, ScenarioSettings, StereoFrameQuery, StereoFrameResponse,
+    StereoRigWire, SurfaceMeshWire, SweepRequest, TableWire, WorkpieceWire,
 };
 
 use routes::{

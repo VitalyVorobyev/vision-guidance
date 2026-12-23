@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
+import scenarioList from "../types/__fixtures__/scenarioList";
 import type { CompareResponse, RunRequest, RunResponse, ScenarioConfig } from "../types/api";
 
 /** Run requests the test answers by hand, in any order. */
 const pending: { req: RunRequest; signal: AbortSignal; resolve: (r: RunResponse) => void }[] = [];
+
+/** Requests for a live run. */
+const lives: RunRequest[] = [];
 
 /** Comparison requests, answered by hand too. */
 const compares: { preset: string; resolve: (r: CompareResponse) => void; reject: (e: unknown) => void }[] = [];
@@ -13,7 +17,10 @@ vi.mock("../api/client", () => ({
     run: (req: RunRequest, signal: AbortSignal) =>
       new Promise<RunResponse>((resolve) => pending.push({ req, signal, resolve })),
     runConfig: () => Promise.reject(new ApiRequestError(400, ["a", "b"])),
-    live: async () => ({ live_id: "1", events_url: "/x" }),
+    live: async (req: RunRequest) => {
+      lives.push(req);
+      return { live_id: "1", events_url: "/x" };
+    },
     cancelLive: async () => {},
     sweep: () => Promise.reject(new ApiRequestError(429, ["busy"])),
     comparePreset: (preset: string) =>
@@ -59,16 +66,41 @@ describe("run requests are latest-wins", () => {
     expect(s.running).toBe(false);
   });
 
-  it("asks for a delay only when the user has set one", () => {
-    const { selectScenario, setParams, runSimulation } = useGuidanceStore.getState();
-    const asked = () => pending[pending.length - 1]!.req.delay_ms;
-    selectScenario("e4_servo_lag_burst_loss");
-    expect(asked()).toBeUndefined();
-    setParams({ delayMs: 40 });
-    void runSimulation();
-    expect(asked()).toBe(40);
-    selectScenario("e4_eye_in_hand_contour_follow");
-    expect(asked()).toBeUndefined();
+  it("runs every scenario of the server as it is: the request has only its name", () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const { selectScenario, changeSettings, runLive } = useGuidanceStore.getState();
+    expect(scenarioList.length).toBeGreaterThan(40);
+    for (const { slug } of scenarioList) {
+      // What was changed for the scenario before does not stay.
+      changeSettings({ seed: 5, calib_mismatch_mm: 1 });
+      selectScenario(slug);
+      expect(pending[pending.length - 1]!.req).toEqual({ scenario: slug });
+      void runLive();
+      expect(lives[lives.length - 1]).toEqual({ scenario: slug });
+    }
+    // Ends the last live run before its stream is opened.
+    selectScenario(scenarioList[0]!.slug);
+  });
+
+  it("sends what the user has changed, and nothing for a value given back", () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const { selectScenario, changeSettings, resetSettings, runSimulation } = useGuidanceStore.getState();
+    const asked = () => {
+      void runSimulation();
+      return pending[pending.length - 1]!.req;
+    };
+    const scenario = "e4_eye_in_hand_contour_follow";
+    const own = scenarioList.find((d) => d.slug === scenario)!.settings;
+    selectScenario(scenario);
+    changeSettings({ delay_ms: 40, disturbance_mm: 9 });
+    expect(asked()).toEqual({ scenario, delay_ms: 40, disturbance_mm: 9 });
+    changeSettings({ disturbance_mm: own.disturbance_mm! });
+    expect(asked()).toEqual({ scenario, delay_ms: 40 });
+    changeSettings({ part_tilt_deg: [3, 0] });
+    resetSettings("delay_ms");
+    expect(asked()).toEqual({ scenario, part_tilt_deg: [3, 0] });
+    resetSettings();
+    expect(asked()).toEqual({ scenario });
   });
 
   it("ends the older request, so that the server stops its run", () => {

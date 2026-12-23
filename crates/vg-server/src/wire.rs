@@ -7,9 +7,10 @@ use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
-    PoseReachReport, PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
+    PoseReachReport, PoseTolerance, ScenarioConfig, ScenarioDescriptor, ScenarioEvent,
+    ScenarioEventKind, ScenarioOverrides, ShapePreset,
 };
-use vg_sim::PlatformSpec;
+use vg_sim::{ObjectMotion, PlatformSpec};
 
 /// Where a served camera image came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -732,6 +733,117 @@ impl RunRequest {
             feedforward: self.feedforward,
             asset: self.asset.clone(),
             ..ScenarioOverrides::default()
+        }
+    }
+}
+
+/// One scenario of `GET /api/scenarios`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ScenarioEntry {
+    /// What it is.
+    #[serde(flatten)]
+    pub scenario: ScenarioDescriptor,
+    /// Its values for the settings of the Studio.
+    pub settings: ScenarioSettings,
+}
+
+/// The values of a scenario for the fields of a [`RunRequest`] that the Studio offers as
+/// settings, under the same names. Such a field with the value given here does not change the
+/// scenario, except that `delay_ms` replaces staged latencies. `null`: the scenario refuses the
+/// setting or, for a step of the part, moves the part in another way.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ScenarioSettings {
+    /// Random seed.
+    pub seed: u64,
+    /// Workpiece of the planar scenarios.
+    pub shape_preset: Option<ShapePreset>,
+    /// Controller mode.
+    pub controller: Option<ControllerMode>,
+    /// Step shift of the part (mm).
+    pub disturbance_mm: Option<f64>,
+    /// Step rotation of the part (deg).
+    pub disturbance_yaw_deg: Option<f64>,
+    /// How the part moves, in words. `null` for a part at rest.
+    pub motion: Option<String>,
+    /// Time from an exposure to its arrival (ms), the mean of staged latencies.
+    pub delay_ms: f64,
+    /// Whether the camera has a scheduled outage.
+    pub dropout_enabled: bool,
+    /// Hand-eye error along Y (mm).
+    pub calib_mismatch_mm: f64,
+    /// Hand-eye error in yaw (deg).
+    pub calib_mismatch_deg: f64,
+    /// Hand-eye error along the optical axis (mm).
+    pub calib_mismatch_z_mm: f64,
+    /// Stereo cameras.
+    pub stereo_rig: Option<StereoRigMode>,
+    /// Elevation of the part (mm).
+    pub part_elevation_mm: Option<f64>,
+    /// Roll and pitch of the part (deg).
+    pub part_tilt_deg: Option<[f64; 2]>,
+    /// Speed governor of the planar contour follower.
+    pub bound_mpc: Option<bool>,
+    /// Guidance law of pose reaching.
+    pub guidance_law: Option<GuidanceLawKind>,
+    /// Target pose filter of pose reaching.
+    pub use_estimator: Option<bool>,
+    /// Field-of-view governor of pose reaching and object following.
+    pub fov_governor: Option<bool>,
+    /// Velocity feedforward of object following.
+    pub feedforward: Option<bool>,
+}
+
+impl ScenarioSettings {
+    /// The settings of `cfg`.
+    #[must_use]
+    pub fn of(cfg: &ScenarioConfig) -> Self {
+        let step = match cfg.object_motion {
+            ObjectMotion::Static => Some((0.0, 0.0)),
+            ObjectMotion::StepShift {
+                delta_y_mm,
+                delta_yaw_deg,
+                ..
+            } => Some((delta_y_mm, delta_yaw_deg)),
+            _ => None,
+        };
+        let moves = |k: ScenarioEventKind| {
+            matches!(
+                k,
+                ScenarioEventKind::Motion | ScenarioEventKind::Disturbance
+            )
+        };
+        let motion = cfg.scheduled_events().into_iter().find(|e| moves(e.kind));
+        let t = &cfg.timing;
+        let delay_s = t
+            .pipeline_latency
+            .map_or(t.delay_s, |p| p.stages(0.0).total_delay_s());
+        let (pose_reach, object_follow) = (cfg.pose_reach.as_ref(), cfg.object_follow.as_ref());
+        // An object-follow scenario has a motion and a camera of its own.
+        let table = object_follow.is_none();
+        let planar = table && pose_reach.is_none() && !cfg.id.is_e5_laser();
+        Self {
+            seed: cfg.seed,
+            shape_preset: table.then_some(cfg.shape_preset),
+            controller: table.then_some(cfg.controller),
+            disturbance_mm: step.filter(|_| table).map(|s| s.0),
+            disturbance_yaw_deg: step.filter(|_| table).map(|s| s.1),
+            motion: motion.map(|e| e.label),
+            // Whole nanoseconds, so that 0.035 s is 35 ms.
+            delay_ms: (delay_s * 1e9).round() * 1e-6,
+            dropout_enabled: cfg.has_outage(),
+            calib_mismatch_mm: cfg.calibration_mismatch.eih_dy_mm,
+            calib_mismatch_deg: cfg.calibration_mismatch.eih_dyaw_deg,
+            calib_mismatch_z_mm: cfg.calibration_mismatch.eih_dz_mm,
+            stereo_rig: table.then_some(cfg.stereo_rig),
+            part_elevation_mm: table.then_some(cfg.part_elevation_mm),
+            part_tilt_deg: table.then_some(cfg.part_tilt_deg),
+            bound_mpc: planar.then_some(cfg.contour.bound_mpc.enabled),
+            guidance_law: pose_reach.map(|p| p.law),
+            use_estimator: pose_reach.map(|p| p.use_estimator),
+            fov_governor: pose_reach
+                .map(|p| p.fov_governor.enabled)
+                .or_else(|| object_follow.map(|o| o.follow.fov.enabled)),
+            feedforward: object_follow.map(|o| o.follow.feedforward),
         }
     }
 }

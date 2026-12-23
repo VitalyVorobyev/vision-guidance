@@ -252,10 +252,9 @@ async fn analytical_run_reports_events_and_ninth_run_evicts_the_first() {
     .await;
     assert_eq!(first["run_id"], "run-1");
     assert_eq!(first["capture_stride_steps"].as_u64().unwrap(), 1);
-    let duration_s = first["log"]["config"]["duration_s"].as_f64().unwrap();
     let events = first["events"].as_array().unwrap();
     let disturbance = events.iter().find(|e| e["kind"] == "disturbance").unwrap();
-    assert!((disturbance["t_start_s"].as_f64().unwrap() - 0.42 * duration_s).abs() < 1e-9);
+    assert_eq!(disturbance["t_start_s"], 1.4, "the time of the scenario");
     let dropout = events.iter().find(|e| e["kind"] == "dropout").unwrap();
     assert!(dropout["t_end_s"].as_f64().unwrap() > dropout["t_start_s"].as_f64().unwrap());
 

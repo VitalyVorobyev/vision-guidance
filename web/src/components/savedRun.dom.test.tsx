@@ -5,6 +5,7 @@ import { TooltipProvider } from "@vitavision/ui";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import e4 from "../types/__fixtures__/runResponse.e4";
 import g7 from "../types/__fixtures__/runResponse.g7";
+import scenarioList from "../types/__fixtures__/scenarioList";
 import logOnly from "../types/__fixtures__/savedRun.logOnly";
 import type { LoggedRun, RunResponse, ShownRun } from "../types/api";
 
@@ -90,4 +91,23 @@ it("says of a saved run also what its verdict does not cover", async () => {
     expect(text).toContain("Gatepassed, time of the stop not judged");
     expect(text).toContain(`Passed, time of the stop not judged. ${why}`);
   }
+});
+
+it("names what was changed of the scenario next to the result of a run", async () => {
+  const run = e4 as unknown as RunResponse;
+  const scenario = run.log.scenario_id;
+  const own = scenarioList.find((d) => d.slug === scenario)!.settings;
+  const show = (changes: object) => {
+    const asked = JSON.stringify({ scenario, ...changes });
+    useGuidanceStore.setState({ scenarios: scenarioList, made: { runId: run.run_id, asked } });
+    return textOf(run, <App />);
+  };
+  const changed = await show({ controller: "open_loop_baseline", delay_ms: 60 });
+  expect(changed).toContain(`${scenario} (settings changed)`);
+  expect(changed).toContain("This run is not the scenario as it is.");
+  expect(changed).toContain("Controller mode open loop baseline (scenario: contour closed loop)");
+  expect(changed).toContain(`Transport delay 60 ms (scenario: ${own.delay_ms} ms)`);
+  const plain = await show({});
+  expect(plain).not.toContain("(settings changed)·");
+  expect(plain).not.toContain("This run is not the scenario");
 });
