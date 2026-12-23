@@ -65,6 +65,24 @@ Per-stage wall time (`g8_static_guide_occluded`, release, 12-core M4 Pro, 2026-1
 - The tool approach does not plan to keep the part in view; it simply finishes blind.
 - G7 keeps the tracker's camera-origin covariance (see ADR 0018 §3); converting it would move G7 results and is left for a separate change.
 
+## A hidden joint error: the limit for the tool (2026-12-23, written before the values)
+
+`g8_static_guide_joint_error` passes wherever the tool is: the error of the tool is reported and has no limit.
+
+**What the preset shows.** Every joint angle that the robot reports is wrong by 5 mrad, with alternating signs, and scatters by 0.2 mrad. The robot is drawn where it is, and the mask of the robot in the image is predicted from the reported angles. The part must still be measured well enough. The camera does not see the tool, so nothing in this cell can correct the joint error at the tool. The error belongs in the result, but it is not an error of the guidance.
+
+**What is limited: the error of the tool without the effect of the declared joint error.** In the last step the evaluation computes two poses of the tool from the reported angles: one with the declared joint error added, one without. Their difference is the effect of the joint error, a full pose with position and rotation. It is taken out of the true pose of the tool, and what is left is compared with the goal. The effect comes from the scenario and not from the true joints in the simulator, so a simulator that applies another error is noticed.
+
+**Limit: 1.5 mm and 0.5°**, those of `g8_static_guide_occluded`, which is the same task without a joint error. The scatter of 0.2 mrad stays in the judged error and gets no allowance. It moves the tool by an estimated 0.3 mm (1 sigma) at most, at 0.85 m from the joints.
+
+**Why not "at most 1.5 mm more than the effect":** a number has no direction, so a wrong guidance could hide behind the joint error.
+
+**The check must not be empty.** A joint that is 0.5 m away from the tool moves it by 2.5 mm at 5 mrad, and six joints add up or cancel. The effect has to be larger than the limit of 1.5 mm. Otherwise the preset cannot tell a corrected tool from an uncorrected one, and that is reported here. If the effect were taken out with the wrong sign, about twice the effect would be left, and the run would fail. A test does this on purpose.
+
+**What a user has to see.** The full error stays in the summary and in the Studio, next to the judged one, with a sentence that a robot with this joint error is really off by the full amount.
+
+**Known before the limit was set:** the limits and results of the sister presets in the table above were there to read, but the error of the tool in this preset had not been read, neither here nor in the baseline of `regress`.
+
 ## NEES once per camera frame (2026-12-22, tier B)
 
 The filter's mean 6-DoF NEES (6 is consistent) counts each camera frame of the steady window once instead of every control step, and the summary's joint coverage uses the limit for six degrees of freedom; see [object-following.md](object-following.md#nees-once-per-camera-frame-2026-12-22-tier-b). One run per preset (release, preset seeds, `vg-cli regress`):
