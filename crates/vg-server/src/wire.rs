@@ -241,6 +241,9 @@ pub struct DrawnRun {
     /// sentence each. Absent if nothing in the log says so.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub no_repeat: Vec<String>,
+    /// What the 3D view and the camera images can show wrongly, because the log does not hold it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_note: Option<String>,
 }
 
 /// The run that the server was started with (`GET /api/saved-run`).

@@ -135,9 +135,17 @@ pub(crate) async fn saved_run_handler(
     let run = match state.saved_log.clone() {
         None => return Ok(Json(None)),
         Some(SavedLog::LogOnly(run)) => SavedRun::LogOnly(Box::new(LoggedRun::clone(&run))),
-        Some(SavedLog::Drawn { run_id, no_repeat }) => {
+        Some(SavedLog::Drawn {
+            run_id,
+            no_repeat,
+            scene_note,
+        }) => {
             let Json(run) = run_response_handler(State(state), Path(run_id)).await?;
-            SavedRun::Drawn(Box::new(DrawnRun { run, no_repeat }))
+            SavedRun::Drawn(Box::new(DrawnRun {
+                run,
+                no_repeat,
+                scene_note,
+            }))
         }
     };
     Ok(Json(Some(run)))

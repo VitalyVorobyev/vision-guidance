@@ -565,6 +565,15 @@ async fn pose_reach_monte_carlo_returns_rates_records_and_wall_time() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    for seed in [7, vg_server::MAX_SEED + 1] {
+        let body = serde_json::json!({
+            "scenario": "g1_pose_reach_reference", "trials": 1, "seed": seed
+        });
+        let (status, answer) = post_json(&app, "/api/pose-reach/monte-carlo", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let error = answer["error"].as_str().unwrap();
+        assert!(error.contains("`base_seed`"), "{error}");
+    }
 }
 
 /// H27 / ADR 0012: an E1 run with the plate-with-hole preset sends the part's exact outline
@@ -1766,6 +1775,47 @@ async fn a_saved_log_says_why_its_run_cannot_be_repeated() {
 
     let other = one(saved_run(opened(&|l| l.seed = 5)).await);
     assert!(other.contains("seed 5"), "{other}");
+
+    let pins = one(saved_run(opened(&|l| l.upstream_pins = "etendue@old".to_owned())).await);
+    assert!(pins.contains("(etendue@old)"), "{pins}");
+}
+
+/// The log names a local workpiece and a frozen file, but not their content.
+#[tokio::test]
+async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let dir = std::env::temp_dir().join(format!("vg-saved-workpiece-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("mypart")).unwrap();
+    let dome = std::fs::read_to_string(assets.join("workpieces/dome_fixture/model.json")).unwrap();
+    let mypart = dome.replace(r#""object_id":"dome_fixture""#, r#""object_id":"mypart""#);
+    std::fs::write(dir.join("mypart/model.json"), mypart).unwrap();
+    let open = |cfg: &vg_eval::ScenarioConfig| {
+        let mut state = AppState::new().with_workpiece_dir(&dir);
+        let log = vg_eval::run_scenario(&vg_eval::ScenarioConfig {
+            duration_s: 0.05,
+            ..vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E0PbvsConverge)
+        });
+        let mut log = log.unwrap();
+        log.config = serde_json::to_value(cfg).unwrap();
+        log.seed = cfg.seed;
+        assert_eq!(state.open_log(log), None);
+        state
+    };
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7DomeConveyorWobble);
+    assert_eq!(saved_run(open(&cfg)).await["no_repeat"], Value::Null);
+    cfg.object_follow.as_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
+    let run = saved_run(open(&cfg)).await;
+    let reason = run["no_repeat"][0].as_str().unwrap();
+    assert!(reason.contains("the local workpiece `mypart`"), "{reason}");
+    assert!(reason.contains("does not say which content"), "{reason}");
+    assert!(run["scene_note"].as_str().unwrap().contains("`mypart`"));
+
+    let frozen = vg_eval::ScenarioId::E6PriorGuidedAcquisitionMoved;
+    let run = saved_run(open(&vg_eval::ScenarioConfig::preset(frozen))).await;
+    let reason = run["no_repeat"][0].as_str().unwrap();
+    assert!(reason.contains("the file `assets/"), "{reason}");
+    assert_eq!(run["scene_note"], Value::Null);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A seed that the page would round is refused wherever one can be given, and the largest one

@@ -839,6 +839,8 @@ export interface RunResponse {
    * can differ from it or is refused, one sentence each.
    */
   no_repeat?: string[];
+  /** Only a saved run has it: what the 3D view and the camera images can show wrongly. */
+  scene_note?: string;
 }
 
 type InBothRuns = "run_id" | "log" | "changes" | "events" | "no_repeat" | "no_scene";

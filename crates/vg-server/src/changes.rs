@@ -12,6 +12,7 @@ const MAX_VALUE_CHARS: usize = 40;
 /// What the Studio calls a value. Others have the name that they have in the configuration.
 const NAMES: &[(&str, &str)] = &[
     ("seed", "Seed"),
+    ("duration_s", "Duration (s)"),
     ("shape_preset", "Target geometry"),
     ("controller", "Controller mode"),
     ("object_motion", "Motion of the part"),
