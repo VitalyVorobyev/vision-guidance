@@ -51,6 +51,9 @@ const SEED_STRIDE: u64 = 7919;
 /// Smallest share of a run's camera frames that must be scored. A run that ends early has seen
 /// only a part of the errors.
 const MIN_SCORED_SHARE: f64 = 0.9;
+/// Smallest window of a run, as a share of the window of a run that locks on its first image.
+/// The window starts after the lock, so a late lock shortens it.
+const MIN_WINDOW_SHARE: f64 = 0.8;
 /// Resamples of the bootstrap.
 const RESAMPLES: usize = 10_000;
 /// Stream salt of the drawn errors.
@@ -351,9 +354,12 @@ impl NeesRun {
         self.frames as f64 / self.window_frames.max(1) as f64
     }
 
-    /// The run went to its end and scored enough of its frames.
-    fn is_complete(&self) -> bool {
-        !self.stopped && self.scored_share() >= MIN_SCORED_SHARE
+    /// The run locked early enough, went to its end and scored enough of its frames.
+    /// `planned_frames` is the window of a run that locks on its first image.
+    fn is_complete(&self, planned_frames: usize) -> bool {
+        !self.stopped
+            && self.window_frames as f64 >= MIN_WINDOW_SHARE * planned_frames as f64
+            && self.scored_share() >= MIN_SCORED_SHARE
     }
 
     fn scored(&self, score: Score) -> Option<MeanNees> {
@@ -384,7 +390,8 @@ pub enum NeesVerdict {
     Pass,
     /// Not as the ADR requires.
     Fail,
-    /// A run has no value, stopped, or scored too few of its frames, so nothing is decided.
+    /// A run has no value, stopped, locked too late or scored too few of its frames, so nothing
+    /// is decided.
     Undecided,
 }
 
@@ -570,6 +577,18 @@ fn run_config(cell: &Cell, seed: u64) -> Result<ScenarioConfig> {
     }
     Declared::new(cell, &cfg)?.draw(&mut cfg)?;
     Ok(cfg)
+}
+
+/// Camera frames in the steady window of a run that locks on its first image. The static camera
+/// is scored once.
+fn planned_frames(cell: &Cell) -> usize {
+    let cfg = ScenarioConfig::preset(cell.scene.scenario());
+    match &cfg.object_follow {
+        Some(of) if of.static_camera.is_none() => {
+            ((cfg.duration_s - of.steady_after_lock_s) * cfg.timing.camera_fps).round() as usize
+        }
+        _ => 1,
+    }
 }
 
 /// A run, and whether the follower reports the covariance of the constant errors (`None`: no
@@ -805,6 +824,7 @@ fn checks_without_score(cell: &Cell, run: &NeesRun) -> Vec<String> {
 fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
     let mut out = Vec::new();
     for (cell, measured) in CELLS.iter().zip(cells) {
+        let planned = planned_frames(cell);
         for Check(gate, score, accepted, expected) in checks_of(cell) {
             let values: Option<Vec<f64>> = measured
                 .runs
@@ -812,7 +832,7 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
                 .map(|r| r.scored(score).and_then(|n| accepted.value(&n)))
                 .collect();
             let ci95 = values.as_deref().and_then(bootstrap_ci95);
-            let complete = measured.runs.iter().all(NeesRun::is_complete);
+            let complete = measured.runs.iter().all(|r| r.is_complete(planned));
             out.push(NeesCheck {
                 gate: gate.to_owned(),
                 cell: cell.name.to_owned(),
@@ -897,16 +917,18 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
             },
         ));
     }
-    out.push_str("\n| Cell | Runs | Without a score | Stopped | Frames scored, mean | Smallest share of a run | Time per run (s) |\n|---|---:|---:|---:|---:|---:|---:|\n");
-    for c in &r.cells {
+    out.push_str("\n| Cell | Runs | Without a score | Stopped | Frames scored, mean | Shortest window (planned) | Smallest share scored | Time per run (s) |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (cell, c) in CELLS.iter().zip(&r.cells) {
         let n = c.runs.len().max(1) as f64;
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {:.0} | {:.1} % | {:.1} |\n",
+            "| {} | {} | {} | {} | {:.0} | {} ({}) | {:.1} % | {:.1} |\n",
             c.name,
             c.runs.len(),
             c.runs.iter().filter(|r| r.nees.is_none()).count(),
             c.runs.iter().filter(|r| r.stopped).count(),
             c.runs.iter().map(|r| r.frames as f64).sum::<f64>() / n,
+            c.runs.iter().map(|r| r.window_frames).min().unwrap_or(0),
+            planned_frames(cell),
             100.0 * c.runs.iter().map(NeesRun::scored_share).fold(1.0, f64::min),
             c.runs.iter().map(|r| r.wall_s).sum::<f64>() / n,
         ));
@@ -1139,8 +1161,8 @@ mod tests {
         };
         let run = NeesRun {
             seed: 0,
-            frames: 1,
-            window_frames: 1,
+            frames: 240,
+            window_frames: 240,
             stopped: false,
             nees: Some(nees),
             nees_half_sigma: Some(position(half)),
@@ -1217,16 +1239,13 @@ mod tests {
     /// The scored part of an incomplete run looks normal, so the value stays in the report, but
     /// nothing is decided on it. Other cells are not affected.
     #[test]
-    fn a_run_that_stops_or_scores_too_few_frames_leaves_the_cell_undecided() {
+    fn a_run_that_stops_locks_late_or_scores_too_few_frames_leaves_the_cell_undecided() {
         let nees = MeanNees {
             position: 2.5,
             pose: Some(4.0),
         };
         let verdict = |edit: &dyn Fn(&mut NeesRun)| {
             let mut cells = cells_with(nees, 7.0, 0.7);
-            for r in &mut cells[0].runs {
-                (r.frames, r.window_frames) = (240, 240);
-            }
             edit(&mut cells[0].runs[2]);
             let all = checks(&cells, true);
             assert!(all[0].ci95.is_some());
@@ -1240,6 +1259,10 @@ mod tests {
         assert_eq!(verdict(&|r| r.frames = 216), NeesVerdict::Pass);
         assert_eq!(verdict(&|r| r.frames = 215), NeesVerdict::Undecided);
         assert_eq!(verdict(&|r| r.stopped = true), NeesVerdict::Undecided);
+        // Every frame after a late lock is scored, but there are few of them.
+        let late = |n| verdict(&move |r| (r.frames, r.window_frames) = (n, n));
+        assert_eq!(late(192), NeesVerdict::Pass);
+        assert_eq!(late(191), NeesVerdict::Undecided);
     }
 
     /// The camera delivers nothing after a random frame, with this seed inside the window: the few frames scored before give a normal
@@ -1259,13 +1282,21 @@ mod tests {
             run_of(&cfg, Instant::now()).unwrap().0
         };
         let full = run(false);
-        assert!(full.is_complete(), "{full:?}");
+        assert!(full.is_complete(90), "{full:?}");
         assert_eq!((full.frames, full.window_frames), (90, 90));
         let short = run(true);
         assert_eq!(short.window_frames, 90);
         assert!((1..81).contains(&short.frames), "{}", short.frames);
         assert!(short.nees.is_some());
-        assert!(!short.is_complete());
+        assert!(!short.is_complete(90));
+    }
+
+    #[test]
+    fn the_planned_window_is_that_of_the_preset() {
+        for cell in &CELLS {
+            let fixed = cell.scene == Scene::StaticCamera;
+            assert_eq!(planned_frames(cell), if fixed { 1 } else { 240 });
+        }
     }
 
     /// First seeds of the studies, tests and presets before this one.

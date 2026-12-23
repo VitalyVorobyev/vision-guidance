@@ -98,7 +98,7 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 
 **Scored steps:** the first control step after a camera frame has arrived, once per frame, in the steady window. A frame that the filter rejects is scored too. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms. Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
 
-**Undecided cells.** A cell is undecided, and the gate does not pass, if in any run the controller stopped, there is no score, or fewer than 90 % of the camera frames in the steady window were scored. The window counts up to the planned end of the run, so lost images count as missing. Without this rule a run whose images end early passes as a normal one: 15 of 240 frames gave a NEES of 0.25. The report gives the smallest share of each cell.
+**Undecided cells.** A cell is undecided, and the gate does not pass, if in any run the controller stopped, there is no score, or fewer than 90 % of the camera frames in the steady window were scored. The window counts up to the planned end of the run, so lost images count as missing. The window starts after the lock, so it must also hold at least 80 % of the frames of a run that locks on its first image: 192 of 240 in every wrist-camera cell. The pilot's runs have 239 or 240. Without this rule a run whose images end early passes as a normal one: 15 of 240 frames gave a NEES of 0.25. The report gives the smallest share of each cell.
 
 Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
 
@@ -156,7 +156,7 @@ In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices th
 - the lower limit of N2;
 - 120 runs for N5 instead of 60. This helps a right implementation: its chance to fail there falls from 5 % to 0.1 %;
 - the expected value of N6, which uses the filter covariance of the pilot;
-- the rule for undecided cells.
+- the rule for undecided cells. Its last part, the 80 % window, was committed on 2026-12-23 at 06:48 (UTC+1), while the baseline was running and before its output was opened.
 
 No accepted range became wider.
 
