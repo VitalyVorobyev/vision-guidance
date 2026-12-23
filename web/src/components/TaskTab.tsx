@@ -109,6 +109,7 @@ function LiveValue({
           <span className={mono}>
             {o.sigma_lat_mm != null ? `σ lat ${o.sigma_lat_mm.toFixed(2)} mm` : "σ n/a"}
             {o.sigma_yaw_deg != null && ` · σ yaw ${o.sigma_yaw_deg.toFixed(1)}°`}
+            {o.tip_sigma_lat_mm != null && ` · at the tip ${o.tip_sigma_lat_mm.toFixed(2)} mm`}
           </span>
         </span>
       );

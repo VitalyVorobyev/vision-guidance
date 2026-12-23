@@ -164,6 +164,17 @@ function ContourControl({ draft, update }: SectionProps) {
             }
           />
         )}
+        {draft.tool_gap_mm !== undefined && (
+          <RangeField
+            label="Tool gap"
+            value={draft.tool_gap_mm}
+            min={1}
+            max={50}
+            step={0.5}
+            unit="mm"
+            onChange={(v) => update((c) => ({ ...c, tool_gap_mm: v }))}
+          />
+        )}
         <RangeField
           label="Lateral gain"
           value={draft.contour.gain_lateral}
