@@ -34,6 +34,8 @@ Gates and error sizes were committed before the run: [`honest-robustness-preregi
 - **Servo lag:** 35 ms time constant, two steps of command delay, 0.15 mrad joint noise.
 - **Robot error** (one sigma per axis, from the two arms in [real-robot.md](real-robot.md)): KUKA 0.57 mrad per joint, 0.56 mm and 0.51 mrad hand-eye. DS8 1.20 mrad, 2.1 mm and 1.08 mrad.
 
+*Measured with the earlier scoring: the NEES counts every control step, not [each camera frame once](#nees-once-per-camera-frame-2026-12-22-tier-b).*
+
 | Arm | Dome: follow RMS | Dome: estimate RMS | Dome: NEES | Housing: follow RMS | Housing: estimate RMS | Housing: NEES |
 |---|---:|---:|---:|---:|---:|---:|
 | ideal | 0.230 mm / 0.24° | 0.141 mm / 0.15° | 0.59 | 0.221 mm / 0.20° | 0.159 mm / 0.06° | 0.22 |
@@ -197,6 +199,8 @@ Limitations: objects do not shadow themselves (the dome does not shadow its own 
 Cost (criterion, `cargo bench -p vg-eval --bench g7_hot_paths -- mesh_render_640x480/overhead`, release, 12-core Apple M4 Pro, 2026-12-09; the machine was not checked to be idle): `overhead_dome_t1` 20.15 ms → `overhead_dome_arm_t1` 36.37 ms; `overhead_dome_all_cores` 3.38 ms → `overhead_dome_arm_all_cores` 6.33 ms. In this posture the wrist fills about half of the image (2,060 extra triangles, many of them large), the plate and the dome are shaded with the per-point shadow test, and in the test scene (dome and snowflake) the table mask grows from 188 × 201 to 665 × 321 texels. The first version rasterised every light-facing capsule triangle into the masks: 78 ms / 14 ms; the convex-hull fill and clipping the platform masks to the platform tops brought it to the figures above. The unchanged paths read `dome_t1` 17.37 ms and `dome_all_cores` 3.05 ms in the same session.
 
 ## G7 photometric mesh renderer (tier B, `Shading::Photometric` on meshes, ADR 0014 addendum)
+
+*All NEES values of this study: measured with the earlier scoring, which counts every control step, not [each camera frame once](#nees-once-per-camera-frame-2026-12-22-tier-b).*
 
 **Paired study, stated before it was run (2026-12-09).** `vg-cli study g7-photometric --seeds 12` pairs `g7_housing_turntable` (lit) with `g7_housing_turntable_photometric` (machined aluminium, panel shadows, EMVA 1288 sensor) on the same seeds (775 + k · 7919) and the same seeded placement (±20 mm, ±30°). Expectation: both arms lock on in every trial and lose no track (lost frames after lock-on ≤ 2 % in each arm); the photometric follow RMS and estimate RMS are within 2× of the lit arm's (arm means); the photometric arm is worse more often than not (highlight edges, clipped and blurred faces and shadow edges move image edges off the model's), so a sign test favouring the lit arm would not surprise; its NEES may rise but stays below 3. A failure of any of these is reported as measured, not tuned away.
 

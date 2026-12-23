@@ -65,4 +65,5 @@ A laser run has two orientation errors: the angle between the tool axis and the 
 - `e5_laser_calib_mismatch` fails on purpose and now for one more reason: it turns steadily away from the seam, up to 77°, until it loses the stripe and stops at 2.97 s.
 - **Settling** needs both angles below 1°: `e5_blind_search_and_lock` 1.30 s before and 2.07 s now; `e5_variable_gap_adaptive_speed` 2.86 s before and never now.
 - **3D position RMS** covers the steps it is divided by. A search that never locks reported 0 mm; the test case now gives 61.5 mm. No preset is affected.
-- **Start pose:** the run starts from the drawing of the panel, not from its true pose. The presets move by round-off only (at most 1.3e-5 mm).
+- **Not from the scoring:** the residuals of `e5_cross_sensor_calib_watchdog` moved from 5.24 to 5.51 px, and from 0.39 to 0.50 px in the control, because the watchdog now accepts only a narrow bright section as the stripe.
+- **Start pose:** the run starts from the drawing of the panel, not from its true pose. The presets move by round-off only (joint angles within 1.1e-14 rad).
