@@ -44,7 +44,8 @@ pub struct LaserRunConfig {
     /// Photometric laser hazards (ghost specular stripe and spatter sparks).
     #[serde(default)]
     pub hazards: LaserRenderHazards,
-    /// Initial wrist search offset in local Darboux frame `[du_mm, dv_mm, dn_mm, dyaw_deg]`.
+    /// Initial wrist search offset `[du_mm, dv_mm, dn_mm, dyaw_deg]`: `du` along the seam, the
+    /// others in the seam frame at that place.
     #[serde(default)]
     pub initial_search_offset_mm_deg: [f64; 4],
     /// Rigid base panel shift relative to table nominal origin `[dx_mm, dy_mm, dyaw_deg]`.

@@ -108,7 +108,7 @@ For each view, hand-eye and board pose were re-estimated from the other views wi
 | Part pose | `part_pose.rs`, `cal_var_xy_mm2` | nowhere outside its tests |
 | Static camera | `static_camera.rs`, `systematic_covariance` | `static_cam.rs`, score only |
 
-The laser limit compares the norm of the three sigmas, which is 1.89 times the seam sigma. It is reached at 2.65 mm. In the simulator the torch point is defined in the camera frame, so the hand-eye error cancels there. A real torch sits on the flange, where it does not cancel; the limit is kept for that case.
+The laser limit compares the norm of the three sigmas, which is 1.89 times the seam sigma. It is reached at 2.65 mm. In the simulator the controller defines the torch point in the camera frame, so the hand-eye error cancels in its commands; the score counts it. A real torch sits on the flange, where it does not cancel; the limit is kept for that case.
 
 ## Limits of this evidence
 

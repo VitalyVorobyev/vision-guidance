@@ -498,18 +498,25 @@ vg-cli run e5_laser_calib_mismatch
 
 The program prints two orientation errors. "Normal error" is the angle between the
 camera's viewing direction and the true surface normal; "yaw" is the rotation about that
-normal, away from the seam direction. (Tier B, seeds 501, 502 and 503, one run each.)
+normal, away from the seam direction. All errors are measured at the process point of the
+tool, the place where a torch would work. (Tier B, seeds 501, 502 and 503, one run each.)
 
 | Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS | Yaw RMS |
 |---|---:|---:|---:|---:|
-| Tilted plane | 0.010 mm | 0.037 mm | 0.01° | 0.05° |
-| Cylinder, $R = 280$ mm | 0.011 mm | 0.379 mm | 1.62° | 0.28° |
-| Tilted plane, wrong laser plane | 3.507 mm | **17.993 mm** | 0.20° | **47.97°** |
+| Tilted plane | 0.011 mm | 0.037 mm | 0.01° | 0.05° |
+| Cylinder, $R = 280$ mm | 0.021 mm | 0.067 mm | **3.64°** | 0.28° |
+| Tilted plane, wrong laser plane | 3.180 mm | **17.996 mm** | 0.20° | **47.97°** |
 
-On the plane the camera holds seam, height and tilt to hundredths of a millimetre and
-of a degree. On the cylinder the stand-off and tilt errors are larger: the normal is
+On the plane the tool holds seam, height and tilt to hundredths of a millimetre and
+of a degree. On the cylinder it holds the seam but not the tilt: the normal is
 estimated from a 14 mm baseline and smoothed, so on a surface whose normal turns
-continuously the estimate lags, and there is no feedforward for it.
+continuously the estimate lags, and there is no feedforward for it. The tilt reaches
+6.4° and its RMS exceeds the limit of 3.5°, so this run prints `success=false`. Following
+a curved seam is not solved here.
+
+Where the tilt is measured matters. Against the normal at the surface point nearest to the
+camera, the same run shows only 1.62°. The ratio is
+$(280 + 350)/280 = 2.25$, from the radius and the stand-off of 350 mm.
 
 **The third row is the lesson of this section.** The true laser plane is tilted by 1.5°
 and shifted by 2.2 mm relative to the assumed one. The camera still looks along the
@@ -541,19 +548,19 @@ the robot goes on; the log marks these frames.
 
 | Scenario | What it adds | Cross-track RMS | Stand-off RMS |
 |---|---|---:|---:|
-| `e5_lap_joint_laser` | 4 mm lap step | 0.061 mm | 0.042 mm |
-| `e5_fillet_corner_laser` | fillet corner of 100° | 0.023 mm | 0.015 mm |
-| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.326 mm | 0.054 mm |
-| `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.675 mm | 0.089 mm |
-| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.381 mm | 0.031 mm |
-| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 1.396 mm | 0.467 mm |
+| `e5_lap_joint_laser` | 4 mm lap step | 0.042 mm | 0.042 mm |
+| `e5_fillet_corner_laser` | fillet corner of 100° | 0.013 mm | 0.015 mm |
+| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.302 mm | 0.054 mm |
+| `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.695 mm | 0.089 mm |
+| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.114 mm | 0.032 mm |
+| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 3.051 mm | 0.556 mm |
 
 (Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
 limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
 equation (7.7) says.
 
 The variable gap and the moving seam exceed the limit on the yaw about the normal (7.0° and
-8.5° RMS). The seam direction is fitted to the points the stripe has passed. For the first
+8.5° RMS), and the moving seam also the cross-track limit of 1.65 mm. The seam direction is fitted to the points the stripe has passed. For the first
 14 mm of seam these points are too close together, and the camera's $x$ axis takes the place
 of the direction. The tool, 18 mm behind the stripe, steers by those samples until about
 1.1 s, and in the variable gap the seam turns by 16° in that time. With a look-ahead of 0

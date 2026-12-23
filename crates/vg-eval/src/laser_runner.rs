@@ -120,13 +120,16 @@ pub(crate) fn initial_wrist_camera_pose(
     cfg: &ScenarioConfig,
     surface: &Surface3D,
 ) -> Isometry3<f64> {
-    let f0_raw = surface.eval_seam(path_start_u(cfg));
+    let overhead_guided = cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided;
+    let [du_mm, dv_mm, dn_mm, dyaw_deg] = cfg.laser.initial_search_offset_mm_deg;
+    let du_m = if overhead_guided { 0.0 } else { mm_to_m(du_mm) };
+    let f0_raw = surface.eval_seam(path_start_u(cfg) + du_m);
     let p0 = Vector3::from_row_slice(&f0_raw.point_world_m);
     let t0 = Vector3::from_row_slice(&f0_raw.tangent_world);
     let n0 = Vector3::from_row_slice(&f0_raw.normal_world);
     let standoff = cfg.laser.control.desired_standoff_m;
 
-    if cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+    if overhead_guided {
         // Park right over the drawn seam start: the overhead view gives the approach target.
         return Isometry3::from_parts(
             Translation3::from(p0 + n0 * standoff),
@@ -136,17 +139,13 @@ pub(crate) fn initial_wrist_camera_pose(
 
     let b_pos = n0.cross(&t0).normalize();
 
-    let [du_mm, dv_mm, dn_mm, dyaw_deg] = cfg.laser.initial_search_offset_mm_deg;
     let lookahead_u = if cfg.laser.control.search_enabled {
         0.0
     } else {
         cfg.laser.control.tool_lookahead_m
     };
 
-    let cam_pos = p0
-        + n0 * (standoff + mm_to_m(dn_mm))
-        + t0 * (lookahead_u + mm_to_m(du_mm))
-        + b_pos * mm_to_m(dv_mm);
+    let cam_pos = p0 + n0 * (standoff + mm_to_m(dn_mm)) + t0 * lookahead_u + b_pos * mm_to_m(dv_mm);
     let base_rot = desired_surface_camera_rotation(t0, n0);
     let yaw_rot = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), dyaw_deg.to_radians());
     Isometry3::from_parts(Translation3::from(cam_pos), base_rot * yaw_rot)
@@ -548,20 +547,28 @@ impl LaserMode {
         (summary, nees)
     }
 
-    /// Ground-truth 3D surface error at the controlled trailing torch position, and the angle
-    /// between the camera axis and the surface normal (deg).
-    fn truth_error(&mut self, s: &StepCtx) -> (TaskError, f64) {
+    /// Ground-truth 3D error of the process point against the seam, and the angle between the tool
+    /// axis and the surface normal (deg).
+    ///
+    /// The process point is where the tool works: `desired_standoff_m` along the optical axis and
+    /// `tool_lookahead_m` behind the laser line. It sits on the flange at the place that the
+    /// assumed hand-eye calibration gives it, as in the controller. An error of that calibration
+    /// therefore moves the point on the seam, and the score shows it.
+    fn truth_error(
+        &mut self,
+        assumed_tool_se3_cam: &Isometry3<f64>,
+        s: &StepCtx,
+    ) -> (TaskError, f64) {
         let surf_cfg = &self.surf_cfg;
         let world_se3_surface_delta = &self.world_se3_surface_delta;
-        let cam_p = s.poses.world_se3_cam_eih.translation.vector;
-        let cam_x = s.poses.world_se3_cam_eih.rotation * Vector3::x();
-        let torch_p = cam_p - cam_x * surf_cfg.tool_lookahead_m;
-        let torch_p_unmoved = self.surface_delta_inv * Point3::from(torch_p);
-        let true_frame = self.surface.nearest_seam_frame([
-            torch_p_unmoved.x,
-            torch_p_unmoved.y,
-            torch_p_unmoved.z,
-        ]);
+        let tool = s.poses.world_se3_tcp * assumed_tool_se3_cam;
+        let tool_x = tool.rotation * Vector3::x();
+        let point =
+            tool * Point3::new(-surf_cfg.tool_lookahead_m, 0.0, surf_cfg.desired_standoff_m);
+        let point_unmoved = self.surface_delta_inv * point;
+        let true_frame =
+            self.surface
+                .nearest_seam_frame([point_unmoved.x, point_unmoved.y, point_unmoved.z]);
         let true_pt = (world_se3_surface_delta
             * Point3::from(Vector3::from_row_slice(&true_frame.point_world_m)))
         .coords;
@@ -572,8 +579,7 @@ impl LaserMode {
         let true_b =
             world_se3_surface_delta.rotation * Vector3::from_row_slice(&true_frame.binormal_world);
 
-        let p_goal = true_pt + true_n * surf_cfg.desired_standoff_m;
-        let diff = torch_p - p_goal;
+        let diff = point.coords - true_pt;
         let cross_track_mm = m_to_mm(diff.dot(&true_b));
         let standoff_mm = m_to_mm(diff.dot(&true_n));
         let p0_moved = (world_se3_surface_delta * Point3::from(self.p0_raw)).coords;
@@ -581,23 +587,19 @@ impl LaserMode {
         let along_track_mm = m_to_mm((true_pt - p0_moved).dot(&t0_moved));
         let pos_3d_mm = cross_track_mm.hypot(standoff_mm);
 
-        let cam_view_up = -(s.poses.world_se3_cam_eih.rotation * Vector3::z());
-        let normal_err_deg = cam_view_up
-            .dot(&true_n)
-            .clamp(-1.0, 1.0)
-            .acos()
-            .to_degrees();
-        // Rotation about the normal: the camera x axis seen in the tangent plane.
-        let yaw_deg = cam_x
+        let tool_up = -(tool.rotation * Vector3::z());
+        let normal_err_deg = tool_up.dot(&true_n).clamp(-1.0, 1.0).acos().to_degrees();
+        // Rotation about the normal: the tool x axis seen in the tangent plane.
+        let yaw_deg = tool_x
             .dot(&true_n.cross(&true_t))
-            .atan2(cam_x.dot(&true_t))
+            .atan2(tool_x.dot(&true_t))
             .to_degrees();
         let pose_rot_deg = desired_surface_camera_rotation(true_t, true_n)
-            .angle_to(&s.poses.world_se3_cam_eih.rotation)
+            .angle_to(&tool.rotation)
             .to_degrees();
         let travelled_m = self
             .travel
-            .advance_to(&self.surface, torch_p_unmoved.coords.into());
+            .advance_to(&self.surface, point_unmoved.coords.into());
         let progress_frac = (travelled_m / TOTAL_TRAVEL_SPAN_M).clamp(0.0, 1.0);
 
         let error = TaskError {
@@ -773,7 +775,13 @@ impl LoopMode for LaserMode {
         _command: &RobotCommand,
     ) -> Result<StepExtras> {
         let (observation, nees) = self.seam_summary(k.cfg, s.t_sim);
-        let (error, normal_err_deg) = self.truth_error(s);
+        let tool_se3_cam = &k
+            .cell
+            .assumed_calibration()
+            .inner()
+            .eye_in_hand
+            .parent_se3_camera;
+        let (error, normal_err_deg) = self.truth_error(tool_se3_cam, s);
         Ok(StepExtras {
             nees,
             recovery_event: self.step_recovery_event.take(),

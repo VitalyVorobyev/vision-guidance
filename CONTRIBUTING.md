@@ -52,7 +52,7 @@ The `--ignored` run holds the whole-study tests. The CI job `whole-study` runs i
 - macOS: `regress --bless`, or only the hashes with `VG_BLESS=1 cargo test --release -p vg-eval --test golden_logs -- --ignored`.
 - Linux: run the same there, or copy the values that the failed `regress` jobs print under "measured hashes" (each shard prints its own presets).
 
-On any other platform the comparison fails; work there with `regress --check --skip-hashes`, which prints that no hash was checked. A new log field must be added to `MOTION_FIELDS` or `REST_FIELDS` in `crates/vg-eval/src/golden.rs`; until then every hash fails. `tests/regression_baseline.rs` lists the presets that fail their gate by design; a baseline with any other failing case fails `cargo test`.
+On any other platform the comparison fails; work there with `regress --check --skip-hashes`, which prints that no hash was checked. A new log field must be added to `MOTION_FIELDS` or `REST_FIELDS` in `crates/vg-eval/src/golden.rs`; until then every hash fails. `tests/regression_baseline.rs` lists the presets that fail their gate by design or because of a known defect; a baseline with any other failing case fails `cargo test`.
 
 **Web Studio (job `web`)**, when `web/` changes:
 

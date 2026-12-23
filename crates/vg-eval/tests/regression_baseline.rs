@@ -19,30 +19,51 @@ const FAIL_BY_DESIGN: [ScenarioId; 3] = [
     ScenarioId::G7ClutterClassical,
 ];
 
-/// A preset that fails one limit because of a defect that is not fixed yet.
+/// A preset that fails because of a defect that is not fixed yet.
 struct KnownDefect {
     id: ScenarioId,
-    /// RMS rotation of the tool about the surface normal, away from the seam direction (deg).
-    rotation_rms_deg: f64,
-    /// The preset's `max_yaw_rms_deg` (deg).
-    limit_deg: f64,
+    /// Every limit that is exceeded.
+    exceeded: &'static [Exceeded],
     cause: &'static str,
 }
 
+struct Exceeded {
+    /// Name in the failure reason and in the baseline.
+    metric: &'static str,
+    /// Value when the defect was recorded.
+    recorded: f64,
+    limit: f64,
+}
+
+const fn exceeded(metric: &'static str, recorded: f64, limit: f64) -> Exceeded {
+    Exceeded {
+        metric,
+        recorded,
+        limit,
+    }
+}
+
 /// Unlike [`FAIL_BY_DESIGN`] these should pass. Remove an entry when its preset does.
-const KNOWN_DEFECTS: [KnownDefect; 2] = [
+const KNOWN_DEFECTS: [KnownDefect; 3] = [
+    KnownDefect {
+        id: ScenarioId::E5CurvedSurfaceSeam,
+        exceeded: &[exceeded("normal_rms_deg", 3.642, 3.5)],
+        cause: "the tool turns too late on a panel whose normal turns along the seam: the normal \
+                is estimated from the seam already passed, and there is no feedforward for it",
+    },
     KnownDefect {
         id: ScenarioId::E5VariableGapAdaptiveSpeed,
-        rotation_rms_deg: 7.007,
-        limit_deg: 4.5,
+        exceeded: &[exceeded("yaw_rms_deg", 7.004, 4.5)],
         cause: "the first 14 mm of seam get the camera's x axis as their direction, not marked \
                 as unknown, and the tool, 18 mm behind the stripe, steers by those samples until \
                 about 1.1 s while the seam turns by 16 degrees",
     },
     KnownDefect {
         id: ScenarioId::E5SpatterAndMovingSeam,
-        rotation_rms_deg: 8.473,
-        limit_deg: 3.5,
+        exceeded: &[
+            exceeded("cross_track_rms_mm", 3.051, 1.65),
+            exceeded("yaw_rms_deg", 8.473, 3.5),
+        ],
         cause: "the seam heading is fitted to history points that are fixed in the world while \
                 the seam moves sideways, which turns the fitted line away from the seam",
     },
@@ -83,33 +104,38 @@ fn every_baseline_case_passes_except_the_listed_ones() {
     assert_eq!(recorded, expected, "cases in the baseline");
 }
 
-/// Runs the presets, so a fix shows here without a new baseline.
+/// Runs the presets, so a fix or a worse result shows here without a new baseline.
 #[test]
-fn a_known_defect_still_fails_its_one_limit_by_the_recorded_amount() {
+fn a_known_defect_still_exceeds_its_limits_by_the_recorded_amount() {
     for d in KNOWN_DEFECTS {
         let slug = d.id.slug();
-        let cfg = ScenarioConfig::preset(d.id);
-        assert_eq!(cfg.gate.max_yaw_rms_deg, Some(d.limit_deg), "{slug}");
-        let s = run_scenario(&cfg).unwrap().summary;
+        let gate = ScenarioConfig::preset(d.id).gate;
+        let s = run_scenario(&ScenarioConfig::preset(d.id)).unwrap().summary;
         assert!(
             !s.success,
             "{slug} passes now: remove it from KNOWN_DEFECTS ({})",
             d.cause
         );
-        assert_eq!(
-            s.failure_reasons.len(),
-            1,
-            "{slug}: {:?}",
-            s.failure_reasons
-        );
-        assert!(s.failure_reasons[0].starts_with("yaw_rms_deg"), "{slug}");
-        let measured = s.yaw_rms_deg.unwrap();
-        assert!(
-            (measured / d.rotation_rms_deg - 1.0).abs() < 0.02,
-            "{slug}: {measured:.3} deg, recorded {} deg ({})",
-            d.rotation_rms_deg,
-            d.cause
-        );
+        let reasons = &s.failure_reasons;
+        assert_eq!(reasons.len(), d.exceeded.len(), "{slug}: {reasons:?}");
+        for (reason, e) in reasons.iter().zip(d.exceeded) {
+            assert!(reason.starts_with(e.metric), "{slug}: {reason}");
+            let (measured, limit) = match e.metric {
+                "cross_track_rms_mm" => (s.cross_track_rms_mm, gate.max_cross_track_rms_mm),
+                "yaw_rms_deg" => (s.yaw_rms_deg, gate.max_yaw_rms_deg),
+                "normal_rms_deg" => (s.laser.normal_rms_deg, gate.max_normal_rms_deg),
+                other => panic!("{slug}: no such metric {other}"),
+            };
+            assert_eq!(limit, Some(e.limit), "{slug}");
+            let measured = measured.unwrap();
+            assert!(
+                (measured / e.recorded - 1.0).abs() < 0.02,
+                "{slug}: {} {measured:.3}, recorded {} ({})",
+                e.metric,
+                e.recorded,
+                d.cause
+            );
+        }
     }
 }
 
