@@ -346,6 +346,8 @@ Until this change a planar contour run reported one angle, the rotation about th
 
 **What is measured.** The angle between the true axis of the tool link and the normal of the true part. It has two signed parts: along the path (`tilt_along_deg`, the tool leans forwards or backwards) and across it (`tilt_across_deg`, it leans to the side). The yaw is measured at the same body, the tool link. A tool that leans because the camera is mounted at an angle leans all the same.
 
+**Changed after the limit was committed, before a value was read:** the first version of this text measured the tilt against the goal of the controller, so a tool that leans because of its camera mount would have had none. The number of the limit did not change.
+
 **What the task gives.** Every seam preset limits the error of the surface normal and the rotation about it with the same angle. A planar path is the same task on a flat part, so the tilt gets the limit of the yaw. Some planar presets have a wide yaw limit because glare or a cover disturbs the measured direction of the edge: 10° in `e4_specular_glare`, 6° in `e3_multirate_occlusion_recovery`, 4° in four others. The tilt does not come from the image, so this reason does not hold for it.
 
 **Limit: the RMS of the tilt over the whole run, both parts together, may not exceed the preset's yaw limit, and never 3.5°**, the yaw limit of `e4_eye_in_hand_contour_follow`, the plain task of the family. `e0_lost_observation_stop` and `e4_occlusion_hold_stop` have no yaw limit for the whole run and get that of their sister presets, 1.5° and 3.5°. The value at the end is reported and not limited. This is a rule carried over from the seam presets, not a tolerance of a process.

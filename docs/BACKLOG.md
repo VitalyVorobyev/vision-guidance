@@ -37,7 +37,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
-| H87 | Planar runs do not report the tilt of the tool. | eval | ✱ | [#255](https://github.com/VitalyVorobyev/vision-guidance/issues/255) |
 | H91 | On a curved panel the tool lags behind the surface normal by 2.4° to 2.8° even after the start, and the speed is commanded at the camera instead of where the tool touches the seam. After H75. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
 | H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
