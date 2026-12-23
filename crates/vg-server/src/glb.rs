@@ -19,6 +19,8 @@ const MAX_JSON_BYTES: u32 = 4 * 1024 * 1024;
 /// Most numbers of all accessors of a file: a page reserves memory for them even when the file has
 /// no data for them.
 const MAX_NUMBERS: u64 = 30_000_000;
+/// Most characters of the path of a field in a message.
+const MAX_SHOWN_CHARS: usize = 80;
 /// Most nodes inside each other. Pages walk through them by recursion.
 const MAX_NODE_DEPTH: usize = 64;
 
@@ -111,7 +113,7 @@ fn check(mut file: impl Read + Seek, size: u64) -> Result<(), String> {
         if let Some(path) = reference(&json) {
             return Err(format!(
                 "refers to another file or address (`{}`); a mesh must hold all its data",
-                path.trim_start_matches('.')
+                shortened(path.trim_start_matches('.'))
             ));
         }
         check_numbers(&json)?;
@@ -139,6 +141,14 @@ fn reference(json: &Value) -> Option<String> {
             items.find_map(|(i, item)| reference(item).map(|below| format!("[{i}]{below}")))
         }
         _ => None,
+    }
+}
+
+/// The start of a text whose length the file decides, short enough for a message.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
@@ -280,6 +290,8 @@ mod tests {
                 assert!(error.contains(&format!("(`{field}`)")), "{error}");
             }
         }
+        let long = of_json(&json!({ "ü".repeat(100_000): { "uri": "" } })).unwrap_err();
+        assert!(long.contains("üü…`)") && long.len() < 400, "{long}");
         // The name of the field written another way.
         let hidden = br#"{"buffers":[{"\u0075ri":"https://example.com/a.bin"}]}"#;
         assert!(result(&glb(&[(JSON_CHUNK, hidden)])).is_err());
