@@ -51,7 +51,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 101,
-      "shape_preset": "straight_edge",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -91,7 +91,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 102,
-      "shape_preset": "straight_edge",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -127,7 +127,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 103,
-      "shape_preset": "straight_edge",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -163,7 +163,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 104,
-      "shape_preset": "straight_edge",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -199,7 +199,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 105,
-      "shape_preset": "straight_edge",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -775,7 +775,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 501,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -815,7 +815,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 502,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -855,7 +855,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 503,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -891,7 +891,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 504,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -927,7 +927,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 506,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -963,7 +963,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 507,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1003,7 +1003,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 508,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1039,7 +1039,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 509,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1075,7 +1075,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 510,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1111,7 +1111,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 511,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1151,7 +1151,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 512,
-      "shape_preset": "kidney",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": null
     },
@@ -1284,7 +1284,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 701,
-      "shape_preset": "bracket_l",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": false
     },
@@ -1345,7 +1345,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 702,
-      "shape_preset": "bracket_l",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": false
     },
@@ -1410,7 +1410,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 703,
-      "shape_preset": "bracket_l",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": false
     },
@@ -1471,7 +1471,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 705,
-      "shape_preset": "bracket_l",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": false
     },
@@ -1532,7 +1532,7 @@ export default [
       "part_elevation_mm": 0.0,
       "part_tilt_deg": [0.0,0.0],
       "seed": 704,
-      "shape_preset": "bracket_l",
+      "shape_preset": null,
       "stereo_rig": "mono",
       "use_estimator": false
     },

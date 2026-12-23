@@ -53,8 +53,11 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
         None => with_values_of_cell(preset, cfg),
     };
     let mut run = cfg.clone();
-    // A name that the user gave changes nothing.
+    // A name that the user gave changes nothing, and neither does a shape that nothing draws.
     run.custom_title = None;
+    if !run.draws_shape_preset() {
+        run.shape_preset = preset.shape_preset;
+    }
     // Geometry that one of them leaves to the program is the same as when it is written out. A
     // configuration that does not fit the cell has none, so then both stay as they are.
     let full = |cfg: &ScenarioConfig| with_editable_fields(cell?, cfg.clone()).ok();
@@ -160,7 +163,7 @@ fn is_long(value: &Value) -> bool {
 mod tests {
     use super::*;
     use vg_eval::object_scene::DistractorSpec;
-    use vg_eval::{ScenarioId, ScenarioOverrides, list_scenarios};
+    use vg_eval::{ScenarioId, ScenarioOverrides, ShapePreset, list_scenarios};
 
     fn of(cfg: &ScenarioConfig) -> Vec<String> {
         changes(Some(Cell::built_in()), cfg)
@@ -197,6 +200,20 @@ mod tests {
         assert!(!depends_on_cell(&ScenarioConfig::preset(cfg.id)));
         cfg.seed += 1;
         assert_eq!(changes(None, &cfg).len(), 1);
+    }
+
+    #[test]
+    fn a_shape_is_named_only_where_it_is_drawn() {
+        for (id, expected) in [
+            (ScenarioId::E4EyeInHandContourFollow, 1),
+            (ScenarioId::E5TiltedPlaneLaser, 0),
+            (ScenarioId::E0PbvsConverge, 0),
+        ] {
+            let mut cfg = ScenarioConfig::preset(id);
+            cfg.shape_preset = ShapePreset::BracketL;
+            assert_ne!(cfg.shape_preset, ScenarioConfig::preset(id).shape_preset);
+            assert_eq!(of(&cfg).len(), expected, "{id:?}");
+        }
     }
 
     #[test]

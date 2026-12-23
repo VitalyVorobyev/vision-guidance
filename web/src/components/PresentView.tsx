@@ -15,6 +15,7 @@ import { FrameView } from "./CameraInset";
 import { frameScene } from "../lib/frameOverlay";
 import { ERROR_SCALE, SIGMA_SCALE, frameStepFor } from "../lib/g7Story";
 import { isStaticCamera, occluderWindow, trackerCamera } from "../lib/objectFollow";
+import type { ShapePreset } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 import { Viewport3D } from "./Viewport3D";
 import { G7StatusStrip } from "./G7StatusStrip";
@@ -38,7 +39,8 @@ const STATIC_CAMERA_CAPTION = {
   ext: "Static camera",
 } as const;
 
-export function PresentView() {
+/** `shape`: the workpiece asked for in the address. */
+export function PresentView({ shape }: { shape?: ShapePreset | undefined }) {
   const runData = useGuidanceStore((s) => s.runData);
   const frame = useGuidanceStore((s) => s.frameData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
@@ -91,6 +93,11 @@ export function PresentView() {
             {tierB && " (rendered, not a real camera)"} · seed {seedText(runData.log.seed)}
             {!!runData.changes?.length && ` · changed: ${runData.changes.join("; ")}`}
           </div>
+          {shape && sc.settings.shape_preset === null && (
+            <div className="mt-0.5 text-[11px] text-white/80">
+              This scenario has a workpiece of its own: shape={shape} in the address has no effect.
+            </div>
+          )}
           {runData.object_follow && (
             <>
               <div className="mt-0.5 text-[11px] text-white/80">
