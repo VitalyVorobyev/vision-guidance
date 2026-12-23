@@ -27,6 +27,7 @@ use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
+use crate::seam_travel::SeamTravel;
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
@@ -99,6 +100,15 @@ pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Is
     world_se3_origin * local * world_se3_origin.inverse()
 }
 
+/// Seam parameter (m) at which the path starts.
+const fn path_start_u(cfg: &ScenarioConfig) -> f64 {
+    if cfg.laser.control.adaptive_speed_enabled {
+        -0.085
+    } else {
+        -0.055
+    }
+}
+
 /// Initial wrist camera pose at `t = 0`: over the seam start of the drawing, with the
 /// configured search offset and the look-ahead of the trailing tool.
 ///
@@ -109,12 +119,7 @@ pub(crate) fn initial_wrist_camera_pose(
     cfg: &ScenarioConfig,
     surface: &Surface3D,
 ) -> Isometry3<f64> {
-    let u_start = if cfg.laser.control.adaptive_speed_enabled {
-        -0.085_f64
-    } else {
-        -0.055_f64
-    };
-    let f0_raw = surface.eval_seam(u_start);
+    let f0_raw = surface.eval_seam(path_start_u(cfg));
     let p0 = Vector3::from_row_slice(&f0_raw.point_world_m);
     let t0 = Vector3::from_row_slice(&f0_raw.tangent_world);
     let n0 = Vector3::from_row_slice(&f0_raw.normal_world);
@@ -212,6 +217,7 @@ struct LaserMode {
     /// Why the fault that the watchdog reported does not exist.
     false_alarm: Option<String>,
     seam_lock_emitted: bool,
+    travel: SeamTravel,
     p0_raw: Vector3<f64>,
     t0_raw: Vector3<f64>,
     // Per-step state.
@@ -261,11 +267,7 @@ impl LaserMode {
             "IK failed for E5 initial 3D surface pose",
         )?;
 
-        let f0_raw = surface.eval_seam(if cfg.laser.control.adaptive_speed_enabled {
-            -0.085
-        } else {
-            -0.055
-        });
+        let f0_raw = surface.eval_seam(path_start_u(cfg));
         let tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
             joint_kind: surface.joint_kind(),
             ..LaserSeamTrackerConfig::default()
@@ -286,6 +288,7 @@ impl LaserMode {
             watchdog_tripped: false,
             false_alarm: None,
             seam_lock_emitted: false,
+            travel: SeamTravel::new(path_start_u(cfg)),
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),
             world_se3_surface_delta: world_se3_surface_delta_0,
@@ -538,7 +541,7 @@ impl LaserMode {
 
     /// Ground-truth 3D surface error at the controlled trailing torch position, and the angle
     /// between the camera axis and the surface normal (deg).
-    fn truth_error(&self, s: &StepCtx) -> (TaskError, f64) {
+    fn truth_error(&mut self, s: &StepCtx) -> (TaskError, f64) {
         let surf_cfg = &self.surf_cfg;
         let world_se3_surface_delta = &self.world_se3_surface_delta;
         let cam_p = s.poses.world_se3_cam_eih.translation.vector;
@@ -583,7 +586,10 @@ impl LaserMode {
         let pose_rot_deg = desired_surface_camera_rotation(true_t, true_n)
             .angle_to(&s.poses.world_se3_cam_eih.rotation)
             .to_degrees();
-        let progress_frac = ((true_pt - p0_moved).norm() / TOTAL_TRAVEL_SPAN_M).clamp(0.0, 1.0);
+        let travelled_m = self
+            .travel
+            .advance_to(&self.surface, torch_p_unmoved.coords.into());
+        let progress_frac = (travelled_m / TOTAL_TRAVEL_SPAN_M).clamp(0.0, 1.0);
 
         let error = TaskError {
             cross_track_mm,

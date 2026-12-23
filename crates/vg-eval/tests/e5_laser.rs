@@ -664,3 +664,27 @@ fn a_watchdog_that_never_sees_the_stripe_is_reported() {
     assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
     assert!(s.failure_reasons[0].starts_with("watchdog judged 0 of "));
 }
+
+/// Progress is what the tool travelled along the seam. Standing beside a point of the seam, ahead
+/// of its start or behind it, is none.
+#[test]
+fn a_tool_that_stands_still_on_the_seam_has_no_progress() {
+    for (id, along_mm) in [
+        (ScenarioId::E5TiltedPlaneLaser, 0.0),
+        (ScenarioId::E5TiltedPlaneLaser, 60.0),
+        (ScenarioId::E5TiltedPlaneLaser, -30.0),
+        (ScenarioId::E5CurvedSurfaceSeam, 60.0),
+    ] {
+        let mut cfg = ScenarioConfig::preset(id);
+        cfg.duration_s = 1.0;
+        cfg.laser.control.nominal_speed_m_s = 0.0;
+        cfg.laser.initial_search_offset_mm_deg = [along_mm, 0.0, 0.0, 0.0];
+        let summary = run_laser_scenario(&cfg).unwrap().log.summary;
+        let progress = summary.final_progress_frac.unwrap();
+        assert!(
+            progress < 0.02,
+            "{id:?}: standing {along_mm} mm along the seam gives {progress}"
+        );
+        assert!(!summary.success);
+    }
+}
