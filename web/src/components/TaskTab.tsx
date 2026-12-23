@@ -772,6 +772,9 @@ function GoalCard({ run }: { run: ShownRun }) {
             ))}
           </ul>
         )}
+        {run.program_note && (
+          <p className="border-l-2 border-line pl-2 text-[11px] break-words text-fg-muted">{run.program_note}</p>
+        )}
 
         {streaming ? (
           <p className="text-[11px] text-fg-muted">The verdict follows when the run ends.</p>

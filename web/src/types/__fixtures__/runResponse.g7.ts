@@ -1117,6 +1117,7 @@ export default {
       }
     },
     "fidelity": "synthetic_image",
+    "program": "0.1.0 (0123456789ab)",
     "scenario_id": "g7_occlusion_reacquire",
     "schema_version": 2,
     "seed": 773,

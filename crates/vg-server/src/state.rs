@@ -15,6 +15,7 @@ use vg_eval::{
     run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
+use vg_program::PROGRAM;
 use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
 use crate::cells::{CellStore, StudioCell};
@@ -597,7 +598,7 @@ pub(crate) fn run_and_cache(
     let opts = RunOptions::with_frame_sink(&mut eih_frames)
         .with_workpieces(&workpieces)
         .and_step_sink(step_sink);
-    let log = if cfg.pose_reach.is_some() {
+    let mut log = if cfg.pose_reach.is_some() {
         let outcome = run_pose_reach_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
         reports.pose_reach = Some(outcome.report);
         outcome.log
@@ -608,6 +609,7 @@ pub(crate) fn run_and_cache(
     } else {
         run_scenario_with(cell, &cfg, opts).map_err(RunFailure::from_run)?
     };
+    log.program = Some(PROGRAM.to_owned());
     let cached = Arc::new(
         build_cached_run(cell, cfg, log, eih_frames, reports, workpieces)
             .map_err(RunFailure::from_run)?,
@@ -663,9 +665,11 @@ mod tests {
             fidelity: cfg.fidelity,
             seed: cfg.seed,
             upstream_pins: String::new(),
+            program: None,
             cell: None,
             tool: None,
             config: serde_json::Value::Null,
+            files: Vec::new(),
             steps: Vec::new(),
             summary: crate::routes::live::empty_summary(),
             planned_path_world_m: Vec::new(),

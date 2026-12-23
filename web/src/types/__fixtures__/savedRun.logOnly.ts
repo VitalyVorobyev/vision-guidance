@@ -441,5 +441,6 @@ export default {
     "The server refuses to repeat this run, which has the seed 9007199254740993: seed is above 9007199254740991, the largest seed that the page keeps exactly. Take a smaller one, or run the configuration with `vg-cli run --config`, which takes any seed."
   ],
   "no_scene": "The run was made in the cell `ur5e-bench` (content 0000000000000000). The cell of that name on this server has another content. To see the 3D scene and the camera images, put the files of that cell into the cell folder and start the server again.",
+  "program_note": "The log does not say which version of the program made this run. A repeat with this version, 0.1.0 (0123456789ab), can differ.",
   "run_id": "wire-fixture-log-only"
 } satisfies LoggedRun;

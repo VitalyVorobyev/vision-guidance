@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
 use vg_eval::{CancelFlag, StepSink, fit_to_tool};
+use vg_program::PROGRAM;
 use vg_sim::Cell;
 use vision_metrology::Image;
 
@@ -209,10 +210,12 @@ fn skeleton(
         fidelity: cfg.fidelity,
         seed: cfg.seed,
         upstream_pins: String::new(),
+        program: Some(PROGRAM.to_owned()),
         cell: Some(cell.id().clone()),
         tool: cell.tool().map(|t| t.id.clone()),
         config: serde_json::to_value(cfg.clone().with_stereo_height_limit())
             .map_err(ApiError::internal)?,
+        files: Vec::new(),
         steps: Vec::new(),
         summary: empty_summary(),
         planned_path_world_m: Vec::new(),

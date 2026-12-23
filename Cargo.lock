@@ -1905,10 +1905,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "serde",
  "serde_json",
  "vg-control",
  "vg-core",
  "vg-eval",
+ "vg-program",
  "vg-sim",
  "vg-studies",
 ]
@@ -1983,6 +1985,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vg-program"
+version = "0.1.0"
+
+[[package]]
 name = "vg-server"
 version = "0.1.0"
 dependencies = [
@@ -2006,6 +2012,7 @@ dependencies = [
  "vg-core",
  "vg-eval",
  "vg-perception",
+ "vg-program",
  "vg-sim",
  "vg-studies",
  "vision-metrology",

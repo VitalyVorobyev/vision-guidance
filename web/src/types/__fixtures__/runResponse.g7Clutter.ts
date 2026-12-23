@@ -935,6 +935,7 @@ export default {
       }
     },
     "fidelity": "synthetic_image",
+    "program": "0.1.0 (0123456789ab)",
     "scenario_id": "g7_clutter_proposals",
     "schema_version": 2,
     "seed": 776,

@@ -16,7 +16,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
 use vg_core::WorkpieceLibrary;
-use vg_eval::{CancelFlag, ContentRef, InstallRoot, ScenarioConfig, install_root};
+use vg_eval::{
+    CancelFlag, ContentRef, InstallRoot, ScenarioConfig, content_hash_here, install_root,
+};
 
 use crate::error::ApiError;
 
@@ -143,14 +145,28 @@ pub(crate) fn check_content(
     workpieces: &WorkpieceLibrary,
     cfg: &ScenarioConfig,
 ) -> Result<(), ApiError> {
-    let root = install_root();
-    cfg.content_refs().into_iter().try_for_each(|r| match r {
+    let refs = cfg.content_refs();
+    refs.iter().try_for_each(|r| check_file(workpieces, r))
+}
+
+/// The part of [`check_content`] for one workpiece or file.
+fn check_file(workpieces: &WorkpieceLibrary, content: &ContentRef<'_>) -> Result<(), ApiError> {
+    match content {
         ContentRef::Workpiece(id) => match workpieces.model(id) {
             Ok(_) => Ok(()),
             Err(e) => Err(ApiError::bad_request(e.to_string())),
         },
-        ContentRef::File(path) => check_asset_file(root, path),
-    })
+        ContentRef::File(path) => check_asset_file(install_root(), path),
+    }
+}
+
+/// Hash of a workpiece or file that a run may use. Another one is not read.
+pub(crate) fn checked_hash(
+    workpieces: &WorkpieceLibrary,
+    content: &ContentRef<'_>,
+) -> Result<String, String> {
+    check_file(workpieces, content).map_err(|e| e.error)?;
+    content_hash_here(content, workpieces).map_err(|e| e.to_string())
 }
 
 fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {

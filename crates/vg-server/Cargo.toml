@@ -26,6 +26,7 @@ tracing-subscriber = { workspace = true }
 vg-control = { workspace = true }
 vg-core = { workspace = true }
 vg-eval = { workspace = true }
+vg-program = { workspace = true }
 vg-perception = { workspace = true }
 vg-studies = { workspace = true }
 vg-sim = { workspace = true }

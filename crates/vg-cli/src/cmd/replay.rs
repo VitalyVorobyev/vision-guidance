@@ -1,11 +1,14 @@
-//! `vg-cli replay`: summarize a saved ExperimentLog.
+//! `vg-cli replay`: summarize a saved ExperimentLog and say what a repeat of its run would change.
 
 use std::fs;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use vg_core::ExperimentLog;
+use serde::Deserialize;
+use vg_core::{ExperimentLog, WorkpieceLibrary};
+use vg_eval::{ScenarioConfig, content_hash_here, doubtful_files, file_note, program_note};
+use vg_program::PROGRAM;
 
 use crate::print::print_summary;
 
@@ -13,10 +16,57 @@ use crate::print::print_summary;
 pub struct ReplayArgs {
     /// Path to ExperimentLog JSON.
     pub log: PathBuf,
+    /// Local workpiece directory to compare the workpieces of the run with (default:
+    /// `$VG_LOCAL_WORKPIECES_DIR`, else built-ins only).
+    #[arg(long)]
+    pub workpiece_dir: Option<PathBuf>,
 }
 
 pub fn run(args: ReplayArgs) -> Result<()> {
     let parsed = ExperimentLog::from_json(&fs::read_to_string(&args.log)?)?;
     print_summary(&parsed);
+    for note in repeat_notes(
+        &parsed,
+        &WorkpieceLibrary::from_dir_or_env(args.workpiece_dir),
+    ) {
+        println!("  note: {note}");
+    }
     Ok(())
+}
+
+/// What makes a repeat of the run differ, as far as the log and the files here tell.
+fn repeat_notes(log: &ExperimentLog, workpieces: &WorkpieceLibrary) -> Vec<String> {
+    let mut notes = Vec::new();
+    // The log of a dataset has no scenario configuration, and its files are not in the log.
+    if let Ok(cfg) = ScenarioConfig::deserialize(&log.config) {
+        let here = |r: &_| content_hash_here(r, workpieces).map_err(|e| format!("{e:#}"));
+        let doubts = doubtful_files(log, &cfg, here);
+        notes.extend(doubts.iter().map(|(file, doubt)| file_note(file, doubt)));
+    }
+    notes.extend(program_note(log, PROGRAM));
+    notes
+}
+
+#[cfg(test)]
+mod tests {
+    use vg_eval::{ScenarioId, run_scenario};
+
+    use super::*;
+
+    #[test]
+    fn replay_names_a_file_that_differs_and_another_program() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionScaled);
+        cfg.duration_s = 0.1;
+        let mut log = run_scenario(&cfg).unwrap();
+        let workpieces = WorkpieceLibrary::builtin_only();
+        log.program = Some("0.0.1 (0123456789ab)".to_owned());
+        let notes = repeat_notes(&log, &workpieces);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("version 0.0.1 (0123456789ab)"));
+
+        log.files[0].content_hash = "0123456789abcdef".to_owned();
+        let notes = repeat_notes(&log, &workpieces);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains(&log.files[0].name) && notes[0].contains("another content"));
+    }
 }

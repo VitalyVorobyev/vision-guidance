@@ -1823,8 +1823,103 @@ async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
     let run = saved_run(open(&vg_eval::ScenarioConfig::preset(frozen))).await;
     let reason = run["no_repeat"][0].as_str().unwrap();
     assert!(reason.contains("the file `assets/"), "{reason}");
-    assert_eq!(run["scene_note"], Value::Null);
+    let note = run["scene_note"].as_str().unwrap();
+    assert!(
+        note.contains("the outline from the file `assets/"),
+        "{note}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The log of a run that the server made has the content of its files, so the server can tell
+/// whether they are still the same, and which program wrote it.
+#[tokio::test]
+async fn a_saved_log_names_the_files_that_changed_since_its_run() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let dir = std::env::temp_dir().join(format!("vg-saved-content-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("mypart")).unwrap();
+    let dome = std::fs::read_to_string(assets.join("workpieces/dome_fixture/model.json")).unwrap();
+    let mypart = dome.replace(r#""object_id":"dome_fixture""#, r#""object_id":"mypart""#);
+    let file = dir.join("mypart/model.json");
+    std::fs::write(&file, &mypart).unwrap();
+
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.2;
+    cfg.object_follow.as_mut().unwrap().asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
+    let app = build_router(AppState::new().with_workpiece_dir(&dir), None);
+    let (status, run) = post_json(
+        &app,
+        "/api/run-config",
+        serde_json::json!({ "config": cfg }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let log = run["log"].clone();
+    let hash = vg_core::content_hash(mypart.as_bytes());
+    let files = serde_json::json!([{ "name": "mypart", "content_hash": hash }]);
+    assert_eq!(log["files"], files);
+    assert_eq!(log["program"], vg_program::PROGRAM);
+
+    let open = |log: &Value| {
+        let mut state = AppState::new().with_workpiece_dir(&dir);
+        let log = vg_core::ExperimentLog::from_json(&log.to_string()).unwrap();
+        (state.open_log(log), state)
+    };
+    let mut other_version = log.clone();
+    other_version["program"] = "0.0.1 (0123456789ab)".into();
+    let same = saved_run(open(&other_version).1).await;
+    assert_eq!(same["no_repeat"], Value::Null);
+    assert_eq!(same["scene_note"], Value::Null);
+    let note = same["program_note"].as_str().unwrap();
+    assert!(
+        note.contains("saved run of version 0.0.1 (0123456789ab)"),
+        "{note}"
+    );
+
+    std::fs::write(&file, mypart.replacen("0.0", "0.00", 1)).unwrap();
+    let changed = saved_run(open(&log).1).await;
+    let reasons = &changed["no_repeat"];
+    assert_eq!(reasons.as_array().map(Vec::len), Some(1), "{reasons}");
+    let reason = reasons[0].as_str().unwrap();
+    assert!(
+        reason.contains("`mypart`, which has another content now"),
+        "{reason}"
+    );
+    assert!(reason.contains(&hash), "{reason}");
+    let note = changed["scene_note"].as_str().unwrap();
+    assert!(note.contains("The run had another content"), "{note}");
+
+    std::fs::remove_file(&file).unwrap();
+    let (no_scene, state) = open(&log);
+    assert!(no_scene.unwrap().contains("unknown workpiece `mypart`"));
+    let gone = saved_run(state).await;
+    assert_eq!(gone["no_repeat"], Value::Null, "said once, by `no_scene`");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A log can come from somebody else: the server reads none of the files outside `assets/` that
+/// it names, not even for a hash.
+#[tokio::test]
+async fn a_saved_log_makes_the_server_read_no_other_file() {
+    let secret = std::env::temp_dir().join(format!("vg-saved-secret-{}.json", std::process::id()));
+    std::fs::write(&secret, "secret").unwrap();
+    let mut cfg =
+        vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E6PriorGuidedAcquisitionScaled);
+    cfg.duration_s = 0.2;
+    let mut log = vg_eval::run_scenario(&cfg).unwrap();
+    let path = secret.to_str().unwrap().to_owned();
+    log.files[0].name.clone_from(&path);
+    cfg.external_prior_mode = vg_eval::ExternalPriorMode::FrozenJsonPrior { path };
+    log.config = serde_json::to_value(&cfg).unwrap();
+    let mut state = AppState::new();
+    let no_scene = state.open_log(log).unwrap();
+    assert!(
+        no_scene.contains("under `assets/` are accepted"),
+        "{no_scene}"
+    );
+    let run = saved_run(state).await.to_string();
+    assert!(!run.contains(&vg_core::content_hash(b"secret")));
+    std::fs::remove_file(&secret).unwrap();
 }
 
 /// A seed that the page would round is refused wherever one can be given, and the largest one

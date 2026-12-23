@@ -32,6 +32,8 @@ use serde_json::Value;
 use tower::ServiceExt;
 use vg_server::{AppState, build_router};
 
+/// Name of the program in the fixtures.
+const FIXTURE_PROGRAM: &str = "0.1.0 (0123456789ab)";
 /// Host wall-clock fields, zeroed so the fixture is deterministic.
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
 /// Per-stage timing keys: removed (not zeroed) so hashes of logs without them are unchanged.
@@ -130,6 +132,13 @@ fn trim(v: &mut Value) {
 /// per-step arrays aligned with them, then [`trim`] the rest.
 fn reduce(mut run: Value, run_id: &str) -> Value {
     run["run_id"] = Value::from(run_id);
+    // This program has another name with every commit.
+    if run["log"]["program"] == vg_program::PROGRAM {
+        run["log"]["program"] = Value::from(FIXTURE_PROGRAM);
+    }
+    if let Some(note) = run.get("program_note").and_then(Value::as_str) {
+        run["program_note"] = note.replace(vg_program::PROGRAM, FIXTURE_PROGRAM).into();
+    }
     let steps = run["log"]["steps"].as_array().unwrap().clone();
     let mut seen = BTreeSet::new();
     let keep: Vec<usize> = steps

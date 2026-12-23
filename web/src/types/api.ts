@@ -737,11 +737,15 @@ export interface ExperimentLog {
   fidelity: FidelityTier;
   seed: number;
   upstream_pins: string;
+  /** The program that wrote the log, `0.1.0 (0123456789ab)`. Absent in logs of older versions. */
+  program?: string;
   /** The cell of the run. Absent in logs of older versions. */
   cell?: CellId;
   /** Id of the tool of the cell. Absent for a cell without a tool. */
   tool?: string;
   config: ScenarioConfig;
+  /** Content of the files that `config` names, by slug or path. Absent without such a file and in logs of older versions. */
+  files?: { name: string; content_hash: string }[];
   steps: StepRecord[];
   summary: RunSummary;
   /**
@@ -860,17 +864,22 @@ export interface RunResponse {
    * can differ from it or is refused, one sentence each.
    */
   no_repeat?: string[];
+  /**
+   * Only a saved run has it: that another version of the program made it, or one that is not
+   * known, so that a repeat can differ. Information, no warning.
+   */
+  program_note?: string;
   /** Only a saved run has it: what the 3D view and the camera images can show wrongly. */
   scene_note?: string;
 }
 
-type InBothRuns = "run_id" | "log" | "changes" | "events" | "no_repeat" | "no_scene";
+type InBothRuns = "run_id" | "log" | "changes" | "events" | "no_repeat" | "program_note" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "events" | "no_repeat"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "changes" | "events" | "no_repeat" | "program_note"> & {
   /** Why nothing is drawn, and what to do about it. */
   no_scene: string;
 } & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };

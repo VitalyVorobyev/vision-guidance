@@ -90,6 +90,31 @@ it("names every reason why a saved run cannot be repeated, and does not show a r
   expect(text).not.toContain("9007199254740992");
 });
 
+it("says as information that another version made a saved run, and not that it is out of date", async () => {
+  const program_note = "This is a saved run of version 0.1.0 (0123456789ab).";
+  const { log } = e4 as unknown as RunResponse;
+  const run = { ...(e4 as unknown as RunResponse), program_note };
+  const { useCellStore } = await import("../store/useCellStore");
+  useCellStore.setState({ selected: log.cell ?? null });
+  const { staleReason } = await import("../store/useGuidanceStore");
+  const status = async (shown: RunResponse) => {
+    useGuidanceStore.setState({
+      runData: shown,
+      activeScenario: log.scenario_id,
+      activeCustomConfig: log.config,
+      made: { runId: shown.run_id, asked: log.config },
+    });
+    expect(staleReason(useGuidanceStore.getState(), useCellStore.getState())).toBeNull();
+    return textOf(shown, <App />);
+  };
+  const text = await status(run);
+  expect(text).toContain(program_note);
+  expect(text).toContain("Runsaved run");
+  expect(text).not.toContain("up to date");
+  expect(lastMarkup).not.toContain("Showing saved run");
+  expect(await status(e4 as unknown as RunResponse)).toContain("Runup to date");
+});
+
 it("says of a saved run also what its verdict does not cover", async () => {
   const why = "The view was lost before the first image.";
   const summary = { ...logOnly.log.summary, success: true, stop_not_judged: why };
