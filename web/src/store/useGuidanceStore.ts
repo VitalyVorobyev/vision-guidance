@@ -356,6 +356,8 @@ function showWithItsSettings(run: ShownRun): void {
   insetScheduler.reset();
   useGuidanceStore.setState({
     activeScenario: log.scenario_id,
+    // The settings on screen belonged to the scenario that was chosen before.
+    changes: {},
     activeCustomConfig: config,
     runData: run,
     live: null,
@@ -422,6 +424,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       insetScheduler.reset();
       set({
         activeScenario: config.id,
+        changes: {},
         activeCustomConfig: config,
         runData: data,
         followHistory: recordFollow(get().followHistory, data),
