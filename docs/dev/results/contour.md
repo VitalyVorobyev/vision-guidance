@@ -59,6 +59,8 @@ All rows pass 3/3 (the bench applies each scenario's own gate). `recoveries` now
 
 NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`, `H12`) and 95% coverage are now counted **once per distinct camera frame (`seq`)** (`H22`). Glare-station rejection (`reject_glare_stations = true`) is decoupled from policy selection (`H13`), and path progress (`final_progress_frac`) + `hold_fraction` are reported next to RMS:
 
+*Measured with the earlier scoring: "Progress" is the tracker's position on the path, not the [travel of the tool](#progress-is-the-true-travel-2026-12-22-tier-b).*
+
 | Case / Policy | Calibration Mismatch | Seed | CT RMS / Max (mm) | Progress / Hold | Mean 2×2 NEES | Lat / Yaw Cov95 | Notes |
 |---|---|---:|---:|---:|---:|---:|---|
 | `e4_eye_in_hand_contour_follow` | None | 401 | 0.476 / 2.747 | 0.285 / 0.004 | 0.031 | 100.0% / 100.0% | `90` frames; conservative on clean scene |
@@ -89,6 +91,8 @@ NEES (`0.5 * e^T P^-1 e` using full 2×2 task covariance `[var_lat_mm2, cov_lat_
 - **Decision (2026-12-08, `SIM-0015`):** neither policy is a practical controller (one does nothing measurable, the other buys RMS with stopping), so both were removed. Covariance-aware control may be revisited only once the covariance is calibrated on stressed scenes (`T1`, `Q2`).
 
 **Correction (2026-12-22, `H50`).** Until this date the study reported 0.015 mm for wrist stereo. That number is wrong. The tracker averaged the two eyes' positions along the closed contour as plain numbers and landed on the opposite side of the part. The runs stopped at 0.57 s after seeing the edge in 1.3 % of the time, and the small error came from standing still. The stop went unnoticed because the gate did not check for it (`H36`).
+
+*Measured with the earlier scoring: "Progress" is the tracker's position on the path, not the [travel of the tool](#progress-is-the-true-travel-2026-12-22-tier-b).*
 
 **Passive stereo under glare, `N = 30` on `e4_specular_glare`** (`vg-cli study stereo-glare --seeds 30`, base seed 505, tier B lit, release, 2026-12-22, after the fix):
 
@@ -135,7 +139,7 @@ Readings:
 - **Glare uncertainty calibrated (`T1`, Phase 4b); large unmodeled mismatch remains conservative-bound:** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`), while calibrated glare-bloom systematic bias variance (`saturated_station_frac > 0`) brought the active-view `e4_active_glare_avoidance` from `NEES 1.797 / 67.1%` to `NEES 0.881 / Lat Cov95 86.8% / Yaw Cov95 98.7%` (`CT RMS 0.6917 mm`). Re-measured on 2026-12-08 on the fixed-view `e4_specular_glare` (same scene, nominal policy, seed 505, release): **`NEES 0.804`, `Lat Cov95 94.7%`, `CT RMS 0.726 mm`**. `F9` (`PartPoseMeasurement::covariance_xy_yaw`, `focal_sigma_px`, `principal_sigma_px`) and `F10` (`clock_offset_s`, `clock_drift_ppm` with interpolated 256-sample `q_history` exposure association) are now modeled (`0 ms` bit-identical; `30 ms + 2500 ppm` shifts `E3 CV` from `0.1209` to `2.4183 mm`).
 
 **Phase 4b — `N >= 30` Control & Governor Studies (`vg-cli study --shading lit`, `--release`):**
-- **`vg-cli study bound-mpc --seeds 30` (`LIT-009`, `F7`, high-speed `0.065 m/s` static Kidney):** `bound_mpc` wins **30/30 (`p = 0.0000`)**, cutting CT RMS **`0.256 [0.256, 0.257] mm` -> `0.126 [0.125, 0.126] mm`** (mean margin `+0.131 [+0.130, +0.131] mm`, `-51%`) and yaw `2.27° -> 1.75°` with equal progress (`0.462` vs `0.463`, `30/30` pass). On sharp 90° `BracketL` corners (seed `401`), yaw RMS drops from `24.12°` to `9.33°`.
+- **`vg-cli study bound-mpc --seeds 30` (`LIT-009`, `F7`, high-speed `0.065 m/s` static Kidney):** `bound_mpc` wins **30/30 (`p = 0.0000`)**, cutting CT RMS **`0.256 [0.256, 0.257] mm` -> `0.126 [0.125, 0.126] mm`** (mean margin `+0.131 [+0.130, +0.131] mm`, `-51%`) and yaw `2.27° -> 1.75°` with equal progress on the earlier scale (`0.462` vs `0.463`, `30/30` pass). On sharp 90° `BracketL` corners (seed `401`), yaw RMS drops from `24.12°` to `9.33°`.
 - **`vg-cli study fov-governor --seeds 50` (`LIT-010`, `g1_pose_reach_wide_start` PBVS):** `pbvs_fov_governed` reaches **`50/50 (94.9% LB95%)`**, `0.011 [0.009, 0.012] mm` / `0.01°` (`1.000` progress) vs `pbvs_ungoverned` `49/50 (91.5%)`, `0.970 [-0.910, 2.849] mm` / `2.07°` (mean margin `+0.959 mm`).
 - **Adaptive IBVS (`LIT-008`) — closed, negative, code removed 2026-12-08.** Last measured with `vg-cli study adaptive-ibvs --seeds 30` (severe `65°` / `[4, -3, 5] mm` mismatch G1, base seed 703): right-multiplicative `6×6` `M_cal` beat unconstrained additive `2N×6` `Delta_L` (`22/30, 10.580 mm` vs `19/30, 15.795 mm`) and had lower final error in 21/23 paired trials over `fixed_ibvs` (`p = 0.0001`), but passed fewer trials than fixed IBVS (`22/30` vs `23/30`, one extra FOV exit, mean margin `-1.375 [-4.388, +1.638] mm`), and its log entries reported it as plain IBVS. With no gain in pass rate and a misleading log label, `AdaptiveIbvsController` and the study were removed (`SIM-0015`); the code is in git history.
 
@@ -145,8 +149,8 @@ The delay filter (`EdgeStateEstimator`, `contour.use_delay_filter`) was fixed in
 
 | Scenario | Variant / Perturbation | Seed | Cross-track RMS (mm) | Yaw RMS (deg) | Wall (s) | Notes |
 |---|---|---:|---:|---:|---:|---|
-| `e3_dynamic_constant_velocity` | Delayed Baseline (`--estimator off`, 40 ms delay) | 301 | 0.876 | 0.73 | 1.28 | Type-1 velocity lag on moving/rotating Kidney (`progress 0.229`) |
-| `e3_dynamic_constant_velocity` | **2-State Linear Velocity Filter** (`--estimator on`) | 301 | **0.121** | **0.86** | 1.21 | **7.24× lower CT RMS** (`progress 0.254`, `final 0.027 mm`) |
+| `e3_dynamic_constant_velocity` | Delayed Baseline (`--estimator off`, 40 ms delay) | 301 | 0.876 | 0.73 | 1.28 | Type-1 velocity lag on moving/rotating Kidney (`progress 0.229`, earlier scoring) |
+| `e3_dynamic_constant_velocity` | **2-State Linear Velocity Filter** (`--estimator on`) | 301 | **0.121** | **0.86** | 1.21 | **7.24× lower CT RMS** (`progress 0.254`, earlier scoring, `final 0.027 mm`) |
 | `e3_dynamic_sinusoidal` | Delayed Baseline (`--estimator off`) | 302 | 1.446 | 2.96 | 1.26 | Sinusoidal (`6.5 mm @ 0.35 Hz`, `35±8 ms` delay, `H26` baseline) |
 | `e3_dynamic_sinusoidal` | **2-State Linear Velocity Filter** (`--estimator on`) | 302 | **0.359** | **2.81** | 1.23 | **4.03× lower CT RMS** (`max 0.932 mm`, `final 0.043 mm`) |
 | `e3_multirate_occlusion_recovery` | `[0.85, 1.35] s` occlusion + `[14.0, 16.0] mm, 12°` jump + `4 Hz` `ShapeMatcher` | 303 | 5.426 | 3.54 | 1.27 | Gate `7.5 mm / 6.0°`. Live post-occlusion Tier-3 accept at `1.59 s` (`H16`); post-recovery (`t >= 2.2 s`) **`0.047 mm / 2.25°`**, `final 0.032 mm` |
@@ -179,6 +183,8 @@ Notes on recovery (`H16`, `H17`):
 Commands: `vg-cli e2-hybrid --seed 203` (the five E2 rows; the yaw figure is `vg-cli run e2_hybrid_textured_ablation`), `vg-cli run <e6 scenario>`; release, 0.09 s (E2 run) and 0.53–0.54 s (each E6 run) wall. `PerturbedMaskPriorProvider` now lives in `vg-eval` (`H5`) and derives `confidence` from realized RMS normal perturbation (`H21`; frozen prior assets regenerated cleanly). The E2 hybrid yaw RMS of 2.955° is 0.045° inside its 3.0° gate. Under the flat model E6 gave 0.152 / 0.212 mm and yaw 3.10° / 3.52°.
 
 ## A new scene for every seed (2026-12-22, `H42`)
+
+*Measured with the earlier scoring. The limit of 15 % below used the tracker's position on the path, not the [travel of the tool](#progress-is-the-true-travel-2026-12-22-tier-b), so which runs are scored can change.*
 
 The studies above change only the image noise. Here every seed draws its own part (kidney, plate or L-bracket), pose, motion and glare. Claims and gates were committed before the runs: [`honest-robustness-preregistration.md`](../../research/honest-robustness-preregistration.md). Tier B, release, base seed 42000, stride 7919.
 

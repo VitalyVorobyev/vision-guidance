@@ -33,6 +33,8 @@ Backed by shared `calib-light-physics` (`VitalyVorobyev/calib-light#18`, `d9c4e3
   - `e4_photometric_cross_polarized` (`CrossPolarized`, exact same `0.85 W` cell): **`11,081 e-` specular photo-electrons (`-92%`)**, `7.8%` saturation (`106.1 DN` part vs `6.8 DN` table) -> **`99.6%` coverage**, `0.4828 mm` cross-track RMS (`2.90°` yaw RMS, `0.2434 mm` final pos, `progress = 0.284`, **`6.05×` lower RMS**, `wall = 7.92 s`, passes `< 0.55 mm` / `< 4.0°` gates).
 - **`N = 10` paired study (`vg-cli study photometric-polarization --seeds 10 --shading photometric`, release, `193.15 s` total wall):**
 
+*Measured with the earlier scoring: "Progress" is the tracker's position on the path, not the [travel of the tool](contour.md#progress-is-the-true-travel-2026-12-22-tier-b).*
+
 | Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `unpolarized` | 10/10 (78.7%) | 2.916 [2.912, 2.920] | 0.38 | 0.000 | 0.111 | 0.0 | — | — | 97.15 |
