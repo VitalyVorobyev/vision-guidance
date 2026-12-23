@@ -41,7 +41,7 @@ The principal architect (the main session) owns the roadmap, ADRs, crate boundar
 | Role | Owns |
 |---|---|
 | `guidance-engineer` | `vg-control`, `vg-perception`, `vg-core` |
-| `simulation-engineer` | `vg-sim`, `vg-eval`, `vg-studies`, `vg-cli`, cell files, Rust CI jobs |
+| `simulation-engineer` | `vg-sim`, `vg-eval`, `vg-studies`, `vg-cli`, `vg-program`, cell files, Rust CI jobs |
 | `studio-engineer` | `web/`, `vg-server`, `vg-wasm`, book demos |
 | `docs-editor` | `README.md`, `book/`, `docs/`, wording of comments |
 | `ecosystem-maintainer` | sibling repositories, version pins, releases |
