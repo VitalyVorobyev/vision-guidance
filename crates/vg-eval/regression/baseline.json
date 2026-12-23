@@ -64,7 +64,7 @@
       "metrics": {
         "cross_track_p95_mm": 3.3154995123683975,
         "cross_track_rms_mm": 3.281067466931811,
-        "final_progress_frac": 0.8988545462036334,
+        "final_progress_frac": 0.8368453638447914,
         "hold_fraction": 0.0,
         "nees_mean": 197.05592071849722,
         "recovery_count": 0.0,
@@ -83,7 +83,7 @@
       "metrics": {
         "cross_track_p95_mm": 0.012309247900688103,
         "cross_track_rms_mm": 0.0040286926118227534,
-        "final_progress_frac": 0.3496494649878226,
+        "final_progress_frac": 0.22464946498782223,
         "hold_fraction": 0.2,
         "nees_mean": 0.31599517280369277,
         "recovery_count": 0.0,
