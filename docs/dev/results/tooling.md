@@ -76,7 +76,7 @@ Six components of the true pose, against the pose that the task asks for. **Limi
 | E1 | limited (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
 | E2 | reported (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
 | E3, E4, E6 with one camera | limited (progress) | limited (RMS) | **reported** | **absent** | limited (RMS) | tool |
-| E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (RMS and at the end) | **absent** | limited (RMS) | tool |
+| E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (after the approach: RMS and at the end; the approach by its length) | **absent** | limited (RMS) | tool |
 | E5 | limited (progress) | limited (RMS) | limited (RMS) | limited (RMS, one angle) | limited (RMS) | **camera**, moved back by the look-ahead |
 | G1 | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | camera |
 | G7 | limited (total, RMS) | limited (total, RMS) | limited (total, RMS) | limited (total angle, RMS) | limited (total angle, RMS) | the part as the camera sees it |

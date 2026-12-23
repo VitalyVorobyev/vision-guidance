@@ -86,8 +86,16 @@ A third error concerns the height: $e_z = (z_{\text{cam}} - z_{\text{table}}) - 
 with the desired stand-off $h^{*}$ (0.35 m in these scenarios).
 The log records this error from the simulated truth, as the height of the tool. A run with one
 camera is not judged by it: the law holds the height above the assumed table, and one view of
-an edge does not measure the height of the part. A run with a stereo rig measures it and must
-keep it, to the limit of the cross-track error and at most 1 mm, as an RMS and at the end of the run.
+an edge does not measure the height of the part. A run with a stereo rig is judged by it:
+
+- The tool must be at height before it has covered 10 % of the contour. The summary gives the
+  length and time of this approach.
+- From then on the height must stay within the limit of the cross-track error and at most 1 mm,
+  as an RMS and at the end of the run.
+
+Only the wrist pair measures the height while the tool moves. The ceiling pair measures it once,
+before the start. With the ceiling pair alone the law still holds the height above the assumed
+table, so on a raised part the tool sinks and the run fails.
 
 ## The control law on a plane
 

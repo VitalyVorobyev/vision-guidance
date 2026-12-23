@@ -449,7 +449,7 @@ vg-cli run e3_dynamic_constant_velocity
 
 ```text
 scenario=e3_dynamic_constant_velocity fidelity=SyntheticImage seed=301 steps=450 sim=4.49s wall=1209.24ms success=true
-  cross_track: rms=0.1209mm p95=0.3600mm max=0.5494mm | yaw: rms=0.8576deg max=1.2834deg | standoff_rms=0.0016mm
+  cross_track: rms=0.1209mm p95=0.3600mm max=0.5494mm | yaw: rms=0.8576deg max=1.2834deg | standoff_rms=0.0016mm standoff_final=-0.0006mm
 ```
 
 The option `--estimator on|off` switches the filter. Without it the run gives 0.876 mm RMS

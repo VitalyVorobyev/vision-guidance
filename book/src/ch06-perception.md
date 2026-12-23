@@ -458,7 +458,7 @@ vg-cli run e1_external_line_open_loop
 
 ```text
 scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=380 sim=3.79s wall=71.02ms success=true
-  cross_track: rms=0.0520mm p95=0.1012mm max=0.1480mm | yaw: rms=0.0036deg max=0.0036deg | standoff_rms=0.0682mm
+  cross_track: rms=0.0520mm p95=0.1012mm max=0.1480mm | yaw: rms=0.0036deg max=0.0036deg | standoff_rms=0.0682mm standoff_final=0.2150mm
 ```
 
 One overhead image, one detected segment, lifted to the table and followed open-loop

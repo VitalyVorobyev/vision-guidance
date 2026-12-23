@@ -218,7 +218,7 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 | S1 Delay filter, constant velocity (N = 30) | 13 of 13 decided | 0.268 (13 runs) against 1.446 mm (5 runs) | 17 with, 25 without | **fail**: 24 wins needed |
 | S2 Delay filter, sinusoid (N = 30) | 30 of 30 | 0.392 (30 runs) against 1.349 mm (29 runs) | 0 with, 1 without | **pass** |
 | S3 Wrist stereo under glare (N = 30) | 7 of 23 decided | see below | 20 stereo, 9 mono | **fail**: defect `H50` |
-| S3b The same after the fix, new seeds (N = 30) | 30 of 30 | 0.064 (30 runs) against 0.298 mm (27 runs) | 0 stereo, 3 mono | **pass** |
+| S3b The same after the fix, new seeds (N = 30) | 30 of 30 | 0.064 (30 runs) against 0.298 mm (27 runs), across the path only | 0 stereo, 3 mono | **pass**; the height is a defect, see below |
 | S4 BoundMPC (N = 30) | 23 of 30 | 0.159 (27 runs) against 0.244 mm (30 runs) | 3 with, 0 without | **fail**: 24 wins needed |
 | S5 Cross-polarisation (N = 20) | 20 of 20 | 0.340 mm (20 runs), no scored run without | 0 with, 20 without | **pass** |
 
@@ -227,7 +227,7 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 - **S1.** The filter wins all 13 decided pairs. 13 runs with it and 5 without are scored, so in 8 of these pairs it wins only because the other run has no score. In the 5 pairs scored on both sides its error is smaller every time (margin +1.268 mm, 95 % interval 0.056 to 2.481). But the follower often loses the edge of a part that moves at constant speed: 11 of 30 runs stop with the filter, 22 without. Corners are the likely cause: with the filter 1 of 5 kidneys stops, 3 of 13 plates and 7 of 12 brackets (`F52`). The published 10 of 10 used one kidney.
 - **S2.** The claim holds on all shapes. The error is similar to the published one.
 - **S3.** 17 stereo runs stopped at 0.57 s. This led to the defect `H50`, which also invalidated the published result. The failed study stays here as it was measured.
-- **S3b.** After the fix the claim holds on 30 scenes that had not been used before (base seed 45000): mean margin +0.232 mm (95 % interval 0.166 to 0.299), and no stereo run stops. The advantage is smaller than on the published scene, because the glare does not always lie on the path.
+- **S3b.** After the fix the claim holds on 30 scenes that had not been used before (base seed 45000): mean margin +0.232 mm (95 % interval 0.166 to 0.299), and no stereo run stops. The advantage is smaller than on the published scene, because the glare does not always lie on the path. The claim is about the error across the path. The height of the tool was not scored: with it 24 of the 30 stereo runs pass, and none of 30 on the published scene (*True height of the tool*).
 - **S4.** BoundMPC missed its gate by one pair (p = 0.005). Three of its seven losses are runs without a score. Its smaller error comes partly from driving slower: it covers 0.301 of the contour against 0.395. The published study found equal progress on one kidney, and still does. Whether it is better at the same average speed is open (`F53`).
 - **S5.** The claim holds. Without the polariser no run starts. With it, 19 of 20 runs stay below the 0.55 mm limit of the preset, but only 7 also meet its yaw limit.
 - **Few runs meet their preset's own limits** (2 to 6 of 30 in S1, S2 and S4). With the delay filter on, all but one of the scored runs that miss them miss only the yaw limit. The exception is an L-bracket in S1 with 1.37 mm against 1.2 mm; the earlier scoring had left this run out. Those limits were set on one part.
@@ -321,7 +321,47 @@ The height was computed from the truth and limited by nothing. It was also the h
 
 Each of the 17 planar presets was also run once with each of the three stereo rigs (51 runs). Five of them fail for other reasons, before and now: four with ceiling stereo and one with dual stereo lose the edge or turn too far. The limit changes the verdict of one, `e4_specular_glare` (limit 0.90 mm): 2.86 mm with wrist stereo and 3.01 mm with dual stereo.
 
-- **Cause, a known defect:** glare moves the measured height by up to 5.5 mm while both eyes agree on the edge. Without the glare spots the same run has 0.12 mm. The test `g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour` records the defect.
-- **In the glare study** (`vg-cli study stereo-glare --seeds 30`) the passes of wrist stereo fall from 30 to 0 of 30 on the fixed scene (`--base-seed 505 --fixed-scene`) and from 26 to 25 of 30 on new scenes (`--base-seed 45000`). The cross-track errors and the pairs won are the same as before.
+### The way to the height is not part of the process (2026-12-23, set after the values were seen)
+
+With a part raised by 5, 10 or 40 mm, wrist stereo ends within 0.08 mm of the right height. The RMS over the whole run was 1.25, 2.52 and 10.27 mm, so all three runs failed. A process starts when the tool is at height. Until a path has separate approach and process segments, the scoring separates them:
+
+- The height counts from the first step at which its error is within the limit. From there on the RMS and the last value are limited as above.
+- The tool must be at height before it has covered 10 % of the contour. A tool that is never at height fails.
+- The summary gives the length and time of the approach.
+
+This rule was written after the values above were known. It comes from the task and not from them, but it was not a prediction. The 10 % is a choice.
+
+`e4_eye_in_hand_contour_follow`, seed 401, limit 1.0 mm; for glare `e4_specular_glare`, seed 505, limit 0.90 mm:
+
+| Rig | Part raised by (mm) | Error that is not declared | RMS, whole run (mm) | RMS that counts (mm) | At the end (mm) | Approach | Result |
+|---|---:|---|---:|---:|---:|---|---|
+| wrist | 0 | none | 0.04 | 0.04 | −0.07 | 0 | pass |
+| wrist | 5 | none | 1.25 | 0.20 | −0.04 | 16.3 mm, 4.1 %, 0.66 s | pass |
+| wrist | 10 | none | 2.52 | 0.22 | −0.07 | 22.5 mm, 5.7 %, 0.90 s | pass |
+| wrist | 40 | none | 10.27 | 0.25 | −0.07 | 34.6 mm, 8.7 %, 1.37 s | pass |
+| wrist | 50 | none | 12.95 | 0.24 | −0.03 | 36.7 mm, 9.2 %, 1.45 s | pass |
+| dual | 0 to 50 | none | 0.03 to 0.05 | the same | −0.02 to −0.08 | 0 | pass |
+| ceiling | 5 | none | 4.70 | 4.70 | −5.00 | 0 | **fail** |
+| ceiling | 10 | none | 9.39 | 9.39 | −10.00 | 0 | **fail** |
+| ceiling | 40 | none | 37.28 | 37.28 | −40.00 | 0 | **fail** |
+| wrist | 0 / 10 | vergence 1° | 26.8 / 26.4 | 26.8 / 27.0 | 29.5 / 29.4 | 0 / 5.2 mm | **fail** |
+| wrist | 0 / 10 | vergence −1° | 23.8 / 24.3 | 23.8 / 24.3 | −25.3 / −25.5 | 0 / never | **fail** |
+| wrist | 0 / 10 | vergence 0.3° | 7.67 / 7.67 | 7.67 / 7.71 | 8.26 / 8.29 | 0 / 8.8 mm | **fail** |
+| wrist | 0 / 10 | baseline 10 mm | 40.1 / 39.6 | 40.1 / 40.5 | 43.7 / 43.7 | 0 / 4.4 mm | **fail** |
+| wrist | 0 / 10 | baseline −10 mm | 40.2 / 41.5 | 40.2 / 41.5 | −43.8 / −43.9 | 0 / never | **fail** |
+| wrist | 0 / 10 | roll 2.5° | 10.1 / 10.8 | 10.1 / 10.8 | −11.3 / −11.5 | 0 / never | **fail** |
+| wrist | 0 / 10 | roll −2.5° | 10.3 / 10.3 | 10.3 / 10.6 | 11.5 / 11.5 | 0 / 9.8 mm | **fail** |
+| wrist | 0 | glare spots | 2.86 | 2.86 | −0.43 | 0 | **fail** |
+| dual | 0 | glare spots | 3.01 | 3.01 | −0.52 | 0 | **fail** |
+
+- No rig with an error passes because of the rule. The dual rig gives the same verdicts for every error in the table.
+- All 51 combinations of preset and rig keep their verdict: every one starts at height.
+- **The ceiling pair alone does not keep the height during the motion.** It measures the part before the start. While the tool moves, the law holds the height above the assumed table, so the tool sinks by the height of the part. The run fails rightly.
+- Above 50 mm the approach comes close to its limit: its speed is limited, and the tool moves along the contour at the same time.
+
+### Known defects that the limit shows
+
+- **Cause, a known defect:** glare moves the measured height by up to 6.4 mm while both eyes agree on the edge (largest error of each of the 30 runs on the fixed scene: 4.3 to 6.4 mm; RMS 2.5 to 3.3 mm). Without the glare spots the same run has 0.12 mm. The test `g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour` records the defect.
+- **In the glare study** (`vg-cli study stereo-glare --seeds 30`) the passes of wrist stereo fall from 30 to 0 of 30 on the fixed scene (`--base-seed 505 --fixed-scene`). On new scenes (`--base-seed 45000`) they fall from 26 to 25 of 30 with the RMS limit, and to 24 with the limit at the end as well. The cross-track errors and the pairs won are the same as before.
 - **The end of the run (added after the values were seen):** `e6_prior_guided_acquisition_moved` with wrist stereo had passed with 0.43 mm RMS (limit 0.55 mm) and ended at −3.77 mm, because the height starts to drift in the last 0.2 s. An RMS hides a late error, so the same limit now also holds for the last step. The number is the one written down before; the place where it applies was chosen because of this run. Of the 51 combinations of preset and rig, this is the only one that the second limit changes. The largest other value at the end is 0.52 mm (`e4_specular_glare`, dual stereo, which already fails).
 - **Cause of the late drift, a known defect:** in a run of 6 s the height falls to −8.3 mm and then recovers, while the tool passes a straight edge. There is no glare, and both eyes agree. The edge runs parallel to the baseline of the pair within 3°, and such an edge gives no disparity. That this is the reason is likely and not yet shown. The test `g2_a_late_height_error_fails_the_run` records the defect.
