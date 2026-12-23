@@ -78,7 +78,7 @@ impl Cell {
             name: "test".to_owned(),
             content_hash: String::new(),
         };
-        Self::join(id, spec, manifest, built_in::ROBOT_URDF)
+        Self::join(id, spec, manifest, None, built_in::ROBOT_URDF)
     }
 
     /// Another cell with the robot of this one.

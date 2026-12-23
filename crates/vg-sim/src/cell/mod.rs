@@ -7,13 +7,15 @@
 //! give the true calibration away.
 //!
 //! [`CellSpec::from_json`] reads and checks the document alone. [`Cell::load`] also reads the
-//! robot it names and checks the two against each other.
+//! robot it names and checks the two against each other. [`CellFolder`] does the same for a
+//! server, which must not open a file outside one folder.
 
 mod built_in;
+mod folder;
 mod support;
 mod validate;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use etendue_kinematics::RobotModel;
@@ -33,12 +35,15 @@ use crate::error::{Result, SimError};
 use crate::workcell::ExternalCameraOverride;
 
 pub use built_in::{BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON};
+pub use folder::CellFolder;
 
 /// The format this version reads and writes.
 pub const CELL_FORMAT: &str = "vg-cell/1";
 
 /// Field of a cell file that names the robot's files.
 const MANIFEST_FIELD: &str = "scene.robots[0].manifest";
+/// The same with the field of the manifest that names the meshes.
+const MESHES_FIELD: &str = "scene.robots[0].manifest: visuals";
 
 /// Largest deviation of a rotation quaternion's length from 1 in a file.
 const QUATERNION_TOLERANCE: f64 = 1e-6;
@@ -660,6 +665,32 @@ pub struct Cell {
 struct Source {
     id: CellId,
     manifest: RobotManifest,
+    /// Where the manifest lies. `None`: it is part of the program.
+    robot_folder: Option<PathBuf>,
+}
+
+/// Why a file of a cell was not read.
+struct Unread {
+    text: String,
+    /// There is no such file.
+    missing: bool,
+}
+
+impl From<String> for Unread {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            missing: false,
+        }
+    }
+}
+
+/// A text file that a cell file or a manifest names.
+struct FoundText {
+    path: PathBuf,
+    /// The path as a message shows it.
+    shown: String,
+    text: String,
 }
 
 /// Write every number as a decimal fraction, so that `1`, `1.0` and `1e0` are one text, and `-0.0`
@@ -732,14 +763,24 @@ impl Cell {
     /// Every problem of the file ([`CellSpec::validate`]), of the robot, or of the two together:
     /// a sensor on another link than the robot's tool link, a home pose outside its limits or
     /// from which a wrist camera does not see the table, a link the robot does not have.
-    fn join(id: CellId, spec: CellSpec, manifest: RobotManifest, urdf: &str) -> Checked<Self> {
+    fn join(
+        id: CellId,
+        spec: CellSpec,
+        manifest: RobotManifest,
+        robot_folder: Option<PathBuf>,
+        urdf: &str,
+    ) -> Checked<Self> {
         spec.validate()?;
         let robot =
             RobotModel::from_urdf_str(urdf, &manifest).map_err(|e| issue(MANIFEST_FIELD, e))?;
         let cell = Self {
             spec,
             robot,
-            source: Arc::new(Source { id, manifest }),
+            source: Arc::new(Source {
+                id,
+                manifest,
+                robot_folder,
+            }),
         };
         validate::check_robot(&cell)?;
         Ok(cell)
@@ -751,34 +792,52 @@ impl Cell {
     /// # Errors
     /// [`SimError::Cell`] with the file and every problem found in it.
     pub fn load(path: &Path) -> Result<Self> {
-        let in_file = |error| SimError::Cell {
+        Self::from_files(path, |base, written| {
+            let path = base.join(written);
+            let shown = path.display().to_string();
+            match std::fs::read_to_string(&path) {
+                Ok(text) => Ok(FoundText { path, shown, text }),
+                Err(e) => Err(Unread {
+                    missing: e.kind() == std::io::ErrorKind::NotFound,
+                    text: format!("cannot read {shown}: {e}"),
+                }),
+            }
+        })
+        .map_err(|error| SimError::Cell {
             file: path.display().to_string(),
             error,
-        };
-        let read = |path: &Path, field: &str| {
-            std::fs::read_to_string(path).map_err(|e| {
-                let mut text = format!("cannot read {}: {e}", path.display());
-                if field == MANIFEST_FIELD {
-                    text += "; scripts/fetch_robot.py copies the robots of etendue";
-                }
-                in_file(issue(field, text))
-            })
-        };
-        let document = read(path, "document")?;
-        let spec = CellSpec::from_json(&document).map_err(in_file)?;
+        })
+    }
 
+    /// The cell of the cell file `path`. `read` opens each of its files: it gets the folder of the
+    /// file that names the next one, and the name as it is written there.
+    fn from_files(
+        path: &Path,
+        read: impl Fn(&Path, &str) -> std::result::Result<FoundText, Unread>,
+    ) -> Checked<Self> {
         let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
-        let manifest_path = folder(path).join(&spec.scene.robots[0].manifest);
-        let manifest_text = read(&manifest_path, MANIFEST_FIELD)?;
-        let manifest: RobotManifest = parse_json(&manifest_text).map_err(|e| {
-            let text = format!("{}: {}", manifest_path.display(), e.issues[0]);
-            in_file(issue(MANIFEST_FIELD, text))
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        let cell = read(&folder(path), &file_name).map_err(|e| issue("document", e.text))?;
+        let spec = CellSpec::from_json(&cell.text)?;
+
+        let unread = |e: Unread| {
+            let mut text = e.text;
+            if e.missing {
+                text += "; scripts/fetch_robot.py copies the robots of etendue";
+            }
+            issue(MANIFEST_FIELD, text)
+        };
+        let robot = read(&folder(path), &spec.scene.robots[0].manifest).map_err(unread)?;
+        let manifest: RobotManifest = parse_json(&robot.text).map_err(|e| {
+            let text = format!("{}: {}", robot.shown, e.issues[0]);
+            issue(MANIFEST_FIELD, text)
         })?;
-        let urdf = read(&folder(&manifest_path).join(&manifest.urdf), MANIFEST_FIELD)?;
+        let robot_folder = folder(&robot.path);
+        let urdf = read(&robot_folder, &manifest.urdf).map_err(unread)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let id = cell_id(&name, &document, &manifest_text, &urdf)
-            .map_err(|e| in_file(issue("document", e)))?;
-        Self::join(id, spec, manifest, &urdf).map_err(in_file)
+        let id = cell_id(&name, &cell.text, &robot.text, &urdf.text)
+            .map_err(|e| issue("document", e))?;
+        Self::join(id, spec, manifest, Some(robot_folder), &urdf.text)
     }
 
     /// Name and content of the cell, for the run log. A camera that a scenario replaces

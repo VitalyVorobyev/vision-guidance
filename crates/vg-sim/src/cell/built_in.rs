@@ -36,7 +36,7 @@ impl Cell {
                 name: NAME.to_owned(),
                 content_hash: CONTENT_HASH.to_owned(),
             };
-            Self::join(id, spec, manifest, ROBOT_URDF).expect("built-in cell")
+            Self::join(id, spec, manifest, None, ROBOT_URDF).expect("built-in cell")
         })
     }
 }
