@@ -15,7 +15,7 @@ use vg_eval::{
     ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
     scenario_workcell,
 };
-use vg_sim::{Cell, Surface3D};
+use vg_sim::{Cell, Surface3D, Workcell};
 
 const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
@@ -318,6 +318,34 @@ fn a_panel_that_points_away_from_the_table_is_named_if_the_overhead_view_guides(
         assert_eq!(guided, expected, "{turn_deg}");
         assert!(!note(ScenarioId::E5TiltedPlaneLaser, turn_deg));
     }
+}
+
+/// Part following scales the wrist camera of the cell; with the static camera it takes no image.
+#[test]
+fn a_run_with_another_resolution_than_the_cell_says_so() {
+    let sentence = |cfg: &ScenarioConfig| {
+        let notes = cell_notes(Cell::built_in(), cfg).ignored;
+        notes.into_iter().find(|n| n.contains("eih_scale"))
+    };
+    for descriptor in list_scenarios() {
+        let cfg = ScenarioConfig::preset(descriptor.id);
+        let images = scenario_workcell(Cell::built_in(), &cfg).expect("runs");
+        let images = images.true_calibration().inner().eye_in_hand.resolution;
+        let stated = Workcell::nominal(Cell::built_in()).expect("runs");
+        let stated = stated.true_calibration().inner().eye_in_hand.resolution;
+        let blind = cfg.object_follow.as_ref();
+        let blind = blind.is_some_and(|f| f.static_camera.is_some());
+        let said = sentence(&cfg);
+        assert_eq!(said.is_some(), images != stated && !blind, "{:?}", cfg.id);
+        if let Some(said) = said {
+            let [w, h] = images;
+            assert!(said.contains(&format!("{w} x {h} pixels")), "{said}");
+        }
+    }
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    assert!(sentence(&cfg).is_some());
+    cfg.object_follow.as_mut().expect("follows").eih_scale = 1.0;
+    assert_eq!(sentence(&cfg), None, "the camera of the cell");
 }
 
 /// The panel of an exported laser scenario is stated in the world, so it fits one cell.

@@ -157,7 +157,8 @@ pub struct ObjectFollowSpec {
     /// Start camera offset from the goal (camera frame: x, y, z mm; roll about the optical
     /// axis, deg).
     pub start_offset_mm_deg: [f64; 4],
-    /// Wrist-camera resolution scale over the cell's 320 × 240 (2 = 640 × 480, same FOV).
+    /// Wrist-camera resolution over that of the cell, in each direction, with the same field of
+    /// view (2 = 640 × 480 in the built-in cell).
     pub eih_scale: f64,
     /// Cast panel shadows in the render.
     pub shadows: bool,
