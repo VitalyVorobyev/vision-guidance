@@ -10,7 +10,9 @@ use vg_core::CalibrationBridge;
 
 use crate::raster::{MAX_CELL_PIXELS, pixels};
 
-use super::{CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, StereoRole, anchored_pose};
+use super::{
+    CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, MANIFEST_FIELD, StereoRole, anchored_pose,
+};
 
 /// Largest deviation of a laser plane normal's length from 1.
 const UNIT_NORMAL_TOLERANCE: f64 = 1e-6;
@@ -862,6 +864,16 @@ pub(super) fn check_robot(cell: &Cell) -> Checked<()> {
                 format!("robot `{}` has no link `{link}`", robot.id()),
             );
         }
+    }
+    for visual in &cell.robot_manifest().visuals {
+        issues.require(
+            robot.link_index(&visual.link).is_some(),
+            MANIFEST_FIELD,
+            format!(
+                "the manifest has a mesh for `{0}`, but no link `{0}` in the URDF",
+                visual.link
+            ),
+        );
     }
     issues.finish()
 }

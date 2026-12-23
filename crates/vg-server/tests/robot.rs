@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 use vg_server::{AppState, LINK_POSE_STRIDE, build_router};
-use vg_sim::{CalibrationMismatch, UR5E_MANIFEST_JSON, Workcell};
+use vg_sim::{BUILT_IN_ROBOT_JSON, CalibrationMismatch, Workcell};
 
 /// A scratch `assets/robots`-like directory, removed on drop.
 struct ScratchAssets(PathBuf);
@@ -41,7 +41,7 @@ impl Drop for ScratchAssets {
 }
 
 fn manifest_meshes() -> Vec<(String, String)> {
-    let manifest: Value = serde_json::from_str(UR5E_MANIFEST_JSON).unwrap();
+    let manifest: Value = serde_json::from_str(BUILT_IN_ROBOT_JSON).unwrap();
     manifest["visuals"]
         .as_array()
         .unwrap()
@@ -154,7 +154,7 @@ async fn robot_info_and_assets_are_served_when_the_meshes_are_present() {
     let resp = get(&app, "/api/robot/assets/robot.json", None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(header_str(&resp, header::CONTENT_TYPE), "application/json");
-    assert_eq!(body_bytes(resp).await, UR5E_MANIFEST_JSON.as_bytes());
+    assert_eq!(body_bytes(resp).await, BUILT_IN_ROBOT_JSON.as_bytes());
     let resp = get(&app, "/api/robot/assets/LICENSE", None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(header_str(&resp, header::CONTENT_TYPE).starts_with("text/plain"));

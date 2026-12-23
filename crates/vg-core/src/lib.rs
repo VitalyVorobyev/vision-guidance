@@ -3,6 +3,7 @@
 
 pub mod bridge;
 pub mod calibration_covariance;
+pub mod cell_id;
 pub mod error;
 pub mod frames;
 pub mod handeye;
@@ -24,6 +25,7 @@ pub use calibration_covariance::{
     CalibrationCovariance, ConstantError, FlangeBasis, Jacobian, Observer, RobotError,
     RobotUncertainty, Source, camera_parameters, point_effect, pose_effect,
 };
+pub use cell_id::{CellId, fnv1a64};
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 pub use handeye::{HandEyeCalibration, perturb_right};

@@ -22,10 +22,6 @@ use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
 use crate::raster::{MAX_CELL_PIXELS, pixels};
 
-/// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
-/// built from. Its `visuals` name the per-link meshes (`meshes/<link>.glb`, link frame) that
-/// a viewer may attach to the poses of [`Workcell::link_poses_world`].
-pub const UR5E_MANIFEST_JSON: &str = include_str!("../../../assets/robots/ur5e/robot.json");
 /// Scene id of the robot: its link frames are named `"<id>/<link>"`.
 pub const UR5E_ROBOT_ID: &str = "ur5e";
 
@@ -293,7 +289,7 @@ impl Workcell {
         })
     }
 
-    /// The built-in cell ([`Cell::ur5e_bench`]) with errors of the camera mounting.
+    /// The built-in cell ([`Cell::built_in`]) with errors of the camera mounting.
     ///
     /// # Errors
     /// As [`Self::from_cell`].
@@ -340,7 +336,7 @@ impl Workcell {
         stereo_mismatch: &StereoCalibrationMismatch,
         external: Option<&ExternalCameraOverride>,
     ) -> Result<Self> {
-        let mut cell = Cell::ur5e_bench().clone();
+        let mut cell = Cell::built_in().clone();
         if let Some(external) = external {
             cell = cell.with_external_camera(external)?;
         }

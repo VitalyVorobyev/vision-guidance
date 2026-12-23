@@ -9,11 +9,12 @@
 //! [`CellSpec::from_json`] reads and checks the document alone. [`Cell::load`] also reads the
 //! robot it names and checks the two against each other.
 
+mod built_in;
 mod support;
 mod validate;
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
 use etendue_kinematics::RobotModel;
 use etendue_scene::{
@@ -23,20 +24,21 @@ use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use vg_core::{
-    CalibrationCovariance, CalibrationSet, CalibrationUncertainty, CameraCalibration,
-    LaserPlaneCalibration, Observer, StereoRigCalibration, camera_parameters, mm_to_m,
+    CalibrationCovariance, CalibrationSet, CalibrationUncertainty, CameraCalibration, CellId,
+    LaserPlaneCalibration, Observer, StereoRigCalibration, camera_parameters, fnv1a64, mm_to_m,
 };
 
 use crate::appearance::{AreaLight, CellAppearance, TableMaterial};
 use crate::error::{Result, SimError};
-use crate::workcell::{ExternalCameraOverride, UR5E_MANIFEST_JSON};
+use crate::workcell::ExternalCameraOverride;
+
+pub use built_in::{BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON};
 
 /// The format this version reads and writes.
 pub const CELL_FORMAT: &str = "vg-cell/1";
 
-/// The built-in cell file, `assets/cells/ur5e-bench.json`.
-pub const UR5E_BENCH_CELL_JSON: &str = include_str!("../../../../assets/cells/ur5e-bench.json");
-const UR5E_URDF: &str = include_str!("../../../../assets/robots/ur5e/robot.urdf");
+/// Field of a cell file that names the robot's files.
+const MANIFEST_FIELD: &str = "scene.robots[0].manifest";
 
 /// Largest deviation of a rotation quaternion's length from 1 in a file.
 const QUATERNION_TOLERANCE: f64 = 1e-6;
@@ -646,25 +648,55 @@ fn sheet_motion(from: &LaserPlaneCalibration, to: &LaserPlaneCalibration) -> Iso
     Isometry3::from_parts(Translation3::from(b * (from.offset_m - to.offset_m)), turn)
 }
 
-/// A cell file together with the robot model it names, checked against each other.
+/// A cell file together with the robot it names, checked against each other.
 #[derive(Clone)]
 pub struct Cell {
     spec: CellSpec,
     robot: RobotModel,
+    source: Arc<Source>,
+}
+
+/// What a cell was made from. It stays the same when a scenario replaces a camera.
+struct Source {
+    name: String,
+    spec: CellSpec,
+    manifest: RobotManifest,
+    urdf: String,
 }
 
 impl Cell {
-    /// Join a cell file with its robot model.
+    /// Join a cell file with its robot: the manifest and the text of the URDF. `name` is what a
+    /// run log calls the cell.
     ///
     /// # Errors
-    /// Every problem of the file ([`CellSpec::validate`]) or of the two together: a sensor on
-    /// another link than the robot's tool link, a home pose outside its limits or from which a
-    /// wrist camera does not see the table, a link the robot does not have.
-    pub fn new(spec: CellSpec, robot: RobotModel) -> Checked<Self> {
+    /// Every problem of the file ([`CellSpec::validate`]), of the robot, or of the two together:
+    /// a sensor on another link than the robot's tool link, a home pose outside its limits or
+    /// from which a wrist camera does not see the table, a link the robot does not have.
+    pub fn new(name: &str, spec: CellSpec, manifest: RobotManifest, urdf: &str) -> Checked<Self> {
         spec.validate()?;
-        let cell = Self { spec, robot };
+        let robot =
+            RobotModel::from_urdf_str(urdf, &manifest).map_err(|e| issue(MANIFEST_FIELD, e))?;
+        let source = Source {
+            name: name.to_owned(),
+            spec: spec.clone(),
+            manifest,
+            urdf: urdf.to_owned(),
+        };
+        let cell = Self {
+            spec,
+            robot,
+            source: Arc::new(source),
+        };
         validate::check_robot(&cell)?;
         Ok(cell)
+    }
+
+    /// Another cell with the robot of this one.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn with_spec(&self, name: &str, spec: CellSpec) -> Checked<Self> {
+        Self::new(name, spec, self.source.manifest.clone(), &self.source.urdf)
     }
 
     /// Read a cell file and the robot it names. The robot's manifest is found relative to the
@@ -683,35 +715,33 @@ impl Cell {
         };
         let spec = CellSpec::from_json(&read(path, "document")?).map_err(in_file)?;
 
-        let field = "scene.robots[0].manifest";
         let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
         let manifest_path = folder(path).join(&spec.scene.robots[0].manifest);
-        let manifest: RobotManifest = parse_json(&read(&manifest_path, field)?).map_err(|e| {
+        let manifest = read(&manifest_path, MANIFEST_FIELD)?;
+        let manifest: RobotManifest = parse_json(&manifest).map_err(|e| {
             let text = format!("{}: {}", manifest_path.display(), e.issues[0]);
-            in_file(issue(field, text))
+            in_file(issue(MANIFEST_FIELD, text))
         })?;
-        let urdf = read(&folder(&manifest_path).join(&manifest.urdf), field)?;
-        let robot =
-            RobotModel::from_urdf_str(&urdf, &manifest).map_err(|e| in_file(issue(field, e)))?;
-        Self::new(spec, robot).map_err(in_file)
+        let urdf = read(&folder(&manifest_path).join(&manifest.urdf), MANIFEST_FIELD)?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        Self::new(&name, spec, manifest, &urdf).map_err(in_file)
     }
 
-    /// The built-in UR5e cell ([`UR5E_BENCH_CELL_JSON`]). Its files are part of the program, so
-    /// it needs no file system.
+    /// Name and content of the cell, for the run log. A camera that a scenario replaces
+    /// ([`Self::with_external_camera`]) does not change it: the log has the scenario as well.
     ///
-    /// # Panics
-    /// If the embedded files are not valid, which a test excludes.
-    #[must_use]
-    pub fn ur5e_bench() -> &'static Self {
-        static CELL: OnceLock<Cell> = OnceLock::new();
-        CELL.get_or_init(|| {
-            // Without the reader for a user's files, which would make the WebAssembly module
-            // larger. A test reads the same file with it.
-            let spec = serde_json::from_str(UR5E_BENCH_CELL_JSON).expect("built-in cell file");
-            let manifest =
-                serde_json::from_str(UR5E_MANIFEST_JSON).expect("built-in robot manifest");
-            let robot = RobotModel::from_urdf_str(UR5E_URDF, &manifest).expect("built-in robot");
-            Self::new(spec, robot).expect("built-in cell fits its robot")
+    /// # Errors
+    /// [`SimError::Json`] if the cell cannot be written as JSON.
+    pub fn id(&self) -> Result<CellId> {
+        let source = &self.source;
+        let content = [
+            serde_json::to_string(&source.spec)?,
+            serde_json::to_string(&source.manifest)?,
+            source.urdf.clone(),
+        ];
+        Ok(CellId {
+            name: source.name.clone(),
+            content_hash: format!("{:016x}", fnv1a64(content.join("\0").as_bytes())),
         })
     }
 
@@ -724,14 +754,27 @@ impl Cell {
     /// The frame every wrist sensor is fixed to, `"<robot>/<tool link>"`.
     #[must_use]
     pub fn tool_frame(&self) -> FrameRef {
-        let tool = &self.robot.links()[self.robot.tcp_link()];
-        FrameRef::robot_link(&self.spec.roles.robot, tool)
+        FrameRef::robot_link(&self.spec.roles.robot, &self.source.manifest.tcp_link)
     }
 
     /// The robot model.
     #[must_use]
     pub const fn robot(&self) -> &RobotModel {
         &self.robot
+    }
+
+    /// The robot's manifest: its name, tool link and the links with a mesh.
+    #[must_use]
+    pub fn robot_manifest(&self) -> &RobotManifest {
+        &self.source.manifest
+    }
+
+    /// Joint state at the start of a run (rad), `scene.robots[0].initial_q`.
+    #[must_use]
+    pub fn home_q(&self) -> &[f64] {
+        // The validation requires it.
+        let home = &self.spec.scene.robots[0].initial_q;
+        home.as_deref().unwrap_or_default()
     }
 
     /// The calibration that perception and control are given.
@@ -742,9 +785,8 @@ impl Cell {
     ///   holds;
     /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
     ///   uncertainty of their lenses, for which there is one value;
-    /// - the robot, its home pose, the arm capsules, the pedestal, or the uncertainty of the
-    ///   robot, of the external camera's pose or of the laser plane differ from the built-in
-    ///   cell: nothing reads these fields yet;
+    /// - the uncertainty of the robot, of the external camera's pose or of the laser plane
+    ///   differ from the built-in cell: nothing reads these fields yet;
     /// - the scene has a laser, which nothing draws or reads yet.
     pub fn assumed_calibration(&self) -> Result<CalibrationSet> {
         support::check_supported(self).map_err(SimError::UnsupportedCell)?;

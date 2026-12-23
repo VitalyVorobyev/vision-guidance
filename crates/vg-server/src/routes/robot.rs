@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use vg_sim::{UR5E_MANIFEST_JSON, UR5E_ROBOT_ID};
+use vg_sim::{BUILT_IN_ROBOT_JSON, UR5E_ROBOT_ID};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -30,7 +30,7 @@ pub(crate) fn manifest_visuals(manifest: &serde_json::Value) -> Vec<(String, Str
 }
 
 pub(crate) fn robot_manifest() -> Result<serde_json::Value, ApiError> {
-    serde_json::from_str(UR5E_MANIFEST_JSON).map_err(ApiError::internal)
+    serde_json::from_str(BUILT_IN_ROBOT_JSON).map_err(ApiError::internal)
 }
 
 pub(crate) async fn robot_info_handler(
@@ -83,7 +83,7 @@ pub(crate) async fn robot_asset_handler(
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
-            UR5E_MANIFEST_JSON,
+            BUILT_IN_ROBOT_JSON,
         )
             .into_response());
     }

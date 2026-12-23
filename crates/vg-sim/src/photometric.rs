@@ -5,7 +5,6 @@
 //! GGX BRDF with Fresnel `(Rs, Rp)` polarization filtering, thin-lens Depth-of-Field
 //! CoC PSF convolution, and EMVA 1288 Poisson shot + Gaussian read noise readout.
 
-use std::collections::HashMap;
 use std::f64::consts::{PI, SQRT_2};
 
 use calib_light_physics::camera::{CameraSpec, imx287_with_8mm_smount};
@@ -26,7 +25,7 @@ use crate::lighting::CellRenderContext;
 use crate::raster::Shading;
 use crate::raster::{RayCache, RenderConfig};
 use crate::shapes::{PlanarShape, SceneShapeSpec};
-use crate::workcell::{LinkPose, Workcell};
+use crate::workcell::Workcell;
 
 /// Physical material presets shared via `calib-light-physics`.
 ///
@@ -288,51 +287,43 @@ pub struct ArmCapsule {
     pub radius_m: f64,
 }
 
-/// Arm occluder capsules for rendering `cell` at joint state `q` with `render_cfg`: the UR5e
-/// capsules when the render is photometric with arm occlusion on, empty otherwise (and for an
-/// empty `q`, a log step without a joint state).
+/// Arm occluder capsules for rendering `cell` at joint state `q` with `render_cfg`:
+/// [`arm_capsules`] when the render is photometric with arm occlusion on, empty otherwise (and
+/// for an empty `q`, a log step without a joint state).
 #[must_use]
 pub fn arm_capsules_for(cell: &Workcell, render_cfg: &RenderConfig, q: &[f64]) -> Vec<ArmCapsule> {
     if render_cfg.shading == Shading::Photometric
         && render_cfg.photometric.enable_arm_occlusion
         && !q.is_empty()
     {
-        build_ur5e_arm_capsules(&cell.link_poses_world(q))
+        arm_capsules(cell, q)
     } else {
         Vec::new()
     }
 }
 
-/// Build physical UR5e arm capsules from world-frame link poses (`Workcell::link_poses_world`).
+/// The capsules of the cell file (`arm_capsules`) in the world at joint state `q`, in the order
+/// of the file.
 #[must_use]
-pub fn build_ur5e_arm_capsules(links: &[LinkPose]) -> Vec<ArmCapsule> {
-    let mut by_name: HashMap<&str, Point3<f64>> = HashMap::with_capacity(links.len());
-    for link in links {
-        by_name.insert(
-            link.name.as_str(),
-            Point3::from(link.world_se3_link.translation.vector),
-        );
-    }
-
-    let specs = [
-        ("upper_arm", "upper_arm_link", "forearm_link", 0.045),
-        ("forearm", "forearm_link", "wrist_1_link", 0.038),
-        ("wrist_body", "wrist_1_link", "wrist_3_link", 0.038),
-        ("end_effector", "wrist_2_link", "tool0", 0.034),
-    ];
-
-    let mut out = Vec::with_capacity(specs.len());
-    for (name, a_name, b_name, radius_m) in specs {
-        if let (Some(&a_world), Some(&b_world)) = (by_name.get(a_name), by_name.get(b_name)) {
-            out.push(ArmCapsule {
-                name: name.to_owned(),
-                a_world,
-                b_world,
-                radius_m,
-            });
-        }
-    }
-    out
+pub fn arm_capsules(cell: &Workcell, q: &[f64]) -> Vec<ArmCapsule> {
+    let robot = cell.robot();
+    let links = robot.link_poses(q);
+    let origin = |name: &str| {
+        // Every link of a capsule is a link of the robot: `Cell::new` checks it.
+        let link = robot.link_index(name)?;
+        Some(Point3::from(links[link].translation.vector))
+    };
+    let capsules = cell.cell().spec().arm_capsules.iter();
+    capsules
+        .filter_map(|c| {
+            Some(ArmCapsule {
+                name: c.name.clone(),
+                a_world: origin(&c.from_link)?,
+                b_world: origin(&c.to_link)?,
+                radius_m: c.radius_m,
+            })
+        })
+        .collect()
 }
 
 /// Closest squared distance between point `p` and segment `AB`.
@@ -1215,7 +1206,7 @@ mod tests {
         };
         assert_eq!(
             arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q),
-            build_ur5e_arm_capsules(&cell.link_poses_world(&DEFAULT_INITIAL_Q))
+            arm_capsules(&cell, &DEFAULT_INITIAL_Q)
         );
         assert!(!arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
         assert!(arm_capsules_for(&cell, &cfg, &[]).is_empty());
@@ -1351,7 +1342,7 @@ mod tests {
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
-        let capsules = build_ur5e_arm_capsules(&cell.link_poses_world(&DEFAULT_INITIAL_Q));
+        let capsules = arm_capsules(&cell, &DEFAULT_INITIAL_Q);
         assert!(
             capsules.len() >= 4,
             "expected 4 UR5e arm capsules, got {}",
@@ -1422,7 +1413,7 @@ mod tests {
         let eih = &cell.true_calibration().inner().eye_in_hand;
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
-        let capsules = build_ur5e_arm_capsules(&cell.link_poses_world(&DEFAULT_INITIAL_Q));
+        let capsules = arm_capsules(&cell, &DEFAULT_INITIAL_Q);
 
         for pol in [
             PhotometricPolarization::Unpolarized,

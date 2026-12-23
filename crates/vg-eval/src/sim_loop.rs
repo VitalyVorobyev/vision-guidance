@@ -939,7 +939,7 @@ mod deviation_tests {
         cfg.timing.clock_offset_s = 0.02;
         cfg.timing.clock_drift_ppm = 50.0;
 
-        let file = Cell::ur5e_bench();
+        let file = Cell::built_in();
         let build = |cfg: &ScenarioConfig| {
             let deviations = CellDeviations {
                 cameras: cfg.calibration_mismatch,

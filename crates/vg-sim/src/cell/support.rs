@@ -8,7 +8,7 @@ use super::{CameraUncertainty, Cell, Checked};
 /// Refuse a cell that lacks something the simulator needs, or that states a value which the
 /// simulator would not use.
 pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
-    let (spec, built_in) = (cell.spec(), Cell::ur5e_bench());
+    let (spec, built_in) = (cell.spec(), Cell::built_in());
     let bench = built_in.spec();
     let mut issues = Issues::default();
 
