@@ -1,7 +1,7 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useGuidanceStore, useRunOutOfDate } from "../store/useGuidanceStore";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
@@ -679,7 +679,7 @@ function ObjectFollowResult({ run }: { run: RunResponse }) {
 function GoalCard({ run }: { run: RunResponse }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
-  const dirty = useGuidanceStore((s) => s.paramsDirty);
+  const dirty = useRunOutOfDate();
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const meta = scenarioMeta(scenarios, run, activeScenario);

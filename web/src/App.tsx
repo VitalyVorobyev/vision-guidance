@@ -24,7 +24,7 @@ import { PresentView } from "./components/PresentView";
 import { parsePresent } from "./lib/present";
 import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
-import { useGuidanceStore, type WorkspaceTab } from "./store/useGuidanceStore";
+import { useGuidanceStore, useRunOutOfDate, type WorkspaceTab } from "./store/useGuidanceStore";
 
 const DOCK_KEY = "vision-guidance-dock-h";
 const DOCK_DEFAULT = 340;
@@ -85,7 +85,7 @@ export function App() {
   const setWorkspaceTab = useGuidanceStore((s) => s.setWorkspaceTab);
   const runData = useGuidanceStore((s) => s.runData);
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
-  const dirty = useGuidanceStore((s) => s.paramsDirty);
+  const dirty = useRunOutOfDate();
 
   usePlaybackClock();
 

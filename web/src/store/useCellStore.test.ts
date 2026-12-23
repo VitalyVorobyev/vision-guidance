@@ -24,7 +24,7 @@ vi.mock("../api/client", () => ({
 }));
 
 const { useCellStore } = await import("./useCellStore");
-const { useGuidanceStore } = await import("./useGuidanceStore");
+const { runOutOfDate, useGuidanceStore } = await import("./useGuidanceStore");
 const { useEditorStore } = await import("./useEditorStore");
 const { usePoseReachStore } = await import("./usePoseReachStore");
 
@@ -32,11 +32,12 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const requests = (name: string) => asked.filter(([n]) => n === name).map(([, ...args]) => args);
 const latest = (name: string) => requests(name).slice(-1)[0];
 const select = (id: CellId | null) => useCellStore.getState().select(id);
-const run = (scenario: string) => ({
+const outOfDate = () => runOutOfDate(useGuidanceStore.getState(), useCellStore.getState());
+const run = (scenario: string, ranIn: CellId = builtIn) => ({
   run_id: scenario,
   capture_stride_steps: 1,
   cell_notes: { mismatch: [], ignored: [], unused: [] },
-  log: { scenario_id: scenario, steps: [] },
+  log: { scenario_id: scenario, steps: [], cell: ranIn },
 });
 
 beforeEach(async () => {
@@ -90,7 +91,66 @@ describe("choosing a cell", () => {
     useGuidanceStore.setState({ workspaceTab: "sweep", runData: run("e4") as never, paramsDirty: false });
     select(cell);
     expect(requests("run")).toEqual([]);
-    expect(useGuidanceStore.getState().paramsDirty).toBe(true);
+    expect(outOfDate()).toBe(true);
+  });
+
+  it("compares the cell that the run names with the chosen one, name and content", () => {
+    const shown = (ranIn: CellId | undefined, chosen: CellId | null) => {
+      useGuidanceStore.setState({ workspaceTab: "sweep", runData: run("e4", ranIn) as never, paramsDirty: false });
+      if (!ranIn) delete useGuidanceStore.getState().runData!.log.cell;
+      select(chosen);
+      return outOfDate();
+    };
+    expect(shown(cell, cell)).toBe(false);
+    expect(shown(builtIn, null)).toBe(false);
+    expect(shown(undefined, null)).toBe(false);
+    expect(shown(cell, null)).toBe(true);
+    expect(shown(builtIn, cell)).toBe(true);
+    expect(shown(undefined, cell)).toBe(true);
+    expect(shown({ ...cell, content_hash: "0" }, cell)).toBe(true);
+    useGuidanceStore.setState({ runData: null });
+    expect(outOfDate()).toBe(false);
+  });
+
+  it("knows a run from the Vision Lab as one of the built-in cell", () => {
+    useGuidanceStore.setState({ workspaceTab: "vision" });
+    select(cell);
+    useGuidanceStore.getState().loadExternalRun(run("e2") as never);
+    expect(outOfDate()).toBe(true);
+    select(null);
+    expect(outOfDate()).toBe(false);
+  });
+
+  it("does not take a live run that starts late for one with the present settings", async () => {
+    const heard: Record<string, (e: unknown) => void> = {};
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        close() {}
+        addEventListener(name: string, on: (e: unknown) => void) {
+          heard[name] = on;
+        }
+      },
+    );
+    for (const change of [
+      () => select(cell),
+      () => useGuidanceStore.getState().setParams({ seed: 7 }),
+    ]) {
+      select(null);
+      useGuidanceStore.setState({ workspaceTab: "editor", runData: null, paramsDirty: false });
+      let answer = (_: unknown) => {};
+      answers.live = () => new Promise((resolve) => (answer = resolve));
+      void useGuidanceStore.getState().runLive();
+      change();
+      answer({ live_id: "1", events_url: "/x" });
+      await tick();
+      heard.start!({ data: JSON.stringify({ response: run("e4") }) });
+      expect(useGuidanceStore.getState().runData).not.toBeNull();
+      expect(outOfDate()).toBe(true);
+    }
+    useGuidanceStore.getState().stopLive();
+    vi.unstubAllGlobals();
   });
 
   it("does not take a run of the previous cell for one of the new cell", async () => {
@@ -101,7 +161,8 @@ describe("choosing a cell", () => {
     select(cell);
     arrive(run("e4"));
     await tick();
-    expect(useGuidanceStore.getState()).toMatchObject({ running: false, paramsDirty: true });
+    expect(useGuidanceStore.getState()).toMatchObject({ running: false });
+    expect(outOfDate()).toBe(true);
   });
 
   it("drops comparisons of the previous cell, also one that arrives later", async () => {

@@ -1,8 +1,8 @@
-import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useRunOutOfDate } from "../store/useGuidanceStore";
 
-/** Overlay (no layout impact) shown on the views when the settings differ from the run on screen. */
+/** Overlay (no layout impact) shown on the views when a run would give something else now than the one on screen. */
 export function StalePill() {
-  const dirty = useGuidanceStore((s) => s.paramsDirty);
+  const dirty = useRunOutOfDate();
   if (!dirty) return null;
   return (
     <div
