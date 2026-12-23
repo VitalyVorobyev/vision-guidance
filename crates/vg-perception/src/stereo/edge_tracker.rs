@@ -31,9 +31,9 @@ const EYES_DISAGREE: &str = "the two eyes see the edge in different places; poss
 const ONE_EYE_WITHOUT_GLARE: &str = "only one eye sees the edge and glare does not explain it, so \
      the height is not measured";
 
-/// One eye has measured for too long on a height that nobody confirms.
-const ONE_EYE_TOO_LONG: &str = "glare has blinded one eye for too long, so the height is no longer \
-     known";
+/// One eye has gone on for too long with a height that nobody measures.
+const ONE_EYE_TOO_LONG: &str = "glare blinds one eye and the height was last measured too far \
+     back, so it is no longer known";
 
 /// Fraction of saturated edge stations below which glare does not explain what an eye sees
 /// (dimensionless).
@@ -56,8 +56,8 @@ pub struct StereoEdgeConfig {
     pub z_min_m: f64,
     /// Maximum stereo epipolar search depth (m).
     pub z_max_m: f64,
-    /// Longest way along the edge that one eye may measure on the last height both eyes agreed
-    /// on (mm). A surface that leaves this height at 1° is 1 mm off after 57 mm.
+    /// Longest way along the edge, counted from where the height was last measured, on which one
+    /// eye may go on with that height (mm). A surface that leaves this height at 1° is 1 mm off after 57 mm.
     pub max_one_eye_travel_mm: f64,
 }
 
@@ -110,9 +110,11 @@ pub struct StereoEdgeTracker {
     trial_plane_world: Option<Isometry3<f64>>,
     /// The eyes have agreed while their matches gave a height, so the plane height is known.
     height_confirmed: bool,
-    /// Way along the edge since both eyes last agreed (mm), and the position it is counted from.
-    one_eye_travel_mm: f64,
-    one_eye_at_s_mm: Option<f64>,
+    /// Way along the edge since the height was last measured (mm). Eyes that agree without a
+    /// height from their matches do not end it.
+    unmeasured_travel_mm: f64,
+    /// Position of the last image pair (mm).
+    last_s_mm: Option<f64>,
 }
 
 impl StereoEdgeTracker {
@@ -125,8 +127,8 @@ impl StereoEdgeTracker {
             last_plane_world: initial_plane_world,
             trial_plane_world: None,
             height_confirmed: false,
-            one_eye_travel_mm: 0.0,
-            one_eye_at_s_mm: None,
+            unmeasured_travel_mm: 0.0,
+            last_s_mm: None,
         }
     }
 
@@ -167,6 +169,8 @@ impl StereoEdgeTracker {
         hint_s_mm: f64,
         uncertainty: &CalibrationUncertainty,
     ) -> Result<StereoEdgeTrackOutcome> {
+        let from_s_mm = self.last_s_mm.replace(hint_s_mm).unwrap_or(hint_s_mm);
+        self.unmeasured_travel_mm += arc_difference_mm(prior_plane_mm, from_s_mm, hint_s_mm).abs();
         let tracking_plane = self.last_plane_world.unwrap_or(*world_se3_table);
         let trial_plane = self.trial_plane_world.take();
         let mut active_plane = trial_plane.unwrap_or(tracking_plane);
@@ -213,20 +217,12 @@ impl StereoEdgeTracker {
                     hint_s_mm,
                 )
             }
-            (true, false) => Ok(self.fallback_single_eye(
-                StereoEyeMode::LeftOnly,
-                track_l,
-                track_r,
-                prior_plane_mm,
-                hint_s_mm,
-            )),
-            (false, true) => Ok(self.fallback_single_eye(
-                StereoEyeMode::RightOnly,
-                track_r,
-                track_l,
-                prior_plane_mm,
-                hint_s_mm,
-            )),
+            (true, false) => {
+                Ok(self.fallback_single_eye(StereoEyeMode::LeftOnly, track_l, track_r, hint_s_mm))
+            }
+            (false, true) => {
+                Ok(self.fallback_single_eye(StereoEyeMode::RightOnly, track_r, track_l, hint_s_mm))
+            }
             (false, false) => {
                 let both_oov = track_l.outcome.status == ObservationStatus::OutOfView
                     && track_r.outcome.status == ObservationStatus::OutOfView;
@@ -312,8 +308,6 @@ impl StereoEdgeTracker {
         let eyes_agree = eyes_agree(&obs_l, &obs_r, rig, assumed_world_se3_left);
         if eyes_agree {
             self.last_plane_world = Some(*active_plane);
-            self.one_eye_travel_mm = 0.0;
-            self.one_eye_at_s_mm = Some(hint_s_mm);
         }
         if metric_matches >= 4 {
             // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
@@ -334,6 +328,7 @@ impl StereoEdgeTracker {
                 if eyes_agree {
                     self.last_plane_world = Some(updated);
                     self.height_confirmed = true;
+                    self.unmeasured_travel_mm = 0.0;
                 } else {
                     self.trial_plane_world = Some(updated);
                 }
@@ -424,14 +419,11 @@ impl StereoEdgeTracker {
         mode: StereoEyeMode,
         clean_track: CameraEdgeTrack,
         other_track: CameraEdgeTrack,
-        prior_plane_mm: &Curve,
         hint_s_mm: f64,
     ) -> StereoEdgeTrackOutcome {
-        let from_s_mm = self.one_eye_at_s_mm.replace(hint_s_mm).unwrap_or(hint_s_mm);
-        self.one_eye_travel_mm += arc_difference_mm(prior_plane_mm, from_s_mm, hint_s_mm).abs();
         let height_unknown = if other_track.glare_station_frac < NEGLIGIBLE_SATURATION {
             Some(ONE_EYE_WITHOUT_GLARE)
-        } else if self.one_eye_travel_mm > self.cfg.max_one_eye_travel_mm {
+        } else if self.unmeasured_travel_mm > self.cfg.max_one_eye_travel_mm {
             Some(ONE_EYE_TOO_LONG)
         } else {
             None

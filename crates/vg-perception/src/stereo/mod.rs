@@ -495,6 +495,40 @@ mod tests {
         assert!(usable(&mut scene, 88.0));
     }
 
+    /// Eyes that agree while no match gives a height do not start the 57 mm again: here they
+    /// agree every 50 mm. With a measured height every time, one eye may always go on.
+    #[test]
+    fn an_agreement_without_a_height_does_not_extend_the_way_of_one_eye() {
+        let usable_legs = |z_min_m: f64| {
+            let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+            scene.hint_s_mm = 30.0;
+            assert!(scene.track(0.0, 0.0).status.is_usable());
+            scene.tracker.cfg.z_min_m = z_min_m;
+            let mut usable = 0;
+            for leg in 0..20 {
+                for step in 1..=5 {
+                    let way_mm = 10.0 * f64::from(step);
+                    scene.hint_s_mm = if leg % 2 == 0 {
+                        30.0 + way_mm
+                    } else {
+                        80.0 - way_mm
+                    };
+                    if !scene.track_left_only(0.0).status.is_usable() {
+                        return usable;
+                    }
+                }
+                let out = scene.track(0.0, 0.0);
+                assert!(out.status.is_usable());
+                assert_eq!(out.diagnostics.valid_matches == 0, z_min_m > 0.35);
+                usable += 1;
+            }
+            usable
+        };
+        // Every match of the edge at 0.35 m is outside a depth range from 0.6 m.
+        assert_eq!(usable_legs(0.6), 1);
+        assert_eq!(usable_legs(StereoEdgeConfig::default().z_min_m), 20);
+    }
+
     #[test]
     fn a_position_sigma_without_matches_is_unknown_and_not_zero() {
         let matched = track_half_plane(0.0, StereoEdgeConfig::default()).diagnostics;
