@@ -33,7 +33,7 @@ vg-studies = { path = "crates/vg-studies" }
 etendue-core = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
 etendue-kinematics = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
 etendue-scene = { git = "https://github.com/VitalyVorobyev/etendue.git", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
-vision-metrology = "=0.4.1"
+vision-metrology = "=0.4.2"
 calib-light-physics = { git = "https://github.com/VitalyVorobyev/calib-light.git", rev = "cd2021c17f36f0de75ac37cc30b711ae79738819" }
 
 # Math & serialization. nalgebra stays at 0.34, the version of etendue and calibration-rs;
