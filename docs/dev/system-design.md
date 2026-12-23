@@ -107,12 +107,13 @@ The law is a field of the spec, not a scenario: the same scenario and seed give 
 
 | Piece | Where | Role |
 |---|---|---|
-| `CellSpec`, `CellRoles`, `CellUncertainty`, `CapsuleSpec` | `vg-sim/src/cell/mod.rs` | The document: an `etendue` `SceneSpec`, the role of its items, laser plane, uncertainties, arm capsules, appearance and sizes. Assumed values only. A missing uncertainty is an error, never a default. |
-| `CellSpec::from_json`, `validate` | `vg-sim/src/cell/{mod,validate}.rs` | Reads the version first, rejects unknown fields at every depth and reports every rule that is broken with the path of its field. |
+| `CellSpec` and its parts | `vg-sim/src/cell/mod.rs` | The document: an `etendue` `SceneSpec`, the role of its items, laser plane, uncertainties, arm capsules, appearance and sizes. Assumed values only. The book's page [The cell file](../../book/src/cell-file.md) explains every field, and a test compares it with the type. |
+| `CellSpec::from_json`, `validate` | `vg-sim/src/cell/{mod,validate}.rs` | Reads the version first, rejects unknown fields at every depth and reports every broken rule with the path of its field, the value and the allowed range. |
 | `Cell`, `Cell::load`, `Cell::ur5e_bench` | `vg-sim/src/cell/mod.rs` | A cell file joined with the robot it names (path relative to the file) and checked against it. The built-in cell, `assets/cells/ur5e-bench.json`, is embedded. |
+| `Cell::assumed_calibration` | `vg-sim/src/cell/{mod,support}.rs` | The `CalibrationSet` for perception and control. Refuses a valid cell that the simulator cannot run yet, or whose value it would ignore, with the field's name (`SimError::UnsupportedCell`). |
 | `Workcell::from_cell`, `CellDeviations` | `vg-sim/src/workcell.rs` | Derives the true calibration and the true scene from the cell. A hand-eye error moves the whole sensor head: the wrist camera and the rigs that carry wrist sensors. `Workcell::new*` use the built-in cell. |
 
-Limits of this version: `Workcell` needs a wrist camera, an external camera and a laser plane and refuses a cell without them by name; the stereo pairs are optional. The robot base is the world frame, and a cell has one robot. The arm capsules, the home pose, the pedestal and the link list are still read from constants; a test keeps the built-in file equal to them.
+The arm capsules, the home position, the pedestal and the link list are still read from constants; a test keeps the built-in file equal to them. `crates/vg-sim/tests/data/other-cell.json` is a cell in which every value that is read differs from the built-in one. Tests load it to show that each value reaches its place of use.
 
 ## Following a moving 3D workpiece (G7)
 
