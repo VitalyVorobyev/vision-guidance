@@ -78,6 +78,13 @@ export function ChartCard({
     return yRange(vals, refs.map((r) => r.value));
   }, [series, refs, logY]);
 
+  // `LineChart` draws a single point as a circle, also where its value is missing: a live run
+  // whose first step has no observation yet.
+  const drawn = useMemo(
+    () => series.map((s) => (s.points.length === 1 && !Number.isFinite(s.points[0]!.y) ? { ...s, points: [] } : s)),
+    [series],
+  );
+
   return (
     <figure className="m-0 flex min-w-0 flex-col rounded-panel border border-line bg-ground/40 px-2 pt-1.5 pb-1.5">
       <figcaption className="flex items-center gap-1 truncate text-xs font-semibold text-fg">
@@ -111,7 +118,7 @@ export function ChartCard({
         </span>
       </div>
       <LineChart
-        series={series}
+        series={drawn}
         label={`${title} in ${unit} over simulated time`}
         xLabel="time (s)"
         variant="fluid"

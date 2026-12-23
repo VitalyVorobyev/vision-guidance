@@ -1021,6 +1021,19 @@ async fn vision_lab_studies_inspect_and_closed_loop_handoff_work() {
         coverage > 50.0,
         "expected closed-loop tracking coverage > 50%, got {coverage}"
     );
+
+    // 5. The Studio repeats this run with the configuration of its log.
+    let config = &run_json["log"]["config"];
+    let body = serde_json::json!({ "config": config });
+    let (status, again) = post_json(&app, "/api/run-config", body).await;
+    assert_eq!(status, StatusCode::OK, "{}", again["error"]);
+    assert_eq!(&again["log"]["config"], config);
+    assert_eq!(again["log"]["cell"], run_json["log"]["cell"]);
+    let joints = |run: &Value| -> Vec<Value> {
+        let steps = run["log"]["steps"].as_array().unwrap();
+        steps.iter().map(|s| s["q"].clone()).collect()
+    };
+    assert_eq!(joints(&again), joints(&run_json));
 }
 
 #[tokio::test]
