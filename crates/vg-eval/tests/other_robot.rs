@@ -5,12 +5,16 @@
 
 use std::path::Path;
 
-use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, run_scenario_with};
+use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, camera_mount_notes, run_scenario_with};
 use vg_sim::{Cell, Workcell};
 
-fn irb1200() -> Cell {
+fn cell(file: &str) -> Cell {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    Cell::load(&assets.join("cells/irb1200-bench.json")).expect("a valid cell")
+    Cell::load(&assets.join("cells").join(file)).expect("a valid cell")
+}
+
+fn irb1200() -> Cell {
+    cell("irb1200-bench.json")
 }
 
 /// The wrist camera starts where the built-in cell has it above the table, so both robots begin
@@ -48,4 +52,17 @@ fn the_irb1200_passes_pose_reach_contour_and_part_following() {
             summary.failure_reasons
         );
     }
+}
+
+/// Many presets fail in this cell, which `docs/dev/results/other-robots.md` explains. The program
+/// must load it and say how the wrist camera is mounted against the tool.
+#[test]
+#[ignore = "needs scripts/fetch_robot.py abb_irb1200_5_90"]
+fn the_cell_with_other_cameras_runs_and_its_camera_beside_the_tool_is_named() {
+    let cell = cell("irb1200-other-cameras.json");
+    Workcell::nominal(&cell).expect("runs");
+    let notes = camera_mount_notes(&cell);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("59.0 mm"), "{notes:?}");
+    assert!(notes[1].contains("9.0 deg"), "{notes:?}");
 }

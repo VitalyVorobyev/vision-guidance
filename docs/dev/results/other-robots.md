@@ -2,7 +2,7 @@
 
 ## The ABB IRB 1200-5/0.90 cell
 
-`assets/cells/irb1200-bench.json` puts another robot at the bench of the built-in cell. The bench is turned by 180° about the robot's base, because joint 1 of the ABB turns by only ±170°. Without the turn `e4_eye_in_hand_contour_follow` (4.598 mm) and `g7_dome_conveyor_wobble` (81.6 mm) fail. The cameras are those of the UR5e cell, so step 4 of [ADR 0020](../adr/0020-cell-file-and-task-type.md), an ABB cell with different cameras, stays open.
+`assets/cells/irb1200-bench.json` puts another robot at the bench of the built-in cell. The bench is turned by 180° about the robot's base, because joint 1 of the ABB turns by only ±170°. Without the turn `e4_eye_in_hand_contour_follow` (4.598 mm) and `g7_dome_conveyor_wobble` (81.6 mm) fail. The cameras are those of the UR5e cell; [the ABB cell with other cameras](#the-abb-cell-with-other-cameras) is step 4 of [ADR 0020](../adr/0020-cell-file-and-task-type.md).
 
 `python3 scripts/fetch_robot.py abb_irb1200_5_90` copies the robot's files from the pinned `etendue` (Apache-2.0, ROS-Industrial `abb_irb1200_support`); they are not committed here. The values were fixed before the first run:
 
@@ -39,15 +39,54 @@ Many seeds miss these two gates with either robot, and the seed of the preset fa
 
 The difference between the robots comes from the joint acceleration limit: with ten times the acceleration they agree, at the preset's seed too (0.772 and 0.771 mm, 1.376 and 1.381 deg). It is not the cause of the failures: more acceleration does not help `e0_ibvs_converge`, and the median error of the UR5e gets worse. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it.
 
-The bench of this cell is turned, so the correction in the next section moved the RMS error of 19 of the 52 runs; no verdict changed. RMS errors before and after, mm: `e5_overhead_guided_laser_lock` 0.486 and 0.100, `e5_blind_search_and_lock` 0.716 and 0.679, `e5_variable_gap_adaptive_speed` 1.271 and 1.374, `e5_spatter_and_moving_seam` 3.231 and 3.072, `e5_lap_joint_laser` 0.041 and 0.077, `e1_external_line_open_loop` 0.044 and 0.041, `g8_static_guide` 165.0 and 158.2 (over the whole approach). `e5_laser_calib_mismatch` fails as before, but now as with the UR5e: yaw 0.12 and 50.5 deg. Its cross-track error (0.067 and 1.051 mm) is unstable: twelve turns of the cell by less than 1e-7 deg give 1.05 to 1.97 mm. The others moved by less than 0.1 mm.
+The bench of this cell is turned, so the correction in the next section moved the RMS error of 19 of the 52 runs; no verdict changed. RMS errors before it and now, mm, the laser runs also with the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b): `e5_overhead_guided_laser_lock` 0.486 and 0.100, `e5_blind_search_and_lock` 0.716 and 0.678, `e5_variable_gap_adaptive_speed` 1.271 and 1.263, `e5_spatter_and_moving_seam` 3.231 and 2.969, `e5_lap_joint_laser` 0.041 and 0.027, `e1_external_line_open_loop` 0.044 and 0.041, `g8_static_guide` 165.0 and 158.2 (over the whole approach). The others moved by less than 0.1 mm.
 
 No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail. The number depends on the home position: 13 to 21, by the choice of the inverse kinematics solution.
 
 `crates/vg-eval/tests/other_robot.rs` keeps pose reach, contour following and part following passing in this cell.
 
+## The ABB cell with other cameras
+
+`assets/cells/irb1200-other-cameras.json` is the same bench and robot with cameras that a user could buy and mount in the usual way: 1440 × 1080 pixels of 3.45 µm. The values were committed before the first run.
+
+| Item | UR5e cell and first ABB cell | This cell |
+|---|---|---|
+| Wrist camera | 320 × 240, focal length 520 px | binned to 720 × 540, 6 mm lens, 870 px |
+| Its mount | on the tool axis, 40 mm in front of the tool link | 55 mm beside it, 30 mm in front, tilted by 9° towards the axis |
+| Overhead camera | 640 × 480, 950 px | 1440 × 1080, 8 mm lens, 2319 px, 0.85 m above the table |
+
+`vg-cli cell` says that the axis of the wrist camera passes the tool link at 59.0 mm, and that the camera is tilted by 9.0 deg against the axis of the tool link.
+
+Each preset ran once, with no change to a preset, limit or gain. To find the causes, the mounts and the lenses were also changed alone:
+
+| Cell | Pass | Fail | Refused |
+|---|---:|---:|---:|
+| ABB with the cameras of the UR5e cell | 44 | 8 | 0 |
+| Only the new mounts | 30 | 22 | 0 |
+| Only the new lenses and resolutions | 41 | 10 | 1 |
+| Both, this cell | 28 | 23 | 1 |
+
+**A cell that fails honestly.** 24 of the 52 presets fail here, for these reasons. "Measured" means that one change alone brings the failure or removes it; "read" means that the code or the log shows it.
+
+| Runs | Cause | Known from |
+|---|---|---|
+| 15 contour runs of E0 to E4 and E6 | They bring the camera over the edge, so the tool runs beside it (`H98`): by 56 to 59 mm RMS along the lines of E0 and E1, where the largest single error is 64 mm, and by 19 to 30 mm on the closed parts of E2 to E6, where the score takes the nearest edge. In `e1_external_line_open_loop` the error is 58.98 mm, the distance that the cell file gives. With the new mounts alone it is 11.03 mm: the overhead camera fitted the other long edge of the bar, 48 mm away, and the two errors partly cancel | measured |
+| `e3_dynamic_constant_velocity` loses the edge after 3.5 s | The search window of the edge tracker is 22 px, whatever the lens. With the new lens alone, five of five seeds fail; with the window scaled by the focal length (36.8 px), five of five pass at 0.19 to 0.21 mm | measured |
+| `e6_prior_guided_acquisition_scaled` is refused | The frozen contour is stored in pixels of the UR5e cell's overhead camera (`H100`). Its length is 617.8 px in every cell, and a wider search does not find the edge | measured |
+| `g7_clutter_learned` never finds the part | The frozen proposals are looked up by image size and brightness, which another camera never matches (`H100`). The run says only that the part was not acquired | lens or resolution alone: measured; the reason: read |
+| `e5_overhead_guided_laser_lock` (yaw 3.65 deg, limit 3.5 deg) | The wider view sees the stripe after 0.1 s instead of 0.3 s. The arm is pulled to the seam before the approach has turned the camera, and the error of 7.7 deg stays for 1.6 s, because the direction of the seam is known only after 14 mm of travel (`H75`) | wider view alone: measured; the reason: read |
+
+The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`.
+
+**A pass that does not hold.** `e0_lost_observation_stop`, `e4_occlusion_hold_stop`, `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass although the tool is 25 to 59 mm (RMS) beside the edge, because they have no limit for the position (`H99`).
+
+**One preset passes here and not in the first ABB cell.** `e5_variable_gap_adaptive_speed` has a yaw error of 2.67 deg here and 7.03 deg there (limit 4.5 deg). A wrist camera that is only shifted by 55 mm brings the pass; the tilt, the lens and the overhead camera do not (measured). In both cells the tool first turns the wrong way. In this cell it turns back after 0.5 s, at 6.3 deg, in the first one after 1.2 s, at 16.7 deg (read from the logs). Why it does so earlier is not known, so this pass says nothing in favour of such a mount. Before the seam direction came from 14 mm of samples, the tool turned away from the seam in this cell (76.6 deg).
+
+`crates/vg-eval/tests/other_robot.rs` checks only that this cell loads and that its note names the 59 mm. No list of exceptions is kept.
+
 ## A cell turned as a whole
 
-Robot, cameras and table of the built-in cell are turned together about the vertical by 37, 90, 180 or 217 deg, or moved by 0.5 m. Only the numbers of the world frame change, so every run should stay the same but for rounding. Turns by 1e-9 to 7e-8 deg show the size of rounding: up to 2.6 mm in one step, where it changes which points pass a threshold, and up to 0.013 mm in the RMS error of a run (without `e5_laser_calib_mismatch`, see below).
+Robot, cameras and table of the built-in cell are turned together about the vertical by 37, 90, 180 or 217 deg, or moved by 0.5 m. Only the numbers of the world frame change, so every run should stay the same but for rounding. Turns by 1e-9 to 7e-8 deg show the size of rounding: up to 2.6 mm in one step, where it changes which points pass a threshold, and up to 0.013 mm in the RMS error of a run (both in `e6_prior_guided_acquisition_moved`).
 
 Three things followed the axes of the world. Now they follow the table that the system is told about:
 
@@ -59,27 +98,20 @@ Three things followed the axes of the world. Now they follow the table that the 
 
 The table of the built-in cell lies along the world axes, so **no preset of the built-in cell moved**: all hashes and baseline values are the same as before.
 
-**After the change** all 52 presets ran at 37, 90 and 180 deg, and `e5_overhead_guided_laser_lock` with the ceiling pair as well. No verdict changes. The RMS error changes by at most 0.013 mm, which is rounding, in every preset but `e5_laser_calib_mismatch`:
+**After the change** all 52 presets ran at 37, 90 and 180 deg, and `e5_overhead_guided_laser_lock` with the ceiling pair as well. No verdict changes. The RMS error changes by at most 0.013 mm, which is rounding. The laser presets are measured again with the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b); their errors now differ by at most 0.0005 mm and 0.002 deg between all cells, turned by 217 deg or moved as well:
 
 | RMS error, mm | 0 deg | 37 deg | 90 deg | 180 deg |
 |---|---|---|---|---|
 | `e5_overhead_guided_laser_lock` before | 0.114 | 0.927 (fails) | 0.876 (fails) | 0.440 |
-| `e5_overhead_guided_laser_lock` now | 0.114 | 0.114 | 0.114 | 0.114 |
+| `e5_overhead_guided_laser_lock` now | 0.113 | 0.113 | 0.113 | 0.113 |
 | `e5_laser_calib_mismatch` before (fails) | 3.18 | 0.07 | 0.11 | 3.58 |
-| `e5_laser_calib_mismatch` now (fails) | 3.18 | 4.97 | 3.20 | 4.21 |
+| `e5_laser_calib_mismatch` now (fails) | 0.053 | 0.053 | 0.053 | 0.053 |
 
-All numbers of this section are from before the follower took the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b). With it, `e5_laser_calib_mismatch` no longer turns away from the seam: at 0 deg it has 0.053 mm and still fails its stand-off limit. The other angles are not measured again yet.
+`e5_laser_calib_mismatch` needed both changes. With the panel alone it still turned away from the seam, by 48 deg RMS, and its error depended on the last digits: 3.18, 4.97, 3.20 and 4.21 mm at the four angles, and 2.0 mm of change by a turn of 7e-8 deg. With the direction from 14 mm it follows the seam. It fails by its stand-off error, 14.87 mm at every angle, because the laser plane is wrong. That the error seemed to go away at 37 and 90 deg before was an effect of the panel, which did not turn with the arm.
 
-The RMS yaw error changes by more than 0.05 deg in three presets only. Turns of the cell by 1e-9 to 0.01 deg change it as much, so this is rounding as well:
+The RMS yaw error changes by more than 0.05 deg in `e6_prior_guided_acquisition_moved` only: 3.681 deg, and 0.229 deg of change in the moved cell. Turns of the cell by 1e-9 to 0.01 deg change it as much, so this is rounding as well.
 
-| RMS yaw error, deg | Built-in cell | Largest change, tiny turns | Turned by 217 deg | Moved |
-|---|---|---|---|---|
-| `e5_curved_surface_seam` | 0.284 | 0.091 | 0.016 | 0.052 |
-| `e5_spatter_and_moving_seam` | 8.473 | 0.225 | 0.053 | 0.055 |
-| `e6_prior_guided_acquisition_moved` | 3.681 | 0.229 | 0.000 | 0.229 |
-
-Two tests in `crates/vg-eval/tests/cell_values.rs` run every preset in the cell turned by 217 deg and in the cell moved by (0.37, -0.61, 0.23) m, with no list of exceptions. In CI, the first four steps may differ by at most 1e-4 mm or deg. Before a release, whole runs must give the same verdict, and the RMS errors must agree within 0.025 mm and 0.5 deg, twice the size of rounding; of `e5_laser_calib_mismatch` only the verdict is compared. Both tests fail when the panel, the line and the search grid, or the two seam directions, follow the world again.
+Two tests in `crates/vg-eval/tests/cell_values.rs` run every preset in the cell turned by 217 deg and in the cell moved by (0.37, -0.61, 0.23) m. In CI, the first four steps may differ by at most 1e-4 mm or deg. Before a release, whole runs must give the same verdict, and the RMS errors must agree within 0.025 mm and 0.5 deg, twice the size of rounding. No preset is left out. Both tests fail when the panel, the line and the search grid, or the two seam directions, follow the world again.
 
 - **The border of the overhead image.** At 37 and 90 deg the panel that did not turn reached the lower border of the overhead image, so the localisation dropped it and the arm searched blind. In the built-in cell the panel ends at row 446 of 480, 34 pixels from the border. A panel that lies a little lower in the image is lost in the same way: the localisation accepts only an outline that is wholly in view, and does not say that it saw a cut one.
-- **`e5_laser_calib_mismatch` is unstable.** Its error is a tilt and an offset of the laser plane in the frame of the wrist camera, not along a world axis. The run turns away from the seam (77 deg after 3 s) until the stripe is lost, and its cross-track error then depends on the last digits: a turn of the cell by 7e-8 deg changes it by 2.0 mm. Its stand-off error is 17.8 to 18.9 mm and its RMS yaw error 46.5 to 48.6 deg, at every angle. That the error seemed to go away at 37 and 90 deg was an effect of the panel, which did not turn with the arm.
 - **A panel that points away from the table.** The overhead view takes the table's `+X` as the direction of travel. With `surface_3d.yaw_deg` at 180 in the built-in cell, `e5_overhead_guided_laser_lock` scans the seam backwards and fails (1.96 mm, 13.6 deg); at 30 it passes. A run with such a panel prints a warning.
