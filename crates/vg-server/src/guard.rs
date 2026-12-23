@@ -15,7 +15,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
 use vg_eval::object_scene::ProposalSource;
-use vg_eval::{ExternalPriorMode, InstallRoot, ScenarioConfig, install_root};
+use vg_eval::{CancelFlag, ExternalPriorMode, InstallRoot, ScenarioConfig, install_root};
 
 use crate::error::ApiError;
 
@@ -162,6 +162,15 @@ fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Sets the flag when it is dropped.
+struct CancelOnDrop(CancelFlag);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 /// Admission of CPU-bound jobs: a few run, a few wait, the rest are refused.
 #[derive(Clone)]
 pub(crate) struct JobGate {
@@ -178,11 +187,12 @@ impl JobGate {
     }
 
     /// Run `job` on a blocking thread once a place is free. The place is held until the job
-    /// itself ends, also when the client has gone away.
+    /// itself ends. When the client goes away, the server drops this future, and that sets the
+    /// flag that `job` got: a job that takes long must stop on it.
     pub(crate) async fn run<T, F>(&self, job: F) -> Result<T, ApiError>
     where
         T: Send + 'static,
-        F: FnOnce() -> Result<T, ApiError> + Send + 'static,
+        F: FnOnce(&CancelFlag) -> Result<T, ApiError> + Send + 'static,
     {
         let admitted = Arc::clone(&self.admitted)
             .try_acquire_owned()
@@ -195,9 +205,11 @@ impl JobGate {
             .acquire_owned()
             .await
             .map_err(ApiError::internal)?;
+        let cancel = CancelFlag::default();
+        let _guard = CancelOnDrop(cancel.clone());
         tokio::task::spawn_blocking(move || {
             let _places = (admitted, running);
-            job()
+            job(&cancel)
         })
         .await
         .map_err(ApiError::internal)?
@@ -319,7 +331,7 @@ mod tests {
             .map(|_| {
                 let (g, w) = (gate.clone(), Arc::clone(&wait));
                 tokio::spawn(async move {
-                    g.run(move || {
+                    g.run(move |_| {
                         w.lock().unwrap().recv().unwrap();
                         Ok(())
                     })
@@ -331,7 +343,7 @@ mod tests {
         while gate.admitted.available_permits() > 0 {
             tokio::task::yield_now().await;
         }
-        let refused = gate.run(|| Ok(())).await;
+        let refused = gate.run(|_| Ok(())).await;
         assert_eq!(
             refused.map_err(|e| e.status),
             Err(StatusCode::TOO_MANY_REQUESTS)
@@ -342,6 +354,27 @@ mod tests {
         for j in jobs {
             assert!(j.await.unwrap());
         }
-        assert!(gate.run(|| Ok(())).await.is_ok());
+        assert!(gate.run(|_| Ok(())).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_client_is_gone_gets_the_cancel_flag() {
+        let gate = JobGate::new();
+        let (started, on_start) = tokio::sync::oneshot::channel();
+        let request = gate.run(move |cancel| {
+            started.send(cancel.clone()).unwrap();
+            while !cancel.is_cancelled() {
+                std::thread::yield_now();
+            }
+            Ok(())
+        });
+        let cancel = tokio::select! {
+            flag = on_start => flag.unwrap(),
+            _ = request => unreachable!("the job waits for the flag"),
+        };
+        assert!(cancel.is_cancelled(), "the request was dropped");
+        while gate.running.available_permits() < MAX_CONCURRENT_JOBS {
+            tokio::task::yield_now().await;
+        }
     }
 }

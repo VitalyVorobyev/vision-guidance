@@ -4,6 +4,7 @@ import { errorMessages } from "../lib/apiError";
 import { FrameScheduler } from "../lib/frameScheduler";
 import { frameStepFor } from "../lib/g7Story";
 import { otherCamera, primaryCamera, hasStereoPairForCamera, withRunOverlay } from "../lib/frameOverlay";
+import { Latest } from "../lib/latest";
 import { type FollowRecord, recordFollow } from "../lib/objectFollow";
 import {
   type LiveStats,
@@ -347,13 +348,11 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
 }
 
 /**
- * Bumped whenever a run is started or loaded. Latest wins: a response that arrives after a newer
- * run was started (e.g. the default scenario's run, after the user picked another one) is
- * dropped, so it never replaces the newer selection or clears its loading state.
+ * The run that was started or loaded last. An older one (e.g. the default scenario's run, after
+ * the user picked another one) never replaces the newer selection or clears its loading state.
  */
-let runSeq = 0;
-/** The same for comparisons. */
-let compareSeq = 0;
+const latestRun = new Latest();
+const latestCompare = new Latest();
 
 type ScheduledStereoFrame = StereoFrameResponse & { camera: CameraId };
 
@@ -655,11 +654,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   runCustomConfig: async (config, source = "editor") => {
     abortLive();
-    const seq = ++runSeq;
+    const signal = latestRun.start();
     set({ running: true, error: null, playing: false, live: null });
     try {
-      const data = await api.runConfig(config, useCellStore.getState().selected);
-      if (seq !== runSeq) return;
+      const data = await api.runConfig(config, useCellStore.getState().selected, signal);
+      if (signal.aborted) return;
       const meta = get().scenarios.find((d) => d.slug === config.id);
       frameScheduler.reset();
       stereoScheduler.reset();
@@ -685,7 +684,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       });
       requestFrame();
     } catch (err) {
-      if (seq !== runSeq) return;
+      if (signal.aborted) return;
       set({ running: false, error: { source, messages: errorMessages(err) } });
       checkSelectedCell();
     }
@@ -699,12 +698,12 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     }
     abortLive();
     const asked = nextRun(s);
-    const seq = ++runSeq;
+    const signal = latestRun.start();
     set({ running: true, error: null, playing: false, live: null });
     const req = buildRunRequest(s);
     try {
-      const data = await api.run(req);
-      if (seq !== runSeq) return;
+      const data = await api.run(req, signal);
+      if (signal.aborted) return;
       frameScheduler.reset();
       stereoScheduler.reset();
       insetScheduler.reset();
@@ -721,7 +720,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       });
       requestFrame();
     } catch (err) {
-      if (seq !== runSeq) return;
+      if (signal.aborted) return;
       set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
       checkSelectedCell();
     }
@@ -731,7 +730,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     abortLive();
     const s = get();
     const asked = nextRun(s);
-    const seq = ++runSeq;
+    const signal = latestRun.start();
     set({ running: true, error: null, playing: false, live: null });
     let started;
     try {
@@ -739,12 +738,12 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         s.activeCustomConfig ? { config: s.activeCustomConfig, ...chosenCell() } : buildRunRequest(s),
       );
     } catch (err) {
-      if (seq !== runSeq) return;
+      if (signal.aborted) return;
       set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
       checkSelectedCell();
       return;
     }
-    if (seq !== runSeq) {
+    if (signal.aborted) {
       void api.cancelLive(started.live_id);
       return;
     }
@@ -804,7 +803,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       void api
         .runById(done.run_id)
         .then((data) => {
-          if (seq !== runSeq) return;
+          if (signal.aborted) return;
           frameScheduler.reset();
           stereoScheduler.reset();
           insetScheduler.reset();
@@ -822,7 +821,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
           requestFrame();
         })
         .catch((err: unknown) => {
-          if (seq !== runSeq) return;
+          if (signal.aborted) return;
           set({ error: { source: "studio", messages: errorMessages(err) } });
         });
     });
@@ -836,7 +835,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   loadExternalRun: (data) => {
     abortLive();
-    runSeq++;
+    latestRun.stop();
     const slug = data.log.scenario_id;
     const meta = get().scenarios.find((d) => d.slug === slug);
     frameScheduler.reset();
@@ -927,14 +926,14 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   compareError: null,
   runCompare: async (preset) => {
     const p = preset ?? get().comparePreset;
-    const seq = ++compareSeq;
+    const signal = latestCompare.start();
     set({ comparePreset: p, loadingCompare: true, compareError: null });
     try {
-      const data = await api.comparePreset(p, useCellStore.getState().selected);
-      if (seq !== compareSeq) return;
+      const data = await api.comparePreset(p, useCellStore.getState().selected, signal);
+      if (signal.aborted) return;
       set({ compareData: data, loadingCompare: false });
     } catch (err) {
-      if (seq !== compareSeq) return;
+      if (signal.aborted) return;
       // The older result belongs to another preset: it must not stand under this one's name.
       set({ compareData: null, loadingCompare: false, compareError: errorMessages(err) });
       checkSelectedCell();
@@ -980,7 +979,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 useCellStore.subscribe((s, prev) => {
   if (s.selected === prev.selected) return;
   const { workspaceTab, runSimulation } = useGuidanceStore.getState();
-  compareSeq++;
+  latestCompare.stop();
   useGuidanceStore.setState({ error: null, compareData: null, compareError: null, loadingCompare: false });
   if (workspaceTab === "studio") void runSimulation();
 });

@@ -3,14 +3,15 @@ import { ApiRequestError } from "../lib/apiError";
 import type { CompareResponse, RunRequest, RunResponse, ScenarioConfig } from "../types/api";
 
 /** Run requests the test answers by hand, in any order. */
-const pending: { req: RunRequest; resolve: (r: RunResponse) => void }[] = [];
+const pending: { req: RunRequest; signal: AbortSignal; resolve: (r: RunResponse) => void }[] = [];
 
 /** Comparison requests, answered by hand too. */
 const compares: { preset: string; resolve: (r: CompareResponse) => void; reject: (e: unknown) => void }[] = [];
 
 vi.mock("../api/client", () => ({
   api: {
-    run: (req: RunRequest) => new Promise<RunResponse>((resolve) => pending.push({ req, resolve })),
+    run: (req: RunRequest, signal: AbortSignal) =>
+      new Promise<RunResponse>((resolve) => pending.push({ req, signal, resolve })),
     runConfig: () => Promise.reject(new ApiRequestError(400, ["a", "b"])),
     sweep: () => Promise.reject(new ApiRequestError(429, ["busy"])),
     comparePreset: (preset: string) =>
@@ -54,6 +55,17 @@ describe("run requests are latest-wins", () => {
     expect(s.activeScenario).toBe("e1_external_line_open_loop");
     expect(s.runData?.log.scenario_id).toBe("e1_external_line_open_loop");
     expect(s.running).toBe(false);
+  });
+
+  it("ends the older request, so that the server stops its run", () => {
+    const { selectScenario, loadExternalRun } = useGuidanceStore.getState();
+    selectScenario("e4_eye_in_hand_contour_follow");
+    selectScenario("e1_external_line_open_loop");
+    const [older, newer] = pending;
+    expect(older!.signal.aborted).toBe(true);
+    expect(newer!.signal.aborted).toBe(false);
+    loadExternalRun(fakeRun("g1_pose_reach_nominal"));
+    expect(newer!.signal.aborted).toBe(true);
   });
 
   it("keeps the newer pick loading while a stale response lands first", async () => {

@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -11,7 +10,7 @@ use vg_core::{
     CameraCalibration, CellId, ExperimentLog, OverlaySnapshot2D, StepRecord, WorkpieceLibrary,
 };
 use vg_eval::{
-    CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
+    CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
     run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
@@ -256,7 +255,7 @@ pub(crate) struct LiveSlot {
     /// The configuration and its cell, until the first `GET .../events` takes it and starts the run.
     pub(crate) pending: Option<(ScenarioConfig, Arc<StudioCell>)>,
     /// Set by `DELETE /api/live/{id}`; the running step sink breaks on it.
-    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) cancel: CancelFlag,
     /// When the run was registered.
     pub(crate) created: Instant,
 }
@@ -562,32 +561,33 @@ pub(crate) fn check_config(state: &AppState, cfg: &ScenarioConfig) -> Result<(),
     Ok(())
 }
 
+/// [`run_and_cache`] for a request: `cancel` stops it when the client has gone away.
 pub(crate) fn execute_and_cache(
     state: &AppState,
     cell: &Cell,
     cfg: ScenarioConfig,
+    cancel: &CancelFlag,
 ) -> Result<RunResponse, ApiError> {
-    let (run_id, cached) = run_and_cache(state, cell, cfg, None)?;
+    let (run_id, cached) = run_and_cache(state, cell, cfg, &mut cancel.clone())?;
     to_run_response(run_id, &cached)
 }
 
-/// Run `cfg` in `cell`, cache the result under a fresh run id and return both. `step_sink` (live
-/// streaming) observes every step and may cancel the run ([`RunFailure::Cancelled`]).
+/// Run `cfg` in `cell`, cache the result under a fresh run id and return both. `step_sink`
+/// observes every step and may cancel the run ([`RunFailure::Cancelled`]).
 pub(crate) fn run_and_cache(
     state: &AppState,
     cell: &Cell,
     cfg: ScenarioConfig,
-    step_sink: Option<&mut dyn StepSink>,
+    step_sink: &mut dyn StepSink,
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
     check_config(state, &cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();
     let mut reports = RunReports::default();
-    let mut opts = RunOptions::with_frame_sink(&mut eih_frames).with_workpieces(&workpieces);
-    if let Some(sink) = step_sink {
-        opts = opts.and_step_sink(sink);
-    }
+    let opts = RunOptions::with_frame_sink(&mut eih_frames)
+        .with_workpieces(&workpieces)
+        .and_step_sink(step_sink);
     let log = if cfg.pose_reach.is_some() {
         let outcome = run_pose_reach_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
         reports.pose_reach = Some(outcome.report);

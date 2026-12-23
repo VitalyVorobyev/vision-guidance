@@ -88,7 +88,7 @@ async fn run(
     let cell = state.cell(cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move || execute_and_cache(&state, &cell.cell, cfg))
+        .run(move |cancel| execute_and_cache(&state, &cell.cell, cfg, cancel))
         .await?;
     Ok(Json(resp))
 }
@@ -137,7 +137,7 @@ pub(crate) async fn preview_scene_handler(
     let cell = state.cell(req.cell).await?;
     let previews = state.previews.clone();
     let resp = previews
-        .run(move || build_preview_scene(&cell.cell, &cfg, &state.workpieces))
+        .run(move |_| build_preview_scene(&cell.cell, &cfg, &state.workpieces))
         .await?;
     Ok(Json(resp))
 }

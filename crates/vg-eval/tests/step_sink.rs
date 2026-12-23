@@ -1,12 +1,13 @@
 //! The per-step sink observes a run without changing it, and can cancel it.
 
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use serde_json::Value;
 use vg_core::{ControllerStatus, RecoveryEventKind, StepRecord, StereoRigMode};
 use vg_eval::{
-    CapturedEihFrame, RunCancelled, RunOptions, ScenarioConfig, ScenarioId, StepSink,
-    run_scenario_with,
+    CancelFlag, CapturedEihFrame, LawVariant, RunCancelled, RunOptions, ScenarioConfig, ScenarioId,
+    StepSink, run_pose_reach_monte_carlo_with, run_scenario_with, run_sweep_with,
 };
 use vision_metrology::Image;
 
@@ -188,4 +189,37 @@ fn breaking_from_the_sink_cancels_the_run() {
         assert!(err.downcast_ref::<RunCancelled>().is_some(), "{err}");
         assert_eq!(sink.steps, vec![0, 1, 2, 3], "no step after the break");
     }
+}
+
+/// Runs `job` and sets its flag from another thread while it works.
+fn cancelled<T: std::fmt::Debug>(job: impl FnOnce(&CancelFlag) -> anyhow::Result<T>) {
+    let flag = CancelFlag::default();
+    let from_outside = flag.clone();
+    let error = std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            from_outside.cancel();
+        });
+        job(&flag).expect_err("it is far from done after 200 ms")
+    });
+    assert!(error.downcast_ref::<RunCancelled>().is_some(), "{error}");
+}
+
+/// Each of these would take minutes.
+#[test]
+fn a_cancel_flag_ends_a_run_a_sweep_and_a_monte_carlo_study() {
+    let mut contour = short(ScenarioId::E4EyeInHandContourFollow, 30.0);
+    contour.dt_s = 0.001;
+    contour.timing.camera_fps = 200.0;
+    cancelled(|flag| {
+        let mut flag = flag.clone();
+        let opts = RunOptions::with_step_sink(&mut flag);
+        run_scenario_with(vg_sim::Cell::built_in(), &contour, opts)
+    });
+    cancelled(|flag| run_sweep_with(&contour, &[0.0, 20.0], flag));
+
+    let reach = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+    cancelled(|flag| {
+        run_pose_reach_monte_carlo_with(&reach, &LawVariant::all(), 100_000, 1000, flag)
+    });
 }

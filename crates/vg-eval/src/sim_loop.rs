@@ -774,7 +774,7 @@ pub(crate) fn run_loop<M: LoopMode>(
     mut step_sink: Option<&mut dyn StepSink>,
 ) -> Result<M::Outcome> {
     check_start_pose(k.cell, &k.cfg.actuator, &k.q)?;
-    let live = step_sink.is_some();
+    let live = step_sink.as_ref().is_some_and(|s| s.wants_images());
     let mut tee = ImageTee {
         inner: sink,
         last: None,

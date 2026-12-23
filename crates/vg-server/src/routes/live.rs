@@ -23,7 +23,7 @@
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -34,7 +34,7 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
-use vg_eval::StepSink;
+use vg_eval::{CancelFlag, StepSink};
 use vg_sim::Cell;
 use vision_metrology::Image;
 
@@ -108,7 +108,7 @@ pub(crate) async fn start_live_handler(
             id.clone(),
             LiveSlot {
                 pending: Some((cfg, cell)),
-                cancel: Arc::new(AtomicBool::new(false)),
+                cancel: CancelFlag::default(),
                 created: Instant::now(),
             },
         );
@@ -130,7 +130,7 @@ pub(crate) async fn cancel_live_handler(
     let slot = lives
         .get(&id)
         .ok_or_else(|| ApiError::not_found(format!("unknown live run `{id}`")))?;
-    slot.cancel.store(true, Ordering::SeqCst);
+    slot.cancel.cancel();
     if slot.pending.is_some() {
         lives.remove(&id);
     }
@@ -151,7 +151,7 @@ pub(crate) async fn live_events_handler(
             error: format!("live run `{id}` already has an event stream"),
             validation_errors: None,
         })?;
-        (pending, Arc::clone(&slot.cancel))
+        (pending, slot.cancel.clone())
     };
     let (tx, rx) = mpsc::channel::<Event>(64);
     // The simulation is CPU-bound: a blocking thread, never an async worker. It ends when the
@@ -230,7 +230,7 @@ fn drive(
     id: &str,
     cell: &Cell,
     cfg: vg_eval::ScenarioConfig,
-    cancel: Arc<AtomicBool>,
+    cancel: CancelFlag,
     tx: &mpsc::Sender<Event>,
 ) -> Result<(), String> {
     let (scene, response) = skeleton(state, id, cell, &cfg).map_err(|e| e.error)?;
@@ -261,7 +261,7 @@ fn drive(
         over_budget_steps: 0,
         last_sim_end_ms: 0.0,
     };
-    let result = run_and_cache(state, cell, cfg, Some(&mut sink));
+    let result = run_and_cache(state, cell, cfg, &mut sink);
     // A frame still encoding belongs before `done`, not after it.
     sink.finish_encoding();
     match result {
@@ -356,7 +356,7 @@ impl EncodeStats {
 
 struct LiveSink {
     tx: mpsc::Sender<Event>,
-    cancel: Arc<AtomicBool>,
+    cancel: CancelFlag,
     scene: Arc<CachedRun>,
     live_id: String,
     clock: Instant,
@@ -437,7 +437,7 @@ impl LiveSink {
 
 impl StepSink for LiveSink {
     fn on_step(&mut self, step: &StepRecord, image: Option<&Image<u8>>) -> ControlFlow<()> {
-        if self.cancel.load(Ordering::SeqCst) || self.tx.is_closed() {
+        if self.cancel.is_cancelled() || self.tx.is_closed() {
             return ControlFlow::Break(());
         }
         // Emission follows simulated time: sleep until this step's simulated end has also

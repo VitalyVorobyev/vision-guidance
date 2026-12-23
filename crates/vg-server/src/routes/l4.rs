@@ -89,7 +89,7 @@ pub(crate) async fn l4_run_guidance_handler(
     .map_err(|e| ApiError::bad_request(e.to_string()))?;
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move || execute_and_cache(&state, &state.cells.built_in().cell, cfg))
+        .run(move |cancel| execute_and_cache(&state, &state.cells.built_in().cell, cfg, cancel))
         .await?;
     Ok(Json(resp))
 }

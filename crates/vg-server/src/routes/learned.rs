@@ -221,7 +221,7 @@ pub(crate) async fn learned_run_guidance_handler(
 
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move || execute_and_cache(&state, &state.cells.built_in().cell, cfg))
+        .run(move |cancel| execute_and_cache(&state, &state.cells.built_in().cell, cfg, cancel))
         .await?;
     Ok(Json(resp))
 }

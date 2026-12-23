@@ -23,7 +23,9 @@ pub mod static_camera;
 mod wall_clock;
 mod workcell;
 
-pub use frame_sink::{CapturedEihFrame, EihFrameSink, RunCancelled, RunOptions, StepSink};
+pub use frame_sink::{
+    CancelFlag, CapturedEihFrame, EihFrameSink, RunCancelled, RunOptions, StepSink,
+};
 pub use hybrid_eval::{
     E2HybridAblationCase, E2HybridAblationReport, PerturbedMaskPriorProvider,
     TRUTH_PERTURBED_SIM_LICENSE, TRUTH_PERTURBED_SIM_PROVIDER, TRUTH_PERTURBED_SIM_VERSION,
@@ -51,8 +53,8 @@ pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseReachReport, PoseReachSpec,
     PoseTolerance, Quantiles, StartPoseBox, TrialRecord, format_monte_carlo_markdown,
-    run_pose_reach, run_pose_reach_analytical, run_pose_reach_monte_carlo, run_pose_reach_with,
-    sample_draw,
+    run_pose_reach, run_pose_reach_analytical, run_pose_reach_monte_carlo,
+    run_pose_reach_monte_carlo_with, run_pose_reach_with, sample_draw,
 };
 pub use regression::{
     REGRESSION_SCHEMA, RegressionCase, RegressionDiff, RegressionOptions, RegressionReport,
@@ -67,7 +69,7 @@ pub use replay_dataset::{
 pub use runner::{
     InitialSceneState, RunnerKind, UPSTREAM_CRATE_PINS, UPSTREAM_GIT_PINS, UPSTREAM_PINS,
     editable_preset, resolve_initial_scene, run_scenario, run_scenario_with, run_sweep,
-    runner_kind, with_editable_fields,
+    run_sweep_with, runner_kind, with_editable_fields,
 };
 pub use scenarios::{
     AcceptanceGate, ControllerMode, ExternalPriorMode, GuidanceLawInfo, LaserRunConfig,

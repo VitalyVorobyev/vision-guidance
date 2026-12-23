@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::State;
 use vg_control::GuidanceLawKind;
-use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo};
+use vg_eval::{LawVariant, MonteCarloReport, run_pose_reach_monte_carlo_with};
 
 use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
@@ -37,38 +37,40 @@ pub(crate) async fn pose_reach_compare_handler(
     let cell = state.cell(req.run.cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
-        .run(move || -> Result<PoseReachCompareResponse, ApiError> {
-            let start = std::time::Instant::now();
-            let mut rows = Vec::with_capacity(laws.len());
-            let mut runs = Vec::with_capacity(laws.len());
-            for law in laws {
-                let mut cfg = base_cfg.clone();
-                if let Some(pr) = cfg.pose_reach.as_mut() {
-                    pr.law = law;
+        .run(
+            move |cancel| -> Result<PoseReachCompareResponse, ApiError> {
+                let start = std::time::Instant::now();
+                let mut rows = Vec::with_capacity(laws.len());
+                let mut runs = Vec::with_capacity(laws.len());
+                for law in laws {
+                    let mut cfg = base_cfg.clone();
+                    if let Some(pr) = cfg.pose_reach.as_mut() {
+                        pr.law = law;
+                    }
+                    let run = execute_and_cache(&state, &cell.cell, cfg, cancel)?;
+                    let report = run
+                        .pose_reach
+                        .as_ref()
+                        .ok_or_else(|| ApiError::internal("pose-reach run produced no report"))?;
+                    rows.push(PoseReachCompareRow {
+                        law,
+                        law_label: report.law_label.clone(),
+                        estimator_applied: report.estimator_applied,
+                        run_id: run.run_id.clone(),
+                        metrics: report.metrics.clone(),
+                    });
+                    runs.push(run);
                 }
-                let run = execute_and_cache(&state, &cell.cell, cfg)?;
-                let report = run
-                    .pose_reach
-                    .as_ref()
-                    .ok_or_else(|| ApiError::internal("pose-reach run produced no report"))?;
-                rows.push(PoseReachCompareRow {
-                    law,
-                    law_label: report.law_label.clone(),
-                    estimator_applied: report.estimator_applied,
-                    run_id: run.run_id.clone(),
-                    metrics: report.metrics.clone(),
-                });
-                runs.push(run);
-            }
-            Ok(PoseReachCompareResponse {
-                scenario: base_cfg.id.slug().to_owned(),
-                seed: base_cfg.seed,
-                tolerance,
-                rows,
-                runs,
-                wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
-            })
-        })
+                Ok(PoseReachCompareResponse {
+                    scenario: base_cfg.id.slug().to_owned(),
+                    seed: base_cfg.seed,
+                    tolerance,
+                    rows,
+                    runs,
+                    wall_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                })
+            },
+        )
         .await?;
     Ok(Json(resp))
 }
@@ -131,8 +133,8 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     // CPU-bound batch: keep it off the async workers.
     let report = state
         .jobs
-        .run(move || {
-            run_pose_reach_monte_carlo(&cfg, &variants, trials, base_seed)
+        .run(move |cancel| {
+            run_pose_reach_monte_carlo_with(&cfg, &variants, trials, base_seed, cancel)
                 .map_err(ApiError::internal)
         })
         .await?;

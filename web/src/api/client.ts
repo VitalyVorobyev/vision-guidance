@@ -46,7 +46,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 /** `id` as the server takes it in a body; `null` is the built-in cell and is not sent. */
 const inCell = (id: CellId | null) => (id ? { cell: id } : {});
 
-/** Every request that runs or draws something takes the cell it is for; `null` is the built-in one. */
+/**
+ * Every request that runs or draws something takes the cell it is for; `null` is the built-in one.
+ * The server ends a run when its request is aborted (`signal`) or the page is closed.
+ */
 export const api = {
   scenarios: () => requestJson<ScenarioDescriptor[]>("/api/scenarios"),
 
@@ -67,9 +70,10 @@ export const api = {
 
   workpieces: () => requestJson<WorkpieceEntry[]>("/api/workpieces"),
 
-  run: (req: RunRequest) =>
+  run: (req: RunRequest, signal: AbortSignal) =>
     requestJson<RunResponse>("/api/run", {
       method: "POST",
+      signal,
       body: JSON.stringify(req),
     }),
 
@@ -85,9 +89,10 @@ export const api = {
   /** A cached run as `POST /api/run` returned it (a finished live run). */
   runById: (runId: string) => requestJson<RunResponse>(`/api/runs/${encodeURIComponent(runId)}`),
 
-  runConfig: (config: ScenarioConfig, cell: CellId | null) =>
+  runConfig: (config: ScenarioConfig, cell: CellId | null, signal: AbortSignal) =>
     requestJson<RunResponse>("/api/run-config", {
       method: "POST",
+      signal,
       body: JSON.stringify({ config, ...inCell(cell) }),
     }),
 
@@ -119,15 +124,18 @@ export const api = {
       | "e0_pbvs_vs_ibvs"
       | "e0_calib_mismatch",
     cell: CellId | null,
+    signal: AbortSignal,
   ) =>
     requestJson<CompareResponse>("/api/compare", {
       method: "POST",
+      signal,
       body: JSON.stringify({ preset, ...inCell(cell) }),
     }),
 
-  poseCompare: (body: RunRequest & { laws: string[] }) =>
+  poseCompare: (body: RunRequest & { laws: string[] }, signal: AbortSignal) =>
     requestJson<PoseCompareResponse>("/api/pose-reach/compare", {
       method: "POST",
+      signal,
       body: JSON.stringify(body),
     }),
 

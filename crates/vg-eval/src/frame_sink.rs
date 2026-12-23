@@ -4,6 +4,8 @@
 //! rendered: it cannot influence RNG consumption, perception, control, or results.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use vg_core::{StepRecord, WorkpieceLibrary};
 use vision_metrology::Image;
@@ -47,6 +49,44 @@ pub trait StepSink {
     /// `image` is the tracker-input image of this step when the step captured one (image
     /// based runners), `None` otherwise.
     fn on_step(&mut self, step: &StepRecord, image: Option<&Image<u8>>) -> ControlFlow<()>;
+
+    /// Whether the sink reads the images. When it does not, the run does not copy them for it,
+    /// and `on_step` always gets `None`.
+    fn wants_images(&self) -> bool {
+        true
+    }
+}
+
+/// Stops a run from another thread: as its [`StepSink`], it ends the run after the step in
+/// which [`cancel`](Self::cancel) was called. All clones are the same flag.
+#[derive(Clone, Debug, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    /// Stop every run that has this flag as its sink.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`cancel`](Self::cancel) was called.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl StepSink for CancelFlag {
+    fn on_step(&mut self, _: &StepRecord, _: Option<&Image<u8>>) -> ControlFlow<()> {
+        if self.is_cancelled() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
+    fn wants_images(&self) -> bool {
+        false
+    }
 }
 
 /// The error of a run stopped by its [`StepSink`].

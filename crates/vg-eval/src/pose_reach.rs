@@ -46,7 +46,7 @@ use vg_sim::{
     project_target_points_with_calib, render_planar_image,
 };
 
-use crate::frame_sink::{EihFrameSink, RunOptions};
+use crate::frame_sink::{CancelFlag, EihFrameSink, RunCancelled, RunOptions};
 use crate::metrics::{exceeds, summarize_run};
 use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
@@ -749,7 +749,8 @@ fn run_with_sensor<const IMAGE: bool>(
     opts: RunOptions<'_>,
 ) -> Result<PoseReachOutcome> {
     let frame_sink = opts.frame_sink;
-    let wants_images = frame_sink.is_some() || opts.step_sink.is_some();
+    let wants_images =
+        frame_sink.is_some() || opts.step_sink.as_ref().is_some_and(|s| s.wants_images());
     let spec = cfg
         .pose_reach
         .as_ref()
@@ -1735,6 +1736,27 @@ pub fn run_pose_reach_monte_carlo(
     trials: usize,
     base_seed: u64,
 ) -> Result<MonteCarloReport> {
+    run_pose_reach_monte_carlo_with(
+        base_cfg,
+        variants,
+        trials,
+        base_seed,
+        &CancelFlag::default(),
+    )
+}
+
+/// [`run_pose_reach_monte_carlo`] that ends early, with the error [`RunCancelled`], when
+/// `cancel` is set.
+///
+/// # Errors
+/// As [`run_pose_reach_monte_carlo`], and [`RunCancelled`].
+pub fn run_pose_reach_monte_carlo_with(
+    base_cfg: &ScenarioConfig,
+    variants: &[LawVariant],
+    trials: usize,
+    base_seed: u64,
+    cancel: &CancelFlag,
+) -> Result<MonteCarloReport> {
     let spec = base_cfg
         .pose_reach
         .as_ref()
@@ -1757,7 +1779,7 @@ pub fn run_pose_reach_monte_carlo(
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
-                loop {
+                while !cancel.is_cancelled() {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&(trial, variant)) = jobs.get(i) else {
                         break;
@@ -1769,14 +1791,19 @@ pub fn run_pose_reach_monte_carlo(
                         pr.law = variant.law;
                         pr.use_estimator = variant.use_estimator;
                     }
-                    let res =
-                        run_pose_reach(&cfg).map(|o| trial_record(trial, seed, variant, &o.report));
+                    let mut cancel = cancel.clone();
+                    let opts = RunOptions::with_step_sink(&mut cancel);
+                    let res = run_pose_reach_with(Cell::built_in(), &cfg, opts)
+                        .map(|o| trial_record(trial, seed, variant, &o.report));
                     *slots[i].lock().expect("slot lock") = Some(res);
                 }
             });
         }
     });
 
+    if cancel.is_cancelled() {
+        return Err(RunCancelled.into());
+    }
     let mut records = Vec::with_capacity(jobs.len());
     for slot in slots {
         records.push(
