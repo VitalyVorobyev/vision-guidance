@@ -301,6 +301,30 @@ function ObjectWorkpieceCard() {
   );
 }
 
+const IGNORED_NOTE = "ignored-settings";
+
+/** The next run takes a whole configuration: why the settings are disabled, and the way back. */
+function IgnoredSettings() {
+  const { meta } = useScenarioContext();
+  const selectScenario = useGuidanceStore((s) => s.selectScenario);
+  const running = useGuidanceStore((s) => s.running);
+  return (
+    <div className="flex flex-col items-start gap-1.5 rounded-control border border-line bg-ground/50 px-2.5 py-2 text-[11px]">
+      <p id={IGNORED_NOTE} className="leading-snug text-fg">
+        The next run uses a configuration of its own, from the Editor, the Vision Lab or a saved log. The settings
+        below have no effect on it and do not show its values.
+        {/* A run of the Vision Lab belongs to no scenario of the catalogue. */}
+        {!meta && " Choose a scenario to use them."}
+      </p>
+      {meta && (
+        <Button size="sm" variant="secondary" disabled={running} onClick={() => selectScenario(meta.slug)}>
+          Run the scenario with its settings
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function SetupTab() {
   const { isPoseReach, isLaser, isImageRun, isObjectFollow, isStaticCamera } = useScenarioContext();
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
@@ -322,6 +346,8 @@ export function SetupTab() {
   const partTiltRollDeg = useGuidanceStore((s) => s.partTiltRollDeg);
   const partTiltPitchDeg = useGuidanceStore((s) => s.partTiltPitchDeg);
   const setParams = useGuidanceStore((s) => s.setParams);
+  const ignored = useGuidanceStore((s) => s.activeCustomConfig != null);
+  const settings = { disabled: ignored, className: "contents", ...(ignored ? { "aria-describedby": IGNORED_NOTE } : {}) };
 
   const laserSurfaceShape: WorkpieceShapeKind = activeScenario.includes("curved")
     ? "cylindrical_fillet"
@@ -334,244 +360,261 @@ export function SetupTab() {
       <Section title="Scenario & workpiece">
         <div className="flex flex-col gap-2.5">
           <ScenarioHeaderRow />
+          {ignored && <IgnoredSettings />}
 
-          {isObjectFollow ? (
-            <ObjectWorkpieceCard />
-          ) : isLaser ? (
-            <div className="flex items-center gap-2.5 rounded-control border border-line bg-ground/50 px-2.5 py-2">
-              <ShapeThumbnail shape={laserSurfaceShape} className="h-8 w-11 shrink-0 text-fg" />
-              <div className="min-w-0 text-[11px]">
-                <div className="font-medium text-fg">
-                  {laserSurfaceShape === "cylindrical_fillet"
-                    ? "Cylindrical arch V-groove (R = 280 mm)"
-                    : "Tilted planar V-groove (9° / −10°)"}
+          <fieldset {...settings} aria-label="Workpiece and seed">
+            {isObjectFollow ? (
+              <ObjectWorkpieceCard />
+            ) : isLaser ? (
+              <div className="flex items-center gap-2.5 rounded-control border border-line bg-ground/50 px-2.5 py-2">
+                <ShapeThumbnail shape={laserSurfaceShape} className="h-8 w-11 shrink-0 text-fg" />
+                <div className="min-w-0 text-[11px]">
+                  <div className="font-medium text-fg">
+                    {laserSurfaceShape === "cylindrical_fillet"
+                      ? "Cylindrical arch V-groove (R = 280 mm)"
+                      : "Tilted planar V-groove (9° / −10°)"}
+                  </div>
+                  <div className="text-fg-muted">3D triangulated laser seam surface</div>
                 </div>
-                <div className="text-fg-muted">3D triangulated laser seam surface</div>
               </div>
+            ) : !isPoseReach ? (
+              <Field label="Target geometry">
+                <WorkpieceGrid
+                  value={shapePreset}
+                  disabled={!isImageRun}
+                  onChange={(v) => setParams({ shapePreset: v })}
+                />
+              </Field>
+            ) : null}
+
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Field label="Seed">
+                  <NumberInput
+                    value={displayedSeed}
+                    step={1}
+                    min={0}
+                    max={999999}
+                    onValueChange={(v) => setParams({ seed: Math.max(0, Math.round(v)) })}
+                  />
+                </Field>
+              </div>
+              <Tooltip content="Pick another deterministic seed">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setParams({ seed: (displayedSeed + 1) % 100000 })}
+                  aria-label="Next seed"
+                >
+                  <Shuffle className="size-3.5" />
+                </Button>
+              </Tooltip>
             </div>
-          ) : !isPoseReach ? (
-            <Field label="Target geometry">
-              <WorkpieceGrid
-                value={shapePreset}
-                disabled={!isImageRun}
-                onChange={(v) => setParams({ shapePreset: v })}
+          </fieldset>
+        </div>
+      </Section>
+
+      <fieldset {...settings} aria-label="Control and perturbations">
+        <Section title="Control">
+          {isStaticCamera ? (
+            <StaticCameraControls />
+          ) : isObjectFollow ? (
+            <ObjectFollowControls />
+          ) : isPoseReach ? (
+            <GuidanceLawCompact />
+          ) : isLaser ? (
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-fg-muted">Active policy</span>
+              <Badge tone="info">6-DOF Surface / Seam</Badge>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <ChoiceGroup
+                ariaLabel="Controller mode"
+                value={controllerOverride}
+                options={CONTROLLER_CHOICES}
+                onValueChange={(v) => setParams({ controllerOverride: v })}
+                columns={2}
+              />
+              <ToggleRow
+                checked={boundMpc && controllerOverride === "contour_closed_loop"}
+                disabled={controllerOverride !== "contour_closed_loop"}
+                onChange={(v) => setParams({ boundMpc: v })}
+                label="BoundMPC speed governor"
+                about="Slows down before corners so the cross-track error stays inside a corridor, with anti-windup integral action (LIT-009; 30/30 wins, −51 % cross-track RMS at 65 mm/s)."
+              />
+            </div>
+          )}
+          {/* G7 runs one 640 × 480 wrist camera; the server rejects a stereo rig there. */}
+          <div className={`mt-2.5 flex-col gap-1.5 ${isObjectFollow ? "hidden" : "flex"}`}>
+            <Field as="group" label="Stereo camera rig">
+              <ChoiceGroup
+                ariaLabel="Stereo camera rig"
+                value={stereoRig}
+                options={STEREO_CHOICES}
+                onValueChange={(v) => setParams({ stereoRig: v })}
+                columns={2}
               />
             </Field>
-          ) : null}
+          </div>
+        </Section>
 
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Field label="Seed">
-                <NumberInput
-                  value={displayedSeed}
+        <Section title="Perturbations">
+          {isObjectFollow ? (
+            <p className="text-[11px] leading-snug text-fg-muted">
+              The object's 6-DoF motion, the occluder and the camera timing are part of the scenario.
+              Edit them in the Scenario Editor (the occluder in its JSON section).
+            </p>
+          ) : isPoseReach ? (
+            <div className="flex flex-col gap-2">
+              <Field label="Extra hand-eye Z offset (mm)">
+                <Slider
+                  disabled={ignored}
+                  value={calibMismatchZMm}
+                  min={-6}
+                  max={6}
+                  step={0.5}
+                  readout={`${calibMismatchZMm.toFixed(1)} mm`}
+                  onValueChange={(v) => setParams({ calibMismatchZMm: v })}
+                />
+              </Field>
+              <Field label="Part elevation (mm)">
+                <Slider
+                  disabled={ignored}
+                  value={partElevationMm}
+                  min={-20}
+                  max={120}
+                  step={5}
+                  readout={`${partElevationMm.toFixed(0)} mm`}
+                  onValueChange={(v) => setParams({ partElevationMm: v })}
+                />
+              </Field>
+              <Field label="Part roll (°)">
+                <Slider
+                  disabled={ignored}
+                  value={partTiltRollDeg}
+                  min={-15}
+                  max={15}
                   step={1}
-                  min={0}
-                  max={999999}
-                  onValueChange={(v) => setParams({ seed: Math.max(0, Math.round(v)) })}
+                  readout={`${partTiltRollDeg.toFixed(0)}°`}
+                  onValueChange={(v) => setParams({ partTiltRollDeg: v })}
+                />
+              </Field>
+              <Field label="Part pitch (°)">
+                <Slider
+                  disabled={ignored}
+                  value={partTiltPitchDeg}
+                  min={-15}
+                  max={15}
+                  step={1}
+                  readout={`${partTiltPitchDeg.toFixed(0)}°`}
+                  onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
                 />
               </Field>
             </div>
-            <Tooltip content="Pick another deterministic seed">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setParams({ seed: (displayedSeed + 1) % 100000 })}
-                aria-label="Next seed"
-              >
-                <Shuffle className="size-3.5" />
-              </Button>
-            </Tooltip>
-          </div>
-        </div>
-      </Section>
-
-      <Section title="Control">
-        {isStaticCamera ? (
-          <StaticCameraControls />
-        ) : isObjectFollow ? (
-          <ObjectFollowControls />
-        ) : isPoseReach ? (
-          <GuidanceLawCompact />
-        ) : isLaser ? (
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-fg-muted">Active policy</span>
-            <Badge tone="info">6-DOF Surface / Seam</Badge>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2.5">
-            <ChoiceGroup
-              ariaLabel="Controller mode"
-              value={controllerOverride}
-              options={CONTROLLER_CHOICES}
-              onValueChange={(v) => setParams({ controllerOverride: v })}
-              columns={2}
-            />
-            <ToggleRow
-              checked={boundMpc && controllerOverride === "contour_closed_loop"}
-              disabled={controllerOverride !== "contour_closed_loop"}
-              onChange={(v) => setParams({ boundMpc: v })}
-              label="BoundMPC speed governor"
-              about="Slows down before corners so the cross-track error stays inside a corridor, with anti-windup integral action (LIT-009; 30/30 wins, −51 % cross-track RMS at 65 mm/s)."
-            />
-          </div>
-        )}
-        {/* G7 runs one 640 × 480 wrist camera; the server rejects a stereo rig there. */}
-        <div className={`mt-2.5 flex-col gap-1.5 ${isObjectFollow ? "hidden" : "flex"}`}>
-          <Field as="group" label="Stereo camera rig">
-            <ChoiceGroup
-              ariaLabel="Stereo camera rig"
-              value={stereoRig}
-              options={STEREO_CHOICES}
-              onValueChange={(v) => setParams({ stereoRig: v })}
-              columns={2}
-            />
-          </Field>
-        </div>
-      </Section>
-
-      <Section title="Perturbations">
-        {isObjectFollow ? (
-          <p className="text-[11px] leading-snug text-fg-muted">
-            The object's 6-DoF motion, the occluder and the camera timing are part of the scenario.
-            Edit them in the Scenario Editor (the occluder in its JSON section).
-          </p>
-        ) : isPoseReach ? (
-          <div className="flex flex-col gap-2">
-            <Field label="Extra hand-eye Z offset (mm)">
-              <Slider
-                value={calibMismatchZMm}
-                min={-6}
-                max={6}
-                step={0.5}
-                readout={`${calibMismatchZMm.toFixed(1)} mm`}
-                onValueChange={(v) => setParams({ calibMismatchZMm: v })}
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <Field label="Step shift ΔY (mm)">
+                <Slider
+                  disabled={ignored}
+                  value={disturbanceMm}
+                  min={-10}
+                  max={10}
+                  step={0.5}
+                  readout={`${disturbanceMm.toFixed(1)} mm`}
+                  onValueChange={(v) => setParams({ disturbanceMm: v })}
+                />
+              </Field>
+              <Field label="Step shift Δψ (deg)">
+                <Slider
+                  disabled={ignored}
+                  value={disturbanceYawDeg}
+                  min={-6}
+                  max={6}
+                  step={0.5}
+                  readout={`${disturbanceYawDeg.toFixed(1)}°`}
+                  onValueChange={(v) => setParams({ disturbanceYawDeg: v })}
+                />
+              </Field>
+              <Field label="Transport delay (ms)">
+                <Slider
+                  disabled={ignored}
+                  value={delayMs}
+                  min={0}
+                  max={150}
+                  step={5}
+                  readout={`${delayMs.toFixed(0)} ms`}
+                  onValueChange={(v) => setParams({ delayMs: v })}
+                />
+              </Field>
+              <Switch
+                checked={dropoutEnabled}
+                onCheckedChange={(v) => setParams({ dropoutEnabled: v })}
+                label="Inject occlusion / dropout window"
               />
-            </Field>
-            <Field label="Part elevation (mm)">
-              <Slider
-                value={partElevationMm}
-                min={-20}
-                max={120}
-                step={5}
-                readout={`${partElevationMm.toFixed(0)} mm`}
-                onValueChange={(v) => setParams({ partElevationMm: v })}
-              />
-            </Field>
-            <Field label="Part roll (°)">
-              <Slider
-                value={partTiltRollDeg}
-                min={-15}
-                max={15}
-                step={1}
-                readout={`${partTiltRollDeg.toFixed(0)}°`}
-                onValueChange={(v) => setParams({ partTiltRollDeg: v })}
-              />
-            </Field>
-            <Field label="Part pitch (°)">
-              <Slider
-                value={partTiltPitchDeg}
-                min={-15}
-                max={15}
-                step={1}
-                readout={`${partTiltPitchDeg.toFixed(0)}°`}
-                onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
-              />
-            </Field>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2.5">
-            <Field label="Step shift ΔY (mm)">
-              <Slider
-                value={disturbanceMm}
-                min={-10}
-                max={10}
-                step={0.5}
-                readout={`${disturbanceMm.toFixed(1)} mm`}
-                onValueChange={(v) => setParams({ disturbanceMm: v })}
-              />
-            </Field>
-            <Field label="Step shift Δψ (deg)">
-              <Slider
-                value={disturbanceYawDeg}
-                min={-6}
-                max={6}
-                step={0.5}
-                readout={`${disturbanceYawDeg.toFixed(1)}°`}
-                onValueChange={(v) => setParams({ disturbanceYawDeg: v })}
-              />
-            </Field>
-            <Field label="Transport delay (ms)">
-              <Slider
-                value={delayMs}
-                min={0}
-                max={150}
-                step={5}
-                readout={`${delayMs.toFixed(0)} ms`}
-                onValueChange={(v) => setParams({ delayMs: v })}
-              />
-            </Field>
-            <Switch
-              checked={dropoutEnabled}
-              onCheckedChange={(v) => setParams({ dropoutEnabled: v })}
-              label="Inject occlusion / dropout window"
-            />
-            <Field label="Hand-eye ΔY (mm)">
-              <Slider
-                value={calibMismatchMm}
-                min={-5}
-                max={5}
-                step={0.5}
-                readout={`${calibMismatchMm.toFixed(1)} mm`}
-                onValueChange={(v) => setParams({ calibMismatchMm: v })}
-              />
-            </Field>
-            <Field label="Hand-eye Δψ (deg)">
-              <Slider
-                value={calibMismatchDeg}
-                min={-3}
-                max={3}
-                step={0.25}
-                readout={`${calibMismatchDeg.toFixed(2)}°`}
-                onValueChange={(v) => setParams({ calibMismatchDeg: v })}
-              />
-            </Field>
-            {isImageRun && !isLaser && (
-              <>
-                <Field label="Part elevation (mm)">
-                  <Slider
-                    value={partElevationMm}
-                    min={-20}
-                    max={120}
-                    step={5}
-                    readout={`${partElevationMm.toFixed(0)} mm`}
-                    onValueChange={(v) => setParams({ partElevationMm: v })}
-                  />
-                </Field>
-                <Field label="Part roll (°)">
-                  <Slider
-                    value={partTiltRollDeg}
-                    min={-15}
-                    max={15}
-                    step={1}
-                    readout={`${partTiltRollDeg.toFixed(0)}°`}
-                    onValueChange={(v) => setParams({ partTiltRollDeg: v })}
-                  />
-                </Field>
-                <Field label="Part pitch (°)">
-                  <Slider
-                    value={partTiltPitchDeg}
-                    min={-15}
-                    max={15}
-                    step={1}
-                    readout={`${partTiltPitchDeg.toFixed(0)}°`}
-                    onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
-                  />
-                </Field>
-              </>
-            )}
-          </div>
-        )}
-      </Section>
+              <Field label="Hand-eye ΔY (mm)">
+                <Slider
+                  disabled={ignored}
+                  value={calibMismatchMm}
+                  min={-5}
+                  max={5}
+                  step={0.5}
+                  readout={`${calibMismatchMm.toFixed(1)} mm`}
+                  onValueChange={(v) => setParams({ calibMismatchMm: v })}
+                />
+              </Field>
+              <Field label="Hand-eye Δψ (deg)">
+                <Slider
+                  disabled={ignored}
+                  value={calibMismatchDeg}
+                  min={-3}
+                  max={3}
+                  step={0.25}
+                  readout={`${calibMismatchDeg.toFixed(2)}°`}
+                  onValueChange={(v) => setParams({ calibMismatchDeg: v })}
+                />
+              </Field>
+              {isImageRun && !isLaser && (
+                <>
+                  <Field label="Part elevation (mm)">
+                    <Slider
+                      disabled={ignored}
+                      value={partElevationMm}
+                      min={-20}
+                      max={120}
+                      step={5}
+                      readout={`${partElevationMm.toFixed(0)} mm`}
+                      onValueChange={(v) => setParams({ partElevationMm: v })}
+                    />
+                  </Field>
+                  <Field label="Part roll (°)">
+                    <Slider
+                      disabled={ignored}
+                      value={partTiltRollDeg}
+                      min={-15}
+                      max={15}
+                      step={1}
+                      readout={`${partTiltRollDeg.toFixed(0)}°`}
+                      onValueChange={(v) => setParams({ partTiltRollDeg: v })}
+                    />
+                  </Field>
+                  <Field label="Part pitch (°)">
+                    <Slider
+                      disabled={ignored}
+                      value={partTiltPitchDeg}
+                      min={-15}
+                      max={15}
+                      step={1}
+                      readout={`${partTiltPitchDeg.toFixed(0)}°`}
+                      onValueChange={(v) => setParams({ partTiltPitchDeg: v })}
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+          )}
+        </Section>
+      </fieldset>
     </div>
   );
 }

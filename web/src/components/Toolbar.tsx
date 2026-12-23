@@ -118,7 +118,7 @@ export function Toolbar() {
         <CellButton />
         {inStudio && <ScenarioButton />}
         {inStudio && activeCustomConfig && (
-          <Tooltip content="Running a custom configuration authored in the Scenario Editor">
+          <Tooltip content="The next run uses a configuration of its own, not the settings on the Setup tab">
             <span className="inline-flex">
               <Badge tone="warning">
                 {activeCustomConfig.custom_title?.trim() || "Custom"}
