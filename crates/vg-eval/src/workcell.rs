@@ -256,6 +256,13 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
                 by.z
             ));
         }
+        if turn_deg > 90.0 && cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
+            notes.mismatch.push(format!(
+                "the overhead view takes the table's +X as the direction of travel, and the panel \
+                 of surface_3d points the other way ({turn_deg:.0} deg): this run scans the seam \
+                 backwards and fails"
+            ));
+        }
     }
 
     let unused = unused_fields(cell, cfg);

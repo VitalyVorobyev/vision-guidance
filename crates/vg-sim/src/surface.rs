@@ -25,6 +25,8 @@ pub enum Surface3D {
         /// Seam origin `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
         /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        /// If the overhead view guides the arm, at most 90 deg from the table's `+X`: that view
+        /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
@@ -43,6 +45,8 @@ pub enum Surface3D {
         /// Arch crest center `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
         /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        /// If the overhead view guides the arm, at most 90 deg from the table's `+X`: that view
+        /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
         /// Cylinder curvature radius in `(u, z)` plane (m).
@@ -61,6 +65,8 @@ pub enum Surface3D {
         /// Lower root corner `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
         /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        /// If the overhead view guides the arm, at most 90 deg from the table's `+X`: that view
+        /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
@@ -77,6 +83,8 @@ pub enum Surface3D {
         /// Root crease `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
         /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        /// If the overhead view guides the arm, at most 90 deg from the table's `+X`: that view
+        /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
@@ -93,6 +101,8 @@ pub enum Surface3D {
         /// Seam origin `(u = 0, v = 0)` in world metres.
         origin_world_m: [f64; 3],
         /// Turn about the vertical (deg), before the tilts: 0 lays local `+X` along the world's.
+        /// If the overhead view guides the arm, at most 90 deg from the table's `+X`: that view
+        /// takes the table's `+X` as the direction of travel.
         #[serde(default, skip_serializing_if = "is_zero")]
         yaw_deg: f64,
         /// Roll around local `+X` axis (deg).
