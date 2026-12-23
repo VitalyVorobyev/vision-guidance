@@ -163,7 +163,7 @@ pub(super) fn track_with_cam_masked(
             })
             .collect();
 
-        let n_samples = samples.len();
+        let n_model = samples.len();
         let mut weights = vec![0.0; measured.len()];
         let mut residuals = vec![0.0; measured.len()];
         let mut scale = cfg.min_scale_px;
@@ -286,8 +286,8 @@ pub(super) fn track_with_cam_masked(
             || Matrix6::repeat(1.0),
             |inv| inv * (cfg.covariance_scale * sigma2) + floor,
         );
-        let inlier_ratio = if n_samples > 0 {
-            n_in as f64 / n_samples as f64
+        let inlier_ratio = if in_image > 0 {
+            n_in as f64 / in_image as f64
         } else {
             0.0
         };
@@ -296,30 +296,33 @@ pub(super) fn track_with_cam_masked(
         } else {
             f64::INFINITY
         };
-        let in_view_ratio = if n_samples > 0 {
-            in_image as f64 / n_samples as f64
+        let in_view_ratio = if n_model > 0 {
+            in_image as f64 / n_model as f64
         } else {
             0.0
         };
-        let visible_fraction = if n_samples + n_masked > 0 {
-            n_samples as f64 / (n_samples + n_masked) as f64
+        let visible_fraction = if n_model + n_masked > 0 {
+            n_model as f64 / (n_model + n_masked) as f64
         } else {
             1.0
         };
         let occluded = mask.is_some_and(|m| {
-            n_masked > 0
-                && (visible_fraction < m.min_visible_fraction || n_samples < cfg.min_samples)
+            n_masked > 0 && (visible_fraction < m.min_visible_fraction || n_model < cfg.min_samples)
         });
-        let state =
-            if occluded || n_samples < cfg.min_samples || inlier_ratio < cfg.lost_inlier_ratio {
-                ObjectTrackState::Lost
-            } else if inlier_ratio < cfg.degraded_inlier_ratio
-                || residual_px > widen(cfg.degraded_residual_px, tol.px)
-            {
-                ObjectTrackState::Degraded
-            } else {
-                ObjectTrackState::Tracked
-            };
+        let state = if occluded
+            || in_image < cfg.min_samples
+            || inlier_ratio < cfg.lost_inlier_ratio
+            || in_view_ratio < cfg.lost_in_view_ratio
+        {
+            ObjectTrackState::Lost
+        } else if inlier_ratio < cfg.degraded_inlier_ratio
+            || in_view_ratio < cfg.degraded_in_view_ratio
+            || residual_px > widen(cfg.degraded_residual_px, tol.px)
+        {
+            ObjectTrackState::Degraded
+        } else {
+            ObjectTrackState::Tracked
+        };
         // Only the last pass's outcome is returned.
         if pass + 1 == passes {
             overlay.model_segments = model_segments(model, cam, &pose);
@@ -335,7 +338,7 @@ pub(super) fn track_with_cam_masked(
             covariance: cov,
             inlier_ratio,
             residual_px,
-            n_samples,
+            n_samples: in_image,
             n_inliers: n_in,
             in_view_ratio,
             n_masked,

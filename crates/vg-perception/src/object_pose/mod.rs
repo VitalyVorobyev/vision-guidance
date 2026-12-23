@@ -92,7 +92,15 @@ pub struct ObjectTrackerConfig {
     pub degraded_residual_px: f64,
     /// Below this inlier ratio the track is `Lost`.
     pub lost_inlier_ratio: f64,
-    /// Fewer visible samples than this: `Lost`.
+    /// Below this [`ObjectTrackOutcome::in_view_ratio`] the track is `Degraded`: the edges left in
+    /// the image can all fit while the pose is wrong. Of renders of the dome that passed the other
+    /// limits, none of 108 with at least 0.75 in the image was more than 1.5 mm or 1° off, but 16
+    /// of 59 with 0.6 to 0.7 were.
+    pub degraded_in_view_ratio: f64,
+    /// Below this [`ObjectTrackOutcome::in_view_ratio`] the track is `Lost`: such poses were up to
+    /// 27 mm off with 0.4 to 0.5 in the image.
+    pub lost_in_view_ratio: f64,
+    /// Fewer visible samples inside the image than this: `Lost`.
     pub min_samples: usize,
     /// Detection: translation grid step on the support plane (m).
     pub detect_step_m: f64,
@@ -186,6 +194,8 @@ impl Default for ObjectTrackerConfig {
             degraded_inlier_ratio: 0.6,
             degraded_residual_px: 0.5,
             lost_inlier_ratio: 0.35,
+            degraded_in_view_ratio: 0.75,
+            lost_in_view_ratio: 0.5,
             min_samples: 40,
             detect_step_m: 0.004,
             detect_yaw_steps: 24,
@@ -219,11 +229,11 @@ pub struct ObjectTrackOutcome {
     pub camera_se3_object: Isometry3<f64>,
     /// 6×6 covariance `[δp; δθ]` (camera frame, left perturbation).
     pub covariance: Matrix6<f64>,
-    /// Inliers over visible samples.
+    /// Inliers over visible samples inside the image.
     pub inlier_ratio: f64,
     /// Weighted RMS of inlier residuals (px).
     pub residual_px: f64,
-    /// Visible samples in the last pass.
+    /// Visible samples inside the image in the last pass.
     pub n_samples: usize,
     /// Samples with a positive final weight.
     pub n_inliers: usize,
