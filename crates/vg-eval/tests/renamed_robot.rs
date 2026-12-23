@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 use vg_core::{FidelityTier, StereoRigMode};
-use vg_eval::golden::{GoldenHashes, PlatformHashes, ScenarioRun};
+use vg_eval::golden::{GoldenHashes, PlatformHashes, RunHashes, ScenarioRun};
 use vg_eval::{
     ScenarioConfig, ScenarioId, list_scenarios, run_replay_dataset, write_synthetic_replay_dataset,
 };
@@ -156,11 +156,11 @@ fn renamed(folder: &str, edit_urdf: impl Fn(String) -> String) -> Cell {
     Cell::load(&file).expect("the renamed cell is valid")
 }
 
-fn hash(cell: &Cell, cfg: &ScenarioConfig) -> String {
+fn hash(cell: &Cell, cfg: &ScenarioConfig) -> RunHashes {
     let run = ScenarioRun::run(cell, cfg).expect("runs");
     let id = run.log().cell.as_ref();
     assert_eq!(id, Some(cell.id()), "the log names the cell");
-    run.golden_hash().expect("hash")
+    run.golden_hashes().expect("hash")
 }
 
 /// Names of the runs whose hash in `cell` is not that of the built-in cell, which is taken from
@@ -235,14 +235,16 @@ fn the_same_arm_under_other_names_moves_the_same() {
 
 /// A run written as a replay dataset and replayed, each time with the arm of `cell`. The hash of
 /// the log, and the manifest with the poses and joint angles of the frames.
-fn replay(cell: &Cell, folder: &str) -> (String, Value) {
+fn replay(cell: &Cell, folder: &str) -> (RunHashes, Value) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
     let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     cfg.duration_s = 0.4;
     let manifest = write_synthetic_replay_dataset(cell, &dir, &cfg, 6).expect("written");
     let log = run_replay_dataset(cell, &manifest).expect("replayed");
     assert_eq!(log.cell.as_ref(), Some(cell.id()));
-    let hash = ScenarioRun::Log(Box::new(log)).golden_hash().expect("hash");
+    let hash = ScenarioRun::Log(Box::new(log))
+        .golden_hashes()
+        .expect("hash");
     (hash, read_json(&manifest))
 }
 

@@ -1,4 +1,4 @@
-//! Golden-log guard for refactors: compares the hash of every preset's seeded run
+//! Golden-log guard for refactors: compares the two hashes of every preset's seeded run
 //! ([`vg_eval::golden`]) with `tests/golden/log_hashes.json`. A platform without recorded
 //! hashes is skipped with a message.
 //!
@@ -36,7 +36,7 @@ fn hash_all(cell: &Cell) -> PlatformHashes {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&id) = ids.get(i) else { break };
                     let h = ScenarioRun::run(cell, &ScenarioConfig::preset(id))
-                        .and_then(|run| run.golden_hash())
+                        .and_then(|run| run.golden_hashes())
                         .expect("preset runs");
                     out.lock().unwrap().insert(id.slug().to_owned(), h);
                 }
