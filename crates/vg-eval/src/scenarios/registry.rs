@@ -283,7 +283,7 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         category: Showcase,
         title: "E5: Curved Cylindrical Surface Seam",
         description: "3D laser-stripe surface tracking over a R=280 mm curved arch panel with 8 deg roll and sign-continuous normal estimation.",
-        goal: "Follow a seam across a curved, rolled panel with the laser line, keeping distance and orientation to the surface. The surface normal changes continuously along the path, so the robot must keep re-estimating it without the estimate flipping direction. The run fails its tilt limit: the tool turns later than the surface.",
+        goal: "Follow a seam across a curved, rolled panel with the laser line, keeping distance and orientation to the surface. The surface normal changes continuously along the path, so the robot must keep re-estimating it without the estimate flipping direction. The run fails its tilt limit: the tool starts to turn too late and then lags behind the surface.",
         extra_criteria: &[],
         preset: e5::curved_surface_seam,
     },

@@ -499,7 +499,9 @@ vg-cli run e5_laser_calib_mismatch
 The program prints two orientation errors. "Normal error" is the angle between the
 camera's viewing direction and the true surface normal; "yaw" is the rotation about that
 normal, away from the seam direction. All errors are measured at the process point of the
-tool, the place where a torch would work. (Tier B, seeds 501, 502 and 503, one run each.)
+tool: on the declared axis of the camera, at the stand-off of 350 mm. A torch with its tip
+there would show these errors. A torch of another length, or one that is not on the camera
+axis, is not represented. (Tier B, seeds 501, 502 and 503, one run each.)
 
 | Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS | Yaw RMS |
 |---|---:|---:|---:|---:|
@@ -508,11 +510,13 @@ tool, the place where a torch would work. (Tier B, seeds 501, 502 and 503, one r
 | Tilted plane, wrong laser plane | 3.180 mm | **17.996 mm** | 0.20° | **47.97°** |
 
 On the plane the tool holds seam, height and tilt to hundredths of a millimetre and
-of a degree. On the cylinder it holds the seam but not the tilt: the normal is
-estimated from a 14 mm baseline and smoothed, so on a surface whose normal turns
-continuously the estimate lags, and there is no feedforward for it. The tilt reaches
-6.4° and its RMS exceeds the limit of 3.5°, so this run prints `success=false`. Following
-a curved seam is not solved here.
+of a degree. On the cylinder it holds the seam but not the tilt, for two reasons. For the
+first 14 mm the tangent is a guess, so the estimated normal does not change, and the tool,
+which trails the stripe by 18 mm, does not turn for the first second. The tilt grows to
+6.4° there. Later the estimate lags, because it comes from a 14 mm baseline and is
+smoothed, and there is no feedforward for it. This leaves 2.4 to 2.8° at the end of the
+run. The RMS over the run exceeds the limit of 3.5°, so it prints `success=false`.
+Following a curved seam is not solved here.
 
 Where the tilt is measured matters. Against the normal at the surface point nearest to the
 camera, the same run shows only 1.62°. The ratio is
