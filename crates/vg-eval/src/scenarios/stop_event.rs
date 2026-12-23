@@ -119,6 +119,13 @@ impl ScenarioConfig {
                 "The time of the stop is not judged: the frames arrive too late or out of order.",
             );
         }
+        // Between two good frames the robot then waits longer than it may.
+        if delays_s[1] + self.camera_period_s() >= safety.max_stale_s + safety.max_dropout_s {
+            return Err(
+                "The time of the stop is not judged: the camera is so slow that the robot stops \
+                 between two images.",
+            );
+        }
 
         let dt_s = self.dt_s;
         let wait_steps = step_at(safety.max_dropout_s, dt_s);
@@ -448,10 +455,11 @@ mod tests {
     #[test]
     fn an_unknown_time_is_not_a_failure() {
         type Change = fn(&mut TimingPerturbations);
-        let changes: [(&str, Change); 4] = [
+        let changes: [(&str, Change); 5] = [
             ("at random", |t| t.random_dropout_prob = 0.1),
             ("clock", |t| t.clock_offset_s = -0.02),
             ("too late", |t| t.delay_s = 0.24),
+            ("so slow", |t| t.camera_fps = 1.2),
             ("long enough", |t| t.dropout_windows = vec![(0.8, 1.0)]),
         ];
         for (named, change) in changes {
