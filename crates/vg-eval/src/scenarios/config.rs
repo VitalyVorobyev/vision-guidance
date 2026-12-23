@@ -227,7 +227,11 @@ impl AcceptanceGate {
             out.push(format!("Path progress ≥ {} %", fmt_num(100.0 * v)));
         }
         if let Some(v) = self.min_tracking_coverage_pct {
-            out.push(format!("Tracking coverage ≥ {} %", fmt_num(v)));
+            out.push(if v > 0.0 {
+                format!("Tracking coverage ≥ {} %", fmt_num(v))
+            } else {
+                "No tracking coverage required".to_owned()
+            });
         }
         if let Some(v) = self.min_watchdog_evaluated_frac {
             out.push(format!(

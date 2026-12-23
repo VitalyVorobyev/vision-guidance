@@ -357,7 +357,7 @@ This rule was written after the values above were known. It comes from the task 
 - No rig with an error passes because of the rule. The dual rig gives the same verdicts for every error in the table.
 - All 51 combinations of preset and rig keep their verdict: every one starts at height.
 - **The ceiling pair alone does not keep the height during the motion.** It measures the part before the start. While the tool moves, the law holds the height above the assumed table, so the tool sinks by the height of the part. The run fails rightly.
-- Above 50 mm the approach comes close to its limit: its speed is limited, and the tool moves along the contour at the same time.
+- **Limitation:** a correct wrist rig needs 9.2 % of the contour to reach a part raised by 50 mm, close to the limit of 10 %. Higher parts are not tested and may fail. The tool moves along the contour while it rises; an approach segment of its own would remove this.
 
 ### Known defects that the limit shows
 

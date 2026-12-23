@@ -203,10 +203,9 @@ fn a_replay_with_too_few_tracked_frames_fails() {
         replay_with_grey(1, 2, false, own_limit)["summary"]["success"],
         true
     );
-    assert_eq!(
-        replay_with_grey(3, 0, true, gate)["summary"]["success"],
-        true
-    );
+    let log = replay_with_grey(3, 0, true, gate);
+    assert_eq!(log["summary"]["success"], true);
+    assert_eq!(log["config"]["gate"]["min_tracking_coverage_pct"], 85.0);
 }
 
 #[test]
