@@ -575,10 +575,13 @@ fn only_a_long_gap_is_the_event_of_a_stop() {
     let [from_s, to_s] = cfg.stop_window_s().unwrap();
     assert!((from_s - 1.5).abs() < 1e-9 && (to_s - 1.76).abs() < 1e-9);
     cfg.contour.use_delay_filter = true;
+    let blind_s = cfg.contour.safety.max_stale_s + cfg.contour.delay_filter.max_predict_s;
+    assert!((cfg.max_stop_travel_mm().unwrap() - 45.0 * blind_s).abs() < 1e-9);
     let filtered_s = cfg.stop_window_s().unwrap()[1];
     assert!((filtered_s - to_s - cfg.contour.delay_filter.max_predict_s).abs() < 1e-9);
     cfg.timing.dropout_windows.clear();
     assert_eq!(cfg.stop_window_s(), None);
+    assert_eq!(cfg.max_stop_travel_mm(), None);
 }
 
 /// Files from before the reason was named: `false` still means no stop, `true` accepted every

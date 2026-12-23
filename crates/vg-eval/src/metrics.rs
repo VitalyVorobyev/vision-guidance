@@ -110,6 +110,7 @@ struct Event {
     start_s: f64,
     /// Earliest and latest time of the stop (s).
     stop_window_s: [f64; 2],
+    max_stop_travel_mm: f64,
 }
 
 /// Compute independent summary metrics over `steps` of a run without a scenario, such as a
@@ -129,14 +130,14 @@ pub(crate) fn summarize_scenario(
     total_wall_time_ms: f64,
     cfg: &ScenarioConfig,
 ) -> RunSummary {
-    let event =
-        cfg.observation_ends_s()
-            .zip(cfg.stop_window_s())
-            .map(|(start_s, stop_window_s)| Event {
-                start_s,
-                stop_window_s,
-            });
-    summarize(steps, total_wall_time_ms, &cfg.gate, event.as_ref())
+    let event = || {
+        Some(Event {
+            start_s: cfg.observation_ends_s()?,
+            stop_window_s: cfg.stop_window_s()?,
+            max_stop_travel_mm: cfg.max_stop_travel_mm()?,
+        })
+    };
+    summarize(steps, total_wall_time_ms, &cfg.gate, event().as_ref())
 }
 
 fn summarize(
@@ -564,6 +565,12 @@ fn summarize(
             "yaw_before_event_deg",
             yaw_before_event_deg,
             gate.max_yaw_before_event_deg,
+        ),
+        (
+            "stop_travel_mm",
+            stop_travel_mm,
+            // Without a stop there is no way to its end, and the missing stop fails the run.
+            stop.and(event).map(|e| e.max_stop_travel_mm),
         ),
     ] {
         match (value, max) {
@@ -1234,15 +1241,23 @@ mod tests {
     }
 
     /// A run of 2 s that loses the view at 0.8 s, `cross_track_mm(t)` beside its path, and stops
-    /// at `stop_s`. The tool moves 1 mm in each step until 1.0 s.
+    /// at `stop_s`. The tool moves at the commanded 40 mm/s until 0.9 s.
     fn run_with_event(stop_s: f64, cross_track_mm: fn(f64) -> f64) -> RunSummary {
+        run_that_moves_until(0.9, stop_s, cross_track_mm)
+    }
+
+    fn run_that_moves_until(
+        still_s: f64,
+        stop_s: f64,
+        cross_track_mm: fn(f64) -> f64,
+    ) -> RunSummary {
         let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
         assert_eq!(cfg.observation_ends_s(), Some(0.8));
         let mut steps = tracking_steps(200);
         for (i, s) in steps.iter_mut().enumerate() {
             let t = i as f64 * 0.01;
             s.sim_time_s = t;
-            s.true_world_se3_tcp.translation.vector.x = 1e-3 * i.min(100) as f64;
+            s.true_world_se3_tcp.translation.vector.x = 0.04 * t.min(still_s);
             s.error.cross_track_mm = Some(cross_track_mm(t));
             s.error.progress_frac = Some(0.05);
             if t >= stop_s - 1e-9 {
@@ -1291,11 +1306,32 @@ mod tests {
     #[test]
     fn the_way_after_the_event_is_measured_until_standstill() {
         let travel = run_with_event(1.4, |_| 0.0).stop_travel_mm.unwrap();
-        assert!((travel - 20.0).abs() < 1e-9, "{travel}");
+        assert!((travel - 4.0).abs() < 1e-9, "{travel}");
         assert_eq!(run_with_event(9.0, |_| 0.0).stop_travel_mm, None);
         let no_event = summarize_run(&tracking_steps(5), 1.0, &AcceptanceGate::NONE);
         assert_eq!(no_event.stop_travel_mm, None);
         assert_eq!(no_event.cross_track_before_event_mm, None);
+    }
+
+    /// The robot may act on its last frame for 0.25 s, 10 mm at 40 mm/s. One that moves on until
+    /// it stops fails, even though it stops in time and for the right reason.
+    #[test]
+    fn a_tool_that_keeps_moving_without_a_view_fails() {
+        for (still_s, travel_mm, passes) in [
+            (0.8, 0.0, true),
+            (1.04, 9.6, true),
+            (1.06, 10.4, false),
+            (1.4, 24.0, false),
+        ] {
+            let s = run_that_moves_until(still_s, 1.4, |_| 0.0);
+            let travel = s.stop_travel_mm.unwrap();
+            assert!((travel - travel_mm).abs() < 1e-9, "{still_s} s: {travel}");
+            assert_eq!(s.success, passes, "{still_s} s: {:?}", s.failure_reasons);
+            if !passes {
+                let expected = format!("stop_travel_mm {travel_mm:.3} > gate 10.000");
+                assert_eq!(s.failure_reasons, [expected]);
+            }
+        }
     }
 
     /// A run that has to stop is not judged by a height that it had no time to reach. Every other

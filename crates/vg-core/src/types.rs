@@ -1279,8 +1279,7 @@ pub struct RunSummary {
     /// Yaw RMS (deg) over the same time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_before_event_deg: Option<f64>,
-    /// Not limited: length of the way that the tool moved after the observation was taken away
-    /// (mm). Absent when the controller did not stop.
+    /// Length of the way that the tool moved after the observation was taken away (mm). Absent when the controller did not stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_travel_mm: Option<f64>,
     /// Not scored: how far the tool would miss a goal given in coordinates of the part (mm),
