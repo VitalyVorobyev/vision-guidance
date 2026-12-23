@@ -181,9 +181,10 @@ export const api = {
       body: JSON.stringify(req),
     }),
 
-  runLearnedGuidance: (req: RunLearnedGuidanceRequest) =>
+  runLearnedGuidance: (req: RunLearnedGuidanceRequest, signal: AbortSignal) =>
     requestJson<RunResponse>("/api/learned/run-guidance", {
       method: "POST",
+      signal,
       body: JSON.stringify(req),
     }),
 
@@ -197,9 +198,10 @@ export const api = {
     return `/api/learned/l4/images/${encodeURIComponent(file)}`;
   },
 
-  runL4Guidance: (scene_id: string, method: string) =>
+  runL4Guidance: (scene_id: string, method: string, signal: AbortSignal) =>
     requestJson<RunResponse>("/api/learned/l4/run-guidance", {
       method: "POST",
+      signal,
       body: JSON.stringify({ scene_id, method }),
     }),
 

@@ -124,8 +124,11 @@ interface GuidanceState {
   dismissEditorError: () => void;
   /** Run a configuration from the Editor (or, with `source`, again from the Studio). */
   runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
-  /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
-  loadExternalRun: (data: RunResponse) => void;
+  /**
+   * Ask for a run in another way (the Vision Lab) and open it in the Studio. It is the newest run
+   * from the request on: one that is started after it takes its place. Throws why it failed.
+   */
+  runExternal: (request: (signal: AbortSignal) => Promise<RunResponse>) => Promise<void>;
   /** What the page asked for to get the run `runId`, as `nextRun` gives it. See `staleReason`. */
   made: { runId: string; asked: string | ScenarioConfig } | null;
   /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
@@ -839,9 +842,21 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     set(unseen ? { running: false, live: null } : { running: false });
   },
 
-  loadExternalRun: (data) => {
+  runExternal: async (request) => {
     abortLive();
-    latestRun.stop();
+    const signal = latestRun.start();
+    set({ running: true, error: null, playing: false });
+    let data: RunResponse;
+    try {
+      data = await request(signal);
+    } catch (err) {
+      if (signal.aborted) return;
+      // The caller shows the reason where it was asked; the user may have gone to the Studio.
+      const seen = get().workspaceTab === "studio";
+      set({ running: false, error: seen ? { source: "studio", messages: errorMessages(err) } : null });
+      throw err;
+    }
+    if (signal.aborted) return;
     const slug = data.log.scenario_id;
     const meta = get().scenarios.find((d) => d.slug === slug);
     frameScheduler.reset();

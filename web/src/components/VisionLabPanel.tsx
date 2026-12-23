@@ -26,7 +26,7 @@ import type {
 const LIVE_CMD = "VG_ML_DEVICE=mps uv run --project ml --extra learned vg-ml-server";
 
 export function VisionLabPanel() {
-  const loadExternalRun = useGuidanceStore((s) => s.loadExternalRun);
+  const runExternal = useGuidanceStore((s) => s.runExternal);
   const [labMode, setLabMode] = useState<"l1" | "l4">("l1");
 
   const [studies, setStudies] = useState<L1StudyCatalog[]>([]);
@@ -211,8 +211,7 @@ export function VisionLabPanel() {
             scene_id: inspection.scene_id,
             method: method.method,
           };
-      const runResp = await api.runLearnedGuidance(req);
-      loadExternalRun(runResp);
+      await runExternal((signal) => api.runLearnedGuidance(req, signal));
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : String(err));
     } finally {

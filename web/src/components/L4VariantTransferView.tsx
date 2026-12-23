@@ -127,7 +127,7 @@ function DevLayerSweepChart({ points }: { points: L4LayerSweepPoint[] }) {
 }
 
 export function L4VariantTransferView() {
-  const loadExternalRun = useGuidanceStore((s) => s.loadExternalRun);
+  const runExternal = useGuidanceStore((s) => s.runExternal);
 
   const [catalog, setCatalog] = useState<L4StudyCatalog | null>(null);
   const [splitFilter, setSplitFilter] = useState<SplitFilter>("heldout");
@@ -200,8 +200,7 @@ export function L4VariantTransferView() {
     setRunningG6(true);
     setErrMsg(null);
     try {
-      const resp = await api.runL4Guidance(inspection.scene_id, activeRow.method);
-      loadExternalRun(resp);
+      await runExternal((signal) => api.runL4Guidance(inspection.scene_id, activeRow.method, signal));
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : String(e));
     } finally {
