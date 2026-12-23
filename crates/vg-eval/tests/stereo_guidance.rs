@@ -64,11 +64,11 @@ fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
     let log = run_scenario(&cfg).expect("dual stereo elevated contour follow");
     assert!(
         log.summary.success
-            && log.summary.cross_track_rms_mm < 2.0
+            && log.summary.cross_track_rms_mm.unwrap() < 2.0
             && log.summary.standoff_rms_mm.unwrap() < 4.0,
         "dual stereo should track +50 mm elevated contour without table assumption: success={} ct={:.2}mm standoff={:.2}mm failures={:?}",
         log.summary.success,
-        log.summary.cross_track_rms_mm,
+        log.summary.cross_track_rms_mm.unwrap(),
         log.summary.standoff_rms_mm.unwrap(),
         log.summary.failure_reasons
     );
@@ -133,10 +133,13 @@ fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
             .is_some_and(|e| e.kind == RecoveryEventKind::SeamLocked)
     });
     assert!(
-        has_overhead && has_lock && log.summary.success && log.summary.cross_track_rms_mm < 1.0,
+        has_overhead
+            && has_lock
+            && log.summary.success
+            && log.summary.cross_track_rms_mm.unwrap() < 1.0,
         "ceiling stereo should localize +80 mm elevated panel and lock laser seam: overhead={has_overhead} lock={has_lock} success={} ct={:.3}mm",
         log.summary.success,
-        log.summary.cross_track_rms_mm
+        log.summary.cross_track_rms_mm.unwrap()
     );
 }
 
@@ -151,7 +154,7 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
     let s = &log.summary;
     println!(
         "ct={:.4} mm yaw={:.3} deg progress={:.3} coverage={:.1} % reasons={:?}",
-        s.cross_track_rms_mm,
+        s.cross_track_rms_mm.unwrap(),
         s.yaw_rms_deg.unwrap(),
         s.final_progress_frac.unwrap(),
         s.tracking_coverage_pct,

@@ -74,6 +74,7 @@ fn a_clock_offset_acts_on_every_runner() {
                 .unwrap()
                 .summary
                 .cross_track_rms_mm
+                .unwrap()
         };
         let (sync, late) = (rms(0.0), rms(0.030));
         println!("{id:?}: {sync:.4} -> {late:.4} mm");

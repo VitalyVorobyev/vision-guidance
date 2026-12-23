@@ -55,6 +55,15 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   },
 ];
 
+/** Change of an error and whether it is an improvement; a dash if one run did not measure it. */
+function change(delta: number | undefined): Pick<DeltaRow, "delta" | "improved"> {
+  if (delta == null) return { delta: "—", improved: null };
+  return {
+    delta: `${delta >= 0 ? "+" : ""}${delta.toFixed(3)}`,
+    improved: Math.abs(delta) > 1e-4 ? delta < 0 : null,
+  };
+}
+
 /** Mean NEES with the mean a right covariance would give, and the joint coverage of its 95 % region. */
 function uncertaintyText(s: RunSummary): string {
   if (s.nees_mean == null) return "—";
@@ -87,14 +96,14 @@ export function ComparePanel() {
         name: `Baseline (${compareData.baseline.log.scenario_id})`,
         points: compareData.baseline.log.steps.map((s) => ({
           x: s.sim_time_s,
-          y: Math.abs(s.error.cross_track_mm),
+          y: Math.abs(s.error.cross_track_mm ?? NaN),
         })),
       },
       {
         name: `Candidate (${compareData.candidate.log.scenario_id})`,
         points: compareData.candidate.log.steps.map((s) => ({
           x: s.sim_time_s,
-          y: Math.abs(s.error.cross_track_mm),
+          y: Math.abs(s.error.cross_track_mm ?? NaN),
         })),
       },
     ];
@@ -114,28 +123,16 @@ export function ComparePanel() {
       {
         key: "ct_rms",
         metric: "Cross-Track RMS (mm)",
-        baseline: a.cross_track_rms_mm.toFixed(3),
-        candidate: b.cross_track_rms_mm.toFixed(3),
-        delta: `${d.delta_cross_track_rms_mm >= 0 ? "+" : ""}${d.delta_cross_track_rms_mm.toFixed(3)}`,
-        improved:
-          d.delta_cross_track_rms_mm < -1e-4
-            ? true
-            : d.delta_cross_track_rms_mm > 1e-4
-              ? false
-              : null,
+        baseline: a.cross_track_rms_mm?.toFixed(3) ?? "—",
+        candidate: b.cross_track_rms_mm?.toFixed(3) ?? "—",
+        ...change(d.delta_cross_track_rms_mm),
       },
       {
         key: "ct_max",
         metric: "Cross-Track Max (mm)",
-        baseline: a.cross_track_max_mm.toFixed(3),
-        candidate: b.cross_track_max_mm.toFixed(3),
-        delta: `${d.delta_cross_track_max_mm >= 0 ? "+" : ""}${d.delta_cross_track_max_mm.toFixed(3)}`,
-        improved:
-          d.delta_cross_track_max_mm < -1e-4
-            ? true
-            : d.delta_cross_track_max_mm > 1e-4
-              ? false
-              : null,
+        baseline: a.cross_track_max_mm?.toFixed(3) ?? "—",
+        candidate: b.cross_track_max_mm?.toFixed(3) ?? "—",
+        ...change(d.delta_cross_track_max_mm),
       },
       {
         key: "yaw_rms",
@@ -235,7 +232,7 @@ export function ComparePanel() {
             items={[
               {
                 label: "Improvement",
-                value: `${compareData.comparison.cross_track_improvement_factor.toFixed(2)}×`,
+                value: `${compareData.comparison.cross_track_improvement_factor?.toFixed(2) ?? "—"}×`,
               },
               {
                 label: "Baseline Verdict",

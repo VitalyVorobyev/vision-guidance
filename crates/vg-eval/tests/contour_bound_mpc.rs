@@ -18,9 +18,9 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
     let mpc_log = run_scenario(&mpc).unwrap();
     eprintln!(
         "LIT-009 BoundMPC HighSpeed-Kidney: nom_ct={:.3}mm yaw={:.2}deg vs mpc_ct={:.3}mm yaw={:.2}deg",
-        nom_log.summary.cross_track_rms_mm,
+        nom_log.summary.cross_track_rms_mm.unwrap(),
         nom_log.summary.yaw_rms_deg.unwrap(),
-        mpc_log.summary.cross_track_rms_mm,
+        mpc_log.summary.cross_track_rms_mm.unwrap(),
         mpc_log.summary.yaw_rms_deg.unwrap(),
     );
     assert!(
@@ -29,10 +29,10 @@ fn bound_mpc_improves_corner_tracking_and_passes_gate() {
         mpc_log.summary.failure_reasons
     );
     assert!(
-        mpc_log.summary.cross_track_rms_mm < nom_log.summary.cross_track_rms_mm,
+        mpc_log.summary.cross_track_rms_mm.unwrap() < nom_log.summary.cross_track_rms_mm.unwrap(),
         "BoundMPC should reduce high-speed Kidney CT RMS ({:.3} vs {:.3})",
-        mpc_log.summary.cross_track_rms_mm,
-        nom_log.summary.cross_track_rms_mm
+        mpc_log.summary.cross_track_rms_mm.unwrap(),
+        nom_log.summary.cross_track_rms_mm.unwrap()
     );
     assert!(
         mpc_log.summary.yaw_rms_deg.unwrap() < nom_log.summary.yaw_rms_deg.unwrap(),

@@ -194,8 +194,8 @@ fn g1_same_seed_reproduces_exactly_and_all_laws_share_the_draw() {
                 assert_eq!(qa.to_bits(), qb.to_bits());
             }
             assert_eq!(
-                sa.error.pose_pos_mm.to_bits(),
-                sb.error.pose_pos_mm.to_bits()
+                sa.error.pose_pos_mm.unwrap().to_bits(),
+                sb.error.pose_pos_mm.unwrap().to_bits()
             );
         }
 
@@ -203,8 +203,8 @@ fn g1_same_seed_reproduces_exactly_and_all_laws_share_the_draw() {
         let c = run(id, GuidanceLawKind::LookThenMove, false);
         assert_eq!(a.report.draw, c.report.draw);
         assert_eq!(
-            a.log.steps[0].error.pose_pos_mm.to_bits(),
-            c.log.steps[0].error.pose_pos_mm.to_bits()
+            a.log.steps[0].error.pose_pos_mm.unwrap().to_bits(),
+            c.log.steps[0].error.pose_pos_mm.unwrap().to_bits()
         );
         assert_eq!(a.report.detection.first, c.report.detection.first);
 

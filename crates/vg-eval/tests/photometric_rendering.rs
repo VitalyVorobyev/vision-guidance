@@ -9,7 +9,7 @@ fn photometric_metallic_glare_and_cross_polarized_are_deterministic_and_safe() {
     let log_a = run_scenario(&cfg_unpol).expect("run unpolarized scenario");
     let log_b = run_scenario(&cfg_unpol).expect("repeat unpolarized scenario");
     assert_eq!(log_a.steps.len(), log_b.steps.len());
-    assert!(log_a.summary.cross_track_rms_mm.is_finite());
+    assert!(log_a.summary.cross_track_rms_mm.unwrap().is_finite());
 
     let cfg_cross = ScenarioConfig::preset(ScenarioId::E4PhotometricCrossPolarized);
     let log_cross = run_scenario(&cfg_cross).expect("run cross-polarized scenario");
@@ -24,9 +24,10 @@ fn photometric_metallic_glare_and_cross_polarized_are_deterministic_and_safe() {
         log_cross.summary.tracking_coverage_pct
     );
     assert!(
-        log_cross.summary.cross_track_rms_mm < log_a.summary.cross_track_rms_mm * 0.5,
+        log_cross.summary.cross_track_rms_mm.unwrap()
+            < log_a.summary.cross_track_rms_mm.unwrap() * 0.5,
         "expected cross-polarization to sharply improve RMS ({} vs unpol {})",
-        log_cross.summary.cross_track_rms_mm,
-        log_a.summary.cross_track_rms_mm
+        log_cross.summary.cross_track_rms_mm.unwrap(),
+        log_a.summary.cross_track_rms_mm.unwrap()
     );
 }

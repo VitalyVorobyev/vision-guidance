@@ -26,10 +26,10 @@ pub fn run(args: SweepArgs) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for p in run_sweep(&cfg, &values)? {
         println!(
-            "delay_ms={:<6.1} rms={:.4}mm max={:.4}mm yaw_rms={} wall={:.2}ms success={}",
+            "delay_ms={:<6.1} rms={} max={} yaw_rms={} wall={:.2}ms success={}",
             p.param_value,
-            p.cross_track_rms_mm,
-            p.cross_track_max_mm,
+            measured(p.cross_track_rms_mm, 4, "mm"),
+            measured(p.cross_track_max_mm, 4, "mm"),
             measured(p.yaw_rms_deg, 4, "deg"),
             p.wall_time_ms,
             p.success

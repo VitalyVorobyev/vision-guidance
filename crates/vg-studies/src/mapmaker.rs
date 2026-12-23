@@ -411,15 +411,15 @@ mod tests {
         assert!(!rep_a.findings.is_empty());
 
         let mut mutated = base_log;
-        mutated.summary.cross_track_rms_mm = 9999.0;
+        mutated.summary.cross_track_rms_mm = Some(9999.0);
         mutated.summary.yaw_rms_deg = Some(8888.0);
         mutated.summary.nees_mean = Some(7777.0);
         for st in &mut mutated.steps {
             st.true_world_se3_tcp.translation.vector.x += 42.0;
             st.true_world_se3_cam.translation.vector.y -= 17.0;
             st.true_world_se3_object.translation.vector.z += 9.0;
-            st.error.cross_track_mm = 123.45;
-            st.error.pose_pos_mm = 456.78;
+            st.error.cross_track_mm = Some(123.45);
+            st.error.pose_pos_mm = Some(456.78);
             st.nees = Some(999.0);
             st.observation.perception_lat_err_mm = Some(55.0);
             st.observation.perception_yaw_err_deg = Some(33.0);

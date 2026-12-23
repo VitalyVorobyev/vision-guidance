@@ -14,12 +14,15 @@ fn assert_sink_is_passive(id: ScenarioId, duration_s: f64) -> Vec<CapturedEihFra
     assert_eq!(plain.steps.len(), observed.steps.len());
     for (a, b) in plain.steps.iter().zip(&observed.steps) {
         assert_eq!(a.q, b.q, "joint trajectory changed at step {}", a.step);
-        assert_eq!(a.error.cross_track_mm, b.error.cross_track_mm);
+        assert_eq!(
+            a.error.cross_track_mm.unwrap(),
+            b.error.cross_track_mm.unwrap()
+        );
         assert_eq!(a.command.joint_vel_rad_s, b.command.joint_vel_rad_s);
     }
     assert_eq!(
-        plain.summary.cross_track_rms_mm,
-        observed.summary.cross_track_rms_mm
+        plain.summary.cross_track_rms_mm.unwrap(),
+        observed.summary.cross_track_rms_mm.unwrap()
     );
     frames
 }

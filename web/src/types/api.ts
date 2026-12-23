@@ -316,13 +316,15 @@ export interface OverlaySnapshot2D {
 export type NeesScale = "half_chi2_dof2" | "chi2_dof6";
 
 export interface TaskError {
-  cross_track_mm: number;
+  /** Absent on a frame of a replayed dataset in which nothing was tracked. */
+  cross_track_mm?: number;
   along_track_mm: number;
   /** Absent in the replay of a dataset, which does not measure it. */
   standoff_mm?: number;
   /** Rotation about the path normal (deg); absent for tasks without a path. */
   yaw_deg?: number;
-  pose_pos_mm: number;
+  /** Absent in the replay of a dataset, which does not measure it. */
+  pose_pos_mm?: number;
   /** Absent in the replay of a dataset, which does not measure it. */
   pose_rot_deg?: number;
   /** Share of the task completed; absent for tasks without an end. */
@@ -570,9 +572,10 @@ export interface RunSummary {
   total_steps: number;
   total_sim_time_s: number;
   total_wall_time_ms: number;
-  cross_track_rms_mm: number;
-  cross_track_p95_mm: number;
-  cross_track_max_mm: number;
+  /** Cross-track values are absent when no step measured the error. */
+  cross_track_rms_mm?: number;
+  cross_track_p95_mm?: number;
+  cross_track_max_mm?: number;
   yaw_rms_deg?: number;
   yaw_p95_deg?: number;
   yaw_max_deg?: number;
@@ -1257,10 +1260,10 @@ export interface RobotInfo {
 export interface ComparisonReport {
   baseline_id: string;
   candidate_id: string;
-  delta_cross_track_rms_mm: number;
-  delta_cross_track_max_mm: number;
+  delta_cross_track_rms_mm?: number;
+  delta_cross_track_max_mm?: number;
   delta_yaw_rms_deg?: number;
-  cross_track_improvement_factor: number;
+  cross_track_improvement_factor?: number;
 }
 
 export interface CompareResponse {
@@ -1272,8 +1275,8 @@ export interface CompareResponse {
 export interface SweepPoint {
   param_name: string;
   param_value: number;
-  cross_track_rms_mm: number;
-  cross_track_max_mm: number;
+  cross_track_rms_mm?: number;
+  cross_track_max_mm?: number;
   yaw_rms_deg?: number;
   success: boolean;
   wall_time_ms: number;

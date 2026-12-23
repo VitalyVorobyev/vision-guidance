@@ -395,7 +395,7 @@ function Plots({ run }: { run: RunResponse }) {
   const model = useMemo(() => {
     const t = steps.map((s) => s.sim_time_s);
     const hasSigma = steps.some((s) => s.observation.sigma_lat_mm != null);
-    const crossTrue = steps.map((s) => s.error.cross_track_mm);
+    const crossTrue = steps.map((s) => s.error.cross_track_mm ?? NaN);
     const standoff = steps.map((s) => s.error.standoff_mm ?? NaN);
     const est = steps.map((s) => s.observation.observed_lateral_mm ?? NaN);
     const two = steps.map((s) =>
@@ -536,7 +536,7 @@ function Plots({ run }: { run: RunResponse }) {
               title="Position error to goal"
               unit="mm, log scale"
               caption="Distance of the camera from the goal pose. Good: falls steadily and stays under the dashed tolerance line."
-              series={poseSeries("Position error", steps.map((s) => s.error.pose_pos_mm))}
+              series={poseSeries("Position error", steps.map((s) => s.error.pose_pos_mm ?? NaN))}
               refs={[{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }]}
               readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_pos_mm, 2) }]}
               logY

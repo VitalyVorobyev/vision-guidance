@@ -12,9 +12,9 @@ fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
 
     eprintln!(
         "E3 const vel: EKF ct_rms={:.3}mm yaw={:.2}deg | No-EKF ct_rms={:.3}mm yaw={:.2}deg",
-        with_ekf.summary.cross_track_rms_mm,
+        with_ekf.summary.cross_track_rms_mm.unwrap(),
         with_ekf.summary.yaw_rms_deg.unwrap(),
-        without_ekf.summary.cross_track_rms_mm,
+        without_ekf.summary.cross_track_rms_mm.unwrap(),
         without_ekf.summary.yaw_rms_deg.unwrap(),
     );
 
@@ -24,16 +24,17 @@ fn ekf_reduces_dynamic_tracking_error_and_handles_sinusoidal_motion() {
         with_ekf.summary.failure_reasons
     );
     assert!(
-        with_ekf.summary.cross_track_rms_mm * 1.4 <= without_ekf.summary.cross_track_rms_mm,
+        with_ekf.summary.cross_track_rms_mm.unwrap() * 1.4
+            <= without_ekf.summary.cross_track_rms_mm.unwrap(),
         "expected EKF ({:.3}) to substantially beat non-EKF ({:.3})",
-        with_ekf.summary.cross_track_rms_mm,
-        without_ekf.summary.cross_track_rms_mm
+        with_ekf.summary.cross_track_rms_mm.unwrap(),
+        without_ekf.summary.cross_track_rms_mm.unwrap()
     );
 
     let sin_log = run_scenario(&ScenarioConfig::preset(ScenarioId::E3DynamicSinusoidal)).unwrap();
     eprintln!(
         "E3 sinusoidal: ct_rms={:.3}mm yaw={:.2}deg success={}",
-        sin_log.summary.cross_track_rms_mm,
+        sin_log.summary.cross_track_rms_mm.unwrap(),
         sin_log.summary.yaw_rms_deg.unwrap(),
         sin_log.summary.success
     );
@@ -63,7 +64,7 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
     let accepted = accepted_times.len();
     eprintln!(
         "E3 recovery: ct_rms={:.3}mm recoveries={} accepted_tier3={} ({:?}) mean_ttr={:?} success={}",
-        rec.summary.cross_track_rms_mm,
+        rec.summary.cross_track_rms_mm.unwrap(),
         rec.summary.recovery_count,
         accepted,
         accepted_times,
@@ -82,7 +83,7 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
     assert!(!post_steps.is_empty());
     let post_ct_rms = (post_steps
         .iter()
-        .map(|s| s.error.cross_track_mm * s.error.cross_track_mm)
+        .map(|s| s.error.cross_track_mm.unwrap() * s.error.cross_track_mm.unwrap())
         .sum::<f64>()
         / post_steps.len() as f64)
         .sqrt();
@@ -126,7 +127,7 @@ fn multirate_shapematcher_recovers_after_occlusion_and_rejects_false_proposals()
         "E3 false proposal rejection: false_rec={} rejected={} ct_rms={:.3}mm success={}",
         false_rej.summary.false_recovery_count,
         rejected,
-        false_rej.summary.cross_track_rms_mm,
+        false_rej.summary.cross_track_rms_mm.unwrap(),
         false_rej.summary.success
     );
     assert_eq!(false_rej.summary.false_recovery_count, 0);
@@ -162,7 +163,9 @@ fn clock_sync_error_is_deterministic_and_affects_moving_tracking() {
     let log_b = run_scenario(&base).unwrap();
     assert_eq!(log_a.steps.len(), log_b.steps.len());
     assert!(
-        (log_a.summary.cross_track_rms_mm - log_b.summary.cross_track_rms_mm).abs() < 1e-12,
+        (log_a.summary.cross_track_rms_mm.unwrap() - log_b.summary.cross_track_rms_mm.unwrap())
+            .abs()
+            < 1e-12,
         "zero clock skew must be bit-identical across deterministic runs"
     );
 
@@ -170,10 +173,13 @@ fn clock_sync_error_is_deterministic_and_affects_moving_tracking() {
     skewed.timing.clock_offset_s = 0.030;
     skewed.timing.clock_drift_ppm = 2500.0;
     let log_skew = run_scenario(&skewed).unwrap();
-    let diff = (log_skew.summary.cross_track_rms_mm - log_a.summary.cross_track_rms_mm).abs();
+    let diff = (log_skew.summary.cross_track_rms_mm.unwrap()
+        - log_a.summary.cross_track_rms_mm.unwrap())
+    .abs();
     eprintln!(
         "F10 clock skew effect on E3 CV: nominal_ct={:.4}mm skewed_ct={:.4}mm (delta={diff:.4}mm)",
-        log_a.summary.cross_track_rms_mm, log_skew.summary.cross_track_rms_mm
+        log_a.summary.cross_track_rms_mm.unwrap(),
+        log_skew.summary.cross_track_rms_mm.unwrap()
     );
     assert!(
         diff > 1e-3,

@@ -703,8 +703,10 @@ impl NeesScale {
 /// Task-level ground-truth errors computed independently by `vg-eval`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskError {
-    /// Signed lateral cross-track error in object/path frame (mm).
-    pub cross_track_mm: f64,
+    /// Signed lateral cross-track error in object/path frame (mm). Absent on a frame of a
+    /// replayed dataset without object truth in which nothing was tracked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_mm: Option<f64>,
     /// Signed longitudinal along-track progress error (mm).
     pub along_track_mm: f64,
     /// Signed stand-off distance error relative to desired working distance (mm). Absent in the
@@ -715,8 +717,10 @@ pub struct TaskError {
     /// a full orientation error is in [`Self::pose_rot_deg`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_deg: Option<f64>,
-    /// Euclidean 3D position error to desired pose (mm).
-    pub pose_pos_mm: f64,
+    /// Euclidean 3D position error to desired pose (mm). Absent in the replay of a dataset, which
+    /// measures only the cross-track part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_pos_mm: Option<f64>,
     /// Geodesic SO(3) orientation error (deg). Absent in the replay of a dataset, which does not
     /// measure it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1165,12 +1169,15 @@ pub struct RunSummary {
     pub total_sim_time_s: f64,
     /// Total host wall-clock runtime (milliseconds).
     pub total_wall_time_ms: f64,
-    /// Cross-track RMS error (mm).
-    pub cross_track_rms_mm: f64,
+    /// Cross-track RMS error (mm). Absent when no step measured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_rms_mm: Option<f64>,
     /// 95th-percentile absolute cross-track error (mm).
-    pub cross_track_p95_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_p95_mm: Option<f64>,
     /// Maximum absolute cross-track error (mm).
-    pub cross_track_max_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_max_mm: Option<f64>,
     /// Planar yaw RMS error (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_rms_deg: Option<f64>,
@@ -1418,9 +1425,9 @@ mod tests {
                 total_steps: 1,
                 total_sim_time_s: 0.01,
                 total_wall_time_ms: 0.2,
-                cross_track_rms_mm: 0.0,
-                cross_track_p95_mm: 0.0,
-                cross_track_max_mm: 0.0,
+                cross_track_rms_mm: Some(0.0),
+                cross_track_p95_mm: Some(0.0),
+                cross_track_max_mm: Some(0.0),
                 yaw_rms_deg: Some(0.0),
                 yaw_p95_deg: Some(0.0),
                 yaw_max_deg: Some(0.0),

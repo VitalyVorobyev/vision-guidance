@@ -5,7 +5,7 @@ use clap::Args;
 use vg_eval::{ScenarioConfig, ScenarioId, ScenarioOverrides, compare_logs, run_scenario};
 
 use crate::args::{ControllerArg, parse_scenario};
-use crate::print::print_summary;
+use crate::print::{measured, print_summary};
 
 #[derive(Args, Debug)]
 pub struct CompareArgs {
@@ -35,9 +35,10 @@ pub fn run(args: CompareArgs) -> Result<()> {
     println!("--- Candidate ---");
     print_summary(&cand_log);
     println!(
-        "Delta: cross_track_rms={:+.4}mm ({:.2}x improvement), yaw_rms={}",
-        cmp.delta_cross_track_rms_mm,
-        cmp.cross_track_improvement_factor,
+        "Delta: cross_track_rms={} ({} improvement), yaw_rms={}",
+        cmp.delta_cross_track_rms_mm
+            .map_or_else(|| "-".to_owned(), |d| format!("{d:+.4}mm")),
+        measured(cmp.cross_track_improvement_factor, 2, "x"),
         cmp.delta_yaw_rms_deg
             .map_or_else(|| "-".to_owned(), |d| format!("{d:+.4}deg"))
     );

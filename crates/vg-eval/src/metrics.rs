@@ -135,16 +135,19 @@ pub fn summarize_run(
         None => steps,
     };
 
-    let cross_tracks: Vec<f64> = eval_steps.iter().map(|s| s.error.cross_track_mm).collect();
+    let cross_tracks: Vec<f64> = eval_steps
+        .iter()
+        .filter_map(|s| s.error.cross_track_mm)
+        .collect();
     let yaws: Vec<f64> = eval_steps.iter().filter_map(|s| s.error.yaw_deg).collect();
     let standoffs: Vec<f64> = eval_steps
         .iter()
         .filter_map(|s| s.error.standoff_mm)
         .collect();
 
-    let cross_track_rms_mm = rms(&cross_tracks);
-    let cross_track_p95_mm = percentile_abs(&cross_tracks, 0.95);
-    let cross_track_max_mm = max_abs(&cross_tracks);
+    let cross_track_rms_mm = measured_rms(&cross_tracks);
+    let cross_track_p95_mm = cross_track_rms_mm.map(|_| percentile_abs(&cross_tracks, 0.95));
+    let cross_track_max_mm = cross_track_rms_mm.map(|_| max_abs(&cross_tracks));
 
     let yaw_rms_deg = measured_rms(&yaws);
     let yaw_p95_deg = yaw_rms_deg.map(|_| percentile_abs(&yaws, 0.95));
@@ -162,10 +165,10 @@ pub fn summarize_run(
     for i in (0..total_steps).rev() {
         let e = &steps[i].error;
         let normal_ok = steps[i].laser.normal_err_deg.is_none_or(|a| a <= 1.0);
-        if e.cross_track_mm.abs() <= 1.0
+        if e.cross_track_mm.is_some_and(|ct| ct.abs() <= 1.0)
             && e.yaw_deg.is_none_or(|a| a.abs() <= 1.0)
             && normal_ok
-            && e.pose_pos_mm <= 1.0
+            && e.pose_pos_mm.is_none_or(|d| d <= 1.0)
         {
             settled_idx = Some(i);
         } else {
@@ -176,12 +179,12 @@ pub fn summarize_run(
 
     // Overshoot: max negative-crossing or post-first-crossing peak of cross_track_mm if sign flips.
     let initial_sign = steps
-        .first()
-        .map_or(0.0, |s| s.error.cross_track_mm.signum());
+        .iter()
+        .find_map(|s| s.error.cross_track_mm)
+        .map_or(0.0, f64::signum);
     let mut crossed = false;
     let mut overshoot_mm = 0.0_f64;
-    for s in steps {
-        let ct = s.error.cross_track_mm;
+    for ct in steps.iter().filter_map(|s| s.error.cross_track_mm) {
         if initial_sign != 0.0 && ct * initial_sign < 0.0 {
             crossed = true;
         }
@@ -439,7 +442,7 @@ pub fn summarize_run(
         failure_reasons.push("the run recorded no step".to_owned());
     }
     for (name, v) in [
-        ("cross_track_rms_mm", cross_track_rms_mm),
+        ("cross_track_rms_mm", cross_track_rms_mm.unwrap_or(0.0)),
         ("yaw_rms_deg", yaw_rms_deg.unwrap_or(0.0)),
         ("normal_rms_deg", normal_rms_deg.unwrap_or(0.0)),
         ("standoff_rms_mm", standoff_rms_mm.unwrap_or(0.0)),
@@ -451,23 +454,14 @@ pub fn summarize_run(
     if is_acquisition_run && lock_idx.is_none() && !gate.expect_stopped {
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
-    if let Some(max_ct) = gate.max_cross_track_rms_mm
-        && exceeds(cross_track_rms_mm, max_ct)
-    {
-        failure_reasons.push(format!(
-            "cross_track_rms_mm {cross_track_rms_mm:.3} > gate {max_ct:.3}"
-        ));
-    }
-    if let Some(max_pos) = gate.max_final_pos_mm
-        && let Some(last) = steps.last()
-        && exceeds(last.error.pose_pos_mm, max_pos)
-    {
-        failure_reasons.push(format!(
-            "final pose_pos_mm {:.3} > gate {max_pos:.3}",
-            last.error.pose_pos_mm
-        ));
-    }
+    let final_pos_mm = steps.last().and_then(|s| s.error.pose_pos_mm);
     for (name, value, max) in [
+        (
+            "cross_track_rms_mm",
+            cross_track_rms_mm,
+            gate.max_cross_track_rms_mm,
+        ),
+        ("final pose_pos_mm", final_pos_mm, gate.max_final_pos_mm),
         ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
         ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
         ("standoff_rms_mm", standoff_rms_mm, gate.max_standoff_rms_mm),
@@ -637,37 +631,38 @@ pub struct ComparisonReport {
     /// Candidate scenario ID.
     pub candidate_id: String,
     /// Cross-track RMS delta (`candidate - baseline`, negative = improvement).
-    pub delta_cross_track_rms_mm: f64,
+    /// Absent when one of the runs has no cross-track error, as are the next one and the ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_cross_track_rms_mm: Option<f64>,
     /// Cross-track max delta (`candidate - baseline`).
-    pub delta_cross_track_max_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_cross_track_max_mm: Option<f64>,
     /// Yaw RMS delta (`candidate - baseline`), when both runs have a yaw error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta_yaw_rms_deg: Option<f64>,
     /// Ratio `baseline.cross_track_rms_mm / candidate.cross_track_rms_mm`.
-    pub cross_track_improvement_factor: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_improvement_factor: Option<f64>,
 }
 
 /// Compare two completed [`ExperimentLog`] runs.
 #[must_use]
 pub fn compare_logs(baseline: &ExperimentLog, candidate: &ExperimentLog) -> ComparisonReport {
-    let base_rms = baseline.summary.cross_track_rms_mm;
-    let cand_rms = candidate.summary.cross_track_rms_mm;
+    let (base, cand) = (&baseline.summary, &candidate.summary);
+    let rms = cand.cross_track_rms_mm.zip(base.cross_track_rms_mm);
+    let max = cand.cross_track_max_mm.zip(base.cross_track_max_mm);
     ComparisonReport {
         baseline_id: baseline.scenario_id.clone(),
         candidate_id: candidate.scenario_id.clone(),
-        delta_cross_track_rms_mm: cand_rms - base_rms,
-        delta_cross_track_max_mm: candidate.summary.cross_track_max_mm
-            - baseline.summary.cross_track_max_mm,
+        delta_cross_track_rms_mm: rms.map(|(cand, base)| cand - base),
+        delta_cross_track_max_mm: max.map(|(cand, base)| cand - base),
         delta_yaw_rms_deg: candidate
             .summary
             .yaw_rms_deg
             .zip(baseline.summary.yaw_rms_deg)
             .map(|(cand, base)| cand - base),
-        cross_track_improvement_factor: if cand_rms > 1e-9 {
-            base_rms / cand_rms
-        } else {
-            1.0
-        },
+        cross_track_improvement_factor: rms
+            .map(|(cand, base)| if cand > 1e-9 { base / cand } else { 1.0 }),
     }
 }
 
@@ -679,9 +674,11 @@ pub struct SweepPoint {
     /// Parameter value.
     pub param_value: f64,
     /// Cross-track RMS error (mm).
-    pub cross_track_rms_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_rms_mm: Option<f64>,
     /// Cross-track max error (mm).
-    pub cross_track_max_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_max_mm: Option<f64>,
     /// Yaw RMS error (deg), when the run has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_rms_deg: Option<f64>,
@@ -746,6 +743,8 @@ mod tests {
             manipulability: 0.05,
             min_joint_margin_rad: 1.0,
             error: TaskError {
+                cross_track_mm: Some(0.0),
+                pose_pos_mm: Some(0.0),
                 yaw_deg: Some(0.0),
                 ..TaskError::default()
             },
@@ -932,7 +931,7 @@ mod tests {
         let gate = AcceptanceGate::default();
         let mut steps = tracking_steps(5);
         assert!(summarize_run(&steps, 1.0, &gate).success);
-        steps[2].error.cross_track_mm = f64::NAN;
+        steps[2].error.cross_track_mm = Some(f64::NAN);
         let s = summarize_run(&steps, 1.0, &gate);
         assert!(!s.success, "NaN cross-track must fail: {s:?}");
         assert!(!summarize_run(&[], 1.0, &gate).success, "no step must fail");

@@ -62,10 +62,10 @@ pub fn print_summary(log: &ExperimentLog) {
         s.success
     );
     println!(
-        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={} max={} | standoff_rms={}",
-        s.cross_track_rms_mm,
-        s.cross_track_p95_mm,
-        s.cross_track_max_mm,
+        "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={}",
+        measured(s.cross_track_rms_mm, 4, "mm"),
+        measured(s.cross_track_p95_mm, 4, "mm"),
+        measured(s.cross_track_max_mm, 4, "mm"),
         measured(s.yaw_rms_deg, 4, "deg"),
         measured(s.yaw_max_deg, 4, "deg"),
         measured(s.standoff_rms_mm, 4, "mm")
@@ -77,7 +77,7 @@ pub fn print_summary(log: &ExperimentLog) {
         );
     }
     println!(
-        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={:.4}mm",
+        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={}",
         s.tracking_coverage_pct,
         s.lost_steps,
         s.hold_fraction,
@@ -85,7 +85,11 @@ pub fn print_summary(log: &ExperimentLog) {
         s.mean_latency_ms,
         s.min_manipulability,
         s.saturation_fraction * 100.0,
-        log.steps.last().map_or(0.0, |st| st.error.pose_pos_mm)
+        measured(
+            log.steps.last().and_then(|st| st.error.pose_pos_mm),
+            4,
+            "mm"
+        )
     );
     if s.uncertainty_frame_count > 0
         && let Some(nees) = s.nees_mean

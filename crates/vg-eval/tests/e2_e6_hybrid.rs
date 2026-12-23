@@ -38,12 +38,13 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
     assert!(
         rigid.summary.success,
         "E6 moved-part acquisition failed: rms={:.3}mm reasons={:?}",
-        rigid.summary.cross_track_rms_mm, rigid.summary.failure_reasons
+        rigid.summary.cross_track_rms_mm.unwrap(),
+        rigid.summary.failure_reasons
     );
     assert!(
-        rigid.summary.cross_track_rms_mm <= 0.55,
+        rigid.summary.cross_track_rms_mm.unwrap() <= 0.55,
         "E6 moved-part RMS too high: {:.3}mm",
-        rigid.summary.cross_track_rms_mm
+        rigid.summary.cross_track_rms_mm.unwrap()
     );
     let provenance = rigid
         .summary
@@ -62,7 +63,8 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
     assert!(
         variant.summary.success,
         "E6 scaled-part acquisition failed: rms={:.3}mm reasons={:?}",
-        variant.summary.cross_track_rms_mm, variant.summary.failure_reasons
+        variant.summary.cross_track_rms_mm.unwrap(),
+        variant.summary.failure_reasons
     );
     // The frozen fixture is the same simulated prior stored on disk and says so.
     let frozen_provenance = variant.summary.prior_provenance.as_deref().unwrap_or("");
@@ -71,9 +73,9 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
         "frozen fixture must be labelled as simulation, got `{frozen_provenance}`"
     );
     assert!(
-        variant.summary.cross_track_rms_mm <= 0.60,
+        variant.summary.cross_track_rms_mm.unwrap() <= 0.60,
         "E6 scaled-part RMS too high: {:.3}mm",
-        variant.summary.cross_track_rms_mm
+        variant.summary.cross_track_rms_mm.unwrap()
     );
 
     // Deterministic replay check on FrozenJsonPrior mode.
@@ -85,8 +87,8 @@ fn e6_prior_guided_acquisition_handles_moved_and_scaled_part() {
     let frozen_a = run_scenario(&cfg2).expect("frozen a");
     let frozen_b = run_scenario(&cfg2).expect("frozen b");
     assert_eq!(
-        frozen_a.summary.cross_track_rms_mm.to_bits(),
-        frozen_b.summary.cross_track_rms_mm.to_bits()
+        frozen_a.summary.cross_track_rms_mm.unwrap().to_bits(),
+        frozen_b.summary.cross_track_rms_mm.unwrap().to_bits()
     );
     assert_eq!(
         frozen_a.summary.prior_provenance,

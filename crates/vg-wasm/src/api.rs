@@ -200,7 +200,7 @@ fn reduce_run(outcome: PoseReachOutcome) -> PoseReachRun {
         lateral_err_mm: log
             .steps
             .iter()
-            .map(|s| [s.error.along_track_mm, s.error.cross_track_mm])
+            .filter_map(|s| Some([s.error.along_track_mm, s.error.cross_track_mm?]))
             .collect(),
         time_s: report.time_s,
         pos_err_mm: report.pos_err_mm,

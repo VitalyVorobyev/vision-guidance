@@ -166,12 +166,13 @@ impl LoopMode for ObjectFollowMode<'_> {
             }
         }
         self.follow_cam_mm.push(cam_mm);
+        let pos_mm = d_goal.norm() * 1e3;
         let error = TaskError {
-            cross_track_mm: d_goal.y * 1e3,
+            cross_track_mm: Some(d_goal.y * 1e3),
             along_track_mm: d_goal.x * 1e3,
             standoff_mm: Some(d_goal.z * 1e3),
             yaw_deg: None,
-            pose_pos_mm: d_goal.norm() * 1e3,
+            pose_pos_mm: Some(pos_mm),
             pose_rot_deg: Some(rot_deg),
             progress_frac: None,
         };
@@ -241,7 +242,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 .map(|o| o.residual_px),
             object_in_view: in_view,
             scene: self.scene.as_mut().and_then(|sc| sc.record.take()),
-            static_view: self.static_step(k, s, &info, error.pose_pos_mm, rot_deg, locked),
+            static_view: self.static_step(k, s, &info, pos_mm, rot_deg, locked),
             ..ObjectPoseStep::default()
         };
         if let Some(u) = info.update {
@@ -288,7 +289,7 @@ impl LoopMode for ObjectFollowMode<'_> {
                 continue;
             }
             cp.push(*cam_mm);
-            fp.push(st.error.pose_pos_mm);
+            fp.extend(st.error.pose_pos_mm);
             fr.extend(st.error.pose_rot_deg);
             if let Some(op) = &st.object_pose
                 && let (Some(a), Some(b)) = (op.est_pos_err_mm, op.est_rot_err_deg)
@@ -345,7 +346,7 @@ impl LoopMode for ObjectFollowMode<'_> {
             stopped: self.stopped,
             failure_reasons: Vec::new(),
             time_s: steps.iter().map(|s| s.sim_time_s).collect(),
-            follow_pos_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
+            follow_pos_mm: steps.iter().filter_map(|s| s.error.pose_pos_mm).collect(),
             follow_rot_deg: steps.iter().filter_map(|s| s.error.pose_rot_deg).collect(),
             est_pos_mm: steps
                 .iter()
