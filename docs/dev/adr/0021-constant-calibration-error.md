@@ -44,6 +44,8 @@ A calibration often holds a parameter fixed, such as `k3`. Its uncertainty is th
 - **Checked against the simulated truth.** A parameter that counts as exact, from the list or by a stated zero, must not have a simulated error. The same holds for the robot.
 - The cell file carries the list as the optional field `uncertainty.assumed_exact`.
 
+The height of the table has a sigma, but no source yet: `Σ_abs` neither contains it nor reports it as missing (`F51`, step 5).
+
 The frame of a camera rig is defined by its first camera. That camera's rig pose is exact by definition and needs no entry.
 
 ## What each path does
