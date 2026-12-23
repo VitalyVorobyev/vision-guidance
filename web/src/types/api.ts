@@ -591,6 +591,8 @@ export interface RunSummary {
   normal_rms_deg?: number;
   /** Absent when no step measured the stand-off. */
   standoff_rms_mm?: number;
+  /** Signed stand-off error of the last step (mm). */
+  final_standoff_mm?: number;
   settling_time_s: number | null;
   overshoot_mm: number;
   saturation_fraction: number;
@@ -598,8 +600,8 @@ export interface RunSummary {
   min_joint_margin_rad: number;
   tracking_coverage_pct: number;
   lost_steps: number;
-  mean_latency_ms: number;
-  p95_latency_ms: number;
+  mean_latency_ms?: number;
+  p95_latency_ms?: number;
   final_progress_frac?: number;
   control_jerk_rms_rad_s3?: number;
   /** RMS of planar TCP speed minus the logged commanded speed, which on a joint-limited step is
@@ -908,7 +910,7 @@ export interface StaticGuideReport {
   captures_after_lock: number;
   /** Of those, captures the robot made blind. */
   blind_after_lock: number;
-  blind_fraction: number;
+  blind_fraction?: number;
   /** The last capture was blind by the tracker's own verdict (predicted mask). */
   hidden_at_end: boolean;
   /** Truth: captures after lock-on on which the true robot hid the part (zero margin). */
@@ -1486,6 +1488,7 @@ export interface AcceptanceGate {
   expect_stopped: boolean;
   /** Minimum fraction of the path covered by the end of the run. */
   min_progress_frac?: number | null;
+  min_tracking_coverage_pct?: number | null;
   /** Minimum fraction of the cross-sensor watchdog's readings that it could judge. */
   min_watchdog_evaluated_frac?: number | null;
   /** Require the laser watchdog or the stereo pitch check to report a calibration fault. */

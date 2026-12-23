@@ -96,11 +96,13 @@ pub struct StaticStudyTrial {
     pub nees_pos_filter: Option<f64>,
     /// Final tool error against the true goal (mm, deg).
     pub final_tool_mm_deg: [f64; 2],
-    /// Blind share of the captures after lock, by the tracker's verdict (predicted mask).
-    pub blind_fraction: f64,
+    /// Blind share of the captures after lock, by the tracker's verdict (predicted mask). Absent
+    /// without a capture after lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_fraction: Option<f64>,
     /// Truth: share of the captures after lock on which the true robot hid the part.
-    #[serde(default)]
-    pub true_blind_fraction: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_blind_fraction: Option<f64>,
     /// The last capture was blind by the tracker's verdict (predicted mask).
     pub hidden_at_end: bool,
     /// Truth: the true robot hid the part at the last capture (the gated statistic).
@@ -179,11 +181,12 @@ pub struct StaticStudyReport {
     pub final_tool_within: usize,
     /// See `final_tool_within`.
     pub final_tool_within_ci95_pct: [f64; 2],
-    /// Mean blind fraction (the tracker's verdict).
-    pub blind_fraction_mean: f64,
+    /// Mean blind fraction (the tracker's verdict) over the trials with a capture after lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_fraction_mean: Option<f64>,
     /// Mean true blind fraction.
-    #[serde(default)]
-    pub true_blind_fraction_mean: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_blind_fraction_mean: Option<f64>,
     /// Mask against truth, pooled over every trial's tracked captures after lock.
     #[serde(default)]
     pub mask_score: OcclusionScore,
@@ -202,6 +205,12 @@ impl StaticStudyReport {
     pub fn passed(&self) -> bool {
         self.gates.iter().all(|g| g.pass)
     }
+}
+
+/// Mean over the trials that measured the quantity.
+fn mean_measured(v: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    let measured: Vec<f64> = v.flatten().collect();
+    (!measured.is_empty()).then(|| measured.iter().sum::<f64>() / measured.len() as f64)
 }
 
 fn rms(v: impl Iterator<Item = f64>) -> f64 {
@@ -390,9 +399,8 @@ fn summarize(
         final_tool_p95_deg: quantile(tool_deg, 0.95),
         final_tool_within: within,
         final_tool_within_ci95_pct: [wci[0] * 100.0, wci[1] * 100.0],
-        blind_fraction_mean: trials.iter().map(|t| t.blind_fraction).sum::<f64>() / n as f64,
-        true_blind_fraction_mean: trials.iter().map(|t| t.true_blind_fraction).sum::<f64>()
-            / n as f64,
+        blind_fraction_mean: mean_measured(trials.iter().map(|t| t.blind_fraction)),
+        true_blind_fraction_mean: mean_measured(trials.iter().map(|t| t.true_blind_fraction)),
         mask_score: trials
             .iter()
             .fold(OcclusionScore::default(), |a, t| a + t.mask_score),
@@ -499,8 +507,9 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
             if g.pass { "pass" } else { "FAIL" }
         ));
     }
+    let share = |v: Option<f64>| v.map_or_else(|| "n/a".to_owned(), |x| format!("{x:.3}"));
     out.push_str(&format!(
-        "\nAmbiguous cold starts: {}/{n}. Hidden at end (truth): {}/{n}, 95 % CI [{:.1}, {:.1}] %; by the tracker's verdict {}/{n}. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction after lock: tracker {:.3}, truth {:.3}. Mean position NEES with the filter covariance alone {:.2} (n = {n_nees_filter}). Median wall time {:.2} s per run.\n",
+        "\nAmbiguous cold starts: {}/{n}. Hidden at end (truth): {}/{n}, 95 % CI [{:.1}, {:.1}] %; by the tracker's verdict {}/{n}. Within 1.5 mm: {}/{n}, 95 % CI [{:.1}, {:.1}] %. Final tool rotation p95 {:.3}°. Mean blind fraction after lock: tracker {}, truth {}. Mean position NEES with the filter covariance alone {:.2} (n = {n_nees_filter}). Median wall time {:.2} s per run.\n",
         r.cold_ambiguous,
         r.hidden_at_end,
         r.hidden_ci95_pct[0],
@@ -510,8 +519,8 @@ pub fn format_static_study_markdown(r: &StaticStudyReport) -> String {
         r.final_tool_within_ci95_pct[0],
         r.final_tool_within_ci95_pct[1],
         r.final_tool_p95_deg,
-        r.blind_fraction_mean,
-        r.true_blind_fraction_mean,
+        share(r.blind_fraction_mean),
+        share(r.true_blind_fraction_mean),
         r.nees_pos_filter_mean,
         r.wall_median_s,
     ));
@@ -731,8 +740,8 @@ mod tests {
             nees_pos: None,
             nees_pos_filter: None,
             final_tool_mm_deg: [tool_mm, 0.0],
-            blind_fraction: 0.0,
-            true_blind_fraction: 0.0,
+            blind_fraction: Some(0.0),
+            true_blind_fraction: Some(0.0),
             hidden_at_end: false,
             true_hidden_at_end: false,
             hidden_fraction_end_pred_true: [None, None],

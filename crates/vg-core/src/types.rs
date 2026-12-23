@@ -1246,16 +1246,18 @@ pub struct RunSummary {
     pub tracking_coverage_pct: f64,
     /// Count of steps with `Lost`, `Stale`, or `OutOfView` observations.
     pub lost_steps: usize,
-    /// Mean observation age (ms) on usable steps.
-    pub mean_latency_ms: f64,
-    /// 95th-percentile observation age (ms) on usable steps.
-    pub p95_latency_ms: f64,
+    /// Mean observation age (ms) on usable steps. Absent without a usable step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_latency_ms: Option<f64>,
+    /// 95th-percentile observation age (ms) on usable steps. Absent without a usable step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_latency_ms: Option<f64>,
     /// Final normalized progress along the task path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_progress_frac: Option<f64>,
-    /// Joint command jerk RMS across the run (rad/s^3).
-    #[serde(default)]
-    pub control_jerk_rms_rad_s3: f64,
+    /// Joint command jerk RMS across the run (rad/s^3). Absent in a run of fewer than three steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_jerk_rms_rad_s3: Option<f64>,
     /// RMS difference between the planar TCP speed and the commanded one (mm/s), over the steps in
     /// which the robot follows its target. The commanded speed comes from the logged twist. On a
     /// joint-limited step that is the twist before the joint velocities were scaled down, so the
@@ -1522,10 +1524,10 @@ mod tests {
                 min_joint_margin_rad: 1.5,
                 tracking_coverage_pct: 100.0,
                 lost_steps: 0,
-                mean_latency_ms: 10.0,
-                p95_latency_ms: 10.0,
+                mean_latency_ms: Some(10.0),
+                p95_latency_ms: Some(10.0),
                 final_progress_frac: Some(1.0),
-                control_jerk_rms_rad_s3: 0.0,
+                control_jerk_rms_rad_s3: Some(0.0),
                 along_track_speed_err_rms_mm_s: 0.0,
                 recovery_count: 0,
                 mean_time_to_recovery_s: None,

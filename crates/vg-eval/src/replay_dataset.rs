@@ -30,6 +30,10 @@ use crate::metrics::summarize_run;
 use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{StepCommon, StepExtras, assemble_step_record, build_experiment_log};
 
+/// Smallest share of tracked frames of a replay (%) whose manifest sets no limit of its own. The
+/// camera path of a replay is given, so its error can be small although nothing was seen.
+pub const MIN_REPLAY_COVERAGE_PCT: f64 = 85.0;
+
 /// Single timestamped PNG frame entry inside a [`ReplayDatasetManifest`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplayFrameEntry {
@@ -448,11 +452,10 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
         ));
     }
 
-    let summary = summarize_run(
-        &steps,
-        run_start.elapsed().as_secs_f64() * 1000.0,
-        &manifest.gate,
-    );
+    let mut gate = manifest.gate;
+    gate.min_tracking_coverage_pct
+        .get_or_insert(MIN_REPLAY_COVERAGE_PCT);
+    let summary = summarize_run(&steps, run_start.elapsed().as_secs_f64() * 1000.0, &gate);
     Ok(build_experiment_log(
         manifest.dataset_id,
         manifest.fidelity,
@@ -566,6 +569,7 @@ pub fn write_synthetic_replay_dataset(
             max_standoff_rms_mm: None,
             expect_stopped: false,
             min_progress_frac: None,
+            min_tracking_coverage_pct: None,
             min_watchdog_evaluated_frac: None,
             expect_calibration_fault: false,
         },

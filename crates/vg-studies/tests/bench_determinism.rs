@@ -14,6 +14,6 @@ fn benchmark_suite_runs_across_all_tiers_deterministically() {
             a.mean_cross_track_rms_mm.map(f64::to_bits),
             b.mean_cross_track_rms_mm.map(f64::to_bits)
         );
-        assert!(a.mean_jerk_rms_rad_s3.is_finite());
+        assert!(a.mean_jerk_rms_rad_s3.is_some_and(f64::is_finite));
     }
 }

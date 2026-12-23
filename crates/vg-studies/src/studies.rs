@@ -211,8 +211,9 @@ pub struct StudyArmSummary {
     pub progress_mean: Option<f64>,
     /// Mean `Hold` fraction (`hold_fraction`).
     pub hold_fraction_mean: f64,
-    /// Mean control jerk RMS (`rad/s^3`).
-    pub jerk_mean_rad_s3: f64,
+    /// Mean control jerk RMS over the trials that measured it (`rad/s^3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jerk_mean_rad_s3: Option<f64>,
     /// Mean observation quality across frames (`quality`).
     pub mean_quality: f64,
     /// Mean per-frame NEES across trials (when present).
@@ -328,7 +329,7 @@ pub(crate) struct TrialAgg {
     yaw_rms: f64,
     progress: Option<f64>,
     hold_frac: f64,
-    jerk: f64,
+    jerk: Option<f64>,
     quality: f64,
     nees: Option<f64>,
     lat_cov_pct: Option<f64>,
@@ -510,7 +511,7 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
     let yaw: Vec<f64> = trials.iter().filter_map(|t| finite(t.yaw_rms)).collect();
     let prog: Vec<f64> = trials.iter().filter_map(|t| t.progress).collect();
     let hold: Vec<f64> = trials.iter().map(|t| t.hold_frac).collect();
-    let jerk: Vec<f64> = trials.iter().map(|t| t.jerk).collect();
+    let jerk: Vec<f64> = trials.iter().filter_map(|t| t.jerk).collect();
     let qual: Vec<f64> = trials.iter().map(|t| t.quality).collect();
     let nees_v: Vec<f64> = trials.iter().filter_map(|t| t.nees).collect();
     let cov_v: Vec<f64> = trials.iter().filter_map(|t| t.lat_cov_pct).collect();
@@ -534,7 +535,7 @@ pub(crate) fn summarize_arm(label: impl Into<String>, trials: &[TrialAgg]) -> St
         yaw_rms_mean_deg: mean_ci_95_of(&yaw).map(|(m, _)| m),
         progress_mean: mean_ci_95_of(&prog).map(|(m, _)| m),
         hold_fraction_mean: mean_ci_95(&hold).0,
-        jerk_mean_rad_s3: mean_ci_95(&jerk).0,
+        jerk_mean_rad_s3: mean_ci_95_of(&jerk).map(|(m, _)| m),
         mean_quality: mean_ci_95(&qual).0,
         nees_mean: if nees_v.is_empty() {
             None
@@ -1069,8 +1070,11 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
         let progress_str = a
             .progress_mean
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
+        let jerk_str = a
+            .jerk_mean_rad_s3
+            .map_or_else(|| "—".to_owned(), |v| format!("{v:.1}"));
         out.push_str(&format!(
-            "| `{}` | {}/{} ({:.1}%) | {} | {} | {} | {:.3} | {:.1} | {} | {} | {:.2} |\n",
+            "| `{}` | {}/{} ({:.1}%) | {} | {} | {} | {:.3} | {} | {} | {} | {:.2} |\n",
             a.label,
             a.pass_count,
             a.trials,
@@ -1079,7 +1083,7 @@ pub fn format_study_markdown(r: &StudyReport) -> String {
             yaw_str,
             progress_str,
             a.hold_fraction_mean,
-            a.jerk_mean_rad_s3,
+            jerk_str,
             nees_str,
             cov_str,
             a.total_wall_ms / 1000.0,
@@ -1181,7 +1185,7 @@ mod tests {
             yaw_rms: ct,
             progress: None,
             hold_frac: 0.0,
-            jerk: 0.0,
+            jerk: None,
             quality: 1.0,
             nees: None,
             lat_cov_pct: None,

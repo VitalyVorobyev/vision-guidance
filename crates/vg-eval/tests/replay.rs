@@ -72,27 +72,42 @@ fn a_replay_leaves_out_the_errors_it_does_not_measure() {
     );
 }
 
-/// The committed path-traced dataset without its object truth: the first `seen` frames as
-/// rendered, then one uniformly grey frame, in which nothing can be tracked.
+/// [`replay_with_grey`] without object truth and with one grey frame.
 fn replay_without_truth(seen: usize, gate: AcceptanceGate) -> serde_json::Value {
+    replay_with_grey(seen, 1, false, gate)
+}
+
+/// The first `seen` frames of the committed path-traced dataset as rendered, then `grey`
+/// uniformly grey frames, with or without the object truth.
+fn replay_with_grey(
+    seen: usize,
+    grey: usize,
+    truth: bool,
+    gate: AcceptanceGate,
+) -> serde_json::Value {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/datasets/e4_tier_c_cycles");
     let raw = std::fs::read_to_string(source.join("manifest.json")).unwrap();
     let mut manifest: ReplayDatasetManifest = serde_json::from_str(&raw).unwrap();
-    let tmp = std::env::temp_dir().join(format!("vg_replay_grey_{seen}_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!(
+        "vg_replay_grey_{seen}_{grey}_{truth}_{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&tmp).unwrap();
 
     manifest.gate = gate;
-    manifest.frames.truncate(seen + 1);
+    manifest.frames.truncate(seen + grey);
     for (i, frame) in manifest.frames.iter_mut().enumerate() {
         let mut img = load_gray_png(&source.join(&frame.image_path)).unwrap();
-        if i == seen {
+        if i >= seen {
             let (w, h) = (img.width(), img.height());
             img = vision_metrology::Image::from_vec(w, h, vec![128; w * h]).unwrap();
         }
         frame.image_path = format!("{i}.png");
         save_gray_png(&tmp.join(&frame.image_path), &img).unwrap();
-        frame.optional_true_world_se3_object = None;
+        if !truth {
+            frame.optional_true_world_se3_object = None;
+        }
     }
     let path = tmp.join("manifest.json");
     std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
@@ -116,7 +131,8 @@ fn a_replay_of_frames_without_an_edge_has_no_cross_track_error() {
         log["summary"]["failure_reasons"],
         serde_json::json!([
             "cross_track_rms_mm not measured, gate 1.000",
-            "final pose_pos_mm not measured, gate 1.000"
+            "final pose_pos_mm not measured, gate 1.000",
+            "tracking_coverage_pct 0.0 < gate 85.0"
         ]),
         "{}",
         log["summary"]
@@ -124,7 +140,48 @@ fn a_replay_of_frames_without_an_edge_has_no_cross_track_error() {
     for key in ["cross_track_mm", "pose_pos_mm"] {
         assert!(log["steps"][0]["error"].get(key).is_none(), "{key}");
     }
-    assert!(log["summary"].get("cross_track_rms_mm").is_none());
+    for key in [
+        "cross_track_rms_mm",
+        "mean_latency_ms",
+        "p95_latency_ms",
+        "control_jerk_rms_rad_s3",
+    ] {
+        assert!(log["summary"].get(key).is_none(), "{key}");
+    }
+}
+
+/// The camera path of a replay is given, so its error can be small although the tracker saw
+/// nothing. Too few tracked frames fail every replay, unless its manifest sets another limit.
+#[test]
+fn a_replay_with_too_few_tracked_frames_fails() {
+    let gate = AcceptanceGate {
+        max_cross_track_rms_mm: Some(1.0),
+        ..AcceptanceGate::NONE
+    };
+    for (seen, grey, truth, coverage) in [
+        (0, 2, true, "0.0"),
+        (1, 2, true, "33.3"),
+        (1, 2, false, "33.3"),
+    ] {
+        let log = replay_with_grey(seen, grey, truth, gate);
+        assert_eq!(
+            log["summary"]["failure_reasons"],
+            serde_json::json!([format!("tracking_coverage_pct {coverage} < gate 85.0")]),
+            "{seen} seen, {grey} grey, truth {truth}"
+        );
+    }
+    let own_limit = AcceptanceGate {
+        min_tracking_coverage_pct: Some(30.0),
+        ..gate
+    };
+    assert_eq!(
+        replay_with_grey(1, 2, false, own_limit)["summary"]["success"],
+        true
+    );
+    assert_eq!(
+        replay_with_grey(3, 0, true, gate)["summary"]["success"],
+        true
+    );
 }
 
 #[test]

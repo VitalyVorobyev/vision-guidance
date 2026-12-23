@@ -333,6 +333,11 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
     );
     assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
     assert!((0.15..0.35).contains(&s.final_progress_frac.unwrap()));
+
+    // Known defect: glare moves the height that the pair measures by up to 5.5 mm while both eyes
+    // agree on the edge, and the tool follows it. Without the glare spots the RMS is 0.12 mm.
+    assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
+    assert!(s.failure_reasons[0].starts_with("standoff_rms_mm"));
 }
 
 /// A stereo rig measures all six degrees of freedom of the part, so a camera that stands 5 mm

@@ -155,10 +155,8 @@ impl ObjectFollowMode<'_> {
 
 /// Truth-side report of the static camera (G8).
 pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
-    let blind_fraction = if st.captures_after_lock > 0 {
-        st.blind_after_lock as f64 / st.captures_after_lock as f64
-    } else {
-        0.0
+    let share_of_captures = |blind: usize| {
+        (st.captures_after_lock > 0).then(|| blind as f64 / st.captures_after_lock as f64)
     };
     let mut r = StaticGuideReport {
         resolution: st.spec.resolution,
@@ -179,14 +177,10 @@ pub(super) fn static_report(st: &StaticState) -> StaticGuideReport {
         last_visible_s: st.last_visible_s,
         captures_after_lock: st.captures_after_lock,
         blind_after_lock: st.blind_after_lock,
-        blind_fraction,
+        blind_fraction: share_of_captures(st.blind_after_lock),
         hidden_at_end: st.last_capture_blind,
         true_blind_after_lock: st.true_blind_after_lock,
-        true_blind_fraction: if st.captures_after_lock > 0 {
-            st.true_blind_after_lock as f64 / st.captures_after_lock as f64
-        } else {
-            0.0
-        },
+        true_blind_fraction: share_of_captures(st.true_blind_after_lock),
         true_hidden_at_end: st.last_capture_true_blind,
         predicted_hidden_fraction_end: st.last_hidden.0,
         true_hidden_fraction_end: st.last_hidden.1,

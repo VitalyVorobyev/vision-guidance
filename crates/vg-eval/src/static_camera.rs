@@ -743,17 +743,19 @@ pub struct StaticGuideReport {
     pub captures_after_lock: usize,
     /// Of those, captures the robot made blind.
     pub blind_after_lock: usize,
-    /// `blind_after_lock / captures_after_lock` (predicted: the tracker's own verdict).
-    pub blind_fraction: f64,
+    /// `blind_after_lock / captures_after_lock` (predicted: the tracker's own verdict). Absent
+    /// without a capture after lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_fraction: Option<f64>,
     /// The last capture was blind by the tracker's verdict (predicted mask).
     pub hidden_at_end: bool,
     /// Truth: captures after lock-on on which the true robot hid more than
     /// `1 − mask.min_visible_fraction` of the true object's samples (zero margin).
     #[serde(default)]
     pub true_blind_after_lock: usize,
-    /// `true_blind_after_lock / captures_after_lock`.
-    #[serde(default)]
-    pub true_blind_fraction: f64,
+    /// `true_blind_after_lock / captures_after_lock`. Absent without a capture after lock-on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_blind_fraction: Option<f64>,
     /// Truth: the true robot hid the part at the last capture (same criterion). The
     /// `require_hidden_at_end` gate and the study's hidden-at-end statistic use this.
     #[serde(default)]

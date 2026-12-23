@@ -119,6 +119,10 @@ export function ComparePanel() {
     const laser = a.normal_rms_deg != null || b.normal_rms_deg != null;
     const dNormal =
       a.normal_rms_deg != null && b.normal_rms_deg != null ? b.normal_rms_deg - a.normal_rms_deg : null;
+    const dJerk =
+      a.control_jerk_rms_rad_s3 != null && b.control_jerk_rms_rad_s3 != null
+        ? b.control_jerk_rms_rad_s3 - a.control_jerk_rms_rad_s3
+        : null;
     return [
       {
         key: "ct_rms",
@@ -167,11 +171,10 @@ export function ComparePanel() {
       {
         key: "jerk",
         metric: "Joint Jerk RMS (rad/s³)",
-        baseline: (a.control_jerk_rms_rad_s3 ?? 0).toFixed(1),
-        candidate: (b.control_jerk_rms_rad_s3 ?? 0).toFixed(1),
-        delta: `${((b.control_jerk_rms_rad_s3 ?? 0) - (a.control_jerk_rms_rad_s3 ?? 0)).toFixed(1)}`,
-        improved:
-          (b.control_jerk_rms_rad_s3 ?? 0) < (a.control_jerk_rms_rad_s3 ?? 0) - 5 ? true : null,
+        baseline: a.control_jerk_rms_rad_s3?.toFixed(1) ?? "—",
+        candidate: b.control_jerk_rms_rad_s3?.toFixed(1) ?? "—",
+        delta: dJerk?.toFixed(1) ?? "—",
+        improved: dJerk != null && dJerk < -5 ? true : null,
       },
       {
         key: "nees",
