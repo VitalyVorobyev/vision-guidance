@@ -60,9 +60,9 @@ A laser run has two orientation errors: the angle between the tool axis and the 
   - `e5_variable_gap_adaptive_speed` (largest rotation 16.6°), mainly a fault at the start: the first 14 mm of seam get the camera's x axis as their direction, and the tool, 18 mm behind the stripe, steers by those samples until about 1.1 s.
     - *Measured:* the tool keeps its heading exactly until then, while the seam turns by 16°. 93 % of the squared error falls before 2 s; after that the RMS is 2.6°. The turn starts at 0.44, 0.74 and 1.09 s for a look-ahead of 0, 9 and 18 mm, with a rotation RMS of 3.70°, 5.14° and 7.01°. That is roughly (14 mm + look-ahead) / speed. Orientation gains of 2, 8 and 12 1/s instead of 4 give 8.0°, 7.3° and 7.8°.
     - *Read in the code:* until the seam history spans 14 mm, the profile tracker (`laser3d.rs`) returns the camera's x axis and does not mark the direction as unknown.
-    - A look-ahead of 27 to 40 mm failed in a different way, with 38° to 56°: the direction came from two neighbouring samples, see [below](#the-seam-direction-needs-a-baseline-2026-12-23-tier-b).
+    - A look-ahead of 27 to 40 mm failed in a different way, with 38° to 56°: the direction came from two neighbouring samples. Now it fails by its cross-track error only, see [below](#the-seam-direction-needs-a-baseline-2026-12-23-tier-b).
   - `e5_spatter_and_moving_seam` (largest 13.3°), mainly the motion of the seam. *Measured,* with spatter and ghost off and the panel not turning: 0.07° when it stands still, 9.0° at +5 mm/s, 6.9° with the opposite sign at −5 mm/s. *Expected from the code:* the direction is fitted to points that are fixed in the world. A seam that moves sideways at 5 mm/s under a tool that advances at 32 mm/s turns the fitted line by atan(5/32) = 8.9°. Spatter is a second cause: alone, on a still panel, it gives 3.6° and a cross-track RMS of 3.8 mm.
-- `e5_laser_calib_mismatch` fails on purpose and now for one more reason: it turns steadily away from the seam, up to 77°, until it loses the stripe and stops at 2.97 s.
+- `e5_laser_calib_mismatch` fails on purpose and now for one more reason: it turns steadily away from the seam, up to 77°, until it loses the stripe and stops at 2.97 s. The turn is gone since the direction has [a baseline](#the-seam-direction-needs-a-baseline-2026-12-23-tier-b).
 - **Settling** needs both angles below 1°: `e5_blind_search_and_lock` 1.30 s before and 2.07 s now; `e5_variable_gap_adaptive_speed` 2.86 s before and never now.
 - **3D position RMS** covers the steps it is divided by. A search that never locks reported 0 mm; the test case now gives 61.5 mm. No preset is affected.
 - **Not from the scoring:** the residuals of `e5_cross_sensor_calib_watchdog` moved from 5.24 to 5.51 px, and from 0.39 to 0.50 px in the control, because the watchdog now accepts only a narrow bright section as the stripe.
@@ -137,7 +137,9 @@ A shift and a rotation add or cancel at the process point, depending on their si
 
 ## The seam direction needs a baseline (2026-12-23, tier B)
 
-The follower took the seam direction from the line through two neighbouring samples as soon as they were 0.01 mm apart. While the arm is at rest, such a pair is noise only, and at 1.6 mm per frame a noise of 0.05 mm turns the line by 2.5°. The direction now comes from a chord of at least 14 mm around the tool. With less seam than that, the follower uses the direction that the tracker supplies. One run per preset (release, preset seeds, `vg-cli regress`), before / after:
+The follower took the seam direction from the line through two neighbouring samples as soon as they were 0.01 mm apart. While the arm is at rest, such a pair is noise only, and at 1.6 mm per frame a noise of 0.05 mm turns the line by 2.5°. The direction now comes from a chord of at least 14 mm around the tool. That is the span of the tracker's own chord, so that both have a measured direction after the same travel; the number is not tuned. At a point noise of 0.07 mm (1 sigma, the largest on a clean image) the chord turns by 0.4° (1 sigma), and by 1.1° in the worst of 300. With spatter the point noise is 0.26 mm (from the independent review), which gives 1.5° (1 sigma).
+
+Two places still use the direction that the tracker supplies: where there is less than 14 mm of seam, and within about 5 to 7 mm of the newest sample. Before the first sample the follower steers by the direction of that sample, which is invented (H75). That is why `e5_variable_gap_adaptive_speed` does not improve. One run per preset (release, preset seeds, `vg-cli regress`), before / after:
 
 | Scenario | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal error RMS (deg) | Rotation RMS (deg) | Passes |
 |---|---:|---:|---:|---:|---|
@@ -153,16 +155,44 @@ The follower took the seam direction from the line through two neighbouring samp
 
 `e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog` do not change.
 
-- **`e5_laser_calib_mismatch` no longer turns away from the seam.** The turn of 48° RMS came from the noisy direction, not from the wrong laser plane. The run still fails its stand-off limit, on purpose: 14.9 mm of 1.0 mm.
-- **A long look-ahead no longer loses the seam.** `e5_variable_gap_adaptive_speed` with another `tool_lookahead_m` (`vg-cli run --config`, one run each):
+- **`e5_laser_calib_mismatch` no longer turns away from the seam.** The turn of 48° RMS needed both the wrong laser plane and the short baseline. The wrong depth makes the tool climb, and while it climbs the stripe runs back along the seam, by 0.30 and 0.52 mm between the first frames; the old rule took its direction from such pairs. The run still fails its stand-off limit, on purpose: it settles at 16.0 mm, 14.9 mm RMS with the start, of 1.0 mm. Rotation RMS with other laser planes, before / after:
 
-  | Look-ahead (mm) | Rotation RMS before / after (deg) | Progress before / after |
-  |---:|---:|---:|
-  | 9 | 5.12 / 5.14 | 1.00 / 1.00 |
-  | 18 (preset) | 7.00 / 7.04 | 1.00 / 1.00 |
-  | 27 | 52.57 / 2.40 | 0.11 / 1.00 |
-  | 34 | 41.04 / 2.77 | 0.00 / 0.99 |
-  | 40 | 38.72 / 3.43 | 0.00 / 0.96 |
+  | True laser plane | Runs | Rotation RMS (deg) |
+  |---|---:|---:|
+  | tilted by 1.5°, shifted by 2.2 mm (preset) | 4 seeds | 45.4 to 48.0 / 0.02 to 0.03 |
+  | tilted by 1.5° only | 1 | 53.25 / 0.02 |
+  | shifted by 2.2 mm only | 1 | 0.08 / 0.03 |
+  | as assumed | 4 seeds | 0.08 to 0.10 / 0.01 to 0.02 |
+
+  Image noise is not needed: without it the review found 47.67° before the change.
+- **A long look-ahead no longer loses the seam, but the runs still fail.** The cross-track limit is 1.6 mm, the rotation limit 4.5°. `e5_variable_gap_adaptive_speed` with another `tool_lookahead_m` (`vg-cli run --config`, one run each):
+
+  | Look-ahead (mm) | Rotation RMS before / after (deg) | Cross-track RMS before / after (mm) | Progress before / after | After: fails by |
+  |---:|---:|---:|---:|---|
+  | 9 | 5.12 / 5.14 | 0.59 / 0.61 | 1.00 / 1.00 | rotation |
+  | 18 (preset) | 7.00 / 7.04 | 1.30 / 1.28 | 1.00 / 1.00 | rotation |
+  | 27 | 52.57 / 2.40 | 20.07 / 2.14 | 0.11 / 1.00 | cross-track |
+  | 34 | 41.04 / 2.77 | 4.38 / 3.16 | 0.00 / 0.99 | cross-track |
+  | 40 | 38.72 / 3.43 | 8.11 / 4.03 | 0.00 / 0.96 | cross-track |
 
 - **The three known defects stay.** They come from the invented direction at the start, from the motion of the seam and from the lag on the curved panel.
 - **The direction of the tracker alone is not enough.** It belongs to the seam some millimetres behind the stripe. With it in place of the chord, the rotation in `e5_variable_gap_adaptive_speed` rises to 10.3° (one run, code not kept).
+
+**Scenes: no run fails that passed before.** `scripts/seam_scenes.py` draws them from the presets: 30 of each kind, 300 in all, with the limits of the preset. Each runs in both cells, and so do the 11 presets, which makes 622 runs. The two cells see the same scenes and are not independent samples. A new seed gives a new scene (tilt of the panel, shape or motion of the seam, start of the search) and new image noise. The seeds are 70000 to 74029; the four radii share their seeds, and so do the three kinds with a moving or spattered seam. Before / after:
+
+| Scene | Passes, UR5e | Passes, ABB | Rotation RMS, median (worst), UR5e (deg) | Cross-track RMS, median (worst), UR5e (mm) |
+|---|---:|---:|---:|---:|
+| Variable gap | 20 / 20 | 20 / 20 | 3.68 (8.11) / 3.49 (7.95) | 0.70 (1.38) / 0.64 (1.42) |
+| Curved panel, radius 180 mm | 0 / 0 | 0 / 0 | 0.33 (0.58) / 0.04 (0.07) | 0.02 (0.03) / 0.01 (0.02) |
+| Curved panel, radius 280 mm | 0 / 0 | 0 / 0 | 0.33 (0.53) / 0.04 (0.05) | 0.02 (0.03) / 0.01 (0.02) |
+| Curved panel, radius 450 mm | 30 / 30 | 30 / 30 | 0.22 (0.41) / 0.03 (0.04) | 0.02 (0.02) / 0.01 (0.01) |
+| Curved panel, radius 900 mm | 30 / 30 | 30 / 30 | 0.15 (0.23) / 0.02 (0.04) | 0.01 (0.02) / 0.01 (0.02) |
+| Moving seam, spatter and ghost | 5 / 9 | 5 / 9 | 8.79 (30.82) / 7.80 (10.76) | 2.81 (21.72) / 2.44 (3.40) |
+| Moving seam, clean image | 8 / 9 | 9 / 9 | 7.73 (10.82) / 7.67 (10.79) | 2.44 (3.40) / 2.45 (3.41) |
+| Still seam, spatter and ghost | 25 / 30 | 25 / 30 | 0.60 (30.22) / 0.33 (1.56) | 0.32 (23.42) / 0.09 (0.25) |
+| Flat panel up to 4 mm and 6° misplaced | 15 / 15 | 14 / 14 | 1.39 (2.93) / 1.38 (2.94) | 0.57 (1.85) / 0.57 (1.85) |
+| Blind search | 24 / 24 | 25 / 25 | 1.66 (3.42) / 1.65 (3.42) | 0.34 (0.82) / 0.34 (0.82) |
+
+- The curved panels with 180 and 280 mm fail by their tilt, which does not change: 5.89° and 3.64° in the median.
+- The rotation RMS grows in 85 of the 622 runs: in 27 by more than 0.05° and in 6 by more than 0.2°. The three largest, 1.3°, 1.1° and 0.7°, are two scenes with a moving seam and spatter; their cross-track RMS falls from 4.4, 5.3 and 4.2 mm to 2.7, 2.7 and 2.2 mm. No cross-track, stand-off or tilt error grows by more than 0.06 mm or 0.06°.
+- With the direction of the tracker in place of the chord, 7 of the 30 runs with the UR5e and a radius of 180 mm reach stand-off errors of 1.4 to 6.8 mm. Before, all are at 0.11 mm (code not kept).

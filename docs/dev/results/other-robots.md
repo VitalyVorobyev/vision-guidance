@@ -68,6 +68,8 @@ The table of the built-in cell lies along the world axes, so **no preset of the 
 | `e5_laser_calib_mismatch` before (fails) | 3.18 | 0.07 | 0.11 | 3.58 |
 | `e5_laser_calib_mismatch` now (fails) | 3.18 | 4.97 | 3.20 | 4.21 |
 
+All numbers of this section are from before the follower took the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b). With it, `e5_laser_calib_mismatch` no longer turns away from the seam: at 0 deg it has 0.053 mm and still fails its stand-off limit. The other angles are not measured again yet.
+
 The RMS yaw error changes by more than 0.05 deg in three presets only. Turns of the cell by 1e-9 to 0.01 deg change it as much, so this is rounding as well:
 
 | RMS yaw error, deg | Built-in cell | Largest change, tiny turns | Turned by 217 deg | Moved |
