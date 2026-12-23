@@ -33,7 +33,8 @@ The **Added** entries were written when each feature landed and are kept as hist
   - A calibration fault that a watchdog reports without a real one fails the run.
   - Progress of a laser run is the travel along the seam. A tool that stood still 60 mm along it used to pass.
   - `e4_occlusion_hold_stop` must follow the edge before it loses it.
-  - A dataset replay leaves out the errors it does not measure. In `vg-core`, `TaskError::standoff_mm`, `TaskError::pose_rot_deg` and `RunSummary::standoff_rms_mm` are optional.
+  - A dataset replay leaves out the errors it does not measure: stand-off, rotation, final position, and the cross-track error of a frame in which nothing was tracked. One grey image used to pass with 0 mm.
+  - `vg-core` API: the stand-off, rotation, position and cross-track fields of `TaskError`, and `standoff_rms_mm` and `cross_track_{rms,p95,max}_mm` of `RunSummary`, are optional. The Studio shows a limit without a value as "not measured".
   - A static camera reports the NEES of the filter alone and with the declared calibration under separate names.
   - `export-blender` refuses scenarios with joint errors, which the log does not hold.
 - **Calibration deviations are applied in full or refused.** A laser plane deviation used to stop 20 mm from the camera, and a stereo deviation without that pair had no effect, both without a message.
