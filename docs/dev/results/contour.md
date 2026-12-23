@@ -283,3 +283,17 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 ## The occlusion preset has to follow the edge first (2026-12-23, tier B)
 
 `e4_occlusion_hold_stop` passed with the view blocked from the start: no observation, progress 0, stopped. Its gate now also asks for a progress of 0.025, 10 mm of the 398 mm contour. In the 0.8 s before the view is blocked the tool covers 0.0522, in the preset (seed 403) and in 30 other seeds (0 to 29, range 0.05215 to 0.05228). The limit is about half of that. The run itself does not change.
+
+## True height of the tool: the limit (2026-12-23, written before the values)
+
+A contour run logs the true stand-off error of every step, and its RMS is in the summary. No planar preset limits either, so a run may end as a success at any height. No preset uses stereo: a stereo contour run is a preset with `stereo_rig` set, and it has that preset's limits.
+
+Every contour preset states a height: the camera is to be 0.35 m above the part (`desired_standoff_m`). None states a tolerance. What the task gives:
+
+| Source | Height error allowed | Comment |
+|---|---:|---|
+| Depth of field: 8 mm lens at f/4, focused at 0.35 m, blur of 1 px at a focal length of 520 px | −88 to +177 mm | no useful limit |
+| Image scale: an edge at the image border (120 px from the centre) must not shift by more than the cross-track limit | 4.3 × the cross-track limit | an upper bound |
+| Tool distance: a tool that keeps a distance from the edge needs the same accuracy across the path and in height | 1 × the cross-track limit | 6 of the 9 seam gates of E5 do this; the other 3 have cross-track limits of 1.6 to 6.0 mm and a height limit of 0.95 or 1.0 mm |
+
+**Limit: the stand-off RMS may not exceed the preset's cross-track RMS limit, and never 1.0 mm.** For `e4_eye_in_hand_contour_follow` that is 1.0 mm. The repository describes no tool that would give a number of its own, so this is a rule carried over from the seam presets, not a process tolerance.
