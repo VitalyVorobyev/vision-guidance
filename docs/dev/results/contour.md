@@ -206,7 +206,7 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 - **S4.** BoundMPC missed its gate by one pair (p = 0.005). Three of its seven losses are runs without a score. Its smaller error comes partly from driving slower: it covers 0.301 of the contour against 0.395. The published study found equal progress on one kidney, and still does. Whether it is better at the same average speed is open (`F53`).
 - **S5.** The claim holds. Without the polariser no run starts. With it, 19 of 20 runs stay below the 0.55 mm limit of the preset, but only 7 also meet its yaw limit.
 - **Few runs meet their preset's own limits** (2 to 6 of 30 in S1, S2 and S4). With the delay filter on, all but one of the scored runs that miss them miss only the yaw limit. The exception is an L-bracket in S1 with 1.37 mm against 1.2 mm; the earlier scoring had left this run out. Those limits were set on one part.
-- **Before the new scoring** the means were 0.157 (13 runs) against 1.233 mm (7 runs) in S1 and 0.064 against 0.360 mm (29 runs) in S3b. The pairs won were the same in every study.
+- **Before the new scoring** the means were 0.157 (13 runs) against 1.233 mm (7 runs) in S1 and 0.064 against 0.360 mm (29 runs) in S3b. The pairs won were the same in every study. The program with the earlier scoring, run again on the same seeds, reproduces these numbers, and every run that both score has the same error.
 
 ## Progress is the true travel (2026-12-22, tier B)
 
