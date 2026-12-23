@@ -150,12 +150,8 @@ class Assets(unittest.TestCase):
         self.cell("other.json", "other")
         self.write("robots/other/meshes/link.glb", "not in git")
         self.cell("local.json", "unlicensed")
-        subprocess.run(["git", "add", "assets/*/other*"], cwd=self.root, check=True)
-        subprocess.run(
-            ["git", "rm", "-q", "--cached", "assets/robots/other/meshes/link.glb"],
-            cwd=self.root,
-            check=True,
-        )
+        # The cell is in git, the files of its robot are not.
+        subprocess.run(["git", "add", "assets/cells/other.json"], cwd=self.root, check=True)
         packed = self.pack()
         for file in ["cells/other.json", *(f"robots/other/{f}" for f in ROBOT_FILES)]:
             self.assertIn(file, packed)
@@ -166,22 +162,24 @@ class Assets(unittest.TestCase):
         self.write("robots/ur5e/meshes/link.glb", "mesh")
         with self.assertRaisesRegex(rp.ReleaseError, "does not name `assets/robots/ur5e`"):
             rp.copy_assets(self.root, self.out, "nothing about it")
-        subprocess.run(
-            ["git", "rm", "-q", "--cached", "assets/robots/ur5e/LICENSE"], cwd=self.root, check=True
-        )
-        with self.assertRaisesRegex(rp.ReleaseError, "ur5e/LICENSE is not in git"):
+        (self.root / "assets/robots/ur5e/LICENSE").unlink()
+        with self.assertRaisesRegex(rp.ReleaseError, r"LICENSE is missing.*fetch_robot\.py ur5e"):
             self.pack()
 
-    def test_the_cells_of_this_repository_can_be_packed(self) -> None:
+    def test_the_licence_text_names_the_robot_of_every_cell(self) -> None:
         listed = subprocess.run(
-            ["git", "ls-files", "-z", "assets"], cwd=rp.ROOT, capture_output=True, check=True
+            ["git", "ls-files", "assets/cells"], cwd=rp.ROOT, capture_output=True, check=True
         )
-        tracked = {rp.ROOT / f for f in listed.stdout.decode().split("\0") if f}
-        built_in = rp.ROOT / "assets/cells" / rp.BUILT_IN_CELL
-        self.assertIn(built_in, tracked)
+        cells = listed.stdout.decode().split()
+        self.assertIn(f"assets/cells/{rp.BUILT_IN_CELL}", cells)
         notice = (rp.TEXTS / "data.md").read_text("utf-8")
-        # The meshes of the built-in cell are not in git, so they may be missing here.
-        rp.robot_files(rp.ROOT, tracked - {built_in}, notice)
+        release = (rp.ROOT / ".github/workflows/release.yml").read_text("utf-8")
+        for file in cells:
+            cell = json.loads((rp.ROOT / file).read_text("utf-8"))
+            robot = Path(cell["scene"]["robots"][0]["manifest"]).parent.name
+            self.assertIn(f"`assets/robots/{robot}`", notice)
+            if Path(file).name != rp.BUILT_IN_CELL:
+                self.assertIn(f"scripts/fetch_robot.py {robot}\n", release)
 
     def test_only_tracked_files_and_the_built_meshes_are_packed(self) -> None:
         self.write("robots/ur5e/meshes/link.glb", "mesh")

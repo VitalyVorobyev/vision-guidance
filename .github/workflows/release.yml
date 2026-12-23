@@ -105,6 +105,11 @@ jobs:
             cmp "$ETENDUE_DIR/assets/robots/ur5e/$f" "assets/robots/ur5e/$f"
           done
       - uses: dtolnay/rust-toolchain@stable
+      # Not in git; Cargo knows the pinned etendue that has them.
+      - name: Copy the robots of the other cells
+        run: |
+          cargo fetch --locked
+          python3 scripts/fetch_robot.py abb_irb1200_5_90
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about@0.9.3

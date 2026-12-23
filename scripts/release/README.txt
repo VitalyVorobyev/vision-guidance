@@ -39,4 +39,4 @@ SOURCE AND LICENCES
 
   https://github.com/VitalyVorobyev/vision-guidance
   MIT or Apache-2.0, at your option. The folder "licenses" holds the licences of the
-  software, fonts, robot model and data included here.
+  software, fonts, robot models and data included here.
