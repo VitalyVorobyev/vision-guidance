@@ -730,8 +730,8 @@ pub struct TaskError {
     /// Signed longitudinal along-track progress error (mm).
     pub along_track_mm: f64,
     /// Signed stand-off error (mm). In a planar contour run this is the height of the tool above
-    /// the part against its height at the goal pose. Absent in the
-    /// replay of a dataset, which does not measure it.
+    /// the part against its height at the goal pose, in a seam run the height of the process point
+    /// above the seam. Absent in the replay of a dataset, which does not measure it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standoff_mm: Option<f64>,
     /// Signed yaw error about the path normal (deg). Absent where the task has no path tangent:

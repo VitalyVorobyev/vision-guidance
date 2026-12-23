@@ -93,3 +93,38 @@ A fault that the pitch check of the wrist stereo pair reports is checked in the 
 - `e5_laser_calib_mismatch` turns away from the seam (77° at the end), and the tool ends 27 mm **behind** the start. The distance counted that as progress. It fails on purpose, before and now.
 - The curved seam is measured along its arc instead of along the chord.
 - With the panel 50 mm further back (`panel_pose_offset_mm_deg` x = −50 instead of 50), `e5_overhead_guided_laser_lock` sets out ahead of the start and first goes back. It then follows 112 mm of the seam and has 1.0; counted from where it set out it had 0.73.
+
+## The process point of the tool is scored (2026-12-23, tier B)
+
+Until this date an E5 run scored the camera, moved back by the look-ahead. An error of the hand-eye calibration moves camera and tool apart, so it did not show. Now the process point of the tool is scored: the point on the declared camera axis at the desired stand-off, carried by the true tool pose through the **assumed** hand-eye calibration. The seam point nearest to it gives the errors, the tilt and the progress. No limit and no command changed. One run per preset (release, preset seeds), before / after:
+
+| Scenario | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal error RMS (deg) | Rotation RMS (deg) | Progress | Passes |
+|---|---:|---:|---:|---:|---:|---|
+| `e5_tilted_plane_laser` | 0.010 / 0.011 | 0.037 / 0.037 | 0.011 / 0.011 | 0.047 / 0.047 | 0.919 / 0.919 | yes / yes |
+| `e5_curved_surface_seam` | 0.011 / 0.021 | 0.379 / 0.067 | 1.619 / **3.642** | 0.284 / 0.284 | 0.448 / 0.508 | yes / **no** |
+| `e5_laser_calib_mismatch` | 3.507 / 3.180 | 17.993 / 17.996 | 0.203 / 0.203 | 47.974 / 47.974 | 0 / 0 | no / no |
+| `e5_grazing_ray_guard` (never tracks) | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | yes / yes |
+| `e5_lap_joint_laser` | 0.061 / 0.042 | 0.042 / 0.042 | 0.023 / 0.023 | 0.103 / 0.103 | 0.977 / 0.975 | yes / yes |
+| `e5_fillet_corner_laser` | 0.023 / 0.013 | 0.015 / 0.015 | 0.006 / 0.006 | 0.010 / 0.010 | 0.978 / 0.978 | yes / yes |
+| `e5_variable_gap_adaptive_speed` | 1.326 / 1.302 | 0.054 / 0.054 | 0.021 / 0.021 | 7.007 / 7.004 | 1 / 1 | no / no |
+| `e5_blind_search_and_lock` | 0.675 / 0.695 | 0.089 / 0.089 | 0.066 / 0.066 | 2.480 / 2.480 | 1 / 1 | yes / yes |
+| `e5_overhead_guided_laser_lock` | 0.381 / 0.114 | 0.031 / 0.032 | 0.111 / 0.111 | 0.277 / 0.277 | 0.864 / 0.864 | yes / yes |
+| `e5_cross_sensor_calib_watchdog` | 0.074 / 0.061 | 4.405 / 4.405 | 0.024 / 0.024 | 0.003 / 0.003 | 0.022 / 0.023 | yes / yes |
+| `e5_spatter_and_moving_seam` | 1.396 / **3.051** | 0.467 / 0.556 | 1.232 / 1.232 | 8.473 / 8.473 | 0.968 / 0.864 | no / no |
+
+The angles are now compared with the seam frame at the process point in every preset. On a flat panel every point has the same normal, so the normal error changes only on the curved panel.
+
+- **`e5_curved_surface_seam` fails its tilt limit, 3.64° of 3.5°.** It is a known defect of the seam follower, not of the score, and the limit stays. The tool turns later than the panel; the largest tilt is 6.4°. The old score compared the axis with the normal at the camera's foot point, which hides more than half of the tilt. The two values differ by the factor (280 + 350) / 280 = 2.25, from the radius of the panel and the stand-off: 1.62° and 3.64°. The old stand-off error of 0.379 mm came from the same lag.
+- **The process point moves unevenly on the curved panel.** At first the camera moves and the tool does not turn: the process point covers 31.0 mm of the seam in the first second. Then the tool starts to turn, and the point covers only 2.3, 3.5, 6.0 and 6.4 mm in the next four half seconds. The camera is commanded at 32 mm/s all the time, which is 16 mm in each of them. While the tilt lags, the process point is ahead of the camera's foot point by up to 17.3 mm. At the end of the run this is 6.6 mm, or 0.06 of the progress of 0.508. Without it the run would still pass its progress limit of 0.40.
+- **`e5_spatter_and_moving_seam` fails for one more reason.** Before, only the rotation exceeded its limit. Now the cross-track error does too, 3.05 mm of 1.65 mm. The tool is tilted by 1.23° RMS; over the 350 mm to the process point that is a shift of up to 7.5 mm (calculated), which the camera's own position does not show.
+
+**A hand-eye error shows in the score.** Same presets, the true hand-eye transform moved sideways (one run each):
+
+| Preset | Error | Cross-track RMS (mm) | Limit (mm) |
+|---|---|---:|---:|
+| `e5_tilted_plane_laser` | 1 mm | 0.941 | 0.60: fails |
+| `e5_lap_joint_laser` | 1 mm | 0.994 | 0.75: fails |
+| `e5_tilted_plane_laser` | +0.15 mm and 0.05° (declared 1σ) | 0.142 | 0.60 |
+| `e5_tilted_plane_laser` | −0.15 mm and 0.05° (opposite sign) | 0.429 | 0.60 |
+
+A shift and a rotation add or cancel at the process point, depending on their signs. The simulator takes the process point from the assumed calibration. A real torch has its own calibration error on the flange, which is not modelled.

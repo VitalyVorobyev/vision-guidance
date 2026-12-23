@@ -77,7 +77,7 @@ Six components of the true pose, against the pose that the task asks for. **Limi
 | E2 | reported (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
 | E3, E4, E6 with one camera | limited (progress) | limited (RMS) | **reported** | **absent** | limited (RMS) | tool |
 | E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (after the approach: RMS and at the end; the approach by its length) | **absent** | limited (RMS) | tool |
-| E5 | limited (progress) | limited (RMS) | limited (RMS) | limited (RMS, one angle) | limited (RMS) | **camera**, moved back by the look-ahead |
+| E5 | limited (progress) | limited (RMS) | limited (RMS) | limited (RMS, one angle) | limited (RMS) | process point of the tool |
 | G1 | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | camera |
 | G7 | limited (total, RMS) | limited (total, RMS) | limited (total, RMS) | limited (total angle, RMS) | limited (total angle, RMS) | the part as the camera sees it |
 | G8 guide, guide occluded | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | tool |
@@ -91,7 +91,7 @@ What follows from it:
 
 - **Height is not limited in any planar run with one camera, on purpose.** Such a run does not measure the height of the part: it holds the height above the declared table. A limit would test the calibration of the table, not the run.
 - **Tilt is absent in every planar run.** `pose_rot_deg` there is the size of the yaw error, not the whole rotation.
-- **E5 scores the camera, not the tool.** An error of the hand-eye calibration moves both apart and does not show.
+- **E5 scores the process point of the tool**, taken through the assumed hand-eye calibration. An error of that calibration shows. An error of the torch on the flange is not modelled.
 - **G7 scores where the camera sees the part.** A rotation of the camera and a shift that cancel in the image pass; the error of the camera position itself is reported only.
 - **G1 and the set points of E0 score the camera, on purpose.** Their goal was shown to the camera. The tool's error for a goal in part coordinates is logged and not limited.
 - **A set point of E0 may end with any rotation.**

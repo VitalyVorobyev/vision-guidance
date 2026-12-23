@@ -524,20 +524,21 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 All E5 scenarios render a laser stripe on a surface and follow the seam in six degrees of
 freedom at 32 mm/s, with 20 Hz images and a laser sheet at 35° to the optical axis.
 "Normal" is the angle between the viewing direction and the true surface normal, "yaw" the
-rotation about that normal, away from the seam direction. The gate limits cross-track error,
+rotation about that normal, away from the seam direction. The errors are measured at the
+process point of the tool. The gate limits cross-track error,
 stand-off and both angles, and requires 40 % of the seam.
 
 | Scenario | Seed | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal RMS (°) | Yaw RMS (°) | Gate (mm, mm, °) |
 |---|---:|---:|---:|---:|---:|---|
-| `e5_tilted_plane_laser` | 501 | 0.010 | 0.037 | 0.01 | 0.05 | 0.60, 0.60, 2.5 |
-| `e5_curved_surface_seam` | 502 | 0.011 | 0.379 | 1.62 | 0.28 | 1.0, 1.0, 3.5 |
-| `e5_laser_calib_mismatch` | 503 | 3.507 | 17.993 | 0.20 | 47.97 | 6.0, 1.0, 6.0: **fails** |
-| `e5_lap_joint_laser` | 506 | 0.061 | 0.042 | 0.02 | 0.10 | 0.75, 0.75, 2.5 |
-| `e5_fillet_corner_laser` | 507 | 0.023 | 0.015 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
-| `e5_variable_gap_adaptive_speed` | 508 | 1.326 | 0.054 | 0.02 | 7.01 | 1.60, 0.95, 4.5: **fails** |
-| `e5_blind_search_and_lock` | 509 | 0.675 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
-| `e5_overhead_guided_laser_lock` | 510 | 0.381 | 0.031 | 0.11 | 0.28 | 0.90, 0.90, 3.5 |
-| `e5_spatter_and_moving_seam` | 512 | 1.396 | 0.467 | 1.23 | 8.47 | 1.65, 1.0, 3.5: **fails** |
+| `e5_tilted_plane_laser` | 501 | 0.011 | 0.037 | 0.01 | 0.05 | 0.60, 0.60, 2.5 |
+| `e5_curved_surface_seam` | 502 | 0.021 | 0.067 | 3.64 | 0.28 | 1.0, 1.0, 3.5: **fails** |
+| `e5_laser_calib_mismatch` | 503 | 3.180 | 17.996 | 0.20 | 47.97 | 6.0, 1.0, 6.0: **fails** |
+| `e5_lap_joint_laser` | 506 | 0.042 | 0.042 | 0.02 | 0.10 | 0.75, 0.75, 2.5 |
+| `e5_fillet_corner_laser` | 507 | 0.013 | 0.015 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
+| `e5_variable_gap_adaptive_speed` | 508 | 1.302 | 0.054 | 0.02 | 7.00 | 1.60, 0.95, 4.5: **fails** |
+| `e5_blind_search_and_lock` | 509 | 0.695 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
+| `e5_overhead_guided_laser_lock` | 510 | 0.114 | 0.032 | 0.11 | 0.28 | 0.90, 0.90, 3.5 |
+| `e5_spatter_and_moving_seam` | 512 | 3.051 | 0.556 | 1.23 | 8.47 | 1.65, 1.0, 3.5: **fails** |
 
 **Tier B, one run each** of 3 to 5 s. Command: `vg-cli run <scenario>`. Chapter 7 describes
 the scenarios.
@@ -545,13 +546,17 @@ the scenarios.
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
   shifted by 2.2 mm from the assumed one. The loop cannot see the error, and the reported
   uncertainty does not contain it (NEES 575 where 1 would be consistent).
-- **The variable gap and the moving seam fail their yaw limit.** The cause is a defect in the
+- **The curved seam fails its limit on the normal, 3.64° of 3.5°.** The tool turns later than
+  the surface, because the normal is estimated from the seam already passed and there is no
+  feedforward (chapter 7).
+- **The variable gap and the moving seam fail their yaw limit**, the moving seam also its
+  cross-track limit. The cause is a defect in the
   estimate of the seam direction. The first 14 mm of seam get the camera's $x$ axis as their
   direction, and the tool, 18 mm behind the stripe, steers by those samples until about 1.1 s.
   Later the points are treated as fixed, which is wrong when the seam moves sideways
   (chapter 7).
-- **The fast scenarios sit close to their limits.** The cross-track results of the variable gap,
-  the blind search and the moving seam are 83 to 85 % of the gate.
+- **Two more results sit close to their limits.** The cross-track results of the variable gap
+  and the blind search are 81 and 87 % of the gate.
 
 ### `e5_cross_sensor_calib_watchdog`
 
