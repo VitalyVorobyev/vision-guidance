@@ -888,6 +888,11 @@ mod tests {
             "fy",
             "cx",
             "cy",
+            "k1",
+            "k2",
+            "k3",
+            "p1",
+            "p2",
         ];
         // The camera is known: 1 um of hand-eye translation and nothing else.
         let mut covariance = vec![vec![0.0; labels.len()]; labels.len()];
