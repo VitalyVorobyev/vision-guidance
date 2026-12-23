@@ -9,8 +9,8 @@ use crate::disturbance::{
     CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch,
 };
 use crate::workcell::{
-    CellDeviations, DEFAULT_INITIAL_Q, FLOOR_Z_WORLD_M, PEDESTAL_SIZE_M, TABLE_TOP_SIZE_M,
-    UR5E_ROBOT_ID, Workcell,
+    CellDeviations, DEFAULT_INITIAL_Q, ExternalCameraOverride, FLOOR_Z_WORLD_M, PEDESTAL_SIZE_M,
+    TABLE_TOP_SIZE_M, UR5E_ROBOT_ID, Workcell,
 };
 
 /// A joint state away from the home pose.
@@ -80,12 +80,42 @@ fn bench_with_laser() -> Cell {
     Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap()
 }
 
+/// The built-in cell after `edit`, without the cameras and rigs that it no longer uses.
+fn bench_after(edit: impl FnOnce(&mut CellSpec)) -> Cell {
+    let mut spec = Cell::ur5e_bench().spec().clone();
+    edit(&mut spec);
+    let roles = &spec.roles;
+    let pairs = [&roles.wrist_stereo, &roles.external_stereo];
+    let mut used: Vec<_> = pairs
+        .into_iter()
+        .flatten()
+        .flat_map(|p| [p.left.clone(), p.right.clone()])
+        .collect();
+    used.extend(roles.wrist_camera.clone());
+    used.extend(roles.external_camera.clone());
+    let scene = &mut spec.scene;
+    scene.cameras.retain(|c| used.contains(&c.id));
+    let cameras = &scene.cameras;
+    scene
+        .rigs
+        .retain(|r| cameras.iter().any(|c| c.parent.as_str() == r.id));
+    Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap()
+}
+
+fn no_wrist_pair(spec: &mut CellSpec) {
+    (spec.roles.wrist_stereo, spec.uncertainty.wrist_stereo) = (None, None);
+}
+
+fn no_external_pair(spec: &mut CellSpec) {
+    (spec.roles.external_stereo, spec.uncertainty.external_stereo) = (None, None);
+}
+
 #[test]
 fn deviations_change_the_true_scene_and_nothing_the_controller_may_know() {
-    let cell = bench_with_laser();
+    let cell = Cell::ur5e_bench();
     let before = serde_json::to_string(cell.spec()).unwrap();
-    let nominal = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
-    let deviated = Workcell::from_cell(&cell, &every_deviation()).unwrap();
+    let nominal = Workcell::from_cell(cell, &CellDeviations::default()).unwrap();
+    let deviated = Workcell::from_cell(cell, &every_deviation()).unwrap();
 
     let text = |set: &CalibrationSet| serde_json::to_string(set).unwrap();
     assert_eq!(before, serde_json::to_string(cell.spec()).unwrap());
@@ -1313,21 +1343,6 @@ fn a_problem_in_a_file_is_reported_with_the_file() {
 /// A cell without an item has none: the simulation refuses it by name and invents nothing.
 #[test]
 fn a_missing_role_is_reported_and_not_filled_in() {
-    let without = |edit: fn(&mut CellSpec)| {
-        let mut spec = Cell::ur5e_bench().spec().clone();
-        edit(&mut spec);
-        let roles = &spec.roles;
-        let pairs = [&roles.wrist_stereo, &roles.external_stereo];
-        let mut used: Vec<_> = pairs
-            .into_iter()
-            .flatten()
-            .flat_map(|p| [p.left.clone(), p.right.clone()])
-            .collect();
-        used.extend(roles.wrist_camera.clone());
-        used.extend(roles.external_camera.clone());
-        spec.scene.cameras.retain(|c| used.contains(&c.id));
-        Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap()
-    };
     let refused = |cell: &Cell, path: &str| {
         let error = Workcell::from_cell(cell, &CellDeviations::default())
             .err()
@@ -1335,12 +1350,12 @@ fn a_missing_role_is_reported_and_not_filled_in() {
             .to_string();
         assert!(error.contains(&format!("{path}: missing")), "{error}");
     };
-    let no_external = without(|s| {
+    let no_external = bench_after(|s| {
         s.roles.external_camera = None;
         s.uncertainty.external_camera = None;
     });
     refused(&no_external, "roles.external_camera");
-    let no_wrist = without(|s| {
+    let no_wrist = bench_after(|s| {
         s.roles.wrist_camera = None;
         s.uncertainty.wrist_camera = None;
         s.laser_plane = None;
@@ -1349,7 +1364,7 @@ fn a_missing_role_is_reported_and_not_filled_in() {
     refused(&no_wrist, "roles.wrist_camera");
     // A cell without a laser plane runs, and nobody is told of one. A deviation of it would be
     // ignored, so it is refused.
-    let no_laser = without(|s| {
+    let no_laser = bench_after(|s| {
         s.laser_plane = None;
         s.uncertainty.laser_plane = None;
     });
@@ -1360,11 +1375,13 @@ fn a_missing_role_is_reported_and_not_filled_in() {
     let error = error.unwrap().to_string();
     assert!(error.contains("laser_mismatch"), "{error}");
 
-    let no_stereo = without(|s| {
-        (s.roles.wrist_stereo, s.roles.external_stereo) = (None, None);
-        (s.uncertainty.wrist_stereo, s.uncertainty.external_stereo) = (None, None);
+    let no_stereo = bench_after(|s| {
+        no_wrist_pair(s);
+        no_external_pair(s);
     });
-    let cell = Workcell::from_cell(&no_stereo, &every_deviation()).unwrap();
+    let mut deviations = every_deviation();
+    deviations.stereo = StereoCalibrationMismatch::default();
+    let cell = Workcell::from_cell(&no_stereo, &deviations).unwrap();
     let poses = cell.resolve_true_poses(&Q);
     assert!(poses.world_se3_cam_eih_stereo.is_none());
     assert!(poses.world_se3_cam_ext_stereo.is_none());
@@ -1577,6 +1594,94 @@ fn a_laser_deviation_is_applied_in_full_or_refused() {
     deviations.cameras.ext_d_mm[1] = f64::NAN;
     let error = Workcell::from_cell(&cell, &deviations).err().unwrap();
     assert!(error.to_string().contains("ext_d_mm[1]"), "{error}");
+}
+
+#[test]
+fn a_stereo_deviation_is_applied_in_full_or_refused() {
+    let with = |cell: &Cell, field: &str, value: f64| {
+        let mut stereo = json!(StereoCalibrationMismatch::default());
+        stereo[field] = json!(value);
+        let deviations = CellDeviations {
+            stereo: serde_json::from_value(stereo).unwrap(),
+            ..CellDeviations::default()
+        };
+        Workcell::from_cell(cell, &deviations)
+    };
+    // Without the pair there is nothing to deviate. The other pair is not affected.
+    let (no_wrist, no_external) = (bench_after(no_wrist_pair), bench_after(no_external_pair));
+    let fields = json!(StereoCalibrationMismatch::default());
+    let fields: Vec<&String> = fields.as_object().unwrap().keys().collect();
+    assert_eq!(fields.len(), 8);
+    for field in fields {
+        let (lacks, has, role) = if field.starts_with("eih_") {
+            (&no_wrist, &no_external, "roles.wrist_stereo")
+        } else {
+            (&no_external, &no_wrist, "roles.external_stereo")
+        };
+        let error = with(lacks, field, 0.5).err().expect(field).to_string();
+        assert!(
+            error.contains(&format!("stereo_mismatch.{field}")),
+            "{error}"
+        );
+        assert!(error.contains(role), "{error}");
+        assert!(with(has, field, 0.5).is_ok(), "{field}");
+    }
+
+    // The pairs of the built-in cell are 80 mm and 240 mm wide.
+    let bench = Cell::ur5e_bench();
+    for (field, width_mm) in [("eih_baseline_mm", 80.0), ("ext_baseline_mm", 240.0)] {
+        assert!(with(bench, field, 1.0 - width_mm).is_ok(), "{field}");
+        for value in [-width_mm, -1.0 - width_mm, -1000.0] {
+            let error = with(bench, field, value).err().expect(field).to_string();
+            assert!(
+                error.contains(&format!("stereo_mismatch.{field}")),
+                "{error}"
+            );
+            assert!(error.contains("+X side"), "{error}");
+        }
+    }
+    // The other way to a workcell has the same check.
+    let grazing = LaserCalibrationMismatch {
+        force_grazing_incidence: true,
+        ..LaserCalibrationMismatch::default()
+    };
+    let swapped = StereoCalibrationMismatch {
+        eih_baseline_mm: -200.0,
+        ..StereoCalibrationMismatch::default()
+    };
+    let error = Workcell::new_with_external(&Default::default(), &grazing, &swapped, None);
+    let error = error.err().unwrap().to_string();
+    assert!(error.contains("stereo_mismatch.eih_baseline_mm"), "{error}");
+}
+
+/// Another external camera takes the place of the first one on its mount.
+#[test]
+fn an_external_camera_on_a_rig_can_be_replaced() {
+    let mount = Isometry3::translation(0.2, -0.1, 0.4);
+    let cell = bench_after(|spec| {
+        let mut rig = spec.scene.rigs[1].clone();
+        (rig.id, rig.parent_se3_self) = ("mast".to_owned(), mount);
+        rig.parent = FrameRef::world();
+        spec.scene.rigs.push(rig);
+        let camera = &mut spec.scene.cameras[1];
+        assert_eq!(camera.id, "cam_ext");
+        camera.parent = FrameRef::from("mast");
+        camera.parent_se3_self = mount.inverse() * camera.parent_se3_self;
+    });
+    let camera = Cell::ur5e_bench().spec().camera("cam_ext").unwrap();
+    let table = anchored_pose(&cell.spec().scene, "table").unwrap().1;
+    let table_se3_camera =
+        table.inverse() * Isometry3::translation(0.03, 0.02, 0.1) * camera.parent_se3_camera;
+    let external = ExternalCameraOverride {
+        table_se3_camera,
+        params: camera.params,
+        resolution: camera.resolution,
+    };
+    let replaced = cell.with_external_camera(&external).unwrap();
+    let (_, pose) = anchored_pose(&replaced.spec().scene, "cam_ext").unwrap();
+    let d = pose.inverse() * table * table_se3_camera;
+    assert!(d.translation.vector.norm() < 1e-14, "{d}");
+    assert!(d.rotation.angle() < 1e-7, "{d}");
 }
 
 /// Only the check runs here: no value is large enough to be built.

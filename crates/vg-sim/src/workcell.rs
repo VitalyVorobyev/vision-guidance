@@ -153,6 +153,59 @@ impl CellDeviations {
         }
         Ok(())
     }
+
+    /// A deviation of a stereo pair needs the pair, and leaves the right eye on its side.
+    /// `truth` is the calibration with this deviation.
+    fn check_stereo(&self, truth: &CalibrationSet) -> Result<()> {
+        let StereoCalibrationMismatch {
+            eih_baseline_mm,
+            eih_vergence_deg,
+            eih_pitch_deg,
+            eih_roll_deg,
+            ext_baseline_mm,
+            ext_vergence_deg,
+            ext_pitch_deg,
+            ext_roll_deg,
+        } = self.stereo;
+        let wrist = [
+            ("eih_baseline_mm", eih_baseline_mm),
+            ("eih_vergence_deg", eih_vergence_deg),
+            ("eih_pitch_deg", eih_pitch_deg),
+            ("eih_roll_deg", eih_roll_deg),
+        ];
+        let external = [
+            ("ext_baseline_mm", ext_baseline_mm),
+            ("ext_vergence_deg", ext_vergence_deg),
+            ("ext_pitch_deg", ext_pitch_deg),
+            ("ext_roll_deg", ext_roll_deg),
+        ];
+        for (role, rig, fields) in [
+            ("wrist_stereo", &truth.stereo_eih, wrist),
+            ("external_stereo", &truth.stereo_ext, external),
+        ] {
+            let problem = if let Some(rig) = rig {
+                let x_mm = m_to_mm(rig.left_se3_right.translation.x);
+                // Rounding leaves less than this when the two eyes are in one place.
+                (x_mm < 1e-6).then(|| {
+                    let (field, value) = fields[0];
+                    format!(
+                        "stereo_mismatch.{field} = {value} puts the right camera of \
+                         roles.{role} at x = {x_mm:.3} mm of the left one; it must stay on the \
+                         +X side"
+                    )
+                })
+            } else {
+                let set = fields.iter().find(|(_, value)| *value != 0.0);
+                set.map(|(field, _)| {
+                    format!("stereo_mismatch.{field} is set, but the cell has no roles.{role}")
+                })
+            };
+            if let Some(problem) = problem {
+                return Err(SimError::InvalidConfig(problem));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Workcell {
@@ -162,9 +215,11 @@ impl Workcell {
     /// # Errors
     /// - [`SimError::UnsupportedCell`] for a cell that the simulator cannot run yet
     ///   ([`Cell::assumed_calibration`]);
-    /// - [`SimError::InvalidConfig`] for a deviation that is not finite or that puts the laser
-    ///   plane behind the camera, for a laser deviation of a cell without a laser plane, and for `force_grazing_incidence`, which changes the assumed
-    ///   calibration and is therefore another cell, not a deviation.
+    /// - [`SimError::InvalidConfig`] for a deviation that is not finite, that puts the laser plane
+    ///   behind the camera or the right eye of a stereo pair on the other side of the left one,
+    ///   or that belongs to a laser plane or stereo pair which the cell does not have; and for
+    ///   `force_grazing_incidence`, which changes the assumed calibration and is therefore
+    ///   another cell, not a deviation.
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         if deviations.laser.force_grazing_incidence {
             return Err(SimError::InvalidConfig(
@@ -177,6 +232,7 @@ impl Workcell {
         let truth = deviations.cameras.apply_to_true(&assumed);
         let truth = deviations.laser.apply_to_set(&truth);
         let truth = deviations.stereo.apply_to_true(&truth);
+        deviations.check_stereo(&truth)?;
         if assumed.laser_plane.is_none() && deviations.laser != LaserCalibrationMismatch::default()
         {
             return Err(SimError::InvalidConfig(
@@ -297,6 +353,7 @@ impl Workcell {
             // Another laser mounting, known to the controller as well.
             let assumed = laser_mismatch.apply_to_set(&cell.assumed_calibration()?);
             let truth = stereo_mismatch.apply_to_true(&mismatch.apply_to_true(&assumed));
+            deviations.check_stereo(&truth)?;
             return Self::assemble(cell, assumed, truth);
         }
         Self::from_cell(&cell, &deviations)
