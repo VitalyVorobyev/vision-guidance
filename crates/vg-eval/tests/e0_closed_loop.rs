@@ -158,3 +158,23 @@ fn e0_calibration_mismatch_produces_measurable_bias() {
         last.error.yaw_deg.unwrap()
     );
 }
+
+/// The line starts at −80 mm. A tool that starts 50 mm before it has made no progress until it
+/// gets there, and progress is the covered part of the line.
+#[test]
+fn e0_the_way_to_the_start_of_the_line_is_no_progress() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch);
+    cfg.initial_offset_mm_deg[0] = -130.0;
+    let log = run_scenario(&cfg).expect("line run");
+    for s in &log.steps {
+        let covered = ((s.error.along_track_mm + 80.0) / 160.0).clamp(0.0, 1.0);
+        let frac = s.error.progress_frac.unwrap();
+        assert!(
+            (frac - covered).abs() < 1e-9,
+            "{:.2} s: {frac}",
+            s.sim_time_s
+        );
+    }
+    let last = log.steps.last().unwrap().error.progress_frac.unwrap();
+    assert!((0.5..0.9).contains(&last), "{last}");
+}
