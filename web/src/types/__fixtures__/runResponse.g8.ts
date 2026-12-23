@@ -2062,6 +2062,7 @@ export default {
       "cross_track_rms_mm": 259.60831693867374,
       "failure_reasons": ["final tool error 18.46 mm > 1.5 mm","final tool error 3.74° > 0.5°"],
       "false_recovery_count": 0,
+      "final_standoff_mm": -8.973959044917573,
       "hold_fraction": 0.0,
       "joint_coverage_95_pct": 100.0,
       "lock_time_s": 0.0,

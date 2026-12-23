@@ -65,7 +65,7 @@ pub fn print_summary(log: &ExperimentLog) {
         println!("  cell={} hash={}", cell.name, cell.content_hash);
     }
     println!(
-        "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff: rms={} final={}",
+        "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={} standoff_final={}",
         measured(s.cross_track_rms_mm, 4, "mm"),
         measured(s.cross_track_p95_mm, 4, "mm"),
         measured(s.cross_track_max_mm, 4, "mm"),
