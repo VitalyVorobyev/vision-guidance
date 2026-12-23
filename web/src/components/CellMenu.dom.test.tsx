@@ -129,12 +129,12 @@ for (const [name, Panel, run] of [
 
 it("a sweep keeps the name of its scenario when another one is chosen", async () => {
   const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
-  useGuidanceStore.setState({ sweepData: [point], sweepScenario: "e0_pbvs_converge", activeScenario: "e0_pbvs_converge" });
+  useGuidanceStore.setState({ sweepData: [point], sweepScenario: "e0_line_follow_disturbance", activeScenario: "e0_line_follow_disturbance" });
   await show(<SweepPanel />);
-  expect(page.textContent).toContain("Result for e0_pbvs_converge");
+  expect(page.textContent).toContain("Result for e0_line_follow_disturbance");
   expect(page.textContent).not.toContain("Another scenario is chosen now");
   await act(async () => useGuidanceStore.setState({ activeScenario: "g1_pose_reach_nominal" }));
-  expect(page.textContent).toContain("Result for e0_pbvs_converge. Another scenario is chosen now.");
+  expect(page.textContent).toContain("Result for e0_line_follow_disturbance. Another scenario is chosen now.");
   expect(page.textContent).toContain("CT RMS (mm)");
 });
 

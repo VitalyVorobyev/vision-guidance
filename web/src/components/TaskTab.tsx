@@ -694,7 +694,7 @@ function GoalCard({ run }: { run: ShownRun }) {
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
-  const { laser, cameraPath } = familyFlags(runFamily(run));
+  const { laser, cameraPath, poseReach, objectFollow } = familyFlags(runFamily(run));
   const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
   const gates = gatesOf(run);
   // A stereo run that had to stop, and did so on its way to the height, passes without one.
@@ -779,7 +779,7 @@ function GoalCard({ run }: { run: ShownRun }) {
           <PoseReachResult run={run} />
         ) : (
           <div>
-            {cameraPath && (
+            {(poseReach || objectFollow) && (
               <p className="mb-1 text-[11px] text-fg-muted">
                 A saved log holds no report of the pose errors, only those of each step.{" "}
                 <em>Run simulation</em> computes the run again, with the report.
@@ -790,12 +790,14 @@ function GoalCard({ run }: { run: ShownRun }) {
               <tbody>
                 {cameraPath ? (
                   <>
-                    <GateRow
-                      label="Position error at the end"
-                      measured={lastStep?.error.pose_pos_mm}
-                      unit="mm"
-                      pass={null}
-                    />
+                    {gates.finalPosMm == null && (
+                      <GateRow
+                        label="Position error at the end"
+                        measured={lastStep?.error.pose_pos_mm}
+                        unit="mm"
+                        pass={null}
+                      />
+                    )}
                     <GateRow
                       label="Rotation error at the end"
                       measured={lastStep?.error.pose_rot_deg}

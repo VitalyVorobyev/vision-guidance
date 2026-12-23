@@ -4,37 +4,51 @@
  * over the views. Pure; the server stays the source of truth for what a run contains.
  */
 
-import type { ShownRun, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import type { ControllerMode, FidelityTier, ShownRun, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 
 /**
- * `contour`: E0-E4/E6 contour following; `laser`: E5 triangulation; `pose_reach`: G1;
- * `object_follow`: G7, and G8 (the same runner with a static camera, see `isStaticCamera`).
+ * `contour`: E0-E4/E6 contour following; `set_point`: E0 with a guidance law to a camera pose;
+ * `laser`: E5 triangulation; `pose_reach`: G1; `object_follow`: G7, and G8 (the same runner with a
+ * static camera, see `isStaticCamera`).
  */
-export type RunFamily = "contour" | "laser" | "pose_reach" | "object_follow";
+export type RunFamily = "contour" | "set_point" | "laser" | "pose_reach" | "object_follow";
 
 export interface FamilyFlags {
   laser: boolean;
   poseReach: boolean;
   objectFollow: boolean;
-  /** The travelled path is the camera's (pose reach, object following), not the tool's. */
+  /**
+   * The run is to a pose of the camera and follows no contour: its path is the camera's, not the
+   * tool's, and its error is the one to the pose.
+   */
   cameraPath: boolean;
 }
 
 export function familyFlags(family: RunFamily): FamilyFlags {
   const poseReach = family === "pose_reach";
   const objectFollow = family === "object_follow";
-  return { laser: family === "laser", poseReach, objectFollow, cameraPath: poseReach || objectFollow };
+  const cameraPath = poseReach || objectFollow || family === "set_point";
+  return { laser: family === "laser", poseReach, objectFollow, cameraPath };
 }
 
-/** Family of a catalogue scenario: by the server's descriptor, or by slug from an older catalogue. */
+/**
+ * Whether the runner without images guides the camera to a pose (`ControllerMode::guidance_law`).
+ * The runner with images follows contours only.
+ */
+function toSetPoint(controller: ControllerMode | undefined, fidelity: FidelityTier | undefined): boolean {
+  return fidelity === "analytical" && (controller === "pbvs" || controller === "ibvs");
+}
+
+/** Family of a scenario: by the server's descriptor, or by slug for one that the page has not listed. */
 export function scenarioFamily(
   slug: string,
-  meta?: Partial<Pick<ScenarioDescriptor, "experiment" | "guidance_laws">> | undefined,
+  meta?: Partial<Pick<ScenarioDescriptor, "experiment" | "guidance_laws" | "default_controller" | "fidelity">> | undefined,
 ): RunFamily {
   if (meta?.experiment === "G7" || slug.startsWith("g7_") || staticCameraScenario(slug, meta)) return "object_follow";
   if ((meta?.guidance_laws?.length ?? 0) > 0 || slug.startsWith("g1_")) return "pose_reach";
   if (slug.startsWith("e5_")) return "laser";
-  return "contour";
+  if (!meta) return /^e0_[pi]bvs_/.test(slug) ? "set_point" : "contour";
+  return toSetPoint(meta.default_controller, meta.fidelity) ? "set_point" : "contour";
 }
 
 /**
@@ -49,10 +63,14 @@ export function staticCameraScenario(
 }
 
 /** Family of a scenario config being edited: the runner the server picks (`vg_eval::runner_kind`). */
-export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach" | "object_follow">): RunFamily {
+export function configFamily(
+  cfg: Pick<ScenarioConfig, "id" | "pose_reach" | "object_follow"> &
+    Partial<Pick<ScenarioConfig, "controller" | "fidelity">>,
+): RunFamily {
   if (cfg.object_follow != null) return "object_follow";
   if (cfg.id.startsWith("e5_")) return "laser";
-  return cfg.pose_reach != null ? "pose_reach" : "contour";
+  if (cfg.pose_reach != null) return "pose_reach";
+  return toSetPoint(cfg.controller, cfg.fidelity) ? "set_point" : "contour";
 }
 
 /** Family of a computed run, from what the server put in it. */
@@ -63,5 +81,6 @@ export function runFamily(run: ShownRun | null | undefined): RunFamily {
   if (run.object_follow != null || run.object_asset != null || cfg?.object_follow != null) return "object_follow";
   if (run.pose_reach != null) return "pose_reach";
   if (run.surface_mesh != null || run.log.scenario_id.startsWith("e5_")) return "laser";
-  return cfg?.pose_reach != null ? "pose_reach" : "contour";
+  if (cfg?.pose_reach != null) return "pose_reach";
+  return toSetPoint(cfg?.controller, cfg?.fidelity) ? "set_point" : "contour";
 }

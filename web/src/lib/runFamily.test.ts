@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import scenarioList from "../types/__fixtures__/scenarioList";
 import type { RunResponse } from "../types/api";
 import { configFamily, familyFlags, runFamily, scenarioFamily, staticCameraScenario } from "./runFamily";
 
@@ -31,6 +32,8 @@ describe("configFamily", () => {
     expect(configFamily({ id: "mine", pose_reach: {} as never })).toBe("pose_reach");
     expect(configFamily({ id: "e5_curved_surface_seam" })).toBe("laser");
     expect(configFamily({ id: "e4_x" })).toBe("contour");
+    expect(configFamily({ id: "e0_x", controller: "ibvs", fidelity: "analytical" })).toBe("set_point");
+    expect(configFamily({ id: "e4_x", controller: "ibvs", fidelity: "synthetic_image" })).toBe("contour");
   });
 });
 
@@ -43,6 +46,19 @@ describe("runFamily", () => {
     expect(runFamily(run({ surface_mesh: {} }))).toBe("laser");
     expect(runFamily(run({}, "e5_tilted_plane_laser"))).toBe("laser");
     expect(runFamily(run({}))).toBe("contour");
+  });
+});
+
+describe("a run without images", () => {
+  const e0 = (controller: string) => ({ log: { scenario_id: "e0", config: { controller, fidelity: "analytical" } } }) as never;
+  it("goes to a pose with a guidance law, and follows a line without one", () => {
+    expect(runFamily(e0("pbvs"))).toBe("set_point");
+    expect(runFamily(e0("contour_closed_loop"))).toBe("contour");
+    const meta = scenarioList.find((d) => d.slug === "e0_ibvs_converge");
+    expect(scenarioFamily("e0_ibvs_converge", meta)).toBe("set_point");
+    // The Studio does not list the regression scenarios, but it can show and sweep them.
+    for (const d of scenarioList) expect(scenarioFamily(d.slug), d.slug).toBe(scenarioFamily(d.slug, d));
+    expect(familyFlags("set_point").cameraPath).toBe(true);
   });
 });
 
