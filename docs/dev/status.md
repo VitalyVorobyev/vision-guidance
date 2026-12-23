@@ -34,10 +34,10 @@ Tracking and control:
 - **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. The cause is not confirmed.
 - **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 valid sides were over 2 px off.
 - **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails from 80 ms delay. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
-- **Staleness needs synchronised clocks.** A camera clock ahead is noticed only beyond the latency plus 40 ms.
+- **Staleness needs synchronised clocks.** A camera clock ahead is noticed only beyond latency plus 40 ms.
 - **A stereo pair checks only its own pitch**, not under glare. Other rig errors need a known target.
 - **The laser watchdog takes any thin bright line for the stripe.**
-- **Two laser presets fail their rotation limit** (7.0° of 4.5°, 8.5° of 3.5°): [laser-seam.md](results/laser-seam.md).
+- **Three laser presets fail**: rotation 7.0° of 4.5° and 8.5° of 3.5°, tilt 3.6° of 3.5° (curved panel): [laser-seam.md](results/laser-seam.md).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
 
 Uncertainty:
@@ -49,8 +49,8 @@ Simulation:
 
 - **The image is drawn from the model that is matched**, so tier B overstates real accuracy.
 - **G7 presets use ideal timing and calibration.** They render without exposure blur.
-- **One camera model.** Pinhole with five distortion coefficients; a tilted sensor is rejected explicitly.
-- **Photometric model.** The overhead panel is 16 point samples, metals of the planar renderer reflect up to 1.16 of the incident light, and nothing sets the exposure automatically.
+- **One camera model.** Pinhole, five distortion coefficients; a tilted sensor is rejected.
+- **Photometric model.** The overhead panel is 16 point samples, metals of the planar renderer reflect up to 1.16 of the incident light, and exposure is never automatic.
 
 Evaluation:
 
