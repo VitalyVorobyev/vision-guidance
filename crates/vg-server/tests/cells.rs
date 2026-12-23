@@ -511,3 +511,63 @@ async fn no_request_reaches_a_file_outside_the_folder() {
         assert!(!body.contains(SECRET));
     }
 }
+
+/// A run that would not fit is refused at once, wherever it is started, and the message says what
+/// to change. The rays alone of this camera take 0.3 GB, so the answer comes before them.
+#[tokio::test]
+async fn a_run_that_needs_too_much_memory_is_refused_before_it_starts() {
+    let scratch = Scratch::new("memory");
+    scratch.cell("wide", |c| {
+        let cameras = c["scene"]["cameras"].as_array_mut().unwrap();
+        let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih").unwrap();
+        wrist["resolution"] = json!([4096, 3072]);
+        for value in wrist["params"]["intrinsics"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+        {
+            *value = json!(value.as_f64().unwrap() * 12.8);
+        }
+    });
+    let app = scratch.app();
+    let cell = id_of(&app, "wide").await;
+    let mut config = ok(&app, &format!("/api/scenarios/{SCENARIO}/config"), None).await;
+    config["duration_s"] = json!(30.0);
+    let request = json!({ "config": config, "cell": cell });
+    for uri in ["/api/run-config", "/api/live", "/api/preview-scene"] {
+        let (status, body) = call(&app, uri, Some(request.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let error = body["error"].as_str().unwrap();
+        for part in [
+            "at most 4.0 GB",
+            "duration_s (now 30)",
+            "timing.camera_fps (now 20)",
+            "resolution of the cameras in the cell file",
+        ] {
+            assert!(error.contains(part), "{uri}: {error}");
+        }
+        assert!(!error.contains("eih_scale"), "only part following has it");
+    }
+    config["duration_s"] = json!(1.0);
+    let (status, _) = call(
+        &app,
+        "/api/preview-scene",
+        Some(json!({ "config": config, "cell": cell })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a shorter run fits");
+}
+
+#[test]
+fn every_preset_fits_into_the_memory_of_a_run() {
+    for descriptor in vg_eval::list_scenarios() {
+        let cfg = vg_eval::ScenarioConfig::preset(descriptor.id);
+        let needed = vg_eval::run_memory(Cell::built_in(), &cfg).unwrap();
+        assert!(
+            needed.total() <= vg_server::MAX_RUN_BYTES / 10,
+            "{}",
+            cfg.id.slug()
+        );
+    }
+}

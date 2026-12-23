@@ -11,7 +11,7 @@ use vg_sim::{CalibrationMismatch, ObjectMotion};
 
 use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
-use crate::state::{AppState, execute_and_cache};
+use crate::state::{AppState, check_config, execute_and_cache};
 use crate::wire::{CompareRequest, CompareResponse, RunRequest, SweepRequest};
 use crate::{MAX_SWEEP_DELAY_MS, MAX_SWEEP_DELAYS};
 
@@ -108,6 +108,9 @@ pub(crate) async fn compare_handler(
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move |cancel| -> Result<CompareResponse, ApiError> {
+            // Neither run starts if one of them is refused.
+            check_config(&state, &base_cell.cell, &base_cfg)?;
+            check_config(&state, &cand_cell.cell, &cand_cfg)?;
             let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg, cancel)?;
             let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg, cancel)?;
             let comparison = compare_logs(&baseline.log, &candidate.log);
@@ -148,6 +151,7 @@ pub(crate) async fn sweep_handler(
             "`delays_ms` takes at most {MAX_SWEEP_DELAYS} values between 0 and {MAX_SWEEP_DELAY_MS}"
         )));
     }
+    check_config(&state, &state.cells.built_in().cell, &cfg)?;
     let points = state
         .jobs
         .run(move |cancel| run_sweep_with(&cfg, &delays, cancel).map_err(ApiError::internal))

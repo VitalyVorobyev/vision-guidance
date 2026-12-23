@@ -133,8 +133,8 @@ pub(crate) async fn preview_scene_handler(
 ) -> Result<Json<PreviewSceneResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
-    check_config(&state, &cfg)?;
     let cell = state.cell(req.cell).await?;
+    check_config(&state, &cell.cell, &cfg)?;
     let previews = state.previews.clone();
     let resp = previews
         .run(move |_| build_preview_scene(&cell.cell, &cfg, &state.workpieces))

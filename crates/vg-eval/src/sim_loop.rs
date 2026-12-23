@@ -402,6 +402,11 @@ pub(crate) struct LoopKernel<'a> {
     sink_wall_ms: f64,
 }
 
+/// Number of steps of a run, at least one.
+pub(crate) fn step_count(cfg: &ScenarioConfig) -> usize {
+    (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize
+}
+
 impl<'a> LoopKernel<'a> {
     /// Start a loop at encoder angles `q0`, applying the hidden joint bias of `cfg.actuator`.
     /// `run_clock` is the wall-clock stopwatch started when the run began.
@@ -424,7 +429,7 @@ impl<'a> LoopKernel<'a> {
             q_dot: vec![0.0_f64; dof],
             next_capture_s: 0.0,
             cam_period_s: 1.0 / cfg.timing.camera_fps.max(1.0),
-            n_steps: (cfg.duration_s / cfg.dt_s).round().max(1.0) as usize,
+            n_steps: step_count(cfg),
             stages: StageTimer::default(),
             q_history: VecDeque::new(),
             run_clock,
