@@ -8,7 +8,7 @@ use nalgebra::{Isometry3, Point3, Vector3, Vector6};
 use vg_control::{Se3Estimate, Se3UpdateOutcome};
 use vg_core::{
     CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, NeesScale, ObjectModel,
-    ObjectPoseStep, ObservationEnvelope, ObservationStatus, RobotCommand, StepRecord, TaskError,
+    ObjectPoseStep, ObservationStatus, RobotCommand, StepRecord, TaskError,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 
@@ -83,11 +83,15 @@ impl LoopMode for ObjectFollowMode<'_> {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         self.channel.poll(s.t_sim);
-        let ambiguous = |env: &ObservationEnvelope<_>| env.status == ObservationStatus::Ambiguous;
-        let refusal = self
-            .search_refusal
-            .filter(|_| self.channel.latest().is_some_and(ambiguous));
-        self.controller.explain_search(refusal);
+        // The reason of the delivered image, not that of a newer one which is still on its way.
+        let latest = self.channel.latest();
+        let stamp_s = latest.map_or(f64::NEG_INFINITY, |env| env.capture_time_s);
+        self.search_refusals.retain(|(t, _)| *t >= stamp_s);
+        let refusal = self.search_refusals.first().filter(|(t, _)| {
+            *t <= stamp_s && latest.is_some_and(|e| e.status == ObservationStatus::Ambiguous)
+        });
+        self.controller
+            .explain_search(refusal.map(|(_, text)| text.clone()));
         // The understand result arrives like any observation; its arrival ends the stage.
         if let Some(sc) = self.scene.as_mut()
             && let Stage::Understanding(attempt, t_cap) = sc.stage

@@ -1001,6 +1001,7 @@ export default {
             ],
             "choice_log10_odds": 60.847058881026484,
             "hypotheses": 11088,
+            "in_view_ratio": 1.0,
             "min_choice_log10_odds": 2.0
           },
           "detection": true,
@@ -1041,6 +1042,7 @@ export default {
               ],
               "choice_log10_odds": 60.847058881026484,
               "hypotheses": 11088,
+              "in_view_ratio": 1.0,
               "min_choice_log10_odds": 2.0
             },
             "est_world_se3_object": {

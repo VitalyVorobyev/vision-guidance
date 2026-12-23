@@ -1193,6 +1193,7 @@ export default {
             ],
             "choice_log10_odds": 103.30799060760467,
             "hypotheses": 10584,
+            "in_view_ratio": 0.94,
             "min_choice_log10_odds": 2.0
           },
           "detection": true,
@@ -1691,6 +1692,7 @@ export default {
             ],
             "choice_log10_odds": -11.467199198047261,
             "hypotheses": 10584,
+            "in_view_ratio": 1.0,
             "min_choice_log10_odds": 2.0,
             "refusal": "fit_unclear"
           },
@@ -1947,6 +1949,7 @@ export default {
             ],
             "choice_log10_odds": 109.63916618618228,
             "hypotheses": 10584,
+            "in_view_ratio": 0.9595375722543352,
             "min_choice_log10_odds": 2.0
           },
           "detection": true,

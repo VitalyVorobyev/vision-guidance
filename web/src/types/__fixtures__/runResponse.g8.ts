@@ -1224,6 +1224,7 @@ export default {
             ],
             "choice_log10_odds": 62.61422886554321,
             "hypotheses": 29400,
+            "in_view_ratio": 1.0,
             "min_choice_log10_odds": 2.0,
             "other_place_support": 0.04003021148036254
           },

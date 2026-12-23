@@ -57,6 +57,9 @@ fn short_run_locks_on_and_follows() {
 fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
     cfg.duration_s = 0.3;
+    // The reason arrives with its own image, by the time stamp of the camera.
+    cfg.timing.delay_s = 0.05;
+    cfg.timing.clock_offset_s = 0.004;
     let spec = cfg.object_follow.as_mut().unwrap();
     spec.start_offset_mm_deg = [75.0, 0.0, 0.0, 0.0];
     let (log, r) = run(&cfg);
@@ -69,6 +72,7 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
             detections += 1;
             assert!(!d.candidates.is_empty(), "{d:?}");
             assert_eq!(d.refusal, Some(ObjectDetectRefusal::FitUnclear), "{d:?}");
+            assert!(d.in_view_ratio.is_some_and(|share| share < 0.75), "{d:?}");
         }
     }
     assert!(detections > 3, "{detections}");
@@ -76,7 +80,10 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
     let reason = log.steps.last().unwrap().command.reason.as_deref();
     assert_eq!(
         reason,
-        Some("acquiring object: ambiguous, the best pose does not fit clearly")
+        Some(
+            "acquiring object: ambiguous, the best pose does not fit clearly; \
+             part of the piece is outside the image"
+        )
     );
 }
 

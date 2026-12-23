@@ -160,17 +160,18 @@ export function detectVerdict(ev: ObjectDetectEvidence): string {
   const cand = `${ev.candidates.length} cand.`;
   if (min == null) return ev.ambiguous ? "ambiguous" : cand;
   const o = ev.choice_log10_odds;
+  const outside = (ev.in_view_ratio ?? 1) < 1 ? " · partly outside the image" : "";
   const odds = o != null ? `odds 10^${Math.floor(o)}, needs 10^${min}` : "no rival";
   if (!ev.ambiguous) return `${cand} · ${odds}`;
   switch (ev.refusal) {
     case "second_part":
-      return "ambiguous · two equal parts";
+      return `ambiguous · two equal parts${outside}`;
     case "poses_tie":
-      return `ambiguous · ${odds}`;
+      return `ambiguous · ${odds}${outside}`;
     case "fit_unclear":
-      return "ambiguous · fit unclear";
+      return `ambiguous · fit unclear${outside}`;
     default:
-      return "ambiguous";
+      return ev.refusal ? `ambiguous · ${ev.refusal}${outside}` : "ambiguous";
   }
 }
 

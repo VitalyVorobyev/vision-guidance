@@ -474,6 +474,8 @@ export interface ObjectDetectEvidence {
   ambiguous: boolean;
   /** Absent with a winner, and in logs that do not say it. */
   refusal?: ObjectDetectRefusal;
+  /** Share (0 to 1) of the best hypothesis' visible edges inside the image. Absent in logs that do not say it. */
+  in_view_ratio?: number;
   /** Chamfer hypotheses searched. */
   hypotheses: number;
 }
