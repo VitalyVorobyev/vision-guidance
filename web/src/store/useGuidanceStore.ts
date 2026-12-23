@@ -13,6 +13,7 @@ import {
   reduceStep,
 } from "../lib/liveRun";
 import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
+import { ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
 import type {
@@ -124,7 +125,7 @@ interface GuidanceState {
   runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
   loadExternalRun: (data: RunResponse) => void;
-  /** True when a run parameter or the cell changed since the run on screen was computed. */
+  /** A run parameter changed since the run on screen was computed; `runOutOfDate` also has the cell. */
   paramsDirty: boolean;
   /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
   followHistory: Record<string, FollowRecord>;
@@ -734,6 +735,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   runLive: async () => {
     abortLive();
     const s = get();
+    const rev = paramsRev;
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
     let started;
@@ -751,7 +753,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       void api.cancelLive(started.live_id);
       return;
     }
-    const rev = paramsRev;
     const es = new EventSource(started.events_url);
     const h: LiveHandle = { es, liveId: started.live_id, steps: [], frame: null, raf: 0 };
     liveHandle = h;
@@ -978,20 +979,29 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
 /**
  * Another cell was chosen: what is on screen belongs to the previous one. In the Studio the
- * scenario runs again at once, as after choosing a scenario; elsewhere its run is marked as out
- * of date. A comparison of the previous cell goes away.
+ * scenario runs again at once, as after choosing a scenario; elsewhere its run is out of date
+ * (`runOutOfDate`). A comparison of the previous cell goes away.
  */
 useCellStore.subscribe((s, prev) => {
   if (s.selected === prev.selected) return;
   const { workspaceTab, runSimulation } = useGuidanceStore.getState();
-  paramsRev++;
   compareSeq++;
-  useGuidanceStore.setState((g) => ({
-    paramsDirty: g.runData != null,
-    error: null,
-    compareData: null,
-    compareError: null,
-    loadingCompare: false,
-  }));
+  useGuidanceStore.setState({ error: null, compareData: null, compareError: null, loadingCompare: false });
   if (workspaceTab === "studio") void runSimulation();
 });
+
+/** The run on screen is not what a run would give now: other settings, or another cell. */
+export function runOutOfDate(
+  g: Pick<GuidanceState, "runData" | "paramsDirty">,
+  c: Pick<ReturnType<typeof useCellStore.getState>, "selected" | "list">,
+): boolean {
+  return g.runData != null && (g.paramsDirty || !ranInChosenCell(g.runData.log.cell, c.selected, c.list));
+}
+
+export function useRunOutOfDate(): boolean {
+  const runData = useGuidanceStore((s) => s.runData);
+  const paramsDirty = useGuidanceStore((s) => s.paramsDirty);
+  const selected = useCellStore((s) => s.selected);
+  const list = useCellStore((s) => s.list);
+  return runOutOfDate({ runData, paramsDirty }, { selected, list });
+}

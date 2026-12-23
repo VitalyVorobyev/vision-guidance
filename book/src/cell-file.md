@@ -16,8 +16,9 @@ The button *Cell* in the header lists the cells of one folder. A run, a live run
 - The list of cells shows every problem of a file, and *Read the cell folder again* reads the files after a correction.
 - A run uses the content that was checked, and its log has the hash of that content. If you change a file, the page offers the new version. Until you take it, runs still use the old content under its old hash, as long as the server has it. After a restart the server no longer has it and refuses the run.
 - The link meshes are not part of the hash, because they change only the picture. A robot without meshes is drawn as a simplified arm, and so is one with a mesh that the server does not pass on. A mesh must be a glTF binary file (`.glb`) of at most 64 MB that holds all its data and refers to no other file or address.
-- A URDF has at most 256 links and 64 elements inside each other.
-- Large images need memory: one run took 1.0 GB with images of 3200 × 2400 pixels and 1.65 GB with 4096 × 3072 (measured). The server does not limit how many runs it computes at the same time.
+- A URDF has at most 256 links and 10,000 elements, and 64 elements inside each other.
+- After a reload the page is in the built-in cell again.
+- Large images need memory: one run took 1.0 GB with images of 3200 × 2400 pixels and 1.65 GB with 4096 × 3072 (measured). The server computes at most two runs at the same time, keeps up to six more waiting and refuses others with a message. Live runs have their own limit of two.
 
 ## Rules
 

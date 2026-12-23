@@ -26,6 +26,18 @@ export function standingOf(list: CellList | null, chosen: CellId | null): CellSt
   return now.id ? { state: "changed", now: now.id } : { state: "unusable", now };
 }
 
+/**
+ * Whether a run was made in the chosen cell, by the cell that its log names. A log without a name
+ * is from the time when there was only the built-in cell.
+ */
+export function ranInChosenCell(ran: CellId | undefined, chosen: CellId | null, list: CellList | null): boolean {
+  const builtIn = list?.cells.find((c) => c.built_in)?.id;
+  const wanted = chosen ?? builtIn;
+  // Before the first list arrives nothing but the built-in cell can have been chosen.
+  if (!wanted) return true;
+  return cellKey(ran ?? builtIn) === cellKey(wanted);
+}
+
 /** The server's notes on several runs, each once; one that is not for all runs names its runs. */
 export function notesOfRuns(runs: readonly { name: string; notes: CellNotes }[]): CellNotes {
   const merged = (kind: keyof CellNotes) =>

@@ -3,7 +3,7 @@ import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
 import { familyFlags, scenarioFamily } from "../lib/runFamily";
 import { scenarioMeta } from "../lib/runModel";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore } from "../store/useGuidanceStore";
+import { useGuidanceStore, useRunOutOfDate } from "../store/useGuidanceStore";
 import { CellButton } from "./CellMenu";
 import { ScenarioBrowser, ScenarioButton } from "./ScenarioBrowser";
 
@@ -19,7 +19,7 @@ const FIDELITY_LABEL: Record<string, string> = {
 /** The single place a simulation is computed. Everything else only replays or edits settings. */
 function RunButton() {
   const running = useGuidanceStore((s) => s.running);
-  const dirty = useGuidanceStore((s) => s.paramsDirty);
+  const dirty = useRunOutOfDate();
   const runSimulation = useGuidanceStore((s) => s.runSimulation);
 
   const label = running ? "Running…" : dirty ? "Re-run (settings changed)" : "Run simulation";
