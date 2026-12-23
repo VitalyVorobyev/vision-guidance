@@ -729,7 +729,8 @@ pub struct TaskError {
     pub cross_track_mm: Option<f64>,
     /// Signed longitudinal along-track progress error (mm).
     pub along_track_mm: f64,
-    /// Signed stand-off distance error relative to desired working distance (mm). Absent in the
+    /// Signed stand-off error (mm). In a planar contour run this is the height of the tool above
+    /// the part against its height at the goal pose. Absent in the
     /// replay of a dataset, which does not measure it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standoff_mm: Option<f64>,
@@ -1228,6 +1229,9 @@ pub struct RunSummary {
     /// Stand-off RMS error (mm). Absent when no step measured it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standoff_rms_mm: Option<f64>,
+    /// Signed stand-off error of the last step (mm). Absent when that step did not measure it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_standoff_mm: Option<f64>,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
     pub settling_time_s: Option<f64>,
     /// Peak overshoot after crossing the target (mm).
@@ -1510,6 +1514,7 @@ mod tests {
                 yaw_p95_deg: Some(0.0),
                 yaw_max_deg: Some(0.0),
                 standoff_rms_mm: Some(0.0),
+                final_standoff_mm: None,
                 settling_time_s: Some(0.01),
                 overshoot_mm: 0.0,
                 saturation_fraction: 0.0,

@@ -268,6 +268,7 @@ pub fn run_scenario_with(
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<ExperimentLog> {
+    let cfg = &cfg.clone().with_stereo_height_limit();
     match runner_kind(cfg) {
         RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cell, cfg, opts)?.log),
         RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cell, cfg, opts)?.log),
@@ -294,6 +295,27 @@ fn run_analytical_scenario(
         None,
         step_sink,
     )
+}
+
+/// Height of the tool above the part against its height at the goal pose of a planar contour run
+/// (mm). At that pose the camera looks straight down from the desired stand-off, and the tool
+/// follows through the assumed hand-eye calibration, which is all the robot program knows.
+pub(crate) fn tool_height_error_mm(
+    cell: &Workcell,
+    cfg: &ScenarioConfig,
+    tool_height_m: f64,
+) -> f64 {
+    let object_se3_cam = Isometry3::from_parts(
+        Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+    );
+    let tool_se3_cam = cell
+        .assumed_calibration()
+        .inner()
+        .eye_in_hand
+        .parent_se3_camera;
+    let goal = object_se3_cam * tool_se3_cam.inverse();
+    m_to_mm(tool_height_m - goal.translation.vector.z)
 }
 
 /// The E0 tier A loop: exact feature projections (PBVS/IBVS set-point) or local edge
@@ -437,7 +459,8 @@ impl AnalyticalMode {
     }
 
     /// Ground-truth task error of this step.
-    fn truth_error(&self, cfg: &ScenarioConfig, s: &StepCtx, command: &RobotCommand) -> TaskError {
+    fn truth_error(&self, k: &LoopKernel<'_>, s: &StepCtx, command: &RobotCommand) -> TaskError {
+        let (cfg, cell) = (k.cfg, k.cell);
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
         let table_z_m = self.table_z_m;
@@ -482,10 +505,7 @@ impl AnalyticalMode {
             let ct_mm =
                 m_to_mm(tcp_in_obj.translation.vector.y) - cfg.contour.desired_lateral_offset_mm;
             let yaw_deg = wrap_angle_rad(tcp_x_in_obj.y.atan2(tcp_x_in_obj.x)).to_degrees();
-            let standoff_mm = m_to_mm(
-                (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                    - cfg.contour.desired_standoff_m,
-            );
+            let standoff_mm = tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z);
             let progress_frac = ((tcp_in_obj.translation.vector.x + 0.08) / 0.16).clamp(0.0, 1.0);
             TaskError {
                 cross_track_mm: Some(ct_mm),
@@ -590,7 +610,7 @@ impl LoopMode for AnalyticalMode {
         observation.is_predicted = self.contour_ctrl.last_step_was_predicted();
 
         // Independent ground-truth evaluation (never visible to controller).
-        let error = self.truth_error(cfg, s, command);
+        let error = self.truth_error(k, s, command);
         let overlay = self
             .edge
             .latest()

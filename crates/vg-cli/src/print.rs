@@ -65,13 +65,14 @@ pub fn print_summary(log: &ExperimentLog) {
         println!("  cell={} hash={}", cell.name, cell.content_hash);
     }
     println!(
-        "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={}",
+        "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff: rms={} final={}",
         measured(s.cross_track_rms_mm, 4, "mm"),
         measured(s.cross_track_p95_mm, 4, "mm"),
         measured(s.cross_track_max_mm, 4, "mm"),
         measured(s.yaw_rms_deg, 4, "deg"),
         measured(s.yaw_max_deg, 4, "deg"),
-        measured(s.standoff_rms_mm, 4, "mm")
+        measured(s.standoff_rms_mm, 4, "mm"),
+        measured(s.final_standoff_mm, 4, "mm")
     );
     if s.laser.normal_rms_deg.is_some() {
         println!(

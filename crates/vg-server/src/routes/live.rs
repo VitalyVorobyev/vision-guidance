@@ -204,7 +204,8 @@ fn skeleton(
         seed: cfg.seed,
         upstream_pins: String::new(),
         cell: Some(vg_sim::Cell::built_in().id().clone()),
-        config: serde_json::to_value(cfg).map_err(ApiError::internal)?,
+        config: serde_json::to_value(cfg.clone().with_stereo_height_limit())
+            .map_err(ApiError::internal)?,
         steps: Vec::new(),
         summary: empty_summary(),
         planned_path_world_m: Vec::new(),

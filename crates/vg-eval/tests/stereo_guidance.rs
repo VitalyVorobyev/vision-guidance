@@ -176,6 +176,69 @@ fn g2_a_large_rig_error_stops_the_robot_for_want_of_a_height() {
     }
 }
 
+/// An error between the two eyes that the watchdog does not see moves the measured height, and
+/// the robot follows it. The run must not pass on its small cross-track error.
+#[test]
+fn g2_a_stereo_contour_run_fails_at_the_wrong_height() {
+    let none = StereoCalibrationMismatch::default();
+    let run = |stereo_rig: StereoRigMode, stereo_mismatch: StereoCalibrationMismatch| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.stereo_rig = stereo_rig;
+        cfg.stereo_mismatch = stereo_mismatch;
+        run_scenario(&cfg).expect("stereo contour run")
+    };
+    for rig in [StereoRigMode::WristStereo, StereoRigMode::DualStereo] {
+        let log = run(rig, none);
+        assert!(log.summary.success, "{:?}", log.summary.failure_reasons);
+        assert_eq!(log.config["gate"]["max_standoff_rms_mm"], 1.0);
+    }
+    for mismatch in [
+        StereoCalibrationMismatch {
+            eih_vergence_deg: 1.0,
+            ..none
+        },
+        StereoCalibrationMismatch {
+            eih_baseline_mm: 10.0,
+            ..none
+        },
+        StereoCalibrationMismatch {
+            eih_roll_deg: 2.5,
+            ..none
+        },
+    ] {
+        let s = run(StereoRigMode::WristStereo, mismatch).summary;
+        assert!(
+            !s.success
+                && s.failure_reasons
+                    .iter()
+                    .any(|r| r.starts_with("standoff_rms_mm")),
+            "{mismatch:?}: rms {:?} final {:?} {:?}",
+            s.standoff_rms_mm,
+            s.final_standoff_mm,
+            s.failure_reasons
+        );
+    }
+}
+
+/// The height is that of the tool. With the camera 5 mm lower on the flange than calibrated, a
+/// stereo rig brings the camera to the right height and the tool 5 mm too high. Without stereo
+/// the robot goes to the assumed table: the tool is right and the camera is not.
+#[test]
+fn g2_the_height_error_is_that_of_the_tool() {
+    for (rig, expected_mm) in [
+        (StereoRigMode::Mono, 0.0),
+        (StereoRigMode::WristStereo, 5.0),
+    ] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.stereo_rig = rig;
+        cfg.calibration_mismatch.eih_dz_mm = 5.0;
+        let s = run_scenario(&cfg).expect("contour run").summary;
+        let last = s.final_standoff_mm.unwrap();
+        assert!((last - expected_mm).abs() < 0.2, "{rig:?}: {last} mm");
+        assert_eq!(s.success, rig == StereoRigMode::Mono, "{rig:?}");
+    }
+}
+
 #[test]
 fn g2_a_calibrated_wrist_pair_is_in_order() {
     for seed in PITCH_SEEDS {
