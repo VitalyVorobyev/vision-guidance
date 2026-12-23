@@ -251,10 +251,11 @@ ADR 0018 scales these radii with the image scale on a static camera
 
 **More starts.** The tracker finds the right pose from any start near it, but the search gives only
 five. Three kinds of start are added at the best pose: the copies of a near-cyclic model, the 8
-best yaws of a weak-yaw model, and the place on the support plane at which the model's edges lie
-closest to the image's. Without the last one the dome could settle one plate thickness (4 mm) too
-high. A start only adds a candidate. The pose with the fewest unsupported edge samples still wins,
-so a wrong plane height costs that start and nothing else.
+best yaws of a weak-yaw model, and the place near the support plane at which the model's edges lie
+closest to the image's (±3 mm sideways, ±6 mm in height, 1 mm steps). Without the last one the dome
+could settle one plate thickness (4 mm) too high. A start only adds a candidate. The pose with the
+fewest unsupported edge samples still wins. The height range is there for a wrong plane height: with
+the start exactly on a plane that is 5 mm too high, 16 of 400 domes were accepted 4 mm too high.
 
 **Which edges decide.** The candidates share most of their edges, and shared edges say nothing about
 the choice. For the best pose against each other one, the detector uses only the edges that one of

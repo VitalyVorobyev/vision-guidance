@@ -68,7 +68,7 @@ Fixed before the first of these scenes was run (ADR 0016, amendment of 2026-12-2
 - **Large errors.** Success is no accepted pose more than 5° or 4 mm (one plate thickness) off, for every part. One such pose means that they are not gone.
 - **Small errors.** Accepted poses more than 1.5 mm or 1° off, up to 4 mm and 5°, are counted per part, before and after, with the paired difference. There is no limit for them.
 - **Right poses newly refused.** A pose that was accepted and right before and is refused now. Success is an upper end of the two-sided 95 % Wilson interval of at most 1 % of the poses that were right before, for every part.
-- **Closed loop.** 400 runs per part from seed 2,300,000, the first 1.5 s: runs that never lock on or stop, before and after, with interval.
+- **Part partly outside the image.** A second series with `--trials 500 --base-seed 2250000 --in-view 0.4,0.9`: the camera moves sideways until only that share of the part's visible edges is in the image. Success is no accepted pose more than 5° or 4 mm off. Small errors and refused right poses are counted without a limit: the tracker refuses a start with less than 0.75 of the edges in the image, and in the development scenes it refused the snowflake in every such view, because the place of one of its arm tips is then outside the image.
 
 ### Cold start on fresh seeds (`H42`)
 

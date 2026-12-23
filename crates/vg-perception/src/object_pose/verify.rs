@@ -16,8 +16,9 @@ use super::search::{ObjectSearchResult, OrientedDistance, detection_samples, ori
 use super::tracker::track_with_cam_masked;
 use super::{
     Cam, DETECT_CANDIDATES, DetectFrame, DetectHypothesis, ObjectDetectOutcome, ObjectTrackOutcome,
-    ObjectTrackerConfig, OcclusionMask, PLANE_START_HALF_M, PLANE_START_STEP_M,
-    WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION, WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
+    ObjectTrackerConfig, OcclusionMask, PLANE_START_HALF_HEIGHT_M, PLANE_START_HALF_M,
+    PLANE_START_HEIGHT_STEP_M, PLANE_START_STEP_M, WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION,
+    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
 };
 use crate::error::Result;
 
@@ -166,9 +167,9 @@ impl<'a> EdgeOverlay<'a> {
         minima.into_iter().map(turned).collect()
     }
 
-    /// `pose` moved to height `z_m` of the world, upright, to the place near it at which the
-    /// model's edges lie closest to image edges.
-    fn on_support_plane(
+    /// `pose` set upright near the height `z_m` of the world, at the place at which the model's
+    /// edges lie closest to image edges.
+    fn near_support_plane(
         &self,
         pose: &Isometry3<f64>,
         z_m: f64,
@@ -178,11 +179,16 @@ impl<'a> EdgeOverlay<'a> {
         let at = world_se3_camera * pose;
         let x = at.rotation * Vector3::x();
         let upright = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), x.y.atan2(x.x));
-        let n = (PLANE_START_HALF_M / PLANE_START_STEP_M).round() as i32;
-        (-n..=n)
-            .flat_map(|i| (-n..=n).map(move |j| [i, j].map(|k| f64::from(k) * PLANE_START_STEP_M)))
-            .map(|[dx, dy]| {
-                let place = Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m);
+        let steps = |half_m: f64, step_m: f64| {
+            let n = (half_m / step_m).round() as i32;
+            (-n..=n).map(move |k| f64::from(k) * step_m)
+        };
+        let sideways = || steps(PLANE_START_HALF_M, PLANE_START_STEP_M);
+        steps(PLANE_START_HALF_HEIGHT_M, PLANE_START_HEIGHT_STEP_M)
+            .flat_map(|dz| sideways().flat_map(move |dx| sideways().map(move |dy| [dx, dy, dz])))
+            .map(|[dx, dy, dz]| {
+                let place =
+                    Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m + dz);
                 let pose = camera_se3_world * Isometry3::from_parts(place, upright);
                 (self.cost(&pose), pose)
             })
@@ -358,11 +364,11 @@ pub(super) fn refine_and_verify(
         };
     let overlay = EdgeOverlay::new(img, cam, model, cfg);
     // The tracker can take one edge of the part for the one above it and settle one plate
-    // thickness off the support plane. A start on the plane adds the pose that rests on it, and
-    // the ranking decides: a wrong plane height costs this start, not the best pose.
+    // thickness off the support plane. A start near the plane adds the pose that rests on it,
+    // and the ranking decides.
     if let (Some((best, _)), Some(seed)) = (refined.first(), search.seeds_world_se3_object.first())
     {
-        let prior = overlay.on_support_plane(
+        let prior = overlay.near_support_plane(
             &best.camera_se3_object,
             seed.translation.z,
             world_se3_camera,
