@@ -131,19 +131,40 @@ Optional. The tip is the point where the process happens, for a torch the end of
 | `tools[].id` | | Name of the tool; the list has at most one. The run log repeats it | letters, digits, `_` and `-` |
 | `tools[].parent_se3_self` | m | Pose of the tip in the robot's tool link. `+Z` points out of the tool, `+X` in the direction of travel | a pose |
 
+For example, a straight torch whose wire ends 312.4 mm in front of the tool link:
+
+```json
+"tools": [
+  {
+    "id": "torch",
+    "parent_se3_self": {
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "translation": [0.0, 0.0, 0.3124]
+    }
+  }
+],
+"uncertainty": {
+  "tools": { "torch": { "position_sigma_mm": 0.3, "rotation_sigma_deg": 0.5 } }
+}
+```
+
+The entry in `uncertainty` stands beside those of the other items; `"torch": null` says that it is not known.
+
 A robot controller gives the tip in millimetres and with its own kind of angles. Divide the position by 1000. For the rotation `x, y, z, w`:
 
-- **ABB** shows a quaternion `q1, q2, q3, q4`, which starts with `w`. Write `q2, q3, q4, q1`.
-- **Universal Robots** shows a rotation vector. With its length `a` in radians and its direction `u`, write `u · sin(a/2)` and then `cos(a/2)`.
+- **ABB** shows a quaternion `q1, q2, q3, q4`, which starts with `w`. Write `q2, q3, q4, q1`. In the wrong order, a tool without any rotation points back into the robot.
+- **Universal Robots** shows a rotation vector. With its length `a` in radians and its direction `u`, write `u · sin(a/2)` and then `cos(a/2)`; for the vector (0, 0, 0) that is `0, 0, 0, 1`.
 - **Three angles** `roll, pitch, yaw` about the fixed axes x, y and z, in this order (KUKA: `C, B, A`). With `cr = cos(roll/2)`, `sr = sin(roll/2)` and so on:
   - `x = sr·cp·cy − cr·sp·sy`
   - `y = cr·sp·cy + sr·cp·sy`
   - `z = cr·cp·sy − sr·sp·cy`
   - `w = cr·cp·cy + sr·sp·sy`
 
-`vg-cli cell` prints the tool in millimetres and degrees, for comparison with the controller. The tool link of the URDF may be turned against the flange of the controller, so compare one displayed pose of the robot as well.
+The four numbers must have length 1 to within 1e-6. If yours have fewer decimals, divide them by their length, the root of the sum of their squares.
 
-In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip. **No controller steers the tip yet**, so contour and seam runs in a cell with a tool are refused after this check. The other tasks run and do not use the tool.
+`vg-cli cell` prints the tool for comparison with the controller: millimetres, the three angles, the quaternion in the order of ABB, and in words where the tool points. With a `pitch` of 90° many pairs of `roll` and `yaw` mean the same rotation; the one with `roll` 0 is printed. The tool link of the URDF may be turned against the flange of the controller, so compare one displayed pose of the robot as well.
+
+In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip. **No controller steers the tip yet**, so contour and seam runs in a cell with a tool are refused. To run them today, take `tools` and `uncertainty.tools` out of the file; they then bring the wrist camera to the edge. The other tasks run and do not use the tool.
 
 ## Uncertainty
 
