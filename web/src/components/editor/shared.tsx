@@ -40,7 +40,7 @@ export function TipLabel({ label, tip }: { label: string; tip: string }) {
 }
 
 /** `value` in the field's unit, without the noise of the conversion (0.035 m is 35 mm). */
-function inUnit(value: number, scale: number): number {
+export function inUnit(value: number, scale: number): number {
   return Number((value * scale).toPrecision(12));
 }
 
@@ -85,8 +85,9 @@ export function RangeField({
   max,
   step,
   unit,
+  disabled = false,
   onChange,
-}: Omit<NumberProps, "error"> & { value: number; min: number; max: number; unit: string }) {
+}: Omit<NumberProps, "error"> & { value: number; min: number; max: number; unit: string; disabled?: boolean }) {
   const shown = inUnit(value, scale);
   // While the user types, passing through the track's range must not take the field away.
   const [typing, setTyping] = useState(false);
@@ -96,6 +97,7 @@ export function RangeField({
         <NumberInput
           value={shown}
           step={step}
+          disabled={disabled}
           onFocus={() => setTyping(true)}
           onBlur={() => setTyping(false)}
           onValueChange={(v) => onChange(v / scale)}
@@ -108,6 +110,7 @@ export function RangeField({
       {/* The label element of a Field does not name a slider. */}
       <Slider
         aria-label={label}
+        disabled={disabled}
         value={shown}
         min={min}
         max={max}

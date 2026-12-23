@@ -77,6 +77,7 @@ export function ScenarioEditor() {
   const preview = useEditorStore((s) => s.preview);
   const serverCheck = useEditorStore((s) => s.check);
   const loadError = useEditorStore((s) => s.loadError);
+  const saveError = useEditorStore((s) => s.saveError);
 
   const setActiveSection = useEditorStore((s) => s.setActiveSection);
   const loadPreset = useEditorStore((s) => s.loadPreset);
@@ -233,8 +234,7 @@ export function ScenarioEditor() {
                   size="sm"
                   variant="ghost"
                   onClick={() => {
-                    deleteSaved(selectedSavedId);
-                    setSelectedSavedId("");
+                    if (deleteSaved(selectedSavedId)) setSelectedSavedId("");
                   }}
                   title="Delete selected saved scenario"
                 >
@@ -279,6 +279,10 @@ export function ScenarioEditor() {
           </Button>
         </div>
       </div>
+
+      {saveError && (
+        <ErrorCallout title={saveError.title} messages={saveError.messages} className="m-2 shrink-0" />
+      )}
 
       {runError && (
         <ErrorCallout title="The run failed" messages={runError} className="m-2 shrink-0" />

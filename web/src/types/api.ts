@@ -1658,7 +1658,14 @@ export interface ScenarioConfig {
     dropout_windows: [number, number][];
     random_dropout_prob: number;
     pixel_noise_std_px: number;
-    pipeline_latency?: Record<string, number> | null;
+    /** The stages of the latency; when set, `delay_s` and `jitter_s` have no effect. */
+    pipeline_latency?: {
+      exposure_s: number;
+      readout_transfer_s: number;
+      inference_mean_s: number;
+      inference_jitter_s: number;
+      transport_s: number;
+    } | null;
     burst_drop?: { enter_drop_prob: number; recover_prob: number } | null;
     /** Unmodeled camera-to-robot clock offset (s, `F10`). */
     clock_offset_s?: number;
