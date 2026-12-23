@@ -56,16 +56,17 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
 | H56 | Field-of-view governor ignores the part's motion. | control | ✱ | [#182](https://github.com/VitalyVorobyev/vision-guidance/issues/182) |
+| H79 | On the dome, the moving-part tracker declares too much frame noise: the normalised innovation averages 0.01 to 0.1 where 6 is expected. Needs its own gate, after ADR 0021 step 4. | perception | ✱ | [#235](https://github.com/VitalyVorobyev/vision-guidance/issues/235) |
 | H72 | The fused stereo sigma averages the two eyes, and a calibration file without uncertainties gets nominal ones. | perception | ✱ | [#222](https://github.com/VitalyVorobyev/vision-guidance/issues/222) |
 | H68 | Suspected: curvature and stand-off taken at the wrong point. | perception | ✱ | [#193](https://github.com/VitalyVorobyev/vision-guidance/issues/193) |
 | F26 | Moving 3D part on physically rendered (tier C) images, and the shadow bias below about 72° camera elevation. | perception | ✱ | [#119](https://github.com/VitalyVorobyev/vision-guidance/issues/119) |
-| F35 | Convert the moving-part tracker's covariance to the object origin, as the static-camera path already does. | perception | ✱ | [#117](https://github.com/VitalyVorobyev/vision-guidance/issues/117) |
+| F35 | Convert the moving-part tracker's covariance to the object origin, as the static-camera path already does, also in the first look at a cluttered scene. ADR 0021, step 4. | perception | ✱ | [#117](https://github.com/VitalyVorobyev/vision-guidance/issues/117) |
 | F44 | Contour delay compensation ignores the camera's own travel along a curve: about 6° of yaw lag at 20 mm radius, 22 mm/s and 100 ms. | control | ✱ | [#154](https://github.com/VitalyVorobyev/vision-guidance/issues/154) |
-| F46 | A constant hand-eye error is filtered as white noise, so the pose covariance becomes too small. Mean NEES is 17 to 19 instead of 6 with DS8 errors. | control | ✱ | [#156](https://github.com/VitalyVorobyev/vision-guidance/issues/156) |
+| F46 | Constant hand-eye and robot errors are declared as 0.3 mm and 0.2° of frame noise, too small for DS8: mean NEES is 17 to 19 instead of 6. [ADR 0021](dev/adr/0021-constant-calibration-error.md), steps 3 and 4. | control | ✱ | [#156](https://github.com/VitalyVorobyev/vision-guidance/issues/156) |
 | F47 | The simulated calibration error cannot express hand-eye tilt, intrinsic, distortion or table-pose error. | sim |  | [#157](https://github.com/VitalyVorobyev/vision-guidance/issues/157) |
 | F48 | Stronger baselines: a fair single-camera arm for stereo pose reach, a wrongly declared sigma for the static camera, laser speckle. | eval |  | [#158](https://github.com/VitalyVorobyev/vision-guidance/issues/158) |
 | F50 | The edge tracker reports a valid edge when its window has passed a corner (284 of 1,728 sides in two real images). | perception | ✱ | [#168](https://github.com/VitalyVorobyev/vision-guidance/issues/168) |
-| F51 | Use the joint calibration covariance in the controllers, and find out why it is too cautious on DS8 (NEES 0.161). | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
+| F51 | Use the joint calibration covariance on every path that reads a calibration sigma, and find out why it is too cautious on DS8 (NEES 0.161). ADR 0021, steps 1 and 5. | core | ✱ | [#169](https://github.com/VitalyVorobyev/vision-guidance/issues/169) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
 | F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. Needs H61 first. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
 | F64 | Calibrate inside the simulated cell, then guide. | core |  | [#203](https://github.com/VitalyVorobyev/vision-guidance/issues/203) |
