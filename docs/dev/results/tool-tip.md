@@ -131,7 +131,7 @@ The angles, `roll, pitch, yaw` about the axes of the tip. The turn is about the 
 
 The angles within 0.02 deg, the positions within 0.05 mm.
 
-**The lean** is the angle between the `+Z` of the true tool and the true surface normal. A run with a tool reports its RMS and its largest value in the summary, the CLI and the Studio. It has no limit yet, so no run fails by it. A run without a tool does not have it.
+**The lean** is the angle between the `+Z` of the true tool and the true surface normal. It is the tilt of the contour runs (`tilt_rms_deg`, `tilt_max_deg`, and its parts along and across the path). In a run with a tool that is the tilt of the tip, in one without it that of the tool link. The preset limits its RMS (`max_tilt_rms_deg`, [the limit](contour.md#tilt-of-the-tool-in-planar-runs-the-limit-2026-12-23-written-before-the-values)); the bound above is far stricter.
 
 A tool that is mounted with a tilt has both errors, because the tip then moves with the length of the tool. A tilt of 1 deg about the tool link's `X` moves the tip of a tool of 385 mm by `Y = -385 sin(1 deg) = -6.72 mm` and `Z = -385 (1 - cos(1 deg)) = -0.06 mm`. So `tool_error_mm_deg = [0, -6.72, -0.06, 1, 0, 0]` changes the cross-track error by +6.72 mm and the height by +0.06 mm on the straight edge, within 0.05 mm. `[0, 0, 0, 1, 0, 0]` leaves both. The lean is 1 deg in both cases.
 

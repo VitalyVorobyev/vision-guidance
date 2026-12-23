@@ -573,9 +573,9 @@ describe("the result of a run", () => {
 });
 
 describe("the comparison", () => {
-  const run = (summary: object, scenario_id = "e4_eye_in_hand_contour_follow") => ({
+  const run = (summary: object) => ({
     log: {
-      scenario_id,
+      scenario_id: "x",
       steps: [],
       summary: {
         cross_track_rms_mm: 0,
@@ -592,10 +592,10 @@ describe("the comparison", () => {
   });
 
   /** The baseline, candidate and delta cells of the row called `name`. */
-  async function cells(baseline: object, candidate: object, name: string, id?: string) {
+  async function cells(baseline: object, candidate: object, name: string) {
     const compareData = {
-      baseline: run(baseline, id),
-      candidate: run(candidate, id),
+      baseline: run(baseline),
+      candidate: run(candidate),
       comparison: {
         delta_cross_track_rms_mm: 0,
         delta_cross_track_max_mm: 0,
@@ -621,10 +621,11 @@ describe("the comparison", () => {
 
   it("names the two angles of a laser run and shows the change of its normal error", async () => {
     const [a, b] = [{ yaw_rms_deg: 0.047, normal_rms_deg: 0.011 }, { yaw_rms_deg: 47.97, normal_rms_deg: 0.203 }];
-    const seam = "e5_tilted_plane_laser";
-    expect(await cells(a, b, "Rotation About the Normal", seam)).toEqual(["0.047", "47.970", "—"]);
-    expect(await cells(a, b, "Normal Error", seam)).toEqual(["0.011", "0.203", "+0.192"]);
-    expect(await cells(a, { yaw_rms_deg: 1 }, "Normal Error", seam)).toEqual(["0.011", "—", "—"]);
+    expect(await cells(a, b, "Rotation About the Normal")).toEqual(["0.047", "47.970", "—"]);
+    expect(await cells(a, b, "Normal Error")).toEqual(["0.011", "0.203", "+0.192"]);
+    expect(await cells(a, { yaw_rms_deg: 1 }, "Normal Error")).toEqual(["0.011", "—", "—"]);
+    expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Yaw RMS")).toEqual(["1.000", "2.000", "—"]);
+    expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Normal Error")).toBeUndefined();
   });
 
   it("shows the tilt of the tool for contour runs", async () => {
