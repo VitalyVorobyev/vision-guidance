@@ -262,6 +262,9 @@ impl HandEyeCalibration {
     /// Error of the reported robot pose: the second moment of the corrections with at least
     /// 20 views, else the stated sigmas. `None` when the export has neither.
     ///
+    /// The corrections are estimates that the calibration pulls towards zero, so their second
+    /// moment tends to be smaller than the robot's error.
+    ///
     /// # Errors
     /// A correction or sigma that is not a valid number.
     pub fn robot_uncertainty(&self) -> Result<Option<RobotUncertainty>> {

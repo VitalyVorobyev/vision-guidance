@@ -36,6 +36,12 @@ fn the_ds8_subset_reproduces_its_documented_result() {
         0.11588,
         0.02,
     );
+    close(
+        "D2 with the size of the robot's corrections",
+        r.nees_robot_corrections_size.unwrap(),
+        0.10182,
+        0.02,
+    );
     // Everything is stated under the assumption that k3 is exact.
     assert_eq!(r.taken_as_exact, ["wrist_camera.k3"]);
     let verdicts: Vec<(&str, bool)> = r.gates.iter().map(|g| (g.id.as_str(), g.pass)).collect();

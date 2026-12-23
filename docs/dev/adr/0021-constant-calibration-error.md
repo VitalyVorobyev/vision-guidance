@@ -21,7 +21,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 1. **The filter estimates from per-frame noise only.**
 2. **The calibration part is added once, at the output:** `Σ_abs = Σ_filter + H Σ_cal Hᵀ + G Σ_robot Gᵀ`, with `H` and `G` at the last fused capture.
 3. **Both parts are reported, never only the sum.**
-4. **`Σ_cal` is joint and labelled.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`). `assumed_exact` is the only exception ([below](#parameters-taken-as-exact)).
+4. **`Σ_cal` is one labelled matrix over all calibrated parameters, with their correlations.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`). `assumed_exact` is the only exception ([below](#parameters-taken-as-exact)).
 5. **0.3 mm and 0.2° stand for these same errors.** They stay through step 3 and go in step 4. The one real frame noise they cover is joint noise. It gets its own declared value, one standard deviation, new in every image: 0.15 mrad in the study's latency arms, or 0.10 mm and 0.012° at the part.
 
 **Which part to use.** `Σ_filter` is enough only if all of these hold:
@@ -48,7 +48,7 @@ The frame of a camera rig is defined by its first camera. That camera's rig pose
 
 ## What each path does
 
-| Path | Calibration sigma today | With the joint covariance |
+| Path | Calibration sigma today | With the labelled covariance |
 |---|---|---|
 | Moving part, wrist camera | 0.3 mm / 0.2° in gain, outlier gate and re-lock: **moves the robot** | leaves the filter in step 4, then only reported |
 | Laser seam | both hand-eye sigmas in `pos_sigma_mm`; tracking **holds, then stops** above 5 mm | limit still tests the total, now `H Σ Hᵀ` at the seam, because the torch sits on the flange |
@@ -135,11 +135,11 @@ In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices th
 
 | Pull request | Moves |
 |---|---|
-| 1. Joint covariance type, import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
+| 1. Labelled covariance type, import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
 | 2. Gate study, run once on the old filter | nothing; records the baseline |
 | 3. `Σ_abs` in follower and static camera; T1, T3 | reported covariance, NEES, and the golden hashes, which contain it. Joints and commands are compared directly and must be **bit-exact** |
 | 4. Object-origin covariance for wrist tracking and survey, 0.3 mm / 0.2° removed; T2, then the gate | motion, hashes and NEES of all wrist 3D presets; the NEES of each is reported before and after |
-| 5. Joint covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a joint covariance; for stereo also the measured height |
+| 5. Labelled covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a labelled covariance; for stereo also the measured height |
 
 Results are published after step 4 only.
 

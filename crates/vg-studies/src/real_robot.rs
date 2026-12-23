@@ -98,11 +98,11 @@ pub struct RealImageResult {
     pub world_rms_mm: f64,
     /// D1: normalised squared error with uncorrelated sigmas, mean over the sides.
     pub nees_marginal: f64,
-    /// D2: the same with the joint covariance.
+    /// D2: the same with all correlations of the calibration.
     pub nees_joint: f64,
     /// Mean predicted sigma, uncorrelated (mm).
     pub sigma_marginal_mm: f64,
-    /// Mean predicted sigma, joint (mm).
+    /// Mean predicted sigma with all correlations (mm).
     pub sigma_joint_mm: f64,
     /// Diagnostic, added after the first run: sides whose tracked point is more than
     /// [`GROSS_ERROR_PX`] off, i.e. on something other than the side.
@@ -151,16 +151,21 @@ pub struct RealRobotReport {
     pub stereo: Option<RealStereoResult>,
     /// Mean over all sides: normalised squared error, uncorrelated sigmas.
     pub nees_marginal: f64,
-    /// Mean over all sides: normalised squared error, joint covariance.
+    /// Mean over all sides: normalised squared error with all correlations of the calibration.
     pub nees_joint: f64,
     /// Diagnostic, added after the first run: the same with only the measurement and the
-    /// robot-pose terms of the joint prediction, i.e. as if the calibration were exact.
+    /// robot-pose terms of that prediction, i.e. as if the calibration were exact.
     pub nees_robot_only: f64,
     /// Diagnostic, added after the first run: `nees_joint` with the robot's error as the second
     /// moment of the corrections the calibration made, instead of its stated sigmas. `None`
     /// with too few views for a matrix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nees_robot_corrections: Option<f64>,
+    /// Diagnostic, added after the first run: as [`Self::nees_robot_corrections`] with only the
+    /// size of the corrections, one sigma for all rotations and one for all shifts. What is left
+    /// to `nees_robot_corrections` is the effect of their direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nees_robot_corrections_size: Option<f64>,
     /// Parameters the covariances take as exact although the calibration only held them fixed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taken_as_exact: Vec<String>,
@@ -261,8 +266,9 @@ struct Tracked {
     var_marginal: f64,
     var_joint: f64,
     var_robot_only: f64,
-    /// `var_joint` with the robot's covariance from its corrections; NaN without one.
-    var_corrections: f64,
+    /// `var_joint` with the robot's covariance from the size of its corrections, and from the
+    /// corrections in full; NaN without them.
+    var_corrections: [f64; 2],
 }
 
 /// Mean grey level at the centres of the squares with an even and an odd index sum.
@@ -294,8 +300,8 @@ fn squares(board: &Board) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 struct ImageRun<'a> {
     cal: &'a HandEyeCalibration,
-    /// Covariance of the robot pose from its corrections.
-    robot_corrections: Option<Matrix6<f64>>,
+    /// Covariance of the robot pose from the size of its corrections, and in full.
+    robot_corrections: Option<[Matrix6<f64>; 2]>,
     assumed: AssumedCalibration,
     cam: usize,
     reported: Isometry3<f64>,
@@ -373,8 +379,10 @@ impl ImageRun<'_> {
             var_marginal: cov.var_lat_mm2,
             var_joint: var_robot_only + var_calibration,
             var_robot_only,
-            var_corrections: self.robot_corrections.map_or(f64::NAN, |r| {
-                var_measurement + var_calibration + (by_robot.transpose() * r * by_robot)[0]
+            var_corrections: self.robot_corrections.map_or([f64::NAN; 2], |both| {
+                both.map(|r| {
+                    var_measurement + var_calibration + (by_robot.transpose() * r * by_robot)[0]
+                })
             }),
         }))
     }
@@ -386,7 +394,15 @@ struct ImageOutcome {
     nees_marginal_sum: f64,
     nees_joint_sum: f64,
     nees_robot_only_sum: f64,
-    nees_corrections_sum: f64,
+    nees_corrections_sum: [f64; 2],
+}
+
+/// A pose covariance with the same mean variance of the rotations and of the shifts, and no
+/// direction.
+fn size_only(full: &Matrix6<f64>) -> Matrix6<f64> {
+    let mean = |from: usize| (from..from + 3).map(|i| full[(i, i)]).sum::<f64>() / 3.0;
+    let (r, t) = (mean(0), mean(3));
+    Matrix6::from_diagonal(&Vector6::new(r, r, r, t, t, t))
 }
 
 fn run_image(
@@ -420,7 +436,10 @@ fn run_image(
         Some(RobotError::Flange {
             matrix,
             basis: FlangeBasis::Corrections { .. },
-        }) => Some(Matrix6::from_fn(|i, j| matrix[i][j])),
+        }) => {
+            let full = Matrix6::from_fn(|i, j| matrix[i][j]);
+            Some([size_only(&full), full])
+        }
         _ => None,
     };
     let run = ImageRun {
@@ -489,7 +508,14 @@ fn run_image(
         nees_marginal_sum: nees_marginal.iter().sum(),
         nees_joint_sum: nees_joint.iter().sum(),
         nees_robot_only_sum: col(|t| t.world_mm.powi(2) / t.var_robot_only).iter().sum(),
-        nees_corrections_sum: col(|t| t.world_mm.powi(2) / t.var_corrections).iter().sum(),
+        nees_corrections_sum: [
+            col(|t| t.world_mm.powi(2) / t.var_corrections[0])
+                .iter()
+                .sum(),
+            col(|t| t.world_mm.powi(2) / t.var_corrections[1])
+                .iter()
+                .sum(),
+        ],
         result: RealImageResult {
             file: frame.file.clone(),
             sides: chain_px.len(),
@@ -651,7 +677,7 @@ fn gates(
     out.push(gate(
         "R5",
         nees_marginal.is_finite() && !calibrated(nees_marginal) && calibrated(nees_joint),
-        format!("NEES uncorrelated {nees_marginal:.4}, joint {nees_joint:.3}"),
+        format!("NEES uncorrelated {nees_marginal:.4}, with correlations {nees_joint:.3}"),
     ));
     out
 }
@@ -731,7 +757,14 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
     let nees_marginal = outcomes.iter().map(|o| o.nees_marginal_sum).sum::<f64>() / valid;
     let nees_joint = outcomes.iter().map(|o| o.nees_joint_sum).sum::<f64>() / valid;
     let nees_robot_only = outcomes.iter().map(|o| o.nees_robot_only_sum).sum::<f64>() / valid;
-    let nees_corrections = outcomes.iter().map(|o| o.nees_corrections_sum).sum::<f64>() / valid;
+    let [nees_size, nees_full] = [0, 1].map(|i| {
+        let nees = outcomes
+            .iter()
+            .map(|o| o.nees_corrections_sum[i])
+            .sum::<f64>()
+            / valid;
+        nees.is_finite().then_some(nees)
+    });
     let images: Vec<RealImageResult> = outcomes.into_iter().map(|o| o.result).collect();
     let stereo = run_stereo(&manifest, &cal)?;
     Ok(RealRobotReport {
@@ -744,7 +777,8 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         nees_marginal,
         nees_joint,
         nees_robot_only,
-        nees_robot_corrections: nees_corrections.is_finite().then_some(nees_corrections),
+        nees_robot_corrections: nees_full,
+        nees_robot_corrections_size: nees_size,
         taken_as_exact,
     })
 }
@@ -783,7 +817,7 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
     row("D1: predicted sigma, uncorrelated", "mm", |i| {
         i.sigma_marginal_mm
     });
-    row("D2: predicted sigma, joint covariance", "mm", |i| {
+    row("D2: predicted sigma, with correlations", "mm", |i| {
         i.sigma_joint_mm
     });
     s.push_str("\n| Gate | Result | Measured |\n|---|---|---|\n");
@@ -799,11 +833,11 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
          {GROSS_ERROR_PX} px off; NEES with an exact calibration and only the robot's error {:.3}",
         r.nees_robot_only
     );
-    if let Some(nees) = r.nees_robot_corrections {
+    if let Some((size, full)) = r.nees_robot_corrections_size.zip(r.nees_robot_corrections) {
         let _ = write!(
             s,
-            "; joint NEES with the robot's error from its corrections instead of its stated \
-             sigmas {nees:.3}"
+            "; NEES with correlations and the robot's error from its corrections instead of its \
+             stated sigmas: {size:.3} with their size only, {full:.3} with their direction too"
         );
     }
     if let Some(st) = &r.stereo {
