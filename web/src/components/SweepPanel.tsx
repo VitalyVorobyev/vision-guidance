@@ -6,6 +6,7 @@ import { verdictText } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
+import { familyFlags, runFamily, scenarioFamily } from "../lib/runFamily";
 import type { StepRecord, SweepPoint } from "../types/api";
 
 export function SweepPanel() {
@@ -16,6 +17,11 @@ export function SweepPanel() {
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
   const otherCell = useOtherCell();
+  const scenarios = useGuidanceStore((s) => s.scenarios);
+  const meta = scenarios.find((d) => d.slug === activeScenario);
+  // These runs guide to a pose and follow no contour, so they have no contour errors.
+  const sweepsPose = familyFlags(scenarioFamily(activeScenario, meta)).cameraPath;
+  const showsPose = familyFlags(runFamily(runData)).cameraPath;
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
 
   const sweepSeries: Series[] = useMemo(() => {
@@ -35,19 +41,23 @@ export function SweepPanel() {
   const sweepColumns: Column<SweepPoint>[] = useMemo(
     () => [
       { key: "delay", header: "Delay (ms)", numeric: true, cell: (r) => r.param_value.toFixed(0) },
-      {
-        key: "ct",
-        header: "CT RMS (mm)",
-        numeric: true,
-        cell: (r) => r.cross_track_rms_mm?.toFixed(3) ?? "—",
-      },
-      {
-        key: "max",
-        header: "CT Max (mm)",
-        numeric: true,
-        cell: (r) => r.cross_track_max_mm?.toFixed(3) ?? "—",
-      },
-      { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg?.toFixed(3) ?? "—" },
+      ...(sweepsPose
+        ? []
+        : ([
+            {
+              key: "ct",
+              header: "CT RMS (mm)",
+              numeric: true,
+              cell: (r) => r.cross_track_rms_mm?.toFixed(3) ?? "—",
+            },
+            {
+              key: "max",
+              header: "CT Max (mm)",
+              numeric: true,
+              cell: (r) => r.cross_track_max_mm?.toFixed(3) ?? "—",
+            },
+            { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg?.toFixed(3) ?? "—" },
+          ] satisfies Column<SweepPoint>[])),
       {
         key: "gate",
         header: "Gate",
@@ -58,7 +68,7 @@ export function SweepPanel() {
         ),
       },
     ],
-    [],
+    [sweepsPose],
   );
 
   const stepRows = useMemo(() => {
@@ -85,21 +95,38 @@ export function SweepPanel() {
         header: "Ctrl",
         cell: (r) => <Badge tone={r.command.status === "stopped" ? "defect" : "info"}>{r.command.status}</Badge>,
       },
-      {
-        key: "ct",
-        header: "True CT (mm)",
-        numeric: true,
-        cell: (r) => r.error.cross_track_mm?.toFixed(3) ?? "—",
-      },
-      {
-        key: "obs_lat",
-        header: "Obs Lat (mm)",
-        numeric: true,
-        cell: (r) =>
-          r.observation.observed_lateral_mm !== null
-            ? r.observation.observed_lateral_mm.toFixed(3)
-            : "—",
-      },
+      ...(showsPose
+        ? ([
+            {
+              key: "pos",
+              header: "Error to goal (mm)",
+              numeric: true,
+              cell: (r) => r.error.pose_pos_mm?.toFixed(3) ?? "—",
+            },
+            {
+              key: "rot",
+              header: "Error to goal (°)",
+              numeric: true,
+              cell: (r) => r.error.pose_rot_deg?.toFixed(3) ?? "—",
+            },
+          ] satisfies Column<StepRecord>[])
+        : ([
+            {
+              key: "ct",
+              header: "True CT (mm)",
+              numeric: true,
+              cell: (r) => r.error.cross_track_mm?.toFixed(3) ?? "—",
+            },
+            {
+              key: "obs_lat",
+              header: "Obs Lat (mm)",
+              numeric: true,
+              cell: (r) =>
+                r.observation.observed_lateral_mm !== null
+                  ? r.observation.observed_lateral_mm.toFixed(3)
+                  : "—",
+            },
+          ] satisfies Column<StepRecord>[])),
       {
         key: "inspect",
         header: "Jump",
@@ -110,7 +137,7 @@ export function SweepPanel() {
         ),
       },
     ],
-    [setStepIndex],
+    [setStepIndex, showsPose],
   );
 
   return (
@@ -131,15 +158,21 @@ export function SweepPanel() {
 
       {sweepData.length > 0 && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <div className="rounded-panel border border-line bg-surface p-2.5">
-            <LineChart
-              series={sweepSeries}
-              label="Error vs Observation Transport Delay"
-              xLabel="Delay (ms)"
-              yLabel="RMS error"
-              height={210}
-            />
-          </div>
+          {sweepsPose ? (
+            <p className="rounded-panel border border-line bg-surface p-2.5 text-xs text-fg-muted">
+              This scenario follows no contour, so a sweep has no error to plot, only the verdict for each delay.
+            </p>
+          ) : (
+            <div className="rounded-panel border border-line bg-surface p-2.5">
+              <LineChart
+                series={sweepSeries}
+                label="Error vs Observation Transport Delay"
+                xLabel="Delay (ms)"
+                yLabel="RMS error"
+                height={210}
+              />
+            </div>
+          )}
           <div className="rounded-panel border border-line bg-surface">
             <Table
               columns={sweepColumns}

@@ -7,6 +7,10 @@ use vg_sim::Surface3D;
 use super::config::{AcceptanceGate, ScenarioConfig};
 use crate::runner::{RunnerKind, runner_kind};
 
+/// The most control steps that a valid configuration can have: the longest duration at the
+/// smallest `dt_s`.
+pub const MAX_RUN_STEPS: usize = 30_000;
+
 impl ScenarioConfig {
     /// What a reader of a valid configuration may take for something else, one sentence each.
     #[must_use]
@@ -474,4 +478,25 @@ pub(crate) fn gate_errors(gate: &AcceptanceGate) -> Vec<String> {
         }
     }
     errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenarios::ScenarioId;
+    use crate::sim_loop::step_count;
+
+    #[test]
+    fn no_valid_run_has_more_steps_than_the_maximum() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E0PbvsConverge);
+        cfg.dt_s = 0.001;
+        cfg.duration_s = 30.0;
+        assert_eq!(cfg.validate(), Ok(()));
+        assert_eq!(step_count(&cfg), MAX_RUN_STEPS);
+        cfg.duration_s = 30.001;
+        assert!(cfg.validate().is_err());
+        cfg.duration_s = 30.0;
+        cfg.dt_s = 0.000_999;
+        assert!(cfg.validate().is_err());
+    }
 }

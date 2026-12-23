@@ -1,4 +1,3 @@
-import { verdictText } from "./lib/runModel";
 import { useEffect, useState } from "react";
 import { Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import {
@@ -27,6 +26,9 @@ import { usePlaybackClock } from "./lib/usePlaybackClock";
 import { checkSelectedCell } from "./store/useCellStore";
 import { useGuidanceStore, useStaleReason, type WorkspaceTab } from "./store/useGuidanceStore";
 import { STALE_TEXT } from "./lib/stale";
+import { familyFlags, runFamily } from "./lib/runFamily";
+import { seedText, verdictText } from "./lib/runModel";
+import type { ShownRun } from "./types/api";
 
 const DOCK_KEY = "vision-guidance-dock-h";
 const DOCK_DEFAULT = 340;
@@ -81,6 +83,15 @@ function StudioMain() {
 /** Read once: presentation mode and its first run come from the URL. */
 const PRESENT = parsePresent(window.location.search);
 
+/** The error to the goal pose at the last step. */
+function finalPoseError(run: ShownRun | null) {
+  const error = run?.log.steps[run.log.steps.length - 1]?.error;
+  return [
+    { label: "Pos err", value: error?.pose_pos_mm != null ? `${error.pose_pos_mm.toFixed(2)} mm` : undefined },
+    { label: "Rot err", value: error?.pose_rot_deg != null ? `${error.pose_rot_deg.toFixed(2)}°` : undefined },
+  ];
+}
+
 export function App() {
   const init = useGuidanceStore((s) => s.init);
   const workspaceTab = useGuidanceStore((s) => s.workspaceTab);
@@ -133,7 +144,7 @@ export function App() {
     { label: "Scenario", value: runData?.log.scenario_id },
     { label: "Cell", value: runData?.log.cell?.name },
     { label: "Fidelity", value: runData?.log.fidelity },
-    { label: "Seed", value: runData ? String(runData.log.seed) : undefined },
+    { label: "Seed", value: runData ? seedText(runData.log.seed) : undefined },
     {
       label: "Run",
       value: runData
@@ -172,6 +183,14 @@ export function App() {
               ? `${pr.metrics.time_to_converge_s.toFixed(2)} s`
               : "never",
         },
+      ]
+    : familyFlags(runFamily(runData)).cameraPath
+    ? [
+        // Without a report, as in a saved log, only what the last step holds: this run follows no contour.
+        { label: "Gate", value: summary && verdictText(summary) },
+        ...(streaming ? [] : finalPoseError(runData)),
+        { label: "Coverage", value: summary ? `${summary.tracking_coverage_pct.toFixed(1)}%` : undefined },
+        { label: "t_sim", value: current ? `${current.sim_time_s.toFixed(2)} s` : undefined },
       ]
     : [
     { label: "Gate", value: summary && verdictText(summary) },

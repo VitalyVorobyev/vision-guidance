@@ -405,12 +405,15 @@ async fn contour_follow_run_response_matches_the_typescript_fixture() {
     check_fixture("runResponse.e4.ts", reduce(run, "wire-fixture-e4"));
 }
 
-/// A saved run whose cell is not here: the page gets the log and why nothing is drawn.
+/// A saved run whose cell is not here, with a seed that the page cannot keep: the page gets the
+/// log, why nothing is drawn and why the run cannot be repeated.
 #[tokio::test]
 async fn a_saved_run_without_its_cell_matches_the_typescript_fixture() {
     let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
     let mut log = vg_eval::run_scenario(&cfg).unwrap();
     log.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+    log.seed = vg_server::MAX_SEED + 2;
+    log.config["seed"] = log.seed.into();
     let mut state = AppState::new();
     state.open_log(log).expect("another cell");
     let run = request(&build_router(state, None), "GET", "/api/saved-run", None).await;

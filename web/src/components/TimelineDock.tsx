@@ -389,8 +389,12 @@ function Plots({ run }: { run: ShownRun }) {
   const endT = steps[steps.length - 1]?.sim_time_s ?? 1;
   const gates = useMemo(() => gatesOf(run), [run]);
   const events = useMemo(() => timelineEvents(run), [run]);
-  const overlays = useMemo(() => chartOverlays(events), [events]);
-  const { laser } = familyFlags(runFamily(run));
+  // What lasts the whole run marks no part of a chart; its chip above the charts names it.
+  const overlays = useMemo(
+    () => chartOverlays(events.filter((e) => !(e.t1 != null && e.t0 <= 0 && e.t1 >= endT))),
+    [events, endT],
+  );
+  const { laser, cameraPath } = familyFlags(runFamily(run));
 
   const model = useMemo(() => {
     const t = steps.map((s) => s.sim_time_s);
@@ -530,14 +534,14 @@ function Plots({ run }: { run: ShownRun }) {
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
       <EventChips events={events} run={run} />
       <div className="grid grid-cols-2 gap-2 p-2 @3xl:grid-cols-4">
-        {pose ? (
+        {cameraPath ? (
           <>
             <ChartCard
               title="Position error to goal"
               unit="mm, log scale"
-              caption="Distance of the camera from the goal pose. Good: falls steadily and stays under the dashed tolerance line."
+              caption={`Distance from the goal pose. Good: falls steadily${pose ? " and stays under the dashed tolerance line" : ""}.`}
               series={poseSeries("Position error", steps.map((s) => s.error.pose_pos_mm ?? NaN))}
-              refs={[{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }]}
+              refs={pose ? [{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }] : []}
               readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_pos_mm, 2) }]}
               logY
               {...common}
@@ -545,9 +549,9 @@ function Plots({ run }: { run: ShownRun }) {
             <ChartCard
               title="Orientation error to goal"
               unit="°, log scale"
-              caption="Angle between the camera and the goal orientation. Good: falls and stays under the dashed tolerance line."
+              caption={`Angle to the goal orientation. Good: falls${pose ? " and stays under the dashed tolerance line" : ""}.`}
               series={poseSeries("Orientation error", steps.map((s) => s.error.pose_rot_deg ?? NaN))}
-              refs={[{ value: pose.tolerance.rot_deg, label: `tolerance ${pose.tolerance.rot_deg}°` }]}
+              refs={pose ? [{ value: pose.tolerance.rot_deg, label: `tolerance ${pose.tolerance.rot_deg}°` }] : []}
               readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_rot_deg, 2) }]}
               logY
               {...common}

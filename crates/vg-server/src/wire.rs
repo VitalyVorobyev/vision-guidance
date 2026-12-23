@@ -220,6 +220,21 @@ pub struct LoggedRun {
     pub events: Vec<ScenarioEvent>,
     /// Why there is no 3D scene and no camera image, and what to do about it.
     pub no_scene: String,
+    /// As in [`DrawnRun`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_repeat: Vec<String>,
+}
+
+/// A saved run in the cell that made it.
+#[derive(Clone, Debug, Serialize)]
+pub struct DrawnRun {
+    /// The run, as `POST /api/run` returns one.
+    #[serde(flatten)]
+    pub run: RunResponse,
+    /// Why a run with the configuration of the log can differ from this one or is refused, one
+    /// sentence each. Absent if nothing in the log says so.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_repeat: Vec<String>,
 }
 
 /// The run that the server was started with (`GET /api/saved-run`).
@@ -227,7 +242,7 @@ pub struct LoggedRun {
 #[serde(untagged)]
 pub enum SavedRun {
     /// In the cell that made it.
-    Drawn(Box<RunResponse>),
+    Drawn(Box<DrawnRun>),
     /// Without a scene. Only this one has the field `no_scene`.
     LogOnly(Box<LoggedRun>),
 }

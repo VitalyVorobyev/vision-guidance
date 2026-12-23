@@ -1,15 +1,14 @@
 //! Local Axum HTTP/JSON server entrypoint for Vision Guidance Studio.
 
-use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use tracing::{info, warn};
-use vg_core::{ExperimentLog, WorkpieceLibrary};
+use vg_core::WorkpieceLibrary;
 use vg_eval::install_root;
-use vg_server::{AppState, build_router};
+use vg_server::{AppState, build_router, read_log};
 use vg_sim::CellFolder;
 
 #[derive(Parser)]
@@ -108,10 +107,7 @@ async fn main() -> Result<()> {
     }
     if let Some(log_path) = args.log {
         let path = log_path.display();
-        let raw = fs::read_to_string(&log_path)
-            .with_context(|| format!("--log {path} cannot be read"))?;
-        let log = ExperimentLog::from_json(&raw)
-            .with_context(|| format!("--log {path} is not the log of a run"))?;
+        let log = read_log(&log_path).with_context(|| format!("--log {path} cannot be opened"))?;
         info!("the Studio opens with the run of {path}");
         if let Some(why) = state.open_log(log) {
             warn!("only the log of this run is shown. {why}");

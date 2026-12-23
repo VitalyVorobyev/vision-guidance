@@ -784,15 +784,20 @@ export interface RunResponse {
   object_follow?: ObjectFollowReport;
   /** Only a `LoggedRun` has it. */
   no_scene?: undefined;
+  /**
+   * Only a saved run has it (`vg_server::DrawnRun`): why a run with the configuration of its log
+   * can differ from it or is refused, one sentence each.
+   */
+  no_repeat?: string[];
 }
 
-type InBothRuns = "run_id" | "log" | "events" | "no_scene";
+type InBothRuns = "run_id" | "log" | "events" | "no_repeat" | "no_scene";
 
 /**
  * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
  * configuration is not to be had. The server has no images of it.
  */
-export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "events"> & {
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "events" | "no_repeat"> & {
   /** Why nothing is drawn, and what to do about it. */
   no_scene: string;
 } & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };

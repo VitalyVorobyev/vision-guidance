@@ -36,15 +36,16 @@ use tower_http::trace::TraceLayer;
 pub use cells::MAX_LISTED_CELLS;
 pub use error::ApiError;
 pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
+pub use saved_log::{MAX_LOG_BYTES, read_log};
 pub use state::AppState;
 pub use wire::{
     CellInfo, CellList, CellQuery, CellState, CellWire, CompareRequest, CompareResponse,
-    ConfigPayloadRequest, EstimatorMode, FrameQuery, FrameResponse, FrameSource, LINK_POSE_STRIDE,
-    LightWire, LinkFrames, LoggedRun, OutlineWire, PartWire, PedestalWire, PoseReachCompareRequest,
-    PoseReachCompareResponse, PoseReachCompareRow, PoseReachMonteCarloRequest,
-    PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest, RunResponse, SavedRun,
-    StereoFrameQuery, StereoFrameResponse, StereoRigWire, SurfaceMeshWire, SweepRequest, TableWire,
-    WorkpieceWire,
+    ConfigPayloadRequest, DrawnRun, EstimatorMode, FrameQuery, FrameResponse, FrameSource,
+    LINK_POSE_STRIDE, LightWire, LinkFrames, LoggedRun, OutlineWire, PartWire, PedestalWire,
+    PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
+    PoseReachMonteCarloRequest, PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest,
+    RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse, StereoRigWire, SurfaceMeshWire,
+    SweepRequest, TableWire, WorkpieceWire,
 };
 
 use routes::{
@@ -89,6 +90,10 @@ pub const MAX_CACHED_RUN_BYTES: usize = 2 * 1024 * 1024 * 1024;
 /// cell can have (1.2 GB each). To this come the working memory and the logs, which the bound
 /// leaves out.
 pub const MAX_RUN_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Largest seed that a request may have: 2^53 - 1. The page keeps numbers as `f64`, so it would
+/// show a larger seed rounded, and run with the rounded one.
+pub const MAX_SEED: u64 = (1 << 53) - 1;
 
 /// Largest number of Monte Carlo trials per law variant on a tier A pose-reach scenario.
 pub const MAX_MC_TRIALS_TIER_A: usize = 500;

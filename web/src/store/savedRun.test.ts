@@ -71,15 +71,24 @@ it("opens with the saved run in its cell, and repeats it", async () => {
   expect(ran).toEqual([{ config, cell: other }]);
 });
 
-it("shows a run without its cell as one of another cell, and asks for no images", async () => {
+it("never calls a run up to date that the server cannot draw or repeat, and asks for no images", async () => {
   const run = logged({ no_scene: "The run was made in the cell `gone`." }, { name: "gone", content_hash: "3" });
   const { page, stale, chosen, api } = await open(run);
   expect(page().runData).toBe(run);
   expect(chosen()).toBeNull();
-  expect(stale()).toBe("cell");
+  expect(stale()).toBe("saved");
   page().setPlaying(true);
   page().swapCameras();
   expect(api.frame).not.toHaveBeenCalled();
+
+  // Its cell is the chosen one, but its configuration cannot be run.
+  expect((await open(logged({ no_scene: "duration_s" }, builtIn))).stale()).toBe("saved");
+  // It is drawn, but the server knows that a new run differs.
+  const drawn = logged({ cell: { id: builtIn }, no_repeat: ["No cell is named."] } as Partial<RunResponse>);
+  const opened = await open(drawn);
+  expect(opened.stale()).toBe("saved");
+  await opened.page().runSimulation();
+  expect(opened.stale()).toBeNull();
 });
 
 it("runs the default scenario without a saved run, and a scenario named in the address before it", async () => {

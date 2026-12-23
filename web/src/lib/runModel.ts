@@ -35,6 +35,11 @@ export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
   no_path: "a missing path",
 };
 
+/** The seed of a run. One that the page cannot hold exactly is not shown as another number. */
+export function seedText(seed: number): string {
+  return Number.isSafeInteger(seed) ? String(seed) : `above ${Number.MAX_SAFE_INTEGER}`;
+}
+
 export function gatesOf(run: ShownRun | null): RunGates {
   const cfg = run?.log.config as
     | {
