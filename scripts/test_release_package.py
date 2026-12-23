@@ -162,9 +162,10 @@ class Assets(unittest.TestCase):
         self.write("robots/ur5e/meshes/link.glb", "mesh")
         with self.assertRaisesRegex(rp.ReleaseError, "does not name `assets/robots/ur5e`"):
             rp.copy_assets(self.root, self.out, "nothing about it")
-        (self.root / "assets/robots/ur5e/LICENSE").unlink()
-        with self.assertRaisesRegex(rp.ReleaseError, r"LICENSE is missing.*fetch_robot\.py ur5e"):
-            self.pack()
+        for file in ["LICENSE", "robot.json"]:
+            (self.root / "assets/robots/ur5e" / file).unlink()
+            with self.assertRaisesRegex(rp.ReleaseError, rf"{file} is missing.*fetch_robot\.py ur5e"):
+                self.pack()
 
     def test_the_licence_text_names_the_robot_of_every_cell(self) -> None:
         listed = subprocess.run(

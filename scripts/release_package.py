@@ -155,9 +155,9 @@ def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
     licence and meshes.
 
     The licence text `notice` must name the folder of each robot. Only the robot of the built-in
-    cell is in git; `scripts/fetch_robot.py` copies the others from etendue. The robot of the built-in cell
-    needs all its meshes, which are built and not in git. Of another robot only the meshes in
-    git are packed; without them the Studio draws a simplified arm.
+    cell is in git; `scripts/fetch_robot.py` copies the others from etendue. The built-in cell
+    needs all meshes of its robot, which are built and not in git. Of another robot only the
+    meshes in git are packed; without them the Studio draws a simplified arm.
     """
     files = []
     for cell in sorted(tracked.intersection((root / "assets/cells").glob("*.json"))):
@@ -167,8 +167,10 @@ def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
         shown = folder.relative_to(root).as_posix()
         if f"`{shown}`" not in notice:
             raise ReleaseError(f"scripts/release/data.md does not name `{shown}` and its licence")
-        robot = json.loads(manifest.read_text("utf-8"))
-        needed = [manifest, Path(os.path.normpath(folder / robot["urdf"])), folder / "LICENSE"]
+        needed = [manifest]
+        if manifest.is_file():
+            robot = json.loads(manifest.read_text("utf-8"))
+            needed += [Path(os.path.normpath(folder / robot["urdf"])), folder / "LICENSE"]
         for file in needed:
             if not file.is_file():
                 raise ReleaseError(
