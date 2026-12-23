@@ -1,6 +1,6 @@
 {
   "schema": "vg-regression/1",
-  "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c",
+  "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c",
   "cases": [
     {
       "id": "e0_pbvs_converge",
@@ -100,14 +100,14 @@
       "passed": true,
       "wall_ms": 65.378584,
       "metrics": {
-        "cross_track_p95_mm": 0.13671765778235923,
-        "cross_track_rms_mm": 0.047835773896274844,
-        "final_progress_frac": 0.9926656075961359,
+        "cross_track_p95_mm": 0.10118267591176888,
+        "cross_track_rms_mm": 0.051989759734104364,
+        "final_progress_frac": 0.9925371768817252,
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
-        "standoff_rms_mm": 0.06795274664611906,
+        "standoff_rms_mm": 0.06816152500428181,
         "tracking_coverage_pct": 100.0,
-        "yaw_rms_deg": 0.006351601551469969
+        "yaw_rms_deg": 0.0035616774811838875
       }
     },
     {
