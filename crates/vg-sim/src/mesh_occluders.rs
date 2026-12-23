@@ -1,6 +1,6 @@
 //! The robot arm and a held tool plate as occluders of the tier B mesh renderer (`F16`).
 //!
-//! [`RobotOccluders`] lists UR5e link capsules ([`ArmCapsule`], the shapes of the photometric
+//! [`RobotOccluders`] lists the capsules of the arm ([`ArmCapsule`], the shapes of the photometric
 //! path) and an optional box held by the robot (a flat calibration plate, say), each with a
 //! grey [`OccluderSurface`]. [`crate::mesh_render::render_mesh_scene`] tessellates them into
 //! triangles ([`capsule_mesh`], [`box_mesh`]) and draws them like the workpieces: they hide
@@ -16,16 +16,13 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::RenderMesh;
 
-use crate::photometric::{ArmCapsule, build_ur5e_arm_capsules};
+use crate::photometric::{ArmCapsule, arm_capsules};
 use crate::workcell::Workcell;
 
 /// Segments around a capsule's axis in its tessellation.
 pub const CAPSULE_SEGMENTS: usize = 32;
 /// Latitude steps of each hemispherical end of a capsule's tessellation.
 pub const CAPSULE_CAP_RINGS: usize = 4;
-
-/// Name of the UR5e capsule that ends at the tool flange (see [`robot_occluders`]).
-const END_EFFECTOR: &str = "end_effector";
 
 /// The grey surface of an occluder, in the Blender convention of
 /// [`vg_core::ObjectMaterial`]: the GGX roughness is `α = roughness²` and the normal-incidence
@@ -41,9 +38,9 @@ pub struct OccluderSurface {
 }
 
 impl OccluderSurface {
-    /// Grey, semi-glossy UR5e links (simulation value, not measured; dark enough not to
-    /// saturate 0.4 m above the table at the cell's exposure).
-    pub const UR5E_ARM: Self = Self {
+    /// The links of every robot: grey, semi-glossy (simulation value, not measured; dark enough
+    /// not to saturate 0.4 m above the table at the cell's exposure).
+    pub const ARM: Self = Self {
         albedo: 0.3,
         roughness: 0.45,
         specular: 0.5,
@@ -59,7 +56,7 @@ impl OccluderSurface {
 
 impl Default for OccluderSurface {
     fn default() -> Self {
-        Self::UR5E_ARM
+        Self::ARM
     }
 }
 
@@ -74,12 +71,12 @@ pub struct HeldBox {
     pub surface: OccluderSurface,
 }
 
-/// A box held at a fixed pose relative to the UR5e flange (`tool0`).
+/// A box held at a fixed pose relative to the robot's tool link.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeldPlateSpec {
     /// Half extents along the plate frame's X, Y, Z (metres).
     pub half_extents_m: [f64; 3],
-    /// Pose of the plate centre in the `tool0` frame.
+    /// Pose of the plate centre in the tool link.
     pub tool0_se3_plate: Isometry3<f64>,
     /// Its surface.
     pub surface: OccluderSurface,
@@ -89,7 +86,7 @@ pub struct HeldPlateSpec {
 /// which renders exactly like a scene without a robot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RobotOccluders {
-    /// World-frame link capsules (e.g. [`build_ur5e_arm_capsules`]).
+    /// World-frame link capsules (e.g. [`arm_capsules`]).
     pub capsules: Vec<ArmCapsule>,
     /// Surface of every capsule.
     pub arm_surface: OccluderSurface,
@@ -105,14 +102,13 @@ impl RobotOccluders {
     }
 }
 
-/// The robot occluders of `cell` at joint state `q`: the UR5e link capsules of
-/// [`build_ur5e_arm_capsules`] (upper arm, forearm, wrist body, end effector) with the
-/// [`OccluderSurface::UR5E_ARM`] surface, and `plate` held at `tool0 · tool0_se3_plate`.
+/// The robot occluders of `cell` at joint state `q`: the cell's [`arm_capsules`] with the
+/// [`OccluderSurface::ARM`] surface, and `plate` held in the tool link.
 ///
-/// The end-effector capsule runs from `wrist_2_link` to `tool0`; its rounded end would reach
-/// one radius (34 mm) past the flange and through a plate mounted on it, so here it is
-/// shortened by its radius and ends at the flange. An empty `q` (a log step without a joint
-/// state) gives no capsules and no plate. Uses the true kinematics: simulation only.
+/// The rounded end of a capsule that ends at the tool link would reach one radius past the
+/// flange and through a plate mounted on it, so here it is shortened by its radius and ends at
+/// the flange. An empty `q` (a log step without a joint state) gives no capsules and no plate.
+/// Uses the true kinematics: simulation only.
 #[must_use]
 pub fn robot_occluders(
     cell: &Workcell,
@@ -122,29 +118,33 @@ pub fn robot_occluders(
     if q.is_empty() {
         return RobotOccluders::default();
     }
-    let links = cell.link_poses_world(q);
-    let mut capsules = build_ur5e_arm_capsules(&links);
-    for cap in &mut capsules {
-        if cap.name == END_EFFECTOR {
-            let axis = cap.b_world - cap.a_world;
+    let (robot, tool) = (cell.robot(), &cell.cell().robot_manifest().tcp_link);
+    let world_se3_tool = robot.link_poses(q)[robot.tcp_link()];
+    let mut capsules = arm_capsules(cell, q);
+    for (cap, spec) in capsules.iter_mut().zip(&cell.cell().spec().arm_capsules) {
+        let shortened = |far: Point3<f64>, flange: Point3<f64>| {
+            let axis = flange - far;
             let len = axis.norm();
             if len > cap.radius_m {
-                cap.b_world = cap.a_world + axis * ((len - cap.radius_m) / len);
+                far + axis * ((len - cap.radius_m) / len)
+            } else {
+                flange
             }
+        };
+        if &spec.to_link == tool {
+            cap.b_world = shortened(cap.a_world, cap.b_world);
+        } else if &spec.from_link == tool {
+            cap.a_world = shortened(cap.b_world, cap.a_world);
         }
     }
-    let world_se3_tool0 = links
-        .iter()
-        .find(|l| l.name == "tool0")
-        .map(|l| l.world_se3_link);
-    let held_box = plate.zip(world_se3_tool0).map(|(p, tool0)| HeldBox {
+    let held_box = plate.map(|p| HeldBox {
         half_extents_m: p.half_extents_m,
-        world_se3_box: tool0 * p.tool0_se3_plate,
+        world_se3_box: world_se3_tool * p.tool0_se3_plate,
         surface: p.surface,
     });
     RobotOccluders {
         capsules,
-        arm_surface: OccluderSurface::UR5E_ARM,
+        arm_surface: OccluderSurface::ARM,
         held_box,
     }
 }
@@ -615,7 +615,7 @@ mod tests {
         let ee = occ
             .capsules
             .iter()
-            .find(|c| c.name == END_EFFECTOR)
+            .find(|c| c.name == "end_effector")
             .unwrap();
         // The rounded end stops at the flange.
         let tip = ee.b_world + (ee.b_world - ee.a_world).normalize() * ee.radius_m;

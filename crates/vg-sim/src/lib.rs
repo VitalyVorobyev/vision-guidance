@@ -19,8 +19,8 @@ pub mod workcell;
 pub use actuator::{ActuatorLimits, ActuatorState, ActuatorStep, KinematicActuator};
 pub use appearance::{AreaLight, CellAppearance, PartMaterial, TableMaterial};
 pub use cell::{
-    CELL_FORMAT, CapsuleSpec, Cell, CellRoles, CellSpec, CellUncertainty, StereoRole,
-    StereoUncertainty, UR5E_BENCH_CELL_JSON,
+    BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON, CELL_FORMAT, CapsuleSpec, Cell, CellRoles, CellSpec,
+    CellUncertainty, StereoRole, StereoUncertainty,
 };
 pub use disturbance::{
     BurstDropModel, CalibrationMismatch, LaserCalibrationMismatch, Motion6Dof,
@@ -43,7 +43,7 @@ pub use observer::{
 };
 pub use photometric::{
     ArmCapsule, PhotometricConfig, PhotometricFrameDiagnostics, PhotometricLightRig,
-    PhotometricMaterialPreset, PhotometricPolarization, arm_capsules_for, build_ur5e_arm_capsules,
+    PhotometricMaterialPreset, PhotometricPolarization, arm_capsules, arm_capsules_for,
     render_planar_image_photometric_with_diagnostics,
 };
 pub use raster::{
@@ -58,5 +58,5 @@ pub use surface::{
 };
 pub use workcell::{
     CellDeviations, ExternalCameraOverride, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M,
-    TABLE_TOP_SIZE_M, UR5E_MANIFEST_JSON, UR5E_ROBOT_ID, Workcell, default_camera_params,
+    TABLE_TOP_SIZE_M, UR5E_ROBOT_ID, Workcell, default_camera_params,
 };

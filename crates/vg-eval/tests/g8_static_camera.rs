@@ -238,7 +238,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         shadows: true,
         robot: RobotOccluders {
             capsules: Vec::new(),
-            arm_surface: OccluderSurface::UR5E_ARM,
+            arm_surface: OccluderSurface::ARM,
             held_box: Some(HeldBox {
                 half_extents_m,
                 world_se3_box: plate_pose,
