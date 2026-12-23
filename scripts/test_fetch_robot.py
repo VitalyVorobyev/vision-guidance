@@ -1,0 +1,29 @@
+"""Tests of fetch_robot.py."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fetch_robot import FILES, fetch, robots_folder
+
+
+class FetchRobot(unittest.TestCase):
+    def test_the_folder_of_the_checkout(self):
+        path = "/cargo/etendue/d95ad19/crates/etendue-scene/Cargo.toml"
+        metadata = {"packages": [{"name": "etendue-scene", "manifest_path": path}]}
+        self.assertEqual(robots_folder(metadata), Path("/cargo/etendue/d95ad19/assets/robots"))
+
+    def test_copies_the_files_with_the_licence_and_refuses_an_unknown_robot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            robots, assets = Path(folder, "robots"), Path(folder, "assets")
+            (robots / "arm").mkdir(parents=True)
+            for name in FILES:
+                (robots / "arm" / name).write_text(name)
+            target = fetch(robots, "arm", assets)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), sorted(FILES))
+            with self.assertRaisesRegex(SystemExit, "it has arm"):
+                fetch(robots, "leg", assets)
+
+
+if __name__ == "__main__":
+    unittest.main()
