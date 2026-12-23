@@ -9,6 +9,8 @@ import {
   TCP_FRAME,
   bakeRunFrames,
   fallbackHint,
+  stageLabel,
+  toolFrame,
   linkFramesProblem,
   meshUrl,
   robotDrawing,
@@ -197,6 +199,10 @@ describe("fallbackHint", () => {
       expect(fallbackHint({ kind: "primitives", reason }, info())).toContain("scripts/fetch-robot-meshes.sh");
     }
   });
+  it("calls the robot by the name in its manifest", () => {
+    const drawing = { kind: "primitives", reason: "meshes_missing" } as const;
+    expect(fallbackHint(drawing, info({ name: "Arm 7" }))).toMatch(/^Arm 7: /);
+  });
   it("reports the measured frame time when the meshes are too slow, and not the script", () => {
     const hint = fallbackHint({ kind: "primitives", reason: "too_slow" }, info(), { ...HEALTHY, slowFrameMs: 49.6 });
     expect(hint).toContain("50 ms per frame");
@@ -204,6 +210,30 @@ describe("fallbackHint", () => {
   });
   it("does not send the user to the script when the script would not help", () => {
     expect(fallbackHint({ kind: "primitives", reason: "no_robot_info" }, null)).not.toContain("fetch-robot-meshes");
+  });
+});
+
+describe("toolFrame", () => {
+  const arm = info({ id: "arm-7", tcp_link: "wrist_plate" });
+  const baked = (frames: string[]) =>
+    bakeRunFrames(run(2, { ...links(2, ["world", ...frames]), robot_id: "arm-7" }));
+
+  it("is the tool link that the manifest names", () => {
+    expect(toolFrame(arm, baked(["arm-7/base", "arm-7/wrist_plate"]))).toBe("arm-7/wrist_plate");
+  });
+  it("is the logged tool pose without that link, or for another robot", () => {
+    expect(toolFrame(arm, baked(["arm-7/base", "arm-7/tool0"]))).toBe(TCP_FRAME);
+    expect(toolFrame(info(), baked(["arm-7/base", "arm-7/tool0"]))).toBe(TCP_FRAME);
+    expect(toolFrame(null, baked(["arm-7/base", "arm-7/tool0"]))).toBe(TCP_FRAME);
+  });
+});
+
+describe("stageLabel", () => {
+  it("names the robot in the robot's stage only", () => {
+    const stage = { stage: "robot", label: "Kinematic model", detail: "" } as const;
+    expect(stageLabel(stage, info({ name: "Arm 7" }))).toBe("Kinematic model: Arm 7");
+    expect(stageLabel(stage, null)).toBe("Kinematic model");
+    expect(stageLabel({ ...stage, stage: "camera" }, info())).toBe("Kinematic model");
   });
 });
 

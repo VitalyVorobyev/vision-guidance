@@ -23,7 +23,7 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { AtFrame } from "@vitavision/three-react";
-import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, TCP_FRAME, WORLD, type BakedRun } from "../lib/robotScene";
+import { CAMERA_FRAME, EST_OBJECT_FRAME, GOAL_FRAME, OBJECT_FRAME, WORLD, type BakedRun, toolFrame } from "../lib/robotScene";
 import {
   TRACK_PHASE_COLOUR,
   feedforwardCounterpart,
@@ -140,7 +140,7 @@ function SigmaEllipsoid({ run, asset }: { run: RunResponse; asset: ObjectAssetWi
 
 /**
  * Camera to commanded goal camera, drawn `ERROR_SCALE` times longer, from the true camera. G8:
- * the true tool frame (`tool0` · `tool0_se3_tool`) to the commanded goal tool frame.
+ * the true tool frame (tool link · `tool0_se3_tool`) to the commanded goal tool frame.
  */
 function ErrorArrow({ run }: { run: RunResponse }) {
   const per = useMemo(() => {
@@ -148,7 +148,7 @@ function ErrorArrow({ run }: { run: RunResponse }) {
     return run.log.steps.map((s) => {
       const op = s.object_pose;
       const goal = (tool ? op?.static_view?.goal_world_se3_tool : null)?.translation ?? op?.goal_world_se3_cam?.translation;
-      // The logged true TCP of a static-camera run is the flange (`tool0`).
+      // The logged true TCP of a static-camera run is the tool link.
       const from: Vec3 = tool ? applyIso(s.true_world_se3_tcp, tool.translation) : s.true_world_se3_cam.translation;
       return goal ? { from, to: scaledEnd(from, goal) } : null;
     });
@@ -207,7 +207,7 @@ function OccluderPane({ run, borderRays }: { run: RunResponse; borderRays: numbe
 
 /**
  * G8: the plate the robot holds on its flange, a thin box at `tool0_se3_plate` (place inside
- * the `tool0` frame). It is what hides the part from the static camera at the end.
+ * the tool link's frame). It is what hides the part from the static camera at the end.
  */
 function HeldPlate({ run }: { run: RunResponse }) {
   const sg = run.object_follow?.static_guide;
@@ -326,9 +326,7 @@ export function G7SceneLayer({
   const track = baked.objectTrack;
   const clutter = run.object_follow?.scene != null;
   const staticCam = isStaticCamera(run);
-  // The flange frame the held plate hangs on: the robot's `tool0` link, else the logged TCP
-  // (which is `tool0` on a static-camera run).
-  const flange = baked.robotId && baked.frames.includes(`${baked.robotId}/tool0`) ? `${baked.robotId}/tool0` : TCP_FRAME;
+  const flange = toolFrame(useGuidanceStore((s) => s.robotInfo), baked);
   return (
     <>
       {/* Truth: the real workpiece (full mesh) on its platform */}
