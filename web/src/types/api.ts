@@ -419,7 +419,8 @@ export type StopCause =
   | "calibration_fault"
   | "acquisition_timeout"
   | "clock_fault"
-  | "no_path";
+  | "no_path"
+  | "direction_unknown";
 
 export interface RobotCommand {
   joint_vel_rad_s: number[];
@@ -456,7 +457,14 @@ export interface StepRecord {
   recovery_event?: RecoveryEvent | null;
   overlay?: OverlaySnapshot2D;
   profile_3d_world_m?: [number, number, number][];
+  /** Laser: outward surface normal at the seam. Absent while the seam's direction is not known. */
   estimated_normal_world?: [number, number, number] | null;
+  /** Laser: where the direction of travel comes from. `stated_direction` is declared, not measured. */
+  seam_direction_source?: "stated_direction" | "measured";
+  /** Laser: measured direction of the seam at the stripe. */
+  seam_direction?: { direction_world: [number, number, number]; sigma_deg: number; samples: number; dropped: number };
+  /** Laser: how the seam point of this frame was found. Absent without one. */
+  seam_point_basis?: "measured" | "with_direction";
   groove_area_mm2?: number | null;
   commanded_feed_mm_s?: number | null;
   cross_sensor_residual_px?: number | null;
@@ -676,6 +684,12 @@ export interface RunSummary {
   final_tilt_across_deg?: number;
   /** Laser: RMS of the steps' `normal_err_deg`. */
   normal_rms_deg?: number;
+  /** Laser: frames with a profile but no seam point, which have no NEES. Absent if there are none. */
+  frames_without_seam_point?: number;
+  /** Laser: way of the tool along the seam up to the last of them (mm). */
+  travel_without_seam_point_mm?: number;
+  /** Laser: way of the tool along the seam at which the seam's direction became known (mm). */
+  seam_followed_from_mm?: number;
   /** Absent when no step measured the stand-off. */
   standoff_rms_mm?: number;
   /** Signed stand-off error of the last step (mm). */

@@ -123,6 +123,18 @@ pub fn print_summary(log: &ExperimentLog) {
             measured(s.laser.normal_rms_deg, 4, "deg")
         );
     }
+    if s.laser.normal_rms_deg.is_some() {
+        println!(
+            "  seam followed from: {} (before it, along the stated direction)",
+            measured(s.laser.seam_followed_from_mm, 1, "mm")
+        );
+    }
+    if let Some(n) = s.laser.frames_without_seam_point {
+        println!(
+            "  profiles without a seam point: {n}, over {} of travel",
+            measured(s.laser.travel_without_seam_point_mm, 1, "mm")
+        );
+    }
     if let Some(check) = s.stereo.stereo_pitch_check {
         let above = s.stereo.stereo_pitch_pairs_above.unwrap_or(0);
         let text = match check {

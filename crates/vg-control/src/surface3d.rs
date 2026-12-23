@@ -5,17 +5,22 @@
 use std::collections::VecDeque;
 
 use etendue_kinematics::RobotModel;
-use nalgebra::{Isometry3, Matrix3, Rotation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Matrix3, Point3, Rotation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
+use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, ControllerStatus, LocalSurfaceSeamObservation, ObservationEnvelope,
-    RobotCommand, StopCause,
+    RobotCommand, SeamDirection, SeamDirectionSource, SeamFrame, StopCause,
 };
 
 use crate::contour::DEFAULT_STANDOFF_M;
 use crate::error::Result;
-use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
+use crate::jacobian::{
+    DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist, limit_joint_change,
+    rated_accelerations,
+};
 use crate::safety::{Halt, SafetyConfig, SafetyMonitor};
+use crate::seam_fit::{SeamSample, seam_at};
 
 const fn default_nominal_groove_area_mm2() -> f64 {
     19.25
@@ -206,27 +211,49 @@ pub fn desired_surface_camera_rotation(
     UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(mat))
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SeamSample3D {
-    pt: Vector3<f64>,
-    tangent: Vector3<f64>,
-    normal: Vector3<f64>,
-    groove_area_mm2: f64,
-}
-
 /// Shortest approach (s) before the search may start, so that a camera that begins at the approach
 /// target first waits for a frame that may already show the seam.
 const APPROACH_DWELL_S: f64 = 0.3;
 
-/// Shortest chord through two seam samples whose direction counts as measured (m).
-///
-/// The same span as the chord of the profile tracker, so that both have a measured direction after
-/// the same travel; it is not tuned. On a clean image a sample is up to 0.07 mm off across the seam
-/// (1 sigma), which turns the chord by sqrt(2) * 0.07 / 14 = 0.4 degrees (1 sigma, so 1.1 degrees
-/// in the worst of 300 chords). With spatter it is 0.26 mm and 1.5 degrees. The neighbour of a
-/// sample is 1.6 mm away at 20 Hz and 32 mm/s, where 0.07 mm gives 3.5 degrees, and next to it
-/// while the arm is at rest.
-const DIRECTION_BASELINE_M: f64 = 0.014;
+/// Most profiles that the follower keeps. At the lowest feed of 12 mm/s and 20 Hz they cover 72 mm,
+/// more than the way from the process point to the stripe.
+const MAX_SAMPLES: usize = 120;
+
+/// The direction of the seam counts as known when its sigma in the middle of the samples is at most
+/// this (deg). Over the 18 mm to the first sample it is an error of 0.3 mm to the side.
+const KNOWN_DIRECTION_SIGMA_DEG: f64 = 1.0;
+
+/// Longest way (m) along the stated direction. It is the distance from the tool to the stripe
+/// without a look-ahead: after it the tool would pass places that it has seen but not understood.
+const MAX_STATED_TRAVEL_M: f64 = 0.018;
+
+/// Largest error (deg) of the stated direction. Beyond it the seam is probably not the one that the
+/// task means. The run stops when the measured direction is further off by more than two of its
+/// sigmas, so that an error of up to this value does not stop it.
+const MAX_STATED_ERROR_DEG: f64 = 30.0;
+
+/// 1-sigma error (deg) of the stated direction: the largest error that is accepted is three sigma.
+/// It only aims the tool, together with the slope of the first samples, each weighted by its sigma.
+/// It never makes the direction known.
+const STATED_SIGMA_DEG: f64 = MAX_STATED_ERROR_DEG / 3.0;
+
+/// Reason of a command that brings the tool to the seam while the direction is only stated.
+const ADVANCE: &str = "advances along the stated direction to measure the seam's";
+
+/// Reason of a command while the direction is only stated.
+const STATED_DIRECTION: &str = "along the stated direction, the seam's is not measured yet";
+
+/// Where the tool was at the first sample of the seam, on the way to it or at the start of tracking.
+#[derive(Clone, Copy, Debug)]
+struct TrackingStart {
+    /// Process point (world, m).
+    tool_pt: Vector3<f64>,
+    /// Height (m) over the surface above which the tool stays until the direction is known. `None`
+    /// for a tool that starts at its place.
+    stay_above_m: Option<f64>,
+    /// The camera's x axis (world): the direction of travel that the task states.
+    stated: Vector3<f64>,
+}
 
 /// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
 /// adaptive feed speed, blind search sweep, and overhead approach state machine.
@@ -244,8 +271,20 @@ pub struct Surface3dController {
     consecutive_lock_frames: usize,
     last_lock_seq: Option<u64>,
     last_seq: Option<u64>,
+    /// When the newest sample was taken over (s).
+    last_sample_s: f64,
     last_commanded_speed_m_s: f64,
-    history: VecDeque<SeamSample3D>,
+    history: VecDeque<SeamSample>,
+    /// `None` until the seam is seen, and after everything that makes the samples worthless.
+    start: Option<TrackingStart>,
+    /// Whether the direction has been measured since `start`.
+    direction_known: bool,
+    /// Direction at the newest sample.
+    direction: Option<SeamDirection>,
+    /// Time (s) and joint speeds (rad/s) of the last command.
+    last_joint_vel: Option<(f64, Vec<f64>)>,
+    /// Joint speeds (rad/s) that the feed alone needs in the present step of tracking.
+    feed_joint_vel: Vec<f64>,
 }
 
 impl Surface3dController {
@@ -268,8 +307,14 @@ impl Surface3dController {
             consecutive_lock_frames: 0,
             last_lock_seq: None,
             last_seq: None,
+            last_sample_s: 0.0,
             last_commanded_speed_m_s: cfg.nominal_speed_m_s,
-            history: VecDeque::with_capacity(120),
+            history: VecDeque::with_capacity(MAX_SAMPLES),
+            start: None,
+            direction_known: false,
+            direction: None,
+            last_joint_vel: None,
+            feed_joint_vel: Vec::new(),
             cfg,
         }
     }
@@ -283,7 +328,35 @@ impl Surface3dController {
         self.search_origin_cam = None;
         self.search_started_s = None;
         self.acquisition_started_s = None;
+        self.forget_seam();
+    }
+
+    /// Drop everything measured on the seam. The start begins again.
+    fn forget_seam(&mut self) {
         self.history.clear();
+        self.last_seq = None;
+        self.start = None;
+        self.direction_known = false;
+        self.direction = None;
+    }
+
+    /// Measured direction of the seam at the newest profile, for the tracker. `None` while it is
+    /// not known, and after a stop, a reset or a new approach.
+    #[must_use]
+    pub const fn seam_direction(&self) -> Option<&SeamDirection> {
+        self.direction.as_ref()
+    }
+
+    /// Where the direction of travel comes from. `None` while no seam has been seen.
+    #[must_use]
+    pub fn seam_direction_source(&self) -> Option<SeamDirectionSource> {
+        self.start.map(|_| {
+            if self.direction_known {
+                SeamDirectionSource::Measured
+            } else {
+                SeamDirectionSource::StatedDirection
+            }
+        })
     }
 
     /// Explicitly reset the safety monitor (loss timer and any latched `Stopped` state). An
@@ -295,13 +368,13 @@ impl Surface3dController {
         self.acquisition_started_s = None;
         self.search_started_s = None;
         self.search_origin_cam = None;
-        self.history.clear();
-        self.last_seq = None;
+        self.forget_seam();
     }
 
     /// Latch a non-recoverable stop when the cross-sensor calibration watchdog flags a fault.
     pub fn report_watchdog_fault(&mut self, reason: String) {
         self.safety.latch_stop(StopCause::CalibrationFault, reason);
+        self.forget_seam();
     }
 
     /// Current acquisition/tracking phase.
@@ -328,28 +401,89 @@ impl Surface3dController {
         assumed_world_se3_cam_now: &Isometry3<f64>,
         latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
     ) -> Result<RobotCommand> {
+        // Checked in every phase, so that such a robot does not even start.
+        let accelerations = rated_accelerations(robot)?;
+        let mut cmd = self.command(
+            t_sim,
+            robot,
+            q,
+            assumed,
+            assumed_world_se3_cam_now,
+            latest_obs,
+        )?;
+        let feed = std::mem::take(&mut self.feed_joint_vel);
+        let (last_s, last) = self
+            .last_joint_vel
+            .take()
+            .unwrap_or_else(|| (t_sim, vec![0.0; robot.dof()]));
+        // On the way to the seam no point has to stay on a path.
+        // A stop or a hold is never slowed down.
+        let halted = matches!(
+            cmd.status,
+            ControllerStatus::Hold | ControllerStatus::Stopped
+        );
+        if self.phase == LaserGuidancePhase::Tracking && !halted {
+            limit_joint_change(
+                &accelerations,
+                &last,
+                &mut cmd.joint_vel_rad_s,
+                &feed,
+                t_sim - last_s,
+            );
+        }
+        self.last_joint_vel = Some((t_sim, cmd.joint_vel_rad_s.clone()));
+        Ok(cmd)
+    }
+
+    /// The command of [`Self::step`] before the limit on the acceleration of the joints.
+    fn command(
+        &mut self,
+        t_sim: f64,
+        robot: &RobotModel,
+        q: &[f64],
+        assumed: &AssumedCalibration,
+        assumed_world_se3_cam_now: &Isometry3<f64>,
+        latest_obs: Option<&ObservationEnvelope<LocalSurfaceSeamObservation>>,
+    ) -> Result<RobotCommand> {
         let dof = robot.dof();
         if let Err(halt) = self.safety.check_clock(t_sim, latest_obs) {
+            if halt.stop_cause.is_some() {
+                self.forget_seam();
+            }
             self.last_commanded_speed_m_s = 0.0;
             return Ok(halt.into_command(dof));
         }
 
         // Handle acquisition phase transitions (`Approaching` / `Searching` -> `Tracking`).
         // Stay in acquisition while a valid observation pulls the camera within 4 mm of the seam.
-        let mut centering_obs: Option<&LocalSurfaceSeamObservation> = None;
+        let mut centering: Option<ToolMotion> = None;
         if self.phase != LaserGuidancePhase::Tracking {
             if let Some(env) = latest_obs {
                 if env.status.is_usable()
                     && self.safety.is_fresh(t_sim, env)
                     && let Some(ref obs) = env.payload
+                    && let Some(frame) = stated_frame(assumed_world_se3_cam_now, obs)
                 {
-                    centering_obs = Some(obs);
-                    let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
-                    let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
-                    let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
-                    let lock_goal = obs_pt
-                        + obs_n * self.cfg.camera_standoff_m()
-                        + obs_t * self.cfg.lookahead_m();
+                    let motion = self.motion_to_seam(
+                        t_sim,
+                        assumed,
+                        assumed_world_se3_cam_now,
+                        env.seq,
+                        obs,
+                        &frame,
+                    );
+                    let motion = match motion {
+                        Ok(motion) => motion,
+                        Err(reason) => return Ok(self.stop(dof, reason)),
+                    };
+                    let frame = if self.direction_known {
+                        motion.frame
+                    } else {
+                        frame
+                    };
+                    centering = Some(motion);
+                    let obs_t = Vector3::from(frame.tangent_world);
+                    let lock_goal = self.camera_goal(obs, &frame);
                     let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
                     // Strip longitudinal component along `obs_t` because the laser sheet sits ~18 mm ahead of optical center.
                     let align_err = (raw_err - obs_t * raw_err.dot(&obs_t)).norm();
@@ -369,8 +503,6 @@ impl Surface3dController {
             if self.consecutive_lock_frames >= self.cfg.lock_frames_required.max(1) {
                 self.phase = LaserGuidancePhase::Tracking;
                 self.safety.clear_loss_timer();
-                self.history.clear();
-                self.last_seq = None;
             }
         }
 
@@ -394,13 +526,13 @@ impl Surface3dController {
 
         match self.phase {
             LaserGuidancePhase::Approaching => {
-                if let Some(obs) = centering_obs {
+                if let Some(motion) = centering {
                     return self.step_pull_in(
                         robot,
                         q,
                         assumed,
                         assumed_world_se3_cam_now,
-                        obs,
+                        &motion,
                         ControllerStatus::Approaching,
                     );
                 } else if let Some(tgt) = self.approach_target {
@@ -441,13 +573,13 @@ impl Surface3dController {
                 }
             }
             LaserGuidancePhase::Searching => {
-                if let Some(obs) = centering_obs {
+                if let Some(motion) = centering {
                     return self.step_pull_in(
                         robot,
                         q,
                         assumed,
                         assumed_world_se3_cam_now,
-                        obs,
+                        &motion,
                         ControllerStatus::Searching,
                     );
                 }
@@ -512,35 +644,79 @@ impl Surface3dController {
         (v_norm > v_max || w_norm > w_max).then(|| "seam controller speed limit".to_owned())
     }
 
+    /// Camera position (world, m) from which the tool works at the seen place of the seam.
+    fn camera_goal(&self, obs: &LocalSurfaceSeamObservation, frame: &SeamFrame) -> Vector3<f64> {
+        Vector3::from(obs.surface_point_world_m)
+            + Vector3::from(frame.normal_world) * self.cfg.camera_standoff_m()
+            + Vector3::from(frame.tangent_world) * self.cfg.lookahead_m()
+    }
+
+    /// The motion that brings the tool to the seam. While the direction is not known, the tool also
+    /// advances to measure it. An error is the reason to stop.
+    fn motion_to_seam(
+        &mut self,
+        t_sim: f64,
+        assumed: &AssumedCalibration,
+        world_se3_cam: &Isometry3<f64>,
+        seq: u64,
+        obs: &LocalSurfaceSeamObservation,
+        stated_frame: &SeamFrame,
+    ) -> std::result::Result<ToolMotion, String> {
+        let mut motion = self.follow_samples(t_sim, assumed, world_se3_cam, seq, obs, true)?;
+        if self.direction_known {
+            // The rest of the seam is for the process.
+            motion.feed_m_s = 0.0;
+        } else {
+            // The lit line shows how the panel leans to the side.
+            motion.w_cam = self.turn_to(world_se3_cam, stated_frame);
+        }
+        Ok(motion)
+    }
+
     fn step_pull_in(
         &mut self,
         robot: &RobotModel,
         q: &[f64],
         assumed: &AssumedCalibration,
-        assumed_world_se3_cam_now: &Isometry3<f64>,
-        obs: &LocalSurfaceSeamObservation,
+        world_se3_cam: &Isometry3<f64>,
+        motion: &ToolMotion,
         status: ControllerStatus,
     ) -> Result<RobotCommand> {
-        let obs_pt = Vector3::from_row_slice(&obs.seam_point_world_m);
-        let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
-        let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
-        let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
-        let p_goal = obs_pt + obs_n * self.cfg.camera_standoff_m() + obs_t * self.cfg.lookahead_m();
-        let e_pos = p_goal - cam_pos_w;
-        let e_perp = e_pos - obs_t * e_pos.dot(&obs_t);
-        let mut v_world = e_perp * self.cfg.gain_pos;
-        let r_desired = desired_surface_camera_rotation(obs_t, obs_n);
-        let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-        let limited = self.limit_speed(&mut v_world, &mut w_cam);
+        // The advance keeps its speed, so that the direction is known soon. The way to the seam and
+        // the turn share what is left.
+        let lever = world_se3_cam.translation.vector - self.process_point(world_se3_cam);
+        let v_turn = (world_se3_cam.rotation * motion.w_cam).cross(&lever);
+        let to_seam = motion.to_seam + v_turn;
+        let advance = motion.tangent * motion.feed_m_s;
+        let max_turn = self.cfg.max_angular_rad_s / motion.w_cam.norm();
+        let scale =
+            share_within(&advance, &to_seam, self.cfg.max_linear_m_s).min(max_turn.min(1.0));
+        let reason = if scale < 1.0 {
+            Some("seam controller speed limit")
+        } else {
+            (!self.direction_known).then_some(ADVANCE)
+        };
+        self.last_commanded_speed_m_s = motion.feed_m_s;
+        let v_world = advance + to_seam * scale;
+        let tcp_twist = tcp_twist(assumed, world_se3_cam, &v_world, &(motion.w_cam * scale));
+        Ok(self
+            .resolver
+            .resolve(robot, q, tcp_twist, status, reason.map(str::to_owned)))
+    }
+
+    /// Latch a stop because the tool cannot be moved along the seam.
+    fn stop(&mut self, dof: usize, reason: String) -> RobotCommand {
+        let cause = StopCause::DirectionUnknown;
+        self.safety.latch_stop(cause, reason.clone());
+        self.forget_seam();
         self.last_commanded_speed_m_s = 0.0;
-        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
-        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-        let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
-        let tcp_twist =
-            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
-        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
+        Halt::stop(cause, reason).into_command(dof)
+    }
+
+    /// The point where the tool works (world, m).
+    fn process_point(&self, world_se3_cam: &Isometry3<f64>) -> Vector3<f64> {
+        let in_cam = Point3::new(-self.cfg.lookahead_m(), 0.0, self.cfg.camera_standoff_m());
+        (world_se3_cam * in_cam).coords
     }
 
     fn step_tracking(
@@ -555,7 +731,8 @@ impl Surface3dController {
         let dof = robot.dof();
         let max_sigma_mm = self.cfg.max_pos_sigma_mm;
         let too_uncertain = |env: &ObservationEnvelope<LocalSurfaceSeamObservation>| {
-            let [x, y, z] = env.payload.as_ref()?.pos_sigma_mm;
+            let obs = env.payload.as_ref()?;
+            let [x, y, z] = obs.seam.map_or(obs.surface_sigma_mm, |s| s.pos_sigma_mm);
             let sigma_mm = x.hypot(y).hypot(z);
             (sigma_mm.is_nan() || sigma_mm > max_sigma_mm).then(|| {
                 format!(
@@ -565,6 +742,9 @@ impl Surface3dController {
         };
         if let Err(halt) = self.safety.check_with(t_sim, latest_obs, too_uncertain) {
             self.last_commanded_speed_m_s = 0.0;
+            if halt.stop_cause.is_some() {
+                self.forget_seam();
+            }
             return Ok(halt.into_command(dof));
         }
         let env = latest_obs.expect("safety verified payload exists");
@@ -573,175 +753,299 @@ impl Surface3dController {
             .as_ref()
             .expect("safety verified payload exists");
 
-        if self.last_seq != Some(env.seq) {
-            self.last_seq = Some(env.seq);
-            let sample = SeamSample3D {
-                pt: Vector3::new(
-                    obs.seam_point_world_m[0],
-                    obs.seam_point_world_m[1],
-                    obs.seam_point_world_m[2],
-                ),
-                tangent: Vector3::new(
-                    obs.tangent_world[0],
-                    obs.tangent_world[1],
-                    obs.tangent_world[2],
-                )
-                .normalize(),
-                normal: Vector3::new(
-                    obs.normal_world[0],
-                    obs.normal_world[1],
-                    obs.normal_world[2],
-                )
-                .normalize(),
+        let world_se3_cam = assumed_world_se3_cam_now;
+        let motion = match self.follow_samples(t_sim, assumed, world_se3_cam, env.seq, obs, false) {
+            Ok(motion) => motion,
+            Err(reason) => return Ok(self.stop(dof, reason)),
+        };
+        self.last_commanded_speed_m_s = motion.feed_m_s;
+
+        // The tool turns about the process point, not about the camera.
+        let lever = world_se3_cam.translation.vector - self.process_point(world_se3_cam);
+        let v_world = motion.tangent * motion.feed_m_s
+            + motion.to_seam
+            + (world_se3_cam.rotation * motion.w_cam).cross(&lever);
+        // One factor for both, so that the process point stays on its way.
+        let over = (v_world.norm() / self.cfg.max_linear_m_s)
+            .max(motion.w_cam.norm() / self.cfg.max_angular_rad_s);
+        let scale = 1.0 / over.max(1.0);
+        let (status, reason) = if over > 1.0 {
+            let reason = "seam controller speed limit".to_owned();
+            (ControllerStatus::LimitSaturated, Some(reason))
+        } else {
+            let stated = (!self.direction_known).then(|| STATED_DIRECTION.to_owned());
+            (ControllerStatus::Tracking, stated)
+        };
+        let tcp_twist = tcp_twist(
+            assumed,
+            world_se3_cam,
+            &(v_world * scale),
+            &(motion.w_cam * scale),
+        );
+        let along = motion.tangent * (motion.feed_m_s * scale);
+        let along = self::tcp_twist(assumed, world_se3_cam, &along, &Vector3::zeros());
+        let feed = self.resolver.resolve(robot, q, along, status, None);
+        self.feed_joint_vel = feed.joint_vel_rad_s;
+        Ok(self.resolver.resolve(robot, q, tcp_twist, status, reason))
+    }
+
+    /// Take over the newest sample and find the motion of the tool along the seam. An error is the
+    /// reason to stop.
+    fn follow_samples(
+        &mut self,
+        t_sim: f64,
+        assumed: &AssumedCalibration,
+        world_se3_cam: &Isometry3<f64>,
+        seq: u64,
+        obs: &LocalSurfaceSeamObservation,
+        approach: bool,
+    ) -> std::result::Result<ToolMotion, String> {
+        // After a loss of this length the part may have moved. A tracked seam is stopped by then.
+        if t_sim - self.last_sample_s > self.cfg.safety.max_dropout_s {
+            self.forget_seam();
+        }
+        let new_sample = self.last_seq != Some(seq);
+        if new_sample {
+            self.last_seq = Some(seq);
+            self.last_sample_s = t_sim;
+            // Across the seam a pixel is the distance over the focal length.
+            let surface = Vector3::from(obs.surface_point_world_m);
+            let distance_m = (surface - world_se3_cam.translation.vector).norm();
+            let noise_px = assumed.inner().uncertainty.pixel_noise_floor_px;
+            let focal_px = assumed.inner().eye_in_hand.params.intrinsics.fy;
+            self.history.push_back(SeamSample {
+                lit: obs.lit_point_world_m.into(),
+                surface,
+                across: obs.across_world.into(),
+                outward: -(world_se3_cam.rotation * Vector3::z()),
                 groove_area_mm2: obs.groove_area_mm2,
-            };
-            self.history.push_back(sample);
-            if self.history.len() > 120 {
+                noise_m: distance_m * noise_px / focal_px,
+            });
+            if self.history.len() > MAX_SAMPLES {
                 self.history.pop_front();
             }
         }
+        let tool_pt = self.process_point(world_se3_cam);
+        let start = match self.start {
+            Some(start) => start,
+            None => {
+                let stated = world_se3_cam.rotation * Vector3::x();
+                let place = seam_at(
+                    self.history.iter(),
+                    &tool_pt,
+                    &stated,
+                    Some(STATED_SIGMA_DEG),
+                )
+                .ok_or(NO_SEAM)?;
+                let normal = Vector3::from(place.frame.normal_world);
+                let above_m = (tool_pt - place.point).dot(&normal);
+                let start = TrackingStart {
+                    tool_pt,
+                    stay_above_m: approach.then_some(above_m.max(0.0)),
+                    stated,
+                };
+                self.start = Some(start);
+                start
+            }
+        };
+        self.find_direction(&start, tool_pt)?;
+        if new_sample {
+            self.measure_direction_at_stripe(&start);
+        }
+        self.tool_motion(world_se3_cam, &start, tool_pt)
+    }
 
-        // Control the physical torch point trailing `tool_lookahead_m` behind the laser line.
-        let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
-        let cam_x_world = assumed_world_se3_cam_now.rotation * Vector3::x();
-        let ctrl_pos_w = cam_pos_w - cam_x_world * self.cfg.lookahead_m();
-        let cam_down_n = -(assumed_world_se3_cam_now.rotation * Vector3::z());
-        let approx_surf_pt = ctrl_pos_w - cam_down_n * self.cfg.camera_standoff_m();
-        let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
+    /// Decide whether the direction of the seam is known. An error is the reason to stop: the way
+    /// along the stated direction is used up, or the measured direction is too far from it.
+    fn find_direction(
+        &mut self,
+        start: &TrackingStart,
+        tool_pt: Vector3<f64>,
+    ) -> std::result::Result<(), String> {
+        if self.direction_known {
+            return Ok(());
+        }
+        let place = self
+            .history
+            .front()
+            .zip(self.history.back())
+            .and_then(|(a, b)| {
+                let middle = (a.surface + b.surface) * 0.5;
+                seam_at(self.history.iter(), &middle, &start.stated, None)
+            });
+        if let Some(place) = place.filter(|p| p.middle_sigma_deg <= KNOWN_DIRECTION_SIGMA_DEG) {
+            let tangent = Vector3::from(place.frame.tangent_world);
+            let angle_deg = tangent.angle(&start.stated).to_degrees();
+            if angle_deg - 2.0 * place.sigma_deg > MAX_STATED_ERROR_DEG {
+                let [x, y, z] = place.frame.tangent_world;
+                let s = start.stated;
+                return Err(format!(
+                    "the seam runs along [{x:.2}, {y:.2}, {z:.2}], {angle_deg:.1} deg from the \
+                     stated direction [{:.2}, {:.2}, {:.2}] (limit {MAX_STATED_ERROR_DEG} deg)",
+                    s.x, s.y, s.z
+                ));
+            }
+            self.direction_known = true;
+            return Ok(());
+        }
+        let travel_m = (tool_pt - start.tool_pt).dot(&start.stated);
+        if travel_m > MAX_STATED_TRAVEL_M {
+            return Err(format!(
+                "the direction of the seam is not known after {:.1} mm along the stated direction",
+                m_to_mm(travel_m)
+            ));
+        }
+        Ok(())
+    }
 
-        let feed_speed = if self.cfg.adaptive_speed_enabled && area_ref > 0.5 {
-            let ratio = (self.cfg.nominal_groove_area_mm2 / area_ref).clamp(0.45, 2.2);
+    /// Store the direction at the newest sample.
+    fn measure_direction_at_stripe(&mut self, start: &TrackingStart) {
+        self.direction = self
+            .history
+            .back()
+            .filter(|_| self.direction_known)
+            .and_then(|s| seam_at(self.history.iter(), &s.surface, &start.stated, None))
+            .map(|place| SeamDirection {
+                direction_world: place.frame.tangent_world,
+                sigma_deg: place.sigma_deg,
+                samples: place.samples,
+                dropped: place.dropped,
+            });
+    }
+
+    /// Motion of the process point `tool_pt` and turn of the tool. An error is the reason to stop.
+    fn tool_motion(
+        &self,
+        world_se3_cam: &Isometry3<f64>,
+        start: &TrackingStart,
+        tool_pt: Vector3<f64>,
+    ) -> std::result::Result<ToolMotion, String> {
+        // Until the tool has reached the first sample, this is the line that the samples give, taken
+        // back to the tool.
+        let stated_sigma_deg = (!self.direction_known).then_some(STATED_SIGMA_DEG);
+        let place = seam_at(
+            self.history.iter(),
+            &tool_pt,
+            &start.stated,
+            stated_sigma_deg,
+        )
+        .ok_or(NO_SEAM)?;
+        let error = place.point - tool_pt;
+        let side = Vector3::from(place.frame.binormal_world);
+        let normal = Vector3::from(place.frame.normal_world);
+        let aside_m = error.dot(&side);
+        let mut up_m = error.dot(&normal);
+        let mut w_cam = Vector3::zeros();
+        if self.direction_known {
+            w_cam = self.turn_to(world_se3_cam, &place.frame);
+            if place.before_first {
+                // The direction is taken back to the tool over up to 18 mm, and its error grows on
+                // the way. The tool does not turn after that error.
+                let missing_deg = w_cam.norm().to_degrees() / self.cfg.gain_ori;
+                w_cam *= certain_share(missing_deg, place.sigma_deg);
+            }
+        } else {
+            if let Some(least_m) = start.stay_above_m {
+                up_m = (up_m + least_m).max(0.0);
+            }
+        }
+        Ok(ToolMotion {
+            tangent: place.frame.tangent_world.into(),
+            feed_m_s: self.feed(place.groove_area_mm2),
+            to_seam: (side * aside_m + normal * up_m) * self.cfg.gain_pos,
+            w_cam,
+            frame: place.frame,
+        })
+    }
+
+    /// Turn rate (camera axes, rad/s) towards the pose in which the camera looks along the normal
+    /// of `frame`. The tool turns to nothing that is not measured.
+    fn turn_to(&self, world_se3_cam: &Isometry3<f64>, frame: &SeamFrame) -> Vector3<f64> {
+        let goal =
+            desired_surface_camera_rotation(frame.tangent_world.into(), frame.normal_world.into());
+        (world_se3_cam.rotation.inverse() * goal).scaled_axis() * self.cfg.gain_ori
+    }
+
+    /// Feed along the seam (m/s) for a joint of `groove_area_mm2`.
+    fn feed(&self, groove_area_mm2: f64) -> f64 {
+        if self.cfg.adaptive_speed_enabled && groove_area_mm2 > 0.5 {
+            let ratio = (self.cfg.nominal_groove_area_mm2 / groove_area_mm2).clamp(0.45, 2.2);
             (self.cfg.nominal_speed_m_s * ratio)
                 .clamp(self.cfg.min_speed_m_s, self.cfg.max_speed_m_s)
         } else {
             self.cfg.nominal_speed_m_s
-        };
-        self.last_commanded_speed_m_s = feed_speed;
-
-        // Place camera `tool_lookahead_m` ahead of `ref_pt` so trailing torch sits on `ref_pt`.
-        let p_desired =
-            ref_pt + n_ref * self.cfg.camera_standoff_m() + t_ref * self.cfg.lookahead_m();
-        let e_pos = p_desired - cam_pos_w;
-        // Strip longitudinal component along `t_ref` so lookahead distance never surges speed.
-        let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
-
-        let mut v_world = t_ref * feed_speed + e_perp * self.cfg.gain_pos;
-
-        let r_desired = desired_surface_camera_rotation(t_ref, n_ref);
-        let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let mut w_cam = r_err.scaled_axis() * self.cfg.gain_ori;
-        let limited = self.limit_speed(&mut v_world, &mut w_cam);
-        let status = if limited.is_some() {
-            ControllerStatus::LimitSaturated
-        } else {
-            ControllerStatus::Tracking
-        };
-
-        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
-        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-        let base_se3_tool0 = assumed_world_se3_cam_now * assumed_tool0_se3_cam.inverse();
-        let tcp_twist =
-            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
-
-        Ok(self.resolver.resolve(robot, q, tcp_twist, status, limited))
-    }
-
-    fn query_nearest_seam_frame(
-        &self,
-        surf_query: Vector3<f64>,
-    ) -> (Vector3<f64>, Vector3<f64>, Vector3<f64>, f64) {
-        if self.history.is_empty() {
-            return (
-                surf_query,
-                Vector3::x(),
-                Vector3::z(),
-                self.cfg.nominal_groove_area_mm2,
-            );
-        }
-        if self.history.len() == 1 {
-            let s_curr = self.history[0];
-            let seg = s_curr.pt - surf_query;
-            let proj = s_curr.pt - s_curr.tangent * seg.dot(&s_curr.tangent);
-            return (proj, s_curr.tangent, s_curr.normal, s_curr.groove_area_mm2);
-        }
-        // Project onto the closest polyline segment inside `history` when in bounds, or
-        // tangent-project linearly beyond endpoints.
-        let mut best_seg = 0usize;
-        let mut best_t = 0.0_f64;
-        let mut best_d2 = f64::INFINITY;
-        for i in 0..(self.history.len() - 1) {
-            let a = self.history[i].pt;
-            let b = self.history[i + 1].pt;
-            let ab = b - a;
-            let ab2 = ab.norm_squared();
-            let t = if ab2 > 1e-12 {
-                ((surf_query - a).dot(&ab) / ab2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let q = a + ab * t;
-            let d2 = (q - surf_query).norm_squared();
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best_seg = i;
-                best_t = t;
-            }
-        }
-        let s0 = self.history[best_seg];
-        let s1 = self.history[best_seg + 1];
-        if best_seg == 0 && best_t == 0.0 {
-            let seg = s0.pt - surf_query;
-            let proj = s0.pt - s0.tangent * seg.dot(&s0.tangent);
-            return (proj, s0.tangent, s0.normal, s0.groove_area_mm2);
-        }
-        if best_seg + 2 == self.history.len() && best_t == 1.0 {
-            let seg = s1.pt - surf_query;
-            let proj = s1.pt - s1.tangent * seg.dot(&s1.tangent);
-            return (proj, s1.tangent, s1.normal, s1.groove_area_mm2);
-        }
-        let pt = s0.pt * (1.0 - best_t) + s1.pt * best_t;
-        let supplied = (s0.tangent * (1.0 - best_t) + s1.tangent * best_t)
-            .try_normalize(1e-6)
-            .unwrap_or(s0.tangent);
-        let tangent = self.measured_direction(best_seg, pt, supplied);
-        let nrm = (s0.normal * (1.0 - best_t) + s1.normal * best_t).normalize();
-        let area = s0.groove_area_mm2 * (1.0 - best_t) + s1.groove_area_mm2 * best_t;
-        (pt, tangent, nrm, area)
-    }
-
-    /// Direction of the seam at `pt`, a point between the samples `seg` and `seg + 1`: that of
-    /// the chord over at least [`DIRECTION_BASELINE_M`] of samples around it, on the side of
-    /// `supplied`.
-    ///
-    /// Returns `supplied` itself while there are too few samples for such a chord, and also where
-    /// `pt` is within 5 to 7 mm of the newest sample, because the chord starts at most one sample
-    /// more than half its length behind `pt`. Before the first sample this is not called: there the
-    /// follower steers by the direction supplied with that sample.
-    fn measured_direction(
-        &self,
-        seg: usize,
-        pt: Vector3<f64>,
-        supplied: Vector3<f64>,
-    ) -> Vector3<f64> {
-        let apart = |i: usize, p: Vector3<f64>, m: f64| (self.history[i].pt - p).norm() >= m;
-        let first = (0..=seg)
-            .rev()
-            .find(|&i| apart(i, pt, 0.5 * DIRECTION_BASELINE_M))
-            .unwrap_or(0);
-        let start = self.history[first].pt;
-        let Some(last) =
-            (seg + 1..self.history.len()).find(|&i| apart(i, start, DIRECTION_BASELINE_M))
-        else {
-            return supplied;
-        };
-        let chord = (self.history[last].pt - start).normalize();
-        if chord.dot(&supplied) < 0.0 {
-            -chord
-        } else {
-            chord
         }
     }
+}
+
+/// Why the follower stops when it cannot place the seam beside the tool.
+const NO_SEAM: &str = "too few profiles of the seam around the tool";
+
+/// The largest share (0 to 1) of `rest` with which `first + share * rest` is not faster than `max`.
+fn share_within(first: &Vector3<f64>, rest: &Vector3<f64>, max: f64) -> f64 {
+    let (a, b) = (rest.norm_squared(), first.dot(rest));
+    let c = first.norm_squared() - max * max;
+    if (first + rest).norm_squared() <= max * max {
+        1.0
+    } else if a > 0.0 && c < 0.0 {
+        ((b * b - a * c).sqrt() - b) / a
+    } else {
+        0.0
+    }
+}
+
+/// The share of a value that its 1-sigma error does not explain: 0 for a value of up to one sigma,
+/// and nearly 1 for a value of several sigma.
+fn certain_share(value: f64, sigma: f64) -> f64 {
+    let explained = (sigma / value).powi(2);
+    // Also 0 for a value of 0.
+    if explained < 1.0 {
+        1.0 - explained
+    } else {
+        0.0
+    }
+}
+
+/// The twist of the tool flange (robot base axes) that moves the camera with `v_world` (m/s) and
+/// turns it with `w_cam` (camera axes, rad/s).
+fn tcp_twist(
+    assumed: &AssumedCalibration,
+    world_se3_cam: &Isometry3<f64>,
+    v_world: &Vector3<f64>,
+    w_cam: &Vector3<f64>,
+) -> [f64; 6] {
+    let v_cam = world_se3_cam.rotation.inverse() * v_world;
+    let tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
+    camera_twist_to_tcp_base_twist(
+        &(world_se3_cam * tool0_se3_cam.inverse()),
+        &tool0_se3_cam,
+        &[v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z],
+    )
+}
+
+/// Motion of the tool before the speed limits.
+struct ToolMotion {
+    /// Direction of the seam at the tool (world, unit).
+    tangent: Vector3<f64>,
+    /// Feed along the seam (m/s).
+    feed_m_s: f64,
+    /// Velocity of the process point towards the seam (world, m/s).
+    to_seam: Vector3<f64>,
+    /// Turn rate about the process point (camera axes, rad/s).
+    w_cam: Vector3<f64>,
+    /// Frame of the seam at the tool.
+    frame: SeamFrame,
+}
+
+/// The frame at a profile if the seam runs along the camera's x axis, as the task states. Only the
+/// tilt about that axis is measured. `None` when the lit line runs along the axis too.
+fn stated_frame(
+    world_se3_cam: &Isometry3<f64>,
+    obs: &LocalSurfaceSeamObservation,
+) -> Option<SeamFrame> {
+    let across = obs.across_world.into();
+    let outward = -(world_se3_cam.rotation * Vector3::z());
+    SeamFrame::from_directions(&(world_se3_cam.rotation * Vector3::x()), &across, &outward)
 }
 
 #[cfg(test)]
@@ -752,6 +1056,8 @@ mod tests {
         AssumedCalibration, CalibrationSet, CalibrationUncertainty, CameraCalibration, CameraId,
         LaserJointKind, LaserPlaneCalibration, ObservationStatus,
     };
+
+    use vg_core::frames::mm_to_m;
 
     use super::*;
     use crate::jacobian::tests::ur5e_model;
@@ -799,14 +1105,15 @@ mod tests {
             status: ObservationStatus::Valid,
             timings: Default::default(),
             payload: Some(LocalSurfaceSeamObservation {
-                seam_point_world_m: [0.4, 0.0, 0.0],
-                tangent_world: [1.0, 0.0, 0.0],
-                normal_world: [0.0, 0.0, 1.0],
-                binormal_world: [0.0, -1.0, 0.0],
+                lit_point_world_m: [0.4, 0.0, 0.0],
+                surface_point_world_m: [0.4, 0.0, 0.0],
+                surface_sigma_mm: [4.5; 3],
+                across_world: [0.0, 1.0, 0.0],
+                seam: None,
+                frame: None,
                 mean_mm_per_px: 0.1,
                 valid_points: 50,
                 grazing_rejected: 0,
-                pos_sigma_mm: [4.5, 4.5, 4.5],
                 profile_points_world_m: Vec::new(),
                 joint_kind: LaserJointKind::VGroove,
                 groove_area_mm2: 19.25,
@@ -870,14 +1177,15 @@ mod tests {
             status: ObservationStatus::Valid,
             timings: Default::default(),
             payload: Some(LocalSurfaceSeamObservation {
-                seam_point_world_m: [0.4, 0.0, 0.0],
-                tangent_world: [1.0, 0.0, 0.0],
-                normal_world: [0.0, 0.0, 1.0],
-                binormal_world: [0.0, -1.0, 0.0],
+                lit_point_world_m: [0.4, 0.0, 0.0],
+                surface_point_world_m: [0.4, 0.0, 0.0],
+                surface_sigma_mm: [0.1; 3],
+                across_world: [0.0, 1.0, 0.0],
+                seam: None,
+                frame: None,
                 mean_mm_per_px: 0.1,
                 valid_points: 50,
                 grazing_rejected: 0,
-                pos_sigma_mm: [0.1, 0.1, 0.1],
                 profile_points_world_m: Vec::new(),
                 joint_kind: LaserJointKind::VGroove,
                 groove_area_mm2: 19.25,
@@ -989,7 +1297,7 @@ mod tests {
         // 7.8 mm (3D) against the 5 mm bound, then an uncertainty that is not a number.
         for sigma_mm in [4.5, f64::NAN] {
             let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
-            env.payload.as_mut().unwrap().pos_sigma_mm = [sigma_mm; 3];
+            env.payload.as_mut().unwrap().surface_sigma_mm = [sigma_mm; 3];
             let mut statuses = Vec::new();
             for i in 0..=60_u32 {
                 let t = f64::from(i) * 0.01;
@@ -1012,7 +1320,7 @@ mod tests {
         // On the lock goal, so that every accepted frame counts towards the lock.
         let obs = env.payload.as_ref().unwrap();
         let on_goal = Isometry3::from_parts(
-            Vector3::from(obs.seam_point_world_m).into(),
+            Vector3::from(obs.surface_point_world_m).into(),
             desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
         ) * Isometry3::translation(0.0, 0.0, -0.35);
         let mut search = searching(10.0);
@@ -1056,12 +1364,6 @@ mod tests {
         let step = |mut c: Surface3dController, obs| {
             c.step(0.01, &robot, &Q, &assumed, &far, obs).unwrap()
         };
-        let cmd = step(
-            Surface3dController::new(Surface3dControlConfig::default()),
-            Some(&env),
-        );
-        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
-        assert!(cmd.reason.unwrap().contains("speed limit"));
         // A phase of its own keeps its status, and the reason names the limit.
         let cmd = step(searching(1.0), Some(&env));
         assert_eq!(cmd.status, ControllerStatus::Searching);
@@ -1071,6 +1373,13 @@ mod tests {
         let cmd = step(approach, None);
         assert_eq!(cmd.status, ControllerStatus::Approaching);
         assert!(cmd.reason.unwrap().contains("speed limit"));
+        // Tracking, with a tool that stands 100 mm beside a known seam.
+        let mut follower = Follower::new();
+        follower.show(&seam_along_x(13));
+        follower.camera.translation.vector += Vector3::new(0.012, 0.1, 0.0);
+        let cmd = follower.show(&[[0.421, 0.0, 0.0]]);
+        assert_eq!(cmd.status, ControllerStatus::LimitSaturated);
+        assert!(cmd.reason.unwrap().contains("speed limit"));
     }
 
     #[test]
@@ -1078,10 +1387,9 @@ mod tests {
         let (robot, assumed, env) = seam_setup();
         let mut ctrl = searching(8.0);
         let obs = env.payload.as_ref().unwrap();
-        let on_goal = Isometry3::translation(
-            obs.seam_point_world_m[0],
-            obs.seam_point_world_m[1],
-            obs.seam_point_world_m[2] + 0.35,
+        let on_goal = Isometry3::from_parts(
+            (Vector3::from(obs.surface_point_world_m) + Vector3::z() * 0.35).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
         );
         let _ = ctrl
             .step(0.0, &robot, &Q, &assumed, &on_goal, Some(&env))
@@ -1091,39 +1399,180 @@ mod tests {
         assert_eq!(ctrl.consecutive_lock_frames, 0);
     }
 
-    #[test]
-    fn a_reset_forgets_the_seam_samples_from_before_the_stop() {
-        let (robot, assumed, env) = seam_setup();
-        let pose = Isometry3::identity();
-        let frame = |i: u32, t: f64, y_m: f64| {
-            let mut env = ObservationEnvelope {
-                seq: u64::from(i),
-                capture_time_s: t,
-                ..env.clone()
-            };
-            env.payload.as_mut().unwrap().seam_point_world_m[1] += y_m;
-            env
-        };
-        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
-        for i in 1..=5_u32 {
-            let t = f64::from(i) * 0.01;
-            let obs = frame(i, t, 0.0);
-            ctrl.step(t, &robot, &Q, &assumed, &pose, Some(&obs))
-                .unwrap();
+    /// Straight seam along the world's x axis from x = 0.4 m, one point every 1.6 mm.
+    fn seam_along_x(n: u32) -> Vec<[f64; 3]> {
+        (0..n)
+            .map(|i| [0.4 + 0.0016 * f64::from(i), 0.0, 0.0])
+            .collect()
+    }
+
+    /// A follower whose tool stands still at x = 0.4 m, at the desired stand-off and aligned with
+    /// the world's x axis, while the profiles come in at 20 Hz.
+    struct Follower {
+        ctrl: Surface3dController,
+        camera: Isometry3<f64>,
+        frame: u32,
+    }
+
+    impl Follower {
+        fn new() -> Self {
+            Self {
+                ctrl: Surface3dController::new(Surface3dControlConfig::default()),
+                camera: Isometry3::from_parts(
+                    Vector3::new(0.4, 0.0, 0.35).into(),
+                    desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+                ),
+                frame: 0,
+            }
         }
-        ctrl.report_watchdog_fault("test".to_owned());
-        ctrl.reset_safety();
-        // The part was moved by 50 mm during the stop.
-        let moved = frame(6, 60.0, 0.05);
-        let step = |c: &mut Surface3dController| {
-            c.step(60.0, &robot, &Q, &assumed, &pose, Some(&moved))
-                .unwrap()
-                .tcp_twist_base
-        };
-        let fresh = step(&mut Surface3dController::new(
-            Surface3dControlConfig::default(),
-        ));
-        assert_eq!(step(&mut ctrl), fresh);
+
+        /// The command after the seam points `points_m`, one per frame.
+        fn show(&mut self, points_m: &[[f64; 3]]) -> RobotCommand {
+            let (robot, assumed, mut env) = seam_setup();
+            let mut last = None;
+            for p in points_m {
+                self.frame += 1;
+                let t = 0.05 * f64::from(self.frame);
+                env.seq = u64::from(self.frame);
+                env.capture_time_s = t;
+                let obs = env.payload.as_mut().unwrap();
+                obs.lit_point_world_m = *p;
+                obs.surface_point_world_m = *p;
+                last = Some(
+                    self.ctrl
+                        .step(t, &robot, &Q, &assumed, &self.camera, Some(&env))
+                        .unwrap(),
+                );
+            }
+            last.unwrap()
+        }
+    }
+
+    fn turn_rate(cmd: &RobotCommand) -> f64 {
+        let [_, _, _, x, y, z] = cmd.tcp_twist_base;
+        Vector3::new(x, y, z).norm()
+    }
+
+    #[test]
+    fn no_direction_survives_a_stop_a_reset_or_a_new_approach() {
+        let measured = Some(SeamDirectionSource::Measured);
+        let stated = Some(SeamDirectionSource::StatedDirection);
+        // The part was moved by 50 mm, and one frame of it is seen afterwards.
+        let moved = [[0.4, 0.05, 0.0]];
+        let fresh = Follower::new().show(&moved).tcp_twist_base;
+        for watchdog in [true, false] {
+            let mut follower = Follower::new();
+            follower.show(&seam_along_x(13));
+            assert_eq!(follower.ctrl.seam_direction_source(), measured);
+            assert!(follower.ctrl.seam_direction().is_some());
+            if watchdog {
+                follower.ctrl.report_watchdog_fault("test".to_owned());
+                assert_eq!(follower.ctrl.seam_direction(), None);
+            }
+            follower.ctrl.reset_safety();
+            assert_eq!(follower.ctrl.seam_direction(), None);
+            assert_eq!(follower.ctrl.seam_direction_source(), None);
+            let cmd = follower.show(&moved);
+            assert_eq!(cmd.tcp_twist_base, fresh);
+            assert_eq!(follower.ctrl.seam_direction_source(), stated);
+            assert_eq!(follower.ctrl.seam_direction(), None);
+        }
+        let mut follower = Follower::new();
+        follower.show(&seam_along_x(13));
+        let pose = follower.camera;
+        follower.ctrl.set_approach_target(pose);
+        assert_eq!(follower.ctrl.seam_direction(), None);
+        assert_eq!(follower.ctrl.seam_direction_source(), None);
+    }
+
+    #[test]
+    fn a_loss_that_stops_the_arm_forgets_the_direction() {
+        let (robot, assumed, _) = seam_setup();
+        let mut follower = Follower::new();
+        follower.show(&seam_along_x(13));
+        // The default dropout limit is 0.5 s.
+        for (t, status) in [
+            (0.7, ControllerStatus::Hold),
+            (1.3, ControllerStatus::Stopped),
+        ] {
+            let cmd = follower
+                .ctrl
+                .step(t, &robot, &Q, &assumed, &follower.camera, None)
+                .unwrap();
+            assert_eq!(cmd.status, status);
+        }
+        assert_eq!(follower.ctrl.seam_direction(), None);
+    }
+
+    #[test]
+    fn until_the_direction_is_known_the_tool_only_advances_and_says_so() {
+        // The stripe is 18 mm ahead and 1 mm to the side.
+        let points: Vec<[f64; 3]> = (0..12)
+            .map(|i| [0.418 + 0.0016 * f64::from(i), 1e-3, 0.0])
+            .collect();
+        let mut follower = Follower::new();
+        let cmd = follower.show(&points[..5]);
+        assert_eq!(cmd.status, ControllerStatus::Tracking);
+        assert!(cmd.reason.unwrap().contains("stated direction"));
+        let [vx, vy, vz, ..] = cmd.tcp_twist_base;
+        assert!(turn_rate(&Follower::new().show(&points[..5])) < 1e-9);
+        // Along the seam at the feed of 32 mm/s, and towards it with the gain of 5/s.
+        assert!((vx - 0.032).abs() < 1e-6 && (vy - 0.005).abs() < 1e-6 && vz.abs() < 1e-9);
+        let cmd = follower.show(&points[5..]);
+        assert_eq!(cmd.reason, None);
+        let direction = follower.ctrl.seam_direction().unwrap();
+        assert!(direction.sigma_deg < 1.5 && direction.direction_world[0] > 0.9999);
+    }
+
+    #[test]
+    fn the_way_along_the_stated_direction_ends_after_18_mm() {
+        // The stripe shows the same place in every frame, so that no direction comes.
+        let place = [[0.43, 0.0, 0.0]];
+        for (travel_mm, status) in [
+            (17.9, ControllerStatus::Tracking),
+            (18.1, ControllerStatus::Stopped),
+        ] {
+            let mut follower = Follower::new();
+            follower.show(&place);
+            follower.camera.translation.vector.x += mm_to_m(travel_mm);
+            let cmd = follower.show(&place);
+            assert_eq!(cmd.status, status, "{travel_mm} mm");
+            let stopped = status == ControllerStatus::Stopped;
+            assert_eq!(
+                cmd.stop_cause,
+                stopped.then_some(StopCause::DirectionUnknown)
+            );
+            let reason = cmd.reason.unwrap();
+            assert!(reason.contains("stated direction"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_stated_direction_may_be_wrong_by_30_degrees() {
+        for (angle_deg, status) in [
+            (30.0_f64, ControllerStatus::Tracking),
+            (-30.0, ControllerStatus::Tracking),
+            // The direction becomes known with a sigma of at most 1 degree.
+            (32.1, ControllerStatus::Stopped),
+            (-32.1, ControllerStatus::Stopped),
+        ] {
+            let (sin, cos) = angle_deg.to_radians().sin_cos();
+            let points: Vec<[f64; 3]> = (0..13)
+                .map(|i| {
+                    let s = 0.0016 * f64::from(i);
+                    [0.418 + s * cos, s * sin, 0.0]
+                })
+                .collect();
+            let mut follower = Follower::new();
+            // A stop is latched, so that the last command shows it.
+            let cmd = follower.show(&points);
+            let stopped = cmd.status == ControllerStatus::Stopped;
+            assert_eq!(stopped, status == ControllerStatus::Stopped, "{angle_deg}");
+            if stopped {
+                let reason = cmd.reason.unwrap();
+                assert!(reason.contains("32.1 deg from the stated"), "{reason}");
+            }
+        }
     }
 
     #[test]
@@ -1143,54 +1592,364 @@ mod tests {
         }
     }
 
-    /// Turn rate (rad/s) that the follower commands after it has seen the seam points `points_m`,
-    /// each with the world's x axis as its direction. The tool works at `tool_m`, at the desired
-    /// stand-off, and is aligned with that axis, so there is nothing to turn.
-    fn turn_rate_after(points_m: &[[f64; 3]], tool_m: [f64; 3]) -> f64 {
-        let (robot, assumed, env) = seam_setup();
-        let camera = Isometry3::from_parts(
-            (Vector3::from(tool_m) + Vector3::z() * 0.35).into(),
-            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+    /// What the tool does at the start: the largest values on the way.
+    #[derive(Debug, Default)]
+    struct Start {
+        turn_rad_s: f64,
+        /// Largest acceleration of a joint that a command asks for.
+        joint_rad_s2: f64,
+        stripe_back_mm: f64,
+        tilt_deg: f64,
+        /// Distance beside the seam before its direction is known, and after.
+        beside_before_mm: f64,
+        beside_after_mm: f64,
+        /// Way of the tool when the direction becomes known, and its distance beside the seam then.
+        known_after_mm: Option<f64>,
+        beside_when_known_mm: Option<f64>,
+        /// Lowest height of the tool over the panel before the direction is known.
+        lowest_before_mm: Option<f64>,
+        /// Way of the tool along the stated direction until the measured one is known.
+        advance_mm: f64,
+        /// Whether the direction was known at the lock.
+        known_at_lock: Option<bool>,
+        /// Frames in which the seam was outside the image.
+        unseen: u32,
+        stopped: Option<String>,
+    }
+
+    /// Where the tool of [`follow`] starts.
+    #[derive(Clone, Copy)]
+    struct From {
+        beside_m: f64,
+        above_m: f64,
+        /// Whether the tool first has to approach the seam and lock on it.
+        approach: bool,
+    }
+
+    /// Follows a groove 3.5 mm deep along the world's x axis, on a panel that curves down with
+    /// `radius_m` along it, for `way_m`. The tool starts on the seam and looks along the normal,
+    /// but the task states a direction that is `stated_error_deg` off. The samples have no noise.
+    fn start_on_a_panel(radius_m: f64, stated_error_deg: f64, way_m: f64) -> Start {
+        let at_the_seam = From {
+            beside_m: 0.0,
+            above_m: 0.0,
+            approach: false,
+        };
+        let start = follow(at_the_seam, radius_m, stated_error_deg, way_m);
+        assert_eq!(start.stopped, None);
+        start
+    }
+
+    /// The same from another place, until the tool stops.
+    fn follow(from: From, radius_m: f64, stated_error_deg: f64, way_m: f64) -> Start {
+        const DT_S: f64 = 0.01;
+        let (robot, assumed, mut env) = seam_setup();
+        let cfg = Surface3dControlConfig {
+            search_enabled: from.approach,
+            search_timeout_s: 5.0,
+            ..Surface3dControlConfig::default()
+        };
+        let normal_at = |s_m: f64| {
+            let (sin, cos) = (s_m / radius_m).sin_cos();
+            Vector3::new(sin, 0.0, cos)
+        };
+        let place = |s_m: f64, depth_m: f64| {
+            normal_at(s_m) * (radius_m - depth_m) - Vector3::z() * radius_m
+        };
+        let sheet = LaserPlaneCalibration::default();
+        let sheet_normal = Vector3::from_row_slice(&sheet.normal_cam);
+        let (sin, cos) = stated_error_deg.to_radians().sin_cos();
+        let stated = Vector3::new(cos, sin, 0.0);
+        let mut camera = Isometry3::from_parts(
+            Vector3::new(0.0, from.beside_m, cfg.camera_standoff_m() + from.above_m).into(),
+            desired_surface_camera_rotation(stated, Vector3::z()),
         );
-        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
-        let mut twist = [0.0; 6];
-        for (i, p) in (0_u32..).zip(points_m) {
-            let t = f64::from(i) * 0.05;
-            let mut env = ObservationEnvelope {
-                seq: u64::from(i),
-                capture_time_s: t,
-                ..env.clone()
-            };
-            let obs = env.payload.as_mut().unwrap();
-            obs.seam_point_world_m = *p;
-            twist = ctrl
-                .step(t, &robot, &Q, &assumed, &camera, Some(&env))
-                .unwrap()
-                .tcp_twist_base;
+        let mut ctrl = Surface3dController::new(cfg);
+        if from.approach {
+            ctrl.set_approach_target(camera);
         }
-        Vector3::new(twist[3], twist[4], twist[5]).norm()
+        let first_tool = Vector3::new(0.0, from.beside_m, from.above_m);
+        let mut start = Start::default();
+        let mut last_joints = vec![0.0; Q.len()];
+        let (_, jacobian) = robot.tcp_jacobian(&Q);
+        let mut stripe_m = f64::NEG_INFINITY;
+        let steps = (way_m / (cfg.nominal_speed_m_s * DT_S)) as u32;
+        for i in 0..steps {
+            let t = f64::from(i) * DT_S;
+            if i % 5 == 0 {
+                // Where the light sheet cuts the line `depth_m` below the seam, by bisection.
+                let cut = |depth_m: f64| {
+                    let side = |s_m: f64| {
+                        let p = camera.inverse_transform_point(&place(s_m, depth_m).into());
+                        sheet_normal.dot(&p.coords) + sheet.offset_m
+                    };
+                    let (mut lo, mut hi) = (-0.02, 0.10);
+                    assert!(side(lo) * side(hi) < 0.0, "the sheet misses the seam");
+                    for _ in 0..50 {
+                        let mid = 0.5 * (lo + hi);
+                        if side(mid) * side(lo) > 0.0 {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    lo
+                };
+                let s_m = cut(0.0);
+                start.stripe_back_mm = start.stripe_back_mm.max(1e3 * (stripe_m - s_m));
+                stripe_m = stripe_m.max(s_m);
+                let on_seam = place(s_m, 0.0);
+                let lit = place(cut(0.0035), 0.0035);
+                let across = (camera.rotation * sheet_normal)
+                    .cross(&normal_at(s_m))
+                    .normalize();
+                env.seq = u64::from(i);
+                env.capture_time_s = t;
+                env.arrival_time_s = t;
+                let obs = env.payload.as_mut().unwrap();
+                obs.lit_point_world_m = lit.into();
+                obs.surface_point_world_m =
+                    (on_seam + across * (lit - on_seam).dot(&across)).into();
+                obs.across_world = across.into();
+                let seen = camera.inverse_transform_point(&lit.into());
+                let half_height = 240.0 / 1000.0;
+                if (seen.y / seen.z).abs() < half_height {
+                    env.status = ObservationStatus::Valid;
+                } else {
+                    env.status = ObservationStatus::Lost;
+                    start.unseen += 1;
+                }
+            }
+            let cmd = ctrl
+                .step(t, &robot, &Q, &assumed, &camera, Some(&env))
+                .unwrap();
+            if cmd.status == ControllerStatus::Stopped {
+                start.stopped = cmd.reason;
+                break;
+            }
+            // The motion that the joints make.
+            let twist = &jacobian * nalgebra::DVector::from_vec(cmd.joint_vel_rad_s.clone());
+            let (velocity, turn) = (twist.fixed_rows::<3>(0), twist.fixed_rows::<3>(3));
+            let turn = turn.into_owned();
+            start.turn_rad_s = start.turn_rad_s.max(turn.norm());
+            if !from.approach {
+                for (now, last) in cmd.joint_vel_rad_s.iter().zip(&last_joints) {
+                    start.joint_rad_s2 = start.joint_rad_s2.max((now - last).abs() / DT_S);
+                }
+            }
+            last_joints = cmd.joint_vel_rad_s;
+            // The camera sits at the tool flange in this set-up.
+            camera.translation.vector += velocity * DT_S;
+            camera.rotation = UnitQuaternion::from_scaled_axis(turn * DT_S) * camera.rotation;
+            let axis = camera.rotation * -Vector3::z();
+            let tool = camera.translation.vector - axis * cfg.camera_standoff_m();
+            let normal = (tool + Vector3::z() * radius_m).normalize();
+            start.tilt_deg = start.tilt_deg.max(axis.angle(&normal).to_degrees());
+            let beside_mm = m_to_mm(tool.y.abs());
+            let known = ctrl.seam_direction_source() == Some(SeamDirectionSource::Measured);
+            if ctrl.phase() == LaserGuidancePhase::Tracking {
+                start.known_at_lock.get_or_insert(known);
+            }
+            if !known {
+                start.advance_mm = m_to_mm((tool - first_tool).dot(&stated));
+                let height_mm = m_to_mm((tool + Vector3::z() * radius_m).norm() - radius_m);
+                let lowest = start.lowest_before_mm.get_or_insert(height_mm);
+                *lowest = lowest.min(height_mm);
+            }
+            if known {
+                start.known_after_mm.get_or_insert(m_to_mm(tool.x));
+                start.beside_when_known_mm.get_or_insert(beside_mm);
+                start.beside_after_mm = start.beside_after_mm.max(beside_mm);
+            } else {
+                start.beside_before_mm = start.beside_before_mm.max(beside_mm);
+            }
+        }
+        start
     }
 
     #[test]
-    fn two_samples_of_a_tool_at_rest_do_not_give_the_seam_direction() {
-        // Before the arm moves, two frames differ by noise only: 0.05 mm across the seam. The
-        // third frame is 2 mm further along it. The tool is 18 mm behind and 1 mm to the side.
-        let points = [[0.4, 0.0, 0.0], [0.4, 0.05e-3, 0.0], [0.402, 0.0, 0.0]];
-        let turn_rad_s = turn_rate_after(&points, [0.382, 1e-3, 0.0]);
-        assert!(turn_rad_s < 1e-6, "turns at {turn_rad_s:.3} rad/s");
+    fn on_the_way_to_the_first_sample_the_tool_does_not_lean_away_from_a_curved_panel() {
+        // The first sample is 18 mm ahead, where a panel with a radius of 280 mm is inclined by
+        // 3.7 degrees. A tool that takes over the frame of the sample at once leans away from the
+        // panel, and its stripe runs back over the panel. Until the direction is known the tool
+        // keeps its orientation, and the panel turns by 1.6 degrees under it in the first 8 mm.
+        let start = start_on_a_panel(0.28, 0.0, 0.018);
+        assert!(
+            start.tilt_deg <= 2.0 && start.stripe_back_mm <= 1.0,
+            "{start:?}"
+        );
+    }
+
+    #[test]
+    fn a_tool_beside_the_seam_closes_the_gap_before_the_direction_is_known() {
+        // The gain of 5/s leaves 3 mm * exp(-5 * 0.28) = 0.74 mm after 0.28 s, and a little more
+        // because the joints have to speed up. A tool that only aims at the first place that it
+        // sees, 18 mm ahead, is still 1.5 mm beside the seam.
+        for beside_m in [0.003, -0.003] {
+            let from = From {
+                beside_m,
+                above_m: 0.0,
+                approach: false,
+            };
+            let start = follow(from, 1e3, 0.0, 0.05);
+            assert!(
+                start.beside_when_known_mm.is_some_and(|mm| mm < 1.0),
+                "{start:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn on_the_way_to_the_seam_the_tool_measures_its_direction() {
+        // 40 mm beside the seam and 8 mm above it, as after a look from overhead. The tool may use
+        // up 18 mm of the seam for the direction, before and after the lock together, and does not
+        // come down before it knows it.
+        for error_deg in [0.0, 10.0, 30.0, -30.0] {
+            for beside_m in [0.04, -0.04] {
+                let from = From {
+                    beside_m,
+                    above_m: 0.008,
+                    approach: true,
+                };
+                let start = follow(from, 1e3, error_deg, 0.08);
+                println!("approach, {error_deg} degrees off, {beside_m} m beside: {start:?}");
+                assert_eq!(start.stopped, None);
+                assert_eq!(start.known_at_lock, Some(true), "{start:?}");
+                assert!(start.advance_mm < 18.0, "{start:?}");
+                assert!(start.lowest_before_mm.unwrap() > 7.9, "{start:?}");
+                assert_eq!(start.unseen, 0, "{start:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_advance_does_not_slow_the_way_to_the_seam_down() {
+        // Across each other, 32 mm/s leave 136 mm/s of the limit of 140.
+        let (first, rest) = (Vector3::new(0.032, 0.0, 0.0), Vector3::new(0.0, 0.2, 0.0));
+        let share = share_within(&first, &rest, 0.14);
+        assert!((share * 0.2 - 0.1363).abs() < 1e-4, "{share}");
+        assert!(((first + rest * share).norm() - 0.14).abs() < 1e-12);
+        let small = Vector3::new(0.0, 0.01, 0.0);
+        assert!((share_within(&first, &small, 0.14) - 1.0).abs() < 1e-12);
+        assert!(share_within(&(first * 10.0), &rest, 0.14).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_way_without_a_direction_is_counted_over_approach_and_tracking_together() {
+        // Every sample is at the same place, so there is never a direction.
+        let (robot, assumed, mut env) = seam_setup();
+        let mut ctrl = searching(5.0);
+        let mut camera = Isometry3::from_parts(
+            Vector3::new(0.4, 0.0, 0.35).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        );
+        ctrl.set_approach_target(camera);
+        let mut locked_at_m = None;
+        for i in 0..200_u32 {
+            let t = 0.01 * f64::from(i);
+            env.seq = u64::from(i / 5);
+            env.capture_time_s = 0.05 * f64::from(i / 5);
+            env.arrival_time_s = env.capture_time_s;
+            let cmd = ctrl
+                .step(t, &robot, &Q, &assumed, &camera, Some(&env))
+                .unwrap();
+            if cmd.status == ControllerStatus::Stopped {
+                break;
+            }
+            let v = Vector3::from_row_slice(&cmd.tcp_twist_base[..3]);
+            camera.translation.vector += v * 0.01;
+            if ctrl.phase() == LaserGuidancePhase::Tracking {
+                locked_at_m.get_or_insert(camera.translation.x - 0.4);
+            }
+        }
+        let way_m = camera.translation.x - 0.4;
+        assert!(locked_at_m.is_some_and(|m| m > 0.002), "{locked_at_m:?}");
+        assert!((0.018..0.0185).contains(&way_m), "stopped after {way_m} m");
+    }
+
+    #[test]
+    fn a_hold_or_a_stop_is_not_slowed_down_by_the_limit_of_the_joints() {
+        for (wait_s, status) in [
+            (0.30, ControllerStatus::Hold),
+            (0.90, ControllerStatus::Stopped),
+        ] {
+            let mut follower = Follower::new();
+            let moving = follower.show(&seam_along_x(13));
+            assert!(moving.joint_vel_rad_s.iter().any(|v| v.abs() > 0.01));
+            // No new frame arrives.
+            let (robot, assumed, mut env) = seam_setup();
+            env.seq = u64::from(follower.frame);
+            env.capture_time_s = 0.05 * f64::from(follower.frame);
+            env.arrival_time_s = env.capture_time_s;
+            let seen_s = env.capture_time_s;
+            let mut last = moving;
+            for i in 1..=(wait_s / 0.01) as u32 {
+                let t = seen_s + 0.01 * f64::from(i);
+                last = follower
+                    .ctrl
+                    .step(t, &robot, &Q, &assumed, &follower.camera, Some(&env))
+                    .unwrap();
+                if last.status == ControllerStatus::Hold {
+                    assert_eq!(last.joint_vel_rad_s, vec![0.0; 6]);
+                }
+            }
+            assert_eq!(last.status, status, "{:?}", last.reason);
+            assert_eq!(last.joint_vel_rad_s, vec![0.0; 6]);
+        }
+    }
+
+    #[test]
+    fn no_command_asks_a_joint_for_more_than_it_can_do() {
+        // The joints cannot jump to a speed. While each of them speeds up in its own time, the
+        // process point leaves the seam. The arm accelerates its joints with 5 rad/s² at most.
+        let start = start_on_a_panel(1e3, 10.0, 0.03);
+        assert!(start.turn_rad_s > 0.2, "{start:?}");
+        assert!(start.joint_rad_s2 < 2.6, "{start:?}");
+    }
+
+    #[test]
+    fn a_wrong_stated_direction_moves_the_tool_by_less_than_the_width_of_a_groove() {
+        // The tool goes to the first place that it sees, and that is beside the seam by
+        // 3.5 mm * tan(35 degrees) * sin(error): 0.43 mm at 10 degrees and 1.23 mm at 30. Along the
+        // stated direction itself it would be 1.4 and 4 mm beside the seam after 8 mm.
+        for (error_deg, limit_mm) in [(0.0, 0.01), (10.0, 0.43), (30.0, 1.23), (-30.0, 1.23)] {
+            let start = start_on_a_panel(1e3, error_deg, 0.05);
+            println!("stated direction {error_deg} degrees off: {start:?}");
+            assert!(start.known_after_mm.is_some_and(|mm| mm < 18.0));
+            assert!(
+                start.beside_before_mm <= limit_mm && start.beside_after_mm <= limit_mm,
+                "{error_deg} degrees: {start:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn frames_of_a_tool_at_rest_do_not_give_the_seam_direction() {
+        // Before the arm moves, the frames differ by noise only: 0.05 mm across the seam.
+        let points: Vec<[f64; 3]> = (0..40)
+            .map(|i| [0.418, if i % 2 == 0 { 0.05e-3 } else { -0.05e-3 }, 0.0])
+            .collect();
+        let mut follower = Follower::new();
+        assert!(turn_rate(&follower.show(&points)) < 1e-9);
+        assert_eq!(
+            follower.ctrl.seam_direction_source(),
+            Some(SeamDirectionSource::StatedDirection)
+        );
     }
 
     #[test]
     fn the_noise_of_neighbouring_samples_does_not_turn_the_tool() {
         // 1.6 mm of travel between two frames, and 0.05 mm of noise across the seam: the line
-        // through two neighbours is up to 3.6 degrees off, the line over 14.4 mm up to 0.4.
+        // through two neighbours is up to 3.6 degrees off. The tool works at 0.41 m.
         let points: Vec<[f64; 3]> = (0..13)
             .map(|i| {
                 let y_mm = if i % 2 == 0 { 0.05 } else { -0.05 };
                 [0.4 + 0.0016 * f64::from(i), y_mm * 1e-3, 0.0]
             })
             .collect();
-        let turn_rad_s = turn_rate_after(&points, [0.409, 0.0, 0.0]);
+        let mut follower = Follower::new();
+        follower.camera.translation.vector.x = 0.41;
+        let turn_rad_s = turn_rate(&follower.show(&points));
         let gain_ori = Surface3dControlConfig::default().gain_ori;
         assert!(
             turn_rad_s <= gain_ori * 0.41_f64.to_radians(),
@@ -1199,50 +1958,27 @@ mod tests {
     }
 
     #[test]
-    fn on_a_curved_seam_the_direction_does_not_lag() {
-        // Guards against following the supplied direction alone. A seam with a radius of 180 mm,
-        // seen every 1.6 mm. The direction that comes with each sample is that of the seam 9 mm
-        // earlier (2.9 degrees), as from a tracker that looks back.
-        let (radius_m, step_m) = (0.18, 0.0016);
-        let heading = |s_m: f64| {
-            let (sin, cos) = (s_m / radius_m).sin_cos();
-            Vector3::new(cos, sin, 0.0)
-        };
-        let point = |s_m: f64| {
-            let (sin, cos) = (s_m / radius_m).sin_cos();
-            Vector3::new(sin, 1.0 - cos, 0.0) * radius_m
-        };
-        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
-        for i in 0..25 {
-            let s_m = f64::from(i) * step_m;
-            ctrl.history.push_back(SeamSample3D {
-                pt: point(s_m),
-                tangent: heading(s_m - 0.009),
-                normal: Vector3::z(),
-                groove_area_mm2: 19.25,
-            });
-        }
-        let (_, t, _, _) = ctrl.query_nearest_seam_frame(point(0.02));
-        let error_deg = t.angle(&heading(0.02)).to_degrees();
-        assert!(error_deg < 0.5, "{error_deg:.2} degrees");
-    }
-
-    #[test]
-    fn between_two_samples_the_direction_turns_from_one_to_the_other() {
-        // Too little seam to measure a direction. The supplied ones are 0 and 10 degrees; the
-        // tool is half way between the two samples.
-        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
-        for (x_m, yaw_deg) in [(0.0, 0.0_f64), (0.002, 10.0)] {
-            let (sin, cos) = yaw_deg.to_radians().sin_cos();
-            ctrl.history.push_back(SeamSample3D {
-                pt: Vector3::new(x_m, 0.0, 0.0),
-                tangent: Vector3::new(cos, sin, 0.0),
-                normal: Vector3::z(),
-                groove_area_mm2: 19.25,
-            });
-        }
-        let (_, t, n, _) = ctrl.query_nearest_seam_frame(Vector3::new(0.001, 0.0, 0.0));
-        assert!((t.y.atan2(t.x).to_degrees() - 5.0).abs() < 1e-9, "{t:?}");
-        assert!((n - Vector3::z()).norm() < 1e-12);
+    fn a_turn_keeps_the_process_point_on_the_seam() {
+        // The tool is on the seam and turned by 5 degrees about the normal and 3 about its own x
+        // axis. Its camera has to move, but the process point only advances.
+        let mut follower = Follower::new();
+        follower.show(&seam_along_x(13));
+        let tool = Vector3::new(0.41, 0.0, 0.0);
+        let turn = UnitQuaternion::from_scaled_axis(Vector3::new(
+            3.0_f64.to_radians(),
+            0.0,
+            5.0_f64.to_radians(),
+        ));
+        let aligned = desired_surface_camera_rotation(Vector3::x(), Vector3::z());
+        let rotation = turn * aligned;
+        let axis = rotation * Vector3::z();
+        follower.camera = Isometry3::from_parts((tool - axis * 0.35).into(), rotation);
+        let cmd = follower.show(&[[0.421, 0.0, 0.0]]);
+        // The camera sits at the tool flange in this set-up.
+        let [vx, vy, vz, wx, wy, wz] = cmd.tcp_twist_base;
+        let turn_rate = Vector3::new(wx, wy, wz);
+        let v_tool = Vector3::new(vx, vy, vz) + turn_rate.cross(&(axis * 0.35));
+        assert!(turn_rate.norm() > 0.1, "{turn_rate:?}");
+        assert!((v_tool - Vector3::x() * 0.032).norm() < 1e-4, "{v_tool:?}");
     }
 }

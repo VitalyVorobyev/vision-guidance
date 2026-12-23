@@ -535,6 +535,12 @@ pub(crate) struct StepExtras {
     pub profile_3d_world_m: Vec<[f64; 3]>,
     /// Estimated surface normal (world).
     pub estimated_normal_world: Option<[f64; 3]>,
+    /// Where the laser follower's direction of travel comes from.
+    pub seam_direction_source: Option<vg_core::SeamDirectionSource>,
+    /// Measured direction of the seam.
+    pub seam_direction: Option<vg_core::SeamDirection>,
+    /// How the seam point of this step's frame was found.
+    pub seam_point_basis: Option<vg_core::SeamPointBasis>,
     /// Groove cross-section area (mm²).
     pub groove_area_mm2: Option<f64>,
     /// Commanded feed speed (mm/s).
@@ -563,6 +569,9 @@ impl StepExtras {
             overlay: None,
             profile_3d_world_m: Vec::new(),
             estimated_normal_world: None,
+            seam_direction_source: None,
+            seam_direction: None,
+            seam_point_basis: None,
             groove_area_mm2: None,
             commanded_feed_mm_s: None,
             cross_sensor_residual_px: None,
@@ -644,6 +653,9 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
         laser: LaserStepExt {
             profile_3d_world_m: e.profile_3d_world_m,
             estimated_normal_world: e.estimated_normal_world,
+            seam_direction_source: e.seam_direction_source,
+            seam_direction: e.seam_direction,
+            seam_point_basis: e.seam_point_basis,
             groove_area_mm2: e.groove_area_mm2,
             commanded_feed_mm_s: e.commanded_feed_mm_s,
             cross_sensor_residual_px: e.cross_sensor_residual_px,

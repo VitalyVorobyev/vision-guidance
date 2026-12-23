@@ -9,8 +9,8 @@ use vg_control::{
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     DeterministicRng, ExperimentLog, LocalSurfaceSeamObservation, ObservationSummary,
-    OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand, StepRecord,
-    StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
+    OverlaySnapshot2D, Pose2D, RecoveryEvent, RecoveryEventKind, RobotCommand, SeamDirectionSource,
+    SeamPointBasis, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, TaskError,
 };
 use vg_perception::{
     LaserSeamTracker, LaserSeamTrackerConfig, check_overhead_stripe_consistency,
@@ -229,6 +229,12 @@ struct LaserMode {
     step_overlay: Option<OverlaySnapshot2D>,
     step_profile_3d: Vec<[f64; 3]>,
     step_est_normal: Option<[f64; 3]>,
+    step_seam_basis: Option<SeamPointBasis>,
+    /// Whether this step's frame had a profile but no seam point.
+    step_without_seam_point: bool,
+    frames_without_seam_point: usize,
+    travel_without_seam_point_mm: f64,
+    seam_followed_from_mm: Option<f64>,
     step_groove_area: Option<f64>,
     step_watchdog_residual: Option<f64>,
     step_watchdog_blind: bool,
@@ -303,6 +309,11 @@ impl LaserMode {
             step_overlay: None,
             step_profile_3d: Vec::new(),
             step_est_normal: None,
+            step_seam_basis: None,
+            step_without_seam_point: false,
+            frames_without_seam_point: 0,
+            travel_without_seam_point_mm: 0.0,
+            seam_followed_from_mm: None,
             step_groove_area: None,
             step_watchdog_residual: None,
             step_watchdog_blind: false,
@@ -512,21 +523,17 @@ impl LaserMode {
             return (summary, None);
         };
         let mut nees = None;
-        summary.sigma_lat_mm = env.payload.as_ref().map(|o| o.pos_sigma_mm[1]);
+        let seam = env.payload.as_ref().and_then(|o| o.seam);
+        summary.sigma_lat_mm = seam.map(|s| s.pos_sigma_mm[1]);
         if summary.status.is_usable()
-            && let Some(ref o) = env.payload
+            && let Some(o) = seam
         {
             let delta_cap = cfg
                 .object_motion
                 .table_se3_object(&Pose2D::identity(), env.capture_time_s);
             let obj_cap = self.world_se3_surf_origin * self.panel_offset_local * delta_cap;
             let s_delta_cap = obj_cap * self.world_se3_surf_origin.inverse();
-            let obs_unmoved = s_delta_cap.inverse()
-                * Point3::new(
-                    o.seam_point_world_m[0],
-                    o.seam_point_world_m[1],
-                    o.seam_point_world_m[2],
-                );
+            let obs_unmoved = s_delta_cap.inverse() * Point3::from(o.point_world_m);
             let tf_cap =
                 self.surface
                     .nearest_seam_frame([obs_unmoved.x, obs_unmoved.y, obs_unmoved.z]);
@@ -534,7 +541,7 @@ impl LaserMode {
                 (s_delta_cap * Point3::from(Vector3::from_row_slice(&tf_cap.point_world_m))).coords;
             let true_n_cap = s_delta_cap.rotation * Vector3::from_row_slice(&tf_cap.normal_world);
             let true_b_cap = s_delta_cap.rotation * Vector3::from_row_slice(&tf_cap.binormal_world);
-            let err_vec_cap = Vector3::from_row_slice(&o.seam_point_world_m) - true_pt_cap;
+            let err_vec_cap = Vector3::from(o.point_world_m) - true_pt_cap;
             let err_b_mm = m_to_mm(err_vec_cap.dot(&true_b_cap));
             let err_n_mm = m_to_mm(err_vec_cap.dot(&true_n_cap));
             let sigma_b = o.pos_sigma_mm[1].max(1e-3);
@@ -546,7 +553,7 @@ impl LaserMode {
             && let Some(ref o) = env.payload
         {
             self.step_profile_3d = o.profile_points_world_m.clone();
-            self.step_est_normal = Some(o.normal_world);
+            self.step_est_normal = o.frame.map(|f| f.normal_world);
             self.step_groove_area = Some(o.groove_area_mm2);
         }
         (summary, nees)
@@ -691,30 +698,27 @@ impl LoopMode for LaserMode {
         if let Some(sink) = sink {
             sink.on_eih_frame(s.step_idx, t_sim, &img);
         }
-        let travel_hint = s.assumed_cam_cap.rotation * Vector3::x();
         let outcome = self.tracker.extract(
             &img,
             cell.assumed_calibration(),
             &s.assumed_cam_cap,
-            [travel_hint.x, travel_hint.y, travel_hint.z],
+            self.controller.seam_direction(),
         )?;
         self.total_grazing_rejected += outcome.grazing_rejected;
         self.step_overlay = Some(outcome.overlay);
         if let Some(ref obs) = outcome.observation {
             self.total_spatter_rejected += obs.spatter_rejected;
             self.step_profile_3d = obs.profile_points_world_m.clone();
-            self.step_est_normal = Some(obs.normal_world);
+            self.step_est_normal = obs.frame.map(|f| f.normal_world);
+            self.step_seam_basis = obs.seam.map(|s| s.basis);
+            self.step_without_seam_point = obs.seam.is_none();
             self.step_groove_area = Some(obs.groove_area_mm2);
 
             // Check normal sign only once tracking has locked or outside blind/overhead approach.
             let is_pre_lock = !matches!(self.controller.phase(), LaserGuidancePhase::Tracking);
-            if !is_pre_lock {
-                let obs_pt_unmoved = self.surface_delta_inv
-                    * Point3::new(
-                        obs.seam_point_world_m[0],
-                        obs.seam_point_world_m[1],
-                        obs.seam_point_world_m[2],
-                    );
+            if !is_pre_lock && let Some(frame) = obs.frame {
+                let obs_pt_unmoved =
+                    self.surface_delta_inv * Point3::from(obs.surface_point_world_m);
                 let tf = self.surface.nearest_seam_frame([
                     obs_pt_unmoved.x,
                     obs_pt_unmoved.y,
@@ -722,10 +726,7 @@ impl LoopMode for LaserMode {
                 ]);
                 let tf_normal = self.world_se3_surface_delta.rotation
                     * Vector3::from_row_slice(&tf.normal_world);
-                let dot_n = obs.normal_world[0] * tf_normal.x
-                    + obs.normal_world[1] * tf_normal.y
-                    + obs.normal_world[2] * tf_normal.z;
-                if dot_n < 0.0 {
+                if Vector3::from(frame.normal_world).dot(&tf_normal) < 0.0 {
                     self.normal_flip_count += 1;
                 }
             }
@@ -788,12 +789,27 @@ impl LoopMode for LaserMode {
             .eye_in_hand
             .parent_se3_camera;
         let (error, normal_err_deg) = self.truth_error(tool_se3_cam, s);
+        let travelled_mm = m_to_mm(error.progress_frac.unwrap_or(0.0) * TOTAL_TRAVEL_SPAN_M);
+        if std::mem::take(&mut self.step_without_seam_point) {
+            self.frames_without_seam_point += 1;
+            self.travel_without_seam_point_mm = travelled_mm;
+        }
+        let direction_source = self.controller.seam_direction_source();
+        if direction_source == Some(SeamDirectionSource::Measured)
+            && self.controller.phase() == LaserGuidancePhase::Tracking
+        {
+            self.seam_followed_from_mm
+                .get_or_insert(error.along_track_mm);
+        }
         Ok(StepExtras {
             nees,
             recovery_event: self.step_recovery_event.take(),
             overlay: self.step_overlay.take(),
             profile_3d_world_m: std::mem::take(&mut self.step_profile_3d),
             estimated_normal_world: self.step_est_normal.take(),
+            seam_direction_source: direction_source,
+            seam_direction: self.controller.seam_direction().copied(),
+            seam_point_basis: self.step_seam_basis.take(),
             groove_area_mm2: self.step_groove_area.take(),
             commanded_feed_mm_s: self.commanded_feed_mm_s.take(),
             cross_sensor_residual_px: self.step_watchdog_residual.take(),
@@ -807,6 +823,11 @@ impl LoopMode for LaserMode {
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<E5RunDiagnostics> {
         let cfg = k.cfg;
         let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
+        summary.laser.seam_followed_from_mm = self.seam_followed_from_mm;
+        if self.frames_without_seam_point > 0 {
+            summary.laser.frames_without_seam_point = Some(self.frames_without_seam_point);
+            summary.laser.travel_without_seam_point_mm = Some(self.travel_without_seam_point_mm);
+        }
         let surface_pos_3d_rms_mm = summary
             .cross_track_rms_mm
             .unwrap_or(f64::NAN)

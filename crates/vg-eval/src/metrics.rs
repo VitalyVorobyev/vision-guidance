@@ -747,6 +747,10 @@ fn summarize(
             cross_sensor_residual_px,
             cross_sensor_evaluated_frac,
             normal_rms_deg,
+            // The laser runner sets them.
+            frames_without_seam_point: None,
+            travel_without_seam_point_mm: None,
+            seam_followed_from_mm: None,
         },
         stereo: stereo_summary(steps),
         timing: stage_wall_summary(steps),
@@ -1341,6 +1345,7 @@ mod tests {
             (Some(StopCause::ClockFault), "clock fault"),
             (Some(StopCause::AcquisitionTimeout), "not found"),
             (Some(StopCause::NoPath), "missing path"),
+            (Some(StopCause::DirectionUnknown), "unknown direction"),
             (None, "no named cause"),
         ] {
             let mut steps = tracking_steps(5);

@@ -35,6 +35,7 @@ export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
   acquisition_timeout: "a target that was not found",
   clock_fault: "a clock fault",
   no_path: "a missing path",
+  direction_unknown: "an unknown direction of the path",
 };
 
 /** The seed of a run. One that the page cannot hold exactly is not shown as another number. */

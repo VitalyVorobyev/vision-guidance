@@ -3,7 +3,7 @@
 
 use crate::calibration_covariance::{CalibrationCovariance, RobotUncertainty};
 use etendue_core::calibration::CameraParams;
-use nalgebra::{Isometry3, Matrix6, Point2};
+use nalgebra::{Isometry3, Matrix6, Point2, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::cell_id::{CellId, FileContent};
@@ -362,6 +362,92 @@ impl Default for LaserPlaneCalibration {
     }
 }
 
+/// How a [`SeamPoint`] was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeamPointBasis {
+    /// Seen directly in the profile: the corner of a fillet, the root of a lap step.
+    Measured,
+    /// Placed on the seam line with a direction of the seam: a groove.
+    WithDirection,
+}
+
+/// A point of the seam at the height of the surface.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeamPoint {
+    /// The point in world metres.
+    pub point_world_m: [f64; 3],
+    /// 1-sigma uncertainty `[sx, sy, sz]` (mm): image noise, hand-eye calibration and, for
+    /// [`SeamPointBasis::WithDirection`], the direction.
+    pub pos_sigma_mm: [f64; 3],
+    /// How the point was found.
+    pub basis: SeamPointBasis,
+}
+
+/// Where the follower's direction of travel comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeamDirectionSource {
+    /// Declared by the task, not measured: the camera's x axis when tracking started.
+    StatedDirection,
+    /// Fitted to the lit points.
+    Measured,
+}
+
+/// A measured direction of the seam.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeamDirection {
+    /// Unit direction of travel in the world frame.
+    pub direction_world: [f64; 3],
+    /// 1-sigma angle error (deg), to the side or in height, whichever is larger: the scatter of the
+    /// points that it was fitted to and the unknown curvature of the seam. It does not contain an error of the calibration or a moving part.
+    pub sigma_deg: f64,
+    /// Profiles that it was fitted to.
+    pub samples: usize,
+    /// Profiles left out as outliers.
+    pub dropped: usize,
+}
+
+/// Right-handed frame of the seam on the surface, unit vectors in the world frame.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeamFrame {
+    /// Direction of travel along the seam.
+    pub tangent_world: [f64; 3],
+    /// Outward surface normal.
+    pub normal_world: [f64; 3],
+    /// `tangent × normal`.
+    pub binormal_world: [f64; 3],
+}
+
+/// Smallest sine of the angle between the lit line and the seam at which the line still shows a
+/// place across the seam: a tool that is turned by less than 60 degrees.
+const MIN_ACROSS_SINE: f64 = 0.5;
+
+impl SeamFrame {
+    /// The frame from the direction of the seam and the lit line across it, both on the surface.
+    /// The normal is on the side of `outward`. `None` when the two directions are less than 30
+    /// degrees apart or not finite.
+    #[must_use]
+    pub fn from_directions(
+        direction_world: &Vector3<f64>,
+        across_world: &Vector3<f64>,
+        outward: &Vector3<f64>,
+    ) -> Option<Self> {
+        let tangent = direction_world.try_normalize(1e-9)?;
+        let cross = tangent.cross(&across_world.try_normalize(1e-9)?);
+        let sine = cross.norm();
+        if sine.is_nan() || sine < MIN_ACROSS_SINE {
+            return None;
+        }
+        let normal = cross.normalize() * if cross.dot(outward) < 0.0 { -1.0 } else { 1.0 };
+        Some(Self {
+            tangent_world: tangent.into(),
+            normal_world: normal.into(),
+            binormal_world: tangent.cross(&normal).into(),
+        })
+    }
+}
+
 /// Industrial weld/joint seam profile geometry measured by laser triangulation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -375,25 +461,36 @@ pub enum LaserJointKind {
     FilletCorner,
 }
 
-/// 3D calibrated laser-profile seam & local Darboux surface frame observation (E5).
+/// One laser profile, triangulated: what it shows of the seam and the surface (E5).
+///
+/// A profile shows the surface across the seam. The direction of the seam and the slope along it
+/// need points from several places, so [`Self::frame`] exists only when a direction was given to
+/// the tracker (ADR 0023).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LocalSurfaceSeamObservation {
-    /// Detected 3D seam point in world metres.
-    pub seam_point_world_m: [f64; 3],
-    /// Unit seam travel tangent in world frame.
-    pub tangent_world: [f64; 3],
-    /// Outward surface unit normal in world frame.
-    pub normal_world: [f64; 3],
-    /// Surface binormal (`tangent × normal`) in world frame.
-    pub binormal_world: [f64; 3],
+    /// The lit place on the joint itself, in world metres: the bottom of a groove, the corner of a
+    /// fillet, the root of a lap step. It never depends on a direction that was passed in, so a
+    /// direction may be fitted to these points and given back to the tracker.
+    pub lit_point_world_m: [f64; 3],
+    /// The place on the surface beside the lit point, on the lit line, in world metres. In a
+    /// groove it is off the seam to the side when the tool is turned against the seam.
+    pub surface_point_world_m: [f64; 3],
+    /// 1-sigma uncertainty `[sx, sy, sz]` (mm) of the lit point and the surface point as places
+    /// on the lit line: image noise and hand-eye calibration.
+    pub surface_sigma_mm: [f64; 3],
+    /// Unit direction of the lit line on the surface, across the seam, in the world frame. The part
+    /// of the surface's orientation that one profile measures.
+    pub across_world: [f64; 3],
+    /// The point of the seam. `None` for a groove while no direction is known.
+    pub seam: Option<SeamPoint>,
+    /// The frame of the seam. `None` while no direction is known.
+    pub frame: Option<SeamFrame>,
     /// Mean analytic `|dP/dc|` conditioning factor along the valid profile (mm/px).
     pub mean_mm_per_px: f64,
     /// Count of valid triangulated 3D profile points.
     pub valid_points: usize,
     /// Count of samples rejected for grazing ray-sheet incidence (`LaserProfileReject::GrazingRay`).
     pub grazing_rejected: usize,
-    /// Propagated 1-sigma 3D position uncertainty `[sx, sy, sz]` (mm).
-    pub pos_sigma_mm: [f64; 3],
     /// Downsampled 3D stripe points in world metres for telemetry & Studio 3D rendering.
     pub profile_points_world_m: Vec<[f64; 3]>,
     /// Joint profile classification observed on the laser stripe.
@@ -685,6 +782,8 @@ pub enum StopCause {
     ClockFault,
     /// There is no path to follow.
     NoPath,
+    /// The direction of the path is not known, or it is not the one that the task states.
+    DirectionUnknown,
 }
 
 impl StopCause {
@@ -697,6 +796,7 @@ impl StopCause {
             Self::AcquisitionTimeout => "a target that was not found",
             Self::ClockFault => "a clock fault",
             Self::NoPath => "a missing path",
+            Self::DirectionUnknown => "an unknown direction of the path",
         }
     }
 }
@@ -1306,9 +1406,20 @@ pub struct LaserStepExt {
     /// Optional downsampled 3D laser-profile points in world metres (E5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_3d_world_m: Vec<[f64; 3]>,
-    /// Optional estimated outward 3D surface unit normal at seam (E5).
+    /// Estimated outward surface unit normal at the seam (E5). Absent while the direction of the
+    /// seam is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_normal_world: Option<[f64; 3]>,
+    /// Where the direction of travel comes from. Absent before the follower tracks the seam, and in
+    /// logs from before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_direction_source: Option<SeamDirectionSource>,
+    /// Measured direction of the seam at the stripe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_direction: Option<SeamDirection>,
+    /// How the seam point of the frame taken at this step was found. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_point_basis: Option<SeamPointBasis>,
     /// Observed cross-sectional groove/fillet area at this step (mm^2, E5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groove_area_mm2: Option<f64>,
@@ -1528,6 +1639,20 @@ pub struct LaserSummaryExt {
     /// error metrics (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal_rms_deg: Option<f64>,
+    /// Frames with a profile but without a seam point: the direction of a groove was not known.
+    /// They have no NEES. Absent if there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_without_seam_point: Option<usize>,
+    /// Way of the tool along the seam (mm) up to the last of
+    /// [`Self::frames_without_seam_point`]. Absent if there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_without_seam_point_mm: Option<f64>,
+    /// Place along the seam (mm from its start) from which the tool follows it by a measured
+    /// direction. Before it the tool already advanced along the direction that the task states, and
+    /// may have been beside the seam. Negative when that was before the start of the seam. Absent when
+    /// the direction never became known, and in logs from before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_followed_from_mm: Option<f64>,
 }
 
 /// Stereo fields of a [`RunSummary`], serialized flat into the summary object. In a contour run
@@ -1709,6 +1834,9 @@ mod tests {
                 laser: LaserStepExt {
                     profile_3d_world_m: vec![[0.1, 0.2, 0.3]],
                     estimated_normal_world: Some([0.0, 0.0, 1.0]),
+                    seam_direction_source: None,
+                    seam_direction: None,
+                    seam_point_basis: None,
                     groove_area_mm2: Some(12.5),
                     commanded_feed_mm_s: Some(20.0),
                     cross_sensor_residual_px: Some(0.5),
@@ -1775,6 +1903,9 @@ mod tests {
                     cross_sensor_residual_px: Some(0.75),
                     cross_sensor_evaluated_frac: Some(0.5),
                     normal_rms_deg: Some(0.35),
+                    frames_without_seam_point: None,
+                    travel_without_seam_point_mm: None,
+                    seam_followed_from_mm: None,
                 },
                 stereo: StereoSummaryExt::default(),
                 timing: TimingSummaryExt::default(),
@@ -1819,6 +1950,19 @@ mod tests {
         }
         let plain_back: StepRecord = serde_json::from_str(&plain_json).unwrap();
         assert_eq!(plain_back.laser, LaserStepExt::default());
+    }
+
+    #[test]
+    fn a_lit_line_along_the_seam_gives_no_frame() {
+        let frame = |angle_deg: f64| {
+            let (sin, cos) = angle_deg.to_radians().sin_cos();
+            let across = Vector3::new(cos, sin, 0.0);
+            SeamFrame::from_directions(&Vector3::x(), &across, &Vector3::z())
+        };
+        assert!(frame(29.0).is_none());
+        assert_eq!(frame(31.0).unwrap().normal_world, [0.0, 0.0, 1.0]);
+        assert_eq!(frame(-31.0).unwrap().normal_world, [0.0, 0.0, 1.0]);
+        assert!(frame(f64::NAN).is_none());
     }
 
     #[test]

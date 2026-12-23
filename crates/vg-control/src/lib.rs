@@ -13,6 +13,7 @@ pub mod object_follow;
 pub mod pbvs;
 pub mod safety;
 pub mod se3_filter;
+mod seam_fit;
 pub mod surface3d;
 pub mod target_estimator;
 

@@ -1,14 +1,13 @@
 //! Calibrated 3D laser-stripe extraction, multi-joint Darboux surface-seam frame estimation (E5),
 //! overhead surface localization, and cross-sensor calibration consistency checking.
 
-use std::collections::VecDeque;
-
 use nalgebra::{Isometry3, Point3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
 use vg_core::{
     AssumedCalibration, CalibrationBridge, LaserJointKind, LocalSurfaceSeamObservation,
-    ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D,
+    ObservationStatus, OverlayPoint2D, OverlayPolyline2D, OverlaySnapshot2D, SeamDirection,
+    SeamFrame, SeamPoint, SeamPointBasis,
 };
 use vision_metrology::laser::{LaserExtractConfig, LaserExtractor, ScanAxis};
 use vision_metrology::metric::{
@@ -46,8 +45,6 @@ pub struct LaserSeamTrackerConfig {
     pub max_grazing_fraction: f64,
     /// Pixel stripe-center noise floor (px) used for 3D covariance propagation.
     pub pixel_sigma_px: f64,
-    /// EMA smoothing weight `alpha` in `(0, 1]` applied to estimated outward surface normal.
-    pub normal_ema_alpha: f64,
     /// Joint profile geometry expected on the laser stripe.
     #[serde(default)]
     pub joint_kind: LaserJointKind,
@@ -69,7 +66,6 @@ impl Default for LaserSeamTrackerConfig {
             min_valid_points: 24,
             max_grazing_fraction: 0.40,
             pixel_sigma_px: 0.15,
-            normal_ema_alpha: 0.45,
             joint_kind: LaserJointKind::default(),
             max_profile_jump_m: default_max_profile_jump_m(),
             min_seam_prominence_m: default_min_seam_prominence_m(),
@@ -77,15 +73,12 @@ impl Default for LaserSeamTrackerConfig {
     }
 }
 
-/// Stateful 3D laser-stripe surface & seam tracker maintaining camera-facing,
-/// sign-continuous surface normals and multi-frame travel tangents.
+/// Measures the joint and the surface in one laser profile. It keeps no measurement from one image
+/// to the next; the history belongs to the follower.
 #[derive(Clone, Debug)]
 pub struct LaserSeamTracker {
     cfg: LaserSeamTrackerConfig,
     extractor: LaserExtractor,
-    prev_normal_world: Option<Vector3<f64>>,
-    prev_tangent_world: Option<Vector3<f64>>,
-    seam_history: VecDeque<Vector3<f64>>,
 }
 
 /// Output bundle returned by [`LaserSeamTracker::extract`].
@@ -231,13 +224,56 @@ fn filter_spatter_outliers<'a>(
     (kept_pts, kept_samples, rejected)
 }
 
+/// Smallest sine of the angle between the lit line and the seam at which a point can be moved along
+/// the line to the seam (30 degrees).
+const MIN_LINE_SINE: f64 = 0.5;
+
+/// The seam point beside a lit groove bottom, at the height of the surface (world, m).
+///
+/// `surface_point` is the place on the lit line beside `lit_point`, `across` the unit direction of
+/// that line, `direction` the unit direction of the seam. The point stays on the lit line and so on
+/// the surface, also where that slopes along the seam. `None` when line and seam are less than 30
+/// degrees apart.
+fn seam_point_beside(
+    lit_point: &Vector3<f64>,
+    surface_point: &Vector3<f64>,
+    across: &Vector3<f64>,
+    direction: &Vector3<f64>,
+) -> Option<Vector3<f64>> {
+    // The part of the lit line that is square to the seam.
+    let square = across - direction * direction.dot(across);
+    let sine = square.norm();
+    if sine.is_nan() || sine < MIN_LINE_SINE {
+        return None;
+    }
+    let to_side = (surface_point - lit_point).dot(&square) / (sine * sine);
+    Some(surface_point - across * to_side)
+}
+
+/// The joint as one profile shows it (world, m).
 struct SeamProfileFit {
-    seam_pt: Vector3<f64>,
+    /// The lit place on the joint: groove bottom, fillet corner, step root.
+    lit_pt: Vector3<f64>,
+    /// The place on the surface beside it, on the lit line.
+    surface_pt: Vector3<f64>,
+    /// Whether the lit place is itself a point of the seam at the height of the surface.
+    on_seam: bool,
     seam_px: Point2f,
     cross_dir: Vector3<f64>,
     norm_ref_dir: Vector3<f64>,
     groove_width_mm: f64,
     groove_area_mm2: f64,
+}
+
+impl SeamProfileFit {
+    /// The seam point and how it was found. `None` for a groove without a direction of the seam.
+    fn seam(&self, direction: Option<&Vector3<f64>>) -> Option<(Vector3<f64>, SeamPointBasis)> {
+        if self.on_seam {
+            return Some((self.lit_pt, SeamPointBasis::Measured));
+        }
+        let point = seam_point_beside(&self.lit_pt, &self.surface_pt, &self.cross_dir, direction?)?;
+        Some((point, SeamPointBasis::WithDirection))
+    }
 }
 
 struct LaserProfileProjection<'a> {
@@ -248,6 +284,8 @@ struct LaserProfileProjection<'a> {
     p_left: Vector3<f64>,
     s_vals: &'a [f64],
     h_vals: &'a [f64],
+    /// From [`sheet_lean`].
+    lean: Vector3<f64>,
 }
 
 /// Smallest part of the unit normal of the light sheet that points out of the plane of `e1` and
@@ -256,8 +294,8 @@ struct LaserProfileProjection<'a> {
 const MIN_SHEET_ACROSS: f64 = 0.1;
 
 /// Step along the light sheet, out of the plane of `e1` (across the seam) and `e2` (up), for each
-/// metre of height. The sheet is inclined, so a low point of a joint is lit further along the
-/// camera's x axis than a high one. That is along the seam only while the tool is not turned.
+/// metre of height. The sheet is inclined, so the bottom of a groove is lit further along the
+/// camera's x axis than its edges. That is along the seam only while the tool is not turned.
 ///
 /// `None` when the sheet is too close to perpendicular to `e2` for a height to give a place on it.
 fn sheet_lean(
@@ -340,9 +378,11 @@ fn fit_v_groove_seam(
         area_m2 += 0.5 * (d0 + d1) * (proj.s_vals[k + 1] - proj.s_vals[k]).abs();
     }
 
-    let seam_pt = proj.p_left + proj.e1 * best_s + proj.e2 * h_base(best_s);
+    let surface_pt = proj.p_left + proj.e1 * best_s + proj.e2 * h_base(best_s);
     Some(SeamProfileFit {
-        seam_pt,
+        lit_pt: surface_pt - (proj.e2 + proj.lean) * best_dep,
+        surface_pt,
+        on_seam: false,
         seam_px: proj.samples[best_idx].pixel,
         cross_dir: proj.e1,
         norm_ref_dir: proj.e2,
@@ -462,7 +502,9 @@ fn fit_lap_step_seam(
     let seam_pt = proj.p_left + e1_sheet * s_step + e2_sheet * h_root;
     let step_mm = m_to_mm(step_height);
     Some(SeamProfileFit {
-        seam_pt,
+        lit_pt: seam_pt,
+        surface_pt: seam_pt,
+        on_seam: true,
         seam_px: proj.samples[best_k.min(m - 1)].pixel,
         cross_dir: e1_sheet,
         norm_ref_dir: e2_sheet,
@@ -589,7 +631,9 @@ fn fit_fillet_corner_seam(
     let seam_pt = p_left + e1 * s_int + (e2 + lean) * h_int;
     let half_rad = (180.0 - dihedral_deg).clamp(10.0, 120.0).to_radians() * 0.5;
     Some(SeamProfileFit {
-        seam_pt,
+        lit_pt: seam_pt,
+        surface_pt: seam_pt,
+        on_seam: true,
         seam_px: samples[best_k.min(m - 1)].pixel,
         cross_dir,
         norm_ref_dir,
@@ -599,36 +643,26 @@ fn fit_fillet_corner_seam(
 }
 
 impl LaserSeamTracker {
-    /// Create a new tracker maintaining camera-facing surface normal continuity.
+    /// Create a new tracker.
     #[must_use]
     pub fn new(cfg: LaserSeamTrackerConfig) -> Self {
         let mut extractor = LaserExtractor::new();
         extractor.set_sigma(1.2);
-        Self {
-            cfg,
-            extractor,
-            prev_normal_world: None,
-            prev_tangent_world: None,
-            seam_history: VecDeque::with_capacity(40),
-        }
-    }
-
-    /// Clear previous tangent/normal/seam history (used when transitioning from blind search to lock).
-    pub fn reset_history(&mut self) {
-        self.prev_normal_world = None;
-        self.prev_tangent_world = None;
-        self.seam_history.clear();
+        Self { cfg, extractor }
     }
 
     /// Extract 2D subpixel laser stripe, lift via `laser_line_to_profile`, reject spatter outliers,
-    /// detect joint seam, and estimate camera-facing Darboux frame `(t, n, b)` using **only**
-    /// `AssumedCalibration`.
+    /// and measure the joint, using **only** `AssumedCalibration`.
+    ///
+    /// `seam_direction` is the measured direction of the seam, or `None` while it is not known. It
+    /// places the seam point of a groove and gives the frame. The lit point, the surface point and
+    /// the lit line do not depend on it.
     pub fn extract(
         &mut self,
         image: &Image<u8>,
         assumed: &AssumedCalibration,
         assumed_world_se3_cam_at_capture: &Isometry3<f64>,
-        travel_hint_world: [f64; 3],
+        seam_direction: Option<&SeamDirection>,
     ) -> Result<LaserTrackOutcome> {
         let w = image.width() as u32;
         let h = image.height();
@@ -770,6 +804,15 @@ impl LaserSeamTracker {
         };
         let sheet_normal = assumed_world_se3_cam_at_capture.rotation
             * Vector3::from_row_slice(&laser_plane.normal_cam);
+        let Some(lean) = sheet_lean(&sheet_normal, &e1, &e2) else {
+            return Ok(LaserTrackOutcome {
+                status: ObservationStatus::Lost,
+                quality: 0.0,
+                observation: None,
+                overlay,
+                grazing_rejected,
+            });
+        };
         let s_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e1)).collect();
         let h_vals: Vec<f64> = pts_w.iter().map(|p| (p - p_left).dot(&e2)).collect();
 
@@ -781,13 +824,14 @@ impl LaserSeamTracker {
             p_left,
             s_vals: &s_vals,
             h_vals: &h_vals,
+            lean,
         };
         let fit_opt = match self.cfg.joint_kind {
             LaserJointKind::VGroove => fit_v_groove_seam(&proj, self.cfg.min_seam_prominence_m),
             LaserJointKind::LapStep => fit_lap_step_seam(&proj, self.cfg.min_seam_prominence_m),
-            LaserJointKind::FilletCorner => sheet_lean(&sheet_normal, &e1, &e2).and_then(|lean| {
+            LaserJointKind::FilletCorner => {
                 fit_fillet_corner_seam(&clean_samples, e1, e2, p_left, lean, &s_vals, &h_vals)
-            }),
+            }
         };
 
         let Some(fit) = fit_opt else {
@@ -800,70 +844,11 @@ impl LaserSeamTracker {
             });
         };
 
-        let seam_pt = fit.seam_pt;
         overlay.points.push(OverlayPoint2D {
             u: fit.seam_px.x,
             v: fit.seam_px.y,
             valid: true,
         });
-
-        self.seam_history.push_back(seam_pt);
-        if self.seam_history.len() > 40 {
-            self.seam_history.pop_front();
-        }
-        let hint_t = Vector3::new(
-            travel_hint_world[0],
-            travel_hint_world[1],
-            travel_hint_world[2],
-        )
-        .normalize();
-        let raw_t = self
-            .seam_history
-            .iter()
-            .rfind(|prev| (seam_pt - *prev).norm() >= 0.014)
-            .map(|prev| {
-                let mut d = (seam_pt - *prev).normalize();
-                if d.dot(&hint_t) < 0.0 {
-                    d = -d;
-                }
-                d
-            })
-            .unwrap_or_else(|| self.prev_tangent_world.unwrap_or(hint_t));
-
-        let tangent_world = if let Some(prev_t) = self.prev_tangent_world {
-            (prev_t * (1.0 - self.cfg.normal_ema_alpha) + raw_t * self.cfg.normal_ema_alpha)
-                .normalize()
-        } else {
-            raw_t
-        };
-        self.prev_tangent_world = Some(tangent_world);
-
-        let mut raw_n = tangent_world.cross(&fit.cross_dir);
-        if raw_n.norm_squared() < 1e-12 {
-            raw_n = self.prev_normal_world.unwrap_or(fit.norm_ref_dir);
-        } else {
-            raw_n = raw_n.normalize();
-        }
-        // First orient against intrinsic camera-facing normal, then enforce temporal continuity.
-        if raw_n.dot(&fit.norm_ref_dir) < 0.0 {
-            raw_n = -raw_n;
-        }
-        if let Some(prev_n) = self.prev_normal_world
-            && raw_n.dot(&prev_n) < 0.0
-        {
-            raw_n = -raw_n;
-        }
-        let raw_n_orth = (raw_n - tangent_world * raw_n.dot(&tangent_world)).normalize();
-        let normal_world = if let Some(prev_n) = self.prev_normal_world {
-            let blended = (prev_n * (1.0 - self.cfg.normal_ema_alpha)
-                + raw_n_orth * self.cfg.normal_ema_alpha)
-                .normalize();
-            (blended - tangent_world * blended.dot(&tangent_world)).normalize()
-        } else {
-            raw_n_orth
-        };
-        self.prev_normal_world = Some(normal_world);
-        let binormal_world = tangent_world.cross(&normal_world).normalize();
 
         let mean_mm_per_px = clean_samples
             .iter()
@@ -872,13 +857,32 @@ impl LaserSeamTracker {
             / clean_samples.len() as f64;
         let sigma_meas_mm = mean_mm_per_px * self.cfg.pixel_sigma_px;
         let unc = &assumed.inner().uncertainty;
-        // A hand-eye rotation error moves the seam point by its lever arm, the camera distance.
+        // A hand-eye rotation error moves the point by its lever arm, the camera distance.
         let lever_mm =
-            m_to_mm((seam_pt - assumed_world_se3_cam_at_capture.translation.vector).norm());
-        let sigma_total_mm = sigma_meas_mm
+            m_to_mm((fit.surface_pt - assumed_world_se3_cam_at_capture.translation.vector).norm());
+        let surface_sigma = sigma_meas_mm
             .hypot(unc.eih_pos_sigma_mm)
             .hypot(lever_mm * unc.eih_rot_sigma_deg.to_radians());
-        let pos_sigma_mm = [sigma_total_mm, sigma_total_mm, sigma_total_mm * 1.25];
+        let sigma_3d = |sigma_mm: f64| [sigma_mm, sigma_mm, sigma_mm * 1.25];
+
+        let direction = seam_direction.map(|d| Vector3::from(d.direction_world));
+        let seam = fit.seam(direction.as_ref()).map(|(point, basis)| {
+            // A wrong direction moves a groove point by at most its distance from the lit bottom,
+            // times the angle.
+            let direction_sigma_mm = match (basis, seam_direction) {
+                (SeamPointBasis::WithDirection, Some(d)) => {
+                    m_to_mm((fit.surface_pt - fit.lit_pt).norm()) * d.sigma_deg.to_radians()
+                }
+                _ => 0.0,
+            };
+            SeamPoint {
+                point_world_m: point.into(),
+                pos_sigma_mm: sigma_3d(surface_sigma.hypot(direction_sigma_mm)),
+                basis,
+            }
+        });
+        let frame = direction
+            .and_then(|d| SeamFrame::from_directions(&d, &fit.cross_dir, &fit.norm_ref_dir));
 
         let max_keep = 40usize;
         let step = (pts_w.len() / max_keep).max(1);
@@ -900,14 +904,15 @@ impl LaserSeamTracker {
             status: ObservationStatus::Valid,
             quality,
             observation: Some(LocalSurfaceSeamObservation {
-                seam_point_world_m: [seam_pt.x, seam_pt.y, seam_pt.z],
-                tangent_world: [tangent_world.x, tangent_world.y, tangent_world.z],
-                normal_world: [normal_world.x, normal_world.y, normal_world.z],
-                binormal_world: [binormal_world.x, binormal_world.y, binormal_world.z],
+                lit_point_world_m: fit.lit_pt.into(),
+                surface_point_world_m: fit.surface_pt.into(),
+                surface_sigma_mm: sigma_3d(surface_sigma),
+                across_world: fit.cross_dir.into(),
+                seam,
+                frame,
                 mean_mm_per_px,
                 valid_points: clean_samples.len(),
                 grazing_rejected,
-                pos_sigma_mm,
                 profile_points_world_m,
                 joint_kind: self.cfg.joint_kind,
                 groove_area_mm2: fit.groove_area_mm2,
@@ -1306,7 +1311,7 @@ mod tests {
         let flat_img = render_synthetic_profile_image(&assumed, &cam_pose, |_| 0.0, &[]);
         let mut v_tracker = LaserSeamTracker::new(LaserSeamTrackerConfig::default());
         let flat_out = v_tracker
-            .extract(&flat_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .extract(&flat_img, &assumed, &cam_pose, None)
             .unwrap();
         assert_eq!(flat_out.status, ObservationStatus::Lost);
 
@@ -1322,15 +1327,19 @@ mod tests {
             ..LaserSeamTrackerConfig::default()
         });
         let lap_out = lap_tracker
-            .extract(&lap_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .extract(&lap_img, &assumed, &cam_pose, None)
             .unwrap();
         let lap_obs = lap_out.observation.expect("valid lap");
+        // The root of the step is on the seam, whatever its direction. The frame is not known.
+        let lap_seam = lap_obs.seam.expect("a seam point");
+        assert_eq!(lap_seam.basis, SeamPointBasis::Measured);
+        assert!(lap_obs.frame.is_none());
         // The reported sigma carries the hand-eye rotation over the camera distance (0.35 m).
         let unc = assumed.inner().uncertainty;
         let lever_mm = 350.0 * unc.eih_rot_sigma_deg.to_radians();
         assert!(lever_mm > 0.0);
-        assert!(lap_obs.pos_sigma_mm[0] >= 0.95 * unc.eih_pos_sigma_mm.hypot(lever_mm));
-        assert!(lap_obs.seam_point_world_m[1].abs() < 0.002);
+        assert!(lap_seam.pos_sigma_mm[0] >= 0.95 * unc.eih_pos_sigma_mm.hypot(lever_mm));
+        assert!(lap_seam.point_world_m[1].abs() < 0.002);
         assert!((lap_obs.groove_width_mm - 4.0).abs() < 0.6);
 
         // 3. Fillet corner (100 deg dihedral -> 40 deg flank slope) + spatter outliers.
@@ -1346,12 +1355,19 @@ mod tests {
             ..LaserSeamTrackerConfig::default()
         });
         let fillet_out = fillet_tracker
-            .extract(&fillet_img, &assumed, &cam_pose, [1.0, 0.0, 0.0])
+            .extract(&fillet_img, &assumed, &cam_pose, Some(&ALONG_X))
             .unwrap();
         let fillet_obs = fillet_out.observation.expect("valid fillet");
-        assert!(fillet_obs.seam_point_world_m[1].abs() < 0.002);
-        assert!(fillet_obs.normal_world[2] > 0.9);
+        assert!(fillet_obs.seam.expect("a seam point").point_world_m[1].abs() < 0.002);
+        assert!(fillet_obs.frame.expect("a frame").normal_world[2] > 0.9);
     }
+
+    const ALONG_X: SeamDirection = SeamDirection {
+        direction_world: [1.0, 0.0, 0.0],
+        sigma_deg: 0.5,
+        samples: 12,
+        dropped: 0,
+    };
 
     /// Camera 350 mm above the plate, looking down, turned by `turn_deg` about the vertical against
     /// a seam along the world x axis.
@@ -1361,6 +1377,7 @@ mod tests {
         Isometry3::from_parts(Translation3::new(0.45, 0.0, 0.35), turn * down)
     }
 
+    const GROOVE: fn(f64) -> f64 = |v| -0.0035 * (1.0 - v.abs() / 0.0055).max(0.0);
     const FILLET: fn(f64) -> f64 = |v| v.abs() * 40.0_f64.to_radians().tan();
     /// 4 mm high, over a bevel of 0.8 mm as in the simulator.
     const LAP: fn(f64) -> f64 = |v| 0.004 * (v / 0.0008 + 0.5).clamp(0.0, 1.0);
@@ -1372,7 +1389,7 @@ mod tests {
         turn_deg: f64,
         pitch_deg: f64,
         height_m: fn(f64) -> f64,
-        fit: impl Fn(&LaserProfileProjection<'_>, Vector3<f64>) -> Option<SeamProfileFit>,
+        fit: impl Fn(&LaserProfileProjection<'_>) -> Option<SeamProfileFit>,
     ) -> [f64; 2] {
         let sheet = LaserPlaneCalibration::default();
         let pitch = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), pitch_deg.to_radians());
@@ -1403,7 +1420,7 @@ mod tests {
         let along = |axis: Vector3<f64>| -> Vec<f64> {
             pts_w.iter().map(|p| (p - p_left).dot(&axis)).collect()
         };
-        let proj = LaserProfileProjection {
+        let seam = fit(&LaserProfileProjection {
             pts_w: &pts_w,
             samples: &samples,
             e1,
@@ -1411,9 +1428,12 @@ mod tests {
             p_left,
             s_vals: &along(e1),
             h_vals: &along(e2),
-        };
-        let lean = sheet_lean(&normal, &e1, &e2).expect("an inclined sheet");
-        let seam = fit(&proj, lean).expect("a seam").seam_pt;
+            lean: sheet_lean(&normal, &e1, &e2).expect("an inclined sheet"),
+        })
+        .expect("a seam")
+        .seam(Some(&Vector3::x()))
+        .expect("a direction gives a point")
+        .0;
         [m_to_mm(seam.y), m_to_mm(seam.z)]
     }
 
@@ -1421,7 +1441,7 @@ mod tests {
     fn worst_of_all_turns(
         pitches_deg: &[f64],
         height_m: fn(f64) -> f64,
-        fit: impl Fn(&LaserProfileProjection<'_>, Vector3<f64>) -> Option<SeamProfileFit>,
+        fit: impl Fn(&LaserProfileProjection<'_>) -> Option<SeamProfileFit>,
     ) -> f64 {
         let mut worst_mm = 0.0_f64;
         for turn_deg in [-15.0, -6.0, 0.0, 6.0, 15.0] {
@@ -1434,10 +1454,107 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_tool_measures_the_groove_on_the_seam() {
+        // The pitch makes the plate slope along the seam, as a curved one does ahead of the tool.
+        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], GROOVE, |proj| {
+            fit_v_groove_seam(proj, 0.0005)
+        });
+        assert!(off_mm < 0.02, "{off_mm:.3} mm from the seam");
+    }
+
+    #[test]
+    fn a_groove_point_lies_on_the_seam_of_a_turned_tool() {
+        // The seam runs along x at y = z = 0. The lit bottom is 3.5 mm deep and 2.45 mm further
+        // along the axis of the turned tool; the place beside it is off to the side.
+        for turn_deg in [-45.0_f64, -6.0, 0.0, 6.0, 45.0] {
+            let (sin, cos) = turn_deg.to_radians().sin_cos();
+            let across = Vector3::new(-sin, cos, 0.0);
+            let lit = Vector3::new(0.1, 0.0, -0.0035);
+            let surface = lit + Vector3::new(-cos, -sin, 0.0) * 0.00245 + Vector3::z() * 0.0035;
+            let p = seam_point_beside(&lit, &surface, &across, &Vector3::x()).unwrap();
+            assert!(p.y.abs() < 1e-12 && p.z.abs() < 1e-12, "{turn_deg}: {p:?}");
+        }
+        // A line along the seam never meets it.
+        let (o, x, z) = (Vector3::zeros(), Vector3::x(), Vector3::z());
+        assert!(seam_point_beside(&o, &z, &x, &x).is_none());
+    }
+
+    #[test]
+    fn a_groove_has_a_seam_point_only_with_a_direction() {
+        // Turned by 6 degrees the place on the surface is 3.5 mm * tan(35 degrees) * sin(6 degrees)
+        // = 0.256 mm beside the seam. That is no seam point.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(6.0);
+        let img = render_synthetic_profile_image(&assumed, &cam, GROOVE, &[]);
+        let measure = |direction: Option<&SeamDirection>| {
+            LaserSeamTracker::new(LaserSeamTrackerConfig::default())
+                .extract(&img, &assumed, &cam, direction)
+                .expect("a laser plane")
+                .observation
+                .expect("a groove")
+        };
+        let without = measure(None);
+        assert_eq!((without.seam, without.frame), (None, None));
+        let beside_mm = m_to_mm(without.surface_point_world_m[1] - without.lit_point_world_m[1]);
+        assert!((beside_mm.abs() - 0.256).abs() < 0.05, "{beside_mm:.3} mm");
+
+        let with = measure(Some(&ALONG_X));
+        let seam = with.seam.expect("a seam point");
+        assert_eq!(seam.basis, SeamPointBasis::WithDirection);
+        assert!((seam.point_world_m[1] - with.lit_point_world_m[1]).abs() < 0.01e-3);
+        // 10 degrees (1 sigma) turn the 2.45 mm between the lit bottom and the place beside it.
+        let unsure = measure(Some(&SeamDirection {
+            sigma_deg: 10.0,
+            ..ALONG_X
+        }));
+        let sigma_mm = |o: &LocalSurfaceSeamObservation| o.seam.expect("a point").pos_sigma_mm[0];
+        assert!(sigma_mm(&unsure) > sigma_mm(&with));
+        assert!(sigma_mm(&unsure) > 2.45 * 10.0_f64.to_radians());
+        assert_eq!(unsure.surface_sigma_mm, without.surface_sigma_mm);
+    }
+
+    #[test]
+    fn what_the_profile_shows_does_not_depend_on_the_direction() {
+        // The direction is fitted to the lit points and comes back to the tracker. If they moved
+        // with it, the fit would follow itself.
+        let assumed = test_calibration();
+        let cam = camera_over_the_seam(6.0);
+        for (joint_kind, height_m) in [
+            (LaserJointKind::VGroove, GROOVE),
+            (LaserJointKind::LapStep, LAP),
+            (LaserJointKind::FilletCorner, FILLET),
+        ] {
+            let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
+            let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
+                joint_kind,
+                ..LaserSeamTrackerConfig::default()
+            });
+            let turned = SeamDirection {
+                direction_world: [0.8, 0.6, 0.0],
+                ..ALONG_X
+            };
+            // The same tracker, so that nothing it was told before may matter either.
+            let shown = [Some(&ALONG_X), Some(&turned), None].map(|direction| {
+                let o = tracker
+                    .extract(&img, &assumed, &cam, direction)
+                    .expect("a laser plane")
+                    .observation
+                    .expect("a seam");
+                [o.lit_point_world_m, o.surface_point_world_m, o.across_world]
+                    .map(|v| v.map(f64::to_bits))
+            });
+            assert!(
+                shown[0] == shown[1] && shown[1] == shown[2],
+                "{joint_kind:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_turned_tool_measures_the_fillet_on_the_seam() {
-        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], FILLET, |proj, lean| {
+        let off_mm = worst_of_all_turns(&[-4.0, 0.0, 4.0], FILLET, |proj| {
             let (s, h) = (proj.s_vals, proj.h_vals);
-            fit_fillet_corner_seam(proj.samples, proj.e1, proj.e2, proj.p_left, lean, s, h)
+            fit_fillet_corner_seam(proj.samples, proj.e1, proj.e2, proj.p_left, proj.lean, s, h)
         });
         assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
     }
@@ -1446,14 +1563,14 @@ mod tests {
     fn a_turned_tool_measures_the_lap_joint_on_the_seam_without_the_lean() {
         // The lean of the sheet must stay out of this fit: with it the point is 0.3 to 0.4 mm off
         // at 15 degrees.
-        let off_mm = worst_of_all_turns(&[0.0], LAP, |proj, _| fit_lap_step_seam(proj, 0.0005));
+        let off_mm = worst_of_all_turns(&[0.0], LAP, |proj| fit_lap_step_seam(proj, 0.0005));
         assert!(off_mm < 0.05, "{off_mm:.3} mm from the seam");
     }
 
     #[test]
-    fn a_turned_tool_measures_fillet_and_lap_joint_on_the_seam_in_the_image() {
-        // The first frame, relative to a tool that is not turned, without noise. A lap joint at +15
-        // degrees folds the stripe back by one image row, where one point hides the other.
+    fn a_turned_tool_measures_every_joint_on_the_seam_in_the_image() {
+        // Relative to a tool that is not turned, without noise. A lap joint at +15 degrees folds the
+        // stripe back by one image row, where one point hides the other.
         let assumed = test_calibration();
         let side_mm = |joint_kind, height_m: fn(f64) -> f64, turn_deg: f64| {
             let mut tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
@@ -1462,15 +1579,20 @@ mod tests {
             });
             let cam = camera_over_the_seam(turn_deg);
             let img = render_synthetic_profile_image(&assumed, &cam, height_m, &[]);
-            let hint = cam.rotation * Vector3::x();
             let out = tracker
-                .extract(&img, &assumed, &cam, [hint.x, hint.y, hint.z])
+                .extract(&img, &assumed, &cam, Some(&ALONG_X))
                 .expect("a laser plane");
-            m_to_mm(out.observation.expect("a seam").seam_point_world_m[1])
+            let seam = out.observation.and_then(|o| o.seam);
+            m_to_mm(seam.expect("a seam point").point_world_m[1])
         };
         let mut wrong = String::new();
         for (kind, height_m, turns_deg) in [
-            (LaserJointKind::LapStep, LAP, &[-6.0, 6.0][..]),
+            (
+                LaserJointKind::VGroove,
+                GROOVE,
+                &[-15.0, -6.0, 6.0, 15.0][..],
+            ),
+            (LaserJointKind::LapStep, LAP, &[-6.0, 6.0]),
             (
                 LaserJointKind::FilletCorner,
                 FILLET,
@@ -1629,12 +1751,7 @@ mod tests {
         let mut set = with_plane.inner().clone();
         set.laser_plane = None;
         let err = LaserSeamTracker::new(LaserSeamTrackerConfig::default())
-            .extract(
-                &image,
-                &AssumedCalibration::new(set),
-                &cam_pose,
-                [1.0, 0.0, 0.0],
-            )
+            .extract(&image, &AssumedCalibration::new(set), &cam_pose, None)
             .expect_err("no plane, no measurement");
         assert!(
             err.to_string().contains("no calibrated laser plane"),

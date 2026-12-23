@@ -42,7 +42,7 @@ const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wal
 /// Of a camera overlay only the points are here. Its polylines mix drawing (model outline, goal)
 /// with measured lines such as the laser stripe, whose triangulated points are in
 /// `profile_3d_world_m`. An object run logs only a part of its edge points.
-pub const MOTION_FIELDS: [&str; 48] = [
+pub const MOTION_FIELDS: [&str; 51] = [
     "planned_path_world_m",
     "steps.step",
     "steps.sim_time_s",
@@ -68,6 +68,9 @@ pub const MOTION_FIELDS: [&str; 48] = [
     "steps.overlay.points",
     "steps.profile_3d_world_m",
     "steps.estimated_normal_world",
+    "steps.seam_direction_source",
+    "steps.seam_direction.direction_world",
+    "steps.seam_point_basis",
     "steps.groove_area_mm2",
     "steps.commanded_feed_mm_s",
     "steps.cross_sensor_residual_px",
@@ -96,7 +99,7 @@ pub const MOTION_FIELDS: [&str; 48] = [
 /// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
 /// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
 /// for a field that is in neither list.
-pub const REST_FIELDS: [&str; 34] = [
+pub const REST_FIELDS: [&str; 37] = [
     "schema_version",
     "scenario_id",
     "fidelity",
@@ -111,6 +114,9 @@ pub const REST_FIELDS: [&str; 34] = [
     "steps.nees",
     "steps.nees_scale",
     "steps.normal_err_deg",
+    "steps.seam_direction.sigma_deg",
+    "steps.seam_direction.samples",
+    "steps.seam_direction.dropped",
     "steps.command.reason",
     "steps.observation.sigma_lat_mm",
     "steps.observation.sigma_yaw_deg",
@@ -411,6 +417,22 @@ mod tests {
     }
 
     #[test]
+    fn a_log_from_before_the_seam_direction_fields_reads_with_the_same_hashes() {
+        // Three steps of a laser run, written before these fields existed. The hashes are those of
+        // the program that wrote it.
+        let text = include_str!("../tests/fixtures/log_v2_e5_variable_gap_adaptive_speed.json");
+        let log = ExperimentLog::from_json(text).unwrap();
+        assert!(log.steps[1].laser.estimated_normal_world.is_some());
+        assert_eq!(log.steps[1].laser.seam_direction, None);
+        assert_eq!(log.steps[1].laser.seam_direction_source, None);
+        let hashes = hash_log(canonical(&log).unwrap(), "").unwrap();
+        assert_eq!(
+            (hashes.motion.as_str(), hashes.rest.as_str()),
+            ("c87328f75f655d66", "5f9cf9c8eb065bbd")
+        );
+    }
+
+    #[test]
     fn compare_reports_changed_new_and_absent_presets() {
         let golden = GoldenHashes(BTreeMap::from([(
             GoldenHashes::platform_key(),
@@ -522,6 +544,14 @@ mod tests {
             laser: LaserStepExt {
                 profile_3d_world_m: vec![[0.5; 3]],
                 estimated_normal_world: Some([0.5; 3]),
+                seam_direction_source: Some(SeamDirectionSource::Measured),
+                seam_direction: Some(SeamDirection {
+                    direction_world: [0.5; 3],
+                    sigma_deg: 0.5,
+                    samples: 9,
+                    dropped: 1,
+                }),
+                seam_point_basis: Some(SeamPointBasis::WithDirection),
                 groove_area_mm2: Some(0.5),
                 commanded_feed_mm_s: Some(0.5),
                 cross_sensor_residual_px: Some(0.5),

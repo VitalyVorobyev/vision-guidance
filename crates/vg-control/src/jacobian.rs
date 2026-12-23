@@ -5,6 +5,8 @@ use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::{ControllerStatus, RobotCommand};
 
+use crate::error::{ControlError, Result};
+
 /// Tuning parameters for [`DlsVelocityResolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -72,6 +74,81 @@ pub fn camera_twist_to_tcp_base_twist(
     let v_tcp_b = v_cam_b - w_b.cross(&r_tcp_to_cam_b);
 
     [v_tcp_b.x, v_tcp_b.y, v_tcp_b.z, w_b.x, w_b.y, w_b.z]
+}
+
+/// Share of the rated joint acceleration (robot manifest) that a command may ask for. The rest is
+/// left to the arm's own controller. It is the same share as [`DlsConfig::velocity_scale`] uses.
+const JOINT_ACCELERATION_SHARE: f64 = 0.5;
+
+/// Rated acceleration of every joint (rad/s²) from the robot manifest. A joint without a positive
+/// one is refused, because no limit could be derived for it.
+pub(crate) fn rated_accelerations(model: &RobotModel) -> Result<Vec<f64>> {
+    let rated = |(i, a): (usize, f64)| {
+        if a.is_finite() && a > 0.0 {
+            Ok(a)
+        } else {
+            Err(ControlError::InvalidInput(format!(
+                "the robot file states no acceleration for joint {}",
+                i + 1
+            )))
+        }
+    };
+    let joints = model.active_joints();
+    joints
+        .iter()
+        .map(|j| j.max_acceleration)
+        .enumerate()
+        .map(rated)
+        .collect()
+}
+
+/// Bring `joint_vel` (rad/s) so close to the command before it, `last`, that every joint can follow
+/// within `dt_s`. `feed` is the part of `joint_vel` that moves the tool along its path.
+///
+/// The feed gives way first, because a slower tool stays on its path. If that is not enough, all
+/// joints get the same share of their change. The motion of the tool is then a mix of the last and
+/// the new one, and a point that both leave on its path stays there. Joints that speed up each in
+/// its own time move that point away.
+///
+/// Not for a command to stop or to hold. `accelerations` come from [`rated_accelerations`].
+pub(crate) fn limit_joint_change(
+    accelerations: &[f64],
+    last: &[f64],
+    joint_vel: &mut [f64],
+    feed: &[f64],
+    dt_s: f64,
+) {
+    let most: Vec<f64> = accelerations
+        .iter()
+        .map(|rated| rated * JOINT_ACCELERATION_SHARE * dt_s.max(0.0))
+        .collect();
+    // The least part of the feed that has to go, and the largest that may.
+    let (mut least, mut largest) = (0.0_f64, 1.0_f64);
+    for (((now, last), feed), most) in joint_vel.iter().zip(last).zip(feed).zip(&most) {
+        let change = now - last;
+        if feed.abs() > 1e-9 {
+            let (a, b) = ((change - most) / feed, (change + most) / feed);
+            least = least.max(a.min(b));
+            largest = largest.min(a.max(b));
+        } else if change.abs() > *most {
+            largest = f64::NEG_INFINITY;
+        }
+    }
+    if least <= largest {
+        for (now, feed) in joint_vel.iter_mut().zip(feed) {
+            *now -= feed * least;
+        }
+        return;
+    }
+    let share = joint_vel
+        .iter()
+        .zip(last)
+        .zip(&most)
+        .map(|((now, last), most)| most / (now - last).abs().max(*most).max(f64::MIN_POSITIVE))
+        .fold(1.0, f64::min);
+    for (now, last) in joint_vel.iter_mut().zip(last) {
+        *now = last + (*now - last) * share;
+    }
 }
 
 /// Append `text` to the reasons collected so far.
@@ -237,6 +314,95 @@ pub(crate) mod tests {
         let manifest: RobotManifest =
             serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
         RobotModel::from_urdf_str(urdf, &manifest).unwrap()
+    }
+
+    /// The arm of `urdf` and `manifest`, with other accelerations (rad/s²) for its first joints.
+    fn arm(urdf: &str, manifest: &str, accelerations: &[f64]) -> RobotModel {
+        let mut manifest: RobotManifest = serde_json::from_str(manifest).unwrap();
+        for (joint, a) in manifest.joints.iter_mut().zip(accelerations) {
+            joint.max_acceleration = *a;
+        }
+        RobotModel::from_urdf_str(urdf, &manifest).unwrap()
+    }
+
+    #[test]
+    fn all_joints_get_the_same_share_of_their_change() {
+        let ur5e = (
+            include_str!("../../../assets/robots/ur5e/robot.urdf"),
+            include_str!("../../../assets/robots/ur5e/robot.json"),
+        );
+        let abb = (
+            include_str!("../../../assets/robots/abb_irb1200_5_90/robot.urdf"),
+            include_str!("../../../assets/robots/abb_irb1200_5_90/robot.json"),
+        );
+        let last = [0.1, 0.0, -0.2, 0.0, 0.0, 0.0];
+        let wanted = [0.1, 0.5, -0.3, 0.05, 0.0, -0.25];
+        // Both files state 5 rad/s² for every joint. Half of it for 10 ms is 0.025 rad/s, 0.05 of
+        // the change of joint 2. With 40 rad/s² for joints 1 to 5, joint 6 decides: 0.1 of its change.
+        for (files, accelerations, share) in [
+            (ur5e, &[][..], 0.05),
+            (abb, &[], 0.05),
+            (abb, &[40.0; 5], 0.1),
+        ] {
+            let model = arm(files.0, files.1, accelerations);
+            let mut limited = wanted;
+            limit_joint_change(
+                &rated_accelerations(&model).unwrap(),
+                &last,
+                &mut limited,
+                &[0.0; 6],
+                0.01,
+            );
+            for ((l, w), last) in limited.iter().zip(wanted).zip(last) {
+                assert_relative_eq!(l - last, share * (w - last), epsilon = 1e-12);
+            }
+            // A change that every joint can follow is not touched.
+            let slow = [0.11, 0.01, -0.21, 0.0, 0.0, 0.02];
+            let mut kept = slow;
+            limit_joint_change(
+                &rated_accelerations(&model).unwrap(),
+                &last,
+                &mut kept,
+                &[0.0; 6],
+                0.01,
+            );
+            for (k, s) in kept.iter().zip(slow) {
+                assert_relative_eq!(*k, s, epsilon = 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn the_feed_gives_way_before_the_correction() {
+        let model = ur5e_model();
+        // From standstill: a feed that needs 0.09 rad/s of joint 3, and a correction by joint 1.
+        let feed = [0.0, -0.03, 0.09, 0.0, 0.0, 0.0];
+        let mut limited = [0.02, -0.03, 0.09, 0.0, 0.0, 0.0];
+        limit_joint_change(
+            &rated_accelerations(&model).unwrap(),
+            &[0.0; 6],
+            &mut limited,
+            &feed,
+            0.01,
+        );
+        assert_relative_eq!(limited[0], 0.02, epsilon = 1e-12);
+        assert_relative_eq!(limited[2], 0.025, epsilon = 1e-12);
+        assert_relative_eq!(limited[1], -0.025 / 3.0, epsilon = 1e-12);
+    }
+
+    #[test]
+    fn a_joint_without_an_acceleration_is_refused() {
+        let mut manifest: RobotManifest =
+            serde_json::from_str(include_str!("../../../assets/robots/ur5e/robot.json")).unwrap();
+        for a in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            manifest.joints[2].max_acceleration = a;
+            // The file is refused already when it is loaded, or at the latest by the limit.
+            let urdf = include_str!("../../../assets/robots/ur5e/robot.urdf");
+            if let Ok(model) = RobotModel::from_urdf_str(urdf, &manifest) {
+                let refused = rated_accelerations(&model).unwrap_err().to_string();
+                assert!(refused.contains("joint 3"), "{refused}");
+            }
+        }
     }
 
     #[test]

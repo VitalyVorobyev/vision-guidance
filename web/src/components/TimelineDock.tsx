@@ -19,6 +19,7 @@ import {
   timelineEvents,
   type TimelineEvent,
 } from "../lib/runModel";
+import { profileView } from "../lib/laserProfile";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import type { ShownRun, StepRecord } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
@@ -198,7 +199,7 @@ function ageEnvelope(steps: ShownRun["log"]["steps"]): Series[] {
 }
 
 /** Live 2D cross-section (v_mm, z_mm) of the triangulated laser stripe at the playhead. */
-function LaserProfilePanel({
+export function LaserProfilePanel({
   step,
   mode,
   onModeChange,
@@ -207,61 +208,7 @@ function LaserProfilePanel({
   mode: "profile" | "age" | "manip";
   onModeChange: (m: "profile" | "age" | "manip") => void;
 }) {
-  const proj = useMemo(() => {
-    const pts = step?.profile_3d_world_m ?? [];
-    if (pts.length < 4) return null;
-    const m = pts.length;
-    const flankK = Math.max(2, Math.floor(m / 5));
-    const avg = (slice: [number, number, number][]): [number, number, number] => {
-      const s = slice.reduce<[number, number, number]>(
-        (acc, p) => [acc[0] + p[0], acc[1] + p[1], acc[2] + p[2]],
-        [0, 0, 0],
-      );
-      return [s[0] / slice.length, s[1] / slice.length, s[2] / slice.length];
-    };
-    const pL = avg(pts.slice(0, flankK));
-    const pR = avg(pts.slice(m - flankK));
-    const dx = pR[0] - pL[0];
-    const dy = pR[1] - pL[1];
-    const dz = pR[2] - pL[2];
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 1e-6) return null;
-    const uVec: [number, number, number] = [dx / len, dy / len, dz / len];
-    const nRaw = step?.estimated_normal_world ?? [0, 0, 1];
-    const nDotU = nRaw[0] * uVec[0] + nRaw[1] * uVec[1] + nRaw[2] * uVec[2];
-    const nOrth: [number, number, number] = [
-      nRaw[0] - nDotU * uVec[0],
-      nRaw[1] - nDotU * uVec[1],
-      nRaw[2] - nDotU * uVec[2],
-    ];
-    const nLen = Math.hypot(nOrth[0], nOrth[1], nOrth[2]);
-    const nVec: [number, number, number] =
-      nLen > 1e-6 ? [nOrth[0] / nLen, nOrth[1] / nLen, nOrth[2] / nLen] : [0, 0, 1];
-    const mid: [number, number, number] = [
-      0.5 * (pL[0] + pR[0]),
-      0.5 * (pL[1] + pR[1]),
-      0.5 * (pL[2] + pR[2]),
-    ];
-
-    const coords = pts.map((p) => {
-      const rx = p[0] - mid[0];
-      const ry = p[1] - mid[1];
-      const rz = p[2] - mid[2];
-      return {
-        vMm: (rx * uVec[0] + ry * uVec[1] + rz * uVec[2]) * 1000,
-        zMm: (rx * nVec[0] + ry * nVec[1] + rz * nVec[2]) * 1000,
-      };
-    });
-    let minIdx = 0;
-    let minZ = Infinity;
-    coords.forEach((c, idx) => {
-      if (c.zMm < minZ) {
-        minZ = c.zMm;
-        minIdx = idx;
-      }
-    });
-    return { coords, minIdx, depthMm: -minZ };
-  }, [step]);
+  const proj = useMemo(() => profileView(step), [step]);
 
   const W = 280;
   const H = 134;
@@ -278,7 +225,7 @@ function LaserProfilePanel({
       <figcaption className="flex items-center justify-between gap-1 text-xs font-semibold text-fg">
         <span className="flex items-center gap-1 truncate">
           <span>Laser profile</span>
-          <Tooltip content="Live 2D cross-section of the triangulated laser stripe (v across seam, z relative to surface flanks).">
+          <Tooltip content="Live 2D cross-section of the triangulated laser stripe (v across seam, z relative to surface flanks). Until the direction of the seam is known, z is measured along the inclined light sheet.">
             <button type="button" className="shrink-0 text-fg-muted hover:text-fg" aria-label="About laser profile">
               <Info className="size-3" />
             </button>
@@ -302,7 +249,10 @@ function LaserProfilePanel({
       <div className="flex h-4 items-center justify-between gap-2 font-mono text-[11px] text-fg">
         {proj ? (
           <span>
-            {proj.coords.length} pts · depth {proj.depthMm.toFixed(2)} mm
+            {proj.coords.length} pts ·{" "}
+            {proj.normalKnown
+              ? `depth ${(-proj.coords[proj.minIdx]!.zMm).toFixed(2)} mm`
+              : "surface direction not known yet"}
           </span>
         ) : (
           <span className="text-fg-muted">no stripe</span>
@@ -321,7 +271,7 @@ function LaserProfilePanel({
             className="stroke-amber-500/70"
           />
           <text x={W - padX} y={toY(0) - 3} textAnchor="end" fontSize={9} className="fill-amber-500">
-            flank 0 mm
+            {proj.normalKnown ? "flank 0 mm" : "lit line"}
           </text>
           <polyline
             fill="none"
