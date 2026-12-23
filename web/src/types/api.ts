@@ -367,7 +367,7 @@ export interface TaskError {
   standoff_mm?: number;
   /** Rotation about the path normal (deg); absent for tasks without a path. */
   yaw_deg?: number;
-  /** Lean of the tool along the path (deg), forwards positive; only planar contour runs. */
+  /** Lean of the tool along the path (deg), forwards positive; only planar contour runs. That of the tip if the run brings a tool to the edge. */
   tilt_along_deg?: number;
   /** Lean of the tool across the path (deg), to the left positive. */
   tilt_across_deg?: number;
@@ -405,6 +405,9 @@ export interface ObservationSummary {
   observed_lateral_mm: number | null;
   sigma_lat_mm?: number | null;
   sigma_yaw_deg?: number | null;
+  /** The two sigmas with that of the tool; absent without a tool or if one part is not known. */
+  tip_sigma_lat_mm?: number;
+  tip_sigma_yaw_deg?: number;
   perception_lat_err_mm?: number | null;
   perception_yaw_err_deg?: number | null;
   is_predicted?: boolean;

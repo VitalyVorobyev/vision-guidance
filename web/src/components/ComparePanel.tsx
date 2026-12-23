@@ -235,6 +235,9 @@ export function ComparePanel() {
                 },
               ]
             : []),
+          ...(a.tilt_rms_deg != null || b.tilt_rms_deg != null
+            ? [errorRow("tilt_rms", "Tilt of the Tool RMS (deg)", a.tilt_rms_deg, b.tilt_rms_deg)]
+            : []),
           ...(a.standoff_rms_mm != null || b.standoff_rms_mm != null
             ? [errorRow("standoff_rms", "Standoff RMS (mm)", a.standoff_rms_mm, b.standoff_rms_mm)]
             : []),

@@ -402,11 +402,11 @@ function Plots({ run }: { run: ShownRun }) {
     const crossTrue = steps.map((s) => s.error.cross_track_mm ?? NaN);
     const standoff = steps.map((s) => s.error.standoff_mm ?? NaN);
     const est = steps.map((s) => s.observation.observed_lateral_mm ?? NaN);
-    const two = steps.map((s) =>
-      s.observation.observed_lateral_mm != null && s.observation.sigma_lat_mm != null
-        ? 2 * s.observation.sigma_lat_mm
-        : NaN,
-    );
+    // The error is that of the true tip, so the band has the uncertainty of the tool in it.
+    const two = steps.map(({ observation: o }) => {
+      const sigma = o.tip_sigma_lat_mm ?? o.sigma_lat_mm;
+      return o.observed_lateral_mm != null && sigma != null ? 2 * sigma : NaN;
+    });
     const crossSeries: Series[] = [
       { name: "True error", colour: seriesColour(0), points: t.map((x, i) => ({ x, y: crossTrue[i]! })) },
     ];

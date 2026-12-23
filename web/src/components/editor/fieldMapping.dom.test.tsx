@@ -121,6 +121,7 @@ const ROWS: readonly Row[] = [
 
   ["control", "Speed", 100, "contour.nominal_speed_m_s", 0.1],
   ["control", "Stand-off", 550, "contour.desired_standoff_m", 0.55],
+  ["control", "Tool gap", 50, "tool_gap_mm", 50],
   ["control", "Lateral gain", 10, "contour.gain_lateral", 10],
   ["control", "Yaw gain", 0.5, "contour.gain_yaw", 0.5],
   ["control/laser", "Speed", 100, "laser.control.nominal_speed_m_s", 0.1],
@@ -170,6 +171,7 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
     },
   },
   "contour, no images": { ...contour, fidelity: "analytical" },
+  "contour, with a tool": { ...contour, tool_gap_mm: 5 },
   "pose reach": { ...contour, id: "g1_pose_reach_nominal", pose_reach: { law: "pbvs", use_estimator: true } as never },
   "3D part on a platform": platform,
   "laser, V-groove": seam(
