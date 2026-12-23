@@ -50,6 +50,28 @@ fn short_run_locks_on_and_follows() {
     );
 }
 
+/// A start pose from which about two thirds of the part are in the image: the detector gives no
+/// pose, and the robot does not move.
+#[test]
+fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+    cfg.duration_s = 0.3;
+    let spec = cfg.object_follow.as_mut().unwrap();
+    spec.start_offset_mm_deg = [75.0, 0.0, 0.0, 0.0];
+    let (log, r) = run(&cfg);
+    assert_eq!(r.lock_time_s, None);
+    let q0 = &log.steps[0].q;
+    let mut detections = 0;
+    for step in &log.steps {
+        assert_eq!(&step.q, q0, "at {} s", step.sim_time_s);
+        if let Some(d) = step.object_pose.as_ref().and_then(|o| o.detect.as_ref()) {
+            detections += 1;
+            assert!(d.ambiguous && !d.candidates.is_empty(), "{d:?}");
+        }
+    }
+    assert!(detections > 3, "{detections}");
+}
+
 /// The filter covariance is judged once per camera frame, on six degrees of freedom, and the
 /// summary, the report and the scored estimates agree.
 #[test]
