@@ -1091,7 +1091,7 @@ export default {
       "cross_track_rms_mm": 7.853963223463307,
       "failure_reasons": ["no steady-state window after lock-on"],
       "false_recovery_count": 0,
-      "final_standoff_mm": -19.696650483723708,
+      "final_standoff_mm": -19.696662968458345,
       "hold_fraction": 0.0,
       "lock_time_s": 0.0,
       "lost_steps": 0,
