@@ -35,7 +35,7 @@ export default {
     }
   },
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
-  "changes": ["duration_s: 0.6 (scenario: 5.0)"],
+  "changes": ["Duration (s): 0.6 (scenario: 5.0)"],
   "eih_border_rays_z1": [
     -0.31039026,
     -0.2327927,

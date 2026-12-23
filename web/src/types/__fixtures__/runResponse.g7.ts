@@ -36,7 +36,7 @@ export default {
   },
   "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "changes": [
-    "duration_s: 0.8 (scenario: 8.0)",
+    "Duration (s): 0.8 (scenario: 8.0)",
     "object_follow.occluder.end_s: 0.55 (scenario: 4.6)",
     "object_follow.occluder.start_s: 0.35 (scenario: 4.0)"
   ],

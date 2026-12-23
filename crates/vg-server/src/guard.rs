@@ -140,8 +140,16 @@ fn forbidden(why: &str) -> Response {
 /// most [`MAX_CONFIG_FILE_BYTES`]. The command line, which the user types, has no such limit.
 pub(crate) fn check_config_files(cfg: &ScenarioConfig) -> Result<(), ApiError> {
     let root = install_root();
+    config_files(cfg)
+        .into_iter()
+        .try_for_each(|path| check_asset_file(root, path))
+}
+
+/// The files that a run of `cfg` reads, by the paths in the configuration.
+pub(crate) fn config_files(cfg: &ScenarioConfig) -> Vec<&str> {
+    let mut files = Vec::new();
     if let ExternalPriorMode::FrozenJsonPrior { path } = &cfg.external_prior_mode {
-        check_asset_file(root, path)?;
+        files.push(path.as_str());
     }
     if let Some(ProposalSource::Frozen { path, .. }) = cfg
         .object_follow
@@ -149,9 +157,9 @@ pub(crate) fn check_config_files(cfg: &ScenarioConfig) -> Result<(), ApiError> {
         .and_then(|of| of.scene.as_ref())
         .map(|scene| &scene.proposals)
     {
-        check_asset_file(root, path)?;
+        files.push(path.as_str());
     }
-    Ok(())
+    files
 }
 
 fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {

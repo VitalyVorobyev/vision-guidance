@@ -10,12 +10,13 @@ use anyhow::{Context, Result as AnyResult, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
-use vg_eval::{MAX_RUN_STEPS, ScenarioConfig, run_memory};
+use vg_eval::{MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS, run_memory};
 use vg_sim::Cell;
 
 use crate::cells::StudioCell;
 use crate::changes::changes;
 use crate::error::read_json;
+use crate::guard::config_files;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
 };
@@ -29,7 +30,8 @@ const RUN_ID: &str = "replay-0";
 ///
 /// The longest possible run with a static camera at 200 images per second, the largest logs of
 /// all scenarios, needs at most about 1.6 GB: measured were 5.3 kB per step and up to 240 kB for
-/// the marks of one image.
+/// the marks of one image. A run whose tracker keeps more candidates than any
+/// scenario asks for (a `detect_refine_top` of 9 or more) can write a log over this limit.
 pub const MAX_LOG_BYTES: u64 = 64 * 1024 * MAX_RUN_STEPS as u64;
 
 /// Most fields that are named as unknown.
@@ -71,6 +73,7 @@ pub(crate) enum SavedLog {
     Drawn {
         run_id: String,
         no_repeat: Vec<String>,
+        scene_note: Option<String>,
     },
     /// Its cell or its configuration is not to be had.
     LogOnly(Arc<LoggedRun>),
@@ -98,6 +101,7 @@ impl AppState {
         let mut no_repeat = cfg
             .as_ref()
             .map_or_else(|_| Vec::new(), |cfg| no_repeat(&log, cfg));
+        let scene_note = cfg.as_ref().ok().and_then(scene_note);
         let drawn = cfg
             .map_err(|e| format!("This version cannot read the configuration in the log: {e}."))
             .and_then(|cfg| self.cell_to_draw(&log, &cfg).map(|cell| (cell, cfg)))
@@ -123,6 +127,7 @@ impl AppState {
                 self.saved_log = Some(SavedLog::Drawn {
                     run_id: RUN_ID.to_owned(),
                     no_repeat,
+                    scene_note,
                 });
                 None
             }
@@ -207,6 +212,21 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
             log.seed, cfg.seed
         ));
     }
+    let files = files_of(cfg);
+    if !files.is_empty() {
+        reasons.push(format!(
+            "The run used {}. The log does not say which content it had, and the next run takes \
+             the content that is here now.",
+            files.join(" and ")
+        ));
+    }
+    if log.upstream_pins != UPSTREAM_PINS {
+        reasons.push(format!(
+            "The run was made with other versions of the libraries it computes with ({}) than \
+             this server has ({UPSTREAM_PINS}).",
+            log.upstream_pins
+        ));
+    }
     let unknown = unknown_fields(&log.config);
     if !unknown.is_empty() {
         let more = if unknown.len() == MAX_NAMED_FIELDS {
@@ -221,6 +241,30 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
         ));
     }
     reasons
+}
+
+fn local_workpiece(cfg: &ScenarioConfig) -> Option<&str> {
+    let asset = &cfg.object_follow.as_ref()?.asset;
+    (!asset.is_builtin()).then(|| asset.slug())
+}
+
+/// What a run of `cfg` reads from files that a log only names.
+fn files_of(cfg: &ScenarioConfig) -> Vec<String> {
+    let workpiece = local_workpiece(cfg).map(|slug| format!("the local workpiece `{slug}`"));
+    let files = config_files(cfg).into_iter();
+    workpiece
+        .into_iter()
+        .chain(files.map(|path| format!("the file `{path}`")))
+        .collect()
+}
+
+/// What the 3D view and the images of a saved run can show wrongly.
+fn scene_note(cfg: &ScenarioConfig) -> Option<String> {
+    let slug = local_workpiece(cfg)?;
+    Some(format!(
+        "The log does not say which content the local workpiece `{slug}` had. The 3D view and the \
+         camera images show the one that this server has now."
+    ))
 }
 
 /// The fields of a readable `config` that have no meaning in this version, by their paths, at

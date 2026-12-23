@@ -456,9 +456,17 @@ function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | nul
         <div ref={tagPortal} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
         {!bare && <StalePill />}
-        {!bare && (asset || hint) && (
+        {!bare && (asset || hint || runData.scene_note) && (
           <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-col items-start gap-1">
         {asset && <G7StatusStrip run={runData} />}
+        {runData.scene_note && (
+          <div
+            className="max-w-md rounded-control border border-amber-500 bg-surface/85 px-2 py-1 text-[11px] leading-snug text-fg backdrop-blur-xs"
+            role="note"
+          >
+            {runData.scene_note}
+          </div>
+        )}
         {hint && (
           <div
             className="rounded-control border border-line bg-surface/85 px-2 py-1 text-[10px] leading-snug text-fg-muted backdrop-blur-xs"
