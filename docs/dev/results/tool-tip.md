@@ -2,6 +2,8 @@
 
 Step 2 of [ADR 0022](../adr/0022-tool-point.md): contour runs (E0 to E4, E6) steer, score and bring the tip of the cell's tool to the edge.
 
+The criteria come first, as they were fixed. The [results of the development runs](#results-development-runs-2026-12-23) follow. The final seeds have not run yet.
+
 ## Criteria, fixed before the first run
 
 Written on 2026-12-23, before any contour run with a tool. Nothing below changes after the first run. A result outside a bound is a finding and is reported as one; no limit, gain or window is tuned.
@@ -139,3 +141,86 @@ A tool that is mounted with a tilt has both errors, because the tip then moves w
 - The 20 contour presets run in the built-in cell and in the first ABB cell.
 - In a cell without a tool a contour run is refused if the camera is beside the tool link by more than a tenth of the run's cross-track limit, or turned by more than a tenth of its yaw limit; that is where the note begins today. So all 20 are refused with the camera 59 mm beside or turned by 90 deg, and the message says which of the two, how much, and that the cell needs a tool.
 - A camera that is only tilted gives the note and runs. Pose reach, part following and laser runs start as today.
+
+## Results, development runs (2026-12-23)
+
+Seeds 1 and 2, all six cells, before the review and before the final seeds. The values are of the version before the start was changed (see below), Mac, release build. Ten more seeds, 11 to 20, ran for one preset; they are not final seeds either.
+
+**The tool takes the 19 to 59 mm away.** Every run that steers by the edge and does not lose it has a cross-track RMS at most 0.11 mm above that with the camera on the tool axis.
+
+| Cell | Pass, seed 1 / 2 | Reference fails, seed 1 / 2 | Fail, seed 1 / 2 | Refused |
+|---|---:|---:|---:|---:|
+| T0 | 19 / 19 | 1 / 1 | 0 / 0 | 0 |
+| T10 | 19 / 18 | 1 / 1 | 0 / 1 | 0 |
+| T59 | 18 / 18 | 0 / 0 | 2 / 2 | 0 |
+| T90 | 19 / 19 | 1 / 1 | 0 / 0 | 0 |
+| M | 18 / 18 | 0 / 0 | 2 / 2 | 0 |
+| N | 16 / 16 | 1 / 1 | 2 / 2 | 1 |
+
+- "Reference fails" is `e6_prior_guided_acquisition_moved` in T0, T10 and T90 and `e3_dynamic_constant_velocity` in N. T59 and M pass the first one, which the reference does not.
+- `e4_photometric_metallic_glare` fails in T59, M and N, as named in advance: beside the ring light nothing glares, the run works (0.47 to 0.51 mm) and the stop that the gate expects does not come.
+- The refused run is `e6_prior_guided_acquisition_scaled` (`H100`).
+- T0 is within 0.006 mm and 0.014 deg of the reference in all presets.
+
+### What misses the criteria
+
+| Miss | Value | Bound | Cause |
+|---|---|---|---|
+| `e4_photometric_cross_polarized` fails in T59, M and N; not named in advance | edge not found from the first image, stop after 0.50 s | must pass | Too little light, below |
+| `e6_prior_guided_acquisition_scaled` in T10 | yaw 0.46 deg above the reference at seed 2 (0.29 at seed 1, inside its bound); 0.51 ± 0.02 deg at ten more seeds, where all ten miss the limit of 4.0 deg (4.06 to 4.11) and the reference passes (3.55 to 3.59) | 0.27 deg at seed 2 | A shift and not spread. The direction of the measured edge, below |
+| `e3_multirate_occlusion_recovery` in M | yaw +0.58 and +0.56 deg | 0.30 deg | The same |
+| `e3_false_proposal_rejection` in M | cross-track +0.11 mm at both seeds | 0.07 mm | The place of the measured edge, below |
+| `e0_calibration_mismatch` in M and N | lean RMS 0.061 deg, reference 0.014 deg | +0.02 deg | The start of the run, corrected, below |
+| `e0_calibration_mismatch`, steady cross-track in all cells and in the reference | 0.3 mm more than calculated | 0.03 mm | A term was missing in the calculation, below |
+
+### Why the measured edge depends on the view
+
+The tip follows the measured edge, and that has two errors that are no noise. Both are in the edge tracker, with and without a tool. They were measured on single images, without a robot: camera, part and calibration exactly known, 6 or 12 images for each number, spread 0.002 to 0.003 mm and 0.03 to 0.07 deg.
+
+**Its place, up to 0.16 mm.** With the camera moved to the side by one pixel (0.67 mm) in eight steps, the error of the edge goes through one full period: between -0.05 and +0.11 mm on a straight side, between +0.07 and +0.15 mm on the tightest arc (radius 16 mm). So it depends on where the edge falls between two pixels. A camera on the tool axis always has the edge in the middle of the image, at the same place within a pixel, and gets one constant error. Another mount gets another constant. As the mean over 50 places along the contour it is +0.060 mm in the view of the reference and +0.017 mm in the view of M; in the steady parts of `e3_false_proposal_rejection` it is +0.064 and -0.004 mm. So the view alone explains the direction and about two thirds of the difference.
+
+The error of the tool there is 0.044 and 0.106 mm, and together with that of the measurement 0.11 and 0.10 mm. So the loop stays about 0.1 mm behind on this part, and in the reference the error of the measurement cancels half of it. The bound allowed for noise only.
+
+**Its direction, up to 4.5 deg.** With the camera fixed and the tracker's window moved along the edge in steps of 0.25 mm, the measured direction runs as a saw tooth with a period of about 2.75 mm: from 0 to -4.5 deg, then a jump to +4.0 deg, on the arc of 16 mm; by 1.7 to 2.5 deg to each side on arcs of 30 to 34 mm; by less than 0.1 deg on a straight side. The tracker gives the direction of the piece of its polyline that is nearest, and not one between two pieces. Where the pieces lie depends on the last image and on the view, so another mount sees another part of the saw tooth. In M the static view has up to 5 deg where the reference has 0. This is why the yaw RMS is worse in two of the misses, and better by up to 1.0 deg in `e4_eye_in_hand_contour_follow`.
+
+In `e3_multirate_occlusion_recovery` the mean yaw error after 2.4 s is 2.2 deg in the reference and 2.7 deg in M, of which the measured direction has 1.0 and 1.5. The remaining 1.2 deg are in both. At half the feed they are 0.5 deg, so this is mostly a lag that grows with the feed.
+
+### Too little light with crossed filters
+
+`e4_photometric_cross_polarized` has a ring light around the camera and crossed filters. Brightness 5 mm beside the edge, with the camera turned about the edge point (of 255, 10 places):
+
+| Camera turned by | Steel | Table | Edge not found | Matt ceramic instead of steel |
+|---:|---:|---:|---:|---:|
+| 0 deg | 187 | 9 | 0 of 10 | 79 |
+| 4 deg | 255 | 9 | 2 of 10 | 79 |
+| 6 deg | 169 | 9 | 0 of 10 | 79 |
+| 9 deg | 49 | 8 | 2 of 10 | 79 |
+| 12 deg | 30 | 8 | 8 of 10 | 78 |
+| 15 deg | 26 | 8 | 10 of 10 | 77 |
+
+The matt part has nearly no reflection and stays the same. So the steel is bright only because the ring light is still mirrored into the camera through the crossed filters, and from 9 deg on that is gone. A camera 59 mm beside the tip looks at 9.6 deg. In the view of M the tracker finds the edge at 32 of 50 places, in that of the reference at all.
+
+What a user can take from it: with a ring light, crossed filters and a camera that looks from the side, the image of metal can be too dark. In M the same run passes with 3, 4 or 8 ms of exposure instead of 2 ms (0.51 mm); these times belong to this scene, whose steel is brighter than real steel (`F38`). The run says only that the edge was expected inside the image and not found there; it does not say that the image is dark.
+
+### The start of `e0_calibration_mismatch`
+
+The first runs broke the bound of the lean in M and N: 0.061 deg RMS against 0.014 deg, 0.235 deg at the start. This runner placed the *true* wrist camera above the edge. The preset has a hidden turn of the camera of 1.5 deg, and with a camera tilted by 9 deg the tool leaned by 1.5 deg x sin(9 deg) = 0.235 deg.
+
+The start was changed after this was seen. The reason is not the bound but a rule that was there before: control and start may not use the truth, and no robot program knows where the true camera is. Runs with a tool now start with the stated tip above the edge on the declared table, as the image runner always did. The same seeds after the change:
+
+| Cell | Lean RMS (deg), reference / before / after | Cross-track RMS (mm), before / after |
+|---|---|---|
+| T0 | 0.008 / 0.008 / 0.009 | 3.286 / 3.099 |
+| T59 | 0.008 / 0.008 / 0.009 | 3.306 / 3.115 |
+| T90 | 0.008 / 0.007 / 0.008 | 0.366 / 0.356 |
+| M, N | 0.014 / 0.061 / 0.015 | 3.309 / 3.127 |
+
+The cross-track error gets smaller, because the tool now starts at the edge and the wrong calibration moves it away only then. The steady error is the same as before. Runs without a tool still start with the true camera.
+
+### The steady error with a wrong hand-eye calibration
+
+Calculated were 3.00 mm for the reference and 3.04 mm for M; measured are 3.31 and 3.35 mm. The differences between the cells are as calculated (T59 +0.02, M and N +0.04, T90 0.39 instead of 3.31). In all of them 0.31 mm are missing: the measured edge is turned by 1.5 deg, so the feed along it drifts to the side, and the loop holds that with an offset of
+
+    feed x sin(1.5 deg) / lateral gain = 45 mm/s x 0.0262 / 4 per s = 0.294 mm.
+
+At half the feed it must be 0.147 mm less. Measured are 0.149 mm in the reference and 0.151 mm in M. The remaining 0.02 mm have no known cause. The criterion stays, and it is missed in every cell and in the reference, because its formula was incomplete. The yaw error is as calculated, 1.50 and 1.52 deg.
