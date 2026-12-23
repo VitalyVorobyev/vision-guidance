@@ -27,7 +27,7 @@ use vision_metrology::{Image, Point2f, curve::Curve};
 
 use crate::image_runner::{scene_shape_for_config, scene_shape_for_preset};
 use crate::metrics::summarize_run;
-use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset};
+use crate::scenarios::{AcceptanceGate, ScenarioConfig, ShapePreset, gate_errors};
 use crate::sim_loop::{StepCommon, StepExtras, assemble_step_record, build_experiment_log};
 
 /// Smallest share of tracked frames of a replay (%) whose manifest sets no limit of its own. The
@@ -272,6 +272,10 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
     let manifest: ReplayDatasetManifest = serde_json::from_str(&raw)?;
     if manifest.frames.is_empty() {
         bail!("replay dataset manifest has zero frames");
+    }
+    let gate_errors = gate_errors(&manifest.gate);
+    if !gate_errors.is_empty() {
+        bail!("replay dataset manifest: {}", gate_errors.join("; "));
     }
 
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
