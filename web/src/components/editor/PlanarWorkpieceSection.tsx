@@ -18,6 +18,8 @@ const SHAPE_CHOICES: { value: ShapePreset; label: string }[] = [
 export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
   const reads = runnerReads(draft);
   const tabStop = radioTabStop(SHAPE_CHOICES, draft.shape_preset);
+  // The server refuses such a part in a run without images, so the way back stays open.
+  const raised = !!draft.part_elevation_mm || !!draft.part_tilt_deg?.some((deg) => deg !== 0);
   return (
     <Section title="Planar Workpiece & Start Pose">
       <div className="flex flex-col gap-3">
@@ -52,7 +54,7 @@ export function PlanarWorkpieceSection({ draft, update }: SectionProps) {
           </p>
         )}
         <PartPoseFields draft={draft} update={update} />
-        {reads.contourPart && <PartPlaneFields draft={draft} update={update} />}
+        {(reads.contourPart || raised) && <PartPlaneFields draft={draft} update={update} />}
         <div className="grid grid-cols-2 gap-2">
           <NumberField
             label="Contour offset (mm)"

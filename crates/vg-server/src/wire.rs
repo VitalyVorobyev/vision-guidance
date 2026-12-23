@@ -831,6 +831,7 @@ impl ScenarioSettings {
         // An object-follow scenario has a motion and a camera of its own.
         let table = object_follow.is_none();
         let planar = table && pose_reach.is_none() && !cfg.id.is_e5_laser();
+        let raised = table && !cfg.part_lies_flat();
         Self {
             seed: cfg.seed,
             shape_preset: cfg.draws_shape_preset().then_some(cfg.shape_preset),
@@ -845,8 +846,8 @@ impl ScenarioSettings {
             calib_mismatch_deg: cfg.calibration_mismatch.eih_dyaw_deg,
             calib_mismatch_z_mm: cfg.calibration_mismatch.eih_dz_mm,
             stereo_rig: table.then_some(cfg.stereo_rig),
-            part_elevation_mm: table.then_some(cfg.part_elevation_mm),
-            part_tilt_deg: table.then_some(cfg.part_tilt_deg),
+            part_elevation_mm: raised.then_some(cfg.part_elevation_mm),
+            part_tilt_deg: raised.then_some(cfg.part_tilt_deg),
             bound_mpc: planar.then_some(cfg.contour.bound_mpc.enabled),
             guidance_law: pose_reach.map(|p| p.law),
             use_estimator: pose_reach.map(|p| p.use_estimator),
