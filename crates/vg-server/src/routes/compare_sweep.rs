@@ -5,7 +5,8 @@ use axum::extract::State;
 use vg_control::GuidanceLawKind;
 use vg_core::StereoRigMode;
 use vg_eval::{
-    ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, run_sweep_with,
+    ExternalPriorMode, ScenarioConfig, ScenarioId, SweepPoint, compare_logs, fit_to_tool,
+    run_sweep_with,
 };
 use vg_sim::{CalibrationMismatch, ObjectMotion};
 
@@ -105,6 +106,8 @@ pub(crate) async fn compare_handler(
 
     let base_cell = state.cell(base_cell).await?;
     let cand_cell = state.cell(cand_cell).await?;
+    let base_cfg = fit_to_tool(&base_cell.cell, base_cfg);
+    let cand_cfg = fit_to_tool(&cand_cell.cell, cand_cfg);
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move |cancel| -> Result<CompareResponse, ApiError> {

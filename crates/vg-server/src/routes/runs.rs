@@ -1,14 +1,17 @@
 //! Scenarios, runs, scene preview and per-step frames.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use vg_core::CellId;
 use vg_eval::{
-    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset,
+    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset, fit_to_tool,
     list_scenarios, with_editable_fields,
 };
 
+use crate::cells::StudioCell;
 use crate::error::{ApiError, ApiJson};
 use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::scene::build_preview_scene;
@@ -18,6 +21,8 @@ use crate::wire::{
     RunResponse, StereoFrameQuery, StereoFrameResponse,
 };
 
+/// The preset that the request names, with its changes. The caller fits it to the tool of the cell
+/// with [`fit_to_tool`] once it knows the cell.
 pub(crate) fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiError> {
     let id = ScenarioId::from_slug(&req.scenario)
         .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
@@ -77,15 +82,16 @@ pub(crate) async fn run_handler(
     ApiJson(req): ApiJson<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
-    run(state, req.cell, cfg).await
+    let cell = state.cell(req.cell).await?;
+    let cfg = fit_to_tool(&cell.cell, cfg);
+    run(state, cell, cfg).await
 }
 
 async fn run(
     state: AppState,
-    cell: Option<CellId>,
+    cell: Arc<StudioCell>,
     cfg: ScenarioConfig,
 ) -> Result<Json<RunResponse>, ApiError> {
-    let cell = state.cell(cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move |cancel| execute_and_cache(&state, &cell.cell, cfg, cancel))
@@ -98,7 +104,8 @@ pub(crate) async fn run_config_handler(
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
-    run(state, req.cell, req.config).await
+    let cell = state.cell(req.cell).await?;
+    run(state, cell, req.config).await
 }
 
 /// `GET /api/runs/{run_id}`: the full response of a cached run, as `POST /api/run` returned it.

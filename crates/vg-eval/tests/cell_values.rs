@@ -791,7 +791,11 @@ fn changed_one_by_one(folder: &str) -> (Vec<Changed>, Vec<String>) {
 
 /// The places of a cell file that [`every_number_of_a_cell_changes_the_run_or_is_named`] does not
 /// change, by reason and without the index in a list.
-const NOT_CHANGED: [(&str, &[&str]); 6] = [
+const NOT_CHANGED: [(&str, &[&str]); 7] = [
+    (
+        "a run with a tool is refused or names both as unused; see `tool_start_check.rs`",
+        &["tools", "uncertainty.tools"],
+    ),
     (
         "the base of the robot is the world frame",
         &[

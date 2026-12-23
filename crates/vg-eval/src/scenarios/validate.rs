@@ -93,6 +93,31 @@ impl ScenarioConfig {
         if standoff.is_some_and(|m| !(0.10..=1.0).contains(&m)) {
             errors.push("contour.desired_standoff_m must be within [0.10, 1.0] m".to_owned());
         }
+        if self
+            .set_point_height_m
+            .is_some_and(|m| !(0.10..=1.0).contains(&m))
+        {
+            errors.push("set_point_height_m must be within [0.10, 1.0] m".to_owned());
+        }
+        if self.set_point_height_m.is_some() && self.controller.guidance_law().is_none() {
+            errors.push(
+                "set_point_height_m is only for a run with controller pbvs or ibvs".to_owned(),
+            );
+        }
+        if self
+            .tool_gap_mm
+            .is_some_and(|mm| !(0.0..=100.0).contains(&mm) || mm == 0.0)
+        {
+            errors.push("tool_gap_mm must be above 0 and at most 100 mm".to_owned());
+        }
+        if let Some([x, y, z, roll, pitch, yaw]) = self.tool_error_mm_deg {
+            let within = |values: [f64; 3], max: f64| values.iter().all(|v| v.abs() <= max);
+            if !within([x, y, z], 50.0) || !within([roll, pitch, yaw], 20.0) {
+                errors.push(
+                    "tool_error_mm_deg must be within [-50, 50] mm and [-20, 20] deg".to_owned(),
+                );
+            }
+        }
         if !self.part_elevation_mm.is_finite()
             || !(-150.0..=150.0).contains(&self.part_elevation_mm)
         {

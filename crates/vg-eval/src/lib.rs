@@ -21,6 +21,7 @@ pub mod scenarios;
 mod seam_travel;
 mod sim_loop;
 pub mod static_camera;
+mod tip;
 mod wall_clock;
 mod workcell;
 
@@ -84,4 +85,5 @@ pub use static_camera::{
     StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, object_frame_error,
     predicted_occluders, score_occlusion, true_occluders,
 };
+pub use tip::{PRESET_TOOL_GAP_MM, describe_tool, fit_to_tool, preset_in};
 pub use workcell::{CellNotes, camera_mount_notes, cell_notes, scenario_workcell};

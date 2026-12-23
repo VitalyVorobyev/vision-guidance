@@ -587,3 +587,44 @@ fn every_preset_fits_into_the_memory_of_a_run() {
         );
     }
 }
+
+/// A preset is made for the tool of the cell by every request that names it, so the user does not
+/// read that a field must be removed which nobody has stated.
+#[tokio::test]
+async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
+    let scratch = Scratch::new("tool");
+    scratch.cell("torch", |c| {
+        c["tools"] = json!([{
+            "id": "torch",
+            "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.3]},
+        }]);
+        c["uncertainty"]["tools"] = json!({"torch": null});
+    });
+    let app = scratch.app();
+    let id = id_of(&app, "torch").await;
+    let runs = [
+        (
+            "/api/run",
+            json!({ "scenario": "e4_eye_in_hand_contour_follow", "cell": id }),
+        ),
+        (
+            "/api/run",
+            json!({ "scenario": "e5_tilted_plane_laser", "cell": id }),
+        ),
+        (
+            "/api/compare",
+            json!({ "preset": "e4_feedback_vs_open", "cell": id }),
+        ),
+    ];
+    for (uri, body) in runs {
+        let error = refused(&app, uri, body).await;
+        let text = error["error"].as_str().unwrap();
+        assert!(
+            text.contains("no controller steers the tip"),
+            "{uri}: {text}"
+        );
+    }
+    let body = json!({ "scenario": "e0_pbvs_converge", "cell": id });
+    let run = ok(&app, "/api/run", Some(body)).await;
+    assert_eq!(run["log"]["tool"], "torch");
+}

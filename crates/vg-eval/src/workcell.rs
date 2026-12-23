@@ -11,6 +11,7 @@ use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId, list_scenarios};
+use crate::tip::{check_tool, follows_edge, tool_notes};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -24,6 +25,7 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     if !lacks.is_empty() {
         return Err(SimError::cell_lacks(&lacks).into());
     }
+    check_tool(cell, cfg)?;
     let follow = cfg.object_follow.as_ref();
     let static_camera = follow.and_then(|f| f.static_camera.as_ref());
     let mut deviations = CellDeviations {
@@ -117,6 +119,8 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     let (roles, lit) = (&spec.roles, rendered && !flat);
     [
         ("pedestal_size_m", false),
+        ("tools", cell.tool().is_none() || follows_edge(cfg)),
+        ("uncertainty.tools", cell.tool().is_none()),
         ("uncertainty", edge || laser || any_pair),
         // Only the covariance of the whole calibration uses it, and no run asks for that.
         (
@@ -202,7 +206,7 @@ fn ignored_uncertainties<'a>(unused: &[&'a str]) -> Vec<&'a str> {
         let item = field.strip_prefix("uncertainty.").unwrap_or_default();
         let role = format!("roles.{}", item.split('.').next().unwrap_or_default());
         let pose = format!("{role}.parent_se3_self");
-        unused.iter().any(|&u| u == role || u == pose)
+        unused.iter().any(|&u| u == item || u == role || u == pose)
     };
     let stated = |f: &&str| f.starts_with("uncertainty") && *f != "uncertainty.assumed_exact";
     let fields = unused.iter().copied().filter(stated);
@@ -246,8 +250,12 @@ enum MountEffect {
 }
 
 impl CameraMount {
-    /// `None` for a cell that cannot run; the run itself reports that.
+    /// `None` for a cell with a tool, where the tool counts, and for one that cannot run; the run
+    /// itself reports that.
     fn of(cell: &Cell) -> Option<Self> {
+        if cell.tool().is_some() {
+            return None;
+        }
         let assumed = cell.assumed_calibration().ok()?;
         let camera_se3_link = assumed.eye_in_hand.parent_se3_camera.inverse();
         let link = camera_se3_link * Point3::origin();
@@ -267,12 +275,8 @@ impl CameraMount {
     /// that the run has anyway, and a tenth is small against that. No limit exists for a tool that
     /// leans, so the one for the yaw stands in: it is the only angle that a run limits.
     fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
-        let kind = runner_kind(cfg);
-        let contour = match kind {
-            RunnerKind::Image | RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
-            RunnerKind::Laser | RunnerKind::ObjectFollow | RunnerKind::PoseReach => false,
-        };
-        let steers = contour || kind == RunnerKind::Laser;
+        let steers = follows_edge(cfg);
+        let contour = steers && runner_kind(cfg) != RunnerKind::Laser;
         let from_mm = 0.1 * cfg.gate.max_cross_track_rms_mm.unwrap_or(USUAL_LIMIT_MM);
         let from_deg = 0.1 * cfg.gate.max_yaw_rms_deg.unwrap_or(USUAL_LIMIT_DEG);
         [
@@ -410,6 +414,7 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
             notes.mismatch.push(format!("{text}. {why}"));
         }
     }
+    notes.mismatch.extend(tool_notes(cell, cfg));
 
     let unused = unused_fields(cell, cfg);
     match ignored_uncertainties(&unused)[..] {

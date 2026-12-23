@@ -399,6 +399,19 @@ pub struct ScenarioConfig {
     /// overriding `shape_preset` when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_scene: Option<vg_sim::SceneShapeSpec>,
+    /// Height of the camera above the target in the goal of an E0 set-point run (m). Absent: the
+    /// stand-off of `contour`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_point_height_m: Option<f64>,
+    /// Distance from the tip of the cell's tool to the part (mm). Contour and seam runs need it in
+    /// a cell with a tool, and no other run has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_gap_mm: Option<f64>,
+    /// How the true tip lies in the tip that the cell states: `[x, y, z, roll, pitch, yaw]` (mm,
+    /// deg), along and about the axes of the stated tip: `true = stated * error`. Only for a run
+    /// with `tool_gap_mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error_mm_deg: Option<[f64; 6]>,
     /// Pass/fail gate.
     pub gate: AcceptanceGate,
 }
@@ -413,6 +426,13 @@ impl ScenarioConfig {
         laser.desired_standoff_m = Some(laser.camera_standoff_m());
         laser.tool_lookahead_m = Some(laser.lookahead_m());
         cfg
+    }
+
+    /// Height of the camera above the target or the edge at its goal (m).
+    pub(crate) fn camera_goal_height_m(&self) -> f64 {
+        self.set_point_height_m
+            .filter(|_| self.controller.guidance_law().is_some())
+            .unwrap_or_else(|| self.contour.camera_standoff_m())
     }
 
     /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.

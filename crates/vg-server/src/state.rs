@@ -682,6 +682,7 @@ mod tests {
             seed: cfg.seed,
             upstream_pins: String::new(),
             cell: None,
+            tool: None,
             config: serde_json::Value::Null,
             steps: Vec::new(),
             summary: crate::routes::live::empty_summary(),

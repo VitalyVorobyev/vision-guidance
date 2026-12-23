@@ -6,7 +6,7 @@
 //! change of the scoring alone therefore leaves the motion hash as it is.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed inputs `config` and `cell` and the `upstream_pins` string removed and a fixed schema
+//! the echoed inputs `config`, `cell` and `tool` and the `upstream_pins` string removed and a fixed schema
 //! version (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
 //! pins), plus the pose-reach or object-follow report or the laser diagnostics. Floating-point
 //! results can differ between platforms (system `libm`), so [`GoldenHashes`] stores them per
@@ -276,6 +276,7 @@ fn canonical<T: Serialize>(x: &T) -> Result<Value> {
     if let Value::Object(map) = &mut v {
         map.remove("config");
         map.remove("cell");
+        map.remove("tool");
         map.remove("upstream_pins");
         // The recorded hashes hold a 1 here, so a new schema version alone changes no hash.
         if let Some(version) = map.get_mut("schema_version") {
@@ -565,6 +566,7 @@ mod tests {
             seed: 7,
             upstream_pins: "a".to_owned(),
             cell: Some(Cell::built_in().id().clone()),
+            tool: None,
             config: Value::Null,
             summary: crate::metrics::summarize_run(
                 std::slice::from_ref(&step),
@@ -719,7 +721,7 @@ mod tests {
     fn only_wall_clock_inputs_and_pins_are_scrubbed() {
         let log = |wall: f64, pins: &str, x: f64| {
             serde_json::json!({
-                "config": {"seed": wall}, "upstream_pins": pins, "cell": {"name": pins},
+                "config": {"seed": wall}, "upstream_pins": pins, "cell": {"name": pins}, "tool": pins,
                 "steps": [{"wall_step_ms": wall, "stage_wall_ms": {"control": wall}, "x": x}],
             })
         };

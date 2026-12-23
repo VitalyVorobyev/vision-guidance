@@ -63,8 +63,8 @@ The book gives the order of the quaternion and the conversion.
 
 | Step | Change | Check |
 |---|---|---|
-| 1 | List `tools`, scenario fields, start check | all motion hashes unchanged |
-| 2 | Contour steers and scores the tip | second ABB cell with a tool, first with the old lens; the limits of the presets, unchanged |
+| 1 | List `tools`, scenario fields, start check. Contour and seam runs with a tool are refused after the check until steps 2 and 3, so a stated tool is never ignored | all motion hashes unchanged |
+| 2 | Contour steers and scores the tip. The controller gets either a camera with a stand-off or a tip with a gap, and the default distances go away | second ABB cell with a tool, first with the old lens; the limits of the presets, unchanged |
 | 3 | Laser seam, feed at the tip | the same, and the speed along the curved seam is logged (`H91`) |
 | 4 | G8 takes the tool of the cell | hashes unchanged with the same tool |
 
