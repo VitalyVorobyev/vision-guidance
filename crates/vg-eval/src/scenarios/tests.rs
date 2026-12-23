@@ -204,6 +204,44 @@ fn validation_refuses_a_tier_the_runner_does_not_produce() {
     }
 }
 
+/// Outside its range a share can never fail, or never pass.
+#[test]
+fn validation_refuses_a_gate_share_outside_its_range() {
+    type Set = fn(&mut ScenarioConfig, f64);
+    fn follow(cfg: &mut ScenarioConfig) -> &mut crate::object_follow::ObjectFollowGates {
+        &mut cfg.object_follow.as_mut().expect("a G7 preset").gates
+    }
+    let shares: [(&str, f64, Set); 4] = [
+        ("gate.min_progress_frac", 1.0, |c, v| {
+            c.gate.min_progress_frac = Some(v);
+        }),
+        ("gate.min_watchdog_evaluated_frac", 1.0, |c, v| {
+            c.gate.min_watchdog_evaluated_frac = Some(v);
+        }),
+        ("object_follow.gates.max_lost_frame_frac", 1.0, |c, v| {
+            follow(c).max_lost_frame_frac = Some(v);
+        }),
+        ("object_follow.gates.min_coverage_95_pct", 100.0, |c, v| {
+            follow(c).min_coverage_95_pct = Some(v);
+        }),
+    ];
+    for (name, max, set) in shares {
+        let check = |v: f64| {
+            let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeFastMotion);
+            set(&mut cfg, v);
+            cfg.validate()
+        };
+        for v in [0.0, max] {
+            assert_eq!(check(v), Ok(()), "{name} = {v}");
+        }
+        for v in [-0.01, max * 1.01, f64::NAN, f64::INFINITY] {
+            let errs = check(v).expect_err("a share outside its range");
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].starts_with(name), "{errs:?}");
+        }
+    }
+}
+
 #[test]
 fn validation_refuses_an_impossible_image_noise() {
     for noise in [-1.0, f64::NAN, f64::INFINITY] {
