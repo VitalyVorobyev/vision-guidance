@@ -16,6 +16,11 @@ The **Added** entries were written when each feature landed and are kept as hist
 - **Saved runs open in their own cell (`F71`).** `vg-server --log` opens the Studio with the saved run in the cell that made it. Without that cell the page names it and shows only the log. A saved run says why it cannot be repeated exactly, for example because a local part can have changed. Logs that no run can have written are refused. `AppState::open_log` replaces `preload_log` and `foreign_cell_note`.
 - **The Studio repeats every run it shows (`H101`).** This includes runs from the Vision Lab. Settings that the next run ignores are disabled and say why.
 - **No contour numbers for runs that follow no contour.** Runs to a pose and runs that follow a part show position and orientation errors, also in a comparison and in a sweep.
+- **E0 with a guidance law is judged by its final pose**, in live, saved, compared and swept runs.
+- **A saved run names changed local parts and files** wherever its configuration uses them. A missing one is refused before the run.
+- **A comparison shows the value that fails a run**, also the stand-off. The comparison of guidance laws changes only the law.
+- **The charts of Compare and Sweep have their full height, and the sliders in Setup have names for screen readers.**
+- **`GET /api/scenarios` (breaking):** `known_failure` is an object with `as_is` and `changed`, because a changed run can fail for another reason. `settings.shape_preset` is null where a run draws no such shape.
 - **A failed save is shown (`H70`)**, and the draft stays. The limit of 40 saved scenarios is gone.
 - **A laser panel can be put on the table of the chosen cell (`F73`).**
 - **The Studio page loads only from its own server (`C40`).** Every answer carries a Content-Security-Policy.

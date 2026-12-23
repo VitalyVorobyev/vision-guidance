@@ -28,6 +28,11 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H105 | The robot moves again after a hold when an image without the edge arrives (long prediction, slow camera). | control | ✱ | [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296) |
 | H106 | The preset with a hidden joint error passes wherever the tool is. | eval |  | [#297](https://github.com/VitalyVorobyev/vision-guidance/issues/297) |
 | H108 | The edge tracker loses a moving edge with a longer lens, because its search window is fixed in pixels. | perception | ✱ | [#300](https://github.com/VitalyVorobyev/vision-guidance/issues/300) |
+| H112 | Analytical contour runs start from the true camera pose, so a hand-eye error does not show at the start. | eval | ✱ | [#309](https://github.com/VitalyVorobyev/vision-guidance/issues/309) |
+| H113 | The start of part following can judge a wrong pose first and then refuse, although the right pose is among those it found. | perception | ✱ | [#311](https://github.com/VitalyVorobyev/vision-guidance/issues/311) |
+| H114 | A stop because the seam point is too uncertain does not show in the log how the uncertainty grew. After #310. | control |  | [#312](https://github.com/VitalyVorobyev/vision-guidance/issues/312) |
+| H115 | A run that never finds its part reports an error of 0 mm. | eval | ✱ | [#313](https://github.com/VitalyVorobyev/vision-guidance/issues/313) |
+| H116 | With a wrong camera clock the survey of a cluttered scene may never end. Found by reading, not reproduced. | eval |  | [#314](https://github.com/VitalyVorobyev/vision-guidance/issues/314) |
 | H111 | A log does not say which content its files had, nor which program wrote it. | core |  | [#305](https://github.com/VitalyVorobyev/vision-guidance/issues/305) |
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
@@ -51,6 +56,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
+| H117 | After #310: a cell with a declared image noise of 0.5 px or more cannot start a groove-shaped seam. | control |  | [#315](https://github.com/VitalyVorobyev/vision-guidance/issues/315) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
@@ -58,6 +64,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
 | H109 | Saved scenarios of two browser tabs overwrite each other. | web |  | [#301](https://github.com/VitalyVorobyev/vision-guidance/issues/301) |
+| F75 | The latency sweep shows only passed or failed for runs to a pose, not the pose error. | server |  | [#316](https://github.com/VitalyVorobyev/vision-guidance/issues/316) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
 | F57 | Sweeps, trials and export for any scenario. | server |  | [#197](https://github.com/VitalyVorobyev/vision-guidance/issues/197) |
