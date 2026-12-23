@@ -195,7 +195,7 @@ camera frame counts once.
 | **Setup** | `bead_snowflake` on a 20°/s turntable with an 8° wobble; 10 s; seed 772 |
 | **Command** | `vg-cli run g7_snowflake_turntable_tilt` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.5 mm / 1.2° RMS; estimate ≤ 1.0 mm / 1.0°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
-| **Result** | follow 0.580 mm / 0.493° RMS (p95 0.728 mm); estimate 0.526 mm / 0.417°; NEES 7.66; 0 symmetry flips. **Tier B, seed 772, one run** |
+| **Result** | follow 0.570 mm / 0.481° RMS (p95 0.713 mm); estimate 0.524 mm / 0.413°; NEES 7.55; 0 symmetry flips. **Tier B, seed 772, one run** |
 | **Known defects** | The pose is distinguished from its five near-symmetric copies only by a short tip. Same tier B caveat as above |
 | **Used in** | chapter 13 |
 
@@ -207,7 +207,7 @@ camera frame counts once.
 | **Setup** | the dome on its conveyor; an occluder covers 60 % of the image from 4.0 s to 4.6 s; 8 s; seed 773 |
 | **Command** | `vg-cli run g7_occlusion_reacquire` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; re-acquisition ≤ 0.5 s after the occluder leaves; no symmetry flip; never stopped |
-| **Result** | follow 0.527 mm / 0.286° RMS (p95 1.175 mm); NEES 1.59; 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock. **Tier B, seed 773, one run** |
+| **Result** | follow 0.527 mm / 0.286° RMS (p95 1.174 mm); NEES 1.59; 18 lost frames during the occluder, re-acquired on the first clear frame, coasted at most 0.62 s, no false lock. **Tier B, seed 773, one run** |
 | **Known defects** | One occluder shape, one position; the part is the only object in view, so re-acquisition does not face a lookalike |
 | **Used in** | chapter 13 |
 
@@ -231,7 +231,7 @@ camera frame counts once.
 | **Setup** | `turned_housing` (a deliberately messy STL imported by `scripts/import_workpiece_mesh.py`); 10 mm/s, 10°/s, 4° wobble; 0.45 m stand-off; 10 s; seed 775. The image is drawn from a finer, smooth-shaded 24k-triangle mesh than the 4,000-triangle tracker mesh |
 | **Command** | `vg-cli run g7_housing_turntable` |
 | **Gate** | lock-on ≤ 0.5 s; follow ≤ 1.0 mm / 0.6° RMS; estimate ≤ 0.8 mm / 0.4°; lost frames ≤ 2 %; no symmetry flip, no stop, no exit |
-| **Result** | follow 0.208 mm / 0.198° RMS (p95 0.408 mm); estimate 0.158 mm / 0.058°; NEES 0.33; 0 lost. **Tier B, seed 775, one run**. Cold start: see the study below |
+| **Result** | follow 0.206 mm / 0.199° RMS (p95 0.405 mm); estimate 0.157 mm / 0.059°; NEES 0.33; 0 lost. **Tier B, seed 775, one run**. Cold start: see the study below |
 | **Known defects** | Same geometry draws and is matched; the model tolerance is 33 µm, so the decimation error is small here |
 | **Used in** | chapter 13 |
 
@@ -243,7 +243,7 @@ camera frame counts once.
 | **Setup** | `g7_housing_turntable` with `Shading::Photometric`: machined aluminium BRDF (energy-conserving), matte ceramic table, overhead panel (16 samples with widened disks, per-light shadow maps), 0.4 ms exposure, f/4 focused at 0.45 m, EMVA 1288 readout; seed 775 |
 | **Command** | `vg-cli run g7_housing_turntable_photometric`; paired study `vg-cli study g7-photometric --seeds 12` |
 | **Gate** | as `g7_housing_turntable` |
-| **Result** | follow 0.172 mm / 0.204° RMS (p95 0.360 mm); estimate 0.109 mm / 0.079°; NEES 0.26; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12, expectation stated first): follow 0.222 vs 0.232 mm (sign p = 0.15), estimate 0.112 mm / 0.079° vs 0.158 mm / 0.057° (position better and rotation worse in 12/12 pairs, p = 0.0005 each), 0 lost frames in either arm. The position gain is confounded: the lit model with the same lens PSF reaches 0.141 mm / 0.088°, with the photometric noise level 0.158 mm (unchanged); the rest is unexplained |
+| **Result** | follow 0.173 mm / 0.204° RMS (p95 0.343 mm); estimate 0.109 mm / 0.078°; NEES 0.26; 0 lost. **Tier B, seed 775, one run**. Paired with the lit twin (N = 12, expectation stated first): follow 0.222 vs 0.232 mm (sign p = 0.15), estimate 0.112 mm / 0.079° vs 0.158 mm / 0.057° (position better and rotation worse in 12/12 pairs, p = 0.0005 each), 0 lost frames in either arm. The position gain is confounded: the lit model with the same lens PSF reaches 0.141 mm / 0.088°, with the photometric noise level 0.158 mm (unchanged); the rest is unexplained |
 | **Known defects** | At the photometric default exposure (2 ms) the part is never acquired (clipped faces); the panel is 16 point samples with widened highlights, not an area light; no interreflection; one PSF per frame |
 | **Used in** | chapter 4 |
 
@@ -255,7 +255,7 @@ camera frame counts once.
 | **Setup** | the dome anywhere in a 160 × 90 mm region of a plate that wobbles 3° and heaves 2 mm; distractors: a same-geometry twin with a brighter finish, a 0.85-scale dome and a bead snowflake on their own plates; survey from 0.55 m; 5 s (6 s for the learned preset); seed 776 |
 | **Command** | `vg-cli run g7_clutter_classical` (and `_proposals`, `_learned`) |
 | **Gate** | lock-on ≤ 1.0 s (2.5 s learned); follow ≤ 1.5 mm / 1.0° RMS; no symmetry flip |
-| **Result** | proposals: found correct (0.75 mm / 0.76° from the survey frame), lock at 0.22 s, follow 0.58 mm / 0.16° RMS (p95 1.22 mm), NEES 1.05, **pass**. Learned: lock at 1.71 s (proposer 1.6 s measured), follow 0.75 mm / 0.22° (p95 1.33 mm), NEES 1.58, **pass**. Classical: picks the brighter twin, lock at 0.49 s, follow 173.6 mm / 35.8°, **fails by design**. **Tier B, seed 776, one run each**; other seeds of the classical preset are ambiguous and hold |
+| **Result** | proposals: found correct (0.75 mm / 0.76° from the survey frame), lock at 0.23 s, follow 0.55 mm / 0.17° RMS (p95 1.16 mm), NEES 1.04, **pass**. Learned: lock at 1.71 s (proposer 1.6 s measured), follow 0.75 mm / 0.22° (p95 1.33 mm), NEES 1.58, **pass**. Classical: finds two equal parts and does not start, **fails by design**. **Tier B, seed 776, one run each** |
 | **Known defects** | The classical preset is a negative result (identity cannot be read from geometry). The proposals are a simulation standing in for a model; the learned file is one real proposer's output on this one frame; the follower's dropout limit is raised to 2.5 s for it. The survey covers 338 × 254 mm of the table, not the whole table |
 | **Used in** | chapter 13 |
 
