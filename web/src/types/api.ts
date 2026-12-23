@@ -1373,7 +1373,7 @@ export type Surface3D =
   | {
       kind: "tilted_plane_seam";
       origin_world_m: [number, number, number];
-      /** Turn about the vertical; absent means 0. */
+      /** Turn about the vertical; absent means 0. With an overhead view, at most 90 from the table's +X. */
       yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
@@ -1384,7 +1384,7 @@ export type Surface3D =
   | {
       kind: "cylindrical_fillet_seam";
       origin_world_m: [number, number, number];
-      /** Turn about the vertical; absent means 0. */
+      /** Turn about the vertical; absent means 0. With an overhead view, at most 90 from the table's +X. */
       yaw_deg?: number;
       radius_m: number;
       roll_deg: number;
@@ -1395,7 +1395,7 @@ export type Surface3D =
   | {
       kind: "lap_joint_seam";
       origin_world_m: [number, number, number];
-      /** Turn about the vertical; absent means 0. */
+      /** Turn about the vertical; absent means 0. With an overhead view, at most 90 from the table's +X. */
       yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
@@ -1405,7 +1405,7 @@ export type Surface3D =
   | {
       kind: "fillet_corner_seam";
       origin_world_m: [number, number, number];
-      /** Turn about the vertical; absent means 0. */
+      /** Turn about the vertical; absent means 0. With an overhead view, at most 90 from the table's +X. */
       yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
@@ -1415,7 +1415,7 @@ export type Surface3D =
   | {
       kind: "curved_variable_gap_seam";
       origin_world_m: [number, number, number];
-      /** Turn about the vertical; absent means 0. */
+      /** Turn about the vertical; absent means 0. With an overhead view, at most 90 from the table's +X. */
       yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;

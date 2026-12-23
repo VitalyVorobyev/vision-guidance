@@ -481,7 +481,10 @@ let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 
 `crates/vg-sim/src/surface.rs` provides surfaces with a V-groove seam, among them a plane
 tilted by 9° and −10° and a cylindrical panel of 280 mm radius rolled by 8°, and two more
-joints: a lap joint and a fillet corner.
+joints: a lap joint and a fillet corner. A preset lays its panel along the table. A panel that
+a scenario states itself, in `surface_3d`, has a turn about the vertical, `yaw_deg`. Overhead
+guidance takes the `+X` of the table as the direction of travel: if the panel points more than
+90° away from it, the seam is scanned backwards and the run fails. `vg-cli run` warns of it.
 `render_laser_stripe_image_with_hazards` intersects the **true** laser plane with the surface
 (bisection along each cross-seam line), projects the intersection through the true
 camera and draws a Gaussian stripe of $\sigma = 1.25$ px on a dark image with noise.

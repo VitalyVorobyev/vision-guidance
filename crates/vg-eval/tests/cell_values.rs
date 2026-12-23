@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nalgebra::{Quaternion, Unit, UnitQuaternion, Vector3};
 use serde_json::{Number, Value, json};
 use vg_control::GuidanceLawKind;
-use vg_core::{ExperimentLog, FidelityTier, RunSummary, StereoRigMode};
+use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
 use vg_eval::golden::{RunHashes, ScenarioRun};
 use vg_eval::{
     ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
     scenario_workcell,
 };
-use vg_sim::Cell;
+use vg_sim::{Cell, Surface3D};
 
 const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
@@ -287,6 +287,27 @@ fn a_run_with_another_camera_than_the_cell_says_so() {
 }
 
 /// The panel of an exported laser scenario is stated in the world, so it fits one cell.
+#[test]
+fn a_panel_that_points_away_from_the_table_is_named_if_the_overhead_view_guides() {
+    let note = |id: ScenarioId, turn_deg: f64| {
+        let mut cfg = editable_preset(Cell::built_in(), id).expect("exported");
+        match cfg.surface_3d.as_mut().expect("a panel") {
+            Surface3D::TiltedPlaneSeam { yaw_deg, .. } => *yaw_deg = turn_deg,
+            other => panic!("another panel: {other:?}"),
+        }
+        let notes = cell_notes(Cell::built_in(), &cfg);
+        notes
+            .mismatch
+            .into_iter()
+            .any(|n| n.contains("points the other way"))
+    };
+    for (turn_deg, expected) in [(0.0, false), (30.0, false), (91.0, true), (-180.0, true)] {
+        let guided = note(ScenarioId::E5OverheadGuidedLaserLock, turn_deg);
+        assert_eq!(guided, expected, "{turn_deg}");
+        assert!(!note(ScenarioId::E5TiltedPlaneLaser, turn_deg));
+    }
+}
+
 #[test]
 fn a_panel_from_another_cell_is_named() {
     let higher = edited("higher-table", |d| {
@@ -854,6 +875,39 @@ fn cell_turned_as_a_whole() -> Cell {
     home_turned_to(217.0_f64.to_radians())
 }
 
+/// The built-in cell moved as a whole. The world frame of a cell is the base of its robot, so the
+/// first joint of the robot description carries the way from there.
+fn cell_moved_as_a_whole() -> Cell {
+    let by = [0.37, -0.61, 0.23];
+    edited("moved", |d| {
+        for list in ["frames", "rigs", "cameras"] {
+            for item in d["scene"][list].as_array_mut().expect("list") {
+                if item["parent"] == "world" {
+                    for (value, by) in item["parent_se3_self"]["translation"]
+                        .as_array_mut()
+                        .expect("a position")
+                        .iter_mut()
+                        .zip(by)
+                    {
+                        *value = json!(value.as_f64().expect("number") + by);
+                    }
+                }
+            }
+        }
+        d["floor_z_m"] = json!(d["floor_z_m"].as_f64().expect("number") + by[2]);
+        let robot = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cell-values-moved/robot.urdf");
+        let urdf = std::fs::read_to_string(&robot).expect("URDF");
+        let (before, joint) = urdf
+            .split_once(r#"<joint name="base_link-base_link_inertia""#)
+            .expect("the first joint");
+        // The frame of `base_link` is turned by 180 deg against the base of the robot.
+        let way = format!(r#"xyz="{} {} {}""#, -by[0], -by[1], by[2]);
+        let joint = joint.replacen(r#"xyz="0 0 0""#, &way, 1);
+        let urdf = format!(r#"{before}<joint name="base_link-base_link_inertia"{joint}"#);
+        std::fs::write(robot, urdf).expect("written");
+    })
+}
+
 /// Every preset, and the overhead view of a laser run with the ceiling pair.
 fn every_way_to_run() -> Vec<ScenarioConfig> {
     let ids = list_scenarios().into_iter().map(|d| d.id);
@@ -878,52 +932,66 @@ fn difference_at_the_start(a: &ExperimentLog, b: &ExperimentLog) -> f64 {
     differences.fold(0.0, f64::max)
 }
 
-#[test]
-#[ignore = "runs the start of every preset; use --release and --ignored"]
-fn no_run_starts_differently_in_a_turned_cell() {
-    let turned = cell_turned_as_a_whole();
+/// Runs every preset in the built-in cell, in the turned one and in the moved one. The verdict and
+/// what `differs` finds between two runs have to be the same.
+fn check_turned_and_moved(
+    seconds: f64,
+    differs: impl Fn(&ExperimentLog, &ExperimentLog) -> Option<String> + Sync,
+) {
+    let other = [
+        ("turned", cell_turned_as_a_whole()),
+        ("moved", cell_moved_as_a_whole()),
+    ];
     let differ = Mutex::new(Vec::new());
     on_all_cores(&every_way_to_run(), |cfg| {
         let mut cfg = cfg.clone();
-        cfg.duration_s = cfg.duration_s.min(0.2);
-        let [here, there] = [Cell::built_in(), &turned].map(|cell| run(cell, &cfg).expect("runs"));
-        let by = difference_at_the_start(&here, &there);
-        if by > 1e-4 {
-            let line = format!("{} {:?}: {by:.1e}", cfg.id.slug(), cfg.stereo_rig);
-            differ.lock().unwrap().push(line);
+        cfg.duration_s = cfg.duration_s.min(seconds);
+        let here = run(Cell::built_in(), &cfg).expect("runs");
+        for (name, cell) in &other {
+            let there = run(cell, &cfg).expect("runs");
+            let verdict = here.summary.success != there.summary.success;
+            let verdict = verdict.then(|| "another verdict".to_owned());
+            if let Some(what) = verdict.or_else(|| differs(&here, &there)) {
+                let line = format!("{} {:?} {name}: {what}", cfg.id.slug(), cfg.stereo_rig);
+                differ.lock().unwrap().push(line);
+            }
         }
     });
     let differ = differ.into_inner().unwrap();
     assert!(differ.is_empty(), "\n{}", differ.join("\n"));
 }
 
-/// Rounding changes the RMS error of a whole run by up to 0.013 mm. `e5_laser_calib_mismatch`
-/// turns away from the seam, and a turn of the cell by 7e-8 deg changes its error by 2 mm. Its
-/// stand-off error, 18 mm, changes by 0.2 mm.
+#[test]
+#[ignore = "runs the start of every preset; use --release and --ignored"]
+fn no_run_starts_differently_in_a_turned_or_moved_cell() {
+    check_turned_and_moved(0.2, |here, there| {
+        let by = difference_at_the_start(here, there);
+        (by > 1e-4).then(|| format!("{by:.1e}"))
+    });
+}
+
+/// Turns of the cell by 1e-9 to 0.01 deg change a whole run by rounding alone: the RMS error by
+/// up to 0.013 mm and the RMS yaw error by up to 0.23 deg. The limits are near twice that. In
+/// `e5_laser_calib_mismatch` the arm turns away from the seam, and the same turns change its
+/// errors by 2 mm and 1.4 deg, so only its verdict counts.
 #[test]
 #[ignore = "runs every preset, before a release; use --release and --ignored"]
-fn no_whole_run_differs_in_a_turned_cell() {
-    let turned = cell_turned_as_a_whole();
-    let differ = Mutex::new(Vec::new());
-    on_all_cores(&every_way_to_run(), |cfg| {
-        let [here, there] =
-            [Cell::built_in(), &turned].map(|cell| run(cell, cfg).expect("runs").summary);
-        let by_standoff = cfg.id == ScenarioId::E5LaserCalibMismatch;
-        let rms = |s: &RunSummary| {
-            let mm = if by_standoff {
-                s.standoff_rms_mm
-            } else {
-                s.cross_track_rms_mm
-            };
-            mm.expect("an RMS error")
-        };
-        let by = (rms(&here) - rms(&there)).abs();
-        let limit = if by_standoff { 0.5 } else { 0.02 };
-        if here.success != there.success || by > limit {
-            let line = format!("{} {:?}: {by:.4} mm", cfg.id.slug(), cfg.stereo_rig);
-            differ.lock().unwrap().push(line);
+fn no_whole_run_differs_in_a_turned_or_moved_cell() {
+    check_turned_and_moved(f64::INFINITY, |here, there| {
+        if here.scenario_id == ScenarioId::E5LaserCalibMismatch.slug() {
+            return None;
         }
+        let rms = |log: &ExperimentLog| {
+            let s = &log.summary;
+            (s.cross_track_rms_mm.expect("an RMS error"), s.yaw_rms_deg)
+        };
+        let ((mm, yaw), (mm_there, yaw_there)) = (rms(here), rms(there));
+        let by_mm = (mm - mm_there).abs();
+        let by_deg = match (yaw, yaw_there) {
+            (Some(a), Some(b)) => (a - b).abs(),
+            (None, None) => 0.0,
+            _ => f64::INFINITY,
+        };
+        (by_mm > 0.025 || by_deg > 0.5).then(|| format!("{by_mm:.4} mm, {by_deg:.3} deg"))
     });
-    let differ = differ.into_inner().unwrap();
-    assert!(differ.is_empty(), "\n{}", differ.join("\n"));
 }
