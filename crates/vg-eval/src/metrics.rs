@@ -464,6 +464,18 @@ pub fn summarize_run(
     if is_acquisition_run && lock_idx.is_none() && !gate.expect_stopped {
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
+    let saw_stopped = steps
+        .iter()
+        .any(|s| s.command.status == ControllerStatus::Stopped);
+    // A run that has to stop, and did so while the approach still had time, has no height to judge.
+    let stopped_on_the_way = gate.expect_stopped
+        && saw_stopped
+        && matches!(at_height, Some(None))
+        && matches!(
+            (final_progress_frac, gate.max_height_approach_frac),
+            (Some(frac), Some(max)) if !exceeds(frac, max)
+        );
+    let height_limit = |mm: Option<f64>| mm.filter(|_| !stopped_on_the_way);
     let final_pos_mm = steps.last().and_then(|s| s.error.pose_pos_mm);
     let final_standoff_mm = steps.last().and_then(|s| s.error.standoff_mm);
     for (name, value, max) in [
@@ -475,11 +487,15 @@ pub fn summarize_run(
         ("final pose_pos_mm", final_pos_mm, gate.max_final_pos_mm),
         ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
         ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
-        ("standoff_rms_mm", standoff_rms_mm, gate.max_standoff_rms_mm),
+        (
+            "standoff_rms_mm",
+            standoff_rms_mm,
+            height_limit(gate.max_standoff_rms_mm),
+        ),
         (
             "final standoff_mm",
             final_standoff_mm.map(f64::abs),
-            gate.max_final_standoff_mm,
+            height_limit(gate.max_final_standoff_mm),
         ),
     ] {
         match (value, max) {
@@ -500,12 +516,10 @@ pub fn summarize_run(
             Some(None) => failure_reasons.push(format!(
                 "height approach not measured along the path, gate {max:.3}"
             )),
+            None if stopped_on_the_way => {}
             None => failure_reasons.push("the tool was never at height".to_owned()),
         }
     }
-    let saw_stopped = steps
-        .iter()
-        .any(|s| s.command.status == ControllerStatus::Stopped);
     if gate.expect_stopped && !saw_stopped {
         failure_reasons.push("expected controller to latch Stopped on observation loss".to_owned());
     }
@@ -1093,6 +1107,48 @@ mod tests {
             ..AcceptanceGate::NONE
         };
         assert!(summarize_run(&steps, 1.0, &expect).success);
+    }
+
+    /// A run that has to stop is not judged by a height that it had no time to reach. Every other
+    /// run that is never at height fails.
+    #[test]
+    fn a_stop_on_the_way_to_the_height_passes_only_if_it_was_asked_for() {
+        let run = |expect_stopped: bool, stops: bool, standoff_mm: f64, progress: f64| {
+            let gate = AcceptanceGate {
+                max_standoff_rms_mm: Some(1.0),
+                max_final_standoff_mm: Some(1.0),
+                max_height_approach_frac: Some(0.1),
+                expect_stopped,
+                ..AcceptanceGate::NONE
+            };
+            let mut steps = tracking_steps(5);
+            for s in &mut steps {
+                s.error.standoff_mm = Some(-10.0);
+                s.error.progress_frac = Some(progress);
+            }
+            steps[3].error.standoff_mm = Some(standoff_mm);
+            if stops {
+                steps[4].command.status = ControllerStatus::Stopped;
+            }
+            summarize_run(&steps, 1.0, &gate)
+        };
+        let on_the_way = run(true, true, -5.0, 0.05);
+        assert!(on_the_way.success, "{:?}", on_the_way.failure_reasons);
+        assert_eq!(on_the_way.height_approach_s, None);
+        for (what, s) in [
+            ("not asked to stop", run(false, true, -5.0, 0.05)),
+            ("did not stop", run(true, false, -5.0, 0.05)),
+            ("had the time", run(true, true, -5.0, 0.2)),
+            ("was at height and left it", run(true, true, 0.0, 0.05)),
+        ] {
+            assert!(!s.success, "{what}");
+            let height = |r: &String| r.contains("standoff_mm") || r.contains("height");
+            assert!(
+                s.failure_reasons.iter().any(height),
+                "{what}: {:?}",
+                s.failure_reasons
+            );
+        }
     }
 
     #[test]
