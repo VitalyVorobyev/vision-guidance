@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
+use vg_core::CellId;
 use vg_eval::{
     ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset,
     list_scenarios, with_editable_fields,
@@ -13,8 +14,8 @@ use crate::render::{build_frame_response, build_stereo_frame_response};
 use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, execute_and_cache};
 use crate::wire::{
-    ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest, RunResponse,
-    StereoFrameQuery, StereoFrameResponse,
+    CellQuery, ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest,
+    RunResponse, StereoFrameQuery, StereoFrameResponse,
 };
 
 pub(crate) fn build_config_from_request(req: &RunRequest) -> Result<ScenarioConfig, ApiError> {
@@ -48,12 +49,26 @@ pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<Sc
     )
 }
 
+/// `GET /api/scenarios/{slug}/config`: the preset, with the geometry it gets in the cell of the
+/// query ([`CellQuery`]) written out.
 pub(crate) async fn scenario_config_handler(
+    State(state): State<AppState>,
     Path(slug): Path<String>,
+    Query(q): Query<CellQuery>,
 ) -> Result<Json<ScenarioConfig>, ApiError> {
     let id = ScenarioId::from_slug(&slug)
         .ok_or_else(|| ApiError::not_found(format!("unknown scenario `{slug}`")))?;
-    let cfg = editable_preset(vg_sim::Cell::built_in(), id).map_err(ApiError::internal)?;
+    let cell = match (q.cell, q.content_hash) {
+        (Some(name), Some(content_hash)) => Some(CellId { name, content_hash }),
+        (None, None) => None,
+        _ => {
+            return Err(ApiError::bad_request(
+                "`cell` and `content_hash` belong together: give both or neither",
+            ));
+        }
+    };
+    let cell = state.cell(cell).await?;
+    let cfg = editable_preset(&cell.cell, id).map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(cfg))
 }
 
@@ -62,8 +77,19 @@ pub(crate) async fn run_handler(
     ApiJson(req): ApiJson<RunRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     let cfg = build_config_from_request(&req)?;
+    run(state, req.cell, cfg).await
+}
+
+async fn run(
+    state: AppState,
+    cell: Option<CellId>,
+    cfg: ScenarioConfig,
+) -> Result<Json<RunResponse>, ApiError> {
+    let cell = state.cell(cell).await?;
     let jobs = state.jobs.clone();
-    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
+    let resp = jobs
+        .run(move || execute_and_cache(&state, &cell.cell, cfg))
+        .await?;
     Ok(Json(resp))
 }
 
@@ -72,10 +98,7 @@ pub(crate) async fn run_config_handler(
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
     req.config.validate().map_err(ApiError::validation)?;
-    let cfg = req.config;
-    let jobs = state.jobs.clone();
-    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
-    Ok(Json(resp))
+    run(state, req.cell, req.config).await
 }
 
 /// `GET /api/runs/{run_id}`: the full response of a cached run, as `POST /api/run` returned it.
@@ -84,12 +107,7 @@ pub(crate) async fn run_response_handler(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Result<Json<RunResponse>, ApiError> {
-    let cached = state
-        .runs
-        .lock()
-        .expect("runs lock")
-        .get(&run_id)
-        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let cached = state.cached_run(&run_id)?;
     let resp = tokio::task::spawn_blocking(move || crate::scene::to_run_response(run_id, &cached))
         .await
         .map_err(ApiError::internal)??;
@@ -101,10 +119,11 @@ pub(crate) async fn run_response_handler(
 /// [`scenario_config_handler`] does for a preset. Not validated: the Editor's form needs a complete
 /// configuration, also one it is about to repair.
 pub(crate) async fn read_config_handler(
+    State(state): State<AppState>,
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<ScenarioConfig>, ApiError> {
-    let cfg =
-        with_editable_fields(vg_sim::Cell::built_in(), req.config).map_err(ApiError::internal)?;
+    let cell = state.cell(req.cell).await?;
+    let cfg = with_editable_fields(&cell.cell, req.config).map_err(|e| ApiError::from_run(&e))?;
     Ok(Json(cfg))
 }
 
@@ -115,9 +134,11 @@ pub(crate) async fn preview_scene_handler(
     req.config.validate().map_err(ApiError::validation)?;
     let cfg = req.config;
     check_config(&state, &cfg)?;
-    let resp = tokio::task::spawn_blocking(move || build_preview_scene(&cfg, &state.workpieces))
-        .await
-        .map_err(ApiError::internal)??;
+    let cell = state.cell(req.cell).await?;
+    let previews = state.previews.clone();
+    let resp = previews
+        .run(move || build_preview_scene(&cell.cell, &cfg, &state.workpieces))
+        .await?;
     Ok(Json(resp))
 }
 
@@ -126,12 +147,7 @@ pub(crate) async fn frame_handler(
     Path((run_id, step_index)): Path<(String, usize)>,
     Query(query): Query<FrameQuery>,
 ) -> Result<Json<FrameResponse>, ApiError> {
-    let cached = state
-        .runs
-        .lock()
-        .expect("runs lock")
-        .get(&run_id)
-        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let cached = state.cached_run(&run_id)?;
     let camera = FrameCamera::parse(query.camera.as_deref())?;
 
     // Rendering and PNG encoding are CPU-bound: keep them off the async workers.
@@ -140,6 +156,8 @@ pub(crate) async fn frame_handler(
     })
     .await
     .map_err(ApiError::internal)??;
+    // The image may have made the run larger.
+    state.runs.lock().expect("runs lock").evict();
     Ok(Json(resp))
 }
 
@@ -148,12 +166,7 @@ pub(crate) async fn stereo_frame_handler(
     Path((run_id, step_index)): Path<(String, usize)>,
     Query(query): Query<StereoFrameQuery>,
 ) -> Result<Json<StereoFrameResponse>, ApiError> {
-    let cached = state
-        .runs
-        .lock()
-        .expect("runs lock")
-        .get(&run_id)
-        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let cached = state.cached_run(&run_id)?;
     let rig = query.rig.unwrap_or_else(|| "eih".to_owned());
 
     let resp = tokio::task::spawn_blocking(move || {
@@ -161,6 +174,7 @@ pub(crate) async fn stereo_frame_handler(
     })
     .await
     .map_err(ApiError::internal)??;
+    state.runs.lock().expect("runs lock").evict();
     Ok(Json(resp))
 }
 

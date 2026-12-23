@@ -3,7 +3,7 @@
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
 use vg_control::GuidanceLawKind;
-use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode};
+use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
     ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics, PoseReachReport,
@@ -74,6 +74,56 @@ pub struct RunRequest {
     /// (G7) scenarios only.
     #[serde(default)]
     pub asset: Option<WorkpieceRef>,
+    /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
+    #[serde(default)]
+    pub cell: Option<CellId>,
+}
+
+/// Which cell a request without a body means: both fields of a [`CellId`], or neither.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CellQuery {
+    /// Name of the cell.
+    pub cell: Option<String>,
+    /// Its content hash.
+    pub content_hash: Option<String>,
+}
+
+/// Whether a cell of the list can be chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellState {
+    /// Checked; runs can use it.
+    Ready,
+    /// The file, or the robot it names, has errors.
+    Invalid,
+    /// The file is valid, but the simulator cannot run such a cell.
+    Unsupported,
+}
+
+/// One cell of a [`CellList`].
+#[derive(Clone, Debug, Serialize)]
+pub struct CellInfo {
+    /// File name without its extension.
+    pub name: String,
+    /// The cell that is part of the program.
+    pub built_in: bool,
+    /// Whether it can be chosen.
+    pub state: CellState,
+    /// What a request names the cell by. `null` unless `state` is `ready`.
+    pub id: Option<CellId>,
+    /// Name of its robot. `null` unless `state` is `ready`.
+    pub robot: Option<String>,
+    /// Everything that is wrong with it, each text with the path of the field.
+    pub problems: Vec<String>,
+}
+
+/// Response of `GET /api/cells`.
+#[derive(Clone, Debug, Serialize)]
+pub struct CellList {
+    /// The built-in cell first, then the files of the cell folder by name.
+    pub cells: Vec<CellInfo>,
+    /// What the user should know about the folder itself.
+    pub notes: Vec<String>,
 }
 
 /// Serialized stereo camera rig geometry (relative to primary EIH or world frame).
@@ -149,6 +199,9 @@ pub struct RunResponse {
     /// The cell the camera images are rendered in: floor, table, light, part material and
     /// robot pedestal (ADR 0012). The 3D view draws the same cell.
     pub cell: CellWire,
+    /// What the user should know about this run in a cell of the cell folder, such as values of
+    /// the cell file that it does not use. Empty for the built-in cell.
+    pub cell_notes: Vec<String>,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -333,6 +386,8 @@ pub struct PedestalWire {
 /// The rendered cell, for the 3D view.
 #[derive(Clone, Debug, Serialize)]
 pub struct CellWire {
+    /// Which cell this is; `GET /api/cells/{name}/{content_hash}/robot` describes its robot.
+    pub id: CellId,
     /// World height of the floor (metres).
     pub floor_z_m: f64,
     /// Worktable top.
@@ -427,7 +482,7 @@ pub enum EstimatorMode {
 
 /// Request payload for `POST /api/pose-reach/monte-carlo`: the fields of [`RunRequest`]
 /// (scenario and perturbation overrides; `seed`, `guidance_law` and `use_estimator` are
-/// ignored) plus the batch parameters.
+/// ignored, another `cell` than the built-in one is an error) plus the batch parameters.
 #[derive(Clone, Debug, Deserialize)]
 pub struct PoseReachMonteCarloRequest {
     /// Scenario and perturbation overrides shared by every trial.
@@ -453,6 +508,10 @@ pub struct CompareRequest {
     pub baseline: Option<RunRequest>,
     /// Explicit candidate config (when `preset` is omitted).
     pub candidate: Option<RunRequest>,
+    /// Cell of both runs. Absent: the built-in cell. `baseline.cell` or `candidate.cell`
+    /// replaces it for that run.
+    #[serde(default)]
+    pub cell: Option<CellId>,
 }
 
 /// Paired comparison response.
@@ -475,6 +534,9 @@ pub struct SweepRequest {
     pub delays_ms: Vec<f64>,
     /// Optional RNG seed override.
     pub seed: Option<u64>,
+    /// A sweep runs in the built-in cell; naming another one is an error.
+    #[serde(default)]
+    pub cell: Option<CellId>,
 }
 
 /// Query params for `GET /api/runs/:run_id/frame/:step_index`.
@@ -543,6 +605,9 @@ pub struct FrameResponse {
 pub struct ConfigPayloadRequest {
     /// The configuration as sent: well-formed, but not yet validated.
     pub config: ScenarioConfig,
+    /// Cell to run in, one of `GET /api/cells`. Absent: the built-in cell.
+    #[serde(default)]
+    pub cell: Option<CellId>,
 }
 
 /// Instantaneous `t = 0` scene preview response returned by `POST /api/preview-scene`.
@@ -590,6 +655,8 @@ pub struct PreviewSceneResponse {
     /// Non-fatal IK fallback notice if the start pose was unreachable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ik_warning: Option<String>,
+    /// What the user should know about a run in this cell, as [`RunResponse::cell_notes`].
+    pub cell_notes: Vec<String>,
     /// Active stereo rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -637,7 +704,8 @@ pub struct RobotVisualInfo {
     pub bytes: u64,
 }
 
-/// Response of `GET /api/robot`: what a viewer needs to draw the robot from link meshes.
+/// Response of `GET /api/cells/{name}/{content_hash}/robot`, and of `GET /api/robot` for the
+/// built-in cell: what a viewer needs to draw the robot from link meshes.
 #[derive(Clone, Debug, Serialize)]
 pub struct RobotInfo {
     /// Scene id; link frames are named `"<id>/<link>"`.
@@ -654,8 +722,8 @@ pub struct RobotInfo {
     pub visuals: Vec<RobotVisualInfo>,
     /// True when every mesh of `visuals` is present.
     pub meshes_available: bool,
-    /// Command that provisions missing meshes (relative to the repository root).
-    pub setup_command: String,
+    /// What to do when meshes are missing or do not load: whole sentences.
+    pub meshes_hint: String,
     /// The manifest's `license` block (SPDX ids and evidence).
     pub license: serde_json::Value,
     /// The manifest's `source` block (upstream repository and pinned revision).

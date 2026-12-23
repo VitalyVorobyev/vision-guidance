@@ -53,7 +53,7 @@ function info(patch: Partial<RobotInfo> = {}): RobotInfo {
       { link: "tool0", mesh: "meshes/tool0.glb", available: true, bytes: 1 },
     ],
     meshes_available: true,
-    setup_command: "scripts/fetch-robot-meshes.sh",
+    meshes_hint: "Run scripts/fetch-robot-meshes.sh and reload.",
     license: null,
     source: null,
     ...patch,
@@ -194,7 +194,7 @@ describe("fallbackHint", () => {
   it("says nothing when meshes are drawn", () => {
     expect(fallbackHint({ kind: "meshes" }, info())).toBeNull();
   });
-  it("names the setup command when meshes are missing or failed", () => {
+  it("says what the server says when meshes are missing or failed", () => {
     for (const reason of ["meshes_missing", "load_failed"] as const) {
       expect(fallbackHint({ kind: "primitives", reason }, info())).toContain("scripts/fetch-robot-meshes.sh");
     }

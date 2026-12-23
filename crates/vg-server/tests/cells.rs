@@ -1,0 +1,507 @@
+//! Runs in the cells of the cell folder, and what a request can reach through them.
+
+use std::path::{Path, PathBuf};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use nalgebra::Isometry3;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use vg_server::{AppState, LINK_POSE_STRIDE, build_router};
+use vg_sim::{BUILT_IN_CELL_JSON, Cell, CellFolder, Workcell};
+
+const SECRET: &str = "swordfish";
+const SCENARIO: &str = "e4_eye_in_hand_contour_follow";
+/// A name that needs escaping in a URL.
+const NAME: &str = "long arm (ü) 50%";
+
+/// `<scratch>/cells/` and `<scratch>/robots/arm/`: the built-in cell with a robot whose upper arm
+/// is 25 mm longer and whose forearm is 20 mm shorter. `<scratch>-outside/` holds a file that no
+/// request may reach.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = format!("vg-server-cells-{}-{name}", std::process::id());
+        let scratch = Self(std::env::temp_dir().join(dir));
+        let robot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/robots/ur5e");
+        let read = |file: &str| std::fs::read_to_string(robot.join(file)).unwrap();
+        let mut urdf = read("robot.urdf");
+        for (from, to) in [
+            ("xyz=\"-0.425 0 0\"", "xyz=\"-0.45 0 0\""),
+            ("xyz=\"-0.3922 0 0.1333\"", "xyz=\"-0.3722 0 0.1333\""),
+        ] {
+            assert_eq!(urdf.matches(from).count(), 1);
+            urdf = urdf.replace(from, to);
+        }
+        scratch.write("robots/arm/robot.urdf", &urdf);
+        let manifest = read("robot.json").replace("Universal Robots UR5e", "Long arm");
+        scratch.write("robots/arm/robot.json", &manifest);
+        scratch.write("robots/arm/LICENSE", "terms of the arm");
+        scratch.cell(NAME, |_| {});
+        std::fs::create_dir_all(scratch.outside()).unwrap();
+        std::fs::write(scratch.outside().join("secret.json"), SECRET).unwrap();
+        std::fs::write(scratch.outside().join("base.glb"), SECRET).unwrap();
+        scratch
+    }
+
+    fn outside(&self) -> PathBuf {
+        let name = self.0.file_name().unwrap().to_str().unwrap();
+        self.0.with_file_name(format!("{name}-outside"))
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let path = self.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn cell(&self, name: &str, edit: impl FnOnce(&mut Value)) {
+        let mut cell: Value = serde_json::from_str(BUILT_IN_CELL_JSON).unwrap();
+        cell["scene"]["robots"][0]["manifest"] = json!("../robots/arm/robot.json");
+        edit(&mut cell);
+        self.write(&format!("cells/{name}.json"), &cell.to_string());
+    }
+
+    fn app(&self) -> Router {
+        let folder = CellFolder::open(&self.0).unwrap();
+        build_router(AppState::new().with_cell_folder(folder), None)
+    }
+
+    /// The same cell, read by the test itself.
+    fn workcell(&self) -> Workcell {
+        let cell = Cell::load(&self.0.join(format!("cells/{NAME}.json"))).unwrap();
+        Workcell::nominal(&cell).unwrap()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(self.outside());
+    }
+}
+
+async fn call(app: &Router, uri: &str, body: Option<Value>) -> (StatusCode, Vec<u8>) {
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, bytes.to_vec())
+}
+
+async fn ok(app: &Router, uri: &str, body: Option<Value>) -> Value {
+    let (status, bytes) = call(app, uri, body).await;
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(status, StatusCode::OK, "{uri}: {text}");
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// The refusal of a request that should not run: 422, and its text.
+async fn refused(app: &Router, uri: &str, body: Value) -> Value {
+    let (status, bytes) = call(app, uri, Some(body)).await;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}: {text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+async fn listed(app: &Router, name: &str) -> Value {
+    let list = ok(app, "/api/cells", None).await;
+    let mut cells = list["cells"].as_array().unwrap().iter();
+    cells.find(|c| c["name"] == name).unwrap().clone()
+}
+
+async fn id_of(app: &Router, name: &str) -> Value {
+    let cell = listed(app, name).await;
+    assert_eq!(cell["state"], "ready", "{cell}");
+    cell["id"].clone()
+}
+
+/// Largest distance (m) between the links of `run` and those of `cell` at the logged joints.
+fn off_by(run: &Value, cell: &Workcell, step: usize) -> f64 {
+    let frames = run["link_frames"]["frames"].as_array().unwrap();
+    let sample = run["link_frames"]["samples"][step].as_array().unwrap();
+    let q: Vec<f64> = serde_json::from_value(run["log"]["steps"][step]["q"].clone()).unwrap();
+    let mut worst = 0.0_f64;
+    for link in cell.link_poses_world(&q) {
+        let name = format!("ur5e/{}", link.name);
+        let i = frames.iter().position(|f| *f == *name).unwrap() * LINK_POSE_STRIDE;
+        for axis in 0..3 {
+            let there = link.world_se3_link.translation.vector[axis];
+            worst = worst.max((sample[i + axis].as_f64().unwrap() - there).abs());
+        }
+    }
+    worst
+}
+
+#[tokio::test]
+async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
+    let scratch = Scratch::new("list");
+    scratch.write("robots/ur5e/robot.json", vg_sim::BUILT_IN_ROBOT_JSON);
+    let urdf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/robots/ur5e/robot.urdf");
+    let urdf = std::fs::read_to_string(urdf).unwrap();
+    scratch.write("robots/ur5e/robot.urdf", &urdf);
+    scratch.write("cells/ur5e-bench.json", BUILT_IN_CELL_JSON);
+    scratch.cell("broken", |c| {
+        c["table_size_m"] = json!([-1.0, 0.8]);
+        c["uncertainty"]["pixel_noise_floor_px"] = json!(-1.0);
+    });
+    scratch.cell("no camera", |c| {
+        c["roles"]
+            .as_object_mut()
+            .unwrap()
+            .remove("external_camera");
+        let uncertainty = c["uncertainty"].as_object_mut().unwrap();
+        uncertainty.remove("external_camera");
+        let cameras = c["scene"]["cameras"].as_array_mut().unwrap();
+        cameras.retain(|camera| camera["id"] != "cam_ext");
+    });
+    let secret = format!(
+        "../../{}/secret.json",
+        scratch.outside().file_name().unwrap().display()
+    );
+    scratch.cell("outside", |c| {
+        c["scene"]["robots"][0]["manifest"] = json!(secret);
+    });
+    scratch.write("cells/text.json", SECRET);
+
+    let app = scratch.app();
+    let list = ok(&app, "/api/cells", None).await;
+    let cells = list["cells"].as_array().unwrap();
+    let names: Vec<&str> = cells.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    // The unchanged file of the built-in cell is not a second cell.
+    assert_eq!(
+        names,
+        ["ur5e-bench", "broken", NAME, "no camera", "outside", "text"]
+    );
+    assert_eq!(cells[0]["built_in"], true);
+    assert_eq!(cells[0]["state"], "ready");
+    assert_eq!(cells[2]["built_in"], false);
+    assert_eq!(cells[2]["robot"], "Long arm");
+    assert_eq!(list["notes"], json!([]));
+
+    for (index, state, fields) in [
+        (
+            1,
+            "invalid",
+            &["table_size_m", "uncertainty.pixel_noise"][..],
+        ),
+        (3, "unsupported", &["roles.external_camera"]),
+        (4, "invalid", &["scene.robots[0].manifest", secret.as_str()]),
+        (5, "invalid", &["document"]),
+    ] {
+        let cell = &cells[index];
+        assert_eq!(cell["state"], state, "{cell}");
+        assert_eq!(cell["id"], Value::Null, "it cannot be chosen");
+        let problems = cell["problems"].to_string();
+        for field in fields {
+            assert!(problems.contains(field), "{field}: {problems}");
+        }
+        let root = scratch.0.canonicalize().unwrap();
+        assert!(!problems.contains(root.to_str().unwrap()), "{problems}");
+    }
+    // The file outside holds the word; a file inside may be quoted.
+    assert!(!cells[4].to_string().contains(SECRET));
+}
+
+#[tokio::test]
+async fn a_run_uses_the_cell_and_the_robot_that_the_request_names() {
+    let scratch = Scratch::new("run");
+    let first = Cell::built_in().robot_manifest().visuals[0].mesh.clone();
+    scratch.write(&format!("robots/arm/{first}"), "glTF of the long arm");
+    let app = scratch.app();
+    let id = id_of(&app, NAME).await;
+    let (long, built_in) = (
+        scratch.workcell(),
+        Workcell::nominal(Cell::built_in()).unwrap(),
+    );
+
+    let body = json!({ "scenario": SCENARIO, "cell": id });
+    let run = ok(&app, "/api/run", Some(body)).await;
+    assert_eq!(run["log"]["cell"], id);
+    assert_eq!(run["cell"]["id"], id);
+    let last = run["log"]["steps"].as_array().unwrap().len() - 1;
+    for step in [0, last / 2, last] {
+        assert!(off_by(&run, &long, step) < 1e-6);
+        assert!(off_by(&run, &built_in, step) > 0.01, "another arm");
+    }
+    let tcp: Isometry3<f64> =
+        serde_json::from_value(run["log"]["steps"][last]["true_world_se3_tcp"].clone()).unwrap();
+    let q: Vec<f64> = serde_json::from_value(run["log"]["steps"][last]["q"].clone()).unwrap();
+    let there = long.resolve_true_poses(&q).world_se3_tcp;
+    assert!((tcp.translation.vector - there.translation.vector).norm() < 1e-9);
+    assert!(
+        run["cell_notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("does not use")
+    );
+
+    // Everything drawn comes from the same cell: robot, mesh, licence, textures, images.
+    let assets = run["cell"]["table"]["texture_url"].as_str().unwrap();
+    assert!(assets.is_ascii() && !assets.contains(' '), "{assets}");
+    let (status, png) = call(&app, assets, None).await;
+    assert_eq!((status, &png[1..4]), (StatusCode::OK, &b"PNG"[..]));
+    let base = assets.strip_suffix("textures/table.png").unwrap();
+    let robot = ok(&app, &format!("{base}robot"), None).await;
+    assert_eq!(robot["name"], "Long arm");
+    assert_eq!(robot["visuals"][0]["available"], true);
+    assert_eq!(robot["meshes_available"], false);
+    let hint = robot["meshes_hint"].as_str().unwrap();
+    assert!(
+        hint.contains("cell folder") && !hint.contains("fetch"),
+        "{hint}"
+    );
+    let files = robot["assets_url"].as_str().unwrap();
+    assert_eq!(files, format!("{base}robot/assets/"));
+    let (_, bytes) = call(&app, &format!("{files}{first}"), None).await;
+    assert_eq!(bytes, b"glTF of the long arm");
+    let (_, bytes) = call(&app, &format!("{files}LICENSE"), None).await;
+    assert_eq!(bytes, b"terms of the arm");
+    let manifest = ok(&app, &format!("{files}robot.json"), None).await;
+    assert_eq!(manifest["name"], "Long arm");
+    let run_id = run["run_id"].as_str().unwrap();
+    let frame = ok(
+        &app,
+        &format!("/api/runs/{run_id}/frame/0?camera=ext"),
+        None,
+    )
+    .await;
+    assert_eq!(frame["source"], "re_render");
+
+    // Without a cell a request still means the built-in one.
+    let run = ok(&app, "/api/run", Some(json!({ "scenario": SCENARIO }))).await;
+    assert_eq!(run["log"]["cell"], json!(Cell::built_in().id()));
+    assert!(off_by(&run, &built_in, last) < 1e-6);
+    assert_eq!(run["cell_notes"], json!([]));
+}
+
+#[tokio::test]
+async fn every_way_to_run_or_draw_a_scenario_takes_the_cell() {
+    let scratch = Scratch::new("routes");
+    let app = scratch.app();
+    let id = id_of(&app, NAME).await;
+    let (name, hash) = (
+        NAME.replace('%', "%25"),
+        id["content_hash"].as_str().unwrap(),
+    );
+    let name = name.replace(' ', "%20").replace('ü', "%C3%BC");
+    let uri = format!("/api/scenarios/{SCENARIO}/config?cell={name}&content_hash={hash}");
+    let mut config = ok(&app, &uri, None).await;
+    config["duration_s"] = json!(0.2);
+    let payload = json!({ "config": config, "cell": id });
+
+    for uri in ["/api/run-config", "/api/preview-scene"] {
+        let answer = ok(&app, uri, Some(payload.clone())).await;
+        assert_eq!(answer["cell"]["id"], id, "{uri}");
+        assert_ne!(answer["cell_notes"], json!([]), "{uri}");
+    }
+    ok(&app, "/api/read-config", Some(payload.clone())).await;
+
+    let runs = json!({ "scenario": SCENARIO });
+    let compare = json!({ "baseline": runs, "candidate": runs, "cell": id });
+    let compare = ok(&app, "/api/compare", Some(compare)).await;
+    assert_eq!(compare["baseline"]["log"]["cell"], id);
+    assert_eq!(compare["candidate"]["log"]["cell"], id);
+    let preset = json!({ "preset": "e0_pbvs_vs_ibvs", "cell": id });
+    let compare = ok(&app, "/api/compare", Some(preset)).await;
+    assert_eq!(compare["candidate"]["log"]["cell"], id);
+    let laws = json!({
+        "scenario": "g1_pose_reach_reference", "laws": ["pbvs", "ibvs"], "cell": id,
+    });
+    let laws = ok(&app, "/api/pose-reach/compare", Some(laws)).await;
+    assert_eq!(laws["runs"][1]["log"]["cell"], id);
+
+    let live = ok(&app, "/api/live", Some(payload)).await;
+    let (_, events) = call(&app, live["events_url"].as_str().unwrap(), None).await;
+    let events = String::from_utf8(events).unwrap();
+    assert!(events.contains("event: done"), "{events}");
+    let start = events
+        .lines()
+        .find_map(|l| l.strip_prefix("data: "))
+        .unwrap();
+    let start: Value = serde_json::from_str(start).unwrap();
+    assert_eq!(start["response"]["log"]["cell"], id);
+    assert_eq!(start["response"]["cell"]["id"], id);
+}
+
+/// What was checked is what runs: the files may change or go away in between.
+#[tokio::test]
+async fn a_checked_cell_is_not_read_a_second_time() {
+    let scratch = Scratch::new("once");
+    let long = scratch.workcell();
+    let app = scratch.app();
+    let id = id_of(&app, NAME).await;
+    std::fs::remove_dir_all(scratch.0.join("cells")).unwrap();
+    std::fs::remove_dir_all(scratch.0.join("robots")).unwrap();
+    let body = json!({ "scenario": SCENARIO, "cell": id });
+    let run = ok(&app, "/api/run", Some(body.clone())).await;
+    assert_eq!(run["log"]["cell"], id);
+    assert!(off_by(&run, &long, 0) < 1e-6);
+
+    // A server that has not read the cell finds it gone, and says what to do.
+    let error = refused(&scratch.app(), "/api/run", body).await;
+    let error = error["error"].as_str().unwrap();
+    assert!(error.contains("load the list of cells again"), "{error}");
+}
+
+#[tokio::test]
+async fn a_changed_file_is_not_run_under_the_old_hash() {
+    let scratch = Scratch::new("changed");
+    let id = id_of(&scratch.app(), NAME).await;
+    let body = json!({ "scenario": SCENARIO, "cell": id });
+    // Another server process knows the cell by its file only.
+    ok(&scratch.app(), "/api/run", Some(body.clone())).await;
+    scratch.cell(NAME, |c| c["floor_z_m"] = json!(-0.9));
+    let app = scratch.app();
+    let error = refused(&app, "/api/run", body.clone()).await;
+    assert!(error["error"].as_str().unwrap().contains("has changed"));
+    assert_ne!(id_of(&app, NAME).await, id);
+    // An error in the file is reported with its field.
+    scratch.cell(NAME, |c| c["floor_z_m"] = json!("low"));
+    let error = refused(&scratch.app(), "/api/run", body).await;
+    let problems = error["validation_errors"].to_string();
+    assert!(problems.contains("floor_z_m"), "{error}");
+}
+
+#[tokio::test]
+async fn studies_of_the_built_in_cell_refuse_another_one() {
+    let scratch = Scratch::new("studies");
+    let app = scratch.app();
+    let id = id_of(&app, NAME).await;
+    let sweep = json!({ "scenario": SCENARIO, "delays_ms": [0.0], "cell": id });
+    for (uri, body) in [
+        ("/api/sweep", sweep.clone()),
+        (
+            "/api/pose-reach/monte-carlo",
+            json!({ "scenario": "g1_pose_reach_reference", "trials": 1, "cell": id }),
+        ),
+        (
+            "/api/learned/run-guidance",
+            json!({ "study": "l1_clutter", "scene_id": "x", "method": "x", "cell": id }),
+        ),
+        (
+            "/api/learned/l4/run-guidance",
+            json!({ "scene_id": "x", "method": "x", "cell": id }),
+        ),
+    ] {
+        let error = refused(&app, uri, body).await;
+        let text = error["error"].as_str().unwrap();
+        assert!(text.contains("can only use the built-in cell"), "{text}");
+    }
+    let mut sweep = sweep;
+    sweep["cell"] = json!(Cell::built_in().id());
+    ok(&app, "/api/sweep", Some(sweep)).await;
+}
+
+/// The cell is fine, but this scenario needs something that it does not have.
+#[tokio::test]
+async fn a_scenario_that_does_not_fit_the_cell_is_refused_with_the_field() {
+    let scratch = Scratch::new("no-laser");
+    scratch.cell("no extras", |c| {
+        c.as_object_mut().unwrap().remove("laser_plane");
+        let uncertainty = c["uncertainty"].as_object_mut().unwrap();
+        uncertainty.remove("laser_plane");
+        uncertainty.remove("wrist_stereo");
+        c["roles"].as_object_mut().unwrap().remove("wrist_stereo");
+        let scene = &mut c["scene"];
+        let of_the_pair = |v: &Value| v.to_string().contains("rig_eih");
+        for list in ["cameras", "rigs"] {
+            scene[list]
+                .as_array_mut()
+                .unwrap()
+                .retain(|item| !of_the_pair(&item["id"]));
+        }
+    });
+    let app = scratch.app();
+    let id = id_of(&app, "no extras").await;
+    let body = json!({ "scenario": "e5_tilted_plane_laser", "cell": id });
+    let error = refused(&app, "/api/run", body).await;
+    let lacks = "the scenario needs it, but the cell does not have it";
+    assert_eq!(
+        error["validation_errors"],
+        json!([format!("laser_plane: {lacks}")])
+    );
+    let body = json!({ "scenario": SCENARIO, "stereo_rig": "wrist_stereo", "cell": id });
+    let error = refused(&app, "/api/run", body).await;
+    let text = error["error"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("roles.wrist_stereo: {lacks}")),
+        "{text}"
+    );
+    ok(
+        &app,
+        "/api/run",
+        Some(json!({ "scenario": SCENARIO, "cell": id })),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn no_request_reaches_a_file_outside_the_folder() {
+    let scratch = Scratch::new("reach");
+    let app = scratch.app();
+    let id = id_of(&app, NAME).await;
+    let hash = id["content_hash"].as_str().unwrap();
+    let outside = scratch.outside();
+    let dir = outside.file_name().unwrap().to_str().unwrap();
+    let absolute = outside.join("secret").display().to_string();
+
+    for name in [
+        format!("../../{dir}/secret"),
+        format!("../{dir}/secret"),
+        absolute.clone(),
+        format!("../cells/{NAME}"),
+    ] {
+        let cell = json!({ "name": name, "content_hash": hash });
+        let body = json!({ "scenario": SCENARIO, "cell": cell });
+        let error = refused(&app, "/api/run", body).await.to_string();
+        assert!(!error.contains(SECRET), "{error}");
+        assert!(error.contains("no longer in the cell folder"), "{error}");
+        let escaped = name
+            .replace('%', "%25")
+            .replace(' ', "%20")
+            .replace('ü', "%C3%BC");
+        let escaped = escaped.replace('/', "%2F");
+        let (status, body) = call(&app, &format!("/api/cells/{escaped}/{hash}/robot"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(!String::from_utf8_lossy(&body).contains(SECRET));
+    }
+
+    let run = json!({ "scenario": SCENARIO, "cell": id });
+    let run = ok(&app, "/api/run", Some(run)).await;
+    let url = run["cell"]["part"]["texture_url"].as_str().unwrap();
+    let base = url.strip_suffix("textures/part.png").unwrap();
+    for file in [
+        format!("robot/assets/..%2F..%2F..%2F{dir}%2Fbase.glb"),
+        format!("robot/assets/../../../{dir}/base.glb"),
+        format!("robot/assets/{}", absolute.replace('/', "%2F")),
+        "robot/assets/robot.urdf".to_owned(),
+        "robot/assets/meshes%2F..%2Frobot.urdf".to_owned(),
+        "textures/..%2Frobot".to_owned(),
+    ] {
+        let (status, body) = call(&app, &format!("{base}{file}"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{file}");
+        assert!(!String::from_utf8_lossy(&body).contains(SECRET), "{file}");
+    }
+
+    #[cfg(unix)]
+    {
+        // A mesh that becomes a link out of the folder after the cell was checked.
+        let mesh = Cell::built_in().robot_manifest().visuals[0].mesh.clone();
+        let path = scratch.0.join("robots/arm").join(&mesh);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.join("base.glb"), path).unwrap();
+        let (status, body) = call(&app, &format!("{base}robot/assets/{mesh}"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(!String::from_utf8_lossy(&body).contains(SECRET));
+    }
+}

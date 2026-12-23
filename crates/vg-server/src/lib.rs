@@ -4,14 +4,16 @@
 //! |---|---|
 //! | `wire` | request and response types (the JSON wire shape) |
 //! | `error` | [`ApiError`] |
+//! | `cells` | the built-in cell and the checked cells of the cell folder |
 //! | `guard` | host and origin check, file and job limits |
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
-//! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `robot`, `workpieces`, `cell` |
+//! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `workpieces`, `cells` (list, robot, meshes, textures) |
 
 pub mod ml_bridge;
 
+mod cells;
 mod error;
 mod guard;
 mod render;
@@ -28,20 +30,24 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
+pub use cells::MAX_LISTED_CELLS;
 pub use error::ApiError;
 pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
 pub use state::{AppState, foreign_cell_note};
 pub use wire::{
-    CellWire, CompareRequest, CompareResponse, ConfigPayloadRequest, EstimatorMode, FrameQuery,
-    FrameResponse, FrameSource, LINK_POSE_STRIDE, LightWire, LinkFrames, OutlineWire, PartWire,
-    PedestalWire, PoseReachCompareRequest, PoseReachCompareResponse, PoseReachCompareRow,
-    PoseReachMonteCarloRequest, PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest,
-    RunResponse, StereoFrameQuery, StereoFrameResponse, StereoRigWire, SurfaceMeshWire,
-    SweepRequest, TableWire, WorkpieceWire,
+    CellInfo, CellList, CellQuery, CellState, CellWire, CompareRequest, CompareResponse,
+    ConfigPayloadRequest, EstimatorMode, FrameQuery, FrameResponse, FrameSource, LINK_POSE_STRIDE,
+    LightWire, LinkFrames, OutlineWire, PartWire, PedestalWire, PoseReachCompareRequest,
+    PoseReachCompareResponse, PoseReachCompareRow, PoseReachMonteCarloRequest,
+    PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest, RunResponse, StereoFrameQuery,
+    StereoFrameResponse, StereoRigWire, SurfaceMeshWire, SweepRequest, TableWire, WorkpieceWire,
 };
 
 use routes::{
-    cell::cell_texture_handler,
+    cells::{
+        built_in_robot_handler, cell_texture_handler, cells_handler, robot_asset_handler,
+        robot_info_handler,
+    },
     compare_sweep::{compare_handler, sweep_handler},
     l4::{l4_catalog_handler, l4_image_handler, l4_run_guidance_handler, l4_scene_handler},
     learned::{
@@ -51,7 +57,6 @@ use routes::{
     live::{cancel_live_handler, live_events_handler, start_live_handler},
     mapmaker::mapmaker_handler,
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
-    robot::{robot_asset_handler, robot_info_handler},
     runs::{
         frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
         run_handler, run_response_handler, scenario_config_handler, scenarios,
@@ -60,14 +65,16 @@ use routes::{
     workpieces::{workpiece_asset_handler, workpieces_handler},
 };
 
-/// URL prefix under which the robot manifest, licence and link meshes are served.
-pub const ROBOT_ASSETS_URL: &str = "/api/robot/assets/";
-
 /// Command that provisions the (uncommitted) link meshes, relative to the repository root.
 pub const ROBOT_MESH_SETUP_COMMAND: &str = "scripts/fetch-robot-meshes.sh";
 
 /// Maximum number of evictable runs kept in memory (a preloaded replay run is not counted).
 pub const MAX_CACHED_RUNS: usize = 8;
+
+/// Memory for the runs kept (bytes). The least recently used ones go first; the last one stays
+/// even if it is larger. A run in the built-in cell takes at most about 0.3 GB, once all its
+/// images have been looked at.
+pub const MAX_CACHED_RUN_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
 /// Largest number of Monte Carlo trials per law variant on a tier A pose-reach scenario.
 pub const MAX_MC_TRIALS_TIER_A: usize = 500;
@@ -128,14 +135,25 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(stereo_frame_handler),
         )
         .route("/api/runs/{run_id}/mapmaker", get(mapmaker_handler))
-        .route("/api/robot", get(robot_info_handler))
-        .route("/api/robot/assets/{*path}", get(robot_asset_handler))
+        .route("/api/cells", get(cells_handler))
+        .route("/api/robot", get(built_in_robot_handler))
+        .route(
+            "/api/cells/{name}/{content_hash}/robot",
+            get(robot_info_handler),
+        )
+        .route(
+            "/api/cells/{name}/{content_hash}/robot/assets/{*path}",
+            get(robot_asset_handler),
+        )
+        .route(
+            "/api/cells/{name}/{content_hash}/textures/{file}",
+            get(cell_texture_handler),
+        )
         .route("/api/workpieces", get(workpieces_handler))
         .route(
             "/api/workpieces/{asset}/{file}",
             get(workpiece_asset_handler),
         )
-        .route("/api/cell/textures/{name}", get(cell_texture_handler))
         .with_state(state)
         .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn_with_state(

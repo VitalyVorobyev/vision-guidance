@@ -652,7 +652,7 @@ export interface ExperimentLog {
   seed: number;
   upstream_pins: string;
   /** The cell of the run. Absent in logs of older versions. */
-  cell?: { name: string; content_hash: string };
+  cell?: CellId;
   config: ScenarioConfig;
   steps: StepRecord[];
   summary: RunSummary;
@@ -690,6 +690,35 @@ export interface RunRequest {
   feedforward?: boolean;
   /** G7 object-follow scenarios only: the workpiece (built-in or local slug, see `GET /api/workpieces`). */
   asset?: WorkpieceAssetId;
+  /** Cell to run in, one of `GET /api/cells`. Absent: the built-in cell. */
+  cell?: CellId;
+}
+
+/** What names a cell: its file name without the extension, and the hash of its content. */
+export interface CellId {
+  name: string;
+  content_hash: string;
+}
+
+/** One cell the server knows (`vg_server::wire::CellInfo`). Only a `ready` one can be chosen. */
+export interface CellInfo {
+  name: string;
+  /** Part of the program; the others are files of the server's cell folder. */
+  built_in: boolean;
+  /** `invalid`: the file has errors. `unsupported`: it is valid, but the simulator cannot run it. */
+  state: "ready" | "invalid" | "unsupported";
+  id: CellId | null;
+  /** Name of the robot. */
+  robot: string | null;
+  /** Everything that is wrong with it, each text with the path of the field. */
+  problems: string[];
+}
+
+/** `GET /api/cells`: the built-in cell first. */
+export interface CellList {
+  cells: CellInfo[];
+  /** What the user should know about the cell folder itself. */
+  notes: string[];
 }
 
 export interface RunResponse {
@@ -714,6 +743,8 @@ export interface RunResponse {
   surface_mesh?: SurfaceMeshWire;
   /** The cell the images are rendered in (ADR 0012). Absent on older servers. */
   cell?: CellWire;
+  /** What the user should know about this run in its cell; empty for the built-in one. */
+  cell_notes: string[];
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
   /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
@@ -1220,6 +1251,8 @@ export interface WorkpieceWire {
  * is the `+Y` edge and column 0 the `-X` edge of the surface they cover.
  */
 export interface CellWire {
+  /** Which cell this is; `GET /api/cells/{name}/{content_hash}/robot` describes its robot. */
+  id: CellId;
   floor_z_m: number;
   table: {
     /** Centre of the tabletop surface. */
@@ -1266,7 +1299,7 @@ export interface RobotVisualInfo {
   bytes: number;
 }
 
-/** `GET /api/robot`. */
+/** `GET /api/cells/{name}/{content_hash}/robot`, and `GET /api/robot` for the built-in cell. */
 export interface RobotInfo {
   id: string;
   name: string;
@@ -1276,8 +1309,8 @@ export interface RobotInfo {
   visuals: RobotVisualInfo[];
   /** True when every mesh of `visuals` is on the server. */
   meshes_available: boolean;
-  /** Command that provisions the meshes, relative to the repository root. */
-  setup_command: string;
+  /** What to do when meshes are missing or do not load: whole sentences. */
+  meshes_hint: string;
   license: Record<string, unknown> | null;
   source: Record<string, unknown> | null;
 }
@@ -1675,6 +1708,8 @@ export interface PreviewSceneResponse {
   workpiece?: WorkpieceWire | null;
   surface_mesh?: SurfaceMeshWire | null;
   cell: CellWire;
+  /** What the user should know about a run in this cell; empty for the built-in one. */
+  cell_notes: string[];
   eih_png_base64?: string | null;
   ext_png_base64?: string | null;
   image_width: number;

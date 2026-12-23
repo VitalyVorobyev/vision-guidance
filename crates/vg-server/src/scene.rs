@@ -6,11 +6,12 @@ use vg_core::frames::m_to_mm;
 use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode, WorkpieceLibrary};
 use vg_eval::{ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
-    RayCache, SceneShapeSpec, Shading, Surface3D, Workcell, arm_capsules_for,
+    Cell, RayCache, SceneShapeSpec, Shading, Surface3D, Workcell, arm_capsules_for,
     render_laser_stripe_image_with_hazards, render_planar_image_with_occluders,
     render_surface_overhead_image,
 };
 
+use crate::cells::cell_url;
 use crate::error::ApiError;
 use crate::render::encode_gray_png_base64;
 use crate::state::{CachedRun, scene_shape_for_cfg};
@@ -28,7 +29,7 @@ fn chain_links(cell: &Workcell) -> impl Iterator<Item = &str> {
     drawn.chain([manifest.tcp_link.as_str()])
 }
 
-/// Brush texture served at `/api/cell/textures/part.png`: texels and texel size.
+/// Brush texture served as `textures/part.png` of the cell: texels and texel size.
 pub(crate) const PART_TEXTURE_PX: usize = 512;
 
 pub(crate) const PART_TEXTURE_TEXEL_MM: f64 = 0.5;
@@ -55,13 +56,16 @@ pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> Cell
     let render = vg_eval::external_render_config(cfg);
     let k = app.exposure_dn_per_albedo;
     let top = ctx.world_se3_table() * Isometry3::translation(0.0, 0.0, -ctx.thickness_m());
+    let id = cell.cell().id();
+    let url = cell_url(id);
     CellWire {
+        id: id.clone(),
         floor_z_m: cell.cell().spec().floor_z_m,
         table: TableWire {
             world_se3_top: top,
             size_m: ctx.table_size_m(),
             albedo: render.bg_dn / k,
-            texture_url: "/api/cell/textures/table.png".to_owned(),
+            texture_url: format!("{url}textures/table.png"),
         },
         light: LightWire {
             world_se3_light: ctx.world_se3_table() * app.light.table_se3_light,
@@ -72,7 +76,7 @@ pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> Cell
             thickness_m: ctx.thickness_m(),
             albedo: render.fg_dn / k,
             roughness: app.part.roughness,
-            texture_url: "/api/cell/textures/part.png".to_owned(),
+            texture_url: format!("{url}textures/part.png"),
             texture_size_m: PART_TEXTURE_PX as f64 * PART_TEXTURE_TEXEL_MM / 1000.0,
         },
         pedestal: PedestalWire {
@@ -350,13 +354,23 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         capture_stride_steps: cached.capture_stride_steps,
         events: cached.events.clone(),
         pose_reach: cached.pose_reach.clone(),
-        object_asset: object_asset_wire(&cached.cfg, &cached.workpieces),
+        object_asset: object_asset_wire(&cached.cfg, &cached.cell, &cached.workpieces),
         object_follow: cached.object_follow.clone(),
         workpiece,
         surface_mesh,
         cell: cell_wire(cached),
+        cell_notes: cell_notes(cached.cell.cell(), &cached.cfg),
         stereo_rig,
     })
+}
+
+/// What the user should know about a run of `cfg` in `cell`, a cell of the cell folder. The
+/// built-in cell is no choice of the user's, so nothing is said about it.
+fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
+    if cell.id() == Cell::built_in().id() {
+        return Vec::new();
+    }
+    vg_eval::cell_notes(cell, cfg)
 }
 
 /// The 3D workpiece of an object-follow scenario, for the Studio. `None` for other
@@ -364,6 +378,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
 /// local workpiece this server does not have).
 pub(crate) fn object_asset_wire(
     cfg: &ScenarioConfig,
+    cell: &Workcell,
     workpieces: &WorkpieceLibrary,
 ) -> Option<ObjectAssetWire> {
     let spec = cfg.object_follow.as_ref()?;
@@ -379,8 +394,7 @@ pub(crate) fn object_asset_wire(
         spec.goal.object_se3_cam(&model),
     );
     if spec.scene.is_some() {
-        let cell = vg_eval::scenario_workcell(vg_sim::Cell::built_in(), cfg).ok()?;
-        wire.extra_instances = vg_eval::object_scene::scene_instances_for_display(cfg, &cell)
+        wire.extra_instances = vg_eval::object_scene::scene_instances_for_display(cfg, cell)
             .ok()?
             .into_iter()
             .map(|d| ObjectInstanceWire {
@@ -398,11 +412,12 @@ pub(crate) fn object_asset_wire(
 }
 
 pub(crate) fn build_preview_scene(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     workpieces: &WorkpieceLibrary,
 ) -> Result<PreviewSceneResponse, ApiError> {
-    let cell =
-        vg_eval::scenario_workcell(vg_sim::Cell::built_in(), cfg).map_err(ApiError::internal)?;
+    let cell_notes = cell_notes(cell, cfg);
+    let cell = vg_eval::scenario_workcell(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
     let scene_shape = scene_shape_for_cfg(cfg);
@@ -546,7 +561,7 @@ pub(crate) fn build_preview_scene(
         true_world_se3_cam: poses.world_se3_cam_eih,
         true_contour_obj_mm,
         workpiece,
-        object_asset: object_asset_wire(cfg, workpieces),
+        object_asset: object_asset_wire(cfg, &cell, workpieces),
         surface_mesh,
         cell: cell_wire_from_cell(&cell, cfg),
         eih_png_base64,
@@ -554,6 +569,7 @@ pub(crate) fn build_preview_scene(
         image_width: true_cal.eye_in_hand.resolution[0],
         image_height: true_cal.eye_in_hand.resolution[1],
         ik_warning: initial.ik_warning,
+        cell_notes,
         stereo_rig,
     })
 }

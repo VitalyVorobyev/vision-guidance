@@ -4,12 +4,13 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use tracing::{info, warn};
 use vg_core::{ExperimentLog, WorkpieceLibrary};
 use vg_eval::install_root;
 use vg_server::{AppState, build_router};
+use vg_sim::CellFolder;
 
 #[derive(Parser)]
 #[command(
@@ -32,8 +33,14 @@ struct Args {
     /// release; a development build serves no page without this option).
     #[arg(long)]
     static_dir: Option<PathBuf>,
-    /// Directory holding `<robot id>/meshes/*.glb` (default: `assets/robots` of the
-    /// release or the checkout; in a checkout, `scripts/fetch-robot-meshes.sh` fills it).
+    /// Folder with cell files in `cells/*.json` and the robots they name, laid out like `assets`
+    /// (default: the `assets` of the release or the checkout). The Studio offers these cells
+    /// next to the built-in one. No file outside the folder is read for them.
+    #[arg(long)]
+    cell_dir: Option<PathBuf>,
+    /// Directory holding `<robot id>/meshes/*.glb` of the built-in cell's robot (default:
+    /// `assets/robots` of the release or the checkout; in a checkout,
+    /// `scripts/fetch-robot-meshes.sh` fills it).
     #[arg(long)]
     robot_assets_dir: Option<PathBuf>,
     /// Local, uncommitted workpiece directory holding `<slug>/model.json` (and optionally
@@ -73,6 +80,11 @@ async fn main() -> Result<()> {
     let mut state = AppState::new();
     if let Some(url) = args.ml_url {
         state = state.with_ml_url(url);
+    }
+    if let Some(dir) = args.cell_dir {
+        let folder = CellFolder::open(&dir)
+            .with_context(|| format!("--cell-dir {} is not a folder to read", dir.display()))?;
+        state = state.with_cell_folder(folder);
     }
     if let Some(dir) = args.robot_assets_dir {
         state = state.with_robot_assets_dir(dir);

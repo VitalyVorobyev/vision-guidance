@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vg_core::{ExperimentLog, OverlaySnapshot2D, RunSummary, StageWallMs, StepRecord};
 use vg_eval::StepSink;
+use vg_sim::Cell;
 use vision_metrology::Image;
 
 use crate::error::{ApiError, ApiJson};
@@ -42,8 +43,8 @@ use crate::render::encode_gray_png_base64;
 use crate::routes::runs::build_config_from_request;
 use crate::scene::{link_keyframe, link_sample, to_run_response};
 use crate::state::{
-    AppState, CachedRun, LiveSlot, RunFailure, RunReports, build_cached_run_with_report,
-    check_config, run_and_cache,
+    AppState, CachedRun, LiveSlot, RunFailure, RunReports, build_cached_run, check_config,
+    run_and_cache,
 };
 use crate::wire::{ConfigPayloadRequest, RunRequest, RunResponse};
 
@@ -74,13 +75,14 @@ pub(crate) async fn start_live_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<LiveRequest>,
 ) -> Result<Json<LiveStarted>, ApiError> {
-    let cfg = match req {
+    let (cfg, cell) = match req {
         LiveRequest::Config(c) => {
             c.config.validate().map_err(ApiError::validation)?;
-            c.config
+            (c.config, c.cell)
         }
-        LiveRequest::Run(r) => build_config_from_request(&r)?,
+        LiveRequest::Run(r) => (build_config_from_request(&r)?, r.cell),
     };
+    let cell = state.cell(cell).await?;
     check_config(&state, &cfg)?;
     if cfg.pose_reach.is_some() {
         return Err(ApiError::bad_request(
@@ -105,7 +107,7 @@ pub(crate) async fn start_live_handler(
         lives.insert(
             id.clone(),
             LiveSlot {
-                pending: Some(cfg),
+                pending: Some((cfg, cell)),
                 cancel: Arc::new(AtomicBool::new(false)),
                 created: Instant::now(),
             },
@@ -139,23 +141,23 @@ pub(crate) async fn live_events_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let (cfg, cancel) = {
+    let ((cfg, cell), cancel) = {
         let mut lives = state.lives.lock().expect("lives lock");
         let slot = lives
             .get_mut(&id)
             .ok_or_else(|| ApiError::not_found(format!("unknown live run `{id}`")))?;
-        let cfg = slot.pending.take().ok_or_else(|| ApiError {
+        let pending = slot.pending.take().ok_or_else(|| ApiError {
             status: StatusCode::CONFLICT,
             error: format!("live run `{id}` already has an event stream"),
             validation_errors: None,
         })?;
-        (cfg, Arc::clone(&slot.cancel))
+        (pending, Arc::clone(&slot.cancel))
     };
     let (tx, rx) = mpsc::channel::<Event>(64);
     // The simulation is CPU-bound: a blocking thread, never an async worker. It ends when the
     // run does, or when the receiver is gone (client disconnected) or `cancel` is set.
     tokio::task::spawn_blocking(move || {
-        let outcome = drive(&state, &id, cfg, cancel, &tx);
+        let outcome = drive(&state, &id, &cell.cell, cfg, cancel, &tx);
         // Free the entry first so a client seeing the stream end can rely on it being gone.
         state.lives.lock().expect("lives lock").remove(&id);
         if let Err(message) = outcome {
@@ -179,7 +181,7 @@ fn json_event<T: Serialize>(name: &str, data: &T) -> Event {
 }
 
 /// `RunSummary` of a run with no steps yet (the `start` skeleton).
-fn empty_summary() -> RunSummary {
+pub(crate) fn empty_summary() -> RunSummary {
     let zero = serde_json::json!({
         "total_steps": 0, "total_sim_time_s": 0.0, "total_wall_time_ms": 0.0,
         "overshoot_mm": 0.0, "saturation_fraction": 0.0, "min_manipulability": 0.0,
@@ -194,6 +196,7 @@ fn empty_summary() -> RunSummary {
 fn skeleton(
     state: &AppState,
     id: &str,
+    cell: &Cell,
     cfg: &vg_eval::ScenarioConfig,
 ) -> Result<(Arc<CachedRun>, RunResponse), ApiError> {
     let log = ExperimentLog {
@@ -202,21 +205,22 @@ fn skeleton(
         fidelity: cfg.fidelity,
         seed: cfg.seed,
         upstream_pins: String::new(),
-        cell: Some(vg_sim::Cell::built_in().id().clone()),
+        cell: Some(cell.id().clone()),
         config: serde_json::to_value(cfg.clone().with_stereo_height_limit())
             .map_err(ApiError::internal)?,
         steps: Vec::new(),
         summary: empty_summary(),
         planned_path_world_m: Vec::new(),
     };
-    let cached = build_cached_run_with_report(
+    let cached = build_cached_run(
+        cell,
         cfg.clone(),
         log,
         Vec::new(),
         RunReports::default(),
         Arc::clone(&state.workpieces),
     )
-    .map_err(ApiError::internal)?;
+    .map_err(|e| ApiError::from_run(&e))?;
     let response = to_run_response(id.to_owned(), &cached)?;
     Ok((Arc::new(cached), response))
 }
@@ -224,11 +228,12 @@ fn skeleton(
 fn drive(
     state: &AppState,
     id: &str,
+    cell: &Cell,
     cfg: vg_eval::ScenarioConfig,
     cancel: Arc<AtomicBool>,
     tx: &mpsc::Sender<Event>,
 ) -> Result<(), String> {
-    let (scene, response) = skeleton(state, id, &cfg).map_err(|e| e.error)?;
+    let (scene, response) = skeleton(state, id, cell, &cfg).map_err(|e| e.error)?;
     let dt_s = cfg.dt_s;
     let camera_period_ms = 1000.0 / cfg.timing.camera_fps.max(1.0);
     let start = serde_json::json!({
@@ -256,7 +261,7 @@ fn drive(
         over_budget_steps: 0,
         last_sim_end_ms: 0.0,
     };
-    let result = run_and_cache(state, cfg, Some(&mut sink));
+    let result = run_and_cache(state, cell, cfg, Some(&mut sink));
     // A frame still encoding belongs before `done`, not after it.
     sink.finish_encoding();
     match result {

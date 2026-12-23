@@ -170,12 +170,12 @@ export function robotDrawing(info: RobotInfo | null, baked: BakedRun | null, hea
 export function fallbackHint(drawing: RobotDrawing, info: RobotInfo | null, health: MeshHealth = HEALTHY): string | null {
   if (drawing.kind === "meshes") return null;
   const robot = info?.name ?? "Robot";
-  const command = info?.setup_command ?? "scripts/fetch-robot-meshes.sh";
+  const hint = info ? ` ${info.meshes_hint}` : "";
   switch (drawing.reason) {
     case "meshes_missing":
-      return `${robot}: the meshes are not installed. Run ${command} and reload.`;
+      return `${robot}: the meshes are not installed.${hint}`;
     case "load_failed":
-      return `${robot}: the meshes failed to load. Run ${command} and reload.`;
+      return `${robot}: the meshes failed to load.${hint}`;
     case "too_slow":
       return `${robot}: the meshes draw too slowly here (${Math.round(health.slowFrameMs ?? 0)} ms per frame; no GPU acceleration?).`;
     case "no_robot_info":

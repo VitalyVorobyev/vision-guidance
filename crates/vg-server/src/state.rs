@@ -4,23 +4,26 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary};
+use vg_core::{
+    CameraCalibration, CellId, ExperimentLog, OverlaySnapshot2D, StepRecord, WorkpieceLibrary,
+};
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
     run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
-use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
+use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
 
-use crate::MAX_CACHED_RUNS;
+use crate::cells::{CellStore, StudioCell};
 use crate::error::ApiError;
 use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
+use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS};
 
 /// `dir` in the unpacked release or the source checkout.
 fn installed(dir: &str) -> Arc<PathBuf> {
@@ -53,6 +56,8 @@ pub(crate) enum FrameCamera {
 }
 
 impl FrameCamera {
+    const COUNT: usize = 6;
+
     pub(crate) fn parse(raw: Option<&str>) -> Result<Self, ApiError> {
         match raw.unwrap_or("eih") {
             "eih" => Ok(Self::Eih),
@@ -121,10 +126,9 @@ pub(crate) struct CachedRun {
     pub(crate) cfg: ScenarioConfig,
     pub(crate) log: ExperimentLog,
     pub(crate) cell: Workcell,
-    pub(crate) eih_cache: RayCache,
-    pub(crate) ext_cache: RayCache,
-    pub(crate) eih_stereo_caches: Option<(RayCache, RayCache)>,
-    pub(crate) ext_stereo_caches: Option<(RayCache, RayCache)>,
+    /// Rays of each camera, by [`FrameCamera`]: built for its first image that is rendered
+    /// again. They are the largest part of a run with large cameras.
+    rays: [OnceLock<Result<RayCache, String>>; FrameCamera::COUNT],
     pub(crate) scene_shape: SceneShapeSpec,
     pub(crate) ext_overlay: Option<OverlaySnapshot2D>,
     pub(crate) surface_3d: Option<Surface3D>,
@@ -143,6 +147,42 @@ pub(crate) struct CachedRun {
     pub(crate) frame_cache: Mutex<FrameCache>,
 }
 
+impl CachedRun {
+    /// Rays of `camera`, whose calibration is `eye`.
+    pub(crate) fn rays(
+        &self,
+        camera: FrameCamera,
+        eye: &CameraCalibration,
+    ) -> Result<&RayCache, ApiError> {
+        self.rays[camera as usize]
+            .get_or_init(|| RayCache::build(&eye.params, eye.resolution).map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(ApiError::internal)
+    }
+
+    /// Memory of the run (bytes): rays, images, texture and log. It grows with the images that
+    /// the Studio asks for.
+    pub(crate) fn bytes(&self) -> usize {
+        let rays = self.rays.iter().filter_map(OnceLock::get).flatten();
+        let captured = self.eih_frames.iter().map(|f| f.image.data().len());
+        let overlay = |o: &OverlaySnapshot2D| {
+            let lines = o.polylines.iter().map(|l| size_of_val(l.points.as_slice()));
+            lines.sum::<usize>() + size_of_val(o.points.as_slice())
+        };
+        let steps = &self.log.steps;
+        rays.map(RayCache::heap_bytes).sum::<usize>()
+            + captured.sum::<usize>()
+            + self.frame_cache.lock().expect("frame cache lock").bytes
+            + size_of_val(self.cell.render_context().table_albedo().data())
+            + steps.len() * size_of::<StepRecord>()
+            + steps
+                .iter()
+                .filter_map(|s| s.overlay.as_ref())
+                .map(overlay)
+                .sum::<usize>()
+    }
+}
+
 pub(crate) struct RunEntry {
     pub(crate) run: Arc<CachedRun>,
     pub(crate) last_used: u64,
@@ -150,11 +190,22 @@ pub(crate) struct RunEntry {
     pub(crate) pinned: bool,
 }
 
-/// Run cache with least-recently-used eviction of unpinned entries.
-#[derive(Default)]
+/// Run cache with least-recently-used eviction of unpinned entries, limited in number and in
+/// memory.
 pub(crate) struct RunStore {
     pub(crate) entries: HashMap<String, RunEntry>,
     pub(crate) clock: u64,
+    max_bytes: usize,
+}
+
+impl Default for RunStore {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            clock: 0,
+            max_bytes: MAX_CACHED_RUN_BYTES,
+        }
+    }
 }
 
 impl RunStore {
@@ -168,15 +219,22 @@ impl RunStore {
                 pinned,
             },
         );
-        while self.entries.values().filter(|e| !e.pinned).count() > MAX_CACHED_RUNS {
-            let Some(oldest) = self
-                .entries
-                .iter()
-                .filter(|(_, e)| !e.pinned)
-                .min_by_key(|(_, e)| e.last_used)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
+        self.evict();
+    }
+
+    /// Drop the runs that were not used for the longest time until both limits hold. The run
+    /// used last stays, also when it is above the limit alone: the Studio is showing it.
+    pub(crate) fn evict(&mut self) {
+        loop {
+            let unpinned = || self.entries.iter().filter(|(_, e)| !e.pinned);
+            let bytes = self.entries.values().map(|e| e.run.bytes()).sum::<usize>();
+            let count = unpinned().count();
+            if count <= 1 || (count <= MAX_CACHED_RUNS && bytes <= self.max_bytes) {
+                return;
+            }
+            let oldest = unpinned().min_by_key(|(_, e)| e.last_used);
+            let Some(oldest) = oldest.map(|(id, _)| id.clone()) else {
+                return;
             };
             self.entries.remove(&oldest);
         }
@@ -195,8 +253,8 @@ impl RunStore {
 
 /// One live run (`POST /api/live`): waiting for its event stream, or running.
 pub(crate) struct LiveSlot {
-    /// The configuration, until the first `GET .../events` takes it and starts the run.
-    pub(crate) pending: Option<ScenarioConfig>,
+    /// The configuration and its cell, until the first `GET .../events` takes it and starts the run.
+    pub(crate) pending: Option<(ScenarioConfig, Arc<StudioCell>)>,
     /// Set by `DELETE /api/live/{id}`; the running step sink breaks on it.
     pub(crate) cancel: Arc<AtomicBool>,
     /// When the run was registered.
@@ -213,7 +271,9 @@ pub struct AppState {
     /// Live runs by id: present from `POST /api/live` until the run ended or was cancelled.
     pub(crate) lives: Arc<Mutex<HashMap<String, LiveSlot>>>,
     pub(crate) next_id: Arc<RwLock<u64>>,
-    /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}`.
+    /// The built-in cell and those of the cell folder.
+    pub(crate) cells: Arc<CellStore>,
+    /// Directory holding `<robot id>/{LICENSE,meshes/*.glb}` of the built-in cell's robot.
     pub(crate) robot_assets_dir: Arc<PathBuf>,
     /// Directory holding `<asset>/<asset>.glb` built-in workpiece display meshes.
     pub(crate) workpiece_assets_dir: Arc<PathBuf>,
@@ -231,6 +291,8 @@ pub struct AppState {
     pub(crate) allowed_hosts: Arc<Vec<String>>,
     /// Admission of simulations.
     pub(crate) jobs: JobGate,
+    /// Admission of scene previews, so that they do not wait for simulations.
+    pub(crate) previews: JobGate,
     pub(crate) live_pending_ttl: Duration,
 }
 
@@ -250,6 +312,7 @@ impl AppState {
             runs: Arc::new(Mutex::new(RunStore::default())),
             lives: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(RwLock::new(1)),
+            cells: Arc::new(CellStore::new(CellFolder::open(&installed("assets")).ok())),
             robot_assets_dir: installed("assets/robots"),
             workpiece_assets_dir: installed("assets/workpieces"),
             workpieces: Arc::new(WorkpieceLibrary::builtin_only()),
@@ -259,11 +322,20 @@ impl AppState {
             ml_url: Arc::new(ml_url),
             allowed_hosts: Arc::new(LOOPBACK_HOSTS.iter().map(|h| (*h).to_owned()).collect()),
             jobs: JobGate::new(),
+            previews: JobGate::new(),
             live_pending_ttl: LIVE_PENDING_TTL,
         }
     }
 
-    /// Serve robot meshes from `dir` (which holds `<robot id>/meshes/`) instead of the
+    /// Offer the cells of `folder` next to the built-in one, instead of those of the installed
+    /// `assets`.
+    #[must_use]
+    pub fn with_cell_folder(mut self, folder: CellFolder) -> Self {
+        self.cells = Arc::new(CellStore::new(Some(folder)));
+        self
+    }
+
+    /// Serve the built-in cell's robot meshes from `dir` (which holds `<robot id>/meshes/`) instead of the
     /// installed `assets/robots`.
     #[must_use]
     pub fn with_robot_assets_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -333,7 +405,14 @@ impl AppState {
         let cfg_known = parsed_cfg.is_some();
         let cfg = parsed_cfg
             .unwrap_or_else(|| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
-        let mut cached = build_cached_run(cfg, log, Vec::new(), Arc::clone(&self.workpieces))?;
+        let mut cached = build_cached_run(
+            Cell::built_in(),
+            cfg,
+            log,
+            Vec::new(),
+            RunReports::default(),
+            Arc::clone(&self.workpieces),
+        )?;
         if !cfg_known {
             // The fallback preset only drives re-rendering; its schedule says nothing about this log.
             cached.events.clear();
@@ -344,6 +423,24 @@ impl AppState {
             .expect("runs lock")
             .insert(id.clone(), Arc::new(cached), true);
         Ok(id)
+    }
+
+    /// The cell a request names ([`CellStore::get`]).
+    pub(crate) async fn cell(&self, id: Option<CellId>) -> Result<Arc<StudioCell>, ApiError> {
+        let cells = Arc::clone(&self.cells);
+        tokio::task::spawn_blocking(move || cells.get(id.as_ref()))
+            .await
+            .map_err(ApiError::internal)?
+    }
+
+    /// A cached run, marked as used.
+    pub(crate) fn cached_run(&self, id: &str) -> Result<Arc<CachedRun>, ApiError> {
+        let run = self.runs.lock().expect("runs lock").get(id);
+        run.ok_or_else(|| {
+            ApiError::not_found(format!(
+                "the server no longer keeps the run `{id}`; run it again to see its images"
+            ))
+        })
     }
 
     pub(crate) fn alloc_run_id(&self) -> String {
@@ -363,7 +460,7 @@ impl AppState {
 /// which is the only one the Studio draws and renders.
 #[must_use]
 pub fn foreign_cell_note(log: &ExperimentLog) -> Option<String> {
-    let (made_in, shown) = (log.cell.as_ref()?, vg_sim::Cell::built_in().id());
+    let (made_in, shown) = (log.cell.as_ref()?, Cell::built_in().id());
     (made_in.content_hash != shown.content_hash).then(|| {
         format!(
             "made in the cell `{}` ({}); the views show the cell `{}` ({}) and may not fit",
@@ -381,15 +478,6 @@ pub(crate) fn capture_stride_steps(frames: &[CapturedEihFrame]) -> usize {
         }
         _ => 1,
     }
-}
-
-pub(crate) fn build_cached_run(
-    cfg: ScenarioConfig,
-    log: ExperimentLog,
-    eih_frames: Vec<CapturedEihFrame>,
-    workpieces: Arc<WorkpieceLibrary>,
-) -> anyhow::Result<CachedRun> {
-    build_cached_run_with_report(cfg, log, eih_frames, RunReports::default(), workpieces)
 }
 
 /// Family reports kept next to a cached run.
@@ -414,7 +502,9 @@ pub(crate) fn scene_shape_for_cfg(cfg: &ScenarioConfig) -> SceneShapeSpec {
     }
 }
 
-pub(crate) fn build_cached_run_with_report(
+/// `cell` is the one of the run, without the deviations of `cfg`.
+pub(crate) fn build_cached_run(
+    cell: &Cell,
     cfg: ScenarioConfig,
     log: ExperimentLog,
     eih_frames: Vec<CapturedEihFrame>,
@@ -422,42 +512,8 @@ pub(crate) fn build_cached_run_with_report(
     workpieces: Arc<WorkpieceLibrary>,
 ) -> anyhow::Result<CachedRun> {
     // Draw and re-render with the workcell of the run.
-    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
-    let true_cal = cell.true_calibration().inner();
-    let eih = &true_cal.eye_in_hand;
-    let ext = &true_cal.external;
-    let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
-    let ext_cache = RayCache::build(&ext.params, ext.resolution)?;
-    let eih_stereo_caches = if matches!(
-        cfg.stereo_rig,
-        StereoRigMode::WristStereo | StereoRigMode::DualStereo
-    ) {
-        let rig = true_cal
-            .stereo_eih
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("missing true stereo_eih rig"))?;
-        Some((
-            RayCache::build(&rig.left.params, rig.left.resolution)?,
-            RayCache::build(&rig.right.params, rig.right.resolution)?,
-        ))
-    } else {
-        None
-    };
-    let ext_stereo_caches = if matches!(
-        cfg.stereo_rig,
-        StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
-    ) {
-        let rig = true_cal
-            .stereo_ext
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("missing true stereo_ext rig"))?;
-        Some((
-            RayCache::build(&rig.left.params, rig.left.resolution)?,
-            RayCache::build(&rig.right.params, rig.right.resolution)?,
-        ))
-    } else {
-        None
-    };
+    let given = cell;
+    let cell = scenario_workcell(given, &cfg)?;
     let surface_3d = if cfg.id.is_e5_laser() {
         Some(surface_for_scenario(&cfg, cell.table_centre_world_m()))
     } else {
@@ -469,7 +525,7 @@ pub(crate) fn build_cached_run_with_report(
         && cfg.pose_reach.is_none()
         && cfg.object_follow.is_none()
     {
-        extract_external_overlay_for_run(vg_sim::Cell::built_in(), &cfg).ok()
+        extract_external_overlay_for_run(given, &cfg).ok()
     } else {
         None
     };
@@ -479,10 +535,7 @@ pub(crate) fn build_cached_run_with_report(
         cfg,
         log,
         cell,
-        eih_cache,
-        ext_cache,
-        eih_stereo_caches,
-        ext_stereo_caches,
+        rays: std::array::from_fn(|_| OnceLock::new()),
         scene_shape,
         ext_overlay,
         surface_3d,
@@ -511,16 +564,18 @@ pub(crate) fn check_config(state: &AppState, cfg: &ScenarioConfig) -> Result<(),
 
 pub(crate) fn execute_and_cache(
     state: &AppState,
+    cell: &Cell,
     cfg: ScenarioConfig,
 ) -> Result<RunResponse, ApiError> {
-    let (run_id, cached) = run_and_cache(state, cfg, None)?;
+    let (run_id, cached) = run_and_cache(state, cell, cfg, None)?;
     to_run_response(run_id, &cached)
 }
 
-/// Run `cfg`, cache the result under a fresh run id and return both. `step_sink` (live
+/// Run `cfg` in `cell`, cache the result under a fresh run id and return both. `step_sink` (live
 /// streaming) observes every step and may cancel the run ([`RunFailure::Cancelled`]).
 pub(crate) fn run_and_cache(
     state: &AppState,
+    cell: &Cell,
     cfg: ScenarioConfig,
     step_sink: Option<&mut dyn StepSink>,
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
@@ -534,21 +589,19 @@ pub(crate) fn run_and_cache(
         opts = opts.and_step_sink(sink);
     }
     let log = if cfg.pose_reach.is_some() {
-        let outcome = run_pose_reach_with(vg_sim::Cell::built_in(), &cfg, opts)
-            .map_err(RunFailure::from_run)?;
+        let outcome = run_pose_reach_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
         reports.pose_reach = Some(outcome.report);
         outcome.log
     } else if cfg.object_follow.is_some() {
-        let outcome = run_object_follow_with(vg_sim::Cell::built_in(), &cfg, opts)
-            .map_err(RunFailure::from_run)?;
+        let outcome = run_object_follow_with(cell, &cfg, opts).map_err(RunFailure::from_run)?;
         reports.object_follow = Some(outcome.report);
         outcome.log
     } else {
-        run_scenario_with(vg_sim::Cell::built_in(), &cfg, opts).map_err(RunFailure::from_run)?
+        run_scenario_with(cell, &cfg, opts).map_err(RunFailure::from_run)?
     };
     let cached = Arc::new(
-        build_cached_run_with_report(cfg, log, eih_frames, reports, workpieces)
-            .map_err(|e| RunFailure::Api(ApiError::internal(e)))?,
+        build_cached_run(cell, cfg, log, eih_frames, reports, workpieces)
+            .map_err(RunFailure::from_run)?,
     );
     let run_id = state.alloc_run_id();
     state
@@ -572,7 +625,7 @@ impl RunFailure {
         if err.downcast_ref::<vg_eval::RunCancelled>().is_some() {
             Self::Cancelled
         } else {
-            Self::Api(ApiError::internal(err))
+            Self::Api(ApiError::from_run(&err))
         }
     }
 }
@@ -583,5 +636,114 @@ impl From<RunFailure> for ApiError {
             RunFailure::Cancelled => ApiError::internal("run cancelled"),
             RunFailure::Api(e) => e,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run without steps, as a live run begins.
+    fn run() -> Arc<CachedRun> {
+        let cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        let log = ExperimentLog {
+            schema_version: ExperimentLog::SCHEMA_VERSION,
+            scenario_id: cfg.id.slug().to_owned(),
+            fidelity: cfg.fidelity,
+            seed: cfg.seed,
+            upstream_pins: String::new(),
+            cell: None,
+            config: serde_json::Value::Null,
+            steps: Vec::new(),
+            summary: crate::routes::live::empty_summary(),
+            planned_path_world_m: Vec::new(),
+        };
+        let library = Arc::new(WorkpieceLibrary::builtin_only());
+        let reports = RunReports::default();
+        Arc::new(
+            build_cached_run(Cell::built_in(), cfg, log, Vec::new(), reports, library).unwrap(),
+        )
+    }
+
+    fn look_through(run: &CachedRun, camera: FrameCamera) {
+        let truth = run.cell.true_calibration().inner();
+        let eye = match camera {
+            FrameCamera::Ext => &truth.external,
+            _ => &truth.eye_in_hand,
+        };
+        run.rays(camera, eye).map_err(|e| e.error).unwrap();
+    }
+
+    fn ids(store: &RunStore) -> Vec<&str> {
+        let mut ids: Vec<&str> = store.entries.keys().map(String::as_str).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn a_run_counts_the_rays_it_holds() {
+        let run = run();
+        let before = run.bytes();
+        look_through(&run, FrameCamera::Eih);
+        // Three numbers of eight bytes per pixel.
+        assert_eq!(run.bytes() - before, 320 * 240 * 24);
+        look_through(&run, FrameCamera::Eih);
+        assert_eq!(run.bytes() - before, 320 * 240 * 24, "built once");
+        let truth = run.cell.true_calibration().inner();
+        let rays = run.rays(FrameCamera::Eih, &truth.eye_in_hand);
+        let samples = rays.map_err(|e| e.error).unwrap().subpixel_rays(2).len();
+        assert_eq!(samples, 320 * 240 * 4);
+        assert!(run.bytes() - before >= 320 * 240 * (24 + 4 * 16));
+    }
+
+    #[test]
+    fn old_runs_go_when_the_memory_limit_is_reached() {
+        let one = run().bytes();
+        let mut store = RunStore {
+            max_bytes: 3 * one + one / 2,
+            ..RunStore::default()
+        };
+        store.insert("replay".into(), run(), true);
+        for id in ["a", "b", "c"] {
+            store.insert(id.into(), run(), false);
+        }
+        // The pinned run counts, but it is never dropped.
+        assert_eq!(ids(&store), ["b", "c", "replay"]);
+        assert!(store.get("b").is_some());
+        store.insert("d".into(), run(), false);
+        assert_eq!(ids(&store), ["b", "d", "replay"], "`c` was not used last");
+    }
+
+    #[test]
+    fn a_run_that_grows_makes_room_and_the_last_one_always_stays() {
+        let one = run().bytes();
+        let mut store = RunStore {
+            max_bytes: 2 * one + one / 2,
+            ..RunStore::default()
+        };
+        store.insert("a".into(), run(), false);
+        store.insert("b".into(), run(), false);
+        assert_eq!(ids(&store), ["a", "b"]);
+        let shown = store.get("a").unwrap();
+        look_through(&shown, FrameCamera::Ext);
+        assert!(
+            shown.bytes() > one * 3 / 2,
+            "the test needs a run that grows"
+        );
+        store.evict();
+        assert_eq!(ids(&store), ["a"]);
+        store.max_bytes = 0;
+        store.evict();
+        assert_eq!(ids(&store), ["a"]);
+    }
+
+    #[test]
+    fn small_runs_are_limited_by_number() {
+        let (mut store, run) = (RunStore::default(), run());
+        for i in 0..=MAX_CACHED_RUNS {
+            store.insert(format!("run-{i}"), Arc::clone(&run), false);
+        }
+        assert_eq!(store.entries.len(), MAX_CACHED_RUNS);
+        assert!(store.get("run-0").is_none());
     }
 }
