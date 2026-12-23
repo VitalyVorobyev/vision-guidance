@@ -8,13 +8,13 @@ use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach_with,
+    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, cell_notes, run_pose_reach_with,
     run_scenario_with,
 };
-use vg_sim::Cell;
 
 use crate::args::{
-    ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg, parse_workpiece,
+    ControllerArg, StereoArg, Switch, load_cell, parse_law, parse_scenario, parse_tilt_deg,
+    parse_workpiece,
 };
 use crate::print::{print_pose_reach, print_summary};
 
@@ -67,10 +67,7 @@ pub struct RunArgs {
 }
 
 pub fn run(args: RunArgs) -> Result<()> {
-    let cell = match &args.cell {
-        Some(path) => Cell::load(path)?,
-        None => Cell::built_in().clone(),
-    };
+    let cell = load_cell(args.cell.as_deref())?;
     let mut cfg = if let Some(path) = &args.config {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
@@ -104,6 +101,12 @@ pub fn run(args: RunArgs) -> Result<()> {
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
+    // Without a cell file the first line matters only for a joint error of another length.
+    let errors = cfg.actuator.joint_bias_rad.len();
+    let known = args.cell.is_none() && (errors == 0 || errors == cell.robot().dof());
+    for note in cell_notes(&cell, &cfg).iter().skip(usize::from(known)) {
+        eprintln!("note: {note}");
+    }
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let log = if pose_reach {
         let outcome = run_pose_reach_with(&cell, &cfg, RunOptions::default())?;

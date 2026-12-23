@@ -426,6 +426,11 @@ fn acquire_path(
                 ..PartPoseConfig::default()
             },
             z_max_m: 1.80,
+            pixel_sigma_px: cell
+                .assumed_calibration()
+                .inner()
+                .uncertainty
+                .pixel_noise_floor_px,
             ..StereoPartPoseConfig::default()
         };
         let acq = acquire_stereo_contour(
@@ -725,6 +730,11 @@ impl ImageMode {
                         reject_glare_stations: cfg.reject_glare_stations,
                         ..LocalTrackerConfig::default()
                     },
+                    pixel_sigma_px: cell
+                        .assumed_calibration()
+                        .inner()
+                        .uncertainty
+                        .pixel_noise_floor_px,
                     ..StereoEdgeConfig::default()
                 },
                 Some(acq.world_se3_plane),

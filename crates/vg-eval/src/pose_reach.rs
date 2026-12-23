@@ -940,6 +940,7 @@ impl<'a> PoseReachMode<'a> {
                         ..self.spec.perception
                     },
                     z_max_m: 1.80,
+                    pixel_sigma_px: assumed.uncertainty.pixel_noise_floor_px,
                     ..StereoPartPoseConfig::default()
                 },
             )
@@ -957,6 +958,7 @@ impl<'a> PoseReachMode<'a> {
                         max_scale_deviation: 0.35,
                         ..self.spec.perception
                     },
+                    pixel_sigma_px: assumed.uncertainty.pixel_noise_floor_px,
                     ..StereoPartPoseConfig::default()
                 },
             )

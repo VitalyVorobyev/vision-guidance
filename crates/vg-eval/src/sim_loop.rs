@@ -27,7 +27,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
@@ -206,6 +206,20 @@ pub(crate) fn solve_camera_ik(
         .ik(&base_se3_tool0, seed_q, &IkOptions::default())
         .context(what)?;
     Ok(sol.q)
+}
+
+/// Refuse a start pose outside the joint limits of the robot; the error names the joint.
+pub(crate) fn check_start_pose(cell: &Workcell, q: &[f64]) -> Result<()> {
+    for (i, (&q, joint)) in q.iter().zip(cell.robot().active_joints()).enumerate() {
+        let (lo, hi) = (joint.lower, joint.upper);
+        ensure!(
+            (lo..=hi).contains(&q),
+            "start pose: joint {} (`{}`) at {q:.4} rad is outside its limits, {lo:.4} to {hi:.4} rad",
+            i + 1,
+            joint.name
+        );
+    }
+    Ok(())
 }
 
 /// The summary logged when no observation has arrived yet.
@@ -748,6 +762,7 @@ pub(crate) fn run_loop<M: LoopMode>(
     sink: Option<&mut dyn EihFrameSink>,
     mut step_sink: Option<&mut dyn StepSink>,
 ) -> Result<M::Outcome> {
+    check_start_pose(k.cell, &k.q)?;
     let live = step_sink.is_some();
     let mut tee = ImageTee {
         inner: sink,

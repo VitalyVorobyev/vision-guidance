@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use vg_control::GuidanceLawKind;
 use vg_core::{StereoRigMode, WorkpieceRef};
 use vg_eval::{ControllerMode, ScenarioId};
-use vg_sim::Shading;
+use vg_sim::{Cell, Shading};
 use vg_studies::{BenchmarkTier, StudyKind, StudySplit};
 
 /// Controller mode (`--controller`, `--baseline-controller`).
@@ -169,4 +169,12 @@ pub fn parse_tilt_deg(s: &str) -> Result<[f64; 2], String> {
 /// Workpiece slug (`--asset`): a built-in asset or a local slug (`[a-z0-9_-]+`).
 pub fn parse_workpiece(s: &str) -> Result<WorkpieceRef, String> {
     WorkpieceRef::parse(s.trim()).map_err(|e| e.to_string())
+}
+
+/// The cell of `--cell`, or the built-in one.
+pub fn load_cell(file: Option<&std::path::Path>) -> anyhow::Result<Cell> {
+    Ok(match file {
+        Some(file) => Cell::load(file)?,
+        None => Cell::built_in().clone(),
+    })
 }
