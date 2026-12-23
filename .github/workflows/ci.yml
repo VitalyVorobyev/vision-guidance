@@ -132,7 +132,7 @@ jobs:
     env:
       # Tests of the `long` part. The `rest` part runs every other ignored test, so a new or
       # renamed test cannot be left out.
-      LONG_TESTS: scene_study_full
+      LONG_TESTS: scene_study_full every_number_of_a_cell_changes_the_run_or_is_named
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4

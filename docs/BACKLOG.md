@@ -36,7 +36,6 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
-| C38 | Make the WebAssembly demo module smaller; it is 9 kB below its limit. | ci |  | [#252](https://github.com/VitalyVorobyev/vision-guidance/issues/252) |
 | C39 | Separate the hash of the motion from the hash of the summary. | ci |  | [#256](https://github.com/VitalyVorobyev/vision-guidance/issues/256) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
