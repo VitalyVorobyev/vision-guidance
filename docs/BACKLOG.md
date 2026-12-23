@@ -51,7 +51,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
-| F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). Every runner takes a cell file. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 with other cameras ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). With the cameras of the UR5e cell it [runs](dev/results/other-robots.md). | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F69 | Load a cell file in the Studio. | studio |  | [#251](https://github.com/VitalyVorobyev/vision-guidance/issues/251) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
