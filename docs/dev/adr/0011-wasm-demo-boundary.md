@@ -38,15 +38,18 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 
    Only tier A (analytical observations) is exposed. Tier B rendering and perception compile
    to wasm but no demo needs them, so the module does not contain them.
-   `run_pose_reach_analytical` is `run_pose_reach` for scenarios without rendered images: the same
-   loop, with the image sensor selected by a type parameter. A tier B demo would call
-   `run_pose_reach` and add about 300 kB.
-4. **Changes to existing crates**, both without effect on native results:
+   `run_pose_reach_analytical` runs the loop of `run_pose_reach` for tier A and refuses every other
+   tier. A tier B demo would call `run_pose_reach` and add about 300 kB.
+4. **Changes to existing crates**, all without effect on native results:
    - `vg-eval`: `pose_reach.rs` takes wall time through a private `WallClock`
      (`wall_clock.rs`). Native targets use `Instant` as before; on `wasm32-unknown-unknown`
      the wall-clock fields are `0.0`. Wall time never enters the simulation (invariant 7).
      The other runners still call `Instant` directly and would panic in the browser; they
      are not exposed.
+   - `vg-eval`: the pose-reach loop takes its sensor (projected points or rendered images) from
+     the type parameter `IMAGE` and no longer from a run-time field. The linker can then leave the
+     renderer and the image processing out of a program that calls only
+     `run_pose_reach_analytical`. `run_pose_reach` selects the sensor by the scenario's tier.
    - `vg-control`: the damping schedule moved from inside `DlsVelocityResolver::resolve`
      into `DlsConfig::damping`, which `resolve` calls. Same expression, now readable by
      the demo.
@@ -67,9 +70,11 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
    `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
-   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1492 kB, 557 kB with `gzip -9`).
-   The limit was 1.5 MB until the module had to read the built-in cell file, which needs the
-   reader of a whole `etendue` scene ([ADR 0020](0020-cell-file-and-task-type.md)).
+   the same version. The binary has 1492 kB (557 kB with `gzip -9`), and the script fails above
+   1.6 MB. This limit guards point 3: with the renderer and the image processing the binary has
+   1791 kB, so the build fails if they come back. A large part of the rest is the reader of a whole
+   `etendue` scene, which the built-in cell file needs
+   ([ADR 0020](0020-cell-file-and-task-type.md)).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
    one with `<div class="vg-demo" data-demo="...">`. `book/theme/demos-loader.js` (on every
    page, under 2 kB) does nothing without such an element and otherwise loads the modules

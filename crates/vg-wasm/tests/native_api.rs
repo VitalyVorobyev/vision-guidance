@@ -1,6 +1,8 @@
 //! The demo API must be a faithful window onto the native runner, not a second model.
 
 use vg_control::{DlsConfig, GuidanceLawKind};
+use vg_core::FidelityTier;
+use vg_eval::golden::ScenarioRun;
 use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach, run_pose_reach_analytical};
 use vg_wasm::api::{
     DlsSweepOptions, PoseReachOptions, dls_sweep, guidance_laws, pose_reach_run, pose_reach_trial,
@@ -51,13 +53,42 @@ fn run_matches_run_pose_reach_exactly() {
 }
 
 #[test]
-fn a_scenario_with_rendered_images_is_refused_and_not_run_without_them() {
-    let cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
-    let error = run_pose_reach_analytical(&cfg).unwrap_err().to_string();
-    assert_eq!(
-        error,
-        "scenario `g1_pose_reach_nominal` needs rendered images"
-    );
+fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
+    let hash = |run| ScenarioRun::PoseReach(Box::new(run)).golden_hash().unwrap();
+    let refusal = |cfg: &ScenarioConfig| {
+        format!(
+            "scenario `{}` is tier {}; this runner has only analytical observations (tier A)",
+            cfg.id.slug(),
+            cfg.fidelity.code()
+        )
+    };
+    let (mut same, mut refused) = (0, 0);
+    for id in ScenarioId::all() {
+        let mut cfg = ScenarioConfig::preset(id);
+        if cfg.pose_reach.is_none() {
+            continue;
+        }
+        let run = run_pose_reach_analytical(&cfg);
+        if cfg.fidelity == FidelityTier::Analytical {
+            // The hash covers the whole log and the report, without the wall-clock times.
+            assert_eq!(hash(run.unwrap()), hash(run_pose_reach(&cfg).unwrap()));
+            same += 1;
+        } else {
+            assert_eq!(run.unwrap_err().to_string(), refusal(&cfg));
+            refused += 1;
+        }
+        // No preset has these tiers, and a run must not be reported as one of them.
+        for tier in [
+            FidelityTier::PhysicallyRendered,
+            FidelityTier::ReplayedReal,
+            FidelityTier::LivePhysical,
+        ] {
+            cfg.fidelity = tier;
+            let error = run_pose_reach_analytical(&cfg).unwrap_err().to_string();
+            assert_eq!(error, refusal(&cfg));
+        }
+    }
+    assert!(same > 0 && refused > 0, "{same} {refused}");
 }
 
 #[test]
