@@ -155,6 +155,10 @@ pub struct AcceptanceGate {
     /// that stands still cannot pass on a small tracking error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_progress_frac: Option<f64>,
+    /// Minimum share of steps with a usable observation (%). A replay without this limit gets
+    /// [`crate::MIN_REPLAY_COVERAGE_PCT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_tracking_coverage_pct: Option<f64>,
     /// Minimum fraction of the cross-sensor watchdog's readings that it could judge, so that a
     /// watchdog that sees no stripe cannot pass as a healthy one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +180,7 @@ impl AcceptanceGate {
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
+        min_tracking_coverage_pct: None,
         min_watchdog_evaluated_frac: None,
         expect_calibration_fault: false,
     };
@@ -201,6 +206,9 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.min_progress_frac {
             out.push(format!("Path progress ≥ {} %", fmt_num(100.0 * v)));
+        }
+        if let Some(v) = self.min_tracking_coverage_pct {
+            out.push(format!("Tracking coverage ≥ {} %", fmt_num(v)));
         }
         if let Some(v) = self.min_watchdog_evaluated_frac {
             out.push(format!(

@@ -100,12 +100,12 @@ pub fn print_summary(log: &ExperimentLog) {
         }
     }
     println!(
-        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={:.1}ms min_manip={:.5} sat={:.1}% final_pos={}",
+        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
         s.tracking_coverage_pct,
         s.lost_steps,
         s.hold_fraction,
         measured(s.final_progress_frac, 3, ""),
-        s.mean_latency_ms,
+        measured(s.mean_latency_ms, 1, "ms"),
         s.min_manipulability,
         s.saturation_fraction * 100.0,
         measured(

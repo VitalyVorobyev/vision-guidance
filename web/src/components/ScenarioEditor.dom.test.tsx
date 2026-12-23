@@ -476,6 +476,12 @@ describe("the comparison", () => {
     expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Yaw RMS")).toEqual(["1.000", "2.000", "—"]);
     expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Normal Error")).toBeUndefined();
   });
+
+  it("does not let a run too short for a jerk win on it", async () => {
+    const jerk = { control_jerk_rms_rad_s3: 120 };
+    expect(await cells(jerk, {}, "Joint Jerk")).toEqual(["120.0", "—", "—"]);
+    expect(await cells(jerk, { control_jerk_rms_rad_s3: 100 }, "Joint Jerk")).toEqual(["120.0", "100.0", "-20.0"]);
+  });
 });
 
 describe("a failure is shown where it was caused", () => {

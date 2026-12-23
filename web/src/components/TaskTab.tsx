@@ -505,7 +505,7 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
           />
           <InfoRow
             label="Hidden by robot"
-            value={`${(sg.blind_fraction * 100).toFixed(0)} % of captures (${sg.blind_after_lock}/${sg.captures_after_lock})${
+            value={`${sg.blind_fraction != null ? `${(sg.blind_fraction * 100).toFixed(0)} %` : "—"} of captures (${sg.blind_after_lock}/${sg.captures_after_lock})${
               sg.true_blind_fraction != null ? ` · truth ${(sg.true_blind_fraction * 100).toFixed(0)} %` : ""
             }`}
             hint="Captures after lock-on on which the predicted robot masked so much of the model that there was no measurement; truth: on which the robot at its true joints hid as much of the true part."
@@ -739,7 +739,7 @@ function GoalCard({ run }: { run: RunResponse }) {
                   unit="mm"
                   pass={within(sum.cross_track_rms_mm, gates.crossTrackRmsMm)}
                 />
-                {((laser && sum.standoff_rms_mm != null) || gates.standoffRmsMm != null) && (
+                {(sum.standoff_rms_mm != null || gates.standoffRmsMm != null) && (
                   <GateRow
                     label="Standoff RMS"
                     measured={sum.standoff_rms_mm}

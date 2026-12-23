@@ -391,6 +391,11 @@ impl ScenarioConfig {
         for (name, val, max) in [
             ("gate.min_progress_frac", self.gate.min_progress_frac, 1.0),
             (
+                "gate.min_tracking_coverage_pct",
+                self.gate.min_tracking_coverage_pct,
+                100.0,
+            ),
+            (
                 "gate.min_watchdog_evaluated_frac",
                 self.gate.min_watchdog_evaluated_frac,
                 1.0,

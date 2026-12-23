@@ -223,12 +223,10 @@ pub fn summarize_run(
         0.0
     };
     let lost_steps = total_steps.saturating_sub(usable_latencies.len());
-    let mean_latency_ms = if usable_latencies.is_empty() {
-        0.0
-    } else {
-        usable_latencies.iter().sum::<f64>() / usable_latencies.len() as f64
-    };
-    let p95_latency_ms = percentile_abs(&usable_latencies, 0.95);
+    let has_latency = !usable_latencies.is_empty();
+    let mean_latency_ms =
+        has_latency.then(|| usable_latencies.iter().sum::<f64>() / usable_latencies.len() as f64);
+    let p95_latency_ms = has_latency.then(|| percentile_abs(&usable_latencies, 0.95));
 
     let final_progress_frac = steps.last().and_then(|s| s.error.progress_frac);
     let hold_steps = steps
@@ -258,7 +256,7 @@ pub fn summarize_run(
             jerk_samples.push(j);
         }
     }
-    let control_jerk_rms_rad_s3 = rms(&jerk_samples);
+    let control_jerk_rms_rad_s3 = measured_rms(&jerk_samples);
 
     // Planar TCP translational speed regulation error against commanded planar speed (mm/s).
     let mut speed_err_samples = Vec::new();
@@ -516,6 +514,13 @@ pub fn summarize_run(
                 failure_reasons.push(format!("final_progress_frac not measured, gate {min:.3}"))
             }
         }
+    }
+    if let Some(min) = gate.min_tracking_coverage_pct
+        && tracking_coverage_pct < min
+    {
+        failure_reasons.push(format!(
+            "tracking_coverage_pct {tracking_coverage_pct:.1} < gate {min:.1}"
+        ));
     }
     if let Some(min) = gate.min_watchdog_evaluated_frac
         && cross_sensor_evaluated_frac.is_none_or(|f| f < min)

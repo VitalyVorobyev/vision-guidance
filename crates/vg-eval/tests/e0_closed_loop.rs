@@ -95,7 +95,7 @@ fn e0_delayed_observation_shifts_transient_without_diverging() {
     let log0 = run_scenario(&zero_delay).unwrap();
     let log80 = run_scenario(&delayed).unwrap();
 
-    assert!(log80.summary.mean_latency_ms > 70.0);
+    assert!(log80.summary.mean_latency_ms.unwrap() > 70.0);
     assert!(
         (log80.summary.cross_track_rms_mm.unwrap() - log0.summary.cross_track_rms_mm.unwrap())
             .abs()

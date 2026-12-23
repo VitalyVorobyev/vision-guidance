@@ -71,8 +71,9 @@ pub struct BenchmarkEntry {
     /// Mean yaw RMS across the seeds with a yaw error (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_yaw_rms_deg: Option<f64>,
-    /// Mean joint jerk RMS across seeds (rad/s^3).
-    pub mean_jerk_rms_rad_s3: f64,
+    /// Mean joint jerk RMS across the seeds that measured it (rad/s^3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_jerk_rms_rad_s3: Option<f64>,
     /// Mean observation coverage percentage across seeds.
     pub mean_coverage_pct: f64,
     /// Total recovery events observed across seeds.
@@ -117,7 +118,7 @@ pub fn run_benchmark_suite(
         let mut ct_rms = Vec::new();
         let mut ct_max = Vec::new();
         let mut yaw_rms = Vec::new();
-        let mut jerk_sum = 0.0;
+        let mut jerk = Vec::new();
         let mut cov_sum = 0.0;
         let mut total_recoveries = 0usize;
         let mut pass_count = 0usize;
@@ -133,7 +134,7 @@ pub fn run_benchmark_suite(
             ct_rms.extend(s.cross_track_rms_mm);
             ct_max.extend(s.cross_track_max_mm);
             yaw_rms.extend(s.yaw_rms_deg);
-            jerk_sum += s.control_jerk_rms_rad_s3;
+            jerk.extend(s.control_jerk_rms_rad_s3);
             cov_sum += s.tracking_coverage_pct;
             total_recoveries += s.recovery_count;
             if s.success {
@@ -151,7 +152,7 @@ pub fn run_benchmark_suite(
             mean_cross_track_rms_mm: mean(&ct_rms),
             worst_cross_track_max_mm: ct_max.iter().copied().reduce(f64::max),
             mean_yaw_rms_deg: mean(&yaw_rms),
-            mean_jerk_rms_rad_s3: jerk_sum * inv_n,
+            mean_jerk_rms_rad_s3: mean(&jerk),
             mean_coverage_pct: cov_sum * inv_n,
             total_recoveries,
             pass_rate: pass_count as f64 * inv_n,
@@ -173,10 +174,13 @@ pub fn format_benchmark_markdown(report: &BenchmarkReport) -> String {
     let mut out = String::from(
         "| Tier | Scenario | Fidelity | Seeds | Mean CT RMS (mm) | Worst Max (mm) | Mean Yaw RMS (deg) | Mean Jerk (rad/s^3) | Coverage | Recoveries | Pass Rate | Wall (ms) |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
-    let opt = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
+    let fixed = |v: Option<f64>, decimals: usize| {
+        v.map_or_else(|| "—".to_owned(), |v| format!("{v:.decimals$}"))
+    };
+    let opt = |v| fixed(v, 3);
     for e in &report.entries {
         out.push_str(&format!(
-            "| `{:?}` | `{}` | `{:?}` | {} | {} | {} | {} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
+            "| `{:?}` | `{}` | `{:?}` | {} | {} | {} | {} | {} | {:.1}% | {} | {:.0}% | {:.1} |\n",
             e.tier,
             e.scenario_id,
             e.fidelity,
@@ -184,7 +188,7 @@ pub fn format_benchmark_markdown(report: &BenchmarkReport) -> String {
             opt(e.mean_cross_track_rms_mm),
             opt(e.worst_cross_track_max_mm),
             opt(e.mean_yaw_rms_deg),
-            e.mean_jerk_rms_rad_s3,
+            fixed(e.mean_jerk_rms_rad_s3, 2),
             e.mean_coverage_pct,
             e.total_recoveries,
             e.pass_rate * 100.0,

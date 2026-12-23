@@ -173,7 +173,7 @@ fn g1_latency_is_tolerated_and_the_filter_removes_its_effect_on_the_transient() 
     );
     assert!(r > f + 5.0, "raw peak {r:.1} vs filtered {f:.1} mm/s");
     assert!(f < p + 20.0, "filtered peak {f:.1} vs PBVS {p:.1} mm/s");
-    let mean_age = raw.log.summary.mean_latency_ms;
+    let mean_age = raw.log.summary.mean_latency_ms.unwrap();
     assert!(mean_age > 100.0, "mean observation age {mean_age:.1} ms");
 }
 

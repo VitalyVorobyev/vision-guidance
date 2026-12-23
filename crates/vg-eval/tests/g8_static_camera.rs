@@ -396,7 +396,7 @@ fn short_measure_run_locks_on_and_measures() {
     assert_eq!(out.report.lock_time_s, Some(0.0));
     let m = sg.measured.expect("measured");
     assert!(m.pos_mm < 0.5 && m.rot_deg < 0.2, "{m:?}");
-    assert_eq!(sg.blind_fraction, 0.0);
+    assert_eq!(sg.blind_fraction.unwrap(), 0.0);
     let q0 = &out.log.steps[0].q;
     let q1 = &out.log.steps.last().unwrap().q;
     let moved = q0
@@ -423,7 +423,11 @@ fn the_plate_hides_the_part_and_the_tool_lands_blind() {
         run_object_follow(&ScenarioConfig::preset(ScenarioId::G8StaticGuideOccluded)).unwrap();
     let sg = static_report(&out.report);
     assert!(sg.hidden_at_end);
-    assert!(sg.blind_fraction > 0.3, "{}", sg.blind_fraction);
+    assert!(
+        sg.blind_fraction.unwrap() > 0.3,
+        "{}",
+        sg.blind_fraction.unwrap()
+    );
     assert!(sg.final_tool_mm < 1.5, "{}", sg.final_tool_mm);
     let last_visible = sg.last_visible_s.unwrap();
     assert!(last_visible < out.log.steps.last().unwrap().sim_time_s - 2.0);
@@ -480,8 +484,8 @@ fn without_the_predicted_mask_the_tracker_does_not_know_it_is_blind() {
             sg.final_tool_mm,
             sg.final_tool_deg,
             sg.measured.map(|m| (m.pos_mm, m.rot_deg)),
-            sg.blind_fraction,
-            sg.true_blind_fraction,
+            sg.blind_fraction.unwrap(),
+            sg.true_blind_fraction.unwrap(),
             sg.hidden_at_end,
             sg.true_hidden_at_end,
             o.report.frames.lost,
@@ -493,15 +497,15 @@ fn without_the_predicted_mask_the_tracker_does_not_know_it_is_blind() {
     // The truth is the same run: the plate hides the part for most captures after lock-on.
     assert!(a.true_hidden_at_end && b.true_hidden_at_end);
     assert!(
-        a.true_blind_fraction > 0.5 && b.true_blind_fraction > 0.5,
+        a.true_blind_fraction.unwrap() > 0.5 && b.true_blind_fraction.unwrap() > 0.5,
         "{} {}",
-        a.true_blind_fraction,
-        b.true_blind_fraction
+        a.true_blind_fraction.unwrap(),
+        b.true_blind_fraction.unwrap()
     );
     // With the mask the tracker says so and never searches again; without it, it never does
     // and keeps searching.
-    assert!(a.hidden_at_end && a.blind_fraction > 0.5);
-    assert!(!b.hidden_at_end && b.blind_fraction == 0.0);
+    assert!(a.hidden_at_end && a.blind_fraction.unwrap() > 0.5);
+    assert!(!b.hidden_at_end && b.blind_fraction.unwrap() == 0.0);
     assert_eq!(on.report.frames.detections, 1);
     assert!(
         off.report.frames.detections > 20,

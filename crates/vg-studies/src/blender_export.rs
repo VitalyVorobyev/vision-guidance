@@ -298,6 +298,7 @@ pub fn export_blender_trajectory(
         max_standoff_rms_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
+        min_tracking_coverage_pct: None,
         min_watchdog_evaluated_frac: None,
         expect_calibration_fault: false,
     };

@@ -60,9 +60,9 @@ pub use regression::{
     run_regression, shard_cases,
 };
 pub use replay_dataset::{
-    ReplayComparisonSummary, ReplayDatasetManifest, ReplayDatasetProvenance, ReplayFrameEntry,
-    compare_replay_logs, load_gray_png, run_replay_dataset, save_gray_png,
-    write_synthetic_replay_dataset,
+    MIN_REPLAY_COVERAGE_PCT, ReplayComparisonSummary, ReplayDatasetManifest,
+    ReplayDatasetProvenance, ReplayFrameEntry, compare_replay_logs, load_gray_png,
+    run_replay_dataset, save_gray_png, write_synthetic_replay_dataset,
 };
 pub use runner::{
     InitialSceneState, RunnerKind, UPSTREAM_CRATE_PINS, UPSTREAM_GIT_PINS, UPSTREAM_PINS,

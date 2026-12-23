@@ -211,9 +211,12 @@ fn validation_refuses_a_gate_share_outside_its_range() {
     fn follow(cfg: &mut ScenarioConfig) -> &mut crate::object_follow::ObjectFollowGates {
         &mut cfg.object_follow.as_mut().expect("a G7 preset").gates
     }
-    let shares: [(&str, f64, Set); 4] = [
+    let shares: [(&str, f64, Set); 5] = [
         ("gate.min_progress_frac", 1.0, |c, v| {
             c.gate.min_progress_frac = Some(v);
+        }),
+        ("gate.min_tracking_coverage_pct", 100.0, |c, v| {
+            c.gate.min_tracking_coverage_pct = Some(v);
         }),
         ("gate.min_watchdog_evaluated_frac", 1.0, |c, v| {
             c.gate.min_watchdog_evaluated_frac = Some(v);
