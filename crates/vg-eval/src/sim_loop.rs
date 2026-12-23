@@ -864,7 +864,8 @@ mod deviation_tests {
     use crate::scenarios::ScenarioId;
 
     /// Joint and camera clock errors act in the loop, the others in the cell. None of them
-    /// reaches the cell file, the assumed calibration or the encoder angles.
+    /// reaches the cell file, the assumed calibration or the encoder angles. The clock error is
+    /// seen only in the time stamp of a frame, as from a real camera.
     #[test]
     fn every_deviation_of_a_scenario_stays_on_the_true_side() {
         let nominal = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
@@ -909,7 +910,16 @@ mod deviation_tests {
                 WallClock::start(),
             )
         };
-        let (k, k_nominal) = (kernel(&cfg, &cell), kernel(&nominal, &cell_nominal));
+        let (mut k, mut k_nominal) = (kernel(&cfg, &cell), kernel(&nominal, &cell_nominal));
+
+        // The clocks: 20 ms and 50 ppm of the time, and exact without the deviation.
+        let t_sim = 2.0;
+        assert_eq!(k_nominal.capture_clock(t_sim).0, t_sim);
+        let stamp_error = k.capture_clock(t_sim).0 - t_sim;
+        assert!(
+            (stamp_error - (0.02 + 50e-6 * t_sim)).abs() < 1e-12,
+            "{stamp_error}"
+        );
 
         // What the controller may know.
         let known = |k: &LoopKernel<'_>| {
