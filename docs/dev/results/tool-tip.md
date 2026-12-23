@@ -51,16 +51,53 @@ With the limits of the presets, unchanged, at the seed of the preset:
 | Cell | Must pass | Named in advance |
 |---|---|---|
 | T10 | all 20 | |
-| T59 | 19 | `e3_multirate_occlusion_recovery` may fail: the point under the tip is 32 px from the border of the small image, which is 21 mm, and this part jumps by 21 mm and 12 deg |
+| T59 | 18 | `e3_multirate_occlusion_recovery` may fail, see below. `e4_photometric_metallic_glare` may fail, because it expects that the glare stops the run: the ring light sits around the camera, and 59 mm beside it the edge may be free of glare |
 | T90 | all 20 | |
-| M | 19 | `e2_hybrid_textured_ablation` may fail: the reference fails too (yaw 3.03 deg, limit 3.0) |
-| N | 17 | `e3_dynamic_constant_velocity` must fail as in its reference: the search window of 22 px is only 9 mm wide with this lens. `e6_prior_guided_acquisition_scaled` must be refused: its frozen contour belongs to the overhead camera of the built-in cell (H100). `e2_hybrid_textured_ablation` may fail: about half of the seeds miss its yaw limit with either robot |
+| M | 18 | `e2_hybrid_textured_ablation` may fail: the reference fails too (yaw 3.03 deg, limit 3.0). `e4_photometric_metallic_glare` may fail as in T59 |
+| N | 16 | `e3_dynamic_constant_velocity` must fail as in its reference: the search window of 22 px is only 9 mm wide with this lens. `e6_prior_guided_acquisition_scaled` must be refused: its frozen contour belongs to the overhead camera of the built-in cell (H100). `e2_hybrid_textured_ablation` may fail: about half of the seeds miss its yaw limit with either robot. `e4_photometric_metallic_glare` may fail as in T59 |
 
 In T59, 63 to 100 % of the tracker's window around the edge point is inside the image (calculated); elsewhere all of it.
 
-Four presets have no limit on the cross-track error (`e0_lost_observation_stop`, `e4_open_loop_baseline`, `e4_occlusion_hold_stop`, `e4_photometric_metallic_glare`), so a pass says little. For them the comparison with the reference counts.
+**What `e3_multirate_occlusion_recovery` needs with a camera beside the tool.** The wrist image has 320 x 240 px, 1.49 px/mm at the edge. With the camera 59 mm beside, the point under the tip is 32 px from the border, which is 21 mm. This part jumps by 21 mm and turns by 12 deg, which moves the edge by up to 34 mm, 51 px, and the search window has 22 px on each side. One of these is enough:
 
-The comparison is made for all presets and at all four seeds: a run that passes in the reference passes with the tool, except the presets named above. A cross-track RMS more than 0.2 mm, or a yaw RMS more than 1 deg, away from the reference is explained, also if the run passes.
+- the camera at most 31 mm beside the tool,
+- a tilt of about 10 deg towards the tool, so that its axis meets the tip,
+- a lens with a focal length of about 370 px instead of 520 px, or a sensor with more rows at the same scale,
+- the camera beside the tool in the direction of travel, along the long side of the image.
+
+### Bounds against the reference
+
+The limits of the presets go up to 7.5 mm, and four presets have none, so a pass alone says little. This comparison counts for all presets and at all four seeds. A run that passes in the reference passes with the tool, except the presets named above, and the RMS errors are **at most** this much larger than in the reference:
+
+| Runs | Cells | Cross-track (mm) | Yaw (deg) | Height (mm) |
+|---|---|---|---|---|
+| on a given path (`e1`, both `e2`, `e4_open_loop_baseline`) | T10, T59, T90 | 0.001 to T0, better or worse | 0.001 to T0 | 0.001 to T0 |
+| the same | M, N | 0.02 + lean | 0.05 + lean / 16 mm | 0.02 + lean |
+| on a measured edge | T10, T90 | 0.03 + lean | 0.05 + lean / 16 mm + 0.25 noise | 0.02 |
+| the same | T59 | 0.07 + lean | 0.05 + lean / 16 mm + 0.5 noise | 0.02 |
+| the same | M, N | 0.03 + lean | 0.05 + lean / 16 mm + 0.25 noise | 0.02 + lean |
+
+Where the numbers come from:
+
+- **Given path.** The camera does not take part, so its mount cannot show at all.
+- **Lean**: as for T0, from the reference of the same robot.
+- **Noise** is that of the edge angle from one image to the next in the reference: 0.05 to 0.5 deg, 0.9 deg in `e6_prior_guided_acquisition_scaled`, 2.1 deg in `e6_prior_guided_acquisition_moved`. Other images give other noise. The control loop (gain 4 per second, 30 images per second) lets about a quarter of it through. For the position that is less than 0.01 mm.
+- **T59, part of the window outside the image.** The angle is measured on 63 % of the length, so its noise doubles. The middle of the visible part is up to 15 mm from the tip, which adds 15 mm x 0.5 deg x 0.25 = 0.03 mm.
+- **Glare.** How it moves with the camera is not calculated. In `e4_specular_glare` the spots shine straight up with a width of 3 deg, so at 59 mm beside they are nearly gone and the run must not be worse.
+
+A camera beside the tool is worse by physics if the hand-eye calibration is wrong. The point under the tip is seen under an angle, and a wrong turn of the camera moves it. Among the presets only `e0_calibration_mismatch` has such an error, 3 mm along the camera's `Y` and 1.5 deg about its axis. With `l` for the distance beside, the steady cross-track error is `3 cos(1.5 deg) + l (1 - cos(1.5 deg))`:
+
+| Cell | Steady cross-track error (mm) | Steady yaw error (deg) |
+|---|---:|---:|
+| reference, T0 | 3.00 | 1.50 |
+| T10 | 3.00 | 1.50 |
+| T59 | 3.02 | 1.50 |
+| T90 | 0.08: the 3 mm lie along the travel, and 3 sin(1.5 deg) remains | 1.50 |
+| M, N | 3.04: the tilted camera also rises by 0.47 mm | 1.52 |
+
+each within 0.03 mm and 0.03 deg, as an amount, over the last second. The turn moves the point by 59 mm x 1.5 deg = 1.5 mm along the edge, where it does no harm.
+
+One more error is not in a preset and is run on its own, in place of the one of `e0_calibration_mismatch`: a hand-eye tilt of 0.5 deg about the direction of travel gives 350 mm x tan(0.5 deg) = 3.05 mm in T0, and in T59 with `atan(59 / 350) = 9.57 deg` 350 mm x (tan(10.07 deg) - tan(9.57 deg)) = 3.14 mm.
 
 ### 3. The score measures the true tip, the controller knows the stated one
 
@@ -77,7 +114,16 @@ The comparison is made for all presets and at all four seeds: a run that passes 
 
 each within 0.05 mm. The signs are worked out by hand: `+X` is the direction of travel and `+Z` points down, so `+Y` points to the right of the travel, and the cross-track error counts to the left. The closed part gets 0.1 mm for X and Y, because its edge is curved.
 
-- A turn of the true tip by 1 deg about its `Z` changes the mean yaw error by 1 deg within 0.02 deg, and the position by less than 0.05 mm.
+The angles, `roll, pitch, yaw` about the axes of the tip. The turn is about the tip itself:
+
+| Error of the tip | Yaw error (deg) | Position |
+|---|---:|---|
+| yaw +1 deg / -1 deg | -1 / +1: `+Z` points down, so a positive turn is clockwise seen from above, and the yaw error counts the other way | stays |
+| roll or pitch by 1 deg | 0 | stays |
+
+The yaw within 0.02 deg, the positions within 0.05 mm. **A contour run does not score the lean of the tool**: roll and pitch show nowhere, and the page of the results says so.
+
+A tool that is mounted with a tilt has both errors, because the tip then moves with the length of the tool. A tilt of 1 deg about the tool link's `X` moves the tip of a tool of 385 mm by `Y = -385 sin(1 deg) = -6.72 mm` and `Z = -385 (1 - cos(1 deg)) = -0.06 mm`. So `tool_error_mm_deg = [0, -6.72, -0.06, 1, 0, 0]` changes the cross-track error by +6.72 mm and the height by +0.06 mm on the straight edge, within 0.05 mm, and `[0, 0, 0, 1, 0, 0]` by nothing.
 
 ### 4. Without a tool nothing changes, except what is refused
 
