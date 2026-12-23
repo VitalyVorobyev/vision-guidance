@@ -204,10 +204,8 @@ impl ObjectFollowMode<'_> {
             .collect();
         self.detect_evidence = Some(ObjectDetectEvidence {
             candidates,
-            margin_misses: det
-                .runner_up_misses
-                .map(|m| m.saturating_sub(det.best_misses)),
-            min_margin_misses: self.spec.tracker.ambiguity_min_miss_gap,
+            choice_log10_odds: det.choice_log10_odds,
+            min_choice_log10_odds: self.spec.tracker.min_choice_log10_odds,
             ambiguous: det.ambiguous,
             hypotheses: det.hypotheses,
         });

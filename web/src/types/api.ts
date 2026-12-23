@@ -457,11 +457,11 @@ export interface ObjectDetectCandidate {
 export interface ObjectDetectEvidence {
   /** Up to four mutually distinct hypotheses, best first. Overlay label of rank k: `candidate_k`. */
   candidates: ObjectDetectCandidate[];
-  /** Runner-up misses minus best misses; absent without a distinct runner-up. */
-  margin_misses?: number | null;
-  /** Margin the detector needs to call a winner. */
-  min_margin_misses: number;
-  /** No winner: margin too small, or the best fit does not track cleanly. */
+  /** log10 of the odds of the best hypothesis against its closest rival. Absent without a rival. */
+  choice_log10_odds?: number | null;
+  /** What the odds must reach to call a winner. Absent in logs that hold a margin instead. */
+  min_choice_log10_odds?: number;
+  /** No winner: the odds are too low, or the image does not show the edges of the best hypothesis. */
   ambiguous: boolean;
   /** Chamfer hypotheses searched. */
   hypotheses: number;
@@ -1089,7 +1089,7 @@ export interface ObjectTrackerConfig {
   detect_refine_top: number;
   verify_spacing_px: number;
   verify_tolerance_px: number;
-  ambiguity_min_miss_gap: number;
+  min_choice_log10_odds: number;
 }
 
 /** SE(3) constant-velocity filter tuning (`vg_control::Se3FilterConfig`). */

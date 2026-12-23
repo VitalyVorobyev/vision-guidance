@@ -108,8 +108,8 @@ describe("G7 detection candidates", () => {
   } as unknown as FrameResponse;
   const ev = (ambiguous: boolean): ObjectDetectEvidence => ({
     candidates: [],
-    margin_misses: 3,
-    min_margin_misses: 6,
+    choice_log10_odds: 1,
+    min_choice_log10_odds: 3,
     ambiguous,
     hypotheses: 100,
   });

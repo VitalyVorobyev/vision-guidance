@@ -13,8 +13,8 @@
 //! * [`detect_object_pose`] is the cold start: an oriented chamfer search over `(x, y, yaw)`
 //!   on the task-known support plane, the best few hypotheses refined by the tracker, and an
 //!   explicit ambiguity verdict: every refined pose is re-checked with dense edge samples, and
-//!   the result is ambiguous unless the best distinct runner-up leaves clearly more model
-//!   edges unexplained.
+//!   the result is ambiguous unless the edges that tell the best pose from each other one are
+//!   there in the image and those of the other one are not.
 //! * A model with a measured tolerance ([`ObjectModel::tolerance_m`], mesh-derived models)
 //!   is not held to an exact-model fit: projected at the object's range, the tolerance is
 //!   added in quadrature to the `Degraded` residual threshold and to the verification
@@ -105,9 +105,9 @@ pub struct ObjectTrackerConfig {
     /// Detection: a model edge sample is explained when an image edge lies within this
     /// distance of it (px).
     pub verify_tolerance_px: f64,
-    /// Detection: the runner-up must miss at least this many more verification samples than
-    /// the best hypothesis, or the result is ambiguous.
-    pub ambiguity_min_miss_gap: usize,
+    /// Detection: log10 of the odds with which the best pose must beat every other one, or the
+    /// result is ambiguous.
+    pub min_choice_log10_odds: f64,
     /// Detection: drop the chamfer samples that the model hides from the camera at each yaw
     /// hypothesis (hidden-line removal at the search centre). Off by default (the wrist presets
     /// look down at the object, where the top-surface samples are all visible); the static
@@ -192,7 +192,7 @@ impl Default for ObjectTrackerConfig {
             detect_refine_top: 5,
             verify_spacing_px: 2.0,
             verify_tolerance_px: 1.5,
-            ambiguity_min_miss_gap: 6,
+            min_choice_log10_odds: 3.0,
             detect_hidden_lines: false,
         }
     }
@@ -313,7 +313,12 @@ pub struct ObjectDetectOutcome {
     pub best_misses: usize,
     /// The same count for the best distinct runner-up.
     pub runner_up_misses: Option<usize>,
-    /// Best and runner-up are too close to call.
+    /// log10 of the odds of the best pose against the distinct pose closest to it in support, from
+    /// the edges that tell the two apart. `None` without a distinct pose.
+    pub choice_log10_odds: Option<f64>,
+    /// The best pose does not track cleanly, does not beat every other one by
+    /// [`ObjectTrackerConfig::min_choice_log10_odds`], or the edges that set it apart are missing
+    /// in the image.
     pub ambiguous: bool,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,

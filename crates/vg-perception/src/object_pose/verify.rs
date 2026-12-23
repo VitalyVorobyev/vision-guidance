@@ -2,7 +2,9 @@
 //! re-checked with dense edge samples (without those a predicted occluder hides), ranked,
 //! and the ambiguity verdict.
 
-use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
+use std::collections::HashMap;
+
+use nalgebra::{Isometry3, UnitQuaternion, Vector3};
 use vg_core::{AssumedCalibration, CameraCalibration, ObjectModel, ObjectTrackState};
 use vision_metrology::Image;
 
@@ -19,17 +21,24 @@ use super::{
 };
 use crate::error::Result;
 
-/// Dense check of a solved pose: `(visible samples, samples without an image edge within
-/// `verify_tolerance_px`, samples inside the image that a predicted occluder of `mask` hides
-/// and that are therefore not checked)`.
-fn verify_misses_masked(
+/// A dense model-edge sample inside the image.
+#[derive(Clone, Copy)]
+struct EdgeSupport {
+    px: [f64; 2],
+    /// An image edge lies within `verify_tolerance_px`.
+    supported: bool,
+}
+
+/// Dense check of a solved pose: its visible samples in the image, and the number of samples in
+/// the image that a predicted occluder of `mask` hides and that are therefore not checked.
+fn edge_support(
     img: &Image<u8>,
     cam: &Cam,
     model: &ObjectModel,
     pose: &Isometry3<f64>,
     cfg: &ObjectTrackerConfig,
     mask: Option<&OcclusionMask>,
-) -> (usize, usize, usize) {
+) -> (Vec<EdgeSupport>, usize) {
     let dense = ObjectTrackerConfig {
         sample_spacing_px: cfg.verify_spacing_px,
         max_samples: 4000,
@@ -39,8 +48,7 @@ fn verify_misses_masked(
     let n_masked = masked.iter().filter(|&&u| cam.inside(u, 3.0)).count();
     let tol = ModelTolerance::of(model, cam.focal_px(), pose);
     let tolerance_px = widen(cfg.verify_tolerance_px, tol.px);
-    let mut misses = 0;
-    let mut n = 0;
+    let mut out = Vec::with_capacity(samples.len());
     for smp in &samples {
         let xc = pose.transform_vector(&smp.x_obj) + pose.translation.vector;
         let tc = pose.transform_vector(&smp.tangent_obj);
@@ -50,18 +58,56 @@ fn verify_misses_masked(
         if !cam.inside(u, 3.0) {
             continue;
         }
-        n += 1;
         let bright_c = smp.bright_obj.map(|b| pose.transform_vector(&b));
         let polarity = expected_polarity(cam, &xc, bright_c, u, normal);
         let cands = with_polarity(
             search_normal(img, u, normal, tolerance_px + 1.0, cfg.min_gradient),
             polarity,
         );
-        if !cands.iter().any(|c| c.0.abs() <= tolerance_px) {
-            misses += 1;
-        }
+        out.push(EdgeSupport {
+            px: u,
+            supported: cands.iter().any(|c| c.0.abs() <= tolerance_px),
+        });
     }
-    (n, misses, n_masked)
+    (out, n_masked)
+}
+
+/// Share of a right pose's edges that have support in the image, and the share that a wrong pose's
+/// edges have by chance. On renders of the three built-in parts the edges that set a right pose
+/// apart had 72 to 90 % (mean per part), those of its rivals 0 to 12 %, at most 27 %.
+const SUPPORT_IF_RIGHT: f64 = 0.7;
+const SUPPORT_BY_CHANCE: f64 = 0.25;
+/// Neighbouring samples gain and lose support together. The counts of the same renders scatter
+/// 1.6 to 5.7 times as much as those of independent samples would.
+const SAMPLES_PER_INDEPENDENT_ONE: f64 = 4.0;
+
+/// log10 of the odds that `pose` is there rather than not, from its edges that `other` does not
+/// have within `apart_px`. 0 if the two poses share all edges.
+fn log10_odds_apart(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) -> f64 {
+    let cell = |u: [f64; 2]| u.map(|x| (x / apart_px).floor() as i64);
+    let mut others = HashMap::<[i64; 2], Vec<[f64; 2]>>::new();
+    for s in other {
+        others.entry(cell(s.px)).or_default().push(s.px);
+    }
+    let shared = |u: [f64; 2]| {
+        let [i, j] = cell(u);
+        (i - 1..=i + 1).any(|i| {
+            (j - 1..=j + 1).any(|j| {
+                others.get(&[i, j]).is_some_and(|near| {
+                    near.iter()
+                        .any(|v| (u[0] - v[0]).hypot(u[1] - v[1]) <= apart_px)
+                })
+            })
+        })
+    };
+    let with = (SUPPORT_IF_RIGHT / SUPPORT_BY_CHANCE).log10();
+    let without = ((1.0 - SUPPORT_IF_RIGHT) / (1.0 - SUPPORT_BY_CHANCE)).log10();
+    let sum: f64 = pose
+        .iter()
+        .filter(|s| !shared(s.px))
+        .map(|s| if s.supported { with } else { without })
+        .sum();
+    sum / SAMPLES_PER_INDEPENDENT_ONE
 }
 
 /// `pose` turned about the model's `+Z` to the [`WEAK_YAW_TURN_REFINED`] yaws of the whole turn
@@ -230,9 +276,11 @@ pub(super) fn refine_and_verify(
     let track = |prior: &Isometry3<f64>, cfg: &ObjectTrackerConfig, passes: usize| {
         track_with_cam_masked(img, cam, model, prior, cfg, passes, mask)
     };
+    let support_of = |pose: &Isometry3<f64>| edge_support(img, cam, model, pose, cfg, mask);
     let misses_of = |pose: &Isometry3<f64>| -> usize {
-        let (n, misses, n_masked) = verify_misses_masked(img, cam, model, pose, cfg, mask);
-        masked_rank_misses(n, misses, n_masked)
+        let (support, n_masked) = support_of(pose);
+        let misses = support.iter().filter(|s| !s.supported).count();
+        masked_rank_misses(support.len(), misses, n_masked)
     };
     // A refinement the occluders leave blind cannot be verified: it is counted and dropped
     // before the (dense, costly) verification.
@@ -257,23 +305,27 @@ pub(super) fn refine_and_verify(
     // A near-symmetric model (the snowflake's six arms) must have every near-symmetric copy of
     // the best pose tested explicitly: only the small symmetry-breaking feature tells them
     // apart, and the chamfer top-k need not contain the right one.
-    if let vg_core::ObjectSymmetry::None {
-        near_cyclic: Some(n),
-    } = model.symmetry
-        && n > 1
+    let near_cyclic = match model.symmetry {
+        vg_core::ObjectSymmetry::None {
+            near_cyclic: Some(n),
+        } => n,
+        _ => 1,
+    };
+    let turn = |k: u32, n: u32| {
+        UnitQuaternion::from_axis_angle(
+            &Vector3::z_axis(),
+            std::f64::consts::TAU * f64::from(k) / f64::from(n),
+        )
+    };
+    if near_cyclic > 1
         && let Some((best, _)) = refined.first().cloned()
     {
         let tight = ObjectTrackerConfig {
             search_radius_px: cfg.refine_radius_px * 2.0,
             ..*cfg
         };
-        for k in 1..n {
-            let rot = UnitQuaternion::from_axis_angle(
-                &Vector3::z_axis(),
-                std::f64::consts::TAU * f64::from(k) / f64::from(n),
-            );
-            let prior =
-                best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
+        for k in 1..near_cyclic {
+            let prior = best.camera_se3_object * turn(k, near_cyclic);
             let out = track(&prior, &tight, 2);
             if out.occluded {
                 n_occluded += 1;
@@ -318,6 +370,7 @@ pub(super) fn refine_and_verify(
             runner_up_score: 0.0,
             best_misses: 0,
             runner_up_misses: None,
+            choice_log10_odds: None,
             ambiguous: false,
             hypotheses,
             refined: n_refined,
@@ -353,12 +406,38 @@ pub(super) fn refine_and_verify(
     let runner = refined.iter().skip(1).find(|(o, _)| distinct(o));
     let runner_up_score = runner.map_or(0.0, |(o, _)| o.score());
     let runner_up_misses = runner.map(|(_, m)| *m);
-    // Paired evidence: the hypotheses share most samples (and their misses), so the gap in
-    // unexplained edges is what separates them.
+    // The poses share most edges, and shared edges say nothing about which one is right. What
+    // counts are the edges only one of them has: those of the best pose must be there, and those
+    // of the other must not. Few such edges cannot give the odds, whatever they show. Closer than
+    // twice the tolerance, one image edge would support both.
+    let apart_px = 2.0
+        * widen(
+            cfg.verify_tolerance_px,
+            ModelTolerance::of(model, cam.focal_px(), &best.camera_se3_object).px,
+        );
+    let (best_support, _) = support_of(&best.camera_se3_object);
+    let mut is_there = true;
+    let mut choice_log10_odds: Option<f64> = None;
+    // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
+    // refined ones away.
+    let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
+    let others = refined
+        .iter()
+        .map(|(o, _)| o)
+        .filter(|o| distinct(o))
+        .map(|o| o.camera_se3_object);
+    for other in others.chain(copies) {
+        let (support, _) = support_of(&other);
+        let own = log10_odds_apart(&best_support, &support, apart_px);
+        let odds = own - log10_odds_apart(&support, &best_support, apart_px);
+        is_there &= own >= 0.0;
+        choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
+    }
     // A best fit that does not track cleanly (few inliers, high residual) sits in a local
     // minimum near the object: not a confident detection either.
     let ambiguous = best.state != ObjectTrackState::Tracked
-        || runner_up_misses.is_some_and(|rm| rm < best_misses + cfg.ambiguity_min_miss_gap);
+        || !is_there
+        || choice_log10_odds.is_some_and(|o| o < cfg.min_choice_log10_odds);
     best.state = ObjectTrackState::Detecting;
     ObjectDetectOutcome {
         best: Some(best),
@@ -366,6 +445,7 @@ pub(super) fn refine_and_verify(
         runner_up_score,
         best_misses,
         runner_up_misses,
+        choice_log10_odds,
         ambiguous,
         hypotheses,
         refined: n_refined,
@@ -438,6 +518,37 @@ mod tests {
         assert_eq!(masked_rank_misses(0, 0, 100), usize::MAX / 2);
         // The fewer samples a pose shows, the more each hidden one costs.
         assert!(masked_rank_misses(100, 0, 900) > masked_rank_misses(900, 0, 100));
+    }
+
+    /// `n` samples in a row 2 px apart, `supported` of them with an image edge.
+    fn row(y_px: f64, n: usize, supported: usize) -> Vec<EdgeSupport> {
+        (0..n)
+            .map(|i| EdgeSupport {
+                px: [2.0 * i as f64, y_px],
+                supported: i < supported,
+            })
+            .collect()
+    }
+
+    /// The odds come from the edges only one of two poses has, and grow with their number.
+    #[test]
+    fn only_edges_that_tell_two_poses_apart_give_odds() {
+        let odds = |a: &[EdgeSupport], b: &[EdgeSupport]| {
+            log10_odds_apart(a, b, 3.0) - log10_odds_apart(b, a, 3.0)
+        };
+        // A hundred supported edges in common, 2 px apart, say nothing.
+        assert_eq!(odds(&row(0.0, 100, 100), &row(2.0, 100, 100)), 0.0);
+        let with_tip = |tip_y: f64, n: usize, supported: usize| {
+            [row(0.0, 100, 100), row(tip_y, n, supported)].concat()
+        };
+        // 24 edges that are there against 24 that are not: enough. Half as many are not.
+        assert!(odds(&with_tip(50.0, 24, 24), &with_tip(90.0, 24, 0)) > 3.0);
+        assert!(odds(&with_tip(50.0, 12, 12), &with_tip(90.0, 12, 0)) < 3.0);
+        // Both there: no choice.
+        assert!(odds(&with_tip(50.0, 24, 16), &with_tip(90.0, 24, 16)).abs() < 1e-9);
+        // Edges that are mostly missing speak against their pose, whatever the other one shows.
+        assert!(log10_odds_apart(&row(0.0, 192, 29), &[], 3.0) < 0.0);
+        assert!(log10_odds_apart(&row(0.0, 192, 140), &[], 3.0) > 0.0);
     }
 
     #[test]

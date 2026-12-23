@@ -996,7 +996,6 @@ export default {
         "start_offset_mm_deg": [12.0,-8.0,25.0,6.0],
         "steady_after_lock_s": 2.0,
         "tracker": {
-          "ambiguity_min_miss_gap": 6,
           "covariance_scale": 4.0,
           "degraded_inlier_ratio": 0.6,
           "degraded_residual_px": 0.5,
@@ -1009,6 +1008,7 @@ export default {
           "iterations": 6,
           "lost_inlier_ratio": 0.35,
           "max_samples": 400,
+          "min_choice_log10_odds": 3.0,
           "min_gradient": 6.0,
           "min_samples": 40,
           "min_scale_px": 0.35,
@@ -1189,9 +1189,9 @@ export default {
                 "score": 92.2580947550354
               }
             ],
+            "choice_log10_odds": 102.37571207108914,
             "hypotheses": 10584,
-            "margin_misses": 452,
-            "min_margin_misses": 6
+            "min_choice_log10_odds": 3.0
           },
           "detection": true,
           "est_pos_err_mm": 0.20945084947532577,
@@ -1687,9 +1687,9 @@ export default {
                 "score": 56.13196928608683
               }
             ],
+            "choice_log10_odds": 18.24658176479476,
             "hypotheses": 10584,
-            "margin_misses": 118,
-            "min_margin_misses": 6
+            "min_choice_log10_odds": 3.0
           },
           "detection": true,
           "est_pos_err_mm": 0.20920213157426934,
@@ -1942,9 +1942,9 @@ export default {
                 "score": 60.28873986090833
               }
             ],
+            "choice_log10_odds": 109.80122267351504,
             "hypotheses": 10584,
-            "margin_misses": 545,
-            "min_margin_misses": 6
+            "min_choice_log10_odds": 3.0
           },
           "detection": true,
           "est_pos_err_mm": 0.18247464755582693,
