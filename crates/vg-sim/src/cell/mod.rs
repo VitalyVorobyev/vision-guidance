@@ -96,7 +96,8 @@ pub struct CellRoles {
     /// Stereo pair fixed to the world.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_stereo: Option<StereoRole>,
-    /// The laser that [`CellSpec::laser_plane`] describes. It is only drawn.
+    /// The laser that [`CellSpec::laser_plane`] describes. Guidance uses the plane; nothing draws
+    /// or reads this laser yet, so the simulator refuses a cell that has the role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub laser: Option<String>,
 }
@@ -679,8 +680,9 @@ impl Cell {
     /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
     ///   uncertainty of their lenses, for which there is one value;
     /// - the robot, its home pose, the arm capsules, the pedestal, or the uncertainty of the
-    ///   robot, of the external camera's pose or of the laser plane differ from the built-in cell: nothing
-    ///   reads these fields yet.
+    ///   robot, of the external camera's pose or of the laser plane differ from the built-in
+    ///   cell: nothing reads these fields yet;
+    /// - the scene has a laser, which nothing draws or reads yet.
     pub fn assumed_calibration(&self) -> Result<CalibrationSet> {
         support::check_supported(self).map_err(SimError::UnsupportedCell)?;
         let spec = &self.spec;
@@ -735,17 +737,17 @@ impl Cell {
         let missing = || unsupported("roles.external_camera", "there is no camera to replace");
         let table = &self.spec.roles.table;
         let (_, world_se3_table) = anchored_pose(&self.spec.scene, table).ok_or_else(missing)?;
-        let camera = cell
-            .spec
-            .scene
+        let scene = &mut cell.spec.scene;
+        let camera = scene
             .cameras
             .iter_mut()
             .find(|c| Some(&c.id) == self.spec.roles.external_camera.as_ref())
             .ok_or_else(missing)?;
-        camera.parent = FrameRef::world();
-        camera.parent_se3_self = world_se3_table * external.table_se3_camera;
         camera.params = external.params.clone();
         camera.resolution = external.resolution;
+        let id = camera.id.clone();
+        // On the mount of the first camera, which would otherwise carry nothing.
+        place(scene, &id, &(world_se3_table * external.table_se3_camera));
         cell.spec.validate()?;
         Ok(cell)
     }

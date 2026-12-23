@@ -179,20 +179,6 @@
         "resolution": [736, 552]
       }
     ],
-    "lasers": [
-      {
-        "id": "beam",
-        "parent": "head",
-        "parent_se3_self": {
-          "rotation": [0.0004740395040406347, 0.9527530360505537, 0.031600263369635055, 0.3020974196148829],
-          "translation": [0.17549476973943118, -0.009999200239920028, 0.11912370157917701]
-        },
-        "fan_half_angle": 0.3,
-        "fan_length": 0.5,
-        "wavelength_nm": 450.0,
-        "beam_waist_m": 0.0002
-      }
-    ],
     "description": "Every value that the simulator reads differs from the built-in cell"
   },
   "roles": {
@@ -201,8 +187,7 @@
     "wrist_camera": "wrist",
     "external_camera": "ceiling",
     "wrist_stereo": { "left": "wrist_left", "right": "wrist_right" },
-    "external_stereo": { "left": "ceiling_left", "right": "ceiling_right" },
-    "laser": "beam"
+    "external_stereo": { "left": "ceiling_left", "right": "ceiling_right" }
   },
   "laser_plane": { "normal": [-0.7998400479840055, 0.019996001199600138, -0.5998800359880041], "offset_m": 0.2 },
   "uncertainty": {

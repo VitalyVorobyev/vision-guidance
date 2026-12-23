@@ -192,8 +192,15 @@ fn the_true_scene_agrees_with_the_true_calibration() {
     check_true_scene(&Cell::new(spec, cell.robot().clone()).unwrap());
 }
 
-fn check_true_scene(cell: &Cell) {
-    let cell = Workcell::from_cell(cell, &every_deviation()).unwrap();
+fn check_true_scene(with_laser: &Cell) {
+    // The simulator does not run a cell with a laser in the scene, so the laser is checked in
+    // the scene alone.
+    let mut spec = with_laser.spec().clone();
+    spec.scene.lasers.clear();
+    spec.scene.frames.retain(|f| f.id != "bracket");
+    spec.roles.laser = None;
+    let cell = Cell::new(spec, with_laser.robot().clone()).unwrap();
+    let cell = Workcell::from_cell(&cell, &every_deviation()).unwrap();
     let truth = cell.true_calibration().inner();
     let poses = cell.resolve_true_poses(&Q);
     let tcp = poses.world_se3_tcp;
@@ -225,8 +232,9 @@ fn check_true_scene(cell: &Cell) {
         assert!(d.rotation.angle() < 1e-7, "{name}: {d}");
     }
 
-    // The drawn laser lies in the true light sheet and no longer in the assumed one.
-    let (_, tool_se3_laser) = anchored_pose(cell.scene(), "laser").unwrap();
+    // The laser lies in the true light sheet and no longer in the assumed one.
+    let scene = true_scene(with_laser.spec(), cell.assumed_calibration().inner(), truth);
+    let (_, tool_se3_laser) = anchored_pose(&scene, "laser").unwrap();
     let camera_se3_laser = truth.eye_in_hand.parent_se3_camera.inverse() * tool_se3_laser;
     let distance_mm = |plane: &LaserPlaneCalibration| {
         let normal = Vector3::from(plane.normal_cam);
@@ -660,7 +668,7 @@ fn the_laser_plane_must_be_usable() {
 }
 
 #[test]
-fn a_drawn_laser_must_agree_with_the_laser_plane() {
+fn a_laser_in_the_scene_must_agree_with_the_laser_plane() {
     let with = |change: fn(&mut LaserSpec)| {
         move |d: &mut Value| {
             let mut laser = laser_in_plane();
@@ -770,12 +778,11 @@ fn links_must_exist() {
         "no link `wrist_9_link`",
         set("/arm_capsules/1/to_link", json!("wrist_9_link")),
     );
-    rejects("scene.rigs[2]", "no link `hand`", |d| {
-        let mut extra = d["scene"]["rigs"][0].clone();
-        extra["id"] = json!("spare");
-        extra["parent"] = json!("ur5e/hand");
-        d["scene"]["rigs"].as_array_mut().unwrap().push(extra);
-    });
+    rejects(
+        "scene.rigs[0]",
+        "no link `hand`",
+        set("/scene/rigs/0/parent", json!("ur5e/hand")),
+    );
 }
 
 #[test]
@@ -1220,21 +1227,48 @@ fn a_value_that_nothing_reads_yet_is_refused_by_name() {
         *d = serde_json::from_str(&d.to_string().replace("\"ur5e", "\"arm")).unwrap();
     });
     assert_eq!(renamed[0].path, "scene.robots[0].id", "{renamed:?}");
+}
 
-    // Another robot with the same id and link names in the cell file.
-    let bench = Cell::ur5e_bench();
+/// Nothing draws or reads a laser in the scene, so its values must not be accepted in silence.
+#[test]
+fn a_laser_in_the_scene_is_refused_until_something_uses_it() {
+    let found = unsupported_by_the_simulator(|d| {
+        let mut laser = laser_in_plane();
+        laser.camera = Some("cam_ext".to_owned());
+        laser.power_w = Some(5.0);
+        d["scene"]["lasers"] = json!([laser]);
+        d["roles"]["laser"] = json!("laser");
+    });
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].path, "roles.laser");
+    assert!(found[0].message.contains("nothing draws"), "{found:?}");
+}
+
+/// Everything else that differs with another robot follows from it, so there is one message. It
+/// does not ask for the name `ur5e`: the file is right, and the simulator is what is missing.
+#[test]
+fn another_robot_is_refused_with_one_message() {
     let manifest = UR5E_MANIFEST_JSON.replacen("\"id\": \"ur5e\"", "\"id\": \"other\"", 1);
     assert_ne!(manifest, UR5E_MANIFEST_JSON);
     let manifest: RobotManifest = serde_json::from_str(&manifest).unwrap();
     let robot = RobotModel::from_urdf_str(UR5E_URDF, &manifest).unwrap();
-    let cell = Cell::new(bench.spec().clone(), robot).unwrap();
-    let error = Workcell::from_cell(&cell, &CellDeviations::default())
-        .err()
-        .unwrap();
-    assert!(
-        error.to_string().contains("scene.robots[0].manifest"),
-        "{error}"
-    );
+    let mut document: Value =
+        serde_json::from_str(&bench().to_string().replace("\"ur5e", "\"arm")).unwrap();
+    document["scene"]["robots"][0]["initial_q"][0] = json!(0.01);
+    document["arm_capsules"] = json!([]);
+    document["pedestal_size_m"] = json!([0.3, 0.3]);
+    let spec = CellSpec::from_json(&document.to_string()).unwrap();
+    let cell = Cell::new(spec, robot).unwrap();
+    let Err(SimError::UnsupportedCell(error)) =
+        Workcell::from_cell(&cell, &CellDeviations::default())
+    else {
+        panic!("not refused");
+    };
+    assert_eq!(error.issues.len(), 1, "{error}");
+    let found = &error.issues[0];
+    assert_eq!(found.path, "scene.robots[0]");
+    assert!(found.message.contains("another robot is valid"), "{found}");
+    assert!(!found.message.contains("must be"), "{found}");
 }
 
 /// No number takes the place of a `null`: the simulator says which one it needs.
@@ -1478,6 +1512,31 @@ fn every_camera_sees_the_centre_of_the_table() {
     );
 }
 
+/// The camera's own pose is only one of the causes, so the message names the others too.
+#[test]
+fn an_unseen_table_names_every_possible_cause() {
+    let table = "`table`";
+    let found = problems(set(
+        "/scene/frames/0/parent_se3_self/translation/0",
+        json!(3.0),
+    ));
+    let of = |path: &str| {
+        let issue = found.iter().find(|i| i.path == path);
+        &issue.unwrap_or_else(|| panic!("{path}: {found:?}")).message
+    };
+    let fixed = of("roles.external_camera");
+    assert!(
+        fixed.contains(table) && !fixed.contains("initial_q"),
+        "{fixed}"
+    );
+    let turned = problems(set("/scene/robots/0/initial_q/0", json!(2.0)));
+    let wrist = turned.iter().find(|i| i.path == "roles.wrist_camera");
+    let wrist = &wrist.expect("refused").message;
+    for cause in ["x, y, z, w", table, "initial_q"] {
+        assert!(wrist.contains(cause), "{wrist}");
+    }
+}
+
 #[test]
 fn a_misspelt_field_is_found_even_when_it_is_null() {
     for (at, path) in [
@@ -1534,9 +1593,37 @@ fn items_that_nothing_uses_are_rejected() {
     rejects("scene.lasers[0]", unused, |d| {
         d["scene"]["lasers"] = json!([laser_in_plane()]);
     });
+    rejects("scene.frames[1]", unused, |d| {
+        let frame = json!({"id": "spare", "parent": "world", "parent_se3_self": pose});
+        d["scene"]["frames"].as_array_mut().unwrap().push(frame);
+    });
+    rejects("scene.rigs[2]", unused, |d| {
+        let rig = json!({"id": "spare", "parent": "table", "parent_se3_self": pose});
+        d["scene"]["rigs"].as_array_mut().unwrap().push(rig);
+    });
     rejects("scene.robots[0].reflectance", unused, |d| {
         d["scene"]["robots"][0]["reflectance"] = json!(0.4);
     });
+}
+
+/// A frame that only carries another frame is used when a sensor or the table is at the end.
+#[test]
+fn a_chain_of_frames_is_used_as_a_whole() {
+    let identity = json!(Isometry3::<f64>::identity());
+    let chain = |d: &mut Value| {
+        for (id, parent) in [("post", "world"), ("arm", "post")] {
+            let frame = json!({"id": id, "parent": parent, "parent_se3_self": identity});
+            d["scene"]["frames"].as_array_mut().unwrap().push(frame);
+        }
+    };
+    let used = problems(|d| {
+        chain(d);
+        d["scene"]["cameras"][1]["parent"] = json!("arm");
+    });
+    assert!(used.is_empty(), "{used:?}");
+    let unused = problems(chain);
+    let paths: Vec<_> = unused.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, ["scene.frames[1]", "scene.frames[2]"]);
 }
 
 /// The renderer would replace each of these values by another one.
@@ -2030,10 +2117,22 @@ fn the_book_lists_every_field_of_the_format() {
     document["uncertainty"]["laser_plane"] =
         json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
     document["uncertainty"]["robot"] = robot_sigma();
-    let laser = &mut document["scene"]["lasers"][0];
-    laser["waist_distance_m"] = json!(0.3);
-    laser["power_w"] = json!(0.01);
-    laser["camera"] = json!("wrist");
+    document["scene"]["lasers"] = json!([{
+        "id": "beam",
+        "parent": "head",
+        "parent_se3_self": {
+            "rotation": [0.0004740395040406347, 0.9527530360505537, 0.031600263369635055, 0.3020974196148829],
+            "translation": [0.17549476973943118, -0.009999200239920028, 0.11912370157917701],
+        },
+        "fan_half_angle": 0.3,
+        "fan_length": 0.5,
+        "wavelength_nm": 450.0,
+        "beam_waist_m": 0.0002,
+        "waist_distance_m": 0.3,
+        "power_w": 0.01,
+        "camera": "wrist",
+    }]);
+    document["roles"]["laser"] = json!("beam");
     let spec = CellSpec::from_json(&document.to_string()).unwrap();
     let debug = format!("{spec:#?}");
     let absent: BTreeSet<&str> = debug
