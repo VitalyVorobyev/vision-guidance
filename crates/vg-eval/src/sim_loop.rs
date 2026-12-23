@@ -123,7 +123,8 @@ fn check_exact_robot(
     dof: usize,
 ) -> vg_core::Result<()> {
     assumed.robot_uncertainty.as_ref().map_or(Ok(()), |r| {
-        r.check_exact_against(&apply_joint_bias(&vec![0.0; dof], limits))
+        let error = apply_joint_bias(&vec![0.0; dof], limits);
+        r.check_exact_against(&error, limits.repeatability_std_rad)
     })
 }
 
@@ -863,6 +864,15 @@ mod tests {
         assert!(check(vec![0.0; 6]).is_err());
         assert!(check(vec![1e-3; 7]).is_err());
         check_exact_robot(cell.assumed_calibration().inner(), &limits, 6).unwrap();
+
+        // The noise that the cell states as zero.
+        assumed.robot_uncertainty = Some(RobotUncertainty::new(None, Some(0.0)).unwrap());
+        let noisy = ActuatorLimits {
+            repeatability_std_rad: 1.5e-4,
+            ..ActuatorLimits::default()
+        };
+        assert!(check_exact_robot(&assumed, &noisy, 6).is_err());
+        check_exact_robot(&assumed, &ActuatorLimits::default(), 6).unwrap();
     }
 
     #[test]
