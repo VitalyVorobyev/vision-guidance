@@ -32,9 +32,9 @@ const HEIGHT_PRIOR_M: f64 = 0.05;
 pub struct StereoPitchCheckConfig {
     /// Limit of the residual, in sigmas of an edge point in one image.
     ///
-    /// The residual averages over the edge points of a window, whose errors are correlated: they
-    /// are worth about 6 independent ones, so its sigma is √2/√6 = 0.58 of that of one point.
-    /// 2.3 is 4 sigma of the residual.
+    /// The residual averages over the edge points of a window, whose errors are correlated: 23 to
+    /// 32 points are worth an estimated 4.3 to 5.8 independent ones (ADR 0013), so its sigma is
+    /// `√2/√4.3` = 0.68 to 0.59 of that of one point, and 2.3 is 3.4 to 3.9 sigma of the residual.
     pub limit_sigmas: f64,
     /// Largest pitch error that may stay below the limit (deg). Where the edge direction hides
     /// more, the frame is not checked. 0.08° moves the tool by 1 mm at a distance of 0.35 m.
