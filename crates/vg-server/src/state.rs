@@ -359,6 +359,19 @@ impl AppState {
     }
 }
 
+/// What to tell the user about a saved log that was made in another cell than the built-in one,
+/// which is the only one the Studio draws and renders.
+#[must_use]
+pub fn foreign_cell_note(log: &ExperimentLog) -> Option<String> {
+    let (made_in, shown) = (log.cell.as_ref()?, vg_sim::Cell::built_in().id());
+    (made_in.content_hash != shown.content_hash).then(|| {
+        format!(
+            "made in the cell `{}` ({}); the views show the cell `{}` ({}) and may not fit",
+            made_in.name, made_in.content_hash, shown.name, shown.content_hash
+        )
+    })
+}
+
 /// Mean number of sim steps between consecutive captured frames (1 when fewer than two).
 pub(crate) fn capture_stride_steps(frames: &[CapturedEihFrame]) -> usize {
     match (frames.first(), frames.last()) {
