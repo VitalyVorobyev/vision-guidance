@@ -102,6 +102,8 @@ interface GuidanceState {
   partTiltPitchDeg: number;
   /** G1 and G7: false means "use the scenario's own seed" (it is not sent). */
   seedTouched: boolean;
+  /** The delay was set by the user. Otherwise a run has the latency of its scenario. */
+  delayTouched: boolean;
 
   setParams: (patch: Partial<GuidanceParamsPatch>) => void;
   selectScenario: (slug: string) => void;
@@ -490,7 +492,7 @@ function scenarioRequest(s: GuidanceState): RunRequest {
           seed: s.seed,
           disturbance_mm: s.disturbanceMm,
           disturbance_yaw_deg: s.disturbanceYawDeg,
-          delay_ms: s.delayMs,
+          ...(s.delayTouched ? { delay_ms: s.delayMs } : {}),
           dropout_enabled: s.dropoutEnabled,
           calib_mismatch_mm: s.calibMismatchMm,
           calib_mismatch_deg: s.calibMismatchDeg,
@@ -503,7 +505,7 @@ function scenarioRequest(s: GuidanceState): RunRequest {
           controller: s.controllerOverride,
           disturbance_mm: s.disturbanceMm,
           disturbance_yaw_deg: s.disturbanceYawDeg,
-          delay_ms: s.delayMs,
+          ...(s.delayTouched ? { delay_ms: s.delayMs } : {}),
           dropout_enabled: s.dropoutEnabled,
           calib_mismatch_mm: s.calibMismatchMm,
           calib_mismatch_deg: s.calibMismatchDeg,
@@ -598,6 +600,7 @@ function applyScenario(slug: string): void {
     partTiltRollDeg: 0,
     partTiltPitchDeg: 0,
     seedTouched: false,
+    delayTouched: false,
   }));
   // Lead with the camera that drives perception; the other one goes to the inset.
   get().setActiveCamera(primaryCamera(slug, meta?.tags));
@@ -673,13 +676,19 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   partTiltRollDeg: 0,
   partTiltPitchDeg: 0,
   seedTouched: false,
+  delayTouched: false,
 
   made: null,
   setParams: (patch) => {
     const cur = get() as unknown as Record<string, unknown>;
     const changed = Object.entries(patch).some(([k, v]) => cur[k] !== v);
     if (!changed) return;
-    set((s) => ({ ...s, ...patch, seedTouched: s.seedTouched || "seed" in patch }));
+    set((s) => ({
+      ...s,
+      ...patch,
+      seedTouched: s.seedTouched || "seed" in patch,
+      delayTouched: s.delayTouched || "delayMs" in patch,
+    }));
   },
 
   selectScenario: (slug) => {

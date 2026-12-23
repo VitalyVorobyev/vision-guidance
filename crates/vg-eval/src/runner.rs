@@ -687,7 +687,7 @@ pub fn run_sweep_with(
     let mut points = Vec::with_capacity(delays_ms.len());
     for &delay_ms in delays_ms {
         let mut cfg = base_cfg.clone();
-        cfg.timing.delay_s = delay_ms * 1e-3;
+        cfg.timing.set_delay(delay_ms * 1e-3);
         let mut cancel = cancel.clone();
         let opts = RunOptions::with_step_sink(&mut cancel);
         let log = run_scenario_with(Cell::built_in(), &cfg, opts)?;

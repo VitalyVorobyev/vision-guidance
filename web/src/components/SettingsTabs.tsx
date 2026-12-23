@@ -337,6 +337,7 @@ export function SetupTab() {
   const disturbanceMm = useGuidanceStore((s) => s.disturbanceMm);
   const disturbanceYawDeg = useGuidanceStore((s) => s.disturbanceYawDeg);
   const delayMs = useGuidanceStore((s) => s.delayMs);
+  const delayTouched = useGuidanceStore((s) => s.delayTouched);
   const dropoutEnabled = useGuidanceStore((s) => s.dropoutEnabled);
   const calibMismatchMm = useGuidanceStore((s) => s.calibMismatchMm);
   const calibMismatchDeg = useGuidanceStore((s) => s.calibMismatchDeg);
@@ -543,7 +544,7 @@ export function SetupTab() {
                   min={0}
                   max={150}
                   step={5}
-                  readout={`${delayMs.toFixed(0)} ms`}
+                  readout={delayTouched ? `${delayMs.toFixed(0)} ms` : "of the scenario"}
                   onValueChange={(v) => setParams({ delayMs: v })}
                 />
               </Field>
