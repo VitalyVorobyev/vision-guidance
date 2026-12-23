@@ -61,13 +61,13 @@ const SHOTS = [
     orbitDeg: 30,
     slow: [[0, 0.08], [0.49, 0.66]],
   },
-  // G7 cluttered table: survey frame with the classical search over the whole image, the
-  // brighter twin gets locked on and followed (the verdict chip says "wrong part"). Built-in
-  // parts only. Slowed over the survey and its hold.
+  // G7 cluttered table: survey frame with labelled proposals, then the target and not its
+  // brighter twin is followed (the verdict chip says "right part"). Built-in parts only.
+  // Slowed over the survey and its hold.
   {
     id: "g7_clutter",
     kind: "clip",
-    query: "scenario=g7_clutter_classical",
+    query: "scenario=g7_clutter_proposals",
     from: 0,
     to: 1,
     frames: 112,

@@ -19,9 +19,9 @@ It is a platform for comparing classical computer vision, learned perception and
 
 *G7 · tier B · seed 771: follow a moving 3D workpiece. The solid part is the true pose, the cyan edges the tracker's estimate.*
 
-![G7 on a cluttered table: the robot surveys from above, the classical search covers the whole image, locks onto the brighter twin of the dome fixture and follows the wrong part; the pink outline marks the true target](docs/media/g7_clutter.webp)
+![G7 on a cluttered table: the robot surveys from above, labelled proposals mark the parts, and it approaches and follows the dome fixture and not its brighter twin](docs/media/g7_clutter.webp)
 
-*G7 · tier B · seed 776: which part is the target? A CAD-edge search cannot tell a part from a same-geometry twin with a brighter finish; simulated proposals (a stand-in for a model) pick the right one.*
+*G7 · tier B · seed 776: which part is the target? A CAD-edge search cannot tell a part from a same-geometry twin with a brighter finish, so without help the robot does not start. Here simulated proposals (a stand-in for a model) name the right one.*
 
 Each clip is a deterministic run replayed in the Studio's presentation mode. The inset is the image perception processed, at the playhead.
 
