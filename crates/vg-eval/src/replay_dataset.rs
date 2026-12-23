@@ -456,10 +456,10 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
         manifest.dataset_id,
         manifest.fidelity,
         0,
+        cell.id()?,
         serde_json::to_value(manifest.contour_control)?,
         steps,
         summary,
-        Vec::new(),
     ))
 }
 

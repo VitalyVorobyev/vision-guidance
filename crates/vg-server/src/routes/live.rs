@@ -203,6 +203,7 @@ fn skeleton(
         fidelity: cfg.fidelity,
         seed: cfg.seed,
         upstream_pins: String::new(),
+        cell: Some(vg_sim::Cell::built_in().id().map_err(ApiError::internal)?),
         config: serde_json::to_value(cfg).map_err(ApiError::internal)?,
         steps: Vec::new(),
         summary: empty_summary(),

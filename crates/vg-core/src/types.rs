@@ -6,6 +6,8 @@ use etendue_core::calibration::CameraParams;
 use nalgebra::{Isometry3, Matrix6, Point2};
 use serde::{Deserialize, Serialize};
 
+use crate::cell_id::CellId;
+
 /// Evidence fidelity tier attached to every run and metric table entry.
 ///
 /// The five tiers are defined in `docs/dev/adr/0008-fidelity-vocabulary.md`. Closed-loop
@@ -1307,6 +1309,10 @@ pub struct ExperimentLog {
     pub seed: u64,
     /// Pinned upstream revision metadata.
     pub upstream_pins: String,
+    /// The cell of the run. With `config` and `seed` it says everything a run depends on. Absent
+    /// in logs of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<CellId>,
     /// Serialized scenario configuration JSON.
     pub config: serde_json::Value,
     /// Ordered per-step records.
@@ -1369,6 +1375,10 @@ mod tests {
             fidelity: FidelityTier::Analytical,
             seed: 7,
             upstream_pins: "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c".to_owned(),
+            cell: Some(CellId {
+                name: "test-cell".to_owned(),
+                content_hash: "0123456789abcdef".to_owned(),
+            }),
             config: serde_json::json!({"dt_s": 0.01}),
             steps: vec![StepRecord {
                 step: 0,
