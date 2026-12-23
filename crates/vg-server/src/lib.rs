@@ -182,7 +182,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         ))
         .layer(TraceLayer::new_for_http());
 
-    if let Some(dir) = static_dir {
+    let app = if let Some(dir) = static_dir {
         let index = dir.join("index.html");
         let page = Router::new()
             .fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)))
@@ -193,5 +193,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         api.fallback_service(page)
     } else {
         api
-    }
+    };
+    app.layer(axum::middleware::map_response(
+        guard::content_security_policy,
+    ))
 }

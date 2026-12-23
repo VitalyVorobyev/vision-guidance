@@ -1431,6 +1431,43 @@ async fn the_page_answers_only_to_allowed_hosts() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The page, its files and the API: also a refusal, and an address that has no file.
+#[tokio::test]
+async fn every_answer_lets_a_page_load_only_from_this_server() {
+    let dir = std::env::temp_dir().join(format!("vg-policy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "page").unwrap();
+    let app = build_router(AppState::new(), Some(dir.clone()));
+    for (uri, host) in [
+        ("/", "localhost"),
+        ("/no-such-page", "localhost"),
+        ("/api/health", "localhost"),
+        ("/api/cells/none/0/robot/assets/x.glb", "localhost"),
+        ("/", "rebound.example"),
+    ] {
+        let request = Request::builder().uri(uri).header("host", host);
+        let request = request.body(Body::empty()).unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        let policy = answer.headers()["content-security-policy"]
+            .to_str()
+            .unwrap();
+        for directive in policy.split("; ") {
+            let mut words = directive.split(' ');
+            let name = words.next().unwrap();
+            for source in words {
+                let inline_style = name == "style-src" && source == "'unsafe-inline'";
+                let own = ["'none'", "'self'", "data:", "blob:"].contains(&source);
+                assert!(own || inline_style, "{uri}: {directive}");
+            }
+        }
+        assert!(
+            policy.starts_with("default-src 'none'; script-src 'self';"),
+            "{policy}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[tokio::test]
 async fn a_configuration_cannot_name_a_file_outside_assets() {
     let app = build_router(AppState::new(), None);
