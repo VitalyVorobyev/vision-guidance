@@ -134,6 +134,50 @@ fn the_tip_follows_the_edge_wherever_the_camera_is() {
     }
 }
 
+/// The robot program does not know that the wrist camera is not where the calibration says. So the
+/// run starts with the tip at the edge and with the camera beside its place, in both runners. An
+/// error of the tool itself puts the true tip beside the edge.
+#[test]
+fn a_run_starts_with_the_stated_tip_at_the_edge() {
+    let cell = with_tool("tip-start", 0.0, 0.385);
+    let start = |cfg: &ScenarioConfig| {
+        let log = run(&cell, cfg);
+        let first = &log.steps[0];
+        let mount = first.true_world_se3_tcp.inverse() * first.true_world_se3_cam;
+        let link_se3_cam = cell.assumed_calibration().expect("calibrated");
+        let link_se3_cam = link_se3_cam.eye_in_hand.parent_se3_camera;
+        let off = link_se3_cam.inverse() * mount;
+        let errors = [
+            first.error.cross_track_mm.expect("a contour run"),
+            first.error.standoff_mm.expect("a contour run"),
+            first.error.yaw_deg.expect("a contour run"),
+            first.laser.normal_err_deg.expect("a run with a tool"),
+        ];
+        (
+            errors,
+            1e3 * off.translation.vector.norm(),
+            off.rotation.angle().to_degrees(),
+        )
+    };
+    for id in [ScenarioId::E0CalibrationMismatch, CONTOUR] {
+        let mut cfg = preset_in(&cell, id);
+        cfg.duration_s = 0.1;
+        cfg.calibration_mismatch.eih_dy_mm = 3.0;
+        cfg.calibration_mismatch.eih_dyaw_deg = 1.5;
+        let (errors, camera_mm, camera_deg) = start(&cfg);
+        assert!((camera_mm - 3.0).abs() < 1e-6, "{camera_mm}");
+        assert!((camera_deg - 1.5).abs() < 1e-6, "{camera_deg}");
+        // The path of the image run is measured, that of the other one is given.
+        for (error, within) in errors.into_iter().zip([0.1, 0.01, 0.5, 0.01]) {
+            assert!(error.abs() < within, "{}: {errors:?}", id.slug());
+        }
+        cfg.tool_error_mm_deg = Some([0.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
+        let (wrong, ..) = start(&cfg);
+        let moved = wrong[0] - errors[0];
+        assert!((moved + 2.0).abs() < 0.05, "{}: {moved}", id.slug());
+    }
+}
+
 /// A tool turned about its own axis turns the arm and stays on the edge.
 #[test]
 fn a_turned_tool_turns_the_arm() {
