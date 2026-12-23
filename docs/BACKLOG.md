@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H85, C38, F69.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H85, C39, F70.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -30,6 +30,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
+| C38 | Make the WebAssembly demo module smaller; it is 9 kB below its limit. | ci |  | [#252](https://github.com/VitalyVorobyev/vision-guidance/issues/252) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
 
@@ -40,7 +41,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
-| F54 | Run any cell that a file can describe ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 2 to 4). The format, its check and the built-in cell exist. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). Every runner takes a cell file. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F69 | Load a cell file in the Studio. | studio |  | [#251](https://github.com/VitalyVorobyev/vision-guidance/issues/251) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |

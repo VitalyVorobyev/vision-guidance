@@ -10,6 +10,9 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Any robot in a cell file (`F54`, step 2).** `vg-cli run <scenario> --cell <file>` runs a scenario in another cell: robot, home position, arm capsules, pedestal, tool link and names come from the file. A run says which values of the file it does not use, and refuses a start pose outside the joint limits. `export-config` takes `--cell`. Only the UR5e has been measured so far, and the Studio draws the built-in cell only.
+- **Run logs name their cell** and a hash of its content. The hash does not depend on folder, layout or number format. Older logs still open.
+- **`vg-sim` and `vg-eval` API (breaking):** the runners take a `Cell` first; `Workcell::new*` and the UR5e constants are removed.
 - **Unused code removed (`C37`):** the `/diagnose` route of the ML sidecar, `scripts/rsi_loop.py`, and `render_laser_stripe_image` and `true_groove_area_mm2` in `vg-sim`.
 - **Calibration errors have names and correlations (`F51`, step 1).** The full covariance of a hand-eye export and the robot's own error can be read and propagated to what a camera measures. A parameter without a known uncertainty is an error unless `uncertainty.assumed_exact` in the cell file names it, and every result repeats that name. No controller uses it yet, so no result changes. `real-eval` also reports the NEES with the full robot covariance.
 - **Cell files (`F54`, step 1).** Robot, cameras, laser plane, table and calibration uncertainty of a cell come from one checked JSON file (`vg-cell/1`); the built-in cell is `assets/cells/ur5e-bench.json`, and the book explains every field. Nothing is guessed or ignored: what the simulator cannot use yet, such as another robot, is refused by name.
