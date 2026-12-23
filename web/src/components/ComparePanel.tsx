@@ -1,3 +1,4 @@
+import { verdictText } from "../lib/runModel";
 import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
@@ -249,11 +250,11 @@ export function ComparePanel() {
               },
               {
                 label: "Baseline Verdict",
-                value: compareData.baseline.log.summary.success ? "PASS" : "FAIL",
+                value: verdictText(compareData.baseline.log.summary),
               },
               {
                 label: "Candidate Verdict",
-                value: compareData.candidate.log.summary.success ? "PASS" : "FAIL",
+                value: verdictText(compareData.candidate.log.summary),
               },
               {
                 label: "Wall Time",

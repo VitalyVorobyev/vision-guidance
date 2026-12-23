@@ -1,7 +1,7 @@
 import { Badge, Button, ThemeToggle, Tooltip } from "@vitavision/ui";
 import { Play, Radio, RefreshCw, RotateCw, Square } from "lucide-react";
 import { familyFlags, scenarioFamily } from "../lib/runFamily";
-import { scenarioMeta } from "../lib/runModel";
+import { scenarioMeta, verdictText } from "../lib/runModel";
 import { useCellStore, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT } from "../lib/stale";
@@ -137,7 +137,7 @@ export function Toolbar() {
           <span className="inline-flex shrink-0 whitespace-nowrap max-lg:hidden">
             {/* The scenario beside it is the chosen one, which may not be that of the run. */}
             <Badge tone={stale ? "neutral" : summary.success ? "normal" : "defect"}>
-              {stale ? "Previous run" : "Gate"} {summary.success ? "passed" : "failed"}
+              {stale ? "Previous run" : "Gate"} {verdictText(summary)}
             </Badge>
           </span>
         )}

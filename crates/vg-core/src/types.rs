@@ -1282,8 +1282,8 @@ pub struct RunSummary {
     /// Length of the way that the tool moved after the observation was taken away (mm). Absent when the controller did not stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_travel_mm: Option<f64>,
-    /// Why neither the time of the stop nor the path before it was judged, for a run that has to
-    /// stop because of lost observations.
+    /// What was not judged of a run that has to stop because of lost observations, and why: the
+    /// time of the stop, or also the path before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_not_judged: Option<String>,
     /// Not scored: how far the tool would miss a goal given in coordinates of the part (mm),

@@ -59,8 +59,15 @@ pub fn print_summary(log: &ExperimentLog) {
         s.total_steps,
         s.total_sim_time_s,
         s.total_wall_time_ms,
-        s.success
+        if s.success && s.stop_not_judged.is_some() {
+            "true (passed, time of the stop not judged)".to_owned()
+        } else {
+            s.success.to_string()
+        }
     );
+    if let Some(why) = &s.stop_not_judged {
+        println!("  {why}");
+    }
     if let Some(cell) = &log.cell {
         println!("  cell={} hash={}", cell.name, cell.content_hash);
     }
