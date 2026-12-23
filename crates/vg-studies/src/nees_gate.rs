@@ -1,11 +1,16 @@
 //! Does the reported covariance of a part's pose match the error? The statistical checks N1 to
-//! N6 of `docs/dev/adr/0021-constant-calibration-error.md`.
+//! N6 and N9 of `docs/dev/adr/0021-constant-calibration-error.md`.
 //!
 //! Every run hides errors of the hand-eye and the joints (or of the static camera) that are
 //! drawn from the covariance its cell declares. The normalised error (NEES) is scored on the
 //! covariance the follower reports: the filter's plus, where it reports one, that of the
 //! constant errors. A follower that reports only the filter's covariance is scored on that
 //! alone; the checks that change the declared sigma then have no value.
+//!
+//! Scored is the estimate at the first control step that uses a camera frame, once per frame.
+//!
+//! A large declared covariance also covers an error that nobody declared. N9 therefore takes the
+//! drawn error out of the measured one and scores what is left on the filter's covariance alone.
 //!
 //! The limits, seeds and run counts are those of the ADR and are not options.
 
@@ -16,7 +21,6 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail, ensure};
 use nalgebra::{DMatrix, DVector, Isometry3, Matrix3, Matrix6, UnitQuaternion, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
-use vg_core::calibration_covariance::POSE_AXES;
 use vg_core::{
     CalibrationCovariance, DeterministicRng, RobotError, RobotUncertainty, WorkpieceLibrary,
     perturb_right,
@@ -29,12 +33,16 @@ use crate::scene_draw::{
 };
 use crate::static_camera_study::{StaticStudyConfig, run_static_camera_study};
 
+/// Order of the pose parameters.
+const POSE_AXES: [&str; 6] = ["rx", "ry", "rz", "tx", "ty", "tz"];
 /// Accepted 95 % interval of the mean position NEES (ideal 3).
 const POSITION_NEES: [f64; 2] = [1.2, 5.0];
 /// Upper limit of the 95 % interval of the mean 6-value NEES (ideal 6).
 const POSE_NEES_MAX: f64 = 7.0;
 /// Runs per cell.
 const RUNS: usize = 60;
+/// Runs of the cell of N5, whose 6-value score is expected closest to its limit.
+const N5_RUNS: usize = 120;
 /// Runs per cell of the pilot.
 const PILOT_RUNS: usize = 3;
 /// Stride between the seeds of a cell. The static camera uses consecutive seeds.
@@ -43,8 +51,8 @@ const SEED_STRIDE: u64 = 7919;
 const RESAMPLES: usize = 10_000;
 /// Stream salt of the drawn errors.
 const ERROR_SALT: u64 = 0x5CE2_0003;
-/// Joint repeatability of the cells with latency and lag (rad).
-const REPEATABILITY_RAD: f64 = 1.5e-4;
+/// Joint noise of the cells with latency and lag (rad).
+const JOINT_NOISE_RAD: f64 = 1.5e-4;
 
 /// The seeds of a pass over all cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,9 +102,10 @@ impl SeedSet {
         }
     }
 
-    const fn runs(self) -> usize {
-        match self {
-            Self::Pilot => PILOT_RUNS,
+    const fn runs(self, gate: Gate) -> usize {
+        match (self, gate) {
+            (Self::Pilot, _) => PILOT_RUNS,
+            (_, Gate::N5) => N5_RUNS,
             _ => RUNS,
         }
     }
@@ -171,9 +180,10 @@ struct Cell {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gate {
-    /// Ideal timing; also scored with half and double sigma (N3).
+    /// Ideal timing; also scored with half and double sigma (N3). It, N4 and N5 are also scored
+    /// without the drawn error (N9).
     N1,
-    /// Latency, servo lag and joint repeatability.
+    /// Latency, servo lag and joint noise.
     N2,
     N4,
     N5,
@@ -221,30 +231,38 @@ const CELLS: [Cell; 11] = [
     ),
 ];
 
-/// Sigmas under which a run is scored. The run itself does not depend on them.
+/// Which error of a run is scored, on which covariance. The run itself does not depend on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sigmas {
+enum Score {
+    /// The whole error, on everything the follower reports.
     Declared,
+    /// The same with half the sigma of the constant errors.
     Half,
+    /// The same with double their sigma.
     Double,
-    /// The declared sigmas without their correlations.
+    /// The same with their correlations dropped.
     Uncorrelated,
+    /// The error without the part that the camera's wrong pose causes, on the filter's
+    /// covariance alone.
+    Rest,
 }
 
-impl Sigmas {
-    /// The covariance reported with these sigmas; `None` where the follower does not report
-    /// what is needed for it.
-    fn covariance(self, e: &ScoredEstimate) -> Option<Matrix6<f64>> {
+impl Score {
+    /// The error and its covariance; `None` where the run does not report what is needed.
+    fn of(self, e: &ScoredEstimate) -> Option<(Vector6<f64>, Matrix6<f64>)> {
+        if self == Self::Rest {
+            return Some((e.error - e.camera_error?, e.filter_covariance));
+        }
         let Some(constant) = e.constant_covariance else {
-            return (self == Self::Declared).then_some(e.filter_covariance);
+            return (self == Self::Declared).then_some((e.error, e.filter_covariance));
         };
         let scale = match self {
             Self::Declared => 1.0,
             Self::Half => 0.25,
             Self::Double => 4.0,
-            Self::Uncorrelated => return None,
+            Self::Uncorrelated | Self::Rest => return None,
         };
-        Some(e.filter_covariance + constant * scale)
+        Some((e.error, e.filter_covariance + constant * scale))
     }
 }
 
@@ -258,14 +276,14 @@ pub struct MeanNees {
     pub pose: Option<f64>,
 }
 
-fn mean_nees(estimates: &[ScoredEstimate], sigmas: Sigmas) -> Option<MeanNees> {
+fn mean_nees(estimates: &[ScoredEstimate], score: Score) -> Option<MeanNees> {
     let mut sum = [0.0; 2];
     for e in estimates {
-        let c = sigmas.covariance(e)?;
+        let (error, c) = score.of(e)?;
         let position: Matrix3<f64> = c.fixed_view::<3, 3>(0, 0).into_owned();
-        let p: Vector3<f64> = e.error.fixed_rows::<3>(0).into_owned();
+        let p: Vector3<f64> = error.fixed_rows::<3>(0).into_owned();
         sum[0] += p.dot(&(position.try_inverse()? * p));
-        sum[1] += e.error.dot(&(c.try_inverse()? * e.error));
+        sum[1] += error.dot(&(c.try_inverse()? * error));
     }
     let n = estimates.len() as f64;
     let mean = sum.map(|s| s / n);
@@ -288,6 +306,8 @@ pub struct NeesRun {
     pub nees_half_sigma: Option<MeanNees>,
     /// With double the declared sigma of the constant errors.
     pub nees_double_sigma: Option<MeanNees>,
+    /// Without the drawn error, on the filter's covariance alone. `None` for the static camera.
+    pub nees_rest: Option<MeanNees>,
     /// Gates of the scenario that failed. With the drawn errors they are expected to.
     pub scenario_failures: Vec<String>,
     /// Wall time (s). Not reproducible: left out of the JSON.
@@ -296,12 +316,13 @@ pub struct NeesRun {
 }
 
 impl NeesRun {
-    fn scored(&self, sigmas: Sigmas) -> Option<MeanNees> {
-        match sigmas {
-            Sigmas::Declared => self.nees,
-            Sigmas::Half => self.nees_half_sigma,
-            Sigmas::Double => self.nees_double_sigma,
-            Sigmas::Uncorrelated => None,
+    fn scored(&self, score: Score) -> Option<MeanNees> {
+        match score {
+            Score::Declared => self.nees,
+            Score::Half => self.nees_half_sigma,
+            Score::Double => self.nees_double_sigma,
+            Score::Uncorrelated => None,
+            Score::Rest => self.nees_rest,
         }
     }
 }
@@ -418,8 +439,8 @@ impl Declared {
             }
             Errors::StaticCamera => bail!("the static camera draws its error in its own study"),
         };
-        let repeatability = if cell.gate == Gate::N2 {
-            REPEATABILITY_RAD
+        let joint_noise = if cell.gate == Gate::N2 {
+            JOINT_NOISE_RAD
         } else {
             0.0
         };
@@ -429,7 +450,7 @@ impl Declared {
                 Some(RobotError::Joints {
                     sigma_rad: vec![joint_rad; 6],
                 }),
-                Some(repeatability),
+                Some(joint_noise),
             )?,
         })
     }
@@ -441,7 +462,7 @@ impl Declared {
             bail!("the study declares joint errors");
         };
         cfg.actuator.joint_bias_rad = sigma_rad.iter().map(|s| s * rng.normal(0.0, 1.0)).collect();
-        cfg.actuator.repeatability_std_rad = self.robot.repeatability_rad().unwrap_or(0.0);
+        cfg.actuator.repeatability_std_rad = self.robot.joint_noise_sigma_rad().unwrap_or(0.0);
         cfg.calibration_mismatch = hand_eye_error(&draw_from(&self.hand_eye, &mut rng)?);
         Ok(())
     }
@@ -532,6 +553,7 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
             nees,
             nees_half_sigma: None,
             nees_double_sigma: None,
+            nees_rest: None,
             scenario_failures: t.failure_reasons.clone(),
             wall_s: start.elapsed().as_secs_f64(),
         };
@@ -545,9 +567,10 @@ fn run_one(cell: &Cell, seed: u64, render_threads: usize) -> Result<(NeesRun, Op
     let run = NeesRun {
         seed,
         frames: out.estimates.len(),
-        nees: mean_nees(&out.estimates, Sigmas::Declared),
-        nees_half_sigma: mean_nees(&out.estimates, Sigmas::Half),
-        nees_double_sigma: mean_nees(&out.estimates, Sigmas::Double),
+        nees: mean_nees(&out.estimates, Score::Declared),
+        nees_half_sigma: mean_nees(&out.estimates, Score::Half),
+        nees_double_sigma: mean_nees(&out.estimates, Score::Double),
+        nees_rest: mean_nees(&out.estimates, Score::Rest),
         scenario_failures: out.report.failure_reasons,
         wall_s: start.elapsed().as_secs_f64(),
     };
@@ -571,7 +594,7 @@ pub fn run_nees_gate(seeds: SeedSet, threads: usize) -> Result<NeesGateReport> {
     let jobs: Vec<(usize, u64)> = CELLS
         .iter()
         .enumerate()
-        .flat_map(|(i, c)| (0..seeds.runs()).map(move |k| (i, seeds.seed(c.scene, k))))
+        .flat_map(|(i, c)| (0..seeds.runs(c.gate)).map(move |k| (i, seeds.seed(c.scene, k))))
         .collect();
     let render_threads = usize::from(threads > 1);
     let next = AtomicUsize::new(0);
@@ -590,7 +613,7 @@ pub fn run_nees_gate(seeds: SeedSet, threads: usize) -> Result<NeesGateReport> {
         .iter()
         .map(|c| NeesCell {
             name: c.name.to_owned(),
-            runs: Vec::with_capacity(seeds.runs()),
+            runs: Vec::with_capacity(seeds.runs(c.gate)),
         })
         .collect();
     let mut reports_constant_errors = false;
@@ -655,57 +678,67 @@ impl Accepted {
 /// A check on a cell, with the mean a linear model of the filter expects: for a follower that
 /// reports only the filter's covariance, and for one that also reports that of the constant
 /// errors.
-struct Check(&'static str, Sigmas, Accepted, [&'static str; 2]);
+struct Check(&'static str, Score, Accepted, [&'static str; 2]);
 
 fn checks_of(cell: &Cell) -> Vec<Check> {
     use Accepted::{PoseUpper, Position, PositionOutside, PositionUpper};
-    use Sigmas::{Declared, Double, Half, Uncorrelated};
+    use Score::{Declared, Double, Half, Rest, Uncorrelated};
     let kuka = cell.name.starts_with("KUKA");
     let dome = cell.scene == Scene::Dome;
-    match cell.gate {
+    let mut checks = match cell.gate {
         Gate::N1 => {
             let expected = match (kuka, dome) {
-                (true, true) => ["5.1", "2.5"],
-                (true, false) => ["3.9", "2.5"],
-                (false, true) => ["54", "2.9"],
-                (false, false) => ["44", "2.9"],
+                (true, true) => ["7.0", "2.8"],
+                (true, false) => ["6.5", "2.8"],
+                (false, true) => ["74", "3.0"],
+                (false, false) => ["67", "3.0"],
             };
             vec![
                 Check("N1", Declared, Position, expected),
-                Check("N3", Half, PositionOutside, ["–", "6.5 to 11"]),
-                Check("N3", Double, PositionOutside, ["–", "0.7"]),
+                Check("N3", Half, PositionOutside, ["–", "8.6 to 12"]),
+                Check("N3", Double, PositionOutside, ["–", "0.75"]),
             ]
         }
         Gate::N2 => {
             let expected = match (kuka, dome) {
-                (true, true) => ["1.8", "1.6"],
-                (true, false) => ["1.5", "1.6"],
-                (false, true) => ["19", "2.8"],
-                (false, false) => ["16", "2.8"],
+                (true, true) => ["2.4", "2.0"],
+                (true, false) => ["2.3", "2.1"],
+                (false, true) => ["25", "2.9"],
+                (false, false) => ["23", "2.9"],
             };
-            vec![Check("N2", Declared, PositionUpper, expected)]
+            vec![Check("N2", Declared, Position, expected)]
         }
         Gate::N4 => vec![
-            Check("N4", Declared, Position, ["19", "2.7"]),
-            Check("N4", Declared, PoseUpper, ["30", "4.0"]),
+            Check("N4", Declared, Position, ["26", "2.9"]),
+            Check("N4", Declared, PoseUpper, ["46", "4.4"]),
         ],
         Gate::N5 => vec![
-            Check("N5", Declared, Position, ["3.4", "2.4"]),
-            Check("N5", Declared, PoseUpper, ["8.3", "4.8"]),
-            Check("N5", Uncorrelated, PositionOutside, ["–", "0.9"]),
+            Check("N5", Declared, Position, ["4.8", "2.7"]),
+            Check("N5", Declared, PoseUpper, ["13", "5.4"]),
+            Check("N5", Uncorrelated, PositionOutside, ["–", "1.0"]),
         ],
-        Gate::N6 => vec![Check("N6", Declared, Position, ["2.9", "2.9"])],
+        Gate::N6 => vec![Check("N6", Declared, Position, ["3.2", "3.2"])],
+    };
+    if matches!(cell.gate, Gate::N1 | Gate::N4 | Gate::N5) {
+        let [position, pose] = if dome {
+            [["0.17", "0.40"], ["0.82", "2.4"]]
+        } else {
+            [["0.22", "0.47"], ["0.33", "0.80"]]
+        };
+        checks.push(Check("N9", Rest, PositionUpper, position));
+        checks.push(Check("N9", Rest, PoseUpper, pose));
     }
+    checks
 }
 
 fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
     let mut out = Vec::new();
     for (cell, measured) in CELLS.iter().zip(cells) {
-        for Check(gate, sigmas, accepted, expected) in checks_of(cell) {
+        for Check(gate, score, accepted, expected) in checks_of(cell) {
             let values: Option<Vec<f64>> = measured
                 .runs
                 .iter()
-                .map(|r| r.scored(sigmas).and_then(|n| accepted.value(&n)))
+                .map(|r| r.scored(score).and_then(|n| accepted.value(&n)))
                 .collect();
             let ci95 = values.as_deref().and_then(bootstrap_ci95);
             let quantity = if accepted == Accepted::PoseUpper {
@@ -716,11 +749,12 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
             out.push(NeesCheck {
                 gate: gate.to_owned(),
                 cell: cell.name.to_owned(),
-                score: match sigmas {
-                    Sigmas::Declared => quantity.to_owned(),
-                    Sigmas::Half => format!("{quantity}, half sigma"),
-                    Sigmas::Double => format!("{quantity}, double sigma"),
-                    Sigmas::Uncorrelated => format!("{quantity}, correlations dropped"),
+                score: match score {
+                    Score::Declared => quantity.to_owned(),
+                    Score::Half => format!("{quantity}, half sigma"),
+                    Score::Double => format!("{quantity}, double sigma"),
+                    Score::Uncorrelated => format!("{quantity}, correlations dropped"),
+                    Score::Rest => format!("{quantity}, without the drawn error"),
                 },
                 accepted: accepted.text(),
                 expected: expected[usize::from(reports_constant_errors)].to_owned(),
@@ -765,9 +799,8 @@ fn bootstrap_ci95(values: &[f64]) -> Option<[f64; 2]> {
 pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
     let pilot = r.seeds == SeedSet::Pilot;
     let mut out = format!(
-        "NEES gate (ADR 0021): seeds `{}` | tier B | {} runs per cell\n\n",
-        r.seeds.slug(),
-        r.seeds.runs()
+        "NEES gate (ADR 0021): seeds `{}` | tier B\n\n",
+        r.seeds.slug()
     );
     if pilot {
         out.push_str("A pilot: too few runs to decide a check.\n\n");
@@ -775,8 +808,8 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
     if !r.reports_constant_errors {
         out.push_str(
             "The wrist-camera follower reports the covariance of its filter only, and N1, N2, \
-             N4 and N5 are scored on it. The drawn errors are not in it, so the gate is expected \
-             to fail; a check with small errors or latency can still pass. Other sigmas cannot \
+             N4, N5 and N9 are scored on it. The drawn errors are not in it, so the gate is expected \
+             to fail. N9, which leaves them out, is expected to pass, and a check with small errors or latency can still pass. Other sigmas cannot \
              be scored. The static camera (N6) reports its calibration covariance already.\n\n",
         );
     }
@@ -803,12 +836,13 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
             },
         ));
     }
-    out.push_str("\n| Cell | Runs without a score | Frames per run | Time per run (s) |\n|---|---:|---:|---:|\n");
+    out.push_str("\n| Cell | Runs | Runs without a score | Frames per run | Time per run (s) |\n|---|---:|---:|---:|---:|\n");
     for c in &r.cells {
         let n = c.runs.len().max(1) as f64;
         out.push_str(&format!(
-            "| {} | {} | {:.0} | {:.1} |\n",
+            "| {} | {} | {} | {:.0} | {:.1} |\n",
             c.name,
+            c.runs.len(),
             c.runs.iter().filter(|r| r.nees.is_none()).count(),
             c.runs.iter().map(|r| r.frames as f64).sum::<f64>() / n,
             c.runs.iter().map(|r| r.wall_s).sum::<f64>() / n,
@@ -959,8 +993,8 @@ mod tests {
             let latency = cell.gate == Gate::N2;
             assert_eq!(cfg.timing.pipeline_latency.is_some(), latency);
             assert_eq!(cfg.actuator.tau_servo_s > 0.0, latency);
-            let repeatability = if latency { REPEATABILITY_RAD } else { 0.0 };
-            assert_eq!(cfg.actuator.repeatability_std_rad, repeatability);
+            let joint_noise = if latency { JOINT_NOISE_RAD } else { 0.0 };
+            assert_eq!(cfg.actuator.repeatability_std_rad, joint_noise);
         }
         let draw = |name| {
             let cell = CELLS.iter().find(|c| c.name == name).unwrap();
@@ -980,6 +1014,7 @@ mod tests {
             error,
             filter_covariance: Matrix6::identity(),
             constant_covariance: constant.map(|c| Matrix6::identity() * c),
+            camera_error: Some(Vector6::new(1.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
         }
     }
 
@@ -989,11 +1024,27 @@ mod tests {
     fn half_and_double_sigma_scale_the_constant_part_only() {
         let e = [estimate(10.0, Some(4.0))];
         let position = |s| mean_nees(&e, s).unwrap().position;
-        assert!((position(Sigmas::Declared) - 20.0).abs() < 1e-12);
-        assert!((position(Sigmas::Half) - 50.0).abs() < 1e-12);
-        assert!((position(Sigmas::Double) - 100.0 / 17.0).abs() < 1e-12);
-        let pose = mean_nees(&e, Sigmas::Declared).unwrap().pose.unwrap();
+        assert!((position(Score::Declared) - 20.0).abs() < 1e-12);
+        assert!((position(Score::Half) - 50.0).abs() < 1e-12);
+        assert!((position(Score::Double) - 100.0 / 17.0).abs() < 1e-12);
+        let pose = mean_nees(&e, Score::Declared).unwrap().pose.unwrap();
         assert!((pose - 20.2).abs() < 1e-12, "{pose}");
+    }
+
+    /// Error 10, of which the camera's pose causes 1, filter variance 1. The large constant
+    /// covariance does not help.
+    #[test]
+    fn the_rest_is_scored_on_the_covariance_of_the_filter_alone() {
+        let rest = |e| mean_nees(&[e], Score::Rest);
+        let n = rest(estimate(10.0, Some(400.0))).unwrap();
+        assert!((n.position - 81.0).abs() < 1e-12, "{}", n.position);
+        assert!((n.pose.unwrap() - 82.0).abs() < 1e-12);
+        assert_eq!(rest(estimate(10.0, None)), Some(n));
+        let unknown = ScoredEstimate {
+            camera_error: None,
+            ..estimate(10.0, Some(400.0))
+        };
+        assert_eq!(rest(unknown), None);
     }
 
     /// The position score uses the position block of the covariance, not of its inverse, and
@@ -1003,18 +1054,18 @@ mod tests {
         let mut e = estimate(2.0, None);
         e.filter_covariance[(0, 3)] = 0.9;
         e.filter_covariance[(3, 0)] = 0.9;
-        let n = mean_nees(&[e, estimate(0.0, None)], Sigmas::Declared).unwrap();
+        let n = mean_nees(&[e, estimate(0.0, None)], Score::Declared).unwrap();
         assert!((n.position - 2.0).abs() < 1e-12, "{}", n.position);
     }
 
     #[test]
     fn a_follower_without_the_constant_part_has_one_score() {
         let e = [estimate(3.0, None)];
-        assert!((mean_nees(&e, Sigmas::Declared).unwrap().position - 9.0).abs() < 1e-12);
-        for s in [Sigmas::Half, Sigmas::Double, Sigmas::Uncorrelated] {
+        assert!((mean_nees(&e, Score::Declared).unwrap().position - 9.0).abs() < 1e-12);
+        for s in [Score::Half, Score::Double, Score::Uncorrelated] {
             assert_eq!(mean_nees(&e, s), None);
         }
-        assert_eq!(mean_nees(&[], Sigmas::Declared), None);
+        assert_eq!(mean_nees(&[], Score::Declared), None);
     }
 
     fn cells_with(nees: MeanNees, half: f64, double: f64) -> Vec<NeesCell> {
@@ -1028,6 +1079,7 @@ mod tests {
             nees: Some(nees),
             nees_half_sigma: Some(position(half)),
             nees_double_sigma: Some(position(double)),
+            nees_rest: Some(nees),
             scenario_failures: Vec::new(),
             wall_s: 0.0,
         };
@@ -1055,7 +1107,7 @@ mod tests {
             pose: Some(pose),
         };
         let good = verdicts(&cells_with(nees(2.5, 4.0), 7.0, 0.7));
-        assert_eq!(good.len(), 4 * 3 + 4 + 2 + 3 + 1);
+        assert_eq!(good.len(), 4 * 3 + 4 + 2 + 3 + 1 + 6 * 2);
         for (gate, verdict) in &good {
             let not_scored = *verdict == NeesVerdict::NotScored;
             assert!(*verdict == NeesVerdict::Pass || not_scored && gate == "N5");
@@ -1071,12 +1123,14 @@ mod tests {
             all.filter(|v| v.0 == gate).map(|v| v.1).collect()
         };
         let high = cells_with(nees(5.1, 7.1), 7.0, 0.7);
-        for gate in ["N1", "N2", "N4", "N6"] {
+        for gate in ["N1", "N2", "N4", "N6", "N9"] {
             assert!(of(&high, gate).iter().all(|v| *v == NeesVerdict::Fail));
         }
         let low = cells_with(nees(1.1, 1.1), 7.0, 0.7);
-        assert!(of(&low, "N1").iter().all(|v| *v == NeesVerdict::Fail));
-        assert!(of(&low, "N2").iter().all(|v| *v == NeesVerdict::Pass));
+        for gate in ["N1", "N2"] {
+            assert!(of(&low, gate).iter().all(|v| *v == NeesVerdict::Fail));
+        }
+        assert!(of(&low, "N9").iter().all(|v| *v == NeesVerdict::Pass));
         let blind = cells_with(nees(2.5, 4.0), 3.0, 3.0);
         assert!(of(&blind, "N3").iter().all(|v| *v == NeesVerdict::Fail));
     }
@@ -1120,12 +1174,17 @@ mod tests {
             .flat_map(|b| (0..200).flat_map(move |k| [b + k, b + k * SEED_STRIDE]))
             .collect();
         for set in SeedSet::ALL {
-            let seeds: BTreeSet<u64> = [Scene::Dome, Scene::StaticCamera]
-                .iter()
-                .flat_map(|s| (0..set.runs()).map(|k| set.seed(*s, k)))
+            let (moving, fixed) = (set.runs(Gate::N5), set.runs(Gate::N6));
+            assert!(
+                moving >= set.runs(Gate::N1),
+                "N5 uses the seeds of the others"
+            );
+            let seeds: BTreeSet<u64> = (0..moving)
+                .map(|k| set.seed(Scene::Housing, k))
+                .chain((0..fixed).map(|k| set.seed(Scene::StaticCamera, k)))
                 .collect();
             // The first seed is that of both kinds of cell.
-            assert_eq!(seeds.len(), 2 * set.runs() - 1, "{set:?}");
+            assert_eq!(seeds.len(), moving + fixed - 1, "{set:?}");
             for seed in seeds {
                 assert!(used.insert(seed), "{set:?}: {seed}");
             }

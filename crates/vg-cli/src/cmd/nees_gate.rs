@@ -12,7 +12,7 @@ use crate::args::parse_seed_set;
 #[derive(Args, Debug)]
 pub struct NeesGateArgs {
     /// Seeds: `pilot` (3 runs per cell, decides nothing), `baseline`, `gate`,
-    /// `gate-after-fix` or `gate-after-second-fix` (60 runs per cell, each used once).
+    /// `gate-after-fix` or `gate-after-second-fix` (60 or 120 runs per cell, each used once).
     #[arg(value_parser = parse_seed_set)]
     pub seeds: SeedSet,
     /// Runs at a time.

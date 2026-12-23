@@ -371,6 +371,10 @@ pub struct ScoredEstimate {
     /// Covariance of the constant calibration and robot errors, reported beside the filter's
     /// (ADR 0021). `None`: the follower does not report one.
     pub constant_covariance: Option<Matrix6<f64>>,
+    /// The part of `error` that a perfect measurement would have, because the camera was not
+    /// where the robot and its calibration say: hand-eye, joint offsets and joint noise at the
+    /// capture. `None` for a static camera.
+    pub camera_error: Option<Vector6<f64>>,
 }
 
 /// Run one object-follow scenario in the built-in cell. `cfg.object_follow` must be set.
