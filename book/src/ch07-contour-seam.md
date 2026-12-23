@@ -508,9 +508,9 @@ axis, is not represented. (Tier B, seeds 501, 502 and 503, one run each.)
 
 | Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS | Yaw RMS |
 |---|---:|---:|---:|---:|
-| Tilted plane | 0.011 mm | 0.037 mm | 0.01° | 0.05° |
-| Cylinder, $R = 280$ mm | 0.021 mm | 0.067 mm | **3.64°** | 0.28° |
-| Tilted plane, wrong laser plane | 3.180 mm | **17.996 mm** | 0.20° | **47.97°** |
+| Tilted plane | 0.009 mm | 0.037 mm | 0.01° | 0.02° |
+| Cylinder, $R = 280$ mm | 0.014 mm | 0.064 mm | **3.64°** | 0.03° |
+| Tilted plane, wrong laser plane | 0.053 mm | **14.868 mm** | 0.25° | 0.02° |
 
 On the plane the tool holds seam, height and tilt to hundredths of a millimetre and
 of a degree. On the cylinder it holds the seam but not the tilt, for two reasons. For the
@@ -527,16 +527,22 @@ $(280 + 350)/280 = 2.25$, from the radius and the stand-off of 350 mm.
 
 **The third row is the lesson of this section.** The true laser plane is tilted by 1.5°
 and shifted by 2.2 mm relative to the assumed one. The camera still looks along the
-surface normal, but it flies 18 mm from the intended stand-off, and nothing in the
-loop reports it: the controller believes its triangulated depth. Equation (7.9)
+surface normal and holds the seam, but it settles 16 mm from the intended stand-off, and
+nothing in the loop reports it: the controller believes its triangulated depth. Equation (7.9)
 predicts the size. An offset error $\delta d$ changes the depth by
 $\delta d/\lvert\mathbf{n}\cdot\mathbf{r}\rvert = 2.2/0.616 = 3.6$ mm; a rotation of
 the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf{r}$ by
 about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
-= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm. The measured
-error is somewhat larger. The estimate leaves out that this run has no valid measurement on
-23 % of its steps, drifts across the seam and turns steadily away from its direction, up to
-77°, until it loses the stripe and stops.
+= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm. This is
+linear in the errors; without that approximation the same geometry gives 16.0 mm, and the run
+settles at 16.0 mm. The table shows less, 14.9 mm, because the RMS includes the first second, in
+which the error builds up.
+
+The wrong depth can also cost the direction. The tool climbs at the start, and while it climbs the
+stripe runs *back* along the seam, by 0.3 and 0.5 mm between the first frames. A direction taken
+from two such neighbouring points is wrong, and a follower that used it turned away from this seam
+by 48° RMS. With the correct laser plane the same follower stayed within 0.1°. The follower
+therefore takes the direction from a chord of at least 14 mm.
 
 This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
 a feedback loop removes errors it can observe, and a calibration error along the
@@ -555,12 +561,12 @@ the robot goes on; the log marks these frames.
 
 | Scenario | What it adds | Cross-track RMS | Stand-off RMS |
 |---|---|---:|---:|
-| `e5_lap_joint_laser` | 4 mm lap step | 0.042 mm | 0.042 mm |
-| `e5_fillet_corner_laser` | fillet corner of 100° | 0.013 mm | 0.015 mm |
-| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.302 mm | 0.054 mm |
+| `e5_lap_joint_laser` | 4 mm lap step | 0.007 mm | 0.028 mm |
+| `e5_fillet_corner_laser` | fillet corner of 100° | 0.008 mm | 0.014 mm |
+| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.281 mm | 0.047 mm |
 | `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.695 mm | 0.089 mm |
-| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.114 mm | 0.032 mm |
-| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 3.051 mm | 0.556 mm |
+| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.113 mm | 0.032 mm |
+| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 2.966 mm | 0.535 mm |
 
 (Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
 limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
@@ -614,7 +620,7 @@ error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at
   seam that turns sharply relative to the 14 mm baseline is followed with a lag.
 - **The normal's sign is kept by continuity only.** No scenario shows a flip (the runs
   above report none), but nothing other than continuity prevents one.
-- **A wrong laser plane is invisible to the loop** (18 mm above) unless a second camera
+- **A wrong laser plane is invisible to the loop** (16 mm above) unless a second camera
   checks it. The reported uncertainty does not contain it either.
 
 ## References
