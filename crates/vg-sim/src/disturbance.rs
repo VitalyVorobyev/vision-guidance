@@ -3,7 +3,7 @@
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
-use vg_core::{CalibrationSet, Pose2D, StereoRigCalibration};
+use vg_core::{CalibrationSet, ObservationTimings, Pose2D, StereoRigCalibration};
 
 /// Independent motion / disturbance of the workpiece in the table plane (`z = 0`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -361,6 +361,19 @@ pub struct PipelineLatencyModel {
     /// Command/observation transport delay (s).
     #[serde(default)]
     pub transport_s: f64,
+}
+
+impl PipelineLatencyModel {
+    /// The stages of a frame whose inference takes `jitter_s` longer than the mean.
+    #[must_use]
+    pub fn stages(&self, jitter_s: f64) -> ObservationTimings {
+        ObservationTimings {
+            exposure_s: self.exposure_s.max(0.0),
+            readout_s: self.readout_transfer_s.max(0.0),
+            inference_s: (self.inference_mean_s + jitter_s).max(0.0),
+            transport_s: self.transport_s.max(0.0),
+        }
+    }
 }
 
 /// 2-state Markov burst frame-loss model.

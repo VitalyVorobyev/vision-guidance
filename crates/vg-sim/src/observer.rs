@@ -88,13 +88,7 @@ impl<T: Clone> ObservationQueue<T> {
             } else {
                 0.0
             };
-            let inf_s = (pl.inference_mean_s + inf_jit).max(0.0);
-            let t = ObservationTimings {
-                exposure_s: pl.exposure_s.max(0.0),
-                readout_s: pl.readout_transfer_s.max(0.0),
-                inference_s: inf_s,
-                transport_s: pl.transport_s.max(0.0),
-            };
+            let t = pl.stages(inf_jit);
             let total = t.total_delay_s();
             (t, total)
         } else {

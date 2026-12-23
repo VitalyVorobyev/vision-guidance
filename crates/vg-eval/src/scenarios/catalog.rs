@@ -473,8 +473,7 @@ fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
 /// Capture-to-controller latency phrase, or an empty string when there is none.
 fn latency_phrase(t: &TimingPerturbations) -> String {
     if let Some(p) = t.pipeline_latency {
-        let mean_ms =
-            (p.exposure_s + p.readout_transfer_s + p.inference_mean_s + p.transport_s) * 1e3;
+        let mean_ms = p.stages(0.0).total_delay_s() * 1e3;
         format!(
             ", staged latency ≈ {} ms ± {} ms",
             fmt_num(mean_ms),
