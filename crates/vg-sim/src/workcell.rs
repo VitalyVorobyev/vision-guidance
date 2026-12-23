@@ -11,7 +11,7 @@ use etendue_kinematics::RobotModel;
 use etendue_scene::{FrameGraph, FrameRef, SceneSpec};
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_core::{AssumedCalibration, CalibrationSet, CameraCalibration, TrueCalibration, m_to_mm};
+use vg_core::{AssumedCalibration, CalibrationSet, Observer, TrueCalibration, m_to_mm};
 
 use crate::appearance::CellAppearance;
 use crate::cell::{Cell, StereoRole, true_scene};
@@ -373,8 +373,9 @@ impl Workcell {
         &self.appearance
     }
 
-    /// Scale the eye-in-hand camera's resolution and intrinsics by `factor` in both the true
-    /// and the assumed calibration, keeping its field of view, distortion and mount. Used by
+    /// Scale the eye-in-hand camera's resolution and intrinsics, and what is stated about their
+    /// errors, by `factor` in both the true and the assumed calibration. The field of view, the
+    /// distortion and the mount stay. Used by
     /// scenarios that need a finer wrist camera (G7 object tracking runs at 640×480).
     ///
     /// # Errors
@@ -388,7 +389,8 @@ impl Workcell {
         let wrist = self.cell.spec().roles.wrist_camera.as_ref();
         let others = self.scene.cameras.iter().filter(|c| Some(&c.id) != wrist);
         let others = others.map(|c| pixels(c.resolution)).sum::<u64>();
-        let scale = |cal: &mut CameraCalibration| -> Result<()> {
+        let scale = |set: &mut CalibrationSet| -> Result<()> {
+            let cal = &mut set.eye_in_hand;
             let res = cal.resolution.map(|r| f64::from(r) * factor);
             if factor.is_nan()
                 || factor <= 0.0
@@ -413,12 +415,17 @@ impl Workcell {
             k.fy *= factor;
             k.cx *= factor;
             k.cy *= factor;
+            set.uncertainty.focal_sigma_px *= factor;
+            set.uncertainty.principal_sigma_px *= factor;
+            if let Some(c) = &mut set.calibration_covariance {
+                c.scale_image(Observer::WristCamera, factor);
+            }
             Ok(())
         };
         let mut true_set = self.true_cal.inner().clone();
         let mut assumed_set = self.assumed_cal.inner().clone();
-        scale(&mut true_set.eye_in_hand)?;
-        scale(&mut assumed_set.eye_in_hand)?;
+        scale(&mut true_set)?;
+        scale(&mut assumed_set)?;
         self.true_cal = TrueCalibration::new(true_set);
         self.assumed_cal = AssumedCalibration::new(assumed_set);
         Ok(self)
@@ -560,8 +567,50 @@ pub struct ResolvedCellPoses {
 mod tests {
     use approx::assert_relative_eq;
     use nalgebra::{Point3, Vector3};
+    use vg_core::CalibrationCovariance;
 
     use super::*;
+
+    /// Twice the image: a pixel sigma doubles, a covariance of a pixel and a radian doubles, of
+    /// two pixels quadruples, and nothing else changes.
+    #[test]
+    fn scaling_the_wrist_camera_scales_the_errors_stated_in_pixels() {
+        let labels = [
+            "wrist_camera.pose.rx",
+            "external_camera.fx",
+            "wrist_camera.fx",
+            "wrist_camera.k1",
+            "wrist_camera.cy",
+        ];
+        let matrix = |factor: [f64; 5]| -> Vec<Vec<f64>> {
+            (0..5)
+                .map(|i| {
+                    (0..5)
+                        .map(|j| factor[i] * factor[j] * if i == j { 1.0 } else { 0.25 })
+                        .collect()
+                })
+                .collect()
+        };
+        let covariance = CalibrationCovariance::new(
+            labels.map(str::to_owned).to_vec(),
+            matrix([1.0; 5]),
+            Vec::new(),
+            None,
+        );
+        let mut cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let mut set = cell.assumed_cal.inner().clone();
+        set.calibration_covariance = Some(covariance.unwrap());
+        set.uncertainty.focal_sigma_px = 0.3;
+        set.uncertainty.principal_sigma_px = 0.4;
+        cell.assumed_cal = AssumedCalibration::new(set);
+        let scaled = cell.with_eye_in_hand_scale(2.0).unwrap();
+        let set = scaled.assumed_calibration().inner();
+        let got = set.calibration_covariance.as_ref().unwrap();
+        assert_eq!(got.labels(), labels);
+        assert_eq!(got.matrix(), matrix([1.0, 1.0, 2.0, 1.0, 2.0]));
+        assert_relative_eq!(set.uncertainty.focal_sigma_px, 0.6);
+        assert_relative_eq!(set.uncertainty.principal_sigma_px, 0.8);
+    }
 
     #[test]
     fn ur5e_workcell_resolves_downward_eih_over_table() {
