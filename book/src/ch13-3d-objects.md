@@ -74,6 +74,10 @@ what the task knows: the object rests on a support plane of known height, so its
 is $(x, y, \psi)$, two positions and a yaw about $+Z$. It does not search roll, pitch or
 height.
 
+**Bring the whole part into view before the start.** With less than 75 % of the part's visible
+edges in the image the detector hardly ever starts, because the edges that are left can fit a wrong
+pose. The hold then says "the best pose does not fit clearly".
+
 **The score.** Take the edge image of the frame (gradient magnitude above a floor, thinned by
 non-maximum suppression) and split its edge pixels into four orientation bins of $45^{\circ}$
 (modulo $\pi$). For each bin compute a chamfer **distance transform** $d_b(\mathbf{u})$:
@@ -100,16 +104,21 @@ $21\times 21\times 24 = 10{,}584$ hypotheses (arithmetic from the default config
 the benchmark below uses a $\pm 30$ mm window, 6,144 hypotheses). A symmetric part
 needs only one period: the dome's four-fold symmetry is searched over $90^{\circ}$.
 The hypotheses are sorted by $C$, and a non-maximum suppression keeps the best five
-that differ by more than 10 mm or 20° in yaw. Those five are the seeds.
+that differ by more than 10 mm or 20° in yaw. Five more come from places far enough from the
+best one for a second part. These are the seeds.
 
 **Refinement and the verdict.** Each seed is refined by the edge tracker (next section).
 Each refined pose is then re-checked against *dense* model samples, one every 2 px of
 projected edge: a sample is **explained** if an image edge of the right polarity lies
 within 1.5 px (plus the model tolerance), otherwise it is a **miss**. Poses are ranked
-by their misses. A near-cyclic model (the snowflake) has every near-symmetric copy of
-the best pose refined and checked explicitly, because the chamfer top five need not
-contain the right one; a model with a weak yaw edge fraction has copies of its best pose
-turned by $\pm 3^{\circ}$ to $\pm 12^{\circ}$ refined and checked in the same way.
+by their misses. A sample that cannot be checked, because it lies outside the image or behind
+the robot, counts with the highest miss rate that the checked ones allow (95 %).
+
+More starts follow from the best pose, because the seeds need not contain the right one. One
+is laid on the support plane: the tracker can settle one plate thickness too high. A
+near-cyclic model (the snowflake) has every near-symmetric copy refined and checked. A model
+with a weak yaw edge fraction is turned through the whole circle, and its eight best yaws
+are refined and checked in the same way.
 
 The cost is a function of the window, not of the model's detail. Measured on the
 workcell's 640 × 480 wrist image (release build, 12-core Apple M4 Pro, criterion
@@ -122,19 +131,23 @@ no evidence tier applies to the time itself, and the image is tier B):
 | `snowflake_cold` (includes the five near-symmetric copies) | 61.5 ms |
 | `housing_cold` (contours per yaw hypothesis) | 217 ms, on a busier machine |
 
-**How often is it right?** `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`
-places the part at 200 seeded random positions (within $\pm 25$ mm, any yaw) and
+These times leave out the start on the support plane, the starts from other places and the whole
+turn. They add 21 % (housing) to 48 % (snowflake) of CPU time.
+
+**How often is it right?** `vg-cli g7-cold-start <scenario> --trials 2000 --base-seed 2200000`
+places the part at 2,000 seeded random positions (within $\pm 25$ mm, any yaw) and
 takes one image from the start camera. *Right* means within 1.5 mm and 1.0°. **Tier B,
-N = 200 per part**, on seeds not used during development:
+N = 2,000 per part**, on seeds not used during development, with criteria fixed before the run:
 
-| Part | Right | Ambiguous | Confidently wrong | One-sided 95 % bound on confidently wrong |
-|---|---:|---:|---:|---:|
-| `bead_snowflake` | 194 | 6 | 0 | 1.3 % |
-| `dome_fixture` | 185 | 15 | 0 | 1.3 % |
-| `turned_housing` | 198 | 2 | 0 | 1.3 % |
+| Part | Right | 1° to 2° off | Ambiguous | More than 3 mm or 5° off | One-sided 95 % bound on the last |
+|---|---:|---:|---:|---:|---:|
+| `bead_snowflake` | 1,989 | 5 | 6 | 0 | 0.14 % |
+| `dome_fixture` | 1,998 | 0 | 2 | 0 | 0.14 % |
+| `turned_housing` | 1,991 | 8 | 1 | 0 | 0.14 % |
 
-The bound is the Wilson upper limit for zero events in 200 trials, $z^{2}/(N + z^{2})$ with
-$z = 1.645$. It is what 200 trials can support; it is not a measured rate of zero. The
+The bound is the Wilson upper limit for zero events in 2,000 trials, $z^{2}/(N + z^{2})$ with
+$z = 1.645$. It is what 2,000 trials can support; it is not a measured rate of zero. The
+trials are simulated images of three parts, entirely in view, on a plane of the right height. The
 housing row is the instructive one. Without the check of nearby yaw angles, 13 of 50
 trials were **confidently wrong**, all within 0.3 mm of the right position and 2° to
 11° off in yaw. A body of revolution fits a slightly wrong yaw almost as well as the
@@ -338,23 +351,22 @@ test $p = 0.001$), because a missed target is never searched.
 
 ### The failure that geometry cannot fix
 
-Tier B, N = 200 survey frames (`vg-cli g7-scene-study --scenes 200 --threads 1`, scenes
-9100 to 9299; right means within 5 mm and 5°, the accuracy of a survey frame at 0.55 m).
+Tier B, N = 600 survey frames (`vg-cli g7-scene-study --design identity --scenes 600 --base-seed
+2600000`, for the control with `--drop-twins`; right means within 5 mm and 5°, the accuracy of a
+survey frame at 0.55 m).
 The table is the **dome** among distractors: a 0.85-scale dome, a bead snowflake and,
 in the first row, a **same-geometry twin with a brighter finish** (albedo $\times 1.5$).
 
 | Classical search | Found correct (Wilson 95 %) | Wrong object | Ambiguous |
 |---|---|---:|---:|
-| with the brighter twin in view | 4/200 [0.8, 5.0] % | 53 | 143 |
-| twins dropped (control) | 196/200 [95.0, 99.2] % | 0 | 4 |
+| with the brighter twin in view | 27/600 [3.1, 6.5] % | 0 | 573 |
+| twins dropped (control) | 591/600 [97.2, 99.2] % | 0 | 9 |
 
 The search fails on **identity, not on clutter**. The size variant and the snowflake are
-rejected by verification, since their edges do not fit the model. The twin has the
-target's geometry, so it fits as well as the target does, and it is chosen when its
-edges are stronger. More hypotheses would not help; the information is not in the
-geometry. A cheap way to see this: in a 40-scene pilot with a *darker* twin the same
-search was right on 32 of 40, ambiguous on 8 and wrong on 0, so the twin's finish
-decided between holding and following the wrong part.
+mostly rejected by verification, since their edges do not fit the model. The twin has the
+target's geometry, so it fits as well as the target does. The detector sees a second part of the
+same shape and refuses to choose. More hypotheses would not help; the information is not in the
+geometry.
 
 ### The appearance identity check
 
@@ -710,6 +722,8 @@ strip, overlays and chip were looked at in a browser, not measured.
 
 ## Limitations
 
+- **The whole part must be in view at the start.** With 0.6 to 0.75 of the part's visible edges in
+  the image 973 of 978 starts were refused, and below that all of them.
 - **A known support plane, and a yaw search only.** The cold start searches $(x, y,
   \psi)$ on a plane of known height. It does not search roll, pitch or height; a part that
   lies tilted or stacked would not be found. The tracker is 6-DoF once it has a start.

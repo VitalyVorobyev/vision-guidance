@@ -19,7 +19,7 @@ Measured (release, preset seeds, `vg-cli regress`, 2026-12-08):
 - **Feedforward is the mechanism.** `vg-cli study g7-feedforward --seeds 10` (base seed 771, stride 7919; seeded placement ±20 mm / ±30° plus render noise, both arms identical): feedforward wins **10/10** (sign test `p = 0.0020`); follow RMS at the workpiece 7.588 mm [7.585, 7.592] without and 0.235 mm [0.210, 0.259] with feedforward, mean paired margin +7.354 mm [+7.326, +7.382]; 10/10 pass the gates with feedforward (one-sided 95 % lower bound 78.7 %), 0/10 without.
   - **Re-run with the placement hidden from the run (`H35`, 2026-12-22, `--seeds 30`, tier B lit).** Until then the search box and the start camera were centred on the part's true start pose. Now the run is told only the station and the part lies up to ±20 mm / ±30° from it. Feedforward wins **30/30** (sign test `p = 1.9e-9`); follow RMS 7.588 mm [7.582, 7.594] without and 0.247 mm [0.233, 0.261] with feedforward, mean paired margin +7.341 mm [+7.322, +7.360]; 30/30 pass the gates with feedforward (lower bound 91.7 %), 0/30 without; every trial locks on and no frame is lost afterwards. The conclusion stands. Measured again on 2026-12-23 with the same result; mean NEES per camera frame 1.00 with and 1.21 without feedforward (6 is consistent). Latency, servo lag and calibration error are zero here; see *G7 with real timing and robot errors*.
 - **Tracking from a 3 mm / 3° prior** (static, one seed): dome 0.21 mm / 0.009°, snowflake 0.26 mm / 0.003°. Mean NEES over 24 noise seeds 4.0 (dome), 6.8 (snowflake).
-- **Cold start.** `vg-cli g7-cold-start <scenario> --trials 50` (seeds 6700–6749, placement ±25 mm and any yaw, one image from the start camera over the station; right = within 1.5 mm / 1.0°): snowflake **49/50 right, 1 ambiguous, 0 confidently wrong** (right rate [89.5, 99.6] %); dome **47/50 right, 3 ambiguous, 0 wrong** ([83.8, 97.9] %). One-sided 95 % bound on the confidently-wrong rate ≤ 5.1 % for each workpiece. The mesh-derived `turned_housing`: 50/50 right, 0 ambiguous, 0 confidently wrong, with the weak-yaw search (13 confidently wrong by 2–11° in yaw without it; see *Mesh-derived workpieces*).
+- **Cold start.** 2,000 scenes per part, none started more than 3 mm or 5° off; see [the confirmation](#cold-start-result-of-the-confirmation).
 - **Detection evidence in the log** (`2026-12-08`). Each step that ran a cold-start detection carries `object_pose.detect` (`ObjectDetectEvidence`): up to `DETECT_CANDIDATES = 4` mutually distinct refined hypotheses best first (`est_world_se3_object` in the assumed world, `score`, `inlier_ratio`, `misses` = unexplained model edges), `choice_log10_odds` (odds of the best against its closest rival; absent without a rival), `min_choice_log10_odds` (what they must reach), `ambiguous`, `refusal` (why no pose was reported: `fit_unclear`, `poses_tie` or `second_part`), `other_place_support` (highest share of its edges found at a place far enough away for a second part) and `hypotheses` (tried). The hypotheses' outlines (at most 120 segments each) are on that step's eye-in-hand overlay, labelled `candidate_<rank>`. All of it comes from perception; none of it is truth. Adding it changed the golden log hashes of the four G7 presets only; every other hash and every `regress` baseline metric are unchanged.
 - **Studio story** (`2026-12-08`, looked at in a browser, not measured). One `Detect · Track · Follow` strip (3D view and presentation mode) names the phase and its evidence: detection margin or ambiguity, inlier share and filter σ (or coast time when lost), follow error at the part. 3D: hypotheses as faint wireframes for 0.6 s after a detection (violet with no winner when ambiguous), true (solid) and estimated (dashed) object paths, the 3σ position ellipsoid drawn ×5, the occluder as a dark pane in the camera's view, the goal camera with the camera-to-goal error drawn ×10, and the other feedforward setting's camera path (same seed) once both have run. The wrist image outlines the hypotheses with their fit. Pure logic in `web/src/lib/g7Story.ts` with unit tests; `bun run test:e2e` checks the strip is on G7 and off E1. Wrist-image lag (Studio at 1×, `g7_dome_conveyor_wobble`, Playwright probe): 30.0 image updates per second (the capture rate), playhead-to-image lag median 3 steps, p95 5, max 6 (≤ 60 ms), longest hold 51–69 ms; at 2×, 48.6 updates per second. Not changed.
 - **Camera-side error** (true camera vs true goal camera position) is larger because it multiplies any object rotation error by the 0.32 m stand-off.
@@ -109,6 +109,38 @@ A missed limit alone proves nothing. At exactly the development rates each limit
 - *The height of the support plane is right* in every row. Separate runs with a plane 5 mm too high or too low, and closed-loop runs, are reported with the results.
 - *Time.* CPU time of one start with the old and the full program, median / worst of 200 scenes, the smaller of two runs on a busy laptop: dome 126 / 166 and 174 / 223 ms (+38 %), snowflake 146 / 186 and 216 / 255 ms (+48 %), housing 410 / 450 and 497 / 596 ms (+21 %).
 
+### Cold start: result of the confirmation
+
+16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** So `H89` is solved and `H88` stays open.
+
+| Row | Scenes | Wrong, old → full | Refused, old → full | Lost, 95 % interval | Limit |
+|---|---:|---:|---:|---|---|
+| Ordinary, dome | 2,000 | 7 → 0 | 108 → 2 | 0 of 1,885, at most 0.20 % | 1 %, met |
+| Ordinary, housing | 2,000 | 4 → 0 | 13 → 1 | 0 of 1,968, at most 0.19 % | 1 %, met |
+| Ordinary, snowflake | 2,000 | 1 → 0 | 51 → 6 | 0 of 1,941, at most 0.20 % | 1 %, met |
+| 0.75 and more in the image, dome | 306 | 0 → 0 | 134 → 6 | 0 of 172, at most 2.2 % | 8 %, met |
+| 0.75 and more in the image, housing | 307 | 4 → 0 | 8 → 5 | 5 of 292, 0.7 to 4.0 % | 8 %, met |
+| 0.75 and more in the image, snowflake | 305 | 2 → 0 | 112 → 145 | 36 of 189, 14.1 to 25.2 % | 25 %, **missed** |
+| 0.6 to 0.75 in the image, dome | 325 | 0 → 0 | 325 → 323 | none before | none |
+| 0.6 to 0.75 in the image, housing | 325 | 0 → 0 | 127 → 323 | 197 of 198 | none |
+| 0.6 to 0.75 in the image, snowflake | 328 | 2 → 0 | 177 → 327 | 149 of 149 | none |
+| Second part beside, dome, same finish / brighter | 500 | 0 → 0 / 0 → 0 | 27 → 1 / 28 → 1 | 0 of 473 / 0 of 472, at most 0.8 % | 2 %, met |
+| Second part beside, housing, same finish / brighter | 500 | 3 → 0 / 4 → 0 | 4 → 1 / 4 → 1 | 0 of 489 / 0 of 488, at most 0.8 % | 2 %, met |
+| Second part beside, snowflake, same finish / brighter | 500 | 3 → 0 / 3 → 0 | 18 → 7 / 18 → 9 | 0 / 1 of 479, at most 1.2 % | 4 %, met |
+| Clutter without a twin, plain | 600 | 1 → 0 | 15 → 9 | 1 of 584, at most 1.0 % | 2 %, met |
+| Clutter without a twin, full appearance check | 600 | 1 → 0 | 9 → 5 | 0 of 590, at most 0.7 % | 2 %, met |
+| Clutter with a twin, plain | 600 | 128 → 0 | 462 → 573 | 1 of 10 | none |
+| Clutter with a twin, full appearance check | 600 | 0 → 0 | 5 → 6 | 1 of 595, at most 1.0 % | 2 %, met |
+
+Below 0.6 in the image neither program started. The brightness check and the simulated proposals gave no wrong pose either (before: 9 and 1).
+
+- **The limit for the snowflake at the edge of the image is missed.** At 0.75 and more in the image 36 of 189 right starts are lost, with an upper end of 25.24 % against the limit of 25 %. That is 19 %, above the 13 % of the development scenes.
+- **Below 0.75 in the image the full program hardly starts.** 197 of 198 housing and 149 of 149 snowflake starts are lost there. The whole part must be brought into view first.
+- **In clutter the limit of 3 mm is met only just.** The farthest accepted pose is 2.94 mm off (scene 2600115), and four of five accepted poses are small errors. The result for clutter therefore depends on the open question of the accuracy there ([#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284)). Outside clutter the farthest is 1.01 mm off and the largest angle 1.8°.
+- **None in the scenes is not never.** 0 of 5,991 accepted poses in the ordinary rows allows a rate of up to 0.05 % (one-sided 95 % bound).
+- **Limit of 65 % for a second part.** With a twin, the second place beside an accepted right part came up to it (0.650, twin partly outside the image); beside a snowflake it reached 0.640.
+- **Small errors remain.** In the ordinary rows 8 housing and 5 snowflake poses are more than 1° off (at most 1.8°). 6 of the 8 housing poses were right before.
+
 ### Cold start with a wrong support plane
 
 The height of the support plane that the search assumes is 5 mm off. 400 scenes per part, first seed 2,100,000, on which the rules were also chosen. Both programs are those of the section above with a changed plane height, and *wrong*, *small error* and *lost* mean the same.
@@ -126,7 +158,7 @@ The farthest accepted pose of the full program is 0.76 mm off. It has one small 
 
 ### Cold start on fresh seeds (`H42`)
 
-`vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`: placement ±25 mm, any yaw, seeds not used before.
+Result of the [pre-registered test](../../research/honest-robustness-preregistration.md), with the detector of commit `8c5ea21` ("old" above). `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`: placement ±25 mm, any yaw.
 
 | Part | Right | Ambiguous | Confidently wrong |
 |---|---:|---:|---:|
@@ -134,7 +166,7 @@ The farthest accepted pose of the full program is 0.76 mm off. It has one small 
 | `bead_snowflake` | 194 | 6 | 0 |
 | `turned_housing` | 198 | 2 | 0 |
 
-Both gates hold: no part was confidently wrong (one-sided 95 % bound 1.3 % each), and the housing was right in at least 190 of 200. The dome is ambiguous in 7.5 % of the views; the run then holds and looks again.
+Both gates held: no part was confidently wrong (one-sided 95 % bound 1.3 % each), and the housing was right in at least 190 of 200. The 2,000 scenes per part above found the wrong poses of this detector that 200 could not show.
 
 ## G7 on a static camera: camera-generic perception (tier B, backlog `C24`)
 
