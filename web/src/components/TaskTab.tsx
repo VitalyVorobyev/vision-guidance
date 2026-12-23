@@ -27,7 +27,7 @@ import type {
   ObservationStatus,
   PipelineStageId,
   PipelineStageMeta,
-  RunResponse,
+  ShownRun,
   StepRecord,
 } from "../types/api";
 
@@ -240,7 +240,10 @@ function PipelineStrip({
   laser: boolean;
   follow?: [number, number] | undefined;
 }) {
-  const robot = useRobotInfo(useGuidanceStore((s) => s.runData?.cell?.id));
+  const run = useGuidanceStore((s) => s.runData);
+  const known = useRobotInfo(run?.cell?.id);
+  // Without a cell that would be the built-in robot, which did not make this run.
+  const robot = run?.no_scene === undefined ? known : null;
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
@@ -345,12 +348,12 @@ function GateRow({
 const fmtN = (v: number | null | undefined, d = 2) =>
   v != null && Number.isFinite(v) ? v.toFixed(d) : "—";
 
-function CameraGoal({ run }: { run: RunResponse }) {
+function CameraGoal({ run }: { run: ShownRun }) {
   const text = cameraGoalText(run.log.summary);
   return text ? <p className="text-[11px] text-fg-muted">{text}</p> : null;
 }
 
-function PoseReachResult({ run }: { run: RunResponse }) {
+function PoseReachResult({ run }: { run: ShownRun }) {
   const pr = run.pose_reach!;
   const m = pr.metrics;
   const tol = pr.tolerance;
@@ -438,7 +441,7 @@ function InfoRow({ label, value, hint, testId }: { label: string; value: string;
  * the object pose error at the last visible frame with its claimed σ and NEES, how often the
  * robot hid the part, and the final tool error to the goal (ADR 0018).
  */
-function StaticGuideResult({ run }: { run: RunResponse }) {
+function StaticGuideResult({ run }: { run: ShownRun }) {
   const rep = run.object_follow!;
   const sg = rep.static_guide!;
   const g = run.log.config?.object_follow?.static_camera?.gates ?? {};
@@ -586,7 +589,7 @@ function StaticGuideResult({ run }: { run: RunResponse }) {
 }
 
 /** G7: steady-state follow, estimate and consistency statistics from the run's report. */
-function ObjectFollowResult({ run }: { run: RunResponse }) {
+function ObjectFollowResult({ run }: { run: ShownRun }) {
   const rep = run.object_follow!;
   const g = objectFollowGates(run);
   const sw = followSwitches(run);
@@ -677,7 +680,7 @@ function ObjectFollowResult({ run }: { run: RunResponse }) {
   );
 }
 
-function GoalCard({ run }: { run: RunResponse }) {
+function GoalCard({ run }: { run: ShownRun }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const stale = useStaleReason();
@@ -686,7 +689,7 @@ function GoalCard({ run }: { run: RunResponse }) {
   const meta = scenarioMeta(scenarios, run, activeScenario);
   const sum = run.log.summary;
   const pose = run.pose_reach;
-  const { laser } = familyFlags(runFamily(run));
+  const { laser, cameraPath } = familyFlags(runFamily(run));
   const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
   const gates = gatesOf(run);
   // A stereo run that had to stop, and did so on its way to the height, passes without one.
@@ -750,6 +753,11 @@ function GoalCard({ run }: { run: RunResponse }) {
           <PoseReachResult run={run} />
         ) : (
           <div>
+            {cameraPath && (
+              <p className="mb-1 text-[11px] text-fg-muted">
+                A saved log holds no report of the pose errors. <em>Run simulation</em> computes the run again, with it.
+              </p>
+            )}
             <CameraGoal run={run} />
             <table className="w-full text-[11px]">
               <tbody>
@@ -915,7 +923,7 @@ function GoalCard({ run }: { run: RunResponse }) {
 }
 
 /** Per-stage wall time of the run: p50 / p95 per stage and the rate perception + control would allow. */
-function TimingBlock({ run }: { run: RunResponse }) {
+function TimingBlock({ run }: { run: ShownRun }) {
   const t = summariseTiming(run.log.steps, run.log.config.timing?.camera_fps);
   if (!t) return null;
   const rate = rateText(t);
@@ -978,7 +986,7 @@ export function TaskTab() {
   return (
     <div className="flex flex-col gap-3">
       <GoalCard run={runData} />
-      {hasNotes(runData.cell_notes) && (
+      {runData.cell_notes && hasNotes(runData.cell_notes) && (
         <Section title="Cell" hint={runData.log.cell?.name}>
           <CellNotesList notes={runData.cell_notes} />
         </Section>

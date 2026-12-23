@@ -9,7 +9,7 @@ import type {
   PoseReachInfo,
   PreviewSceneResponse,
   ProposalVerdict,
-  RunResponse,
+  ShownRun,
   SceneUnderstandingRecord,
 } from "../types/api";
 import { fmtHyp } from "./g7Story";
@@ -208,7 +208,7 @@ export function sceneMarks(scene: SceneUnderstandingRecord, frame: Pick<FrameRes
 
 /** The scene-understanding record of the survey frame `frame` (wrist camera only), if it is one. */
 export function frameScene(
-  run: Pick<RunResponse, "log"> | null | undefined,
+  run: Pick<ShownRun, "log"> | null | undefined,
   frame: Pick<FrameResponse, "camera" | "step_index">,
 ): SceneUnderstandingRecord | undefined {
   return frame.camera === "eih" ? run?.log.steps[frame.step_index]?.object_pose?.scene : undefined;
@@ -261,7 +261,7 @@ export function maskedSamples(frame: FrameResponse, visible: OverlayVisibility):
  * latest capture at or before the frame's step from the run's own log, and the wrist image
  * gets none. Every other run keeps the server's overlay.
  */
-export function withRunOverlay(run: Pick<RunResponse, "run_id" | "log" | "object_follow"> | null | undefined, frame: FrameResponse): FrameResponse {
+export function withRunOverlay(run: Pick<ShownRun, "run_id" | "log" | "object_follow"> | null | undefined, frame: FrameResponse): FrameResponse {
   if (!run || run.run_id !== frame.run_id || !isStaticCamera(run)) return frame;
   const empty = { width: frame.width, height: frame.height, polylines: [], points: [] };
   if (frame.camera !== "ext") return { ...frame, overlay: empty };
@@ -290,7 +290,7 @@ export function otherCamera(c: CameraId): CameraId {
 
 /** True when `run` (or `preview`) carries an active calibrated stereo pair for `cam`. */
 export function hasStereoPairForCamera(
-  run: Pick<RunResponse | PreviewSceneResponse, "stereo_rig"> | null | undefined,
+  run: Pick<ShownRun | PreviewSceneResponse, "stereo_rig"> | null | undefined,
   cam: CameraId,
 ): boolean {
   const rig = run?.stereo_rig;
@@ -302,7 +302,7 @@ export function hasStereoPairForCamera(
 
 /** Physical stereo baseline in millimetres for `cam` when its stereo rig is active. */
 export function stereoBaselineMm(
-  run: Pick<RunResponse | PreviewSceneResponse, "stereo_rig"> | null | undefined,
+  run: Pick<ShownRun | PreviewSceneResponse, "stereo_rig"> | null | undefined,
   cam: CameraId,
 ): number | null {
   if (!hasStereoPairForCamera(run, cam)) return null;

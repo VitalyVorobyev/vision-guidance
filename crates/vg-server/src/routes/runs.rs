@@ -14,11 +14,12 @@ use vg_eval::{
 use crate::cells::StudioCell;
 use crate::error::{ApiError, ApiJson};
 use crate::render::{build_frame_response, build_stereo_frame_response};
+use crate::saved_log::SavedLog;
 use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, execute_and_cache};
 use crate::wire::{
-    CellQuery, ConfigPayloadRequest, FrameQuery, FrameResponse, PreviewSceneResponse, RunRequest,
-    RunResponse, StereoFrameQuery, StereoFrameResponse,
+    CellQuery, ConfigPayloadRequest, FrameQuery, FrameResponse, LoggedRun, PreviewSceneResponse,
+    RunRequest, RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse,
 };
 
 /// The preset that the request names, with its changes. The caller fits it to the tool of the cell
@@ -119,6 +120,22 @@ pub(crate) async fn run_response_handler(
         .await
         .map_err(ApiError::internal)??;
     Ok(Json(resp))
+}
+
+/// `GET /api/saved-run`: the run that the Studio opens with, or `null` if the server was started
+/// without a log.
+pub(crate) async fn saved_run_handler(
+    State(state): State<AppState>,
+) -> Result<Json<Option<SavedRun>>, ApiError> {
+    let run = match state.saved_log.clone() {
+        None => return Ok(Json(None)),
+        Some(SavedLog::LogOnly(run)) => SavedRun::LogOnly(Box::new(LoggedRun::clone(&run))),
+        Some(SavedLog::Drawn(id)) => {
+            let Json(run) = run_response_handler(State(state), Path(id)).await?;
+            SavedRun::Drawn(Box::new(run))
+        }
+    };
+    Ok(Json(Some(run)))
 }
 
 /// `POST /api/read-config`: the configuration as the server reads it, with every omitted

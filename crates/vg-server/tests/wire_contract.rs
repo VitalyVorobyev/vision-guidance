@@ -142,9 +142,14 @@ fn reduce(mut run: Value, run_id: &str) -> Value {
 
     let mut kept_steps: Vec<Value> = select(&steps, &keep);
     kept_steps.iter_mut().for_each(trim);
-    let mut keyframes: Vec<Value> = select(run["link_keyframes"].as_array().unwrap(), &keep);
-    keyframes.iter_mut().for_each(trim);
-    select_in(&mut run["link_frames"]["samples"], &keep);
+    // A run of which only the log is here has no link poses.
+    let drawn = run["link_keyframes"].is_array();
+    let mut keyframes = Vec::new();
+    if drawn {
+        keyframes = select(run["link_keyframes"].as_array().unwrap(), &keep);
+        keyframes.iter_mut().for_each(trim);
+        select_in(&mut run["link_frames"]["samples"], &keep);
+    }
     if run["object_follow"].is_object() {
         for key in STEP_SERIES {
             select_in(&mut run["object_follow"][key], &keep);
@@ -153,12 +158,17 @@ fn reduce(mut run: Value, run_id: &str) -> Value {
 
     // Trim everything else with the kept per-step lists taken out.
     run["log"]["steps"] = Value::Array(Vec::new());
-    run["link_keyframes"] = Value::Array(Vec::new());
-    let samples = run["link_frames"]["samples"].take();
+    let mut samples = Value::Null;
+    if drawn {
+        run["link_keyframes"] = Value::Array(Vec::new());
+        samples = run["link_frames"]["samples"].take();
+    }
     trim(&mut run);
     run["log"]["steps"] = Value::Array(kept_steps);
-    run["link_keyframes"] = Value::Array(keyframes);
-    run["link_frames"]["samples"] = samples;
+    if drawn {
+        run["link_keyframes"] = Value::Array(keyframes);
+        run["link_frames"]["samples"] = samples;
+    }
     run
 }
 
@@ -393,6 +403,19 @@ async fn contour_follow_run_response_matches_the_typescript_fixture() {
     .await;
     assert!(run["workpiece"].is_object() && run["object_follow"].is_null());
     check_fixture("runResponse.e4.ts", reduce(run, "wire-fixture-e4"));
+}
+
+/// A saved run whose cell is not here: the page gets the log and why nothing is drawn.
+#[tokio::test]
+async fn a_saved_run_without_its_cell_matches_the_typescript_fixture() {
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let mut log = vg_eval::run_scenario(&cfg).unwrap();
+    log.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+    let mut state = AppState::new();
+    state.open_log(log).expect("another cell");
+    let run = request(&build_router(state, None), "GET", "/api/saved-run", None).await;
+    let run = reduce(run, "wire-fixture-log-only");
+    check_typed_fixture("savedRun.logOnly.ts", "LoggedRun", &run);
 }
 
 /// The built-in cell, one that can be chosen, one with errors and one that cannot be run.

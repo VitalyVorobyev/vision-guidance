@@ -22,6 +22,7 @@ import type {
   RunResponse,
   ScenarioConfig,
   ScenarioDescriptor,
+  ShownRun,
   StereoFrameResponse,
   SweepPoint,
   WorkpieceEntry,
@@ -88,6 +89,9 @@ export const api = {
 
   /** A cached run as `POST /api/run` returned it (a finished live run). */
   runById: (runId: string) => requestJson<RunResponse>(`/api/runs/${encodeURIComponent(runId)}`),
+
+  /** The run that the server was started with, or null. */
+  savedRun: () => requestJson<ShownRun | null>("/api/saved-run"),
 
   runConfig: (config: ScenarioConfig, cell: CellId | null, signal: AbortSignal) =>
     requestJson<RunResponse>("/api/run-config", {

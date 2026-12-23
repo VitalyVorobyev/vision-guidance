@@ -27,6 +27,7 @@ import type {
   LiveStepEvent,
   RunRequest,
   RunResponse,
+  ShownRun,
   ScenarioConfig,
   ScenarioDescriptor,
   ShapePreset,
@@ -42,7 +43,7 @@ export type { CameraId } from "../lib/frameOverlay";
 import type { CameraId } from "../lib/frameOverlay";
 
 /** Sim step length in seconds, from the run's own config (falls back to the step spacing). */
-export function stepDtS(run: RunResponse | null): number {
+export function stepDtS(run: ShownRun | null): number {
   const cfg = run?.log.config as { dt_s?: unknown } | undefined;
   if (typeof cfg?.dt_s === "number" && cfg.dt_s > 0) return cfg.dt_s;
   const st = run?.log.steps;
@@ -105,7 +106,7 @@ interface GuidanceState {
   setParams: (patch: Partial<GuidanceParamsPatch>) => void;
   selectScenario: (slug: string) => void;
 
-  runData: RunResponse | null;
+  runData: ShownRun | null;
   activeCustomConfig: ScenarioConfig | null;
   running: boolean;
   error: RunError | null;
@@ -396,7 +397,7 @@ function liveFramesOnly(live: LiveStats | null): boolean {
 function requestFrame(): void {
   const { runData, stepIndex, activeCamera, playing, stereoSplit, live } = useGuidanceStore.getState();
   // A live run has no cached frames to fetch: its tracker images arrive as `frame` events.
-  if (!runData || liveFramesOnly(live)) return;
+  if (!runData || runData.no_scene !== undefined || liveFramesOnly(live)) return;
   const stride = runData.capture_stride_steps;
   const last = runData.log.steps.length - 1;
   // The survey frame stays up while its proposals are held (G7 cluttered scenes).
@@ -544,7 +545,7 @@ function flushLive(h: LiveHandle): void {
   const frame = h.frame;
   h.frame = null;
   useGuidanceStore.setState((s) => {
-    if (!s.runData || !s.live) return s;
+    if (!s.runData || s.runData.no_scene !== undefined || !s.live) return s;
     const runData = appendSteps(s.runData, steps);
     return {
       runData,
@@ -600,6 +601,50 @@ function applyScenario(slug: string): void {
   }));
   // Lead with the camera that drives perception; the other one goes to the inset.
   get().setActiveCamera(primaryCamera(slug, meta?.tags));
+}
+
+/** The cell is being chosen for a run that is on screen already: it needs no new one. */
+let cellOfShownRun = false;
+
+/**
+ * Show a run that was not made with the settings on screen, and take over the configuration of
+ * its log and its cell: the next run repeats it.
+ */
+function showWithItsSettings(run: ShownRun): void {
+  const { log, run_id } = run;
+  // A saved log may hold anything; the server judges the configuration when it is run.
+  const given: Partial<ScenarioConfig> | null = log.config;
+  const config = typeof given?.id === "string" ? log.config : null;
+  const meta = useGuidanceStore.getState().scenarios.find((d) => d.slug === log.scenario_id);
+  frameScheduler.reset();
+  stereoScheduler.reset();
+  insetScheduler.reset();
+  useGuidanceStore.setState({
+    activeScenario: log.scenario_id,
+    activeCustomConfig: config,
+    stereoRig: config?.stereo_rig ?? "mono",
+    partElevationMm: config?.part_elevation_mm ?? 0,
+    partTiltRollDeg: config?.part_tilt_deg?.[0] ?? 0,
+    partTiltPitchDeg: config?.part_tilt_deg?.[1] ?? 0,
+    runData: run,
+    live: null,
+    stepIndex: 0,
+    playing: false,
+    running: false,
+    error: null,
+    frameData: null,
+    stereoFrameData: null,
+    insetFrame: null,
+    loadingFrame: false,
+    made: config && { runId: run_id, asked: config },
+    activeCamera: primaryCamera(log.scenario_id, meta?.tags),
+  });
+  if (run.cell) {
+    cellOfShownRun = true;
+    useCellStore.getState().select(run.cell.id);
+    cellOfShownRun = false;
+  }
+  requestFrame();
 }
 
 export const useGuidanceStore = create<GuidanceState>((set, get) => ({
@@ -976,8 +1021,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   },
 
   init: async (opts) => {
-    // Independent of the first run, which is in the built-in cell.
-    void useCellStore.getState().loadList();
+    const cells = useCellStore.getState().loadList();
     try {
       const scenarios = await api.scenarios();
       set({ scenarios });
@@ -987,7 +1031,20 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     if (opts?.scenario && get().scenarios.some((d) => d.slug === opts.scenario)) applyScenario(opts.scenario);
     if (opts?.shape) set({ shapePreset: opts.shape });
     if (opts?.seed != null) set({ seed: opts.seed, seedTouched: true });
-    await get().runSimulation();
+    // A scenario in the address is asked for by name; else the server may have a saved run.
+    const signal = latestRun.start();
+    set({ running: true });
+    try {
+      const saved = opts?.scenario ? null : await api.savedRun();
+      // The list says which cell is the built-in one.
+      if (saved) await cells;
+      if (!signal.aborted) {
+        if (saved) showWithItsSettings(saved);
+        else await get().runSimulation();
+      }
+    } catch (err) {
+      if (!signal.aborted) set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
+    }
     if (!opts?.skipCompare) void get().runCompare("e4_feedback_vs_open");
   },
 }));
@@ -998,7 +1055,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
  * (`staleReason`). A comparison of the previous cell goes away.
  */
 useCellStore.subscribe((s, prev) => {
-  if (s.selected === prev.selected) return;
+  if (s.selected === prev.selected || cellOfShownRun) return;
   const { workspaceTab, runSimulation } = useGuidanceStore.getState();
   latestCompare.stop();
   useGuidanceStore.setState({ error: null, compareData: null, compareError: null, loadingCompare: false });
@@ -1025,7 +1082,8 @@ export function staleReason(
   if (log.scenario_id !== next.scenario) return "scenario";
   const known = g.made?.runId === run_id && g.made.asked === nextRun(g);
   if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
-  return ranInChosenCell(log.cell, c.selected, c.list) ? null : "cell";
+  // By the cell it is drawn in: that of a saved log may have another name now.
+  return ranInChosenCell(g.runData.cell?.id ?? log.cell, c.selected, c.list) ? null : "cell";
 }
 
 export function useStaleReason(): StaleReason | null {

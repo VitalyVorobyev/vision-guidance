@@ -782,7 +782,23 @@ export interface RunResponse {
   object_asset?: ObjectAssetWire;
   /** G7 object-follow runs only: follow, estimate and NEES statistics, gates and error series. */
   object_follow?: ObjectFollowReport;
+  /** Only a `LoggedRun` has it. */
+  no_scene?: undefined;
 }
+
+type InBothRuns = "run_id" | "log" | "events" | "no_scene";
+
+/**
+ * A saved run of which only the log can be shown (`vg_server::LoggedRun`): its cell or its
+ * configuration is not to be had. The server has no images of it.
+ */
+export type LoggedRun = Pick<RunResponse, "run_id" | "log" | "events"> & {
+  /** Why nothing is drawn, and what to do about it. */
+  no_scene: string;
+} & { [K in Exclude<keyof RunResponse, InBothRuns>]?: undefined };
+
+/** A run on screen; `no_scene` tells the two apart. */
+export type ShownRun = RunResponse | LoggedRun;
 
 /**
  * A G7 workpiece slug: a built-in asset (`dome_fixture`, `bead_snowflake`, `turned_housing`) or a local one

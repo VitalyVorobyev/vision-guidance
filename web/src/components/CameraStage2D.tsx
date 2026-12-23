@@ -451,12 +451,14 @@ export function CameraStage2D() {
           </ImageStage>
         ) : (
           <div className="grid h-full place-items-center text-xs text-fg-muted">
-            {runData
-              ? `Loading ${CAMERA_NAME[activeCamera]} camera frame…`
-              : "Waiting for a simulation run…"}
+            {!runData
+              ? "Waiting for a simulation run…"
+              : runData.no_scene !== undefined
+                ? "No camera images: only the log of this run is shown."
+                : `Loading ${CAMERA_NAME[activeCamera]} camera frame…`}
           </div>
         )}
-        {runData && <CameraInset />}
+        {runData && runData.no_scene === undefined && <CameraInset />}
         <StalePill />
       </div>
 
