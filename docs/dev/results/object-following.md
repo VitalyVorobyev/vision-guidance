@@ -109,6 +109,21 @@ A missed limit alone proves nothing. At exactly the development rates each limit
 - *The height of the support plane is right* in every row. Separate runs with a plane 5 mm too high or too low, and closed-loop runs, are reported with the results.
 - *Time.* CPU time of one start with the old and the full program, median / worst of 200 scenes, the smaller of two runs on a busy laptop: dome 126 / 166 and 174 / 223 ms (+38 %), snowflake 146 / 186 and 216 / 255 ms (+48 %), housing 410 / 450 and 497 / 596 ms (+21 %).
 
+### Cold start with a wrong support plane
+
+The height of the support plane that the search assumes is 5 mm off. 400 scenes per part, first seed 2,100,000, on which the rules were also chosen. Both programs are those of the section above with a changed plane height, and *wrong*, *small error* and *lost* mean the same.
+
+| Plane | Part | Old: wrong / refused | Full: wrong / refused | Lost |
+|---|---|---:|---:|---:|
+| 5 mm too low | dome | 0 / 17 | 0 / 2 | 0 |
+| 5 mm too low | snowflake | 3 / 13 | 0 / 5 | 1 |
+| 5 mm too low | housing | 7 / 6 | 0 / 0 | 0 |
+| 5 mm too high | dome | 6 / 55 | 0 / 0 | 0 |
+| 5 mm too high | snowflake | 0 / 13 | 0 / 5 | 0 |
+| 5 mm too high | housing | 3 / 2 | 0 / 0 | 0 |
+
+The farthest accepted pose of the full program is 0.76 mm off. It has one small error in each snowflake and each housing row, the largest 2.1° (snowflake, plane too high).
+
 ### Cold start on fresh seeds (`H42`)
 
 `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`: placement ±25 mm, any yaw, seeds not used before.
