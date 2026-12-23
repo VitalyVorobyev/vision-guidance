@@ -64,6 +64,17 @@ Result: every law succeeds on every trial. Final errors are small and nearly ide
 
 Result: the laws separate. Unfiltered IBVS and hybrid servo the apparent size of the part and reach the true stand-off (50/50, 0.338 mm; flat model 0.145 mm). Look-then-move and PBVS place the nominal-size part on the assumed table plane, which is 3 mm off along the optical axis, and stop 3.0 mm from the goal (0/50); look-then-move additionally keeps the lateral error of its single look (3.1–3.3 mm). **The filter turns the success of IBVS and hybrid into the same 3.0 mm failure**, because it re-projects a pose-based reconstruction. Lateral and yaw components of the hand-eye error are rejected by every closed-loop law.
 
+**What these results are about: a goal that was shown to the camera** (2026-12-23, tier B, seed 703, one run per law). The goal is a camera pose relative to the part, and the image-based laws get the image that belongs to it. The camera is scored. If the tool was in place when the goal was shown, a constant hand-eye error is in both and cancels. A goal given in coordinates of the part is another task: the robot program places the tool through the assumed hand-eye calibration, and the error stays. The summary logs the tool's error for that case (`tool_miss_if_goal_from_part_mm`, `_deg`) and does not score it:
+
+| Law | Camera, scored (mm / deg) | Tool, for a goal in part coordinates (mm / deg) |
+|---|---:|---:|
+| Look-then-move | 3.080 / 0.005 | 2.103 / 1.005 |
+| PBVS | 3.000 / 0.011 | 2.554 / 1.011 |
+| IBVS | 0.336 / 0.013 | 3.670 / 1.013 |
+| Hybrid 2.5D | 0.336 / 0.013 | 3.670 / 1.013 |
+
+Expected for the image-based laws was the whole calibration error, 3.905 mm. The measured value is smaller because the camera itself ends 0.33 mm too close to the part, against the 3 mm of the calibration error along the optical axis: √(2.01² + 1.53² + 2.67²) = 3.67. Without a calibration error the tool misses by the same 0.33 mm as the camera. For the tool, the laws that win here are the worst ones in these runs.
+
 **Tier B latency** — staged pipeline latency of about 118 ms ± 20 ms between exposure and arrival, N = 50. Scenario `g1_pose_reach_latency`. Perturbations: image noise 2.0 DN; hand-eye error [0.0, 0.0, 0.0] mm / 0.0 deg; staged latency 118 ms ± 20 ms; camera 25 Hz. Wall time 72.7 s for 350 runs of 5.0 s simulated time each (flat model: 40.3 s; measured while a light single-run job shared the machine).
 
 | Law | Success | Pos err p50 / p95 (mm) | Rot err p50 / p95 (deg) | Converge p50 / p95 (s) | FOV exit | Obs loss | Sat. steps | Sing. guard | Stopped | Path (mm) | Peak (mm/s) |

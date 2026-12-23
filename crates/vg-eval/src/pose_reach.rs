@@ -48,6 +48,7 @@ use vg_sim::{
 
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::{exceeds, summarize_run};
+use crate::runner::add_tool_miss;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, base_summary, run_loop,
@@ -1303,6 +1304,7 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
         }
         summary.success = summary.failure_reasons.is_empty();
         summary.settling_time_s = metrics.time_to_converge_s;
+        add_tool_miss(&mut summary, k.cell, &self.task.part_se3_cam_goal, &steps);
 
         let report = PoseReachReport {
             scenario: cfg.id.slug().to_owned(),

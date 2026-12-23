@@ -93,6 +93,7 @@ What follows from it:
 - **Tilt is absent in every planar run.** `pose_rot_deg` there is the size of the yaw error, not the whole rotation.
 - **E5 scores the camera, not the tool.** An error of the hand-eye calibration moves both apart and does not show.
 - **G7 scores where the camera sees the part.** A rotation of the camera and a shift that cancel in the image pass; the error of the camera position itself is reported only.
+- **G1 and the set points of E0 score the camera, on purpose.** Their goal was shown to the camera. The tool's error for a goal in part coordinates is logged and not limited.
 - **A set point of E0 may end with any rotation.**
 - **An RMS hides a late error, and a short one in the middle.** Only E0 set points, G1, G8 and the height with a stereo rig are limited at the end.
 

@@ -595,6 +595,9 @@ export interface RunSummary {
   final_standoff_mm?: number;
   height_approach_mm?: number;
   height_approach_s?: number;
+  /** Not scored: the tool's error for a goal given in part coordinates instead of shown. */
+  tool_miss_if_goal_from_part_mm?: number;
+  tool_miss_if_goal_from_part_deg?: number;
   settling_time_s: number | null;
   overshoot_mm: number;
   saturation_fraction: number;

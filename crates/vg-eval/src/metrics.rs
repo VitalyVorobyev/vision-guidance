@@ -595,6 +595,8 @@ pub fn summarize_run(
         final_standoff_mm,
         height_approach_mm: at_height.flatten().map(|s| s.error.along_track_mm),
         height_approach_s: at_height.flatten().map(|s| s.sim_time_s),
+        tool_miss_if_goal_from_part_mm: None,
+        tool_miss_if_goal_from_part_deg: None,
         settling_time_s,
         overshoot_mm,
         saturation_fraction,

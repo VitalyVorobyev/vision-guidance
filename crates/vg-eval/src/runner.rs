@@ -324,6 +324,26 @@ pub(crate) fn tool_height_error_mm(
     m_to_mm(tool_height_m - goal.translation.vector.z)
 }
 
+/// Add to `summary` how far the tool ends from a goal given in coordinates of the part. The robot
+/// program would place the tool for that goal through the assumed hand-eye calibration.
+pub(crate) fn add_tool_miss(
+    summary: &mut vg_core::RunSummary,
+    cell: &Workcell,
+    object_se3_cam_goal: &Isometry3<f64>,
+    steps: &[StepRecord],
+) {
+    let Some(last) = steps.last() else { return };
+    let tool_se3_cam = &cell
+        .assumed_calibration()
+        .inner()
+        .eye_in_hand
+        .parent_se3_camera;
+    let goal = last.true_world_se3_object * object_se3_cam_goal * tool_se3_cam.inverse();
+    let miss = goal.inverse() * last.true_world_se3_tcp;
+    summary.tool_miss_if_goal_from_part_mm = Some(m_to_mm(miss.translation.vector.norm()));
+    summary.tool_miss_if_goal_from_part_deg = Some(miss.rotation.angle().to_degrees());
+}
+
 /// The E0 tier A loop: exact feature projections (PBVS/IBVS set-point) or local edge
 /// observations (contour following, open-loop baseline) through the true camera.
 struct AnalyticalMode {
@@ -641,7 +661,10 @@ impl LoopMode for AnalyticalMode {
     }
 
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<ExperimentLog> {
-        let summary = summarize_run(&steps, k.total_wall_ms(), &k.cfg.gate);
+        let mut summary = summarize_run(&steps, k.total_wall_ms(), &k.cfg.gate);
+        if self.law.is_some() {
+            add_tool_miss(&mut summary, k.cell, &self.object_se3_cam_goal, &steps);
+        }
         k.experiment_log(steps, summary, Vec::new())
     }
 }
