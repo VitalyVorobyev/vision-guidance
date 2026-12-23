@@ -276,7 +276,7 @@ impl ObjectFollowMode<'_> {
             }
             self.perception.consecutive_lost += 1;
             self.frames.lost += 1;
-            let status = if self.detection_this_step && self.frames.ambiguous > 0 {
+            let status = if self.detect_evidence.as_ref().is_some_and(|d| d.ambiguous) {
                 ObservationStatus::Ambiguous
             } else {
                 ObservationStatus::Lost
