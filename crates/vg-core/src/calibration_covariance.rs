@@ -340,6 +340,21 @@ impl CalibrationCovariance {
         self.0.view_scatter
     }
 
+    /// Restate the covariance for images of `camera` that are `factor` times as large. Its focal
+    /// lengths and principal point are in pixels, and so are their errors.
+    pub fn scale_image(&mut self, camera: Observer, factor: f64) {
+        let camera = camera.camera_label();
+        let in_pixels = LENS[..4].iter().map(|p| format!("{camera}.{p}"));
+        for i in in_pixels.filter_map(|l| self.row(&l)).collect::<Vec<_>>() {
+            for v in &mut self.0.matrix[i] {
+                *v *= factor;
+            }
+            for row in &mut self.0.matrix {
+                row[i] *= factor;
+            }
+        }
+    }
+
     /// Parameters that count as exact: accepted as such, or stated with a sigma of zero.
     fn exact(&self) -> impl Iterator<Item = &String> {
         let zero = |(i, label): (usize, _)| (self.0.matrix[i][i] == 0.0).then_some(label);
