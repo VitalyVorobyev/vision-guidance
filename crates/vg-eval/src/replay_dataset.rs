@@ -460,12 +460,14 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
     gate.min_tracking_coverage_pct
         .get_or_insert(MIN_REPLAY_COVERAGE_PCT);
     let summary = summarize_run(&steps, run_start.elapsed().as_secs_f64() * 1000.0, &gate);
+    let mut config = serde_json::to_value(manifest.contour_control)?;
+    config["gate"] = serde_json::to_value(gate)?;
     Ok(build_experiment_log(
         manifest.dataset_id,
         manifest.fidelity,
         0,
         cell.id().clone(),
-        serde_json::to_value(manifest.contour_control)?,
+        config,
         steps,
         summary,
     ))

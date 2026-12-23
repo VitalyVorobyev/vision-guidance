@@ -107,8 +107,9 @@ pub fn print_summary(log: &ExperimentLog) {
         }
     }
     println!(
-        "  coverage={:.1}% lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
+        "  coverage={:.1}%{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
         s.tracking_coverage_pct,
+        required_coverage(log),
         s.lost_steps,
         s.hold_fraction,
         measured(s.final_progress_frac, 3, ""),
@@ -136,6 +137,15 @@ pub fn print_summary(log: &ExperimentLog) {
     }
     if !s.failure_reasons.is_empty() {
         println!("  failures: {:?}", s.failure_reasons);
+    }
+}
+
+/// The coverage that the logged gate asks for, if it states one.
+fn required_coverage(log: &ExperimentLog) -> String {
+    match log.config["gate"]["min_tracking_coverage_pct"].as_f64() {
+        Some(min) if min > 0.0 => format!(" (required: {min:.1}%)"),
+        Some(_) => " (none required)".to_owned(),
+        None => String::new(),
     }
 }
 
