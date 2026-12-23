@@ -51,7 +51,7 @@ These explain the result; they do not change a gate.
   | size of the corrections, no direction | 0.166 | 0.873 |
   | corrections in full | 0.189 | 0.901 |
 
-  On DS8 most of the rise is the direction. On `kuka_1` two thirds of it is only that the corrections are smaller than the stated sigmas (0.77 mrad and 0.37 mm against 0.80 mrad and 0.41 mm). The corrections are regularised estimates, so their second moment tends to be too small, and a higher NEES is no proof of a better covariance. They also come from the same views. The gate R5 keeps the stated sigmas.
+  On DS8 most of the rise is the direction. On `kuka_1` about two thirds of it, when the size is changed first, is only that the corrections are smaller than the stated sigmas (0.77 mrad and 0.37 mm against 0.80 mrad and 0.41 mm). The corrections are regularised estimates, so their second moment tends to be too small, and a higher NEES is no proof of a better covariance. They also come from the same views. The gate R5 keeps the stated sigmas.
 - **Every sigma and NEES here is conditional on `k3`.** Both calibrations held it fixed at 0, so its uncertainty is not known. The report repeats this.
 
 ## Committed subset
