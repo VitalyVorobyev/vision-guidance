@@ -39,6 +39,10 @@ pub struct RegressArgs {
     /// Golden log hashes, per platform.
     #[arg(long, default_value = "crates/vg-eval/tests/golden/log_hashes.json")]
     pub hashes: PathBuf,
+    /// With `--check`: do not compare the golden log hashes. For work on a platform that has
+    /// none recorded, where the check fails otherwise.
+    #[arg(long, requires = "check")]
+    pub skip_hashes: bool,
     /// Relative metric tolerance.
     #[arg(long, default_value_t = 0.02)]
     pub rel_tol: f64,
@@ -69,6 +73,7 @@ pub fn run(args: RegressArgs) -> Result<()> {
         shard,
         baseline,
         hashes,
+        skip_hashes,
         rel_tol,
         abs_tol,
         wall_factor,
@@ -152,7 +157,12 @@ pub fn run(args: RegressArgs) -> Result<()> {
                 );
             }
         }
-        let hash_diffs = check_hashes(&hashes, &run.log_hashes, &opts)?;
+        let hash_diffs = if skip_hashes {
+            println!("golden log hashes: NOT CHECKED (--skip-hashes)");
+            0
+        } else {
+            check_hashes(&hashes, &run.log_hashes, &opts)?
+        };
         for e in &not_repeated {
             println!("not repeatable: {e}");
         }
@@ -168,28 +178,55 @@ pub fn run(args: RegressArgs) -> Result<()> {
 }
 
 /// Compare the golden log hashes of a run with the recorded ones and return the number of
-/// differences. The measured values are printed when they differ or when none are recorded for
-/// this platform, so that they can be copied into the file.
+/// differences; a platform without recorded hashes is one. The measured values are printed with
+/// the differences, so that they can be copied into the file.
 fn check_hashes(path: &Path, current: &PlatformHashes, opts: &RegressionOptions) -> Result<usize> {
     if current.is_empty() {
-        return Ok(0); // only Monte Carlo cases ran
+        println!("golden log hashes: none to check, no preset ran");
+        return Ok(0);
     }
     let key = GoldenHashes::platform_key();
     let diffs = GoldenHashes::load(path)?.compare(current, |slug| opts.selects(slug));
-    match &diffs {
-        None => println!("golden log hashes: none recorded for {key}, skipped"),
-        Some(d) if d.is_empty() => {
-            println!(
-                "golden log hashes: {} presets match on {key}",
-                current.len()
-            );
-            return Ok(0);
-        }
-        Some(d) => println!("golden log hashes changed on {key}:\n{}", d.join("\n")),
+    if diffs.is_empty() {
+        println!(
+            "golden log hashes: {} presets match on {key}",
+            current.len()
+        );
+    } else {
+        println!(
+            "golden log hashes differ on {key}:\n{}\nmeasured hashes for \"{key}\":\n{}",
+            diffs.join("\n"),
+            serde_json::to_string_pretty(current)?
+        );
     }
-    println!(
-        "measured hashes for \"{key}\":\n{}",
-        serde_json::to_string_pretty(current)?
-    );
-    Ok(diffs.map_or(0, |d| d.len()))
+    Ok(diffs.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use vg_eval::golden::RunHashes;
+
+    use super::*;
+
+    #[test]
+    fn a_platform_without_recorded_hashes_fails_the_check() {
+        let current = PlatformHashes::from([(
+            "e0_pbvs_converge".to_owned(),
+            RunHashes {
+                motion: "1".to_owned(),
+                rest: "2".to_owned(),
+            },
+        )]);
+        let path = std::env::temp_dir().join(format!("vg-hashes-{}.json", std::process::id()));
+        let check = |golden: &GoldenHashes| {
+            fs::write(&path, serde_json::to_string(golden).unwrap()).unwrap();
+            check_hashes(&path, &current, &RegressionOptions::default()).unwrap()
+        };
+        let platform = |key: String| GoldenHashes(BTreeMap::from([(key, current.clone())]));
+        assert_eq!(check(&platform(GoldenHashes::platform_key())), 0);
+        assert_eq!(check(&platform("no-such-platform".to_owned())), 1);
+        fs::remove_file(&path).unwrap();
+    }
 }

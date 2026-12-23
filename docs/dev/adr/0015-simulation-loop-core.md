@@ -49,9 +49,10 @@ is quoted with its seed.
    `Laser`, `Image`, `Analytical`) is used by `run_scenario` and by the scenario catalog.
 5. **Golden-log guard.** `crates/vg-eval/tests/golden_logs.rs` (ignored by default; run
    with `--release --ignored`) hashes every preset's log (wall-clock fields zeroed, echoed
-   config removed) plus the G1 report and the E5 diagnostics, per platform.
+   config removed) plus the report of a G1, G7 or G8 run or the E5 diagnostics, per
+   platform.
    `vg-cli regress --check` compares the same hashes (`vg_eval::golden`). Each preset has
-   two: `motion` covers joints, commands, true poses and observations, `rest` covers errors,
+   two: `motion` covers joints, commands, true poses, observations and detections, `rest` covers errors,
    uncertainties, summary and reports. A change of the scoring alone leaves `motion` as it is.
    A hash may change only in a commit that explains the change and re-measures the status
    numbers.
