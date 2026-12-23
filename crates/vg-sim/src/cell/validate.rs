@@ -2,13 +2,15 @@
 
 use etendue_kinematics::RobotModel;
 use etendue_scene::{
-    CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, UNIT_QUATERNION_TOLERANCE, ValidationError,
+    CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, SceneSpec, UNIT_QUATERNION_TOLERANCE,
+    ValidationError,
 };
-use nalgebra::{Isometry3, Vector3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use serde_json::Value;
 use vg_core::CalibrationBridge;
 
-use crate::raster::{MAX_IMAGE_PIXELS, image_fits};
+use crate::appearance::AreaLight;
+use crate::raster::{MAX_CELL_PIXELS, pixels};
 
 use super::{CELL_FORMAT, CellSpec, Checked, StereoRole, StereoUncertainty, anchored_pose};
 
@@ -19,22 +21,39 @@ const UNIT_NORMAL_TOLERANCE: f64 = 1e-6;
 const SHEET_TOLERANCE_DEG: f64 = 0.05;
 const SHEET_TOLERANCE_MM: f64 = 0.1;
 
-/// Smallest and largest side of the tabletop (m). Its texture takes 16 MB per square metre.
-const TABLE_SIDE_M: [f64; 2] = [0.01, 4.0];
-/// Largest side of the robot pedestal and of the light panel (m).
-const MAX_PEDESTAL_SIDE_M: f64 = 4.0;
-const MAX_LIGHT_SIDE_M: f64 = 20.0;
-/// Largest radius of an arm capsule (m).
-const MAX_CAPSULE_RADIUS_M: f64 = 1.0;
-/// Largest thickness of the part and length of a scratch (mm).
-const MAX_THICKNESS_MM: f64 = 200.0;
-const MAX_SCRATCH_LEN_MM: f64 = 200.0;
-/// Limits of the work per pixel, per texture and per camera ray.
-const MAX_LIGHT_SAMPLES: usize = 64;
+// Limits. Together with `MAX_CELL_PIXELS` they bound the memory that a cell can ask for: the
+// table's texture takes 16 MB per square metre, so at most 256 MB, and the camera rays at most
+// 280 bytes per pixel, so at most 4 GB (1.3 GB with the usual 2 x 2 samples per pixel).
+
+/// Side of the tabletop (m).
+const TABLE_SIDE_M: [f64; 2] = [0.05, 4.0];
+/// Side of the robot pedestal and of the light panel (m).
+const PEDESTAL_SIDE_M: [f64; 2] = [0.01, 4.0];
+const LIGHT_SIDE_M: [f64; 2] = [0.01, 20.0];
+/// Radius of an arm capsule (m).
+const CAPSULE_RADIUS_M: [f64; 2] = [0.001, 1.0];
+/// Coordinate of any position (m). A value in millimetres is outside.
+const COORDINATE_M: [f64; 2] = [-10.0, 10.0];
+/// Focal length (px).
+const FOCAL_PX: [f64; 2] = [10.0, 100_000.0];
+/// Distortion coefficient.
+const DISTORTION: [f64; 2] = [-100.0, 100.0];
+/// One-sigma uncertainty, in the unit of its field.
+const SIGMA: [f64; 2] = [0.0, 100.0];
+/// Share of the light that comes from the room. The panel must give the rest.
+const AMBIENT: [f64; 2] = [0.0, 0.95];
+const FRACTION: [f64; 2] = [0.0, 1.0];
+/// Largest length of a scratch (mm). The shortest scratch that is drawn has 4 mm.
+const SCRATCH_LEN_MM: [f64; 2] = [4.0, 200.0];
+/// Samples of the light panel per shaded point.
+const MAX_LIGHT_SAMPLES: usize = 4096;
 const MAX_SCRATCHES: usize = 1000;
 const MAX_UNDISTORT_ITERS: u64 = 100;
 /// Most entries of any list in the file. Following the frames takes time with their square.
 const MAX_LIST_LEN: usize = 256;
+
+const UNUSED: &str = "not used by vg-cell/1; remove it";
+const NO_ROLE: &str = "it has no role, so it is not used by vg-cell/1; remove it";
 
 /// Collects problems, so that one reading of a file shows them all.
 #[derive(Default)]
@@ -54,32 +73,11 @@ impl Issues {
         }
     }
 
-    /// `value > 0`. Values that are not finite are reported by [`check_values`].
-    fn positive(&mut self, path: &str, value: f64) {
-        self.require(value > 0.0, path, format!("must be > 0, got {value}"));
-    }
-
-    /// `0 < value <= max`, for a size that decides how much is computed or allocated.
-    fn size(&mut self, path: &str, value: f64, max: f64, unit: &str) {
-        self.positive(path, value);
-        self.at_most(path, value, max, unit);
-    }
-
-    fn at_most(&mut self, path: &str, value: f64, max: f64, unit: &str) {
-        let message = format!("must be at most {max} {unit}, got {value}");
-        self.require(value <= max, path, message);
-    }
-
-    fn not_negative(&mut self, path: &str, value: f64) {
-        self.require(value >= 0.0, path, format!("must be >= 0, got {value}"));
-    }
-
-    fn fraction(&mut self, path: &str, value: f64) {
-        self.require(
-            (0.0..=1.0).contains(&value),
-            path,
-            format!("must be between 0 and 1, got {value}"),
-        );
+    /// `min <= value <= max`; `unit` may be empty.
+    fn range(&mut self, path: &str, value: f64, [min, max]: [f64; 2], unit: &str) {
+        let space = if unit.is_empty() { "" } else { " " };
+        let message = format!("must be between {min} and {max}{space}{unit}, got {value}");
+        self.require((min..=max).contains(&value), path, message);
     }
 
     fn finish(self) -> Checked<()> {
@@ -107,36 +105,35 @@ pub(super) fn check_format(format: Option<&Value>) -> Checked<()> {
     issues.finish()
 }
 
-/// Fields of the document that no type read. Most types reject them while parsing; those from
-/// `calibration-rs` and `vg-core` do not.
+/// Fields of the document that no type read. Most types reject them while parsing. Camera
+/// parameters (`calibration-rs`) and poses (`nalgebra`) do not, and they write back every field
+/// that they have.
 pub(super) fn check_unknown_fields(document: &Value, spec: &CellSpec) -> Checked<()> {
     fn walk(given: &Value, read: &Value, path: &str, issues: &mut Issues) {
-        match (given, read) {
-            (Value::Object(given), Value::Object(read)) => {
-                for (key, value) in given {
-                    let path = if path.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{path}.{key}")
-                    };
-                    match read.get(key) {
-                        Some(read) => walk(value, read, &path, issues),
-                        // An optional field that says "none" is not written back.
-                        None if value.is_null() || value.as_array().is_some_and(Vec::is_empty) => {}
-                        None => issues.push(path, "unknown field"),
-                    }
-                }
+        let (Value::Object(given), Value::Object(read)) = (given, read) else {
+            return;
+        };
+        for (key, value) in given {
+            let path = format!("{path}.{key}");
+            match read.get(key) {
+                Some(read) => walk(value, read, &path, issues),
+                None => issues.push(path, "unknown field"),
             }
-            (Value::Array(given), Value::Array(read)) => {
-                for (i, (given, read)) in given.iter().zip(read).enumerate() {
-                    walk(given, read, &format!("{path}[{i}]"), issues);
-                }
-            }
-            _ => {}
         }
     }
     let mut issues = Issues::default();
-    walk(document, &written(spec), "", &mut issues);
+    let read = written(spec);
+    for list in ["frames", "robots", "rigs", "cameras", "lasers"] {
+        let items = |document: &Value| document["scene"][list].as_array().cloned();
+        let (given, read) = (items(document), items(&read));
+        let pairs = given.iter().flatten().zip(read.iter().flatten());
+        for (i, (given, read)) in pairs.enumerate() {
+            for key in ["params", "parent_se3_self"] {
+                let path = format!("scene.{list}[{i}].{key}");
+                walk(&given[key], &read[key], &path, &mut issues);
+            }
+        }
+    }
     issues.finish()
 }
 
@@ -176,6 +173,7 @@ pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_format(Some(&Value::String(spec.format.clone())))?;
     let mut issues = Issues::default();
     check_values(&written(spec), "", &mut issues);
+    check_unused_items(&spec.scene, &mut issues);
     issues.finish()?;
 
     // The rules below follow frames, so the scene must be sound first.
@@ -192,7 +190,71 @@ pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_cameras(spec, &mut issues);
     check_laser(spec, &mut issues);
     check_numbers(spec, &mut issues);
+    issues.finish()?;
+
+    // Last: a misspelt role would make the item it means look unused, and a camera with an
+    // impossible model sees nothing.
+    let mut issues = Issues::default();
+    check_items_without_role(spec, &mut issues);
+    let roles = &spec.roles;
+    let fixed = ("external", &roles.external_camera, &roles.external_stereo);
+    check_views(spec, fixed, &Isometry3::identity(), &mut issues);
     issues.finish()
+}
+
+/// Kinds of scene items and settings that this version has no use for.
+fn check_unused_items(scene: &SceneSpec, issues: &mut Issues) {
+    // Every field, so that one that `etendue` adds is decided here.
+    let SceneSpec {
+        lights,
+        ambient,
+        targets,
+        parts,
+        enclosures,
+        robots,
+        rigs,
+        version: _,
+        frames: _,
+        cameras: _,
+        lasers: _,
+        description: _,
+    } = scene;
+    for (name, used) in [
+        ("lights", !lights.is_empty()),
+        ("ambient", ambient.is_some()),
+        ("targets", !targets.is_empty()),
+        ("parts", !parts.is_empty()),
+        ("enclosures", !enclosures.is_empty()),
+    ] {
+        issues.require(!used, format!("scene.{name}"), UNUSED);
+    }
+    for (i, robot) in robots.iter().enumerate() {
+        let path = format!("scene.robots[{i}].reflectance");
+        issues.require(robot.reflectance.is_none(), path, UNUSED);
+    }
+    for (i, rig) in rigs.iter().enumerate() {
+        let path = format!("scene.rigs[{i}].layout");
+        issues.require(rig.layout.is_none(), path, UNUSED);
+    }
+}
+
+fn check_items_without_role(spec: &CellSpec, issues: &mut Issues) {
+    let roles = &spec.roles;
+    let pairs = [&roles.wrist_stereo, &roles.external_stereo];
+    let eyes = pairs
+        .into_iter()
+        .flatten()
+        .flat_map(|p| [&p.left, &p.right]);
+    let mono = [&roles.wrist_camera, &roles.external_camera, &roles.laser];
+    let used: Vec<&String> = mono.into_iter().flatten().chain(eyes).collect();
+    for (i, camera) in spec.scene.cameras.iter().enumerate() {
+        let path = format!("scene.cameras[{i}]");
+        issues.require(used.contains(&&camera.id), path, NO_ROLE);
+    }
+    for (i, laser) in spec.scene.lasers.iter().enumerate() {
+        let path = format!("scene.lasers[{i}]");
+        issues.require(used.contains(&&laser.id), path, NO_ROLE);
+    }
 }
 
 fn in_scene(error: &ValidationError) -> ValidationError {
@@ -246,6 +308,7 @@ fn check_table(spec: &CellSpec, issues: &mut Issues) {
         issues.push("roles.table", message);
         return;
     }
+    check_carriers(spec, "roles.table", id, issues);
     // Planar tasks take the table's height as the height of the whole work plane.
     let tilt = (world_se3_table.rotation * Vector3::z()).angle(&Vector3::z());
     issues.require(
@@ -293,6 +356,15 @@ fn check_cameras(spec: &CellSpec, issues: &mut Issues) {
     if let Some(id) = &roles.external_camera {
         check("roles.external_camera", id, &world, issues);
     }
+    let cameras = &spec.scene.cameras;
+    let total: u64 = cameras
+        .iter()
+        .fold(0, |n, c| n.saturating_add(pixels(c.resolution)));
+    issues.require(
+        total <= MAX_CELL_PIXELS,
+        "scene.cameras",
+        format!("all cameras together must have at most {MAX_CELL_PIXELS} pixels, got {total}"),
+    );
     let u = &spec.uncertainty;
     let pairs = [
         ("wrist_stereo", &roles.wrist_stereo, u.wrist_stereo, &tool),
@@ -321,8 +393,86 @@ fn check_cameras(spec: &CellSpec, issues: &mut Issues) {
     }
 }
 
+/// Between `id` and the world or robot link there must be frames and rigs only. A deviation moves
+/// cameras and lasers, and an item below one would have two true poses.
+fn check_carriers(spec: &CellSpec, path: &str, id: &str, issues: &mut Issues) {
+    let find = |id: &str| spec.scene.mounted().find(|m| m.id == id);
+    let parents = std::iter::successors(find(id), |m| find(m.parent.as_str())).skip(1);
+    // A chain that does not end is an error of the scene, which is checked before.
+    let bad = parents
+        .take(spec.scene.mounted().count())
+        .find(|m| !matches!(m.kind, "frames" | "rigs"));
+    if let Some(bad) = bad {
+        let message = format!(
+            "`{id}` hangs on `{}` (scene.{}), but only frames and rigs may carry it",
+            bad.id, bad.kind
+        );
+        issues.push(path, message);
+    }
+}
+
+/// [`check_view`] for the camera and the stereo pair whose roles start with `place`.
+fn check_views(
+    spec: &CellSpec,
+    (place, mono, pair): (&str, &Option<String>, &Option<StereoRole>),
+    anchor: &Isometry3<f64>,
+    issues: &mut Issues,
+) {
+    for (role, id) in [
+        ("camera", mono.as_ref()),
+        ("stereo.left", pair.as_ref().map(|p| &p.left)),
+        ("stereo.right", pair.as_ref().map(|p| &p.right)),
+    ] {
+        if let Some(camera) = spec.scene.cameras.iter().find(|c| Some(&c.id) == id) {
+            let path = format!("roles.{place}_{role}");
+            check_view(spec, &path, camera, anchor, issues);
+        }
+    }
+}
+
+/// `camera` must see the centre of the table: in front of it and inside the image. `anchor` is
+/// the pose in the world of the link that the camera hangs on.
+fn check_view(
+    spec: &CellSpec,
+    path: &str,
+    camera: &CameraSpec,
+    anchor: &Isometry3<f64>,
+    issues: &mut Issues,
+) {
+    let (Some((_, camera_pose)), Some((_, world_se3_table)), Ok(model)) = (
+        anchored_pose(&spec.scene, &camera.id),
+        anchored_pose(&spec.scene, &spec.roles.table),
+        camera.params.build(),
+    ) else {
+        return;
+    };
+    let centre = Point3::from(world_se3_table.translation.vector);
+    let p = (anchor * camera_pose).inverse() * centre;
+    let [w, h] = camera.resolution;
+    let seen = match model.project_point(&p) {
+        None => Err("it is behind the camera".to_owned()),
+        Some(px) => {
+            let ray = model.backproject_pixel(&px).direction;
+            // Strong distortion can fold a point from outside the view into the image.
+            let inside = (0.0..=f64::from(w - 1)).contains(&px.x)
+                && (0.0..=f64::from(h - 1)).contains(&px.y)
+                && ray.angle(&p.coords) < 1e-3;
+            let at = format!("it is at ({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
+            if inside { Ok(()) } else { Err(at) }
+        }
+    };
+    if let Err(why) = seen {
+        let message = format!(
+            "`{}` must see the centre of the table, but {why}; is its rotation written as x, y, z, w?",
+            camera.id
+        );
+        issues.push(path, message);
+    }
+}
+
 /// `id` must be fixed to `anchor`, directly or through rigs and frames.
 fn check_attached(spec: &CellSpec, path: &str, id: &str, anchor: &FrameRef, issues: &mut Issues) {
+    check_carriers(spec, path, id, issues);
     if let Some((found, _)) = anchored_pose(&spec.scene, id) {
         issues.require(
             &found == anchor,
@@ -334,8 +484,10 @@ fn check_attached(spec: &CellSpec, path: &str, id: &str, anchor: &FrameRef, issu
 
 fn check_camera_model(path: &str, camera: &CameraSpec, issues: &mut Issues) {
     let k = &camera.params.intrinsics;
-    issues.positive(&format!("{path}.params.intrinsics.fx"), k.fx);
-    issues.positive(&format!("{path}.params.intrinsics.fy"), k.fy);
+    for (name, f) in [("fx", k.fx), ("fy", k.fy)] {
+        let path = format!("{path}.params.intrinsics.{name}");
+        issues.range(&path, f, FOCAL_PX, "px");
+    }
     for (name, c, size) in [
         ("cx", k.cx, camera.resolution[0]),
         ("cy", k.cy, camera.resolution[1]),
@@ -346,20 +498,21 @@ fn check_camera_model(path: &str, camera: &CameraSpec, issues: &mut Issues) {
             format!("the principal point must be in the image, 0 to {size} px, got {c}"),
         );
     }
-    let [w, h] = camera.resolution;
-    issues.require(
-        image_fits(camera.resolution),
-        format!("{path}.resolution"),
-        format!("must have at most {MAX_IMAGE_PIXELS} pixels, got {w} x {h}"),
-    );
-    // Every model that solves for the undistorted ray names its steps `iters`.
     let params = serde_json::to_value(&camera.params).unwrap_or(Value::Null);
-    let iters = params["distortion"]["iters"].as_u64().unwrap_or(0);
-    issues.require(
-        iters <= MAX_UNDISTORT_ITERS,
-        format!("{path}.params.distortion.iters"),
-        format!("must be at most {MAX_UNDISTORT_ITERS}, got {iters}"),
-    );
+    for (name, value) in params["distortion"].as_object().into_iter().flatten() {
+        let path = format!("{path}.params.distortion.{name}");
+        // Every model that solves for the undistorted ray names its steps `iters`.
+        if name == "iters" {
+            let iters = value.as_u64().unwrap_or(0);
+            issues.require(
+                iters <= MAX_UNDISTORT_ITERS,
+                path,
+                format!("must be between 0 and {MAX_UNDISTORT_ITERS}, got {iters}"),
+            );
+        } else if let Some(value) = value.as_f64() {
+            issues.range(&path, value, DISTORTION, "");
+        }
+    }
     if let Err(e) = CalibrationBridge::to_vm_camera(&camera.params) {
         issues.push(format!("{path}.params"), e.to_string());
     }
@@ -404,7 +557,12 @@ fn check_laser(spec: &CellSpec, issues: &mut Issues) {
         "laser_plane",
         "it is given in the wrist camera's frame, but roles.wrist_camera is missing",
     );
-    issues.positive("laser_plane.offset_m", plane.offset_m);
+    let (path, max) = ("laser_plane.offset_m", COORDINATE_M[1]);
+    issues.require(
+        plane.offset_m > 0.0 && plane.offset_m <= max,
+        path,
+        format!("must be > 0 and at most {max} m, got {}", plane.offset_m),
+    );
     let normal = Vector3::from(plane.normal_cam);
     if (normal.norm() - 1.0).abs() > UNIT_NORMAL_TOLERANCE {
         let message = format!("must have length 1, got {}", normal.norm());
@@ -443,15 +601,15 @@ fn check_laser(spec: &CellSpec, issues: &mut Issues) {
 
 fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
     let u = &spec.uncertainty;
-    for (name, value) in [
-        ("pixel_noise_floor_px", u.pixel_noise_floor_px),
-        ("eih_pos_sigma_mm", u.eih_pos_sigma_mm),
-        ("eih_rot_sigma_deg", u.eih_rot_sigma_deg),
-        ("table_z_sigma_mm", u.table_z_sigma_mm),
-        ("focal_sigma_px", u.focal_sigma_px),
-        ("principal_sigma_px", u.principal_sigma_px),
+    for (name, value, unit) in [
+        ("pixel_noise_floor_px", u.pixel_noise_floor_px, "px"),
+        ("eih_pos_sigma_mm", u.eih_pos_sigma_mm, "mm"),
+        ("eih_rot_sigma_deg", u.eih_rot_sigma_deg, "deg"),
+        ("table_z_sigma_mm", u.table_z_sigma_mm, "mm"),
+        ("focal_sigma_px", u.focal_sigma_px, "px"),
+        ("principal_sigma_px", u.principal_sigma_px, "px"),
     ] {
-        issues.not_negative(&format!("uncertainty.{name}"), value);
+        issues.range(&format!("uncertainty.{name}"), value, SIGMA, unit);
     }
     for (name, pair) in [
         ("wrist_stereo", u.wrist_stereo),
@@ -463,70 +621,101 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
         }) = pair
         {
             let path = format!("uncertainty.{name}");
-            issues.not_negative(&format!("{path}.baseline_sigma_mm"), baseline_sigma_mm);
-            issues.not_negative(&format!("{path}.vergence_sigma_deg"), vergence_sigma_deg);
+            let field = format!("{path}.baseline_sigma_mm");
+            issues.range(&field, baseline_sigma_mm, SIGMA, "mm");
+            let field = format!("{path}.vergence_sigma_deg");
+            issues.range(&field, vergence_sigma_deg, SIGMA, "deg");
         }
     }
 
+    for m in spec.scene.mounted() {
+        for (axis, value) in m.parent_se3_self.translation.vector.iter().enumerate() {
+            let item = format!("scene.{}[{}]", m.kind, m.index);
+            let path = format!("{item}.parent_se3_self.translation[{axis}]");
+            issues.range(&path, *value, COORDINATE_M, "m");
+        }
+    }
+    issues.range("floor_z_m", spec.floor_z_m, COORDINATE_M, "m");
     for (i, c) in spec.arm_capsules.iter().enumerate() {
         let path = format!("arm_capsules[{i}].radius_m");
-        issues.size(&path, c.radius_m, MAX_CAPSULE_RADIUS_M, "m");
+        issues.range(&path, c.radius_m, CAPSULE_RADIUS_M, "m");
     }
     for i in 0..2 {
-        let (path, side) = (format!("table_size_m[{i}]"), spec.table_size_m[i]);
-        let [min, max] = TABLE_SIDE_M;
-        let too_small = format!("must be at least {min} m, got {side}");
-        issues.require(side >= min, &path, too_small);
-        issues.at_most(&path, side, max, "m");
+        let path = format!("table_size_m[{i}]");
+        issues.range(&path, spec.table_size_m[i], TABLE_SIDE_M, "m");
         let path = format!("pedestal_size_m[{i}]");
-        issues.size(&path, spec.pedestal_size_m[i], MAX_PEDESTAL_SIDE_M, "m");
+        issues.range(&path, spec.pedestal_size_m[i], PEDESTAL_SIDE_M, "m");
     }
 
     let a = &spec.appearance;
-    let norm = a.light.table_se3_light.rotation.quaternion().norm();
-    issues.require(
-        (norm - 1.0).abs() <= UNIT_QUATERNION_TOLERANCE,
-        "appearance.light.table_se3_light",
-        format!("rotation quaternion must have length 1, got {norm}"),
-    );
-    for i in 0..2 {
-        let path = format!("appearance.light.size_m[{i}]");
-        issues.size(&path, a.light.size_m[i], MAX_LIGHT_SIDE_M, "m");
-        let (path, n) = (format!("appearance.light.samples[{i}]"), a.light.samples[i]);
-        issues.require(n > 0, &path, "must be at least 1");
-        let too_many = format!("must be at most {MAX_LIGHT_SAMPLES}, got {n}");
-        issues.require(n <= MAX_LIGHT_SAMPLES, &path, too_many);
-        issues.positive(
-            &format!("appearance.part.roughness[{i}]"),
-            a.part.roughness[i],
-        );
-    }
-    issues.fraction("appearance.ambient_frac", a.ambient_frac);
-    issues.fraction("appearance.floor_albedo", a.floor_albedo);
-    issues.positive(
-        "appearance.exposure_dn_per_albedo",
-        a.exposure_dn_per_albedo,
-    );
-    issues.size(
-        "appearance.part.thickness_mm",
-        a.part.thickness_mm,
-        MAX_THICKNESS_MM,
-        "mm",
-    );
-    let (path, n) = ("appearance.table.scratches", a.table.scratches);
-    let too_many = format!("must be at most {MAX_SCRATCHES}, got {n}");
-    issues.require(n <= MAX_SCRATCHES, path, too_many);
-    let path = "appearance.table.max_scratch_len_mm";
-    issues.at_most(path, a.table.max_scratch_len_mm, MAX_SCRATCH_LEN_MM, "mm");
-    for (name, value) in [
-        ("table.grain_contrast", a.table.grain_contrast),
-        ("table.max_scratch_len_mm", a.table.max_scratch_len_mm),
-        ("table.scratch_contrast", a.table.scratch_contrast),
-        ("part.brush_contrast", a.part.brush_contrast),
-        ("part.specular_peak_dn", a.part.specular_peak_dn),
+    check_light(&a.light, issues);
+    for (name, value, limits, unit) in [
+        ("ambient_frac", a.ambient_frac, AMBIENT, ""),
+        ("floor_albedo", a.floor_albedo, FRACTION, ""),
+        ("table.grain_contrast", a.table.grain_contrast, FRACTION, ""),
+        (
+            "table.scratch_contrast",
+            a.table.scratch_contrast,
+            FRACTION,
+            "",
+        ),
+        (
+            "table.max_scratch_len_mm",
+            a.table.max_scratch_len_mm,
+            SCRATCH_LEN_MM,
+            "mm",
+        ),
     ] {
-        issues.not_negative(&format!("appearance.{name}"), value);
+        issues.range(&format!("appearance.{name}"), value, limits, unit);
     }
+    let n = a.table.scratches;
+    issues.require(
+        n <= MAX_SCRATCHES,
+        "appearance.table.scratches",
+        format!("must be between 0 and {MAX_SCRATCHES}, got {n}"),
+    );
+}
+
+/// The light panel must hang above the table and shine on its centre. The renderer sets the
+/// exposure by the light that arrives there.
+fn check_light(light: &AreaLight, issues: &mut Issues) {
+    let pose = &light.table_se3_light;
+    let norm = pose.rotation.quaternion().norm();
+    if (norm - 1.0).abs() > UNIT_QUATERNION_TOLERANCE {
+        issues.push(
+            "appearance.light.table_se3_light",
+            format!("rotation quaternion must have length 1, got {norm}"),
+        );
+        return;
+    }
+    for (axis, value) in pose.translation.vector.iter().enumerate() {
+        let path = format!("appearance.light.table_se3_light.translation[{axis}]");
+        issues.range(&path, *value, COORDINATE_M, "m");
+    }
+    for (i, side) in light.size_m.iter().enumerate() {
+        let path = format!("appearance.light.size_m[{i}]");
+        issues.range(&path, *side, LIGHT_SIDE_M, "m");
+    }
+    let [nx, ny] = light.samples;
+    let total = nx.checked_mul(ny);
+    issues.require(
+        total.is_some_and(|n| (1..=MAX_LIGHT_SAMPLES).contains(&n)),
+        "appearance.light.samples",
+        format!("must be 1 to {MAX_LIGHT_SAMPLES} in total, got {nx} x {ny}"),
+    );
+
+    let [hx, hy] = light.size_m.map(|side| 0.5 * side);
+    let lowest = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
+        .map(|[x, y]| (pose * Point3::new(x, y, 0.0)).z)
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+    let table_centre = pose.inverse() * Point3::origin();
+    issues.require(
+        lowest > 0.0 && table_centre.z < 0.0,
+        "appearance.light",
+        "the whole panel must be above the table and shine down on the table's centre along its \
+         own -Z axis",
+    );
 }
 
 /// The rules between a valid file and the robot model it names.
@@ -550,6 +739,13 @@ pub(super) fn check_robot(spec: &CellSpec, robot: &RobotModel) -> Checked<()> {
         && let Err(e) = robot.check_q(q, 0.0)
     {
         issues.push("scene.robots[0].initial_q", e.to_string());
+        return issues.finish();
+    }
+    let home = spec.scene.robots[0].initial_q.as_deref();
+    if let Some(world_se3_tool) = home.map(|q| robot.link_poses(q)[robot.tcp_link()]) {
+        let roles = &spec.roles;
+        let wrist = ("wrist", &roles.wrist_camera, &roles.wrist_stereo);
+        check_views(spec, wrist, &world_se3_tool, &mut issues);
     }
     for (i, c) in spec.arm_capsules.iter().enumerate() {
         for (field, link) in [("from_link", &c.from_link), ("to_link", &c.to_link)] {

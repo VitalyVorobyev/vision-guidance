@@ -1,4 +1,4 @@
-use etendue_scene::LaserSpec;
+use etendue_scene::{FrameSpec, LaserSpec};
 use nalgebra::{Point3, Translation3, UnitQuaternion, Vector3};
 use serde_json::{Value, json};
 
@@ -128,18 +128,35 @@ fn deviations_change_the_true_scene_and_nothing_the_controller_may_know() {
 fn the_true_scene_agrees_with_the_true_calibration() {
     check_true_scene(&bench_with_laser());
 
-    // The wrist camera hangs on the right eye, and the laser on the wrist camera.
+    // The wrist camera hangs on a rig of its own, below the rig that carries the eyes, and the
+    // laser on a frame below that.
     let cell = bench_with_laser();
     let mut spec = cell.spec().clone();
     let pose = |id: &str| anchored_pose(&cell.spec().scene, id).unwrap().1;
-    let (eye, camera, laser) = (pose("rig_eih_cam1"), pose("cam_eih"), pose("laser"));
+    let (head, camera, laser) = (pose("rig_eih"), pose("cam_eih"), pose("laser"));
+    let head_se3_inner = Isometry3::from_parts(
+        Translation3::new(0.02, -0.01, 0.03),
+        UnitQuaternion::from_euler_angles(0.1, -0.2, 0.3),
+    );
+    let mut inner = spec.scene.rigs[0].clone();
+    inner.id = "inner".to_owned();
+    inner.parent = FrameRef::from("rig_eih");
+    inner.parent_se3_self = head_se3_inner;
+    // Before its parent, so that the order in the file does not matter.
+    spec.scene.rigs.insert(0, inner);
+    spec.scene.frames.push(FrameSpec {
+        id: "bracket".to_owned(),
+        parent: FrameRef::from("inner"),
+        parent_se3_self: Isometry3::translation(0.0, 0.05, 0.0),
+    });
     let wrist = &mut spec.scene.cameras[0];
     assert_eq!(wrist.id, "cam_eih");
-    wrist.parent = FrameRef::from("rig_eih_cam1");
-    wrist.parent_se3_self = eye.inverse() * camera;
+    wrist.parent = FrameRef::from("inner");
+    wrist.parent_se3_self = (head * head_se3_inner).inverse() * camera;
     let drawn = &mut spec.scene.lasers[0];
-    drawn.parent = FrameRef::from("cam_eih");
-    drawn.parent_se3_self = camera.inverse() * laser;
+    drawn.parent = FrameRef::from("bracket");
+    drawn.parent_se3_self =
+        (head * head_se3_inner * Isometry3::translation(0.0, 0.05, 0.0)).inverse() * laser;
     check_true_scene(&Cell::new(spec, cell.robot().clone()).unwrap());
 }
 
@@ -349,9 +366,6 @@ fn unknown_fields_are_rejected_at_every_depth() {
             "/scene/cameras/1/params/intrinsics",
             "scene.cameras[1].params.intrinsics.lazer_plane",
         ),
-        ("/laser_plane", "laser_plane.lazer_plane"),
-        ("/appearance", "appearance.lazer_plane"),
-        ("/appearance/part", "appearance.part.lazer_plane"),
     ] {
         let found = problems(|d| d.pointer_mut(at).unwrap()["lazer_plane"] = json!(1.0));
         assert_eq!(found.len(), 1, "{path}: {found:?}");
@@ -518,8 +532,8 @@ fn rotations_must_be_unit_quaternions() {
 #[test]
 fn impossible_intrinsics_are_rejected() {
     for (field, value, message) in [
-        ("fx", 0.0, "must be > 0"),
-        ("fy", -950.0, "must be > 0"),
+        ("fx", 0.0, "between 10 and 100000 px"),
+        ("fy", -950.0, "between 10 and 100000 px"),
         ("cx", 640.5, "must be in the image, 0 to 640 px"),
         ("cy", -1.0, "must be in the image, 0 to 480 px"),
     ] {
@@ -675,11 +689,11 @@ fn links_must_exist() {
         "no link `wrist_9_link`",
         set("/arm_capsules/1/to_link", json!("wrist_9_link")),
     );
-    rejects("scene.cameras[6]", "no link `hand`", |d| {
-        let mut extra = d["scene"]["cameras"][0].clone();
+    rejects("scene.rigs[2]", "no link `hand`", |d| {
+        let mut extra = d["scene"]["rigs"][0].clone();
         extra["id"] = json!("spare");
         extra["parent"] = json!("ur5e/hand");
-        d["scene"]["cameras"].as_array_mut().unwrap().push(extra);
+        d["scene"]["rigs"].as_array_mut().unwrap().push(extra);
     });
 }
 
@@ -696,55 +710,49 @@ fn sizes_and_uncertainties_must_be_possible() {
             "/uncertainty/eih_pos_sigma_mm",
             "uncertainty.eih_pos_sigma_mm",
             json!(-0.1),
-            "must be >= 0",
+            "between 0 and 100 mm",
         ),
         (
             "/uncertainty/wrist_stereo/baseline_sigma_mm",
             "uncertainty.wrist_stereo.baseline_sigma_mm",
             json!(-0.1),
-            "must be >= 0",
+            "between 0 and 100 mm",
         ),
         (
             "/arm_capsules/0/radius_m",
             "arm_capsules[0].radius_m",
             json!(0.0),
-            "must be > 0",
+            "between 0.001 and 1 m",
         ),
         (
             "/table_size_m/1",
             "table_size_m[1]",
             json!(0.0),
-            "at least 0.01 m",
+            "between 0.05 and 4 m",
         ),
         (
             "/pedestal_size_m/0",
             "pedestal_size_m[0]",
             json!(-1.0),
-            "must be > 0",
+            "between 0.01 and 4 m",
         ),
         (
             "/appearance/light/size_m/0",
             "appearance.light.size_m[0]",
             json!(0.0),
-            "must be > 0",
+            "between 0.01 and 20 m",
         ),
         (
             "/appearance/light/samples/0",
-            "appearance.light.samples[0]",
+            "appearance.light.samples",
             json!(0),
-            "at least 1",
+            "1 to 4096 in total",
         ),
         (
             "/appearance/ambient_frac",
             "appearance.ambient_frac",
             json!(1.5),
-            "between 0 and 1",
-        ),
-        (
-            "/appearance/part/brush_contrast",
-            "appearance.part.brush_contrast",
-            json!(-0.1),
-            "must be >= 0",
+            "between 0 and 0.95",
         ),
     ] {
         rejects(path, message, set(at, value));
@@ -760,73 +768,67 @@ fn sizes_that_would_exhaust_the_computer_are_rejected() {
             "/table_size_m/0",
             "table_size_m[0]",
             json!(4.1),
-            "at most 4 m, got 4.1",
+            "between 0.05 and 4 m, got 4.1",
         ),
         (
             "/table_size_m",
             "table_size_m[0]",
             json!([600.0, 0.5]),
-            "at most 4 m, got 600",
+            "between 0.05 and 4 m, got 600",
         ),
         (
             "/pedestal_size_m/0",
             "pedestal_size_m[0]",
             json!(250.0),
-            "at most 4 m",
+            "between 0.01 and 4 m",
         ),
         (
             "/arm_capsules/0/radius_m",
             "arm_capsules[0].radius_m",
             json!(60.0),
-            "at most 1 m",
+            "between 0.001 and 1 m",
         ),
         (
             "/appearance/light/size_m/0",
             "appearance.light.size_m[0]",
             json!(800.0),
-            "at most 20 m",
+            "between 0.01 and 20 m",
         ),
         (
             "/appearance/light/samples/1",
-            "appearance.light.samples[1]",
-            json!(65),
-            "at most 64",
+            "appearance.light.samples",
+            json!(1025),
+            "1 to 4096 in total",
         ),
         (
             "/appearance/table/scratches",
             "appearance.table.scratches",
             json!(1001),
-            "at most 1000",
+            "between 0 and 1000",
         ),
         (
             "/appearance/table/max_scratch_len_mm",
             "appearance.table.max_scratch_len_mm",
             json!(201.0),
-            "at most 200 mm",
-        ),
-        (
-            "/appearance/part/thickness_mm",
-            "appearance.part.thickness_mm",
-            json!(201.0),
-            "at most 200 mm",
+            "between 4 and 200 mm",
         ),
         (
             "/scene/cameras/1/resolution",
-            "scene.cameras[1].resolution",
-            json!([4096, 3174]),
-            "at most 13000000 pixels, got 4096 x 3174",
+            "scene.cameras",
+            json!([4096, 3272]),
+            "at most 14000000 pixels, got 14",
         ),
         (
             "/scene/cameras/1/resolution",
-            "scene.cameras[1].resolution",
+            "scene.cameras",
             json!([4294967295_u32, 4294967295_u32]),
-            "at most 13000000 pixels",
+            "at most 14000000 pixels",
         ),
         (
             "/scene/cameras/0/params/distortion/iters",
             "scene.cameras[0].params.distortion.iters",
             json!(101),
-            "at most 100",
+            "between 0 and 100",
         ),
     ] {
         rejects(path, message, set(at, value));
@@ -872,7 +874,7 @@ fn an_enlarged_wrist_camera_keeps_the_image_limit() {
     let cell = Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap();
     let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
     let error = cell.with_eye_in_hand_scale(4.0).err().unwrap().to_string();
-    assert!(error.contains("13000000 pixels"), "{error}");
+    assert!(error.contains("14000000 pixels"), "{error}");
 }
 
 /// Nobody measured a value that the file leaves out, so none is filled in.
@@ -970,6 +972,16 @@ fn a_missing_role_is_reported_and_not_filled_in() {
     let without = |edit: fn(&mut CellSpec)| {
         let mut spec = Cell::ur5e_bench().spec().clone();
         edit(&mut spec);
+        let roles = &spec.roles;
+        let pairs = [&roles.wrist_stereo, &roles.external_stereo];
+        let mut used: Vec<_> = pairs
+            .into_iter()
+            .flatten()
+            .flat_map(|p| [p.left.clone(), p.right.clone()])
+            .collect();
+        used.extend(roles.wrist_camera.clone());
+        used.extend(roles.external_camera.clone());
+        spec.scene.cameras.retain(|c| used.contains(&c.id));
         Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap()
     };
     let refused = |cell: &Cell| {
@@ -1000,4 +1012,279 @@ fn a_missing_role_is_reported_and_not_filled_in() {
     assert!(cell.assumed_world_se3_cam_ext_stereo().is_none());
     assert!(cell.assumed_calibration().inner().stereo_eih.is_none());
     assert!(cell.true_calibration().inner().stereo_ext.is_none());
+}
+
+/// The external camera moves with its deviation. A table or stereo pair that hangs on it would
+/// be in one place for the scene and in another for the calibration.
+#[test]
+fn nothing_hangs_on_an_item_that_a_deviation_moves() {
+    let camera = Cell::ur5e_bench().spec().scene.cameras[1]
+        .parent_se3_self
+        .inverse();
+    let below_camera = |pose: &Value| {
+        let pose: Isometry3<f64> = serde_json::from_value(pose.clone()).unwrap();
+        json!(camera * pose)
+    };
+    rejects("roles.table", "hangs on `cam_ext`", |d| {
+        let table = &mut d["scene"]["frames"][0];
+        table["parent_se3_self"] = below_camera(&table["parent_se3_self"]);
+        table["parent"] = json!("cam_ext");
+    });
+    // Through a frame as well.
+    rejects("roles.table", "hangs on `cam_ext`", |d| {
+        let mut mount = d["scene"]["frames"][0].clone();
+        mount["id"] = json!("mount");
+        mount["parent"] = json!("cam_ext");
+        mount["parent_se3_self"] = below_camera(&mount["parent_se3_self"]);
+        d["scene"]["frames"].as_array_mut().unwrap().push(mount);
+        d["scene"]["frames"][0]["parent"] = json!("mount");
+        d["scene"]["frames"][0]["parent_se3_self"] = json!(Isometry3::<f64>::identity());
+    });
+    let pair = problems(|d| {
+        let rig = &mut d["scene"]["rigs"][1];
+        rig["parent_se3_self"] = below_camera(&rig["parent_se3_self"]);
+        rig["parent"] = json!("cam_ext");
+    });
+    let paths: Vec<_> = pair.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["roles.external_stereo.left", "roles.external_stereo.right"]
+    );
+    assert!(pair[0].message.contains("hangs on `cam_ext`"), "{pair:?}");
+    let laser = problems(|d| {
+        let mut laser = laser_in_plane();
+        laser.parent = FrameRef::from("cam_eih");
+        d["scene"]["lasers"] = json!([laser]);
+        d["roles"]["laser"] = json!("laser");
+    });
+    assert!(laser[0].message.contains("hangs on `cam_eih`"), "{laser:?}");
+}
+
+/// Catches most rotations whose four numbers are in another order.
+#[test]
+fn every_camera_sees_the_centre_of_the_table() {
+    let upwards = json!([0.0, 0.0, 0.0, 1.0]);
+    rejects(
+        "roles.external_camera",
+        "behind",
+        set("/scene/cameras/1/parent_se3_self/rotation", upwards),
+    );
+    rejects(
+        "roles.wrist_camera",
+        "behind",
+        set(
+            "/scene/cameras/0/parent_se3_self/rotation",
+            json!([1.0, 0.0, 0.0, 0.0]),
+        ),
+    );
+    let aside = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.6);
+    rejects(
+        "roles.external_stereo.right",
+        "320 x 240",
+        |d: &mut Value| {
+            d["scene"]["cameras"][5]["parent_se3_self"]["rotation"] = json!(aside);
+            d["scene"]["cameras"][5]["resolution"] = json!([320, 240]);
+            d["scene"]["cameras"][5]["params"]["intrinsics"]["cx"] = json!(160.0);
+            d["scene"]["cameras"][5]["params"]["intrinsics"]["cy"] = json!(120.0);
+        },
+    );
+}
+
+#[test]
+fn a_misspelt_field_is_found_even_when_it_is_null() {
+    for (at, path) in [
+        (
+            "/scene/cameras/0/params/intrinsics",
+            "scene.cameras[0].params.intrinsics.skwe",
+        ),
+        (
+            "/scene/cameras/0/params/distortion",
+            "scene.cameras[0].params.distortion.skwe",
+        ),
+        (
+            "/scene/cameras/0/parent_se3_self",
+            "scene.cameras[0].parent_se3_self.skwe",
+        ),
+    ] {
+        let found = problems(|d| d.pointer_mut(at).unwrap()["skwe"] = Value::Null);
+        assert_eq!(found.len(), 1, "{path}: {found:?}");
+        assert!(found[0].path.starts_with(path), "{}", found[0]);
+        assert!(found[0].message.contains("unknown field"), "{}", found[0]);
+    }
+    // An optional field of the scene may say that it is empty.
+    let empty = problems(|d| {
+        d["scene"]["lights"] = json!([]);
+        d["scene"]["enclosures"] = json!([]);
+        d["scene"]["ambient"] = Value::Null;
+        d["scene"]["cameras"][0]["optics"] = Value::Null;
+        d["scene"]["rigs"][0]["layout"] = Value::Null;
+    });
+    assert!(empty.is_empty(), "{empty:?}");
+}
+
+/// What the program does not use is refused instead of ignored.
+#[test]
+fn items_that_nothing_uses_are_rejected() {
+    let pose = json!({"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 2.0]});
+    let light = json!({"id": "lamp", "parent": "world", "parent_se3_self": pose,
+        "power_w": 5.0, "color": [1.0, 1.0, 1.0], "shape": {"type": "point", "radius_m": 0.01}});
+    let unused = "not used by vg-cell/1";
+    rejects("scene.lights", unused, |d| {
+        d["scene"]["lights"] = json!([light]);
+    });
+    rejects("scene.ambient", unused, |d| {
+        d["scene"]["ambient"] = json!({"radiance": 0.1});
+    });
+    rejects("scene.cameras[6]", unused, |d| {
+        let mut extra = d["scene"]["cameras"][0].clone();
+        extra["id"] = json!("spare");
+        d["scene"]["cameras"].as_array_mut().unwrap().push(extra);
+    });
+    rejects("scene.lasers[0]", unused, |d| {
+        d["scene"]["lasers"] = json!([laser_in_plane()]);
+    });
+    rejects("scene.robots[0].reflectance", unused, |d| {
+        d["scene"]["robots"][0]["reflectance"] = json!(0.4);
+    });
+}
+
+/// The renderer would replace each of these values by another one.
+#[test]
+fn values_that_the_renderer_would_change_are_rejected() {
+    rejects(
+        "appearance.ambient_frac",
+        "between 0 and 0.95",
+        set("/appearance/ambient_frac", json!(0.96)),
+    );
+    rejects(
+        "appearance.table.max_scratch_len_mm",
+        "between 4 and 200 mm",
+        set("/appearance/table/max_scratch_len_mm", json!(3.9)),
+    );
+    let up = json!([1.0, 0.0, 0.0, 0.0]);
+    rejects(
+        "appearance.light",
+        "shine down on the table",
+        set("/appearance/light/table_se3_light/rotation", up),
+    );
+    rejects(
+        "appearance.light",
+        "shine down on the table",
+        set(
+            "/appearance/light/table_se3_light/translation/2",
+            json!(-0.5),
+        ),
+    );
+}
+
+#[test]
+fn a_laser_deviation_is_applied_in_full_or_refused() {
+    let mut spec = Cell::ur5e_bench().spec().clone();
+    spec.laser_plane.as_mut().unwrap().offset_m = 0.012;
+    let cell = Cell::new(spec, Cell::ur5e_bench().robot().clone()).unwrap();
+    let with = |offset_mm: f64| {
+        let mut deviations = CellDeviations::default();
+        deviations.laser.offset_mm = offset_mm;
+        Workcell::from_cell(&cell, &deviations)
+    };
+    let truth = with(-5.0)
+        .unwrap()
+        .true_calibration()
+        .inner()
+        .laser_plane
+        .unwrap();
+    assert!((truth.offset_m - 0.007).abs() < 1e-15, "{truth:?}");
+    for (offset_mm, message) in [
+        (-13.0, "behind the camera"),
+        (f64::NAN, "laser_mismatch.offset_mm"),
+        (f64::INFINITY, "laser_mismatch.offset_mm"),
+    ] {
+        let error = with(offset_mm).err().expect("refused").to_string();
+        assert!(error.contains(message), "{error}");
+    }
+    let mut deviations = CellDeviations::default();
+    deviations.cameras.ext_d_mm[1] = f64::NAN;
+    let error = Workcell::from_cell(&cell, &deviations).err().unwrap();
+    assert!(error.to_string().contains("ext_d_mm[1]"), "{error}");
+}
+
+/// Only the check runs here: no value is large enough to be built.
+#[test]
+fn values_out_of_range_are_rejected_with_the_range() {
+    for (at, path, value, message) in [
+        (
+            "/appearance/light/samples",
+            "appearance.light.samples",
+            json!([1_000_000_000_u64, 10_000_000_000_u64]),
+            "1 to 4096 in total, got 1000000000 x 10000000000",
+        ),
+        (
+            "/appearance/light/samples",
+            "appearance.light.samples",
+            json!([4097, 1]),
+            "1 to 4096 in total",
+        ),
+        (
+            "/table_size_m/0",
+            "table_size_m[0]",
+            json!(0.049),
+            "between 0.05 and 4 m, got 0.049",
+        ),
+        (
+            "/scene/cameras/1/params/intrinsics/fx",
+            "scene.cameras[1].params.intrinsics.fx",
+            json!(9.0),
+            "between 10 and 100000 px, got 9",
+        ),
+        (
+            "/scene/cameras/1/params/intrinsics/fy",
+            "scene.cameras[1].params.intrinsics.fy",
+            json!(1e9),
+            "between 10 and 100000 px",
+        ),
+        (
+            "/scene/cameras/1/params/distortion/k3",
+            "scene.cameras[1].params.distortion.k3",
+            json!(-1e6),
+            "between -100 and 100, got -1000000",
+        ),
+        (
+            "/scene/cameras/1/parent_se3_self/translation/0",
+            "scene.cameras[1].parent_se3_self.translation[0]",
+            json!(-491.9),
+            "between -10 and 10 m, got -491.9",
+        ),
+        (
+            "/floor_z_m",
+            "floor_z_m",
+            json!(-750.0),
+            "between -10 and 10 m",
+        ),
+        (
+            "/laser_plane/offset_m",
+            "laser_plane.offset_m",
+            json!(215.0),
+            "at most 10 m",
+        ),
+        (
+            "/uncertainty/table_z_sigma_mm",
+            "uncertainty.table_z_sigma_mm",
+            json!(1e300),
+            "between 0 and 100 mm",
+        ),
+        (
+            "/appearance/table/grain_contrast",
+            "appearance.table.grain_contrast",
+            json!(1.1),
+            "between 0 and 1",
+        ),
+    ] {
+        rejects(path, message, set(at, value));
+    }
+    // Two large images are too many together.
+    rejects("scene.cameras", "14000000 pixels, got", |d| {
+        for i in [1, 4] {
+            d["scene"]["cameras"][i]["resolution"] = json!([3000, 3000]);
+        }
+    });
 }
