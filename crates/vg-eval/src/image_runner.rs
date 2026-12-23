@@ -1282,19 +1282,26 @@ impl ImageMode {
         let tcp_x_in_obj = eval_pose_obj.rotation * Vector3::x();
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
+        let start_in_obj = true_world_se3_obj.inverse_transform_vector(&Vector3::new(
+            self.path_start_tangent[0],
+            self.path_start_tangent[1],
+            0.0,
+        ));
+        // Without a stored curve the path is a straight line, which the tool may follow in either
+        // direction. How the tool is turned does not matter.
         let mut path_direction = Vector2::new(true_cw_tan[0], true_cw_tan[1]);
+        if self.active_prior_curve.is_none() && path_direction.dot(&start_in_obj.xy()) < 0.0 {
+            path_direction = -path_direction;
+        }
         let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
         if yaw_deg.abs() > 90.0 && self.active_prior_curve.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
-            path_direction = -path_direction;
         }
         let [along_deg, across_deg] =
             crate::runner::tool_tilt_deg(&eval_pose_obj.rotation, path_direction);
         let travel = self.travel.get_or_insert_with(|| {
-            let [tx, ty] = self.path_start_tangent;
-            let t_obj = true_world_se3_obj.inverse_transform_vector(&Vector3::new(tx, ty, 0.0));
             let outline = self.scene_shape.primary.outline_mm(0.1);
-            ContourTravel::new(outline, tcp_xy_mm, [t_obj.x, t_obj.y])
+            ContourTravel::new(outline, tcp_xy_mm, [start_in_obj.x, start_in_obj.y])
         });
         let travelled_mm = travel.advance_to(tcp_xy_mm);
         let path_len_mm = self

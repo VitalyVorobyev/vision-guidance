@@ -137,6 +137,16 @@ impl ScenarioConfig {
         {
             errors.push("part_tilt_deg angles must be finite and within [-35, 35] deg".to_owned());
         }
+        if runner_kind(self) == RunnerKind::Analytical
+            && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
+        {
+            errors.push(
+                "part_elevation_mm and part_tilt_deg have no effect in an analytical run, whose \
+                 part lies flat on the table: contour runs with fidelity synthetic_image and pose \
+                 reach use them"
+                    .to_owned(),
+            );
+        }
         let m = &self.calibration_mismatch;
         if ![m.eih_dx_mm, m.eih_dy_mm, m.eih_dz_mm, m.eih_dyaw_deg]
             .iter()

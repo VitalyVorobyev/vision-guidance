@@ -628,12 +628,39 @@ fn every_planar_contour_preset_with_a_yaw_limit_limits_the_tilt() {
     assert_eq!(n, 18);
 }
 
+/// The analytical runner has a flat part on the table, so a tilted one would pass unnoticed.
 #[test]
-fn one_camera_does_not_measure_the_height() {
+fn an_analytical_run_refuses_a_raised_or_tilted_part() {
+    for (id, refused) in [
+        (ScenarioId::E0LineFollowDisturbance, true),
+        (ScenarioId::E0PbvsConverge, true),
+        (ScenarioId::E4EyeInHandContourFollow, false),
+        (ScenarioId::G1PoseReachNominal, false),
+    ] {
+        for (elevation_mm, tilt_deg) in [(10.0, [0.0; 2]), (0.0, [5.0, 0.0]), (0.0, [0.0, 5.0])] {
+            let mut cfg = ScenarioConfig::preset(id);
+            assert_eq!(cfg.validate(), Ok(()));
+            cfg.part_elevation_mm = elevation_mm;
+            cfg.part_tilt_deg = tilt_deg;
+            let errors = cfg.validate().err().unwrap_or_default();
+            assert_eq!(errors.len(), usize::from(refused), "{id:?}: {errors:?}");
+            assert!(errors.iter().all(|e| e.contains("pose reach use them")));
+        }
+    }
+}
+
+#[test]
+fn only_the_wrist_pair_measures_the_height() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
     assert!(cfg.height_is_declared());
-    cfg.stereo_rig = StereoRigMode::WristStereo;
-    assert!(!cfg.height_is_declared());
+    for (rig, declared) in [
+        (StereoRigMode::CeilingStereo, true),
+        (StereoRigMode::WristStereo, false),
+        (StereoRigMode::DualStereo, false),
+    ] {
+        cfg.stereo_rig = rig;
+        assert_eq!(cfg.height_is_declared(), declared, "{rig:?}");
+    }
     for id in [
         ScenarioId::E0PbvsConverge,
         ScenarioId::E5TiltedPlaneLaser,
@@ -646,7 +673,7 @@ fn one_camera_does_not_measure_the_height() {
         let says = d
             .success_criteria
             .iter()
-            .any(|c| c.contains("does not measure it"));
+            .any(|c| c.contains("not measured during the run"));
         assert_eq!(
             says,
             ScenarioConfig::preset(d.id).height_is_declared(),
