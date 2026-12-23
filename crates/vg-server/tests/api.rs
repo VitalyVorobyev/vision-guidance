@@ -1638,12 +1638,21 @@ async fn preview_scene_lists_every_validation_error() {
 async fn a_saved_log_without_a_cell_still_opens() {
     let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
     let log = vg_eval::run_scenario(&cfg).unwrap();
+    assert_eq!(vg_server::foreign_cell_note(&log), None);
+    let mut elsewhere = log.clone();
+    elsewhere.cell.as_mut().unwrap().name = "a-copy".to_owned();
+    assert_eq!(vg_server::foreign_cell_note(&elsewhere), None);
+    elsewhere.cell.as_mut().unwrap().content_hash = "0".repeat(16);
+    let note = vg_server::foreign_cell_note(&elsewhere).unwrap();
+    assert!(note.contains("`a-copy`"), "{note}");
+
     let mut json = serde_json::to_value(&log).unwrap();
     let removed = json.as_object_mut().unwrap().remove("cell");
     assert_eq!(removed.unwrap()["name"], "ur5e-bench");
 
     let old = vg_core::ExperimentLog::from_json(&json.to_string()).unwrap();
     assert_eq!(old.cell, None);
+    assert_eq!(vg_server::foreign_cell_note(&old), None);
     let state = AppState::new();
     let id = state.preload_log(old).unwrap();
     let request = Request::builder().uri(format!("/api/runs/{id}"));

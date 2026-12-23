@@ -94,6 +94,9 @@ async fn main() -> Result<()> {
     if let Some(log_path) = args.log {
         let raw = fs::read_to_string(&log_path)?;
         let parsed = ExperimentLog::from_json(&raw)?;
+        if let Some(note) = vg_server::foreign_cell_note(&parsed) {
+            warn!("{}: {note}", log_path.display());
+        }
         let id = state.preload_log(parsed)?;
         info!("preloaded {} as {id}", log_path.display());
     }

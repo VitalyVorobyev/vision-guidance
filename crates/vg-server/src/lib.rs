@@ -30,7 +30,7 @@ use tower_http::trace::TraceLayer;
 
 pub use error::ApiError;
 pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
-pub use state::AppState;
+pub use state::{AppState, foreign_cell_note};
 pub use wire::{
     CellWire, CompareRequest, CompareResponse, ConfigPayloadRequest, EstimatorMode, FrameQuery,
     FrameResponse, FrameSource, LINK_POSE_STRIDE, LightWire, LinkFrames, OutlineWire, PartWire,
