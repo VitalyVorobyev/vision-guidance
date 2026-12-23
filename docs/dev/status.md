@@ -10,7 +10,7 @@ Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 - **Tier C (Blender Cycles) is offline.** Four committed datasets are replayed in CI without Blender: `e4_tier_c_cycles` (15 frames), `l3_occlusion_seq` (24), `l4_variant_tier_c` (25) and `q9_stereo_tier_c` (one stereo pair).
 - **Tier R (real images) is one open-loop study** on 94 photographs of chessboards from two robot arms. The edge tracker measures 0.16 and 0.27 px (median image), against 1.9 and 1.5 px for the robot chain alone. The stereo gate and the uncertainty gate of that study failed ([real-robot.md](results/real-robot.md)). No real workpiece has been measured.
 - **Tier L (live hardware) does not exist.** This code has moved no robot and has run on no embedded device.
-- **Learned models run in the Python sidecar, never inside a control loop.** Their output is a region that a classical stage verifies and refines. It reaches a run as a frozen file, or once from the Studio's Vision Lab on request. CI loads no model.
+- **Learned models run in the Python sidecar, never inside a control loop.** Their output is a region that a classical stage verifies and refines. It reaches a run as a frozen file or from the Vision Lab. CI loads no model.
 - **A *simulated prior* is not a model.** It is the true outline, perturbed by `vg-eval` (`truth_perturbed_sim`), and measures only the refinement stage.
 
 ## What works, by family
@@ -31,10 +31,11 @@ Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 
 Tracking and control:
 
-- **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. Most of these parts have corners; the cause is not confirmed.
-- **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 sides were more than 2 px off although reported as valid.
-- **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails it from 80 ms of delay on. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
-- **Staleness needs synchronised clocks.** A camera clock running ahead is noticed only beyond the frame latency plus 40 ms.
+- **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. The cause is not confirmed.
+- **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 valid sides were over 2 px off.
+- **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails from 80 ms delay. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
+- **Staleness needs synchronised clocks.** A camera clock ahead is noticed only beyond the latency plus 40 ms.
+- **The wrist stereo watchdog detects no rig error**, and an edge hidden from one eye raises a false fault.
 - **The laser watchdog takes any thin bright line for the stripe.**
 - **Two laser presets fail their rotation limit** (7.0° of 4.5°, 8.5° of 3.5°): [laser-seam.md](results/laser-seam.md).
 - **BoundMPC and the delay filter at constant speed miss their gates** on new scenes per seed. Most older multi-seed tables use one scene with many noise draws.
