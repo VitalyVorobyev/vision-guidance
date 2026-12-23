@@ -449,17 +449,36 @@ surface normal $\mathbf{n}$, and $\mathbf{b} = \mathbf{t}\times\mathbf{n}$ acros
 seam. (A frame of tangent, surface normal and their cross product along a curve on a
 surface is known as a *Darboux frame*; the code uses that name.)
 
-One profile gives only the cross-seam direction, the direction of the chord. The
-tangent needs motion:
+One profile gives only the direction across the seam, that of the lit line on the surface. The
+tangent needs motion. The tracker therefore measures single profiles and keeps nothing from one
+image to the next; the follower keeps the points and fits the frame to them:
 
-- **Tangent**: the direction from an earlier seam point at least 14 mm back to the
-  current one, smoothed exponentially (weight 0.45 on the new value). Until 14 mm have
-  been travelled, a hint is used: the camera's $x$ axis.
-- **Normal**: $\mathbf{t} \times \text{chord direction}$, made perpendicular to
-  $\mathbf{t}$, smoothed in the same way.
-- **Sign.** A cross product has two possible signs, and a normal that flips sends the
-  camera to the other side of the surface. The sign is chosen to agree with the
-  previous normal (with the direction towards the camera for the first frame).
+- **Side and heading** come from the lit points: the groove bottom, the fillet corner or the root
+  of the lap step. The lit bottoms of a groove lie on a line parallel to the seam, whichever way the
+  tool is turned.
+- **Height and slope along the seam** come from the points on the surface beside them, because
+  the bottom of a groove also rises and falls with its depth.
+- Both are parabolas through the points up to 14 mm to either side of the place in question.
+  The curvature is held back by the expectation that a seam has a radius of 360 mm or more (one
+  sigma), so that noise on a short piece does not look like a curve. Points further than three
+  sigma from the fit are left out and counted.
+- **Normal**: tangent times the direction of the lit line, on the side of the camera.
+
+The fit states a sigma for the direction. It contains the scatter of the points and the unknown
+curvature, but not an error of the calibration or a motion of the part.
+
+**The start.** Until the direction is known with a sigma of 1° or better, the frame does not
+exist, and nothing takes its place. A tool at the seam keeps its orientation and closes its distance
+to the seam. A tool that comes from a search or from an overhead look advances as soon as it sees the
+seam and comes down only when the direction is known. Both rest on one declared assumption: that the
+camera's $x$ axis points roughly along the seam, with a sigma of 10° and at most 30° off. The slope
+of the points seen so far is weighted against it. The log calls this state `stated_direction`. If the
+direction is still unknown after 18 mm, or is further off than that, the robot stops and says why.
+
+The first millimetres of the seam, about 9 in these runs, are used up for this measurement. If they
+have to be processed, start the approach that much earlier or add a run-in. The run summary states
+the place as `seam_followed_from_mm`. The progress of a run is the place that the tool reaches, so it
+counts the advance.
 
 ### The six-degree-of-freedom law
 
@@ -489,16 +508,8 @@ groove, so that a wider gap is passed more slowly.
 
 One detail is specific to the look-ahead of the laser. The stripe lies 18 mm ahead of
 the camera, so the newest measurement describes a place the camera has not reached. The
-controller keeps the last 120 seam samples and uses the place on them **nearest to the
-point under the camera** as reference. Shortened, for a tool on the camera axis:
-
-```rust
-let approx_surf_pt = cam_pos_w - cam_down_n * self.cfg.camera_standoff_m();
-let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
-let p_desired = ref_pt + n_ref * self.cfg.camera_standoff_m();
-let e_pos = p_desired - cam_pos_w;
-let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
-```
+controller keeps the seam samples and evaluates the fitted curve at the **place nearest to the
+point under the camera**; this gives the point and the frame of (7.11).
 
 ### The simulated surface
 
@@ -531,46 +542,53 @@ axis, is not represented. (Tier B, seeds 501, 502 and 503, one run each.)
 
 | Scenario | Cross-track RMS | Stand-off RMS | Normal error RMS | Yaw RMS |
 |---|---:|---:|---:|---:|
-| Tilted plane | 0.009 mm | 0.037 mm | 0.01° | 0.02° |
-| Cylinder, $R = 280$ mm | 0.014 mm | 0.064 mm | **3.64°** | 0.03° |
-| Tilted plane, wrong laser plane | 0.053 mm | **14.868 mm** | 0.25° | 0.02° |
+| Tilted plane | 0.007 mm | 0.029 mm | 0.00° | 0.02° |
+| Cylinder, $R = 280$ mm | 0.008 mm | 0.057 mm | 1.55° | 0.03° |
+| Tilted plane, wrong laser plane | 0.061 mm | **12.910 mm** | 0.00° | 0.00° |
 
 On the plane the tool holds seam, height and tilt to hundredths of a millimetre and
-of a degree. On the cylinder it holds the seam but not the tilt, for two reasons. For the
-first 14 mm the tangent is a guess, so the estimated normal does not change, and the tool,
-which trails the stripe by 18 mm, does not turn for the first second. The tilt grows to
-6.4° there. Later the estimate lags, because it comes from a 14 mm baseline and is
-smoothed, and there is no feedforward for it. This leaves 2.4 to 2.8° at the end of the
-run. The RMS over the run exceeds the limit of 3.5°, so it prints `success=false`.
-Following a curved seam is not solved here.
+of a degree. On the cylinder it holds the seam, and the tilt lags: 2.1° at the start, where the
+direction is not known yet, and 1.65° later, because there is no feedforward for the turning
+normal.
 
 Where the tilt is measured matters. Against the normal at the surface point nearest to the
-camera, the same run shows only 1.62°. The ratio is
-$(280 + 350)/280 = 2.25$, from the radius and the stand-off of 350 mm.
+camera, the tilt would be smaller by the factor $(280 + 350)/280 = 2.25$, from the radius and
+the stand-off of 350 mm.
 
-**The third row is the lesson of this section.** The true laser plane is tilted by 1.5°
-and shifted by 2.2 mm relative to the assumed one. The camera still looks along the
-surface normal and holds the seam, but it settles 16 mm from the intended stand-off, and
-nothing in the loop reports it: the controller believes its triangulated depth. Equation (7.9)
-predicts the size. An offset error $\delta d$ changes the depth by
+**The third row is the lesson of this section: an error of the laser plane is not noticed by
+anything in the loop.** The true laser plane is tilted by 1.5° and shifted by 2.2 mm relative
+to the assumed one. The camera still looks along the surface normal and holds the seam, but the
+triangulated depth is wrong, and the controller believes it. The same scenario with a share of
+this error (tier B, seeds 70000–70004, the same in the UR5e and the ABB cell to 0.02 mm):
+
+| Share of the error | Stand-off error at the end | NEES | Run |
+|---:|---:|---:|---|
+| 0 | 0.03 mm | 0.00 | normal |
+| 1/8 | 1.9 mm | 7.7 | not noticed |
+| 1/4 | 3.8 mm | 31 | not noticed |
+| 1/2 | 7.8 mm | 130 | not noticed |
+| 3/4 | 11.8 mm | 300 | not noticed |
+| 1 | – | – | stops at 0.6 s: direction of the seam not known after 18 mm |
+| −1 | 14.7 mm | 454 | not noticed |
+
+So an error of up to about 85 % of this one moves the tool by up to 13 mm, and nothing in the loop
+reports it. Only the simulator sees it, as a NEES far above 1. A larger one ends in a stop, but for
+another reason: the tool climbs so fast at the start that the stripe hardly moves along the seam
+for the first 0.3 s, so the direction does not become known. **This stop is not a check of the
+calibration.** The same error with the opposite sign moves the tool by 14.7 mm the other way,
+and the run goes on to its end.
+
+Equation (7.9) predicts the size. An offset error $\delta d$ changes the depth by
 $\delta d/\lvert\mathbf{n}\cdot\mathbf{r}\rvert = 2.2/0.616 = 3.6$ mm; a rotation of
 the normal by $\delta$ about the camera $y$ axis changes $\mathbf{n}\cdot\mathbf{r}$ by
 about $0.79\,\delta$ and the depth by $d \cdot 0.79\,\delta/(\mathbf{n}\cdot\mathbf{r})^{2}
-= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm. This is
-linear in the errors; without that approximation the same geometry gives 16.0 mm, and the run
-settles at 16.0 mm. The table shows less, 14.9 mm, because the RMS includes the first second, in
-which the error builds up.
-
-The wrong depth can also cost the direction. The tool climbs at the start, and while it climbs the
-stripe runs *back* along the seam, by 0.3 and 0.5 mm between the first frames. A direction taken
-from two such neighbouring points is wrong, and a follower that used it turned away from this seam
-by 48° RMS. With the correct laser plane the same follower stayed within 0.1°. The follower
-therefore takes the direction from a chord of at least 14 mm.
+= 11.8$ mm for 1.5°. Acting in the same direction, the two add to 15.4 mm for the full error. This
+is linear in the errors: three quarters of it give 11.5 mm, and the run shows 11.8 mm.
 
 This is the three-dimensional counterpart of the hand-eye result of chapters 2 and 5:
 a feedback loop removes errors it can observe, and a calibration error along the
 measuring direction is not one of them. The scenario has a stand-off limit of 1 mm and
-prints `success=false`. That is its purpose: it shows an error the loop cannot see.
+prints `success=false`. That is its purpose.
 
 **A second sensor sees it.** In `e5_cross_sensor_calib_watchdog` the triangulated stripe is
 projected into the overhead camera and compared with the stripe seen there. With the wrong
@@ -584,25 +602,26 @@ the robot goes on; the log marks these frames.
 
 | Scenario | What it adds | Cross-track RMS | Stand-off RMS |
 |---|---|---:|---:|
-| `e5_lap_joint_laser` | 4 mm lap step | 0.007 mm | 0.028 mm |
-| `e5_fillet_corner_laser` | fillet corner of 100° | 0.007 mm | 0.014 mm |
-| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.281 mm | 0.047 mm |
-| `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.695 mm | 0.089 mm |
-| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.113 mm | 0.032 mm |
-| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 2.966 mm | 0.535 mm |
+| `e5_lap_joint_laser` | 4 mm lap step | 0.091 mm | 0.073 mm |
+| `e5_fillet_corner_laser` | fillet corner of 100° | 0.024 mm | 0.004 mm |
+| `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 0.418 mm | 0.033 mm |
+| `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, locked after 1.02 s | 0.302 mm | 0.216 mm |
+| `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.22 s | 0.171 mm | 0.027 mm |
+| `e5_spatter_and_moving_seam` | the seam moves at 5 mm/s and turns; spatter and a ghost reflection | 2.361 mm | 0.452 mm |
 
 (Tier B, seeds 506–510 and 512, one run each.) A search that finds nothing within its time
 limit stops the robot. The moving seam is followed without a velocity estimate, so it lags as
 equation (7.7) says.
 
-The variable gap and the moving seam exceed the limit on the yaw about the normal (7.0° and
-8.5° RMS), and the moving seam also the cross-track limit of 1.65 mm. The seam direction is fitted to the points the stripe has passed. For the first
-14 mm of seam these points are too close together, and the camera's $x$ axis takes the place
-of the direction. The tool, 18 mm behind the stripe, steers by those samples until about
-1.1 s, and in the variable gap the seam turns by 16° in that time. With a look-ahead of 0
-instead of 18 mm the turn starts at 0.44 s and the error is 3.7°. On the moving seam the
-older points no longer lie on the seam, so the fitted line is turned: without spatter the
-error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at −5 mm/s.
+The moving seam exceeds its limits on the cross-track error and on the yaw about the normal
+(7.3° RMS, limit 3.5°). The direction is fitted to places that the stripe has passed. When the
+seam moves sideways, the older ones no longer lie on it, so the fitted line is turned.
+
+A seam that starts beside the tool costs path error until the tool has closed the distance. A
+panel turned by 6° about the table's origin puts the seam 5.6 mm beside the tool. Then the error
+over the whole run is 1.2 mm RMS (limit 0.60 mm), but only 0.10 mm from 0.5 s on. Turned by 3°,
+2.8 mm beside, the run is just inside the limit at 0.59 mm. This limit does not depend on the depth
+of the groove.
 
 ### In the Studio
 
@@ -639,11 +658,11 @@ error is 0.07° on a still panel, 9.0° at 5 mm/s and 6.9° to the other side at
 - **The end of the seam is not detected.**
 - **Most runs start on the seam.** Except in the two search scenarios the start pose comes from
   the true seam, and the stripe image has at most 2 grey levels of noise.
-- **The surface frame needs motion.** For the first 14 mm the tangent is a guess. A
-  seam that turns sharply relative to the 14 mm baseline is followed with a lag.
+- **The surface frame needs motion.** The first 9 mm or so are used up to measure the direction. A
+  seam that turns sharply within the 14 mm to either side of a place is cut short there.
 - **The normal's sign is kept by continuity only.** No scenario shows a flip (the runs
   above report none), but nothing other than continuity prevents one.
-- **A wrong laser plane is invisible to the loop** (16 mm above) unless a second camera
+- **A wrong laser plane is invisible to the loop** (up to 15 mm above) unless a second camera
   checks it. The reported uncertainty does not contain it either.
 
 ## References

@@ -24,11 +24,28 @@ One laser profile shows the surface across the seam. It does not show the direct
 3. **What is left out is counted.** Without a seam point there is no NEES. The run summary states how many frames had a profile but no seam point, and over what travel of the tool. The path error of the tool is scored from the first step on, whatever the tracker knows.
 4. **The direction goes one way round.** The follower fits it to lit points and gives it to `extract` as an `Option`, in place of `travel_hint`. As lit points do not depend on it, there is no loop.
 5. **The slope along the seam comes from the surface points**, not from the lit points, which rise and fall with the depth of the groove.
-6. **`vg-core` holds the step from surface point to seam line** as a pure function of geometry. Fit, window and start rule stay in `vg-control`, which does not depend on `vg-perception`. The follower places all its samples with one direction, so no step remains in its history.
-7. **The first movement follows a declared assumption.** Until the direction is known, the tool keeps its orientation and advances along the travel direction that the task states: the camera's x axis at the start of tracking. It steers sideways and in height to the surface points it sees. The log names this state `stated_direction`; it is not a measurement.
+6. **Fit, window and start rule are in `vg-control`**, which does not depend on `vg-perception`. The follower takes the side of the seam from the lit points and the height from the surface points, so its history does not depend on a direction. Only the tracker moves a groove point to the seam line.
+7. **The first movement follows a declared assumption.** The task states a travel direction: the camera's x axis at the first sample of the seam. Until the direction is measured, the tool closes its distance to the seam with the normal gain, on a line whose direction combines the stated one with the slope of the points seen so far, each weighted by its sigma. The log names this state `stated_direction`; it is not a measurement.
+   - **The stated direction only aims the tool.** Whether the direction is known, the 18 mm below, the correction of the groove point and the logged direction use the measured slope alone. A tracking tool does not turn before the direction is known.
    - **It ends** when the fitted direction has a sigma of at most 1°. If that has not happened after 18 mm of travel, the run stops and says so. 18 mm is the distance from the tool to the stripe without a look-ahead: after it the tool would pass places that it has seen but not understood.
-   - **The stated direction may be wrong by up to 30°.** If the measured direction is further off, the run stops with both values in the reason, because the seam is then probably not the one that the task means. Tests cover both sides of the limit.
-8. **One reset.** After a loss, a safety reset or a new seam the history is empty, `extract` gets `None`, and the start begins again.
+   - **One estimate and one limit for approach and tracking.** A tool that searches the seam or comes from an overhead look advances with the feed as soon as it sees the seam, and stops advancing when the direction is known. The samples and the 18 mm carry over into tracking. Until then the tool does not come below the height it had at the first sample.
+   - **The first millimetres of the seam are used up for the measurement and are not processed.** The run summary states from where the seam is followed by a measured direction (`seam_followed_from_mm`). Who needs the seam from its first millimetre starts the approach that much earlier or adds a run-in. A tool that starts at the seam counts as working from the first step: the feed runs and the path error is scored.
+   - **The stated direction may be wrong by up to 30°, three times its sigma of 10°.** The code derives one from the other. If the measured direction is further off by more than two of its own sigmas, the run stops with both values in the reason, because the seam is then probably not the one that the task means.
+
+   What a wrong stated direction costs (tier B, `e5_tilted_plane_laser` turned about its normal, 10 development seeds per angle and sign):
+
+   | Stated direction off by | Largest distance from the seam, UR5e / ABB | Runs that stop, UR5e |
+   |---:|---:|---:|
+   | 0° | 0.03 / 0.03 mm | 0 of 10 |
+   | 10° | 0.64 / 0.63 mm | 0 of 20 |
+   | 29° | 1.61 / 1.56 mm | 0 of 20 |
+   | 31° | 1.80 / 1.89 mm | 0 of 20 |
+   | 32° | 1.82 mm / not run | 14 of 20 |
+   | 33° and more | 2.34 mm / not run | 60 of 60 |
+
+   A tool that only heads for the first place that it sees stays closer with a wrong stated direction (0.83 mm at 29°), but it closes a gap of 3 mm so slowly that runs failed which passed before.
+8. **One reset.** After a loss that stops the arm, a safety reset or a new approach the history is empty, `extract` gets `None`, and the start begins again. A shorter loss holds the arm and keeps the history. On a moving panel the kept points are then older by the length of the loss, at most the longest hold (0.5 s by default); the drift itself belongs to step 2b.
+9. **The joints speed up together while the seam is tracked.** When the direction becomes known, the tool has to turn, and joints that reach their speeds one after the other move the process point off the seam (5 mm in `e5_overhead_guided_laser_lock`). The follower therefore limits the change of the joint speeds to half of the rated acceleration in the robot file. The feed gives way first, because a slower tool stays on its path; then all joints get the same share of their change. Half is a choice, the same share as for the joint speed. A robot file without an acceleration is refused. A stop or a hold is never slowed down.
 
 ## Not chosen
 
@@ -39,6 +56,6 @@ One laser profile shows the surface across the seam. It does not show the direct
 - **Public API:** the fields above change in `vg-core`, and `LaserSeamTracker::extract` changes in `vg-perception`. Only `laser_runner.rs` uses them outside `vg-control` and `vg-perception`.
 - **Log:** the observation itself is not logged. `estimated_normal_world` is optional already and stays absent until the frame is known. New step fields are optional: the source of the direction (`stated_direction` or `measured`), the direction with its sigma, and the basis of the seam point. The schema number stays 2: a test reads an old log and finds its hash unchanged. The new fields go into the hash lists.
 - **Other users:** no covariance coverage study, `sim-video`, wasm demo or sensor-only study reads the observation. The Studio's profile inset replaces a missing or degenerate normal by the vertical in two places (`TimelineDock.tsx`). It will draw the profile along the lit line and say "surface direction not known yet", in the same pull request. The 3D view already draws no arrow without a normal.
-- **Tests:** lit points are equal bit by bit for two different directions; no direction survives a reset; a groove of changing depth gives the right slope; without a direction there is no frame, no seam point of a groove and no NEES; the start stops after 18 mm without a direction and beyond 30°.
+- **Tests:** lit points are equal bit by bit for two different directions; no direction survives a reset; a groove of changing depth gives the right slope; without a direction there is no frame, no seam point of a groove and no NEES; the start stops after 18 mm without a direction, over approach and tracking together, and beyond 30° plus two sigma; a very sure stated direction does not make the direction known.
 - **`nees_mean` changes its meaning a little**, because the first frames of a groove drop out. A comparison with older values uses the same frames on both sides.
 - **Open:** a moving panel biases the direction (step 2b), and with it the groove point.

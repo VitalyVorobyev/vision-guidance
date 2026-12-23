@@ -530,35 +530,26 @@ stand-off and both angles, and requires 40 % of the seam.
 
 | Scenario | Seed | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal RMS (°) | Yaw RMS (°) | Gate (mm, mm, °) |
 |---|---:|---:|---:|---:|---:|---|
-| `e5_tilted_plane_laser` | 501 | 0.009 | 0.037 | 0.01 | 0.02 | 0.60, 0.60, 2.5 |
-| `e5_curved_surface_seam` | 502 | 0.014 | 0.064 | 3.64 | 0.03 | 1.0, 1.0, 3.5: **fails** |
-| `e5_laser_calib_mismatch` | 503 | 0.053 | 14.868 | 0.25 | 0.02 | 6.0, 1.0, 6.0: **fails** |
-| `e5_lap_joint_laser` | 506 | 0.007 | 0.028 | 0.03 | 0.02 | 0.75, 0.75, 2.5 |
-| `e5_fillet_corner_laser` | 507 | 0.007 | 0.014 | 0.00 | 0.02 | 0.85, 0.85, 3.0 |
-| `e5_variable_gap_adaptive_speed` | 508 | 1.281 | 0.047 | 0.02 | 7.04 | 1.60, 0.95, 4.5: **fails** |
-| `e5_blind_search_and_lock` | 509 | 0.695 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
-| `e5_overhead_guided_laser_lock` | 510 | 0.113 | 0.032 | 0.11 | 0.24 | 0.90, 0.90, 3.5 |
-| `e5_spatter_and_moving_seam` | 512 | 2.966 | 0.535 | 1.24 | 8.64 | 1.65, 1.0, 3.5: **fails** |
+| `e5_tilted_plane_laser` | 501 | 0.007 | 0.029 | 0.00 | 0.02 | 0.60, 0.60, 2.5 |
+| `e5_curved_surface_seam` | 502 | 0.008 | 0.057 | 1.55 | 0.03 | 1.0, 1.0, 3.5 |
+| `e5_laser_calib_mismatch` | 503 | 0.061 | 12.910 | 0.00 | 0.00 | 6.0, 1.0, 6.0: **fails** |
+| `e5_lap_joint_laser` | 506 | 0.091 | 0.073 | 0.04 | 0.08 | 0.75, 0.75, 2.5 |
+| `e5_fillet_corner_laser` | 507 | 0.024 | 0.004 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
+| `e5_variable_gap_adaptive_speed` | 508 | 0.418 | 0.033 | 0.00 | 1.66 | 1.60, 0.95, 4.5 |
+| `e5_blind_search_and_lock` | 509 | 0.302 | 0.216 | 0.08 | 0.27 | 0.80, 0.80, 3.0 |
+| `e5_overhead_guided_laser_lock` | 510 | 0.171 | 0.027 | 0.08 | 0.06 | 0.90, 0.90, 3.5 |
+| `e5_spatter_and_moving_seam` | 512 | 2.361 | 0.452 | 1.18 | 7.29 | 1.65, 1.0, 3.5: **fails** |
 
 **Tier B, one run each** of 3 to 5 s. Command: `vg-cli run <scenario>`. Chapter 7 describes
 the scenarios.
 
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
-  shifted by 2.2 mm from the assumed one. The tool holds the seam but settles 16.0 mm
-  from the intended stand-off (14.9 mm RMS with the start, limit 1.0 mm). The loop cannot see the error, and the reported
-  uncertainty does not contain it (NEES 564 where 1 would be consistent).
-- **The curved seam fails its limit on the normal, 3.64° of 3.5°.** The tool does
-  not turn for the first second, because the first 14 mm of seam get the camera's $x$ axis as
-  their direction; there the tilt grows to 6.4°. Later it lags by 2.4 to 2.8°, because the
-  normal is estimated from the seam already passed and there is no feedforward (chapter 7).
-- **The variable gap and the moving seam fail their yaw limit**, the moving seam also its
-  cross-track limit. The cause is a defect in the
-  estimate of the seam direction. The first 14 mm of seam get the camera's $x$ axis as their
-  direction, and the tool, 18 mm behind the stripe, steers by those samples until about 1.1 s.
-  Later the points are treated as fixed, which is wrong when the seam moves sideways
-  (chapter 7).
-- **Two more results sit close to their limits.** The cross-track results of the variable gap
-  and the blind search are 81 and 87 % of the gate.
+  shifted by 2.2 mm from the assumed one. The tool climbs by 13 mm, and the run stops at 0.6 s
+  because the direction of the seam is not known after 18 mm. This stop is not a check of the
+  calibration: with three quarters of the error the run goes on, 11.8 mm too far away, and nothing
+  in the loop reports it (NEES 300 where 1 would be consistent; chapter 7).
+- **The moving seam fails its cross-track and its yaw limit.** The places that the stripe has
+  passed are treated as fixed, which is wrong when the seam moves sideways (chapter 7).
 
 ### `e5_cross_sensor_calib_watchdog`
 
