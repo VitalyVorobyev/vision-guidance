@@ -17,7 +17,7 @@ DOCUMENTS = re.compile(
     | docs/media/[^/]+\.webp        # README images
     | docs/dev/sim-memory\.jsonl    # ledger, checked in the ML job
     | book/README\.md
-    | book/src/.+\.md               # built in the book job
+    | book/src/(?!cell-file\.md$).+\.md  # built in the book job; a Rust test reads cell-file.md
     | crates/[^/]+/README\.md
     | ml/README\.md
     | \.claude/agents/[^/]+\.md
