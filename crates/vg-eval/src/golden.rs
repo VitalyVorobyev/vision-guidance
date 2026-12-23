@@ -1,16 +1,16 @@
 //! Golden log hashes: a bit-exact fingerprint of every preset's seeded run.
 //!
-//! Each run has two hashes ([`RunHashes`]). The motion hash covers what the robot did and what it
-//! was told: joints, commands, true poses and observations ([`MOTION_FIELDS`]). The other covers
-//! the rest: errors, stated uncertainties, summary and reports. A change of the scoring alone
-//! therefore leaves the motion hash as it is.
+//! Each run has two hashes ([`RunHashes`]). The motion hash covers what the robot did, saw and
+//! decided: joints, commands, true poses, observations and detections ([`MOTION_FIELDS`]). The
+//! other covers the rest: errors, stated uncertainties, summary and reports ([`REST_FIELDS`]). A
+//! change of the scoring alone therefore leaves the motion hash as it is.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
 //! the echoed inputs `config` and `cell` and the `upstream_pins` string removed and a fixed schema
 //! version (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
-//! pins), plus the pose-reach report or the laser diagnostics. Floating-point results can differ
-//! between platforms (system `libm`), so [`GoldenHashes`] stores them per platform key
-//! (`<arch>-<os>`).
+//! pins), plus the pose-reach or object-follow report or the laser diagnostics. Floating-point
+//! results can differ between platforms (system `libm`), so [`GoldenHashes`] stores them per
+//! platform key (`<arch>-<os>`).
 //!
 //! `vg-cli regress` hashes the runs it measures anyway; `tests/golden_logs.rs` hashes the
 //! presets on their own.
@@ -18,9 +18,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use vg_core::{ExperimentLog, fnv1a64};
 use vg_sim::Cell;
 
@@ -35,53 +35,105 @@ const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_m
 /// Per-stage timing keys: removed (not zeroed) so hashes of logs without them are unchanged.
 const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wall_p95_ms"];
 
-/// The fields of a step that make up the motion hash, as paths in its JSON. A new field of the log
-/// is in the other hash until it is added here. The stated uncertainties and the texts are left
-/// out: where they act on the robot, its commands change.
-pub const MOTION_FIELDS: [&str; 34] = [
-    "step",
-    "sim_time_s",
-    "q",
-    "q_dot",
-    "true_world_se3_tcp",
-    "true_world_se3_cam",
-    "true_world_se3_object",
-    "assumed_world_se3_tcp",
-    "assumed_world_se3_cam",
-    "actuator_saturated",
-    "command.joint_vel_rad_s",
-    "command.tcp_twist_base",
-    "command.status",
-    "observation.seq",
-    "observation.status",
-    "observation.age_ms",
-    "observation.quality",
-    "observation.observed_lateral_mm",
-    "observation.is_predicted",
-    "profile_3d_world_m",
-    "estimated_normal_world",
-    "groove_area_mm2",
-    "commanded_feed_mm_s",
-    "cross_sensor_residual_px",
-    "cross_sensor_unevaluated",
-    "object_pose.track_state",
-    "object_pose.detection",
-    "object_pose.est_world_se3_object",
-    "object_pose.goal_world_se3_cam",
-    "object_pose.update",
-    "object_pose.static_view.captured",
-    "object_pose.static_view.blind",
-    "object_pose.static_view.visible_fraction",
-    "object_pose.static_view.goal_world_se3_tool",
+/// What the robot did, saw and decided: the fields of the motion hash, as paths in the JSON of the
+/// log. `steps.` stands for every step. A path with fields below it covers them all.
+///
+/// Of a camera overlay only the points are here. Its polylines mix drawing (model outline, goal)
+/// with measured lines such as the laser stripe, whose triangulated points are in
+/// `profile_3d_world_m`. An object run logs only a part of its edge points.
+pub const MOTION_FIELDS: [&str; 47] = [
+    "planned_path_world_m",
+    "steps.step",
+    "steps.sim_time_s",
+    "steps.q",
+    "steps.q_dot",
+    "steps.true_world_se3_tcp",
+    "steps.true_world_se3_cam",
+    "steps.true_world_se3_object",
+    "steps.assumed_world_se3_tcp",
+    "steps.assumed_world_se3_cam",
+    "steps.actuator_saturated",
+    "steps.command.joint_vel_rad_s",
+    "steps.command.tcp_twist_base",
+    "steps.command.status",
+    "steps.observation.seq",
+    "steps.observation.status",
+    "steps.observation.age_ms",
+    "steps.observation.quality",
+    "steps.observation.observed_lateral_mm",
+    "steps.observation.is_predicted",
+    "steps.recovery_event.kind",
+    "steps.overlay.points",
+    "steps.profile_3d_world_m",
+    "steps.estimated_normal_world",
+    "steps.groove_area_mm2",
+    "steps.commanded_feed_mm_s",
+    "steps.cross_sensor_residual_px",
+    "steps.cross_sensor_unevaluated",
+    "steps.stereo_pitch_check",
+    "steps.stereo_pitch_residual_px",
+    "steps.object_pose.track_state",
+    "steps.object_pose.detection",
+    "steps.object_pose.detect",
+    "steps.object_pose.scene",
+    "steps.object_pose.est_world_se3_object",
+    "steps.object_pose.goal_world_se3_cam",
+    "steps.object_pose.update",
+    "steps.object_pose.nis",
+    "steps.object_pose.coast_s",
+    "steps.object_pose.inlier_ratio",
+    "steps.object_pose.residual_px",
+    "steps.object_pose.static_view.captured",
+    "steps.object_pose.static_view.blind",
+    "steps.object_pose.static_view.blind_reason",
+    "steps.object_pose.static_view.visible_fraction",
+    "steps.object_pose.static_view.n_masked",
+    "steps.object_pose.static_view.goal_world_se3_tool",
+];
+
+/// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
+/// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
+/// for a field that is in neither list.
+pub const REST_FIELDS: [&str; 30] = [
+    "schema_version",
+    "scenario_id",
+    "fidelity",
+    "seed",
+    "summary",
+    "steps.wall_step_ms",
+    "steps.has_ground_truth_poses",
+    "steps.assumed_calibration_version",
+    "steps.manipulability",
+    "steps.min_joint_margin_rad",
+    "steps.error",
+    "steps.nees",
+    "steps.nees_scale",
+    "steps.normal_err_deg",
+    "steps.command.reason",
+    "steps.observation.sigma_lat_mm",
+    "steps.observation.sigma_yaw_deg",
+    "steps.observation.perception_lat_err_mm",
+    "steps.observation.perception_yaw_err_deg",
+    "steps.recovery_event.detail",
+    "steps.overlay.width",
+    "steps.overlay.height",
+    "steps.overlay.polylines",
+    "steps.object_pose.est_sigma_mm_deg",
+    "steps.object_pose.est_pos_err_mm",
+    "steps.object_pose.est_rot_err_deg",
+    "steps.object_pose.object_in_view",
+    "steps.object_pose.static_view.true_hidden_fraction",
+    "steps.object_pose.static_view.tool_err_mm",
+    "steps.object_pose.static_view.tool_err_deg",
 ];
 
 /// The two hashes of a run, 16 hexadecimal digits each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunHashes {
-    /// Joints, commands, true poses and observations of every step ([`MOTION_FIELDS`]).
+    /// What the robot did, saw and decided ([`MOTION_FIELDS`]).
     pub motion: String,
-    /// Everything else in the log, and the reports.
+    /// Everything else in the log ([`REST_FIELDS`]), and the report of the run.
     pub rest: String,
 }
 
@@ -144,14 +196,10 @@ impl ScenarioRun {
                 d.total_spatter_rejected,
                 d.surface_pos_3d_rms_mm.to_bits()
             ),
-            Self::ObjectFollow(_) | Self::Log(_) => String::new(),
+            Self::ObjectFollow(out) => serde_json::to_string(&canonical(&out.report)?)?,
+            Self::Log(_) => String::new(),
         };
-        let mut log = canonical(self.log())?;
-        let motion = take_motion(&mut log)?;
-        Ok(RunHashes {
-            motion: hash(&serde_json::to_string(&motion)?),
-            rest: hash(&format!("{}|{report}", serde_json::to_string(&log)?)),
-        })
+        hash_log(canonical(self.log())?, &report)
     }
 }
 
@@ -172,28 +220,51 @@ fn scrub(v: &mut Value) {
     }
 }
 
-/// Take the value at the dotted `path` out of `v`.
-fn take(v: &mut Value, path: &str) -> Option<Value> {
-    match path.split_once('.') {
-        Some((key, rest)) => take(v.get_mut(key)?, rest),
-        None => v.as_object_mut()?.remove(path),
+/// Move the [`MOTION_FIELDS`] out of the object `v`, whose own path is `prefix`, into the result.
+/// What is left in `v` belongs to the [`REST_FIELDS`].
+///
+/// # Errors
+/// Returns an error for a field that is in neither list.
+fn take_motion(v: &mut Value, prefix: &str) -> Result<Map<String, Value>> {
+    let mut motion = Map::new();
+    let mut rest = Map::new();
+    let fields = v.as_object_mut().map(std::mem::take).unwrap_or_default();
+    for (key, mut child) in fields {
+        let path = format!("{prefix}{key}");
+        let taken = if MOTION_FIELDS.contains(&path.as_str()) {
+            motion.insert(key, child);
+            continue;
+        } else if REST_FIELDS.contains(&path.as_str()) {
+            None
+        } else if let Value::Array(items) = &mut child
+            && path == "steps"
+        {
+            let steps: Result<Vec<Value>> = items
+                .iter_mut()
+                .map(|step| Ok(take_motion(step, "steps.")?.into()))
+                .collect();
+            Some(steps?.into())
+        } else if child.is_object() {
+            Some(take_motion(&mut child, &format!("{path}."))?.into())
+        } else {
+            bail!("log field `{path}` is in neither MOTION_FIELDS nor REST_FIELDS");
+        };
+        if let Some(taken) = taken {
+            motion.insert(key.clone(), taken);
+        }
+        rest.insert(key, child);
     }
+    *v = rest.into();
+    Ok(motion)
 }
 
-/// Take the [`MOTION_FIELDS`] of every step out of `log`, one object for each step.
-fn take_motion(log: &mut Value) -> Result<Vec<Value>> {
-    let steps = log["steps"].as_array_mut().context("a log has steps")?;
-    let motion: Vec<Value> = steps
-        .iter_mut()
-        .map(|step| {
-            MOTION_FIELDS
-                .iter()
-                .filter_map(|path| Some(((*path).to_owned(), take(step, path)?)))
-                .collect::<serde_json::Map<_, _>>()
-                .into()
-        })
-        .collect();
-    Ok(motion)
+/// The two hashes of a canonical log and the text of its report.
+fn hash_log(mut log: Value, report: &str) -> Result<RunHashes> {
+    let motion = take_motion(&mut log, "")?;
+    Ok(RunHashes {
+        motion: hash(&serde_json::to_string(&motion)?),
+        rest: hash(&format!("{}|{report}", serde_json::to_string(&log)?)),
+    })
 }
 
 fn hash(text: &str) -> String {
@@ -269,16 +340,19 @@ impl GoldenHashes {
             .with_context(|| format!("write golden hashes {}", path.display()))
     }
 
-    /// Differences between `current` and the hashes recorded for this platform, one line each;
-    /// `None` when none are recorded for it. A recorded preset that is absent from `current`
+    /// Differences between `current` and the hashes recorded for this platform, one line each. A
+    /// platform without recorded hashes is a difference. A recorded preset that is absent from `current`
     /// is a difference only if `expected_in_run` says that the run should contain it.
     #[must_use]
     pub fn compare(
         &self,
         current: &PlatformHashes,
         expected_in_run: impl Fn(&str) -> bool,
-    ) -> Option<Vec<String>> {
-        let expected = self.0.get(&Self::platform_key())?;
+    ) -> Vec<String> {
+        let key = Self::platform_key();
+        let Some(expected) = self.0.get(&key) else {
+            return vec![format!("no hashes are recorded for {key}")];
+        };
         let mut diffs = Vec::new();
         for (slug, h) in current {
             match expected.get(slug) {
@@ -292,12 +366,15 @@ impl GoldenHashes {
                 diffs.push(format!("{slug}: absent from this run"));
             }
         }
-        Some(diffs)
+        diffs
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use nalgebra::Isometry3;
+    use vg_core::*;
+
     use super::*;
 
     fn hashes(entries: &[(&str, &str)]) -> PlatformHashes {
@@ -330,62 +407,312 @@ mod tests {
             hashes(&[("a", "1"), ("b", "2"), ("c", "3")]),
         )]));
         let same = hashes(&[("a", "1"), ("b", "2"), ("c", "3")]);
-        assert_eq!(golden.compare(&same, |_| true), Some(vec![]));
+        assert!(golden.compare(&same, |_| true).is_empty());
 
         let run = hashes(&[("a", "9"), ("b", "2"), ("d", "4")]);
         assert_eq!(
-            golden.compare(&run, |_| true).unwrap(),
+            golden.compare(&run, |_| true),
             [
                 "a: motion 1 -> 9, rest is the same",
                 "d: new preset",
                 "c: absent from this run"
             ]
         );
-        assert_eq!(golden.compare(&run, |s| s != "c").unwrap().len(), 2);
+        assert_eq!(golden.compare(&run, |s| s != "c").len(), 2);
     }
 
-    /// One value of a real log changed, first of the scoring, then of the motion.
-    #[test]
-    fn scoring_changes_the_rest_and_only_motion_changes_the_motion() {
-        let cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
-        let log = crate::run_scenario(&cfg).unwrap();
-        let hashes = |edit: &dyn Fn(&mut ExperimentLog)| {
-            let mut log = log.clone();
-            edit(&mut log);
-            ScenarioRun::Log(Box::new(log)).golden_hashes().unwrap()
+    /// A log with one step in which every field is present. No `..Default::default()` here: a new
+    /// field does not compile until it gets a value, which has to be one that is written out.
+    fn filled_log() -> Value {
+        let pose = Isometry3::translation(0.1, 0.2, 0.3);
+        let detect = ObjectDetectEvidence {
+            candidates: vec![ObjectDetectCandidate {
+                est_world_se3_object: pose,
+                score: 0.5,
+                inlier_ratio: 0.5,
+                misses: 3,
+            }],
+            margin_misses: Some(4),
+            min_margin_misses: 2,
+            ambiguous: false,
+            hypotheses: 9,
         };
-        let before = hashes(&|_| {});
-        let scoring: [&dyn Fn(&mut ExperimentLog); 4] = [
-            &|l| l.summary.final_standoff_mm = None,
-            &|l| l.steps[3].error.along_track_mm += 1e-9,
-            &|l| l.steps[3].observation.sigma_lat_mm = Some(1.0),
-            &|l| l.steps[3].command.reason = Some("other words".to_owned()),
-        ];
-        for (i, edit) in scoring.iter().enumerate() {
-            let after = hashes(edit);
-            assert_eq!(before.motion, after.motion, "scoring edit {i}");
-            assert_ne!(before.rest, after.rest, "scoring edit {i}");
-        }
-        let motion: [&dyn Fn(&mut ExperimentLog); 4] = [
-            &|l| l.steps[3].command.joint_vel_rad_s[0] += 1e-12,
-            &|l| l.steps[3].true_world_se3_tcp.translation.x += 1e-12,
-            &|l| l.steps[3].observation.quality += 1e-12,
-            &|l| l.steps[3].q[0] += 1e-12,
-        ];
-        for (i, edit) in motion.iter().enumerate() {
-            let after = hashes(edit);
-            assert_ne!(before.motion, after.motion, "motion edit {i}");
-            assert_eq!(before.rest, after.rest, "motion edit {i}");
+        let step = StepRecord {
+            step: 0,
+            sim_time_s: 0.5,
+            wall_step_ms: 0.5,
+            q: vec![0.5; 6],
+            q_dot: vec![0.5; 6],
+            true_world_se3_tcp: pose,
+            true_world_se3_cam: pose,
+            true_world_se3_object: pose,
+            assumed_world_se3_tcp: Some(pose),
+            assumed_world_se3_cam: Some(pose),
+            has_ground_truth_poses: true,
+            observation: ObservationSummary {
+                seq: Some(1),
+                status: ObservationStatus::Valid,
+                age_ms: 0.5,
+                quality: 0.5,
+                observed_lateral_mm: Some(0.5),
+                sigma_lat_mm: Some(0.5),
+                sigma_yaw_deg: Some(0.5),
+                perception_lat_err_mm: Some(0.5),
+                perception_yaw_err_deg: Some(0.5),
+                is_predicted: true,
+            },
+            assumed_calibration_version: "a".to_owned(),
+            command: RobotCommand {
+                joint_vel_rad_s: vec![0.5; 6],
+                tcp_twist_base: [0.5; 6],
+                status: ControllerStatus::Hold,
+                reason: Some("a".to_owned()),
+            },
+            actuator_saturated: true,
+            manipulability: 0.5,
+            min_joint_margin_rad: 0.5,
+            error: TaskError {
+                cross_track_mm: Some(0.5),
+                along_track_mm: 0.5,
+                standoff_mm: Some(0.5),
+                yaw_deg: Some(0.5),
+                pose_pos_mm: Some(0.5),
+                pose_rot_deg: Some(0.5),
+                progress_frac: Some(0.5),
+            },
+            nees: Some(0.5),
+            nees_scale: NeesScale::Chi2Dof6,
+            recovery_event: Some(RecoveryEvent {
+                kind: RecoveryEventKind::SeamLocked,
+                detail: "a".to_owned(),
+            }),
+            overlay: Some(OverlaySnapshot2D {
+                width: 640,
+                height: 480,
+                polylines: vec![OverlayPolyline2D {
+                    label: "a".to_owned(),
+                    points: vec![[0.5, 0.5]],
+                    closed: false,
+                }],
+                points: vec![OverlayPoint2D {
+                    u: 0.5,
+                    v: 0.5,
+                    valid: true,
+                }],
+            }),
+            laser: LaserStepExt {
+                profile_3d_world_m: vec![[0.5; 3]],
+                estimated_normal_world: Some([0.5; 3]),
+                groove_area_mm2: Some(0.5),
+                commanded_feed_mm_s: Some(0.5),
+                cross_sensor_residual_px: Some(0.5),
+                cross_sensor_unevaluated: true,
+                normal_err_deg: Some(0.5),
+            },
+            stereo: StereoStepExt {
+                stereo_pitch_check: Some(StereoPitchVerdict::InOrder),
+                stereo_pitch_residual_px: Some(0.5),
+            },
+            object_pose: Some(ObjectPoseStep {
+                track_state: Some(ObjectTrackState::Tracked),
+                detection: true,
+                detect: Some(detect.clone()),
+                est_world_se3_object: Some(pose),
+                est_sigma_mm_deg: Some([0.5; 6]),
+                goal_world_se3_cam: Some(pose),
+                update: Some(ObjectPoseUpdate::Accepted),
+                nis: Some(0.5),
+                coast_s: 0.5,
+                inlier_ratio: Some(0.5),
+                residual_px: Some(0.5),
+                est_pos_err_mm: Some(0.5),
+                est_rot_err_deg: Some(0.5),
+                object_in_view: true,
+                scene: Some(Box::new(SceneUnderstandingRecord {
+                    source: "none".to_owned(),
+                    attempt: 0,
+                    capture_time_s: 0.5,
+                    outcome: UnderstandOutcome::Found,
+                    proposals: Vec::new(),
+                    est_world_se3_object: Some(pose),
+                    detect: Some(detect),
+                    hypotheses: 9,
+                    refined: 2,
+                    modelled_latency_s: 0.5,
+                    wall_time_ms: 0.5,
+                    appearance: None,
+                })),
+                static_view: Some(StaticViewStep {
+                    captured: true,
+                    visible_fraction: Some(0.5),
+                    n_masked: Some(3),
+                    blind: true,
+                    blind_reason: Some("a".to_owned()),
+                    true_hidden_fraction: Some(0.5),
+                    goal_world_se3_tool: Some(pose),
+                    tool_err_mm: Some(0.5),
+                    tool_err_deg: Some(0.5),
+                }),
+            }),
+            timing: TimingStepExt {
+                stage_wall_ms: Some(StageWallMs::default()),
+            },
+        };
+        let log = ExperimentLog {
+            schema_version: ExperimentLog::SCHEMA_VERSION,
+            scenario_id: "a".to_owned(),
+            fidelity: FidelityTier::SyntheticImage,
+            seed: 7,
+            upstream_pins: "a".to_owned(),
+            cell: Some(Cell::built_in().id().clone()),
+            config: Value::Null,
+            summary: crate::metrics::summarize_run(
+                std::slice::from_ref(&step),
+                1.0,
+                &crate::AcceptanceGate::NONE,
+            ),
+            steps: vec![step],
+            planned_path_world_m: vec![[0.5; 3]],
+        };
+        canonical(&log).unwrap()
+    }
+
+    /// JSON pointer to a listed path in [`filled_log`].
+    fn pointer(path: &str) -> String {
+        let path = path.replace('.', "/");
+        match path.strip_prefix("steps/") {
+            Some(field) => format!("/steps/0/{field}"),
+            None => format!("/{path}"),
         }
     }
 
     #[test]
-    fn a_platform_without_hashes_is_not_compared() {
+    fn every_log_field_is_in_exactly_one_list_and_every_listed_field_exists() {
+        let log = filled_log();
+        let mut listed: Vec<&str> = MOTION_FIELDS.into_iter().chain(REST_FIELDS).collect();
+        for path in &listed {
+            assert!(log.pointer(&pointer(path)).is_some(), "no field {path}");
+        }
+        listed.sort_unstable();
+        for pair in listed.windows(2) {
+            let below = format!("{}.", pair[0]);
+            assert!(
+                pair[0] != pair[1] && !pair[1].starts_with(&below),
+                "{pair:?}"
+            );
+        }
+        hash_log(log, "").expect("no field outside the lists");
+    }
+
+    #[test]
+    fn a_field_in_neither_list_is_an_error() {
+        for (parent, path) in [
+            ("", "new_field"),
+            ("/steps/0", "steps.new_field"),
+            ("/steps/0/command", "steps.command.new_field"),
+            (
+                "/steps/0/object_pose/static_view",
+                "steps.object_pose.static_view.new_field",
+            ),
+        ] {
+            let mut log = filled_log();
+            log.pointer_mut(parent).unwrap()["new_field"] = Value::from(1);
+            let e = hash_log(log, "").unwrap_err().to_string();
+            assert!(e.contains(&format!("`{path}`")), "{e}");
+        }
+    }
+
+    /// One changed value for each kind of field, and which hash it moves. The kinds are written
+    /// out here and not taken from the lists, so a field in the wrong list fails.
+    #[test]
+    fn each_kind_of_field_moves_one_hash() {
+        let motion = [
+            "/planned_path_world_m/0/1",
+            "/steps/0/q/3",
+            "/steps/0/q_dot/3",
+            "/steps/0/true_world_se3_cam/translation/0",
+            "/steps/0/assumed_world_se3_tcp/translation/0",
+            "/steps/0/command/joint_vel_rad_s/0",
+            "/steps/0/command/tcp_twist_base/5",
+            "/steps/0/command/status",
+            "/steps/0/observation/status",
+            "/steps/0/observation/quality",
+            "/steps/0/observation/observed_lateral_mm",
+            "/steps/0/recovery_event/kind",
+            "/steps/0/overlay/points/0/u",
+            "/steps/0/overlay/points/0/valid",
+            "/steps/0/profile_3d_world_m/0/2",
+            "/steps/0/cross_sensor_unevaluated",
+            "/steps/0/stereo_pitch_check",
+            "/steps/0/stereo_pitch_residual_px",
+            "/steps/0/object_pose/est_world_se3_object/translation/0",
+            "/steps/0/object_pose/detect/candidates/0/misses",
+            "/steps/0/object_pose/detect/ambiguous",
+            "/steps/0/object_pose/scene/outcome",
+            "/steps/0/object_pose/residual_px",
+            "/steps/0/object_pose/inlier_ratio",
+            "/steps/0/object_pose/nis",
+            "/steps/0/object_pose/coast_s",
+            "/steps/0/object_pose/static_view/n_masked",
+            "/steps/0/object_pose/static_view/blind_reason",
+        ];
+        let rest = [
+            "/summary/success",
+            "/summary/cross_track_rms_mm",
+            "/steps/0/error/standoff_mm",
+            "/steps/0/nees",
+            "/steps/0/normal_err_deg",
+            "/steps/0/manipulability",
+            "/steps/0/command/reason",
+            "/steps/0/observation/sigma_lat_mm",
+            "/steps/0/observation/perception_lat_err_mm",
+            "/steps/0/recovery_event/detail",
+            "/steps/0/overlay/polylines/0/label",
+            "/steps/0/object_pose/est_sigma_mm_deg/0",
+            "/steps/0/object_pose/est_pos_err_mm",
+            "/steps/0/object_pose/static_view/true_hidden_fraction",
+            "/steps/0/object_pose/static_view/tool_err_mm",
+        ];
+        let before = hash_log(filled_log(), "").unwrap();
+        let edits = motion.map(|p| (p, true)).into_iter();
+        for (at, moves_motion) in edits.chain(rest.map(|p| (p, false))) {
+            let mut log = filled_log();
+            *log.pointer_mut(at).unwrap_or_else(|| panic!("no {at}")) = Value::from("changed");
+            let after = hash_log(log, "").unwrap();
+            assert_eq!(before.motion != after.motion, moves_motion, "{at}");
+            assert_eq!(before.rest == after.rest, moves_motion, "{at}");
+        }
+        let report = hash_log(filled_log(), "changed").unwrap();
+        assert_eq!(before.motion, report.motion);
+        assert_ne!(before.rest, report.rest);
+    }
+
+    /// The report of an object-follow run is hashed, with its log.
+    #[test]
+    fn the_object_follow_report_is_in_the_rest() {
+        let mut cfg = ScenarioConfig::preset(crate::ScenarioId::G8StaticMeasure);
+        cfg.duration_s = 0.1;
+        let ScenarioRun::ObjectFollow(mut out) = ScenarioRun::run(Cell::built_in(), &cfg).unwrap()
+        else {
+            panic!("object-follow run");
+        };
+        let before = ScenarioRun::ObjectFollow(out.clone()).golden_hashes();
+        out.report.symmetry_flips += 1;
+        let after = ScenarioRun::ObjectFollow(out).golden_hashes().unwrap();
+        let before = before.unwrap();
+        assert_eq!(before.motion, after.motion);
+        assert_ne!(before.rest, after.rest);
+    }
+
+    #[test]
+    fn a_platform_without_hashes_is_a_difference() {
         let golden = GoldenHashes(BTreeMap::from([(
             "no-such-platform".to_owned(),
             hashes(&[("a", "1")]),
         )]));
-        assert_eq!(golden.compare(&hashes(&[("a", "2")]), |_| true), None);
+        let diffs = golden.compare(&hashes(&[("a", "2")]), |_| true);
+        assert_eq!(diffs.len(), 1);
+        assert!(diffs[0].starts_with("no hashes are recorded for "));
     }
 
     #[test]

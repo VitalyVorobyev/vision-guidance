@@ -1,6 +1,6 @@
 //! Golden-log guard for refactors: compares the two hashes of every preset's seeded run
-//! ([`vg_eval::golden`]) with `tests/golden/log_hashes.json`. A platform without recorded
-//! hashes is skipped with a message.
+//! ([`vg_eval::golden`]) with `tests/golden/log_hashes.json`. It fails on a platform
+//! without recorded hashes.
 //!
 //! `vg-cli regress --check` makes the same comparison on the runs it measures; this test runs
 //! the presets on all cores and nothing else, so it is the faster check during a refactor.
@@ -61,12 +61,7 @@ fn every_preset_reproduces_its_golden_log_hash() {
     }
 
     let measured = serde_json::to_string_pretty(&current).unwrap();
-    let Some(diffs) = golden.compare(&current, |_| true) else {
-        eprintln!(
-            "no golden hashes recorded for {key}; skipping (bless with VG_BLESS=1). Measured:\n{measured}"
-        );
-        return;
-    };
+    let diffs = golden.compare(&current, |_| true);
     assert!(
         diffs.is_empty(),
         "golden log hashes changed on {key}:\n{}\nMeasured:\n{measured}",

@@ -109,7 +109,7 @@ pub fn print_summary(log: &ExperimentLog) {
     println!(
         "  coverage={:.1}%{} lost_steps={} hold={:.3} progress={} mean_lat={} min_manip={:.5} sat={:.1}% final_pos={}",
         s.tracking_coverage_pct,
-        required_coverage(log),
+        required_coverage(&log.config),
         s.lost_steps,
         s.hold_fraction,
         measured(s.final_progress_frac, 3, ""),
@@ -141,8 +141,8 @@ pub fn print_summary(log: &ExperimentLog) {
 }
 
 /// The coverage that the logged gate asks for, if it states one.
-fn required_coverage(log: &ExperimentLog) -> String {
-    match log.config["gate"]["min_tracking_coverage_pct"].as_f64() {
+fn required_coverage(config: &serde_json::Value) -> String {
+    match config["gate"]["min_tracking_coverage_pct"].as_f64() {
         Some(min) if min > 0.0 => format!(" (required: {min:.1}%)"),
         Some(_) => " (none required)".to_owned(),
         None => String::new(),
@@ -152,4 +152,20 @@ fn required_coverage(log: &ExperimentLog) -> String {
 /// A value with its unit, or a dash for a quantity the run does not have.
 pub(crate) fn measured(value: Option<f64>, decimals: usize, unit: &str) -> String {
     value.map_or_else(|| "-".to_owned(), |v| format!("{v:.decimals$}{unit}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::required_coverage;
+
+    /// A limit of 0 is allowed and checks nothing, which the printed line has to say.
+    #[test]
+    fn the_printed_coverage_says_what_was_required() {
+        let config = |limit| json!({"gate": {"min_tracking_coverage_pct": limit}});
+        assert_eq!(required_coverage(&config(85.0)), " (required: 85.0%)");
+        assert_eq!(required_coverage(&config(0.0)), " (none required)");
+        assert_eq!(required_coverage(&json!({"gate": {}})), "");
+    }
 }

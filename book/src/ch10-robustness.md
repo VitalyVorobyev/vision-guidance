@@ -338,8 +338,8 @@ What the experiment teaches:
   part, or slides along the edge, and nobody can see it. Then the answer is "not checked", which is
   not the same as "in order".
 - **The better cross-track error does not make the run good.** On the first of these scenes the
-  highlight also moves the height that the pair measures, by up to 6.4 mm, while both cameras
-  agree on where the edge is. The tool follows. All 30 runs with stereo fail the height limit
+  highlight also moves the height that the pair measures, by 4.3 to 6.4 mm at the worst moment
+  of a run, while both cameras agree on where the edge is. The tool follows. All 30 runs with stereo fail the height limit
   of 0.90 mm RMS. With a new part, pose and glare per seed it costs two more runs: 24 of 30
   pass, 26 without the limit.
 
