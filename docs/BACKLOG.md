@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H98, C41, F73.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H100, C41, F73.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -32,6 +32,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
 | H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
 | H76 | Open-loop runs report full coverage although they use no observation, a sudden shift of the part counts as progress, and some render settings are ignored in silence. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H99 | Presets without a limit on the error pass although the tool is up to 59 mm from its path. | eval | ✱ | [#277](https://github.com/VitalyVorobyev/vision-guidance/issues/277) |
 | H96 | A stop preset passes with a stop for any reason. | eval | ✱ | [#271](https://github.com/VitalyVorobyev/vision-guidance/issues/271) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
@@ -44,6 +45,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
+| H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H92 | The laser panel, the end of the E1 line and the grid of the part search follow the world axes, not the table. | sim | ✱ | [#262](https://github.com/VitalyVorobyev/vision-guidance/issues/262) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H95 | A run in the server has no memory limit and does not stop when its page is closed. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
@@ -93,7 +95,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
 | F45 | Joint position and acceleration limits exist only in the simulated actuator. The resolver ignores them and stops in one tick. | control | ✱ | [#155](https://github.com/VitalyVorobyev/vision-guidance/issues/155) |
-| F58 | Tool frame and motion segments. | control |  | [#198](https://github.com/VitalyVorobyev/vision-guidance/issues/198) |
+| F58 | Approach, process and retract segments. | control |  | [#198](https://github.com/VitalyVorobyev/vision-guidance/issues/198) |
 | F59 | Workspace and collision limits. | control |  | [#199](https://github.com/VitalyVorobyev/vision-guidance/issues/199) |
 
 ## M10 Tasks
