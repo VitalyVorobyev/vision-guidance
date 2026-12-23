@@ -137,7 +137,10 @@ pub fn summarize_run(
 
     let cross_tracks: Vec<f64> = eval_steps.iter().map(|s| s.error.cross_track_mm).collect();
     let yaws: Vec<f64> = eval_steps.iter().filter_map(|s| s.error.yaw_deg).collect();
-    let standoffs: Vec<f64> = eval_steps.iter().map(|s| s.error.standoff_mm).collect();
+    let standoffs: Vec<f64> = eval_steps
+        .iter()
+        .filter_map(|s| s.error.standoff_mm)
+        .collect();
 
     let cross_track_rms_mm = rms(&cross_tracks);
     let cross_track_p95_mm = percentile_abs(&cross_tracks, 0.95);
@@ -146,7 +149,7 @@ pub fn summarize_run(
     let yaw_rms_deg = measured_rms(&yaws);
     let yaw_p95_deg = yaw_rms_deg.map(|_| percentile_abs(&yaws, 0.95));
     let yaw_max_deg = yaw_rms_deg.map(|_| max_abs(&yaws));
-    let standoff_rms_mm = rms(&standoffs);
+    let standoff_rms_mm = measured_rms(&standoffs);
     let normals: Vec<f64> = eval_steps
         .iter()
         .filter_map(|s| s.laser.normal_err_deg)
@@ -439,7 +442,7 @@ pub fn summarize_run(
         ("cross_track_rms_mm", cross_track_rms_mm),
         ("yaw_rms_deg", yaw_rms_deg.unwrap_or(0.0)),
         ("normal_rms_deg", normal_rms_deg.unwrap_or(0.0)),
-        ("standoff_rms_mm", standoff_rms_mm),
+        ("standoff_rms_mm", standoff_rms_mm.unwrap_or(0.0)),
     ] {
         if !v.is_finite() {
             failure_reasons.push(format!("{name} is not finite"));
@@ -467,6 +470,7 @@ pub fn summarize_run(
     for (name, value, max) in [
         ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
         ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
+        ("standoff_rms_mm", standoff_rms_mm, gate.max_standoff_rms_mm),
     ] {
         match (value, max) {
             (_, None) => {}
@@ -476,13 +480,6 @@ pub fn summarize_run(
                 failure_reasons.push(format!("{name} not measured, gate {max:.3}"));
             }
         }
-    }
-    if let Some(max_so) = gate.max_standoff_rms_mm
-        && exceeds(standoff_rms_mm, max_so)
-    {
-        failure_reasons.push(format!(
-            "standoff_rms_mm {standoff_rms_mm:.3} > gate {max_so:.3}"
-        ));
     }
     let saw_stopped = steps
         .iter()

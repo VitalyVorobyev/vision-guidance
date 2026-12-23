@@ -396,7 +396,7 @@ function Plots({ run }: { run: RunResponse }) {
     const t = steps.map((s) => s.sim_time_s);
     const hasSigma = steps.some((s) => s.observation.sigma_lat_mm != null);
     const crossTrue = steps.map((s) => s.error.cross_track_mm);
-    const standoff = steps.map((s) => s.error.standoff_mm);
+    const standoff = steps.map((s) => s.error.standoff_mm ?? NaN);
     const est = steps.map((s) => s.observation.observed_lateral_mm ?? NaN);
     const two = steps.map((s) =>
       s.observation.observed_lateral_mm != null && s.observation.sigma_lat_mm != null
@@ -546,7 +546,7 @@ function Plots({ run }: { run: RunResponse }) {
               title="Orientation error to goal"
               unit="°, log scale"
               caption="Angle between the camera and the goal orientation. Good: falls and stays under the dashed tolerance line."
-              series={poseSeries("Orientation error", steps.map((s) => s.error.pose_rot_deg))}
+              series={poseSeries("Orientation error", steps.map((s) => s.error.pose_rot_deg ?? NaN))}
               refs={[{ value: pose.tolerance.rot_deg, label: `tolerance ${pose.tolerance.rot_deg}°` }]}
               readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_rot_deg, 2) }]}
               logY

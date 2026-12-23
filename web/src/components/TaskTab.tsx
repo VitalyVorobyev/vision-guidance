@@ -111,9 +111,9 @@ function LiveValue({
             <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
             <span className={mono}>
               {pose
-                ? `${step.error.pose_pos_mm.toFixed(2)} mm · ${step.error.pose_rot_deg.toFixed(2)}°`
+                ? `${step.error.pose_pos_mm.toFixed(2)} mm · ${fmtV(step.error.pose_rot_deg)}°`
                 : laser
-                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${step.error.standoff_mm.toFixed(2)} mm${step.commanded_feed_mm_s != null ? ` · v ${step.commanded_feed_mm_s.toFixed(1)} mm/s` : ""}`
+                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${fmtV(step.error.standoff_mm)} mm${step.commanded_feed_mm_s != null ? ` · v ${step.commanded_feed_mm_s.toFixed(1)} mm/s` : ""}`
                   : `ct ${step.error.cross_track_mm.toFixed(2)} mm`}
             </span>
           </span>
@@ -727,7 +727,7 @@ function GoalCard({ run }: { run: RunResponse }) {
                       : null
                   }
                 />
-                {laser && (
+                {laser && sum.standoff_rms_mm != null && (
                   <GateRow
                     label="Standoff RMS"
                     measured={sum.standoff_rms_mm}

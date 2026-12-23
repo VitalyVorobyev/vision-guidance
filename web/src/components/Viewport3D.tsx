@@ -58,15 +58,17 @@ function StepStatus({ run }: { run: RunResponse }) {
       />
       {run.pose_reach ? (
         <span>
-          to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg.toFixed(2)}° ·{" "}
+          to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg?.toFixed(2) ?? "—"}° ·{" "}
           {step.command.status}
         </span>
       ) : familyFlags(runFamily(run)).laser ? (
         <span>
           ct {step.error.cross_track_mm >= 0 ? "+" : "−"}
           {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · standoff{" "}
-          {step.error.standoff_mm >= 0 ? "+" : "−"}
-          {Math.abs(step.error.standoff_mm).toFixed(2)} mm
+          {step.error.standoff_mm == null
+            ? "—"
+            : `${step.error.standoff_mm >= 0 ? "+" : "−"}${Math.abs(step.error.standoff_mm).toFixed(2)}`}{" "}
+          mm
           {step.normal_err_deg != null && <> · normal {step.normal_err_deg.toFixed(2)}°</>} ·{" "}
           {step.command.status}
         </span>

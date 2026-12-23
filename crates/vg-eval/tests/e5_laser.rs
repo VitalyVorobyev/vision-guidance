@@ -15,7 +15,7 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         "E5 tilted: 3d_rms={:.3}mm ct_rms={:.3}mm standoff_rms={:.3}mm norm_err={:.2}deg flips={}",
         tilted.surface_pos_3d_rms_mm,
         st.cross_track_rms_mm,
-        st.standoff_rms_mm,
+        st.standoff_rms_mm.unwrap(),
         st.laser.normal_rms_deg.unwrap(),
         tilted.normal_flip_count
     );
@@ -51,7 +51,7 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         "E5 curved: 3d_rms={:.3}mm ct_rms={:.3}mm standoff_rms={:.3}mm norm_err={:.2}deg flips={}",
         curved.surface_pos_3d_rms_mm,
         sc.cross_track_rms_mm,
-        sc.standoff_rms_mm,
+        sc.standoff_rms_mm.unwrap(),
         sc.laser.normal_rms_deg.unwrap(),
         curved.normal_flip_count
     );
@@ -151,7 +151,7 @@ fn e5_3d_error_covers_the_steps_it_is_divided_by() {
     let s = &run.log.summary;
     assert!(s.laser.lock_time_s.is_none(), "the search must not lock");
     assert!(s.cross_track_rms_mm > 50.0, "{}", s.cross_track_rms_mm);
-    let expected = s.cross_track_rms_mm.hypot(s.standoff_rms_mm);
+    let expected = s.cross_track_rms_mm.hypot(s.standoff_rms_mm.unwrap());
     assert!(
         (run.surface_pos_3d_rms_mm - expected).abs() < 1e-9,
         "3D RMS {:.4} mm, but cross-track and stand-off combine to {expected:.4} mm",
@@ -177,7 +177,7 @@ fn e5_tells_yaw_about_the_normal_from_the_normal_error_and_gates_both() {
         "{e:?}"
     );
     assert!(normal_deg < 0.05, "normal error {normal_deg}");
-    assert!((e.pose_rot_deg - offset_deg).abs() < 0.05, "{e:?}");
+    assert!((e.pose_rot_deg.unwrap() - offset_deg).abs() < 0.05, "{e:?}");
 
     // Each limit fails the run on its own quantity.
     let failures = |yaw: Option<f64>, normal: Option<f64>| {
@@ -207,7 +207,7 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
         "E5 mismatch: 3d_rms={:.3}mm (vs nominal {:.3}mm) standoff_rms={:.3}mm",
         mismatched.surface_pos_3d_rms_mm,
         nominal.surface_pos_3d_rms_mm,
-        mismatched.log.summary.standoff_rms_mm
+        mismatched.log.summary.standoff_rms_mm.unwrap()
     );
     assert!(
         mismatched.surface_pos_3d_rms_mm > nominal.surface_pos_3d_rms_mm + 0.5,
@@ -226,7 +226,7 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
             .failure_reasons
             .iter()
             .any(|r| r.contains("standoff_rms_mm")),
-        "expected standoff_rms_mm failure reason, got {:?}",
+        "expected standoff_rms_mm.unwrap() failure reason, got {:?}",
         mismatched.log.summary.failure_reasons
     );
     assert!(
@@ -308,7 +308,7 @@ fn assert_only_the_rotation_exceeds_its_limit(id: ScenarioId, diag: &E5RunDiagno
         max(gate.max_standoff_rms_mm),
     );
     assert!(s.cross_track_rms_mm <= max_ct, "{slug}: {s:?}");
-    assert!(s.standoff_rms_mm <= max_so, "{slug}: {s:?}");
+    assert!(s.standoff_rms_mm.unwrap() <= max_so, "{slug}: {s:?}");
     assert!(
         diag.surface_pos_3d_rms_mm <= max_ct.hypot(max_so),
         "{slug}: 3D RMS {:.3} mm",
@@ -340,7 +340,7 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
             s.success,
             diag.surface_pos_3d_rms_mm,
             s.cross_track_rms_mm,
-            s.standoff_rms_mm,
+            s.standoff_rms_mm.unwrap(),
             s.laser.normal_rms_deg.unwrap(),
             diag.normal_flip_count
         );
@@ -402,7 +402,7 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
         sb.success,
         sb.laser.lock_time_s,
         sb.cross_track_rms_mm,
-        sb.standoff_rms_mm,
+        sb.standoff_rms_mm.unwrap(),
         sb.laser.normal_rms_deg.unwrap()
     );
     assert!(
@@ -431,7 +431,7 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
         so.success,
         so.laser.lock_time_s,
         so.cross_track_rms_mm,
-        so.standoff_rms_mm,
+        so.standoff_rms_mm.unwrap(),
         so.laser.normal_rms_deg.unwrap()
     );
     assert!(
@@ -456,7 +456,10 @@ fn e5_blind_search_and_overhead_guided_lock_on_and_spatter_regression() {
     let ss = &spatter.log.summary;
     println!(
         "E5 spatter_moving: ok={} spatter_rej={} ct_rms={:.3}mm so_rms={:.3}mm",
-        ss.success, spatter.total_spatter_rejected, ss.cross_track_rms_mm, ss.standoff_rms_mm
+        ss.success,
+        spatter.total_spatter_rejected,
+        ss.cross_track_rms_mm,
+        ss.standoff_rms_mm.unwrap()
     );
     assert_only_the_rotation_exceeds_its_limit(ScenarioId::E5SpatterAndMovingSeam, &spatter);
 }

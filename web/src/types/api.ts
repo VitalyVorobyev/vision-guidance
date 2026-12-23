@@ -318,11 +318,13 @@ export type NeesScale = "half_chi2_dof2" | "chi2_dof6";
 export interface TaskError {
   cross_track_mm: number;
   along_track_mm: number;
-  standoff_mm: number;
+  /** Absent in the replay of a dataset, which does not measure it. */
+  standoff_mm?: number;
   /** Rotation about the path normal (deg); absent for tasks without a path. */
   yaw_deg?: number;
   pose_pos_mm: number;
-  pose_rot_deg: number;
+  /** Absent in the replay of a dataset, which does not measure it. */
+  pose_rot_deg?: number;
   /** Share of the task completed; absent for tasks without an end. */
   progress_frac?: number;
 }
@@ -576,7 +578,8 @@ export interface RunSummary {
   yaw_max_deg?: number;
   /** Laser: RMS of the steps' `normal_err_deg`. */
   normal_rms_deg?: number;
-  standoff_rms_mm: number;
+  /** Absent when no step measured the stand-off. */
+  standoff_rms_mm?: number;
   settling_time_s: number | null;
   overshoot_mm: number;
   saturation_fraction: number;

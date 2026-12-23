@@ -62,13 +62,13 @@ pub fn print_summary(log: &ExperimentLog) {
         s.success
     );
     println!(
-        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={} max={} | standoff_rms={:.4}mm",
+        "  cross_track: rms={:.4}mm p95={:.4}mm max={:.4}mm | yaw: rms={} max={} | standoff_rms={}",
         s.cross_track_rms_mm,
         s.cross_track_p95_mm,
         s.cross_track_max_mm,
         measured(s.yaw_rms_deg, 4, "deg"),
         measured(s.yaw_max_deg, 4, "deg"),
-        s.standoff_rms_mm
+        measured(s.standoff_rms_mm, 4, "mm")
     );
     if s.laser.normal_rms_deg.is_some() {
         println!(

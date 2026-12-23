@@ -594,10 +594,10 @@ impl LaserMode {
         let error = TaskError {
             cross_track_mm,
             along_track_mm,
-            standoff_mm,
+            standoff_mm: Some(standoff_mm),
             yaw_deg: Some(yaw_deg),
             pose_pos_mm: pos_3d_mm,
-            pose_rot_deg,
+            pose_rot_deg: Some(pose_rot_deg),
             progress_frac: Some(progress_frac),
         };
         (error, normal_err_deg)
@@ -783,7 +783,9 @@ impl LoopMode for LaserMode {
     fn finish(self, k: LoopKernel<'_>, steps: Vec<StepRecord>) -> Result<E5RunDiagnostics> {
         let cfg = k.cfg;
         let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
-        let surface_pos_3d_rms_mm = summary.cross_track_rms_mm.hypot(summary.standoff_rms_mm);
+        let surface_pos_3d_rms_mm = summary
+            .cross_track_rms_mm
+            .hypot(summary.standoff_rms_mm.unwrap_or(f64::NAN));
         let normal_flip_count = self.normal_flip_count;
         if !cfg.gate.expect_stopped && normal_flip_count > 0 {
             summary.success = false;
