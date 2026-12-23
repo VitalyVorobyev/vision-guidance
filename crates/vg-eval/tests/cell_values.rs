@@ -21,7 +21,18 @@ const CELLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cells");
 
 /// The built-in cell after `edit`, loaded from a file in a folder of its own with its robot.
 fn load_edited(name: &str, edit: impl FnOnce(&mut Value)) -> Result<Cell, String> {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cell-values-{name}"));
+    load_edited_with_robot(name, |document, _| edit(document))
+}
+
+/// As [`load_edited`]; `edit` also gets the path of the copied URDF.
+fn load_edited_with_robot(
+    name: &str,
+    edit: impl FnOnce(&mut Value, &Path),
+) -> Result<Cell, String> {
+    // Tests run side by side, and two of them may use the same name.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cell-values-{name}-{n}"));
     std::fs::create_dir_all(&folder).expect("folder");
     let cells = Path::new(CELLS);
     let text = std::fs::read_to_string(cells.join("ur5e-bench.json")).expect("built-in cell");
@@ -32,10 +43,12 @@ fn load_edited(name: &str, edit: impl FnOnce(&mut Value)) -> Result<Cell, String
         std::fs::copy(robot.with_file_name(file), folder.join(file)).expect("copied");
     }
     *manifest = json!("robot.json");
-    edit(&mut document);
+    edit(&mut document, &folder.join("robot.urdf"));
     let file = folder.join("cell.json");
     std::fs::write(&file, document.to_string()).expect("written");
-    Cell::load(&file).map_err(|e| e.to_string())
+    let cell = Cell::load(&file).map_err(|e| e.to_string());
+    std::fs::remove_dir_all(&folder).expect("removed");
+    cell
 }
 
 fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
@@ -879,7 +892,7 @@ fn cell_turned_as_a_whole() -> Cell {
 /// first joint of the robot description carries the way from there.
 fn cell_moved_as_a_whole() -> Cell {
     let by = [0.37, -0.61, 0.23];
-    edited("moved", |d| {
+    load_edited_with_robot("moved", |d, robot| {
         for list in ["frames", "rigs", "cameras"] {
             for item in d["scene"][list].as_array_mut().expect("list") {
                 if item["parent"] == "world" {
@@ -895,8 +908,7 @@ fn cell_moved_as_a_whole() -> Cell {
             }
         }
         d["floor_z_m"] = json!(d["floor_z_m"].as_f64().expect("number") + by[2]);
-        let robot = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cell-values-moved/robot.urdf");
-        let urdf = std::fs::read_to_string(&robot).expect("URDF");
+        let urdf = std::fs::read_to_string(robot).expect("URDF");
         let (before, joint) = urdf
             .split_once(r#"<joint name="base_link-base_link_inertia""#)
             .expect("the first joint");
@@ -906,6 +918,7 @@ fn cell_moved_as_a_whole() -> Cell {
         let urdf = format!(r#"{before}<joint name="base_link-base_link_inertia"{joint}"#);
         std::fs::write(robot, urdf).expect("written");
     })
+    .expect("a valid cell")
 }
 
 /// Every preset, and the overhead view of a laser run with the ceiling pair.
