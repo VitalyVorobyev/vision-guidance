@@ -20,7 +20,7 @@ Everything runs on one built-in cell: a UR5e, a table, a wrist camera and an ove
 |---|---|---|---|
 | **G1** Reach a pose relative to a detected part | Four guidance laws compared by Monte Carlo, one or two cameras, tier B | One planar part shape; no tool frame | [pose-reach](dev/results/pose-reach.md) |
 | **G2** Follow a planar contour | Closed loop with a wrist camera, tier B | Corners; thin margin on the orientation gate | [contour](dev/results/contour.md) |
-| **G3** Follow a 3D seam with a laser stripe | V, lap and fillet joints, search and lock-on, tier B | Scoring defects under repair (H63); end of seam | [laser-seam](dev/results/laser-seam.md) |
+| **G3** Follow a 3D seam with a laser stripe | V, lap and fillet joints on flat panels, search and lock-on, tier B | Tilt on curved panels (H91); seam heading (H75); end of seam | [laser-seam](dev/results/laser-seam.md) |
 | **G4** Follow a moving planar part | Delay compensation, recovery after occlusion, tier B | At constant speed 11 of 30 new parts end in a stop (F52) | [contour](dev/results/contour.md) |
 | **G7** Follow a moving 3D part | Detect, track, follow and find again, tier B | Part position in the robot frame is off by 1.2 to 3.7 mm with the errors of two real arms (F46) | [object-following](dev/results/object-following.md) |
 | **G8** Guide a tool with a static camera | The arm may hide the part, tier B | Static part only (F36) | [static-camera](dev/results/static-camera.md) |

@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H97, C41, F72.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H98, C41, F73.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -27,9 +27,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H88 | The cold start refuses the right pose of the dome in 2 of 60 new scenes, and the run stops. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
-| H86 | Laser seam runs score the camera instead of the tool. | eval | ✱ | [#254](https://github.com/VitalyVorobyev/vision-guidance/issues/254) |
 | H87 | Planar runs do not report the tilt of the tool. | eval | ✱ | [#255](https://github.com/VitalyVorobyev/vision-guidance/issues/255) |
-| H91 | The seam follower leans on a curved panel: 3.6° at the point where the tool touches the seam. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
+| H91 | The seam follower leans on a curved panel: 3.6° RMS where the tool touches the seam, which it then passes at less than half the commanded speed. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
 | H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
 | H76 | Open-loop runs report full coverage although they use no observation, a sudden shift of the part counts as progress, and some render settings are ignored in silence. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
@@ -46,6 +45,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
 | H92 | The laser panel, the end of the E1 line and the grid of the part search follow the world axes, not the table. | sim | ✱ | [#262](https://github.com/VitalyVorobyev/vision-guidance/issues/262) |
+| H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H95 | A run in the server has no memory limit and does not stop when its page is closed. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
@@ -68,6 +68,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 
 | ID | Item | Area | ✱ | Issue |
 |---|---|---|---|---|
+| F72 | Move the camera when the part is only partly in view, and replace the fixed visible share by a limit on the predicted pose error. | perception |  | [#274](https://github.com/VitalyVorobyev/vision-guidance/issues/274) |
 | H56 | Field-of-view governor ignores the part's motion. | control | ✱ | [#182](https://github.com/VitalyVorobyev/vision-guidance/issues/182) |
 | H79 | On the dome, the moving-part tracker declares too much frame noise: the normalised innovation averages 0.01 to 0.1 where 6 is expected. Needs its own gate, after ADR 0021 step 4. | perception | ✱ | [#235](https://github.com/VitalyVorobyev/vision-guidance/issues/235) |
 | H72 | The fused stereo sigma averages the two eyes, and a calibration file without uncertainties gets nominal ones. | perception | ✱ | [#222](https://github.com/VitalyVorobyev/vision-guidance/issues/222) |
