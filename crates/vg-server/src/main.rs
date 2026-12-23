@@ -35,7 +35,9 @@ struct Args {
     static_dir: Option<PathBuf>,
     /// Folder with cell files in `cells/*.json` and the robots they name, laid out like `assets`
     /// (default: the `assets` of the release or the checkout). The Studio offers these cells
-    /// next to the built-in one. No file outside the folder is read for them.
+    /// next to the built-in one. No file outside the folder is read for them. Whoever can open
+    /// the page can read parts of what lies in the folder, so give it nothing else: not a home
+    /// folder.
     #[arg(long)]
     cell_dir: Option<PathBuf>,
     /// Directory holding `<robot id>/meshes/*.glb` of the built-in cell's robot (default:

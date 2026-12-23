@@ -4,21 +4,24 @@
 //! request is ever made into a file path: cells and files are looked up among those that were
 //! read and checked.
 
-use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use vg_core::CellId;
+use vg_core::{CellId, fnv1a64};
 use vg_sim::{BUILT_IN_ROBOT_JSON, Cell};
 
 use crate::ROBOT_MESH_SETUP_COMMAND;
 use crate::cells::{StudioCell, cell_url};
 use crate::error::ApiError;
+use crate::glb;
 use crate::state::AppState;
 use crate::wire::{CellList, RobotInfo, RobotVisualInfo};
+
+/// Largest licence text of a robot that is sent.
+const MAX_LICENSE_BYTES: u64 = 1024 * 1024;
 
 /// `GET /api/cells`: reads the cell folder again.
 pub(crate) async fn cells_handler(
@@ -63,14 +66,20 @@ pub(crate) async fn robot_info_handler(
 async fn robot_info(state: &AppState, cell: &Cell) -> Result<Response, ApiError> {
     let manifest = cell.robot_manifest();
     let mut visuals = Vec::new();
+    // The first mesh that is there and cannot be used.
+    let mut unusable = None;
     for visual in &manifest.visuals {
         let file = state
             .cells
             .robot_file(cell, &visual.mesh, &state.robot_assets_dir);
         let bytes = match file {
-            Some(file) => tokio::fs::metadata(file).await.map_or(0, |m| m.len()),
-            None => 0,
+            Some(file) => on_a_blocking_thread(move || glb::check_file(&file)).await?,
+            None => Ok(0),
         };
+        let bytes = bytes.unwrap_or_else(|why| {
+            unusable.get_or_insert(mesh_problem(&visual.mesh, &why));
+            0
+        });
         visuals.push(RobotVisualInfo {
             link: visual.link.clone(),
             mesh: visual.mesh.clone(),
@@ -87,12 +96,24 @@ async fn robot_info(state: &AppState, cell: &Cell) -> Result<Response, ApiError>
         assets_url: format!("{}robot/assets/", cell_url(cell.id())),
         meshes_available,
         visuals,
-        meshes_hint: meshes_hint(state, cell),
+        meshes_hint: unusable.unwrap_or_else(|| meshes_hint(state, cell)),
         license: serde_json::to_value(&manifest.license).map_err(ApiError::internal)?,
         source: serde_json::to_value(&manifest.source).map_err(ApiError::internal)?,
     };
     // Availability changes when the meshes are provisioned: never cache it.
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response())
+}
+
+fn mesh_problem(mesh: &str, why: &str) -> String {
+    format!("The mesh `{mesh}` {why}.")
+}
+
+async fn on_a_blocking_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(ApiError::internal)
 }
 
 /// What to do when meshes of the robot of `cell` are missing or do not load.
@@ -134,7 +155,8 @@ pub(crate) async fn robot_asset_handler(
         )
             .into_response());
     }
-    let content_type = if path == "LICENSE" {
+    let license = path == "LICENSE";
+    let content_type = if license {
         "text/plain; charset=utf-8"
     } else if manifest.visuals.iter().any(|v| v.mesh == path) {
         "model/gltf-binary"
@@ -150,43 +172,34 @@ pub(crate) async fn robot_asset_handler(
                 "robot asset `{path}` is not on this server. {hint}"
             ))
         })?;
-    send_file(&file, content_type, &headers).await
+    let read = move || {
+        if license {
+            glb::read_limited(&file, MAX_LICENSE_BYTES)
+        } else {
+            glb::read(&file)
+        }
+    };
+    let content = on_a_blocking_thread(read).await?;
+    let bytes = content.map_err(|why| ApiError::not_found(mesh_problem(&path, &why)))?;
+    Ok(send(bytes, content_type, &headers))
 }
 
 /// Stored by the browser, revalidated by ETag: a rebuilt mesh is picked up at once and an
 /// unchanged one costs a 304 instead of megabytes.
-async fn send_file(
-    file: &FsPath,
-    content_type: &'static str,
-    headers: &HeaderMap,
-) -> Result<Response, ApiError> {
-    let unreadable = |_| ApiError::not_found("the robot asset cannot be read");
-    let meta = tokio::fs::metadata(file).await.map_err(unreadable)?;
-    let modified_s = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    let etag = format!("\"{:x}-{:x}\"", meta.len(), modified_s);
-    let etag_value = HeaderValue::from_str(&etag).map_err(ApiError::internal)?;
-    let caching = [
-        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-        (header::ETAG, etag_value),
-    ];
+fn send(bytes: Vec<u8>, content_type: &'static str, headers: &HeaderMap) -> Response {
+    let etag = format!("\"{:x}-{:016x}\"", bytes.len(), fnv1a64(&bytes));
     let unchanged = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.split(',').any(|tag| tag.trim() == etag));
+    let caching = [
+        (header::CACHE_CONTROL, "no-cache".to_owned()),
+        (header::ETAG, etag),
+    ];
     if unchanged {
-        return Ok((StatusCode::NOT_MODIFIED, caching).into_response());
+        return (StatusCode::NOT_MODIFIED, caching).into_response();
     }
-    let bytes = tokio::fs::read(file).await.map_err(unreadable)?;
-    Ok((
-        [(header::CONTENT_TYPE, HeaderValue::from_static(content_type))],
-        caching,
-        bytes,
-    )
-        .into_response())
+    ([(header::CONTENT_TYPE, content_type)], caching, bytes).into_response()
 }
 
 /// `GET /api/cells/{name}/{content_hash}/textures/{file}`: albedo of the tabletop or the part.

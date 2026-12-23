@@ -216,7 +216,9 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
 async fn a_run_uses_the_cell_and_the_robot_that_the_request_names() {
     let scratch = Scratch::new("run");
     let first = Cell::built_in().robot_manifest().visuals[0].mesh.clone();
-    scratch.write(&format!("robots/arm/{first}"), "glTF of the long arm");
+    // The smallest glTF binary file: 20 bytes of head, then the JSON `{}`.
+    let glb = "glTF\u{2}\0\0\0\u{16}\0\0\0\u{2}\0\0\0JSON{}";
+    scratch.write(&format!("robots/arm/{first}"), glb);
     let app = scratch.app();
     let id = id_of(&app, NAME).await;
     let (long, built_in) = (
@@ -263,7 +265,7 @@ async fn a_run_uses_the_cell_and_the_robot_that_the_request_names() {
     let files = robot["assets_url"].as_str().unwrap();
     assert_eq!(files, format!("{base}robot/assets/"));
     let (_, bytes) = call(&app, &format!("{files}{first}"), None).await;
-    assert_eq!(bytes, b"glTF of the long arm");
+    assert_eq!(bytes, glb.as_bytes());
     let (_, bytes) = call(&app, &format!("{files}LICENSE"), None).await;
     assert_eq!(bytes, b"terms of the arm");
     let manifest = ok(&app, &format!("{files}robot.json"), None).await;
@@ -502,6 +504,11 @@ async fn no_request_reaches_a_file_outside_the_folder() {
         std::os::unix::fs::symlink(outside.join("base.glb"), path).unwrap();
         let (status, body) = call(&app, &format!("{base}robot/assets/{mesh}"), None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert!(!String::from_utf8_lossy(&body).contains(SECRET));
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("is not on this server"),
+            "not even read: {body}"
+        );
+        assert!(!body.contains(SECRET));
     }
 }

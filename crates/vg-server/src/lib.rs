@@ -15,6 +15,7 @@ pub mod ml_bridge;
 
 mod cells;
 mod error;
+mod glb;
 mod guard;
 mod render;
 mod routes;
