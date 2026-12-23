@@ -280,18 +280,22 @@ direction in a corner.
 
 ### A straight edge: `extract_line_lsd`
 
-For experiment E1 the overhead image contains one straight edge. `extract_line_lsd`
-runs the upstream `LsdDetector`, keeps the **longest** segment of at least 30 px, lifts
-its two end points to the table and orders them along world $+x$.
+For experiment E1 the overhead image contains a bar with two long parallel edges, 48 mm
+apart. `extract_line_lsd` runs the upstream `LsdDetector`, keeps the **longest** segment
+of at least 30 px, lifts its two end points to the table and orders them along world
+$+x$. Both edges are equally long, so image noise and the pose of the bar decide which
+one is kept. The scoring accepts either: it measures the distance to the nearest point
+of the outline.
 
-The upstream detector follows the outline of the line segment detector of von Gioi and
-co-workers: image gradient, growing regions of pixels whose gradient directions agree
-within 22.5°, and a statistical test (the *number of false alarms*, NFA) that rejects
-regions likely to arise by chance. It is **not a faithful implementation of the
-published algorithm**: it fits the line by the weighted second moments of the region,
-has no rectangle refinement, and computes the NFA from the region pixels with different
-constants. The book therefore calls it "LSD-like". The field `log10_nfa` holds the
-decimal logarithm of the NFA; negative values are significant.
+The upstream detector follows the line segment detector (LSD) of von Gioi and
+co-workers. It grows regions of pixels whose gradient directions agree within 22.5° and
+fits a rectangle to each region. A region that fills less than 70 % of its rectangle is
+refined into a straighter one. A statistical test (the *number of false alarms*, NFA)
+then counts the aligned pixels among all pixels of the rectangle and rejects what is
+likely to arise by chance. It differs from the publication in two points: the gradient
+comes from the 3 × 3 Scharr filter, and the weakest usable gradient scales with the
+intensity range of the image. The book therefore calls it "LSD-like". The field
+`log10_nfa` holds the decimal logarithm of the NFA; negative values are significant.
 
 ### Tracking a known edge from the wrist camera: `track_local_edge`
 
@@ -455,12 +459,12 @@ vg-cli run e1_external_line_open_loop
 
 ```text
 scenario=e1_external_line_open_loop fidelity=SyntheticImage seed=201 steps=380 sim=3.79s wall=90.97ms success=true
-  cross_track: rms=0.0478mm p95=0.1367mm max=0.1877mm | yaw: rms=0.0064deg max=0.0064deg | standoff_rms=0.0680mm
+  cross_track: rms=0.0520mm p95=0.1012mm max=0.1480mm | yaw: rms=0.0036deg max=0.0036deg | standoff_rms=0.0682mm
 ```
 
 One overhead image, one detected segment, lifted to the table and followed open-loop
-by the robot (chapter 7 explains "open-loop"). The camera ends up 0.048 mm RMS from the
-true edge and 0.006° off its direction: this is the accuracy of the line measurement
+by the robot (chapter 7 explains "open-loop"). The camera ends up 0.052 mm RMS from the
+true edge and 0.004° off its direction: this is the accuracy of the line measurement
 and of the calibration together, with nothing moving in the scene. (Tier B, seed 201,
 one run.)
 
@@ -529,8 +533,9 @@ are drawn as invalid.
   in orientation; `runner_up_rms_mm` reports this and nothing acts on it.
 - **Offset defects are reported, not repaired.** A path that collapses is refused; no
   shorter valid path is proposed.
-- **The line detector is LSD-like, not LSD**, and the E1 scene contains exactly one
-  edge. Its behaviour among many lines is untested here.
+- **The line of E1 is the longest one, not a chosen one.** The bar has two equally long
+  edges, and which one is followed is arbitrary. The behaviour among many lines is
+  untested here.
 
 ## References
 
@@ -539,7 +544,7 @@ Thresholding: Otsu (1979). Polyline simplification: Ramer (1972); Douglas and Pe
 localisation: Canny (1986). Subpixel extraction of edges and lines: Steger (1998).
 Registration by iterative closest point: Besl and McKay (1992); the closed-form fit
 of each iteration: Umeyama (1991). The line segment
-detector that the upstream implementation follows in outline: Grompone von Gioi,
+detector that the upstream implementation follows: Grompone von Gioi,
 Jakubowicz, Morel and Randall (2010). Back-projection to a plane: Hartley and Zisserman
 (2004). Full entries in [chapter 15](ch15-references.md); the project's design record
 is `docs/dev/adr/0004-fast-image-synthesis-and-metrology-pipeline.md`.

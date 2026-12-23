@@ -354,11 +354,11 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | | |
 |---|---|
 | **Goal** | Measure one straight edge in a single overhead image and follow it without further feedback |
-| **Setup** | Edge at (10, −14) mm, 16°; LSD-like line detector, longest segment ≥ 30 px, lifted to the assumed table; 51 waypoints over the middle 76 % of the segment; open-loop execution; static scene |
+| **Setup** | Bar of 220 × 48 mm at (10, −14) mm, 16°; LSD-like line detector, longest segment ≥ 30 px, lifted to the assumed table; 51 waypoints over the middle 76 % of the segment; open-loop execution; static scene |
 | **Command** | `vg-cli run e1_external_line_open_loop` |
 | **Gate** | cross-track RMS ≤ 0.5 mm, yaw RMS ≤ 1.5° and at least 80 % of the path |
-| **Result** | cross-track RMS 0.048 mm, maximum 0.188 mm; yaw RMS 0.006°; 99.3 % of the path. **Tier B, seed 201, one run** of 3.8 s |
-| **Note** | The scene contains exactly one edge. The detector is not the full published LSD algorithm (chapter 6) |
+| **Result** | cross-track RMS 0.052 mm, maximum 0.148 mm; yaw RMS 0.004°; 99.3 % of the path. **Tier B, seed 201, one run** of 3.8 s |
+| **Note** | The bar has two equally long edges. Either may be followed, and the error counts to the nearest one (chapter 6) |
 | **Used in** | chapter 6 |
 
 ## E2: unknown outlines (tier B)

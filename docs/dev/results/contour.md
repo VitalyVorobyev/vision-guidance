@@ -17,7 +17,7 @@ Measured results, moved unchanged from `docs/dev/status.md` on 2026-12-22. Tiers
 
 | Scenario / Case | Tier | Seed | Sim / Wall (release) | Cross-track / Boundary RMS (mm) | Yaw RMS (deg) | Notes |
 |---|---|---|---|---|---|---|
-| `e1_external_line_open_loop` | B | 201 | 3.79 s / 91 ms | 0.048 / max 0.188 | 0.006 | LSD-like line -> `pixel_to_plane` -> open-loop path to its end |
+| `e1_external_line_open_loop` | B | 201 | 3.79 s / 91 ms | 0.052 / max 0.148 | 0.004 | LSD-like line -> `pixel_to_plane` -> open-loop path to its end |
 | `e2_unknown_contour_suite` (`kidney`) | B | 202 | — | 0.047 (vs 0.349 stair) | — | `max 0.135 mm`, large-offset defect detected (`offset_defect=true`) |
 | `e2_unknown_contour_suite` (`bracket_l`) | B | 202 | — | 0.053 (vs 0.371 stair) | — | `max 0.205 mm`, concave L-corner tracked, `offset_defect=true` |
 | `e2_unknown_contour_suite` (`plate_with_hole`) | B | 202 | — | 0.053 (vs 0.374 stair) | — | `max 0.169 mm`, `holes_detected = 1`, `offset_defect=true` |
@@ -235,3 +235,25 @@ A run that stops, or covers less than 15 % of the contour, has no error to score
 
 - **E1 ended before its path did:** 125 of 166 mm in 2.8 s, below its limit of 0.80. The duration now follows from the path length and the nominal speed (167.2 mm at 45 mm/s, 3.8 s). The run reaches the end with progress 0.993; it stops within 2 mm of the last point by design. Cross-track RMS 0.039 before and 0.048 mm now, because the run is longer.
 - **The other tables of this file and of [rendering-and-replay.md](rendering-and-replay.md) hold the old progress.** The studies have not been run again. Those with a new scene per seed use progress to decide which runs are scored, so their counts can change as well.
+
+## E1 with the repaired line detector (2026-12-23, tier B)
+
+`vision-metrology` 0.4.2 repairs `LsdDetector`, which ended a whole group of candidates at the first rejected region. Only `e1_external_line_open_loop` uses the detector. Every other golden log hash is unchanged.
+
+The part is a bar of 220 × 48 mm with two equally long edges. The path follows the longest segment, and the error counts to the nearest edge.
+
+| Preset run, seed 201 | 0.4.1 | 0.4.2 |
+|---|---:|---:|
+| Edge followed | +24 mm side | −24 mm side |
+| Cross-track RMS / p95 / max (mm) | 0.048 / 0.137 / 0.188 | 0.052 / 0.101 / 0.148 |
+| Yaw RMS (deg) | 0.0064 | 0.0036 |
+
+The RMS of this one run is 9 % larger, but the two runs follow different edges. Paired runs with both versions, same seed and pose in a pair:
+
+| Runs | Runs that pass | Median RMS (mm) | Largest RMS (mm) | Same edge in both: RMS smaller with 0.4.2 |
+|---|---:|---:|---:|---:|
+| 30 noise seeds (5000–5029), preset pose | 29 → 30 | 0.064 → 0.051 | 23.76 → 0.052 | 17 of 19 |
+| 60 random poses (seeds 6000–6059; x −20 to 30 mm, y −30 to 20 mm, yaw ±40°) | 52 → 60 | 0.076 → 0.049 | 23.90 → 0.092 | 27 of 28 |
+
+- **0.4.1 failed 9 of 90 runs.** In 8 of them the measured line lay along the middle of the bar, 24 mm from either edge. In the ninth it found a short, tilted segment.
+- **Which edge is followed is arbitrary.** 0.4.2 takes the −24 mm side in all 30 noise runs and in 34 of the 60 poses. A task that needs one particular edge has to say which.
