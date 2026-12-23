@@ -1,6 +1,7 @@
 //! One module per subcommand: its `clap` arguments (`<Name>Args`) and `run`.
 
 pub mod bench;
+pub mod cell;
 pub mod compare;
 pub mod diff_embedded;
 pub mod e2_hybrid;
