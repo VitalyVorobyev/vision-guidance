@@ -156,7 +156,7 @@ export function RenderSection({ draft, update }: SectionProps) {
                 <Switch
                   checked={pm.enable_arm_occlusion}
                   onCheckedChange={(v) => updatePm({ enable_arm_occlusion: v })}
-                  label="UR5e arm shadows"
+                  label="Robot arm shadows"
                 />
               </div>
             </div>

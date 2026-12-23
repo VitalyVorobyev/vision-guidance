@@ -86,6 +86,7 @@ function LiveButton() {
 }
 
 export function Toolbar() {
+  const robot = useGuidanceStore((s) => s.robotInfo);
   const runData = useGuidanceStore((s) => s.runData);
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
@@ -109,7 +110,7 @@ export function Toolbar() {
         <span className="font-mono text-sm font-semibold tracking-tight text-fg">
           vision-guidance
         </span>
-        <span className="hidden text-xs text-fg-muted 2xl:inline">UR5e Visual Guidance Studio</span>
+        <span className="hidden text-xs text-fg-muted 2xl:inline">{robot ? `${robot.name} · ` : ""}Visual Guidance Studio</span>
         {inStudio && <ScenarioButton />}
         {inStudio && activeCustomConfig && (
           <Tooltip content="Running a custom configuration authored in the Scenario Editor">

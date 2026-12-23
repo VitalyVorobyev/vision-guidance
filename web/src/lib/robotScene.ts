@@ -9,6 +9,7 @@ import type {
   Isometry3Json,
   LinkFramesWire,
   PreviewSceneResponse,
+  PipelineStageMeta,
   RobotInfo,
   RunResponse,
 } from "../types/api";
@@ -168,19 +169,34 @@ export function robotDrawing(info: RobotInfo | null, baked: BakedRun | null, hea
 /** One line for the viewer: why primitives are drawn and what to do about it. */
 export function fallbackHint(drawing: RobotDrawing, info: RobotInfo | null, health: MeshHealth = HEALTHY): string | null {
   if (drawing.kind === "meshes") return null;
+  const robot = info?.name ?? "Robot";
   const command = info?.setup_command ?? "scripts/fetch-robot-meshes.sh";
   switch (drawing.reason) {
     case "meshes_missing":
-      return `UR5e meshes are not installed. Run ${command} and reload.`;
+      return `${robot}: the meshes are not installed. Run ${command} and reload.`;
     case "load_failed":
-      return `UR5e meshes failed to load. Run ${command} and reload.`;
+      return `${robot}: the meshes failed to load. Run ${command} and reload.`;
     case "too_slow":
-      return `UR5e meshes draw too slowly here (${Math.round(health.slowFrameMs ?? 0)} ms per frame; no GPU acceleration?).`;
+      return `${robot}: the meshes draw too slowly here (${Math.round(health.slowFrameMs ?? 0)} ms per frame; no GPU acceleration?).`;
     case "no_robot_info":
       return "This server does not serve robot meshes.";
     case "no_link_poses":
       return "This run carries no link poses for the robot meshes.";
   }
+}
+
+/**
+ * Frame of the robot's tool link, which carries what the robot holds: the link's own frame when
+ * the run has link poses, else the logged tool pose.
+ */
+export function toolFrame(info: RobotInfo | null, baked: BakedRun): string {
+  const link = info && baked.robotId === info.id ? `${info.id}/${info.tcp_link}` : null;
+  return link !== null && baked.frames.includes(link) ? link : TCP_FRAME;
+}
+
+/** Label of a pipeline stage; the robot's stage says which robot it is. */
+export function stageLabel(stage: PipelineStageMeta, info: RobotInfo | null): string {
+  return stage.stage === "robot" && info ? `${stage.label}: ${info.name}` : stage.label;
 }
 
 /** URL of a manifest-relative mesh path. */

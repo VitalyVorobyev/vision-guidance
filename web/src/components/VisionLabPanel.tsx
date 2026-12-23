@@ -604,7 +604,7 @@ export function VisionLabPanel() {
                 onClick={() => void handleFollowInStudio(activeMethod)}
                 title={
                   activeMethod.proposal
-                    ? "Run closed-loop UR5e contour following initialized from this proposal"
+                    ? "Run closed-loop contour following initialized from this proposal"
                     : "No coarse prior polygon returned for closed-loop handoff"
                 }
               >

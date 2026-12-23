@@ -189,7 +189,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   if (!runData || !baked || runData.log.steps.length === 0) {
     return (
       <div className="grid h-full w-full place-items-center bg-ground text-xs text-fg-muted">
-        Waiting for UR5e cell telemetry…
+        Waiting for the first run…
       </div>
     );
   }
@@ -281,7 +281,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
           eye={eye}
           target={target}
           {...(extView ? { fov: extFovDeg } : {})}
-          label="UR5e visual guidance cell"
+          label={robotInfo ? `Guidance cell with ${robotInfo.name}` : "Guidance cell"}
           {...(cell ? CELL_CANVAS_PROPS : { grid: 1.4 })}
           // G7: a brighter exposure, so the part reads at its closer framing.
           {...(cell && asset ? { exposure: 1.6 } : {})}

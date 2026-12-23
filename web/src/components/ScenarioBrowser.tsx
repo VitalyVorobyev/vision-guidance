@@ -18,6 +18,7 @@ import {
   moveHighlight,
   shortTitle,
 } from "../lib/scenarioBrowser";
+import { stageLabel } from "../lib/robotScene";
 import type { ScenarioDescriptor } from "../types/api";
 import { ScenarioSchematic } from "./WorkpieceGlyph";
 
@@ -39,6 +40,7 @@ function Tags({ sc, inverted = false }: { sc: ScenarioDescriptor; inverted?: boo
 }
 
 function Preview({ sc }: { sc: ScenarioDescriptor }) {
+  const robot = useGuidanceStore((s) => s.robotInfo);
   return (
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>
@@ -82,7 +84,7 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
               <span key={st.stage} className="flex items-center gap-1">
                 <Tooltip content={st.detail || st.label}>
                   <span className="cursor-help rounded-control border border-line bg-surface px-2 py-1 text-[11px] font-medium text-fg hover:border-fg-muted/60">
-                    {st.label}
+                    {stageLabel(st, robot)}
                   </span>
                 </Tooltip>
                 {i < sc.pipeline!.length - 1 && (

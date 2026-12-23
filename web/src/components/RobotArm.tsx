@@ -1,4 +1,4 @@
-/** The UR5e in the 3D views: its link meshes, or a fallback drawn from primitives. */
+/** The robot in the 3D views: its link meshes, or a fallback drawn from primitives. */
 
 import { useCallback, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
@@ -41,7 +41,7 @@ function SegmentCylinder({
 }
 
 /**
- * The UR5e's link meshes on the link frames of the enclosing `FrameTree`. Reports a mesh that
+ * The robot's link meshes on the link frames of the enclosing `FrameTree`. Reports a mesh that
  * does not load, and (unless `guardFrameRate` is off) a view that stays too slow with them.
  */
 export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; guardFrameRate: boolean; lit: boolean }) {
@@ -65,7 +65,7 @@ export function RobotMeshes({ info, guardFrameRate, lit }: { info: RobotInfo; gu
     const slowMs = detector.current.push(deltaS * 1000);
     if (slowMs !== null) setHealth({ slowFrameMs: slowMs });
   });
-  // Lit: the UR5e in its own colours, casting no shadow: the tier B camera images contain no
+  // Lit: the robot in its own colours, casting no shadow: the tier B camera images contain no
   // robot (ADR 0012), so an arm shadow on the table would be in the 3D view and not in the
   // image. It receives none either: with soft (VSM) shadows three also draws every receiver
   // into the shadow map, so a receiving arm would cast after all.

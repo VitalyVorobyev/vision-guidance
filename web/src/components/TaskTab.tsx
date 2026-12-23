@@ -14,6 +14,7 @@ import {
   objectFollowGates,
   trackPhase,
 } from "../lib/objectFollow";
+import { stageLabel } from "../lib/robotScene";
 import { shownStaticView } from "../lib/g7Story";
 import type {
   ControllerStatus,
@@ -232,6 +233,7 @@ function PipelineStrip({
   laser: boolean;
   follow?: [number, number] | undefined;
 }) {
+  const robot = useGuidanceStore((s) => s.robotInfo);
   const stages = pipeline && pipeline.length > 0 ? pipeline : fallbackPipeline(step);
   return (
     <ol className="flex flex-col" aria-label="Guidance pipeline">
@@ -240,7 +242,7 @@ function PipelineStrip({
           <div className="rounded-control border border-line bg-ground/50 px-2 py-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1 text-xs font-semibold text-fg">
-                <span className="truncate">{st.label}</span>
+                <span className="truncate">{stageLabel(st, robot)}</span>
                 {st.detail && (
                   <Tooltip content={st.detail}>
                     <button

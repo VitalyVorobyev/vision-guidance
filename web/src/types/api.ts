@@ -874,13 +874,13 @@ export interface StaticGuideReport {
   assumed_world_se3_camera: Isometry3Json;
   /** True camera pose (world): what rendered the image. */
   true_world_se3_camera: Isometry3Json;
-  /** The controlled tool frame in `tool0`. */
+  /** The controlled tool frame in the robot's tool link. */
   tool0_se3_tool: Isometry3Json;
   /** Goal of the tool frame in the object frame. */
   object_se3_tool: Isometry3Json;
   /** Held plate half extents (mm), if a plate is held. */
   plate_half_extents_mm?: [number, number, number];
-  /** Held plate pose in `tool0`. */
+  /** Held plate pose in the robot's tool link. */
   tool0_se3_plate?: Isometry3Json;
   /** The tool was guided (`false`: measurement only). */
   guide: boolean;
@@ -1080,7 +1080,7 @@ export interface PoseMmDeg {
 /** A flat plate held at a fixed pose on the flange (`vg_eval::HeldToolSpec`). */
 export interface HeldToolSpec {
   half_extents_mm: [number, number, number];
-  /** Pose of the plate centre in `tool0`. */
+  /** Pose of the plate centre in the robot's tool link. */
   tool0_se3_plate: PoseMmDeg;
 }
 
@@ -1108,7 +1108,7 @@ export interface StaticCameraSpec {
   scale_thresholds: boolean;
   /** Drive the tool to the goal (`false`: the robot stays parked; measurement only). */
   guide: boolean;
-  /** The controlled tool frame in `tool0` (assumed). */
+  /** The controlled tool frame in the robot's tool link (assumed). */
   tool0_se3_tool: PoseMmDeg;
   /** Goal of the controlled tool frame in the object frame. */
   object_se3_tool: PoseMmDeg;
