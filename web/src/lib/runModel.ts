@@ -5,6 +5,7 @@ import type { RecoveryEventKind, RunResponse, ScenarioDescriptor } from "../type
 export interface RunGates {
   crossTrackRmsMm?: number | undefined;
   standoffRmsMm?: number | undefined;
+  finalStandoffMm?: number | undefined;
   yawRmsDeg?: number | undefined;
   normalRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
@@ -26,6 +27,7 @@ export function gatesOf(run: RunResponse | null): RunGates {
   return {
     crossTrackRmsMm: num(g?.max_cross_track_rms_mm),
     standoffRmsMm: num(g?.max_standoff_rms_mm),
+    finalStandoffMm: num(g?.max_final_standoff_mm),
     yawRmsDeg: num(g?.max_yaw_rms_deg),
     normalRmsDeg: num(g?.max_normal_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),

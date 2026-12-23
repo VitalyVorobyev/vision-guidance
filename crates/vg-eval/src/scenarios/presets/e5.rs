@@ -16,6 +16,7 @@ const fn seam_gate(cross_track_mm: f64, angle_deg: f64, standoff_mm: f64) -> Acc
         max_yaw_rms_deg: Some(angle_deg),
         max_normal_rms_deg: Some(angle_deg),
         max_standoff_rms_mm: Some(standoff_mm),
+        max_final_standoff_mm: None,
         expect_stopped: false,
         min_progress_frac: Some(0.4),
         min_tracking_coverage_pct: None,

@@ -504,7 +504,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | Follow a contour under directional specular glare with the camera held perpendicular; check that the reported covariance stays honest |
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
-| **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10°; with stereo also the height of the tool, ≤ 0.90 mm RMS |
+| **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10°; with stereo also the height of the tool, ≤ 0.90 mm RMS and at the end |
 | **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.298 mm (27 runs; three runs with a single camera have no score and count as lost) |
 | **Used in** | chapters 9 and 10 |
 

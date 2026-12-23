@@ -454,6 +454,7 @@ pub fn summarize_run(
         failure_reasons.push("never locked onto seam (remained in acquisition)".to_owned());
     }
     let final_pos_mm = steps.last().and_then(|s| s.error.pose_pos_mm);
+    let final_standoff_mm = steps.last().and_then(|s| s.error.standoff_mm);
     for (name, value, max) in [
         (
             "cross_track_rms_mm",
@@ -464,6 +465,11 @@ pub fn summarize_run(
         ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
         ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
         ("standoff_rms_mm", standoff_rms_mm, gate.max_standoff_rms_mm),
+        (
+            "final standoff_mm",
+            final_standoff_mm.map(f64::abs),
+            gate.max_final_standoff_mm,
+        ),
     ] {
         match (value, max) {
             (_, None) => {}
@@ -549,7 +555,7 @@ pub fn summarize_run(
         yaw_p95_deg,
         yaw_max_deg,
         standoff_rms_mm,
-        final_standoff_mm: steps.last().and_then(|s| s.error.standoff_mm),
+        final_standoff_mm,
         settling_time_s,
         overshoot_mm,
         saturation_fraction,

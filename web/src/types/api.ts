@@ -1484,6 +1484,7 @@ export interface AcceptanceGate {
   /** Laser: limit on `normal_rms_deg`. */
   max_normal_rms_deg?: number | null;
   max_standoff_rms_mm?: number | null;
+  max_final_standoff_mm?: number | null;
   /** Without it, a run in which the controller stops fails. */
   expect_stopped: boolean;
   /** Minimum fraction of the path covered by the end of the run. */

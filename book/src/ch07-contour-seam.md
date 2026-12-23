@@ -87,7 +87,7 @@ with the desired stand-off $h^{*}$ (0.35 m in these scenarios).
 The log records this error from the simulated truth, as the height of the tool. A run with one
 camera is not judged by it: the law holds the height above the assumed table, and one view of
 an edge does not measure the height of the part. A run with a stereo rig measures it and must
-keep it, to the limit of the cross-track error and at most 1 mm RMS.
+keep it, to the limit of the cross-track error and at most 1 mm, as an RMS and at the end of the run.
 
 ## The control law on a plane
 
