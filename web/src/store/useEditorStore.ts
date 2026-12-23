@@ -57,12 +57,15 @@ function loadSavedFromStorage(): SavedCustomScenario[] {
   }
 }
 
-function persistSaved(list: SavedCustomScenario[]): void {
-  if (typeof window === "undefined") return;
+/** Write the list to the browser's storage; null, or why it was not written. */
+function persistSaved(list: SavedCustomScenario[]): string | null {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore storage quota errors cleanly.
+    return null;
+  } catch (err) {
+    return err instanceof DOMException && err.name === "QuotaExceededError"
+      ? "The storage that this browser gives the page is full."
+      : `This browser does not let the page store anything. ${errorMessages(err).join(" ")}`;
   }
 }
 
@@ -124,6 +127,8 @@ interface EditorState {
   loadError: { slug: string; messages: string[] } | null;
   activeSection: EditorSection;
   savedScenarios: SavedCustomScenario[];
+  /** Why the last change of the saved scenarios failed; they are as they were before it. */
+  saveError: { title: string; messages: string[] } | null;
   /** The scene of the last draft the server accepted. */
   preview: PreviewSceneResponse | null;
   check: ConfigCheck;
@@ -139,8 +144,10 @@ interface EditorState {
   readText: () => Promise<void>;
   /** Replace the JSON text with the draft's. */
   formatRawJson: () => void;
+  /** Null when nothing was saved; `saveError` says why when the browser refused. */
   saveCurrent: (name?: string) => SavedCustomScenario | null;
-  deleteSaved: (id: string) => void;
+  /** False when the browser refused; `saveError` says why. */
+  deleteSaved: (id: string) => boolean;
   /** Send the draft to the server; its answer is both the verdict (`check`) and the preview. */
   requestPreview: () => Promise<void>;
 }
@@ -178,6 +185,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loadError: null,
   activeSection: "task",
   savedScenarios: loadSavedFromStorage(),
+  saveError: null,
   preview: null,
   check: { state: "checking" },
 
@@ -186,7 +194,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loadPreset: async (slug) => {
     const seq = ++sourceSeq;
     loadingSlug = slug;
-    set({ loadingConfig: true, loadError: null });
+    set({ loadingConfig: true, loadError: null, saveError: null });
     try {
       const cfg = await api.scenarioConfig(slug, useCellStore.getState().selected);
       if (seq !== sourceSeq) return;
@@ -208,7 +216,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openText: async (text) => {
     sourceSeq++;
-    set({ rawJson: text, notes: [], loadError: null, loadingConfig: false });
+    set({ rawJson: text, notes: [], loadError: null, saveError: null, loadingConfig: false });
     await get().readText();
   },
 
@@ -277,9 +285,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       config: copy,
     };
     const existing = get().savedScenarios.filter((s) => s.name !== trimmed);
-    const next = [entry, ...existing].slice(0, 40);
-    persistSaved(next);
+    const next = [entry, ...existing];
+    const refused = persistSaved(next);
+    if (refused) {
+      set({
+        saveError: {
+          title: `"${trimmed}" was not saved`,
+          messages: [refused, "Export writes this scenario to a file. Deleting a saved scenario makes room for another one."],
+        },
+      });
+      return null;
+    }
     set({
+      saveError: null,
       draft: copy,
       rawJson: JSON.stringify(copy, null, 2),
       savedScenarios: next,
@@ -290,8 +308,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   deleteSaved: (id) => {
     const next = get().savedScenarios.filter((s) => s.id !== id);
-    persistSaved(next);
-    set({ savedScenarios: next });
+    const refused = persistSaved(next);
+    set(
+      refused
+        ? { saveError: { title: "The saved scenario was not deleted", messages: [refused] } }
+        : { savedScenarios: next, saveError: null },
+    );
+    return !refused;
   },
 
   requestPreview: async () => {

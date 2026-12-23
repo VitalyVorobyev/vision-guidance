@@ -99,6 +99,7 @@ async function openEditor(draft: ScenarioConfig, section: "task" | "scene" | "se
     entry: null,
     notes: [],
     loadError: null,
+    saveError: null,
     activeSection: section,
     check: { state: "valid" },
     savedScenarios: [{ id: "s1", name: "Saved one", updatedAt: "", config: draft }],
@@ -282,6 +283,71 @@ describe("a configuration the server refused", () => {
     await act(async () => useEditorStore.setState({ check: { state: "valid" } }));
     expect(button("Run in Studio").disabled).toBe(false);
     expect(page.textContent).not.toContain("Shows the last accepted configuration");
+  });
+});
+
+describe("Save", () => {
+  const full = () =>
+    vi.stubGlobal("localStorage", {
+      setItem: () => {
+        throw new DOMException("exceeded the quota", "QuotaExceededError");
+      },
+    });
+  const saved = () => useEditorStore.getState().savedScenarios.map((s) => s.name);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says that nothing was saved when the browser's storage is full, and what to do", async () => {
+    await openEditor({ ...planar, custom_title: "My part" });
+    const before = useEditorStore.getState().draft;
+    full();
+    await act(async () => button("Save").click());
+    expect(page.textContent).toContain('"My part" was not saved');
+    expect(page.textContent).toContain("is full");
+    expect(page.textContent).toContain("Export writes this scenario to a file");
+    expect(saved()).toEqual(["Saved one"]);
+    expect(useEditorStore.getState().draft).toBe(before);
+
+    vi.unstubAllGlobals();
+    await act(async () => button("Save").click());
+    expect(page.textContent).not.toContain("was not saved");
+    expect(saved()).toEqual(["My part", "Saved one"]);
+  });
+
+  it("keeps a scenario in the list when it could not be deleted", async () => {
+    await openEditor(planar);
+    full();
+    await act(async () => expect(useEditorStore.getState().deleteSaved("s1")).toBe(false));
+    expect(page.textContent).toContain("The saved scenario was not deleted");
+    expect(saved()).toEqual(["Saved one"]);
+  });
+
+  it("drops none of the scenarios saved before", async () => {
+    await openEditor(planar);
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}`, name: `n${i}`, updatedAt: "", config: planar }));
+    await act(async () => useEditorStore.setState({ savedScenarios: many }));
+    await act(async () => button("Save").click());
+    expect(saved()).toHaveLength(61);
+  });
+});
+
+describe("a latency given by stages", () => {
+  const stages = { exposure_s: 0.008, readout_transfer_s: 0.004, inference_mean_s: 0.018, inference_jitter_s: 0.004, transport_s: 0.003 };
+  const slider = (label: string) => page.querySelector(`[role="slider"][aria-label="${label}"]`)!;
+  const off = () => ["Delay", "Timing jitter"].map((l) => slider(l).hasAttribute("data-disabled"));
+
+  it("disables Delay and Timing jitter, says why, and can be removed", async () => {
+    await openEditor({ ...planar, timing: { ...planar.timing, pipeline_latency: stages } }, "sensors");
+    expect(off()).toEqual([true, true]);
+    expect(slider("Camera FPS").hasAttribute("data-disabled")).toBe(false);
+    const group = page.querySelector("fieldset[disabled]")!;
+    const why = page.querySelector(`#${group.getAttribute("aria-describedby")}`)!.textContent!;
+    expect(why).toContain("Delay and Timing jitter have no effect");
+    expect(why).toContain("inference 18 ms ± 4 ms");
+
+    await act(async () => button("Remove the stages and use Delay and Timing jitter").click());
+    expect(useEditorStore.getState().draft!.timing).toEqual(planar.timing);
+    expect(off()).toEqual([false, false]);
+    expect(page.textContent).not.toContain("have no effect");
   });
 });
 

@@ -267,7 +267,9 @@ describe("the server decides whether the draft is valid", () => {
   it("asks about the draft that saving changed", async () => {
     pending[0]!.resolve(accepted);
     await flush();
+    vi.stubGlobal("window", { localStorage: { setItem: () => {} } });
     store().saveCurrent("Another title");
+    vi.unstubAllGlobals();
     expect(store().check).toEqual({ state: "checking" });
     expect(pending[1]!.config.custom_title).toBe("Another title");
   });
