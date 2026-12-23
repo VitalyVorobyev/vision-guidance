@@ -64,7 +64,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
    `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
-   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1711 kB, 655 kB with `gzip -9`).
+   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1745 kB, 668 kB with `gzip -9`).
    The limit was 1.5 MB until the module had to read the built-in cell file, which needs the
    reader of a whole `etendue` scene ([ADR 0020](0020-cell-file-and-task-type.md)).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
@@ -80,7 +80,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 - The demos add `wasm-bindgen`, `js-sys` and `serde-wasm-bindgen` to native
   `cargo build/test --workspace` (a few seconds). The wasm build itself runs only in the
   `book` CI job and the Pages workflow.
-- The download is about 0.65 MB compressed, mostly cell file and URDF/XML parsing, `serde_json` and
+- The download is about 0.67 MB compressed, mostly cell file and URDF/XML parsing, `serde_json` and
   `nalgebra` code reached through the workcell. Reducing it would need a kinematic model
   constructor upstream that does not parse URDF at run time; not pursued.
 - The demo's conditions go beyond the `vg-cli` flags (pixel noise, hand-eye error and start
