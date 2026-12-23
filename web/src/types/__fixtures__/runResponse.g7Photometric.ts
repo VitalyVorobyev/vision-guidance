@@ -34,7 +34,7 @@ export default {
       }
     }
   },
-  "cell_notes": [],
+  "cell_notes": {"ignored":[],"mismatch":[],"unused":[]},
   "eih_border_rays_z1": [
     -0.31039026,
     -0.2327927,

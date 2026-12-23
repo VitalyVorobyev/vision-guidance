@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import cellList from "../types/__fixtures__/cellList";
 import type { CellList } from "../types/api";
-import { cellKey, notesOfRuns, standingOf } from "./cells";
+import { cellKey, hasNotes, notesOfRuns, standingOf } from "./cells";
 
 const list = cellList as CellList;
 const file = list.cells.find((c) => !c.built_in && c.id)!.id!;
@@ -37,11 +37,13 @@ it("one text per name and content", () => {
 });
 
 it("a note says which runs it is about, unless it is about all", () => {
+  const notes = (ignored: string[]) => ({ mismatch: [], ignored, unused: ["pedestal_size_m"] });
   const runs = [
-    { name: "PBVS", notes: ["all", "two"] },
-    { name: "IBVS", notes: ["all", "one"] },
-    { name: "Hybrid", notes: ["all", "two"] },
+    { name: "PBVS", notes: notes(["all", "two"]) },
+    { name: "IBVS", notes: notes(["all", "one"]) },
+    { name: "Hybrid", notes: notes(["all", "two"]) },
   ];
-  expect(notesOfRuns(runs)).toEqual(["all", "PBVS, Hybrid: two", "IBVS: one"]);
-  expect(notesOfRuns([{ name: "PBVS", notes: undefined }])).toEqual([]);
+  expect(notesOfRuns(runs)).toEqual(notes(["all", "PBVS, Hybrid: two", "IBVS: one"]));
+  expect(hasNotes(notesOfRuns(runs))).toBe(true);
+  expect(hasNotes({ mismatch: [], ignored: [], unused: [] })).toBe(false);
 });

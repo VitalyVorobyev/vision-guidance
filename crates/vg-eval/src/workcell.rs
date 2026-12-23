@@ -1,6 +1,7 @@
 //! The simulated cell that a scenario runs in.
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
 use vg_sim::{Cell, CellDeviations, Shading, SimError, Workcell};
@@ -69,6 +70,8 @@ fn lacking_sensors(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     .filter_map(|(field, lacks)| lacks.then_some(field))
     .collect()
 }
+
+const TABLE_ROTATION: &str = "roles.table.parent_se3_self.rotation";
 
 /// Fields that `cell` states and a run of `cfg` in it does not use. A field of a camera or a rig
 /// is named by its role, such as `roles.wrist_camera.resolution`.
@@ -153,10 +156,7 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ),
         ("laser_plane", laser || spec.laser_plane.is_none()),
         // The panel of a laser run lies along the axes of the world.
-        (
-            "roles.table.parent_se3_self.rotation",
-            !laser || overhead && !ceiling_laser,
-        ),
+        (TABLE_ROTATION, !laser || overhead && !ceiling_laser),
         ("roles.wrist_camera.params", !blind),
         ("roles.wrist_camera.resolution", !blind),
         (
@@ -199,46 +199,59 @@ fn overhead_uses_the_pair(cfg: &ScenarioConfig) -> bool {
         && [StereoRigMode::CeilingStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
 }
 
-/// What a user should know about a run of `cfg` in `cell`: one line with the values that it does
-/// not use, and one if its laser panel does not lie where this cell's table is.
-#[must_use]
-pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
-    let mut unused = unused_fields(cell, cfg).join(", ");
-    unused += " (the floor shows only if a camera sees past the table)";
-    let static_camera = cfg.object_follow.as_ref();
-    if static_camera.is_some_and(|f| f.static_camera.is_some()) {
-        unused += "; the uncertainty of the static camera is ext_sigma_mm and ext_sigma_deg of \
-                   the scenario";
-    }
-    if runner_kind(cfg) == RunnerKind::Laser && overhead_uses_the_pair(cfg) {
-        unused += "; the overhead view assumes 0.25 px of noise, not \
-                   uncertainty.pixel_noise_floor_px";
-    }
-    let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
-    if given > joints {
-        unused += &format!(
-            "; actuator.joint_bias_rad has {given} values for {joints} joints, the last ones have \
-             no effect"
-        );
-    } else if given > 0 && given < joints {
-        unused += &format!(
-            "; actuator.joint_bias_rad has {given} values for {joints} joints, the other joints \
-             have no error"
-        );
-    }
-    let mut notes = vec![format!("this run does not use: {unused}")];
+/// Uncertainties among `unused` that the cell file states for an item that the run does use.
+fn ignored_uncertainties<'a>(unused: &[&'a str]) -> Vec<&'a str> {
+    let item_unused = |field: &str| {
+        let item = field.strip_prefix("uncertainty.").unwrap_or_default();
+        let role = format!("roles.{}", item.split('.').next().unwrap_or_default());
+        let pose = format!("{role}.parent_se3_self");
+        unused.iter().any(|&u| u == role || u == pose)
+    };
+    let stated = |f: &&str| f.starts_with("uncertainty") && *f != "uncertainty.assumed_exact";
+    let fields = unused.iter().copied().filter(stated);
+    fields.filter(|f| !item_unused(f)).collect()
+}
 
+/// What a user should know about a run in a cell. Each text names its field.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CellNotes {
+    /// Values of the scenario that do not fit the cell.
+    pub mismatch: Vec<String>,
+    /// Statements of the cell file that a reader of the result would expect to have an effect
+    /// and that have none in this run.
+    pub ignored: Vec<String>,
+    /// Every field of the cell file that the run does not use, with those of `ignored`. A name
+    /// stands for everything below it.
+    pub unused: Vec<String>,
+}
+
+/// What a user should know about a run of `cfg` in `cell`.
+#[must_use]
+pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
+    let mut notes = CellNotes::default();
     // A cell that cannot run has no calibration; the run itself reports that.
-    if let (Some(panel), Ok(assumed)) = (&cfg.surface_3d, cell.assumed_calibration()) {
+    let table = cell.assumed_calibration().ok().map(|c| c.world_se3_table);
+
+    let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
+    if given > 0 && given != joints {
+        let effect = if given > joints {
+            "the last ones have no effect"
+        } else {
+            "the other joints have no error"
+        };
+        notes.mismatch.push(format!(
+            "actuator.joint_bias_rad has {given} values for {joints} joints, {effect}"
+        ));
+    }
+    if let (Some(panel), Some(table)) = (&cfg.surface_3d, table) {
         let mut preset = cfg.clone();
         preset.surface_3d = None;
-        let centre = assumed.world_se3_table.translation.vector;
-        let here = surface_for_scenario(&preset, centre.into()).origin_world_m();
+        let here = surface_for_scenario(&preset, table.translation.vector.into()).origin_world_m();
         let there = panel.origin_world_m();
         let by = |i: usize| m_to_mm(there[i] - here[i]);
         let away = by(0).hypot(by(1)).hypot(by(2));
         if away > 1e-6 {
-            notes.push(format!(
+            notes.mismatch.push(format!(
                 "surface_3d puts the panel {away:.1} mm from its place on this cell's table \
                  ({:.1} mm in height). It is stated in the world frame; loading the scenario \
                  again in the Editor, or `export-config --cell`, writes it for this cell",
@@ -246,5 +259,46 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
             ));
         }
     }
+
+    let unused = unused_fields(cell, cfg);
+    match ignored_uncertainties(&unused)[..] {
+        [] => {}
+        ["uncertainty"] => notes
+            .ignored
+            .push("uncertainty: this run uses none of the uncertainties in the file".to_owned()),
+        ref fields => notes.ignored.push(format!(
+            "this run uses these items of the cell, but not the uncertainty that the file states \
+             for them: {}",
+            fields.join(", ")
+        )),
+    }
+    let turned = table.map_or(0.0, |t| t.rotation.angle().to_degrees());
+    if turned > 1e-6 && unused.contains(&TABLE_ROTATION) {
+        notes.ignored.push(format!(
+            "{TABLE_ROTATION}: the table is turned by {turned:.1} deg, but the panel of this run \
+             lies along the axes of the world"
+        ));
+    }
+    let static_camera = cfg.object_follow.as_ref();
+    if static_camera.is_some_and(|f| f.static_camera.is_some()) {
+        notes.ignored.push(
+            "the uncertainty of the static camera is ext_sigma_mm and ext_sigma_deg of the \
+             scenario"
+                .to_owned(),
+        );
+    }
+    if runner_kind(cfg) == RunnerKind::Laser && overhead_uses_the_pair(cfg) {
+        notes.ignored.push(
+            "the overhead view assumes 0.25 px of noise, not uncertainty.pixel_noise_floor_px"
+                .to_owned(),
+        );
+    }
+
+    let floor = |field: &str| field == "floor_z_m" || field == "appearance.floor_albedo";
+    let texts = unused.into_iter().map(|field| match floor(field) {
+        true => format!("{field} (shows only if a camera sees past the table)"),
+        false => field.to_owned(),
+    });
+    notes.unused = texts.collect();
     notes
 }

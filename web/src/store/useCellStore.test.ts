@@ -35,7 +35,7 @@ const select = (id: CellId | null) => useCellStore.getState().select(id);
 const run = (scenario: string) => ({
   run_id: scenario,
   capture_stride_steps: 1,
-  cell_notes: [],
+  cell_notes: { mismatch: [], ignored: [], unused: [] },
   log: { scenario_id: scenario, steps: [] },
 });
 

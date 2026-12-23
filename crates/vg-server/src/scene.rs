@@ -4,7 +4,7 @@
 use nalgebra::{Isometry3, Point2};
 use vg_core::frames::m_to_mm;
 use vg_core::{CalibrationBridge, DeterministicRng, StereoRigMode, WorkpieceLibrary};
-use vg_eval::{ScenarioConfig, resolve_initial_scene};
+use vg_eval::{CellNotes, ScenarioConfig, resolve_initial_scene};
 use vg_sim::{
     Cell, RayCache, SceneShapeSpec, Shading, Surface3D, Workcell, arm_capsules_for,
     render_laser_stripe_image_with_hazards, render_planar_image_with_occluders,
@@ -365,12 +365,16 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
 }
 
 /// What the user should know about a run of `cfg` in `cell`, a cell of the cell folder. The
-/// built-in cell is no choice of the user's, so nothing is said about it.
-fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
+/// built-in cell is no choice of the user's, so only what does not fit it is said.
+fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
+    let notes = vg_eval::cell_notes(cell, cfg);
     if cell.id() == Cell::built_in().id() {
-        return Vec::new();
+        return CellNotes {
+            mismatch: notes.mismatch,
+            ..CellNotes::default()
+        };
     }
-    vg_eval::cell_notes(cell, cfg)
+    notes
 }
 
 /// The 3D workpiece of an object-follow scenario, for the Studio. `None` for other

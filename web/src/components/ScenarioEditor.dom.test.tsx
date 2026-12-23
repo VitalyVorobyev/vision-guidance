@@ -29,7 +29,7 @@ const laser: ScenarioConfig = {
 /** What the Editor reads of a preview, in the built-in cell. */
 const accepted = {
   cell: { id: { name: "built-in", content_hash: "0" } },
-  cell_notes: [],
+  cell_notes: { mismatch: [], ignored: [], unused: [] },
 } as unknown as PreviewSceneResponse;
 
 /** Requests the tests answer by hand. */
@@ -445,6 +445,7 @@ describe("the comparison", () => {
         ...summary,
       },
     },
+    cell_notes: { mismatch: [], ignored: [], unused: [] },
   });
 
   /** The baseline, candidate and delta cells of the row called `name`. */

@@ -700,6 +700,16 @@ export interface CellId {
   content_hash: string;
 }
 
+/** What to know about a run in its cell (`vg_eval::CellNotes`). */
+export interface CellNotes {
+  /** Values of the scenario that do not fit the cell. */
+  mismatch: string[];
+  /** Statements of the cell file that a reader would expect in the result and that have no effect. */
+  ignored: string[];
+  /** Every field of the cell file that the run does not use. A name stands for everything below it. */
+  unused: string[];
+}
+
 /** One cell the server knows (`vg_server::wire::CellInfo`). Only a `ready` one can be chosen. */
 export interface CellInfo {
   name: string;
@@ -743,8 +753,8 @@ export interface RunResponse {
   surface_mesh?: SurfaceMeshWire;
   /** The cell the images are rendered in (ADR 0012). Absent on older servers. */
   cell?: CellWire;
-  /** What the user should know about this run in its cell; empty for the built-in one. */
-  cell_notes: string[];
+  /** What the user should know about this run in its cell. For the built-in one only `mismatch`. */
+  cell_notes: CellNotes;
   /** Active stereo rig extrinsics and baseline geometry (`F22`). Absent on older servers. */
   stereo_rig?: StereoRigWire;
   /** G7 object-follow runs only: the 3D workpiece (display mesh, tracking edges, platform, goal). */
@@ -1709,7 +1719,7 @@ export interface PreviewSceneResponse {
   surface_mesh?: SurfaceMeshWire | null;
   cell: CellWire;
   /** What the user should know about a run in this cell; empty for the built-in one. */
-  cell_notes: string[];
+  cell_notes: CellNotes;
   eih_png_base64?: string | null;
   ext_png_base64?: string | null;
   image_width: number;
