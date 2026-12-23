@@ -216,7 +216,7 @@
     },
     "e0_ibvs_converge": {
       "motion": "fc0da651d4e86d0d",
-      "rest": "b35d3a7f699ae2d5"
+      "rest": "29a5a6f6cd30a8a2"
     },
     "e0_line_follow_disturbance": {
       "motion": "d0890247bb9a8eb8",
@@ -228,7 +228,7 @@
     },
     "e0_pbvs_converge": {
       "motion": "38bc8f7b57aa7407",
-      "rest": "d8fed29068afca1b"
+      "rest": "aaf331f650e2986b"
     },
     "e1_external_line_open_loop": {
       "motion": "ba0697274ab95388",
@@ -344,23 +344,23 @@
     },
     "g1_pose_reach_calib_mismatch": {
       "motion": "e8e19dff1d6125dc",
-      "rest": "e8b2f43628dd62f6"
+      "rest": "4926b9b012245608"
     },
     "g1_pose_reach_latency": {
       "motion": "8a1b3105916f7c48",
-      "rest": "a1316faec6aa93e0"
+      "rest": "0d1613ea038cda2a"
     },
     "g1_pose_reach_nominal": {
       "motion": "75ab63f2982a532c",
-      "rest": "9aa7eb5191f67d1f"
+      "rest": "d6986de3153010c4"
     },
     "g1_pose_reach_reference": {
       "motion": "355fa18302c1b7b4",
-      "rest": "ea67ac7d52c2771d"
+      "rest": "5150427a7ffa2ac7"
     },
     "g1_pose_reach_wide_start": {
       "motion": "fed0e6fb79259824",
-      "rest": "92f99f9e2333d801"
+      "rest": "d9f7605281b8adc1"
     },
     "g7_clutter_classical": {
       "motion": "8885e2e5181ba59c",
