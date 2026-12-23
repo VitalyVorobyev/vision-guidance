@@ -483,6 +483,9 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
             }
         }
     }
+    if cfg.height_is_declared() {
+        out.push(ScenarioConfig::HEIGHT_IS_DECLARED.to_owned());
+    }
     if goal_is_a_camera_pose {
         out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
     }

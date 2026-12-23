@@ -93,6 +93,16 @@ export function TaskSection({ draft, update }: SectionProps) {
               onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_yaw_rms_deg: v } }))}
             />
           )}
+          {runnerReads(draft).tiltGate && (
+            <OptionalNumberField
+              label="Max tilt RMS (°)"
+              value={draft.gate.max_tilt_rms_deg ?? null}
+              step={0.2}
+              start={0.3}
+              onChange={(v) => update((c) => ({ ...c, gate: { ...c.gate, max_tilt_rms_deg: v } }))}
+              tip="Lean of the tool along and across the path together. The yaw has its own limit."
+            />
+          )}
           <OptionalNumberField
             label="Max standoff RMS (mm)"
             value={draft.gate.max_standoff_rms_mm ?? null}

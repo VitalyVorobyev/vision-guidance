@@ -30,6 +30,7 @@ fn offset_path_on(
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(max_cross_track_rms_mm),
         max_yaw_rms_deg: Some(4.0),
+        max_tilt_rms_deg: Some(3.5),
         min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };

@@ -183,6 +183,8 @@ impl LoopMode for ObjectFollowMode<'_> {
             yaw_deg: None,
             pose_pos_mm: Some(pos_mm),
             pose_rot_deg: Some(rot_deg),
+            tilt_along_deg: None,
+            tilt_across_deg: None,
             progress_frac: None,
         };
 

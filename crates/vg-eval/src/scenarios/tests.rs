@@ -1,7 +1,8 @@
-use vg_core::{FidelityTier, StopCause};
+use vg_core::{FidelityTier, StereoRigMode, StopCause};
 use vg_sim::Surface3D;
 
 use super::*;
+use crate::runner::{RunnerKind, runner_kind};
 
 #[test]
 fn every_scenario_has_a_family_title_and_sensor_and_loop_tags() {
@@ -602,5 +603,55 @@ fn a_gate_that_accepts_every_stop_is_refused() {
         "`no_path`",
     ] {
         assert!(error.contains(word), "{error}");
+    }
+}
+
+/// The tilt gets the limit of the yaw, but no more than the plain contour task allows: glare and
+/// covers disturb the measured direction of the edge and not the tilt.
+#[test]
+fn every_planar_contour_preset_with_a_yaw_limit_limits_the_tilt() {
+    let mut n = 0;
+    for id in SCENARIOS.iter().map(|spec| spec.id) {
+        let cfg = ScenarioConfig::preset(id);
+        let planar = matches!(
+            runner_kind(&cfg),
+            RunnerKind::Analytical | RunnerKind::Image
+        ) && cfg.controller.guidance_law().is_none();
+        let yaw = cfg.gate.max_yaw_rms_deg;
+        let expected = yaw
+            .or(cfg.gate.max_yaw_before_event_deg)
+            .filter(|_| planar)
+            .map(|deg| deg.min(3.5));
+        assert_eq!(cfg.gate.max_tilt_rms_deg, expected, "{}", id.slug());
+        n += u32::from(expected.is_some());
+    }
+    assert_eq!(n, 18);
+}
+
+#[test]
+fn one_camera_does_not_measure_the_height() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    assert!(cfg.height_is_declared());
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    assert!(!cfg.height_is_declared());
+    for id in [
+        ScenarioId::E0PbvsConverge,
+        ScenarioId::E5TiltedPlaneLaser,
+        ScenarioId::G1PoseReachNominal,
+        ScenarioId::G7DomeFastMotion,
+    ] {
+        assert!(!ScenarioConfig::preset(id).height_is_declared(), "{id:?}");
+    }
+    for d in list_scenarios() {
+        let says = d
+            .success_criteria
+            .iter()
+            .any(|c| c.contains("does not measure it"));
+        assert_eq!(
+            says,
+            ScenarioConfig::preset(d.id).height_is_declared(),
+            "{}",
+            d.slug
+        );
     }
 }

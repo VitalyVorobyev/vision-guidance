@@ -442,6 +442,7 @@ pub(crate) fn gate_errors(gate: &AcceptanceGate) -> Vec<String> {
         ("max_cross_track_rms_mm", gate.max_cross_track_rms_mm),
         ("max_final_pos_mm", gate.max_final_pos_mm),
         ("max_yaw_rms_deg", gate.max_yaw_rms_deg),
+        ("max_tilt_rms_deg", gate.max_tilt_rms_deg),
         ("max_normal_rms_deg", gate.max_normal_rms_deg),
         ("max_standoff_rms_mm", gate.max_standoff_rms_mm),
         ("max_final_standoff_mm", gate.max_final_standoff_mm),

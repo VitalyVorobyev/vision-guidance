@@ -39,6 +39,7 @@ const ROWS: readonly Row[] = [
   ["task", "Seed", 77, "seed", 77],
   ["task", "Max cross-track RMS (mm)", 1.7, "gate.max_cross_track_rms_mm", 1.7],
   ["task", "Max yaw RMS (°)", 1.7, "gate.max_yaw_rms_deg", 1.7],
+  ["task", "Max tilt RMS (°)", 1.7, "gate.max_tilt_rms_deg", 1.7],
   ["task", "Max normal error RMS (°)", 1.7, "gate.max_normal_rms_deg", 1.7],
   ["task", "Max rotation about normal RMS (°)", 1.7, "gate.max_yaw_rms_deg", 1.7],
   ["task", "Max standoff RMS (mm)", 1.7, "gate.max_standoff_rms_mm", 1.7],
@@ -138,7 +139,7 @@ const configOf = (run: unknown) => structuredClone((run as RunResponse).log.conf
 function withAllFields(cfg: ScenarioConfig): ScenarioConfig {
   return {
     ...cfg,
-    gate: { ...cfg.gate, max_cross_track_rms_mm: 1, max_yaw_rms_deg: 1, max_normal_rms_deg: 1, max_standoff_rms_mm: 1, max_final_pos_mm: 1 },
+    gate: { ...cfg.gate, max_cross_track_rms_mm: 1, max_yaw_rms_deg: 1, max_tilt_rms_deg: 1, max_normal_rms_deg: 1, max_standoff_rms_mm: 1, max_final_pos_mm: 1 },
     render_occlusion_window: [0.5, 0.7],
     stereo_rig: "dual_stereo",
     render: { ...cfg.render, shading: "photometric" },

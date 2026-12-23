@@ -46,6 +46,7 @@ pub(crate) fn eye_in_hand_contour_follow() -> ScenarioConfig {
                 // 3.0 until ADR 0012: the flat model averaged 2.96 deg over 10 seeds (max 2.98),
                 // the lit model 3.05 deg. The gate sat on the measured value, not above it.
                 max_yaw_rms_deg: Some(3.5),
+                max_tilt_rms_deg: Some(3.5),
                 min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
                 ..AcceptanceGate::NONE
             },
@@ -74,6 +75,7 @@ pub(crate) fn occlusion_hold_stop() -> ScenarioConfig {
             // As `eye_in_hand_contour_follow`, the same task without the event.
             max_cross_track_before_event_mm: Some(1.0),
             max_yaw_before_event_deg: Some(3.5),
+            max_tilt_rms_deg: Some(3.5),
             // The run has to lose an edge that it followed. In the 0.8 s before the view is
             // blocked the tool covers 0.052 of the contour; this is about half of it, 10 mm.
             min_progress_frac: Some(0.025),
@@ -160,6 +162,7 @@ pub(crate) fn photometric_cross_polarized() -> ScenarioConfig {
         gate: AcceptanceGate {
             max_cross_track_rms_mm: Some(0.55),
             max_yaw_rms_deg: Some(4.0),
+            max_tilt_rms_deg: Some(3.5),
             min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
             ..AcceptanceGate::NONE
         },
@@ -202,6 +205,7 @@ pub(crate) fn specular_glare() -> ScenarioConfig {
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(0.90),
         max_yaw_rms_deg: Some(10.0),
+        max_tilt_rms_deg: Some(3.5),
         min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };

@@ -3,7 +3,7 @@ import { ArrowDown, Check, Info, Minus, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, savedRunNotes } from "../lib/stale";
-import { gatesOf, scenarioMeta } from "../lib/runModel";
+import { gatesOf, heightIsDeclared, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
 import {
@@ -876,6 +876,16 @@ function GoalCard({ run }: { run: ShownRun }) {
                     )}
                   </>
                 )}
+                {sum.tilt_rms_deg != null && (
+                    <GateRow
+                      label="Tilt RMS"
+                      measured={sum.tilt_rms_deg}
+                      limit={gates.tiltRmsDeg}
+                      unit="°"
+                      pass={within(sum.tilt_rms_deg, gates.tiltRmsDeg)}
+                      hint={`Angle between the tool axis and the normal of the part, at most ${fmtN(sum.tilt_max_deg)}°. Along the path ${fmtN(sum.tilt_along_rms_deg)}°, at the end ${fmtN(sum.final_tilt_along_deg)}°; across it ${fmtN(sum.tilt_across_rms_deg)}°, at the end ${fmtN(sum.final_tilt_across_deg)}°.`}
+                    />
+                )}
                 {gates.finalPosMm != null && (
                   <GateRow
                     label="Final position"
@@ -952,6 +962,12 @@ function GoalCard({ run }: { run: ShownRun }) {
                 )}
               </tbody>
             </table>
+            {heightIsDeclared(run) && (
+              <p className="mt-1 text-[11px] text-fg-muted">
+                The height of the tool follows the declared height of the table: one camera does not
+                measure it.
+              </p>
+            )}
             {gates.expectStopped && (
               <p className="mt-1 text-[11px] text-fg-muted">
                 Safety gate: expects latched <span className="font-mono text-fg">Stopped</span> because

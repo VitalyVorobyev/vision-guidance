@@ -365,6 +365,10 @@ export interface TaskError {
   standoff_mm?: number;
   /** Rotation about the path normal (deg); absent for tasks without a path. */
   yaw_deg?: number;
+  /** Lean of the tool along the path (deg), forwards positive; only planar contour runs. */
+  tilt_along_deg?: number;
+  /** Lean of the tool across the path (deg), to the left positive. */
+  tilt_across_deg?: number;
   /** Absent in the replay of a dataset, which does not measure it. */
   pose_pos_mm?: number;
   /** Absent in the replay of a dataset, which does not measure it. */
@@ -652,6 +656,14 @@ export interface RunSummary {
   yaw_rms_deg?: number;
   yaw_p95_deg?: number;
   yaw_max_deg?: number;
+  /** Angle between the tool axis and the normal of the part, RMS and largest value. */
+  tilt_rms_deg?: number;
+  tilt_max_deg?: number;
+  /** RMS and last value of the steps' `tilt_along_deg` and `tilt_across_deg`. */
+  tilt_along_rms_deg?: number;
+  tilt_across_rms_deg?: number;
+  final_tilt_along_deg?: number;
+  final_tilt_across_deg?: number;
   /** Laser: RMS of the steps' `normal_err_deg`. */
   normal_rms_deg?: number;
   /** Absent when no step measured the stand-off. */
@@ -1652,6 +1664,8 @@ export interface AcceptanceGate {
   max_cross_track_rms_mm: number | null;
   max_final_pos_mm: number | null;
   max_yaw_rms_deg: number | null;
+  /** Limit of the tilt along and across the path together; only planar contour runs. */
+  max_tilt_rms_deg?: number | null;
   /** Laser: limit on `normal_rms_deg`. */
   max_normal_rms_deg?: number | null;
   max_standoff_rms_mm?: number | null;

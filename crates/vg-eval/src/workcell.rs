@@ -272,17 +272,28 @@ impl CameraMount {
     /// camera; only contour following turns its `+X` along the edge and scores that of the tool.
     ///
     /// An effect counts from a tenth of the run's limit on, because it comes on top of the error
-    /// that the run has anyway, and a tenth is small against that. No limit exists for a tool that
-    /// leans, so the one for the yaw stands in: it is the only angle that a run limits.
+    /// that the run has anyway, and a tenth is small against that. A lean is compared with the limit
+    /// of the tilt, and in a seam run with that of the normal.
     fn findings(&self, cfg: &ScenarioConfig) -> Vec<MountEffect> {
         let steers = follows_edge(cfg);
         let contour = steers && runner_kind(cfg) != RunnerKind::Laser;
         let from_mm = 0.1 * cfg.gate.max_cross_track_rms_mm.unwrap_or(USUAL_LIMIT_MM);
-        let from_deg = 0.1 * cfg.gate.max_yaw_rms_deg.unwrap_or(USUAL_LIMIT_DEG);
+        let from_deg = |limit: Option<f64>| 0.1 * limit.unwrap_or(USUAL_LIMIT_DEG);
+        let lean_limit = if contour {
+            cfg.gate.max_tilt_rms_deg
+        } else {
+            cfg.gate.max_normal_rms_deg
+        };
         [
             (MountEffect::Beside, steers && self.beside_mm > from_mm),
-            (MountEffect::Leaning, steers && self.tilt_deg > from_deg),
-            (MountEffect::Turned, contour && self.turn_deg > from_deg),
+            (
+                MountEffect::Leaning,
+                steers && self.tilt_deg > from_deg(lean_limit),
+            ),
+            (
+                MountEffect::Turned,
+                contour && self.turn_deg > from_deg(cfg.gate.max_yaw_rms_deg),
+            ),
         ]
         .into_iter()
         .filter_map(|(effect, applies)| applies.then_some(effect))
@@ -318,9 +329,13 @@ impl CameraMount {
                  about that distance. The scored error can be smaller, because it is measured to \
                  the nearest edge"
             }
-            MountEffect::Leaning => {
+            MountEffect::Leaning if runner_kind(cfg) == RunnerKind::Laser => {
                 "This run points the camera straight at the part, so the tool leans by that angle; \
                  the score does not show it"
+            }
+            MountEffect::Leaning => {
+                "This run points the camera straight at the part, so the tool leans by that angle, \
+                 which counts as its tilt"
             }
             MountEffect::Turned => {
                 "This run turns the camera along the edge, so the tool is turned against the edge \

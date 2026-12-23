@@ -36,7 +36,7 @@ In the built-in cell the camera is on the tool axis and not turned, so contour f
 
 ### When a run is refused for a missing tool
 
-Contour runs from step 2 on, seam runs from step 3 on, if the cell states no tool and the camera is beside the tool link or, for a contour run, turned against it, by more than the note of point 2 allows. A camera that is only tilted gets the note and no refusal: the point is on the edge, and the tool leans. This does not narrow `vg-cell/1`: the cell file stays valid, and its other tasks run. Refused is a run whose result is known to be wrong. ADR 0020 does the same with a cell that lacks a role.
+Contour runs from step 2 on, seam runs from step 3 on, if the cell states no tool and the camera is beside the tool link or, for a contour run, turned against it, by more than the note of point 2 allows. A camera that is only tilted gets the note and no refusal: the point is on the edge, and the tool leans. The tilt limit of a contour run judges that; a seam run does not score it. This does not narrow `vg-cell/1`: the cell file stays valid, and its other tasks run. Refused is a run whose result is known to be wrong. ADR 0020 does the same with a cell that lacks a role.
 
 ## What an engineer measures
 
