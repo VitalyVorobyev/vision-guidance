@@ -1232,6 +1232,13 @@ pub struct RunSummary {
     /// Signed stand-off error of the last step (mm). Absent when that step did not measure it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_standoff_mm: Option<f64>,
+    /// Path length until the tool was first at height (mm). Only for a run whose gate limits it;
+    /// the stand-off RMS then counts from there. Absent when the tool was never at height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_approach_mm: Option<f64>,
+    /// Time until the tool was first at height (s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_approach_s: Option<f64>,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
     pub settling_time_s: Option<f64>,
     /// Peak overshoot after crossing the target (mm).
@@ -1517,6 +1524,8 @@ mod tests {
                 yaw_max_deg: Some(0.0),
                 standoff_rms_mm: Some(0.0),
                 final_standoff_mm: None,
+                height_approach_mm: None,
+                height_approach_s: None,
                 settling_time_s: Some(0.01),
                 overshoot_mm: 0.0,
                 saturation_fraction: 0.0,

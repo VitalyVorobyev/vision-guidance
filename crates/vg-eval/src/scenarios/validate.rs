@@ -4,7 +4,7 @@
 use vg_core::FidelityTier;
 use vg_sim::Surface3D;
 
-use super::config::ScenarioConfig;
+use super::config::{AcceptanceGate, ScenarioConfig};
 use crate::runner::{RunnerKind, runner_kind};
 
 impl ScenarioConfig {
@@ -371,39 +371,9 @@ impl ScenarioConfig {
         {
             errors.push("laser.hazards.ghost_reflection_strength must be in [0.0, 1.0]".to_owned());
         }
-        for (name, val) in [
-            (
-                "gate.max_cross_track_rms_mm",
-                self.gate.max_cross_track_rms_mm,
-            ),
-            ("gate.max_final_pos_mm", self.gate.max_final_pos_mm),
-            ("gate.max_yaw_rms_deg", self.gate.max_yaw_rms_deg),
-            ("gate.max_normal_rms_deg", self.gate.max_normal_rms_deg),
-            ("gate.max_standoff_rms_mm", self.gate.max_standoff_rms_mm),
-            (
-                "gate.max_final_standoff_mm",
-                self.gate.max_final_standoff_mm,
-            ),
-        ] {
-            if let Some(v) = val
-                && (!v.is_finite() || v <= 0.0)
-            {
-                errors.push(format!("{name} must be finite and > 0"));
-            }
-        }
+        errors.extend(gate_errors(&self.gate));
         let follow = self.object_follow.as_ref().map(|of| of.gates);
         for (name, val, max) in [
-            ("gate.min_progress_frac", self.gate.min_progress_frac, 1.0),
-            (
-                "gate.min_tracking_coverage_pct",
-                self.gate.min_tracking_coverage_pct,
-                100.0,
-            ),
-            (
-                "gate.min_watchdog_evaluated_frac",
-                self.gate.min_watchdog_evaluated_frac,
-                1.0,
-            ),
             (
                 "object_follow.gates.max_lost_frame_frac",
                 follow.and_then(|g| g.max_lost_frame_frac),
@@ -425,4 +395,44 @@ impl ScenarioConfig {
             Err(errors)
         }
     }
+}
+
+/// Limits of `gate` that are out of range.
+pub(crate) fn gate_errors(gate: &AcceptanceGate) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (name, val) in [
+        ("max_cross_track_rms_mm", gate.max_cross_track_rms_mm),
+        ("max_final_pos_mm", gate.max_final_pos_mm),
+        ("max_yaw_rms_deg", gate.max_yaw_rms_deg),
+        ("max_normal_rms_deg", gate.max_normal_rms_deg),
+        ("max_standoff_rms_mm", gate.max_standoff_rms_mm),
+        ("max_final_standoff_mm", gate.max_final_standoff_mm),
+    ] {
+        if val.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+            errors.push(format!("gate.{name} must be finite and > 0"));
+        }
+    }
+    for (name, val, max) in [
+        ("min_progress_frac", gate.min_progress_frac, 1.0),
+        (
+            "max_height_approach_frac",
+            gate.max_height_approach_frac,
+            1.0,
+        ),
+        (
+            "min_tracking_coverage_pct",
+            gate.min_tracking_coverage_pct,
+            100.0,
+        ),
+        (
+            "min_watchdog_evaluated_frac",
+            gate.min_watchdog_evaluated_frac,
+            1.0,
+        ),
+    ] {
+        if val.is_some_and(|v| !(0.0..=max).contains(&v)) {
+            errors.push(format!("gate.{name} must be within [0, {max}]"));
+        }
+    }
+    errors
 }

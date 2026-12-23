@@ -760,6 +760,14 @@ function GoalCard({ run }: { run: RunResponse }) {
                     )}
                   />
                 )}
+                {sum.height_approach_mm != null && sum.height_approach_s != null && (
+                  <tr>
+                    <td colSpan={4} className="py-0.5 text-fg-muted">
+                      At height after {sum.height_approach_mm.toFixed(1)} mm of the path and{" "}
+                      {sum.height_approach_s.toFixed(2)} s; the standoff RMS counts from there.
+                    </td>
+                  </tr>
+                )}
                 {(sum.normal_rms_deg != null || gates.normalRmsDeg != null) && (
                   <GateRow
                     label="Normal error RMS"

@@ -1652,6 +1652,7 @@ pub fn build_g6_run_config_for_l4_scene(
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,
+        max_height_approach_frac: None,
         expect_stopped: false,
         min_progress_frac: None,
         min_tracking_coverage_pct: None,

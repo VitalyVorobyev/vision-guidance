@@ -222,6 +222,41 @@ fn g2_a_stereo_contour_run_fails_at_the_wrong_height() {
     }
 }
 
+/// A stereo rig that is right brings the tool to the height of a raised part. The way there is not
+/// an error of the process, and the run reports how long it was. The ceiling pair measures the
+/// height only before the start: the tool begins at the right height and sinks to that of the
+/// assumed table, so that run fails.
+#[test]
+fn g2_a_raised_part_passes_once_the_tool_is_at_height() {
+    let run = |rig: StereoRigMode, elevation_mm: f64| {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.stereo_rig = rig;
+        cfg.part_elevation_mm = elevation_mm;
+        run_scenario(&cfg).expect("raised part").summary
+    };
+    for elevation_mm in [5.0, 10.0, 40.0] {
+        let s = run(StereoRigMode::WristStereo, elevation_mm);
+        assert!(s.success, "{elevation_mm} mm: {:?}", s.failure_reasons);
+        assert!(s.height_approach_mm.unwrap() > 0.0);
+        assert!(s.height_approach_s.unwrap() > 0.0);
+    }
+    let s = run(StereoRigMode::CeilingStereo, 10.0);
+    assert!((s.final_standoff_mm.unwrap() + 10.0).abs() < 0.5, "{s:?}");
+    assert_eq!(s.height_approach_s, Some(0.0));
+    assert!(!s.success);
+}
+
+/// Without a limit of the cross-track error the height still has one.
+#[test]
+fn g2_a_gate_without_a_cross_track_limit_keeps_the_height_limit() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    cfg.gate.max_cross_track_rms_mm = None;
+    let gate = cfg.with_stereo_height_limit().gate;
+    assert_eq!(gate.max_standoff_rms_mm, Some(1.0));
+    assert_eq!(gate.max_final_standoff_mm, Some(1.0));
+}
+
 /// Known defect: near the end the pair loses the height while both eyes agree on the edge. The RMS
 /// over the run is within its limit; the height at the end is not.
 #[test]
@@ -349,7 +384,7 @@ fn g2_wrist_stereo_keeps_its_place_across_the_start_of_the_contour() {
     assert!(s.tracking_coverage_pct > 90.0, "{:?}", s.failure_reasons);
     assert!((0.15..0.35).contains(&s.final_progress_frac.unwrap()));
 
-    // Known defect: glare moves the height that the pair measures by up to 5.5 mm while both eyes
+    // Known defect: glare moves the height that the pair measures by up to 6.4 mm while both eyes
     // agree on the edge, and the tool follows it. Without the glare spots the RMS is 0.12 mm.
     assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
     assert!(s.failure_reasons[0].starts_with("standoff_rms_mm"));
