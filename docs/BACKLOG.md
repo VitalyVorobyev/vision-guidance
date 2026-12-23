@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H81, C38, F67.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H81, C38, F69.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -38,7 +38,9 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
-| F54 | Describe a cell in a file. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F54 | Run any cell that a file can describe ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 2 to 4). The format, its check and the built-in cell exist. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
+| F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
 | F57 | Sweeps, trials and export for any scenario. | server |  | [#197](https://github.com/VitalyVorobyev/vision-guidance/issues/197) |
