@@ -177,6 +177,14 @@ pub fn parse_tilt_deg(s: &str) -> Result<[f64; 2], String> {
     Ok([angle(parts[0], "roll")?, angle(parts[1], "pitch")?])
 }
 
+/// A range `least,most` of shares between 0 and 1 (e.g. `0.4,0.9`).
+pub fn parse_share_range(s: &str) -> Result<[f64; 2], String> {
+    s.split_once(',')
+        .and_then(|(a, b)| Some([a.trim().parse().ok()?, b.trim().parse().ok()?]))
+        .filter(|&[a, b]: &[f64; 2]| 0.0 <= a && a <= b && b <= 1.0)
+        .ok_or_else(|| "must be `least,most` between 0 and 1 (e.g. `0.4,0.9`)".to_owned())
+}
+
 /// Workpiece slug (`--asset`): a built-in asset or a local slug (`[a-z0-9_-]+`).
 pub fn parse_workpiece(s: &str) -> Result<WorkpieceRef, String> {
     WorkpieceRef::parse(s.trim()).map_err(|e| e.to_string())

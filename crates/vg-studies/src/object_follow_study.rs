@@ -10,7 +10,10 @@
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
-use vg_core::{DeterministicRng, WorkpieceLibrary, WorkpieceRef};
+use vg_core::{
+    CameraCalibration, CameraProjection, DeterministicRng, ObjectModel, WorkpieceLibrary,
+    WorkpieceRef, visible_model_edge_samples,
+};
 use vg_eval::{
     ScenarioConfig, ScenarioId, object_follow_true_pose, render_object_follow_view,
     scenario_workcell, wilson_interval_95, wilson_lower_95_one_sided,
@@ -34,6 +37,10 @@ pub struct ColdStartConfig {
     pub base_seed: u64,
     /// Half extent of the random placement around the station (mm, both axes).
     pub placement_half_mm: f64,
+    /// Move the camera sideways, in a random direction, until a random share of the model's
+    /// visible edges between these two is in its image. `None` leaves it over the station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_view: Option<[f64; 2]>,
     /// Another workpiece than the scenario's (built-in or local slug).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<WorkpieceRef>,
@@ -49,6 +56,7 @@ impl ColdStartConfig {
             trials: 50,
             base_seed: 6700,
             placement_half_mm: 25.0,
+            in_view: None,
             asset: None,
         }
     }
@@ -75,6 +83,10 @@ pub struct ColdStartTrial {
     pub seed: u64,
     /// Placement offset from the station `[x mm, y mm, yaw deg]`.
     pub placement_mm_deg: [f64; 3],
+    /// Share of the model's visible edges in the image at the true pose. Only with
+    /// [`ColdStartConfig::in_view`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_view: Option<f64>,
     /// Outcome.
     pub outcome: ColdStartOutcome,
     /// Error of the best hypothesis modulo symmetry (mm, deg), if any.
@@ -169,6 +181,15 @@ pub fn run_cold_start_study(
             Translation3::from(station.translation.vector + shift),
             UnitQuaternion::from_axis_angle(&up, dyaw.to_radians()) * station.rotation,
         );
+        let (cam, in_view) = match config.in_view {
+            None => (cam, None),
+            Some([least, most]) => {
+                let share = rng.uniform_range(least, most);
+                let direction = rng.uniform_range(0.0, std::f64::consts::TAU);
+                let (cam, seen) = camera_that_sees(model, &eih, &cam, &truth, share, direction)?;
+                (cam, Some(seen))
+            }
+        };
         let img =
             render_object_follow_view(&cfg, &cell, workpieces, &cache, &cam, &truth, &mut rng)?;
         let det = detect_object_pose(
@@ -205,6 +226,7 @@ pub fn run_cold_start_study(
             trial: k,
             seed,
             placement_mm_deg: [dx, dy, dyaw],
+            in_view,
             outcome,
             error_mm_deg: error,
             misses: (det.best_misses, det.runner_up_misses),
@@ -230,19 +252,61 @@ pub fn run_cold_start_study(
     })
 }
 
+/// `world_se3_camera` moved along `direction` of its image plane until only about `share` of the
+/// model's visible edges at the true pose lie in the image, and the share that do.
+fn camera_that_sees(
+    model: &ObjectModel,
+    camera: &CameraCalibration,
+    world_se3_camera: &Isometry3<f64>,
+    world_se3_object: &Isometry3<f64>,
+    share: f64,
+    direction: f64,
+) -> Result<(Isometry3<f64>, f64)> {
+    let cam = CameraProjection::new(camera)?;
+    let at = |distance_m: f64| {
+        let moved = world_se3_camera
+            * Translation3::new(
+                distance_m * direction.cos(),
+                distance_m * direction.sin(),
+                0.0,
+            );
+        let camera_se3_object = moved.inverse() * world_se3_object;
+        let edges = visible_model_edge_samples(model, &cam, &camera_se3_object, 6.0, 400);
+        let inside = edges.iter().filter(|s| {
+            let x =
+                camera_se3_object.transform_vector(&s.x_obj) + camera_se3_object.translation.vector;
+            cam.project(&x).is_some_and(|u| cam.inside(u, 2.0))
+        });
+        (moved, inside.count() as f64 / edges.len().max(1) as f64)
+    };
+    let (mut near, mut far) = (0.0, 0.5);
+    for _ in 0..16 {
+        let middle = 0.5 * (near + far);
+        if at(middle).1 > share {
+            near = middle;
+        } else {
+            far = middle;
+        }
+    }
+    Ok(at(near))
+}
+
 /// Markdown summary of a [`ColdStartReport`].
 #[must_use]
 pub fn format_cold_start_markdown(r: &ColdStartReport) -> String {
     let c = &r.config;
     let n = r.trials.len();
     let mut out = format!(
-        "Cold start: `{}` ({}) | tier B | N={} (seeds {}..{}), placement ±{} mm, any yaw\n\n",
+        "Cold start: `{}` ({}) | tier B | N={} (seeds {}..{}), placement ±{} mm, any yaw{}\n\n",
         c.scenario.slug(),
         r.asset.title(),
         n,
         c.base_seed,
         c.base_seed + n as u64 - 1,
-        c.placement_half_mm
+        c.placement_half_mm,
+        c.in_view.map_or_else(String::new, |[a, b]| format!(
+            ", {a} to {b} of the visible edges in the image"
+        ))
     );
     out.push_str("| Right | Ambiguous | Confidently wrong | Right rate 95 % CI | Wrong rate one-sided 95 % bound |\n");
     out.push_str("|---:|---:|---:|---|---:|\n");
