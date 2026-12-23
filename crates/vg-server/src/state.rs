@@ -19,7 +19,7 @@ use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D,
 
 use crate::cells::{CellStore, StudioCell};
 use crate::error::ApiError;
-use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
+use crate::guard::{JobGate, LOOPBACK_HOSTS, check_content};
 use crate::saved_log::SavedLog;
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
@@ -543,14 +543,7 @@ pub(crate) fn check_files_and_workpiece(
     state: &AppState,
     cfg: &ScenarioConfig,
 ) -> Result<(), ApiError> {
-    check_config_files(cfg)?;
-    if let Some(spec) = &cfg.object_follow {
-        state
-            .workpieces
-            .model(&spec.asset)
-            .map_err(|e| ApiError::bad_request(e.to_string()))?;
-    }
-    Ok(())
+    check_content(&state.workpieces, cfg)
 }
 
 fn check_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), ApiError> {

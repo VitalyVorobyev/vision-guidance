@@ -1,0 +1,180 @@
+//! The files that a configuration names but whose content it does not hold.
+
+use vg_core::WorkpieceRef;
+
+use super::{ExternalPriorMode, ScenarioConfig};
+use crate::object_follow::ObjectFollowSpec;
+use crate::object_scene::{DistractorSpec, ProposalSource, SceneSpec};
+
+/// A file that a run reads. Its content can change while the configuration stays the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentRef<'a> {
+    /// A workpiece of the local folder. A built-in one is part of the program.
+    Workpiece(&'a WorkpieceRef),
+    /// A JSON file, by the path in the configuration.
+    File(&'a str),
+}
+
+impl ScenarioConfig {
+    /// Every file that a run of this configuration reads, each once.
+    ///
+    /// The types that can hold a reference are taken apart without `..`: a new field does not
+    /// compile until somebody decides here whether it names a file.
+    #[must_use]
+    pub fn content_refs(&self) -> Vec<ContentRef<'_>> {
+        let Self {
+            external_prior_mode,
+            object_follow,
+            id: _,
+            fidelity: _,
+            seed: _,
+            dt_s: _,
+            duration_s: _,
+            controller: _,
+            initial_offset_mm_deg: _,
+            initial_object_pose: _,
+            object_motion: _,
+            timing: _,
+            calibration_mismatch: _,
+            actuator: _,
+            pbvs: _,
+            ibvs: _,
+            contour: _,
+            shape_preset: _,
+            contour_offset_mm: _,
+            render_occlusion_window: _,
+            render: _,
+            global_reloc_fps: _,
+            global_reloc_delay_s: _,
+            inject_false_proposals: _,
+            false_proposal_times_s: _,
+            laser_mismatch: _,
+            pose_reach: _,
+            surface_3d: _,
+            laser: _,
+            stereo_rig: _,
+            stereo_mismatch: _,
+            part_elevation_mm: _,
+            part_tilt_deg: _,
+            reject_glare_stations: _,
+            custom_title: _,
+            custom_scene: _,
+            set_point_height_m: _,
+            tool_gap_mm: _,
+            tool_error_mm_deg: _,
+            gate: _,
+        } = self;
+        let mut refs = Vec::new();
+        match external_prior_mode {
+            ExternalPriorMode::FrozenJsonPrior { path } => refs.push(ContentRef::File(path)),
+            ExternalPriorMode::Otsu
+            | ExternalPriorMode::CoarseMaskOnly
+            | ExternalPriorMode::HybridSubpixelFromPrior
+            | ExternalPriorMode::InlinePrior { proposal: _ } => {}
+        }
+        if let Some(spec) = object_follow {
+            of_object(spec, &mut refs);
+        }
+        let mut once = Vec::new();
+        for r in refs {
+            if !once.contains(&r) {
+                once.push(r);
+            }
+        }
+        once
+    }
+}
+
+fn of_object<'a>(spec: &'a ObjectFollowSpec, refs: &mut Vec<ContentRef<'a>>) {
+    let ObjectFollowSpec {
+        asset,
+        scene,
+        platform: _,
+        goal: _,
+        start_offset_mm_deg: _,
+        eih_scale: _,
+        shadows: _,
+        render_threads: _,
+        detect_half_extent_mm: _,
+        redetect_after_lost: _,
+        tracker: _,
+        follow: _,
+        occluder: _,
+        steady_after_lock_s: _,
+        gates: _,
+        station: _,
+        static_camera: _,
+    } = spec;
+    of_workpiece(asset, refs);
+    let Some(SceneSpec {
+        distractors,
+        proposals,
+        target_region_half_mm: _,
+        clutter_region_half_mm: _,
+        min_gap_mm: _,
+        survey_height_m: _,
+        search_margin_mm: _,
+        search_refine_top: _,
+        proposal_centre_fraction: _,
+        cost: _,
+        survey_attempts: _,
+        appearance: _,
+    }) = scene
+    else {
+        return;
+    };
+    for distractor in distractors {
+        let DistractorSpec {
+            asset,
+            count: _,
+            scale: _,
+            albedo_scale: _,
+            region_half_mm: _,
+            marking: _,
+        } = distractor;
+        of_workpiece(asset, refs);
+    }
+    match proposals {
+        ProposalSource::Frozen { path, latency_s: _ } => refs.push(ContentRef::File(path)),
+        ProposalSource::None | ProposalSource::Simulated(_) => {}
+    }
+}
+
+fn of_workpiece<'a>(asset: &'a WorkpieceRef, refs: &mut Vec<ContentRef<'a>>) {
+    match asset {
+        WorkpieceRef::Builtin(_) => {}
+        WorkpieceRef::Local(_) => refs.push(ContentRef::Workpiece(asset)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ScenarioId;
+
+    #[test]
+    fn a_distractor_and_a_frozen_file_are_named_once() {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G7ClutterProposals);
+        assert_eq!(cfg.content_refs(), []);
+
+        let [mypart, other] = ["mypart", "other"].map(|s| WorkpieceRef::parse(s).unwrap());
+        let spec = cfg.object_follow.as_mut().unwrap();
+        spec.asset = mypart.clone();
+        let scene = spec.scene.as_mut().unwrap();
+        scene.distractors[0].asset = mypart.clone();
+        scene.distractors[1].asset = other.clone();
+        scene.proposals = ProposalSource::Frozen {
+            path: "assets/a.json".to_owned(),
+            latency_s: None,
+        };
+        cfg.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
+            path: "assets/a.json".to_owned(),
+        };
+        let expected = [
+            ContentRef::File("assets/a.json"),
+            ContentRef::Workpiece(&mypart),
+            ContentRef::Workpiece(&other),
+        ];
+        assert_eq!(cfg.content_refs(), expected);
+    }
+}
