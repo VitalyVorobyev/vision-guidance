@@ -396,7 +396,7 @@ fn is_static_camera(cfg: &ScenarioConfig) -> bool {
 
 fn fidelity_note_for(cfg: &ScenarioConfig) -> &'static str {
     if is_static_camera(cfg) {
-        return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the UR5e arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
+        return "Tier B, synthetic image: the simplified CAD mesh of the workpiece, its fixture plate, the robot arm and any held plate are rendered from a static camera at 1920×1200 (ray-traced per pixel with exact lens distortion, panel-light shading and cast shadows) and processed by the classical model-based tracker. The same CAD model draws the image and drives the tracker, so accuracy is optimistic; not physically rendered, not real images.";
     }
     let kind = match runner_kind(cfg) {
         RunnerKind::PoseReach if cfg.fidelity == FidelityTier::SyntheticImage => RunnerKind::Image,
@@ -463,7 +463,7 @@ fn robot_stage(cfg: &ScenarioConfig) -> PipelineStage {
     detail.push_str("; no dynamics or contact are simulated.");
     PipelineStage {
         stage: PipelineStageKind::Robot,
-        label: "UR5e kinematic model".to_owned(),
+        label: "Kinematic model of the robot".to_owned(),
         detail,
     }
 }
