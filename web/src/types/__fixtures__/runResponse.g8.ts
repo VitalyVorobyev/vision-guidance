@@ -1224,7 +1224,8 @@ export default {
             ],
             "choice_log10_odds": 62.61422886554321,
             "hypotheses": 29400,
-            "min_choice_log10_odds": 2.0
+            "min_choice_log10_odds": 2.0,
+            "other_place_support": 0.04003021148036254
           },
           "detection": true,
           "est_pos_err_mm": 0.0479336339386816,
