@@ -140,6 +140,38 @@ fn tracker_converges_from_a_perturbed_prior_on_both_workpieces() {
     }
 }
 
+/// The part of the model outside the image is no missing edge, but a part that shows too little of
+/// itself is not trusted, however well its visible edges fit.
+#[test]
+fn a_part_that_leaves_the_image_is_degraded_and_then_lost() {
+    let rig = rig();
+    let cfg = ObjectTrackerConfig::default();
+    let model = ObjectModel::builtin(WorkpieceAssetId::DomeFixture);
+    let obj = world_se3_object(&rig, 0.0, 0.0, 23.0, 0.0);
+    let centred = camera_over(&rig, model, &obj, 0.32);
+    let mut seen = Vec::new();
+    for shift_mm in [0.0, 45.0, 75.0, 95.0] {
+        let cam = centred * Translation3::new(shift_mm * 1e-3, 0.0, 0.0);
+        let img = render(&rig, model, &obj, &cam, 7);
+        let out = track_object_pose(&img, &rig.calib, model, &(cam.inverse() * obj), &cfg).unwrap();
+        eprintln!(
+            "{shift_mm} mm: in view {:.2}, inliers {:.2}, {:?}",
+            out.in_view_ratio, out.inlier_ratio, out.state
+        );
+        assert!(out.inlier_ratio > cfg.degraded_inlier_ratio, "{shift_mm}");
+        seen.push(out.state);
+    }
+    assert_eq!(
+        seen,
+        [
+            ObjectTrackState::Tracked,
+            ObjectTrackState::Tracked,
+            ObjectTrackState::Degraded,
+            ObjectTrackState::Lost
+        ]
+    );
+}
+
 #[test]
 fn detector_finds_both_workpieces_from_a_cold_start() {
     let rig = rig();
