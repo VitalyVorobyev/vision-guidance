@@ -177,3 +177,24 @@ fn progress_is_the_true_travel_along_the_contour() {
         "progress {progress:.3}, but the tool travelled {travelled_mm:.0} of {length_mm:.0} mm"
     );
 }
+
+/// The hold-and-stop preset loses an edge that it tracked. A view that is blocked from the start
+/// stops the robot as well, but shows nothing about losing an edge.
+#[test]
+fn a_view_that_is_blocked_from_the_start_does_not_pass_as_a_lost_edge() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4OcclusionHoldStop);
+    let progress = |cfg: &ScenarioConfig| {
+        let s = run_scenario(cfg).unwrap().summary;
+        println!(
+            "progress {:?}, reasons {:?}",
+            s.final_progress_frac, s.failure_reasons
+        );
+        (s.success, s.failure_reasons)
+    };
+    assert!(progress(&cfg).0);
+    cfg.render_occlusion_window = Some((0.0, 2.5));
+    let (success, reasons) = progress(&cfg);
+    assert!(!success);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].starts_with("final_progress_frac"), "{reasons:?}");
+}
