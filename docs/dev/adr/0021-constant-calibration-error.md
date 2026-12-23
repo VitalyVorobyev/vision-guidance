@@ -21,7 +21,7 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 1. **The filter estimates from per-frame noise only.**
 2. **The calibration part is added once, at the output:** `Σ_abs = Σ_filter + H Σ_cal Hᵀ + G Σ_robot Gᵀ`, with `H` and `G` at the last fused capture.
 3. **Both parts are reported, never only the sum.**
-4. **`Σ_cal` is joint and labelled.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`).
+4. **`Σ_cal` is joint and labelled.** Single sigmas become a diagonal matrix. If any source has no uncertainty, `Σ_abs` is missing (`H72`). `assumed_exact` is the only exception ([below](#parameters-taken-as-exact)).
 5. **0.3 mm and 0.2° stand for these same errors.** They stay through step 3 and go in step 4. The one real frame noise they cover is joint repeatability. It gets its own declared value: 0.15 mrad in the study's latency arms, or 0.10 mm and 0.012° at the part.
 
 **Which part to use.** `Σ_filter` is enough only if all of these hold:
@@ -33,6 +33,18 @@ With DS8 errors the part is 3.7 mm off in the robot frame, and the mean NEES of 
 It is not enough for a tool or gripper on the flange, or for the part's pose in the robot frame. An intrinsics error does not cancel either, unless the goal was taught with the same camera at the same place in the image.
 
 **Limit.** This holds for wrist-camera filters with a memory (1 / gain) of at most 3 frames. Today it is at most 1.8 frames, after step 4 it is 1.3. With 7 frames and a camera turning at 60°/s, a Schmidt-Kalman filter gives the better absolute pose (3.2 against 3.9 mm), output addition the better following (0.3 against 1.8 mm). That case needs a new decision. A static camera has no such limit.
+
+### Parameters taken as exact
+
+A calibration often holds a parameter fixed, such as `k3`. Its uncertainty is then not known. An evaluation may still take it as exact, within these limits:
+
+- **Single names only** (`wrist_camera.k3`), no patterns and no whole blocks. A name that does not exist, or that has a stated uncertainty, is an error.
+- **Every result repeats the list**: log, study table and report. It says "conditional on `k3`", not "calibrated". A stated sigma of exactly zero is repeated in the same way.
+- **Never by default.** The import only reports what the calibration held fixed. Whoever evaluates accepts it by name. The gate presets list the distortion terms, because their simulated truth has the assumed distortion.
+- **Checked against the simulated truth.** A listed parameter with a simulated error is an error.
+- The cell file carries the list as an optional field.
+
+The frame of a camera rig is defined by its first camera. That camera's rig pose is exact by definition and needs no entry.
 
 ## What each path does
 
