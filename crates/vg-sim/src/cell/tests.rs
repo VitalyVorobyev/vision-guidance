@@ -71,12 +71,28 @@ fn laser_in_plane() -> LaserSpec {
     }
 }
 
+impl Cell {
+    /// A cell that is not in a file.
+    fn test(spec: CellSpec, manifest: RobotManifest) -> Checked<Self> {
+        let id = CellId {
+            name: "test".to_owned(),
+            content_hash: String::new(),
+        };
+        Self::join(id, spec, manifest, built_in::ROBOT_URDF)
+    }
+
+    /// Another cell with the robot of this one.
+    fn with_spec(&self, spec: CellSpec) -> Checked<Self> {
+        Self::test(spec, self.robot_manifest().clone())
+    }
+}
+
 /// The built-in cell with that laser in its scene.
 fn bench_with_laser() -> Cell {
     let mut spec = Cell::built_in().spec().clone();
     spec.scene.lasers.push(laser_in_plane());
     spec.roles.laser = Some("laser".to_owned());
-    Cell::built_in().with_spec("test", spec).unwrap()
+    Cell::built_in().with_spec(spec).unwrap()
 }
 
 /// The built-in cell after `edit`, without the cameras and rigs that it no longer uses.
@@ -98,7 +114,7 @@ fn bench_after(edit: impl FnOnce(&mut CellSpec)) -> Cell {
     scene
         .rigs
         .retain(|r| cameras.iter().any(|c| c.parent.as_str() == r.id));
-    Cell::built_in().with_spec("test", spec).unwrap()
+    Cell::built_in().with_spec(spec).unwrap()
 }
 
 fn no_wrist_pair(spec: &mut CellSpec) {
@@ -188,7 +204,7 @@ fn the_true_scene_agrees_with_the_true_calibration() {
     drawn.parent = FrameRef::from("bracket");
     drawn.parent_se3_self =
         (head * head_se3_inner * Isometry3::translation(0.0, 0.05, 0.0)).inverse() * laser;
-    check_true_scene(&cell.with_spec("test", spec).unwrap());
+    check_true_scene(&cell.with_spec(spec).unwrap());
 }
 
 fn check_true_scene(with_laser: &Cell) {
@@ -198,7 +214,7 @@ fn check_true_scene(with_laser: &Cell) {
     spec.scene.lasers.clear();
     spec.scene.frames.retain(|f| f.id != "bracket");
     spec.roles.laser = None;
-    let cell = with_laser.with_spec("test", spec).unwrap();
+    let cell = with_laser.with_spec(spec).unwrap();
     let cell = Workcell::from_cell(&cell, &every_deviation()).unwrap();
     let truth = cell.true_calibration().inner();
     let poses = cell.resolve_true_poses(&Q);
@@ -271,7 +287,7 @@ fn the_wrist_rig_moves_with_the_wrist_camera() {
 fn no_deviation_leaves_a_close_laser_plane_where_it_is() {
     let mut spec = Cell::built_in().spec().clone();
     spec.laser_plane.as_mut().unwrap().offset_m = 0.012;
-    let cell = Cell::built_in().with_spec("test", spec).unwrap();
+    let cell = Cell::built_in().with_spec(spec).unwrap();
     let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
     let truth = cell.true_calibration().inner().laser_plane.unwrap();
     assert!((truth.offset_m - 0.012).abs() < 1e-15, "{truth:?}");
@@ -294,6 +310,7 @@ fn the_built_in_cell_file_loads_from_disk_like_the_embedded_one() {
     let embedded = Cell::built_in();
     let text = |cell: &Cell| serde_json::to_string(cell.spec()).unwrap();
     assert_eq!(text(&loaded), text(embedded));
+    assert_eq!(loaded.id(), embedded.id());
     assert_eq!(
         loaded.robot().link_poses(&Q),
         embedded.robot().link_poses(&Q)
@@ -303,37 +320,34 @@ fn the_built_in_cell_file_loads_from_disk_like_the_embedded_one() {
 /// The hash follows the content of all three files and nothing else.
 #[test]
 fn the_id_of_a_cell_changes_with_its_content_and_not_with_its_layout() {
+    let (cell, robot, urdf) = (
+        BUILT_IN_CELL_JSON,
+        BUILT_IN_ROBOT_JSON,
+        built_in::ROBOT_URDF,
+    );
     let built_in = Cell::built_in();
-    let manifest = built_in.robot_manifest();
-    let id = |name: &str, spec: &CellSpec, manifest: &RobotManifest, urdf: &str| {
-        let cell = Cell::new(name, spec.clone(), manifest.clone(), urdf).unwrap();
-        cell.id().unwrap()
-    };
-    let spec = built_in.spec();
-    let before = built_in.id().unwrap();
+    let before = built_in.id();
     assert_eq!(before.name, "ur5e-bench");
     assert_eq!(before.content_hash.len(), 16);
 
     // The same document in one line.
-    let one_line = CellSpec::from_json(&bench().to_string()).unwrap();
-    let renamed = id("a-copy", &one_line, manifest, built_in::ROBOT_URDF);
-    assert_eq!(renamed.name, "a-copy");
-    assert_eq!(renamed.content_hash, before.content_hash);
+    let copy = cell_id("a-copy", &bench().to_string(), robot, urdf).unwrap();
+    assert_eq!(copy.name, "a-copy");
+    assert_eq!(copy.content_hash, before.content_hash);
 
-    let mut other_spec = spec.clone();
-    other_spec.floor_z_m -= 1e-12;
-    let mut other_manifest = manifest.clone();
-    other_manifest.joints[3].max_velocity += 1e-9;
-    let other_urdf = format!("{}<!-- -->", built_in::ROBOT_URDF);
+    let mut other_cell = bench();
+    other_cell["floor_z_m"] = json!(built_in.spec().floor_z_m - 1e-12);
+    let mut other_robot: Value = serde_json::from_str(robot).unwrap();
+    other_robot["joints"][3]["max_velocity"] = json!(3.0);
     for changed in [
-        id("x", &other_spec, manifest, built_in::ROBOT_URDF),
-        id("x", spec, &other_manifest, built_in::ROBOT_URDF),
-        id("x", spec, manifest, &other_urdf),
+        cell_id("x", &other_cell.to_string(), robot, urdf),
+        cell_id("x", cell, &other_robot.to_string(), urdf),
+        cell_id("x", cell, robot, &format!("{urdf}<!-- -->")),
     ] {
-        assert_ne!(changed.content_hash, before.content_hash);
+        assert_ne!(changed.unwrap().content_hash, before.content_hash);
     }
 
-    let camera = spec.camera("cam_ext").unwrap();
+    let camera = built_in.spec().camera("cam_ext").unwrap();
     let external = ExternalCameraOverride {
         params: camera.params,
         resolution: camera.resolution,
@@ -343,7 +357,7 @@ fn the_id_of_a_cell_changes_with_its_content_and_not_with_its_layout() {
         ),
     };
     let replaced = built_in.with_external_camera(&external).unwrap();
-    assert_eq!(replaced.id().unwrap(), before);
+    assert_eq!(replaced.id(), before);
 }
 
 /// A mesh for a link that the URDF does not have would be drawn nowhere.
@@ -352,7 +366,7 @@ fn a_mesh_of_an_unknown_link_is_rejected() {
     let mut manifest = Cell::built_in().robot_manifest().clone();
     manifest.visuals[2].link = "third_arm".to_owned();
     let spec = Cell::built_in().spec().clone();
-    let error = Cell::new("test", spec, manifest, built_in::ROBOT_URDF);
+    let error = Cell::test(spec, manifest);
     let issues = error.err().unwrap().issues;
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].path, "scene.robots[0].manifest");
@@ -380,7 +394,7 @@ fn problems(edit: impl FnOnce(&mut Value)) -> Vec<Issue> {
     let mut document = bench();
     edit(&mut document);
     let cell = CellSpec::from_json(&document.to_string());
-    match cell.and_then(|spec| Cell::built_in().with_spec("test", spec)) {
+    match cell.and_then(|spec| Cell::built_in().with_spec(spec)) {
         Ok(_) => Vec::new(),
         Err(e) => e.issues,
     }
@@ -998,7 +1012,7 @@ fn an_enlarged_wrist_camera_keeps_the_image_limit() {
     let mut spec = Cell::built_in().spec().clone();
     let wrist = &mut spec.scene.cameras[0];
     (wrist.resolution, wrist.params.intrinsics.cx) = ([4096, 3072], 2048.0);
-    let cell = Cell::built_in().with_spec("test", spec).unwrap();
+    let cell = Cell::built_in().with_spec(spec).unwrap();
     let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
     let error = cell.with_eye_in_hand_scale(4.0).err().unwrap().to_string();
     assert!(error.contains("14000000 pixels"), "{error}");
@@ -1279,7 +1293,7 @@ fn unsupported_by_the_simulator(edit: impl FnOnce(&mut Value)) -> Vec<Issue> {
     let mut document = bench();
     edit(&mut document);
     let spec = CellSpec::from_json(&document.to_string()).unwrap();
-    let cell = Cell::built_in().with_spec("test", spec).unwrap();
+    let cell = Cell::built_in().with_spec(spec).unwrap();
     match Workcell::from_cell(&cell, &CellDeviations::default()) {
         Ok(_) => Vec::new(),
         Err(SimError::UnsupportedCell(e)) => e.issues,
@@ -1348,7 +1362,7 @@ fn nothing_about_the_robot_must_be_as_in_the_built_in_cell() {
     document["arm_capsules"] = json!([]);
     document["pedestal_size_m"] = json!([0.3, 0.3]);
     let spec = CellSpec::from_json(&document.to_string()).unwrap();
-    let cell = Cell::new("test", spec, manifest, built_in::ROBOT_URDF).unwrap();
+    let cell = Cell::test(spec, manifest).unwrap();
     let workcell = Workcell::nominal(&cell).unwrap();
     assert_eq!(workcell.home_q()[0], 0.01);
     assert!(crate::arm_capsules(&workcell, workcell.home_q()).is_empty());
@@ -1739,7 +1753,7 @@ fn values_that_the_renderer_would_change_are_rejected() {
 fn a_laser_deviation_is_applied_in_full_or_refused() {
     let mut spec = Cell::built_in().spec().clone();
     spec.laser_plane.as_mut().unwrap().offset_m = 0.012;
-    let cell = Cell::built_in().with_spec("test", spec).unwrap();
+    let cell = Cell::built_in().with_spec(spec).unwrap();
     let with = |offset_mm: f64| {
         let mut deviations = CellDeviations::default();
         deviations.laser.offset_mm = offset_mm;

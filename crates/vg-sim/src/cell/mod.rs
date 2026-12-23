@@ -658,45 +658,39 @@ pub struct Cell {
 
 /// What a cell was made from. It stays the same when a scenario replaces a camera.
 struct Source {
-    name: String,
-    spec: CellSpec,
+    id: CellId,
     manifest: RobotManifest,
-    urdf: String,
+}
+
+/// The id of a cell from the text of its three files. The JSON files are hashed as values, so
+/// that white space and the order of fields do not count.
+fn cell_id(name: &str, cell: &str, manifest: &str, urdf: &str) -> serde_json::Result<CellId> {
+    let value = |text| serde_json::from_str::<serde_json::Value>(text).map(|v| v.to_string());
+    let content = [value(cell)?, value(manifest)?, urdf.to_owned()].join("\0");
+    Ok(CellId {
+        name: name.to_owned(),
+        content_hash: format!("{:016x}", fnv1a64(content.as_bytes())),
+    })
 }
 
 impl Cell {
-    /// Join a cell file with its robot: the manifest and the text of the URDF. `name` is what a
-    /// run log calls the cell.
+    /// Join a cell file with its robot.
     ///
     /// # Errors
     /// Every problem of the file ([`CellSpec::validate`]), of the robot, or of the two together:
     /// a sensor on another link than the robot's tool link, a home pose outside its limits or
     /// from which a wrist camera does not see the table, a link the robot does not have.
-    pub fn new(name: &str, spec: CellSpec, manifest: RobotManifest, urdf: &str) -> Checked<Self> {
+    fn join(id: CellId, spec: CellSpec, manifest: RobotManifest, urdf: &str) -> Checked<Self> {
         spec.validate()?;
         let robot =
             RobotModel::from_urdf_str(urdf, &manifest).map_err(|e| issue(MANIFEST_FIELD, e))?;
-        let source = Source {
-            name: name.to_owned(),
-            spec: spec.clone(),
-            manifest,
-            urdf: urdf.to_owned(),
-        };
         let cell = Self {
             spec,
             robot,
-            source: Arc::new(source),
+            source: Arc::new(Source { id, manifest }),
         };
         validate::check_robot(&cell)?;
         Ok(cell)
-    }
-
-    /// Another cell with the robot of this one.
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub fn with_spec(&self, name: &str, spec: CellSpec) -> Checked<Self> {
-        Self::new(name, spec, self.source.manifest.clone(), &self.source.urdf)
     }
 
     /// Read a cell file and the robot it names. The robot's manifest is found relative to the
@@ -713,36 +707,28 @@ impl Cell {
             std::fs::read_to_string(path)
                 .map_err(|e| in_file(issue(field, format!("cannot read {}: {e}", path.display()))))
         };
-        let spec = CellSpec::from_json(&read(path, "document")?).map_err(in_file)?;
+        let document = read(path, "document")?;
+        let spec = CellSpec::from_json(&document).map_err(in_file)?;
 
         let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
         let manifest_path = folder(path).join(&spec.scene.robots[0].manifest);
-        let manifest = read(&manifest_path, MANIFEST_FIELD)?;
-        let manifest: RobotManifest = parse_json(&manifest).map_err(|e| {
+        let manifest_text = read(&manifest_path, MANIFEST_FIELD)?;
+        let manifest: RobotManifest = parse_json(&manifest_text).map_err(|e| {
             let text = format!("{}: {}", manifest_path.display(), e.issues[0]);
             in_file(issue(MANIFEST_FIELD, text))
         })?;
         let urdf = read(&folder(&manifest_path).join(&manifest.urdf), MANIFEST_FIELD)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        Self::new(&name, spec, manifest, &urdf).map_err(in_file)
+        let id = cell_id(&name, &document, &manifest_text, &urdf)
+            .map_err(|e| in_file(issue("document", e)))?;
+        Self::join(id, spec, manifest, &urdf).map_err(in_file)
     }
 
     /// Name and content of the cell, for the run log. A camera that a scenario replaces
     /// ([`Self::with_external_camera`]) does not change it: the log has the scenario as well.
-    ///
-    /// # Errors
-    /// [`SimError::Json`] if the cell cannot be written as JSON.
-    pub fn id(&self) -> Result<CellId> {
-        let source = &self.source;
-        let content = [
-            serde_json::to_string(&source.spec)?,
-            serde_json::to_string(&source.manifest)?,
-            source.urdf.clone(),
-        ];
-        Ok(CellId {
-            name: source.name.clone(),
-            content_hash: format!("{:016x}", fnv1a64(content.join("\0").as_bytes())),
-        })
+    #[must_use]
+    pub fn id(&self) -> &CellId {
+        &self.source.id
     }
 
     /// The cell file.
