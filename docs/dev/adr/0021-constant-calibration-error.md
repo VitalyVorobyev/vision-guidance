@@ -42,7 +42,7 @@ A calibration often holds a parameter fixed, such as `k3`. Its uncertainty is th
 - **Every result repeats the list**: log, study table and report. It says "conditional on `k3`", not "calibrated". A stated sigma of exactly zero is repeated in the same way.
 - **Never by default.** The import only reports what the calibration held fixed. Whoever evaluates accepts it by name. The gate presets list the distortion terms, because their simulated truth has the assumed distortion.
 - **Checked against the simulated truth.** A parameter that counts as exact, from the list or by a stated zero, must not have a simulated error. The same holds for the robot.
-- The cell file carries the list as an optional field.
+- The cell file carries the list as the optional field `uncertainty.assumed_exact`.
 
 The frame of a camera rig is defined by its first camera. That camera's rig pose is exact by definition and needs no entry.
 

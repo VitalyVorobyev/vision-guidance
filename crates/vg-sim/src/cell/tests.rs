@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use approx::assert_relative_eq;
 use etendue_scene::{FrameSpec, LaserSpec};
 use nalgebra::{Point3, Translation3, UnitQuaternion, Vector3};
 use serde_json::{Value, json};
@@ -1073,6 +1074,10 @@ fn the_robots_own_error_is_stated_completely_or_not_known() {
         joint_noise_sigma_deg: 0.004,
     };
     assert_eq!(with(robot_sigma()), Some(expected));
+    assert_eq!(
+        expected.for_guidance().unwrap(),
+        vg_core::RobotUncertainty::from_sigmas(0.2, 0.03, 0.004).unwrap()
+    );
     for (field, unit) in [
         ("position_sigma_mm", "mm"),
         ("rotation_sigma_deg", "deg"),
@@ -1122,6 +1127,71 @@ fn an_uncertainty_may_be_unknown_but_not_a_number_in_it() {
     );
 }
 
+/// A parameter can be taken as exact only when it is one, and when the file does not state its
+/// uncertainty.
+#[test]
+fn a_name_that_may_not_count_as_exact_is_rejected() {
+    let found = |names: Value, null: &[&str]| {
+        let mut document = other_cell().0;
+        document["uncertainty"]["assumed_exact"] = names;
+        for block in null {
+            document["uncertainty"][block] = Value::Null;
+        }
+        CellSpec::from_json(&document.to_string()).map_err(|e| e.issues)
+    };
+    assert!(found(json!(["wrist_camera.k3", "wrist_stereo.left.pose.rx"]), &[]).is_ok());
+    // `null` is "not known", which is what the list is for.
+    let stated = json!(["wrist_camera.pose.tz"]);
+    assert!(found(stated.clone(), &["wrist_camera"]).is_ok());
+    for (names, at, message) in [
+        (stated, 0, "has an uncertainty in this file"),
+        (json!(["external_camera.cy"]), 0, "has an uncertainty"),
+        (
+            json!(["wrist_camera.k3", "wrist_camera.k4"]),
+            1,
+            "not a parameter",
+        ),
+        (json!(["external_stereo.left.k1"]), 0, "not a parameter"),
+        (json!(["robot"]), 0, "not a parameter"),
+        (
+            json!(["wrist_camera.k3", "wrist_camera.k3"]),
+            1,
+            "listed twice",
+        ),
+    ] {
+        let issues = found(names, &[]).unwrap_err();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].path, format!("uncertainty.assumed_exact[{at}]"));
+        assert!(issues[0].message.contains(message), "{issues:?}");
+    }
+    // A camera model without distortion has no `k3`.
+    rejects(
+        "uncertainty.assumed_exact[0]",
+        "`wrist_camera.k3` is not a parameter",
+        |d| {
+            d["uncertainty"]["assumed_exact"] = json!(["wrist_camera.k3"]);
+            d["scene"]["cameras"][0]["params"]["distortion"] = json!({"type": "none"});
+        },
+    );
+}
+
+/// The simulator knows the truth, so it refuses a cell that calls a wrong value exact.
+#[test]
+fn a_parameter_taken_as_exact_may_not_deviate() {
+    let run = |names: &[&str]| {
+        let cell = bench_after(|spec| {
+            spec.uncertainty.assumed_exact = names.iter().map(|&n| n.to_owned()).collect();
+        });
+        Workcell::from_cell(&cell, &every_deviation()).map(|_| ())
+    };
+    run(&["wrist_stereo.right.fx"]).unwrap();
+    let error = run(&["wrist_stereo.right.pose.tx"]).unwrap_err();
+    assert!(
+        error.to_string().contains("wrist_stereo.right.pose.tx"),
+        "{error}"
+    );
+}
+
 /// A block for something that the cell does not have describes nothing.
 #[test]
 fn an_uncertainty_without_its_item_is_rejected() {
@@ -1167,6 +1237,7 @@ fn the_built_in_cell_states_its_uncertainties() {
         wrist_stereo: pair,
         external_stereo: pair,
         laser_plane: Some(None),
+        assumed_exact: Vec::new(),
     };
     assert_eq!(Cell::ur5e_bench().spec().uncertainty, expected);
 }
@@ -2052,6 +2123,29 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
     ] {
         assert_eq!(used, sigma(at), "{at}");
     }
+
+    // The same sigmas by the name of each parameter, in rad, m and px.
+    let errors = assumed.calibration_covariance.as_ref().unwrap();
+    assert_eq!(errors.labels().len(), 2 * 10);
+    for (i, label) in errors.labels().iter().enumerate() {
+        let (camera, parameter) = label.split_once('.').unwrap();
+        let (field, unit) = match parameter {
+            "pose.rx" | "pose.ry" | "pose.rz" => {
+                ("rotation_sigma_deg", std::f64::consts::PI / 180.0)
+            }
+            "pose.tx" | "pose.ty" | "pose.tz" => ("position_sigma_mm", 1e-3),
+            "fx" | "fy" => ("focal_sigma_px", 1.0),
+            "cx" | "cy" => ("principal_sigma_px", 1.0),
+            other => panic!("no sigma for {other}"),
+        };
+        let expected = sigma(&format!("{camera}/{field}")) * unit;
+        assert_relative_eq!(errors.matrix()[i][i].sqrt(), expected, max_relative = 1e-12);
+    }
+    assert_eq!(
+        json!(errors.assumed_exact()),
+        d["uncertainty"]["assumed_exact"]
+    );
+    assert_eq!(assumed.robot_uncertainty, None);
 
     // What the renderer draws.
     let context = workcell.render_context();
