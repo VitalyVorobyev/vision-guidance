@@ -163,7 +163,7 @@ Results are published after step 4 only.
 ## Consequences
 
 - The exit of M8 can claim agreement within the range of N1 and N2, with ideal timing and with latency and lag.
-- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) needs room for a labelled matrix, including external camera and laser plane, and for joint noise.
+- The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) states single sigmas and the joint noise. It still needs room for a labelled matrix, including external camera and laser plane.
 - A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
 - **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 7.7 today (one run) and about 20 after step 4 (estimated for this error in random directions, with the camera distances of the other two parts), because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
 - **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten dome trials, where 6 is expected. For the dome the declared frame noise is too large; other parts were not tried.
