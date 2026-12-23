@@ -1507,6 +1507,7 @@ fn a_problem_in_a_file_is_reported_with_the_file() {
         error.contains("scene.robots[0].manifest: cannot read"),
         "{error}"
     );
+    assert!(error.contains("scripts/fetch_robot.py"), "{error}");
 }
 
 /// A cell without an item has none: the simulation refuses it by name and invents nothing.

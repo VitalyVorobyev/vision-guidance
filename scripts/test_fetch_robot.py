@@ -1,10 +1,11 @@
 """Tests of fetch_robot.py."""
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from fetch_robot import FILES, fetch, robots_folder
+from fetch_robot import FILES, fetch, output, robots_folder
 
 
 class FetchRobot(unittest.TestCase):
@@ -23,6 +24,13 @@ class FetchRobot(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in target.iterdir()), sorted(FILES))
             with self.assertRaisesRegex(SystemExit, "it has arm"):
                 fetch(robots, "leg", assets)
+
+    def test_a_failing_command_ends_with_its_message_and_one_sentence(self):
+        fails = [sys.executable, "-c", "import sys; sys.exit('no lock file')"]
+        with self.assertRaisesRegex(SystemExit, "(?s)^no lock file\n.*nothing was copied$"):
+            output(fails)
+        with self.assertRaisesRegex(SystemExit, "`no-such-cargo` was not found"):
+            output(["no-such-cargo"])
 
 
 if __name__ == "__main__":

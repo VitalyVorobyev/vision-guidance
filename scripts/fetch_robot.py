@@ -40,12 +40,22 @@ def fetch(robots: Path, robot: str, assets: Path) -> Path:
     return target
 
 
+def output(command: list[str]) -> str:
+    """What `command` prints; its own message and one sentence if it fails."""
+    try:
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        raise SystemExit(f"`{command[0]}` was not found, and it knows where etendue is") from None
+    if done.returncode != 0:
+        raise SystemExit(f"{done.stderr}`{' '.join(command)}` failed, so nothing was copied")
+    return done.stdout
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     command = ["cargo", "metadata", "--locked", "--format-version", "1"]
-    out = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    print(fetch(robots_folder(json.loads(out)), sys.argv[1], ROOT / "assets/robots"))
+    print(fetch(robots_folder(json.loads(output(command))), sys.argv[1], ROOT / "assets/robots"))
 
 
 if __name__ == "__main__":
