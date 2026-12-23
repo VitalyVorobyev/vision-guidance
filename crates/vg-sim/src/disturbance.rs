@@ -605,7 +605,8 @@ pub struct LaserCalibrationMismatch {
 
 impl LaserCalibrationMismatch {
     /// Apply laser plane mismatch (and optionally grazing geometry) to `cal`. A cell without a
-    /// laser plane is returned unchanged.
+    /// laser plane is returned unchanged. The result can lie behind the camera, which
+    /// [`Workcell::from_cell`](crate::Workcell::from_cell) refuses.
     #[must_use]
     pub fn apply_to_set(&self, base: &CalibrationSet) -> CalibrationSet {
         let mut out = base.clone();
@@ -629,8 +630,7 @@ impl LaserCalibrationMismatch {
         let n_rot = (rot * n_orig).normalize();
         out.laser_plane = Some(vg_core::LaserPlaneCalibration {
             normal_cam: [n_rot.x, n_rot.y, n_rot.z],
-            // A large deviation stops 20 mm from the camera, a closer sheet stays where it is.
-            offset_m: (plane.offset_m + mm_to_m(self.offset_mm)).max(plane.offset_m.min(0.02)),
+            offset_m: plane.offset_m + mm_to_m(self.offset_mm),
         });
         out
     }

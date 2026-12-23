@@ -11,7 +11,7 @@ use etendue_kinematics::RobotModel;
 use etendue_scene::{FrameGraph, FrameRef, SceneSpec};
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_core::{AssumedCalibration, CalibrationSet, CameraCalibration, TrueCalibration};
+use vg_core::{AssumedCalibration, CalibrationSet, CameraCalibration, TrueCalibration, m_to_mm};
 
 use crate::appearance::CellAppearance;
 use crate::cell::{Cell, StereoRole, true_scene};
@@ -20,7 +20,7 @@ use crate::disturbance::{
 };
 use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
-use crate::raster::{MAX_IMAGE_PIXELS, image_fits};
+use crate::raster::{MAX_CELL_PIXELS, pixels};
 
 /// The bundled UR5e robot manifest (`assets/robots/ur5e/robot.json`) the kinematic model is
 /// built from. Its `visuals` name the per-link meshes (`meshes/<link>.glb`, link frame) that
@@ -124,6 +124,36 @@ pub struct CellDeviations {
     pub stereo: StereoCalibrationMismatch,
 }
 
+impl CellDeviations {
+    fn check_finite(&self) -> Result<()> {
+        for (name, group) in [
+            ("calibration_mismatch", serde_json::to_value(self.cameras)?),
+            ("laser_mismatch", serde_json::to_value(self.laser)?),
+            ("stereo_mismatch", serde_json::to_value(self.stereo)?),
+        ] {
+            // JSON writes a number that is not finite as `null`.
+            for (field, value) in group.as_object().into_iter().flatten() {
+                let list = value.as_array().into_iter().flatten().enumerate();
+                let bad = list
+                    .filter(|(_, v)| v.is_null())
+                    .map(|(i, _)| format!("[{i}]"));
+                let bad = value
+                    .is_null()
+                    .then(String::new)
+                    .into_iter()
+                    .chain(bad)
+                    .next();
+                if let Some(index) = bad {
+                    return Err(SimError::InvalidConfig(format!(
+                        "{name}.{field}{index} must be a finite number"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Workcell {
     /// The simulated cell of `cell`: perception and control get its calibration as the assumed
     /// one, and `deviations` move the true sensors away from it.
@@ -131,7 +161,8 @@ impl Workcell {
     /// # Errors
     /// - [`SimError::MissingRole`] when the cell lacks a wrist camera, an external camera or a
     ///   laser plane;
-    /// - [`SimError::InvalidConfig`] for `force_grazing_incidence`, which changes the assumed
+    /// - [`SimError::InvalidConfig`] for a deviation that is not finite or that puts the laser
+    ///   plane behind the camera, and for `force_grazing_incidence`, which changes the assumed
     ///   calibration and is therefore another cell, not a deviation.
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         if deviations.laser.force_grazing_incidence {
@@ -140,10 +171,21 @@ impl Workcell {
                     .to_owned(),
             ));
         }
+        deviations.check_finite()?;
         let assumed = cell.assumed_calibration()?;
         let truth = deviations.cameras.apply_to_true(&assumed);
         let truth = deviations.laser.apply_to_set(&truth);
         let truth = deviations.stereo.apply_to_true(&truth);
+        if let (Some(told), Some(real)) = (assumed.laser_plane, truth.laser_plane)
+            && real.offset_m <= 0.0
+        {
+            return Err(SimError::InvalidConfig(format!(
+                "laser_mismatch.offset_mm = {} puts the true laser plane behind the camera: the \
+                 cell's plane is {} mm in front of it",
+                deviations.laser.offset_mm,
+                m_to_mm(told.offset_m)
+            )));
+        }
         Self::assemble(cell.clone(), assumed, truth)
     }
 
@@ -223,7 +265,8 @@ impl Workcell {
     }
 
     /// [`Self::new_with_calibration`] with the external camera of the built-in cell replaced by
-    /// `external` ([`Cell::with_external_camera`]). The external stereo pair stays.
+    /// `external` ([`Cell::with_external_camera`]). Everything else stays: no other item of a
+    /// cell may hang on a camera.
     ///
     /// # Errors
     /// As [`Self::from_cell`], and when `external` is not a valid camera.
@@ -237,17 +280,18 @@ impl Workcell {
         if let Some(external) = external {
             cell = cell.with_external_camera(external)?;
         }
-        if laser_mismatch.force_grazing_incidence {
-            // Another laser mounting, known to the controller as well.
-            let assumed = laser_mismatch.apply_to_set(&cell.assumed_calibration()?);
-            let truth = stereo_mismatch.apply_to_true(&mismatch.apply_to_true(&assumed));
-            return Self::assemble(cell, assumed, truth);
-        }
         let deviations = CellDeviations {
             cameras: *mismatch,
             laser: *laser_mismatch,
             stereo: *stereo_mismatch,
         };
+        if laser_mismatch.force_grazing_incidence {
+            deviations.check_finite()?;
+            // Another laser mounting, known to the controller as well.
+            let assumed = laser_mismatch.apply_to_set(&cell.assumed_calibration()?);
+            let truth = stereo_mismatch.apply_to_true(&mismatch.apply_to_true(&assumed));
+            return Self::assemble(cell, assumed, truth);
+        }
         Self::from_cell(&cell, &deviations)
     }
 
@@ -268,12 +312,15 @@ impl Workcell {
     /// scenarios that need a finer wrist camera (G7 object tracking runs at 640×480).
     ///
     /// # Errors
-    /// Returns an error unless `factor` is positive and the scaled resolution is whole and
-    /// within [`MAX_IMAGE_PIXELS`].
+    /// Returns an error unless `factor` is positive, the scaled resolution is whole and all
+    /// cameras together stay within [`MAX_CELL_PIXELS`].
     pub fn with_eye_in_hand_scale(mut self, factor: f64) -> Result<Self> {
         if (factor - 1.0).abs() < 1e-12 {
             return Ok(self);
         }
+        let own = pixels(self.assumed_cal.inner().eye_in_hand.resolution);
+        let cameras = &self.scene.cameras;
+        let others = cameras.iter().map(|c| pixels(c.resolution)).sum::<u64>() - own;
         let scale = |cal: &mut CameraCalibration| -> Result<()> {
             let res = cal.resolution.map(|r| f64::from(r) * factor);
             if factor.is_nan()
@@ -286,11 +333,11 @@ impl Workcell {
             }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let resolution = res.map(|r| r.round() as u32);
-            if !image_fits(resolution) {
+            if others.saturating_add(pixels(resolution)) > MAX_CELL_PIXELS {
                 let [w, h] = resolution;
                 return Err(SimError::InvalidConfig(format!(
-                    "eye-in-hand scale {factor} gives {w} x {h} pixels, more than \
-                     {MAX_IMAGE_PIXELS} pixels"
+                    "eye-in-hand scale {factor} gives {w} x {h} pixels; all cameras together \
+                     must have at most {MAX_CELL_PIXELS} pixels"
                 )));
             }
             cal.resolution = resolution;

@@ -47,7 +47,7 @@ pub use photometric::{
     render_planar_image_photometric_with_diagnostics,
 };
 pub use raster::{
-    GlareSpot, MAX_IMAGE_PIXELS, MAX_SUPERSAMPLE, RayCache, RenderConfig, Shading,
+    GlareSpot, MAX_CELL_PIXELS, MAX_SUPERSAMPLE, RayCache, RenderConfig, Shading,
     render_planar_image, render_planar_image_with_occluders, subpixel_offset,
 };
 pub use shapes::{PartRenderStyle, PlanarShape, SceneShapeSpec, ShapeOutline};
