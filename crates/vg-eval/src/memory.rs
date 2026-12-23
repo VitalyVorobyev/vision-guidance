@@ -104,6 +104,7 @@ mod tests {
                     let mut k = LoopKernel::new(
                         &cfg,
                         &cell,
+                        crate::run_files::RunFiles::default(),
                         vg_core::DeterministicRng::new(1),
                         cell.home_q().to_vec(),
                         crate::wall_clock::WallClock::start(),

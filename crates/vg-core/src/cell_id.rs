@@ -1,4 +1,4 @@
-//! Which cell a run was made in.
+//! Which cell a run was made in, and what its files held.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,25 @@ pub struct CellId {
     /// is left out or written with its default. The link meshes are not part of the hash. It is
     /// no protection against a file that was changed on purpose.
     pub content_hash: String,
+}
+
+/// What a file held that a run read besides its configuration and its cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileContent {
+    /// Slug of a local workpiece, or the path of a file as the configuration has it.
+    pub name: String,
+    /// [`content_hash`] of the bytes that the run read. For a workpiece they are those of its
+    /// `model.json`: the display mesh changes only the picture.
+    pub content_hash: String,
+}
+
+/// [`fnv1a64`] of the bytes of a file, 16 hexadecimal digits.
+///
+/// It finds a file that was changed by accident or by further work. It does not protect against
+/// a deliberate change: another content with the same hash is easy to make.
+#[must_use]
+pub fn content_hash(bytes: &[u8]) -> String {
+    format!("{:016x}", fnv1a64(bytes))
 }
 
 /// 64-bit FNV-1a hash.

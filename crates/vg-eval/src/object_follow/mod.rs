@@ -33,6 +33,7 @@ use crate::object_scene::{
     LOOP_SALT, PlacedDistractor, SceneLayout, SceneRunReport, SceneSpec, object_scene_layout,
     placed_distractors,
 };
+use crate::run_files::RunFiles;
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::{LoopKernel, ObsChannel, run_loop};
 use crate::static_camera::{
@@ -424,6 +425,7 @@ pub fn run_object_follow_with(
         .validate(&spec.platform)
         .map_err(|e| anyhow::anyhow!("object motion: {e}"))?;
     let run_clock = WallClock::start();
+    let files = RunFiles::of(cfg, Some(workpieces))?;
     let cell = scenario_workcell(cell, cfg)?;
     let layout = object_scene_layout(cfg)?;
     let distractors = match &layout {
@@ -433,7 +435,7 @@ pub fn run_object_follow_with(
     let mode = ObjectFollowMode::new(cfg, spec, &cell, motion, model, layout, distractors)?;
     let q0 = mode.initial_q(&cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed).fork(LOOP_SALT);
-    let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
+    let kernel = LoopKernel::new(cfg, &cell, files, rng, q0, run_clock);
     run_loop(kernel, mode, frame_sink, opts.step_sink)
 }
 

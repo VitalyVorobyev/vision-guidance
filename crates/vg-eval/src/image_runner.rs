@@ -36,6 +36,7 @@ use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
 use crate::metrics::{compute_2d_nees, summarize_scenario};
+use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig, ShapePreset};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
@@ -282,11 +283,12 @@ pub(crate) fn run_image_scenario(
 ) -> Result<ExperimentLog> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
+    let files = RunFiles::of(cfg, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let mut rng = DeterministicRng::new(cfg.seed);
-    let (mode, q0) = ImageMode::new(cfg, &cell, &mut rng)?;
+    let (mode, q0) = ImageMode::new(cfg, &cell, &files, &mut rng)?;
     run_loop(
-        LoopKernel::new(cfg, &cell, rng, q0, run_clock),
+        LoopKernel::new(cfg, &cell, files, rng, q0, run_clock),
         mode,
         frame_sink,
         opts.step_sink,
@@ -343,6 +345,7 @@ fn plane_path_waypoints(
 fn acquire_path(
     cfg: &ScenarioConfig,
     cell: &Workcell,
+    files: &RunFiles,
     caches: &ImageCaches,
     initial_world_se3_obj: &Isometry3<f64>,
     scene_shape: &SceneShapeSpec,
@@ -468,6 +471,7 @@ fn acquire_path(
 
     let acq = acquire_external_contour_for_mode(
         &cfg.external_prior_mode,
+        files,
         &ext_img,
         assumed,
         &assumed_ext_cam,
@@ -672,6 +676,7 @@ impl ImageMode {
     fn new(
         cfg: &ScenarioConfig,
         cell: &Workcell,
+        files: &RunFiles,
         rng: &mut DeterministicRng,
     ) -> Result<(Self, Vec<f64>)> {
         let part_plane = cfg.table_se3_part_plane();
@@ -683,6 +688,7 @@ impl ImageMode {
         let acq = acquire_path(
             cfg,
             cell,
+            files,
             &caches,
             &initial_world_se3_obj,
             &scene_shape,

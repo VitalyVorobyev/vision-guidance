@@ -18,10 +18,11 @@ use vg_sim::{
     project_target_points_with_calib,
 };
 
-use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions, StepSink};
+use crate::frame_sink::{CancelFlag, EihFrameSink, RunOptions};
 use crate::laser_runner::{initial_wrist_camera_pose, panel_base_delta_iso, surface_for_scenario};
 use crate::metrics::{SweepPoint, compute_2d_nees, summarize_scenario};
 use crate::pose_reach::sample_draw;
+use crate::run_files::RunFiles;
 use crate::scenarios::{ControllerMode, ScenarioConfig};
 use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
@@ -272,24 +273,25 @@ pub fn run_scenario_with(
             Ok(crate::object_follow::run_object_follow_with(cell, cfg, opts)?.log)
         }
         RunnerKind::Image => crate::image_runner::run_image_scenario(cell, cfg, opts),
-        RunnerKind::Analytical => run_analytical_scenario(cell, cfg, opts.step_sink),
+        RunnerKind::Analytical => run_analytical_scenario(cell, cfg, opts),
     }
 }
 
 fn run_analytical_scenario(
     cell: &Cell,
     cfg: &ScenarioConfig,
-    step_sink: Option<&mut dyn StepSink>,
+    opts: RunOptions<'_>,
 ) -> Result<ExperimentLog> {
     let run_clock = WallClock::start();
+    let files = RunFiles::of(cfg, opts.workpieces)?;
     let cell = scenario_workcell(cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mode, q0) = AnalyticalMode::new(cfg, &cell)?;
     run_loop(
-        LoopKernel::new(cfg, &cell, rng, q0, run_clock),
+        LoopKernel::new(cfg, &cell, files, rng, q0, run_clock),
         mode,
         None,
-        step_sink,
+        opts.step_sink,
     )
 }
 

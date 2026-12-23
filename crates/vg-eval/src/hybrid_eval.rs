@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use nalgebra::Point3;
 use serde::{Deserialize, Serialize};
 use vg_core::frames::{m_to_mm, mm_to_m};
@@ -24,7 +24,7 @@ use vg_sim::{Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, render_p
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
-use crate::install::resolve_prior_path;
+use crate::run_files::RunFiles;
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
 use crate::workcell::scenario_workcell;
 use crate::{RunOptions, compare_logs, run_scenario_with};
@@ -202,6 +202,7 @@ fn offset_curve_to_curve(off: &vision_metrology::curve::OffsetCurve) -> Result<C
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn acquire_external_contour_for_mode(
     mode: &ExternalPriorMode,
+    files: &RunFiles,
     ext_img: &Image<u8>,
     assumed: &AssumedCalibration,
     assumed_ext_cam: &nalgebra::Isometry3<f64>,
@@ -283,8 +284,8 @@ pub(crate) fn acquire_external_contour_for_mode(
             })
         }
         ExternalPriorMode::FrozenJsonPrior { path } => {
-            let resolved = resolve_prior_path(path);
-            let provider = JsonFilePriorProvider::from_path(&resolved)?;
+            let provider = JsonFilePriorProvider::from_json_str(files.text(path)?)
+                .with_context(|| format!("file `{path}`"))?;
             let prior = provider.propose(ext_img, &TaskPrompt::default())?;
             acquire_from_proposal(ext_img, assumed, assumed_ext_cam, &prior, offset_mm)
         }
@@ -650,6 +651,7 @@ pub fn extract_external_overlay_for_run(
     } else {
         let acq = acquire_external_contour_for_mode(
             &cfg.external_prior_mode,
+            &RunFiles::of(cfg, None)?,
             &ext_img,
             cell.assumed_calibration(),
             &assumed_ext_cam,
