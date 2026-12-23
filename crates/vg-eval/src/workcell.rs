@@ -1,13 +1,14 @@
 //! The simulated cell that a scenario runs in.
 
 use anyhow::{Context, Result};
+use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
 use vg_sim::{Cell, CellDeviations, Shading, Workcell};
 
 use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
 use crate::runner::{RunnerKind, runner_kind};
-use crate::scenarios::{LaserSensorMode, ScenarioConfig};
+use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
 
 /// `cell` as the runners simulate it for `cfg`: with the scenario's calibration errors and, for
 /// object following, its static camera and the resolution of its wrist camera. Whoever draws or
@@ -41,7 +42,8 @@ pub fn scenario_workcell(cell: &Cell, cfg: &ScenarioConfig) -> Result<Workcell> 
     Ok(workcell.with_eye_in_hand_scale(scale)?)
 }
 
-/// Fields that `cell` states and a run of `cfg` in it does not use.
+/// Fields that `cell` states and a run of `cfg` in it does not use. A field of a camera or a rig
+/// is named by its role, such as `roles.wrist_camera.resolution`.
 fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
     let spec = cell.spec();
     let kind = runner_kind(cfg);
@@ -65,13 +67,38 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
             && kind != RunnerKind::ObjectFollow
             && [mode, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
     };
-    let ceiling = [StereoRigMode::CeilingStereo, StereoRigMode::DualStereo];
-    let ceiling_laser = cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided
-        && ceiling.contains(&cfg.stereo_rig)
-        && overhead;
+    let ceiling_laser = overhead && overhead_uses_the_pair(cfg);
+    let open_loop = cfg.id == ScenarioId::E1ExternalLineOpenLoop;
+    // The trackers of the workpiece's edge state their uncertainty from all sigmas, the laser
+    // tracker from some, and nothing else does.
+    let edge = kind == RunnerKind::Image && !open_loop
+        || kind == RunnerKind::Analytical && cfg.controller.guidance_law().is_none();
+    let laser = kind == RunnerKind::Laser;
+    let image = kind == RunnerKind::Image;
+    let ceiling = pair(StereoRigMode::CeilingStereo);
+    let any_pair = pair(StereoRigMode::WristStereo) || ceiling;
+    // The wrist camera takes no image in these runs; its pose still counts.
+    let blind = image && (open_loop || pair(StereoRigMode::WristStereo)) || static_camera;
+    let law = match (&cfg.pose_reach, kind) {
+        (Some(reach), RunnerKind::PoseReach) => Some(reach.law),
+        (_, RunnerKind::Analytical) => cfg.controller.guidance_law(),
+        _ => None,
+    };
     let (roles, lit) = (&spec.roles, rendered && !flat);
     [
         ("pedestal_size_m", false),
+        ("uncertainty", edge || laser || any_pair),
+        // Only the covariance of the whole calibration uses it, and no run asks for that.
+        (
+            "uncertainty.assumed_exact",
+            spec.uncertainty.assumed_exact.is_empty(),
+        ),
+        ("uncertainty.table", edge),
+        ("uncertainty.wrist_camera", edge || laser),
+        ("uncertainty.wrist_camera.focal_sigma_px", edge && image),
+        ("uncertainty.wrist_camera.principal_sigma_px", edge && image),
+        // The simulator has one value for the lenses of both cameras, that of the wrist camera.
+        ("uncertainty.external_camera", false),
         // Only in a diagnostic of the stereo trackers that no run records.
         (
             "uncertainty.wrist_stereo",
@@ -81,15 +108,12 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
             "uncertainty.external_stereo",
             spec.uncertainty.external_stereo.is_none(),
         ),
-        ("floor_z_m", lit),
         ("table_size_m", lit),
         ("appearance", lit),
         ("arm_capsules", arm || spec.arm_capsules.is_empty()),
         (
             "roles.external_camera",
-            kind == RunnerKind::Image
-                || overhead && !ceiling_laser
-                || roles.external_camera.is_none(),
+            image || overhead && !ceiling_laser || roles.external_camera.is_none(),
         ),
         (
             "roles.wrist_stereo",
@@ -97,16 +121,54 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
         ),
         (
             "roles.external_stereo",
-            pair(StereoRigMode::CeilingStereo) || ceiling_laser || roles.external_stereo.is_none(),
+            ceiling || ceiling_laser || roles.external_stereo.is_none(),
         ),
+        ("laser_plane", laser || spec.laser_plane.is_none()),
+        // The panel of a laser run lies along the axes of the world.
         (
-            "laser_plane",
-            kind == RunnerKind::Laser || spec.laser_plane.is_none(),
+            "roles.table.parent_se3_self.rotation",
+            !laser || overhead && !ceiling_laser,
         ),
+        ("roles.wrist_camera.params", !blind),
+        ("roles.wrist_camera.resolution", !blind),
+        (
+            "roles.wrist_camera.params.distortion.iters",
+            matches!(
+                law,
+                Some(GuidanceLawKind::Ibvs | GuidanceLawKind::Hybrid25d)
+            ) || kind == RunnerKind::PoseReach && any_pair
+                || cfg
+                    .object_follow
+                    .as_ref()
+                    .is_some_and(|f| f.scene.is_some()),
+        ),
+        // The external pair takes its place, but it still renders, and the noise of its pixels
+        // comes from the same random sequence.
+        ("roles.external_camera.params", !(image && ceiling)),
+        ("roles.external_camera.parent_se3_self", !(image && ceiling)),
+        ("roles.external_camera.params.distortion.iters", false),
+        ("floor_z_m", false),
+        ("appearance.floor_albedo", false),
     ]
     .into_iter()
     .filter_map(|(field, used)| (!used).then_some(field))
-    .collect()
+    .fold(Vec::new(), |mut named: Vec<&str>, field| {
+        let within = |outer: &&str| {
+            field
+                .strip_prefix(outer)
+                .is_some_and(|f| f.starts_with('.'))
+        };
+        if !named.iter().any(within) {
+            named.push(field);
+        }
+        named
+    })
+}
+
+/// Whether the overhead view of a laser run comes from the external stereo pair.
+fn overhead_uses_the_pair(cfg: &ScenarioConfig) -> bool {
+    cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided
+        && [StereoRigMode::CeilingStereo, StereoRigMode::DualStereo].contains(&cfg.stereo_rig)
 }
 
 /// What a user should know about a run of `cfg` in `cell`: one line with the values that it does
@@ -114,6 +176,16 @@ fn unused_fields(cell: &Cell, cfg: &ScenarioConfig) -> Vec<&'static str> {
 #[must_use]
 pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
     let mut unused = unused_fields(cell, cfg).join(", ");
+    unused += " (the floor shows only if a camera sees past the table)";
+    let static_camera = cfg.object_follow.as_ref();
+    if static_camera.is_some_and(|f| f.static_camera.is_some()) {
+        unused += "; the uncertainty of the static camera is ext_sigma_mm and ext_sigma_deg of \
+                   the scenario";
+    }
+    if runner_kind(cfg) == RunnerKind::Laser && overhead_uses_the_pair(cfg) {
+        unused += "; the overhead view assumes 0.25 px of noise, not \
+                   uncertainty.pixel_noise_floor_px";
+    }
     let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
     if given > joints {
         unused += &format!(
