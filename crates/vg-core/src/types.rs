@@ -1272,6 +1272,17 @@ pub struct RunSummary {
     /// Time until the tool was first at height (s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_approach_s: Option<f64>,
+    /// Cross-track RMS (mm) over the last 0.3 s before the scenario takes the observation away. Only
+    /// for runs that have to stop because of that, as the next two fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_track_before_event_mm: Option<f64>,
+    /// Yaw RMS (deg) over the same time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_before_event_deg: Option<f64>,
+    /// Not limited: length of the way that the tool moved after the observation was taken away
+    /// (mm). Absent when the controller did not stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_travel_mm: Option<f64>,
     /// Not scored: how far the tool would miss a goal given in coordinates of the part (mm),
     /// at the process point: on the declared optical axis, as far from the camera as the part's
     /// origin is at the goal. Only for runs whose goal is a camera pose; they score the camera, and
@@ -1573,6 +1584,9 @@ mod tests {
                 final_standoff_mm: None,
                 height_approach_mm: None,
                 height_approach_s: None,
+                cross_track_before_event_mm: None,
+                yaw_before_event_deg: None,
+                stop_travel_mm: None,
                 tool_miss_if_goal_from_part_mm: None,
                 tool_miss_if_goal_from_part_deg: None,
                 settling_time_s: Some(0.01),

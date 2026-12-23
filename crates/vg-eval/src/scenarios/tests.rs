@@ -510,6 +510,35 @@ fn only_a_laser_configuration_without_a_normal_limit_has_a_note() {
     assert_eq!(cfg.notes(), Vec::<String>::new());
 }
 
+/// A preset without a limit on the error of the body that it scores can pass with the tool far
+/// from its path. It has the limit or says in the catalogue why not, never both.
+#[test]
+fn every_preset_limits_the_scored_error_or_says_why_not() {
+    for id in SCENARIOS.iter().map(|spec| spec.id) {
+        let mut cfg = ScenarioConfig::preset(id);
+        let why = super::catalog::why_no_error_limit(id);
+        assert_eq!(
+            cfg.limits_the_scored_error(),
+            why.is_none(),
+            "{}: limit or statement, not both",
+            id.slug()
+        );
+        // The check finds a limit that is missing.
+        cfg.gate = AcceptanceGate::NONE;
+        if let Some(follow) = &mut cfg.object_follow {
+            follow.gates.max_follow_rms_mm = None;
+            if let Some(camera) = &mut follow.static_camera {
+                camera.gates.max_final_tool_mm = None;
+                if !camera.guide {
+                    camera.gates.max_object_pos_mm = None;
+                }
+            }
+        }
+        assert!(!cfg.limits_the_scored_error(), "{}", id.slug());
+    }
+}
+
+/// A scenario that takes the view away from a run that has to stop judges the path before that.
 #[test]
 fn every_preset_that_stops_names_the_reason() {
     let stops: Vec<_> = SCENARIOS
@@ -526,6 +555,12 @@ fn every_preset_that_stops_names_the_reason() {
             StopCause::ObservationLost
         };
         assert_eq!(cfg.gate.expect_stopped, Some(expected), "{}", id.slug());
+        assert_eq!(
+            cfg.observation_ends_s().is_some(),
+            cfg.gate.max_cross_track_before_event_mm.is_some(),
+            "{}",
+            id.slug()
+        );
     }
 }
 

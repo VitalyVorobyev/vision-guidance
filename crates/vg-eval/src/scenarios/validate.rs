@@ -441,6 +441,11 @@ pub(crate) fn gate_errors(gate: &AcceptanceGate) -> Vec<String> {
         ("max_normal_rms_deg", gate.max_normal_rms_deg),
         ("max_standoff_rms_mm", gate.max_standoff_rms_mm),
         ("max_final_standoff_mm", gate.max_final_standoff_mm),
+        (
+            "max_cross_track_before_event_mm",
+            gate.max_cross_track_before_event_mm,
+        ),
+        ("max_yaw_before_event_deg", gate.max_yaw_before_event_deg),
     ] {
         if val.is_some_and(|v| !v.is_finite() || v <= 0.0) {
             errors.push(format!("gate.{name} must be finite and > 0"));

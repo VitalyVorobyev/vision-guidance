@@ -141,6 +141,21 @@ fn e0_dropout_triggers_hold_and_prolonged_loss_latches_stop() {
     assert!(last.command.joint_vel_rad_s.iter().all(|&v| v == 0.0));
 }
 
+/// A correct stop does not make up for a tool that was beside its path before the frames were lost.
+#[test]
+fn a_stop_after_a_wrong_path_fails() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
+    cfg.calibration_mismatch.eih_dy_mm = 3.0;
+    let summary = run_scenario(&cfg).unwrap().summary;
+    let [reason] = &summary.failure_reasons[..] else {
+        panic!("{:?}", summary.failure_reasons)
+    };
+    assert!(
+        reason.starts_with("cross_track_before_event_mm") && reason.ends_with("> gate 1.600"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn e0_calibration_mismatch_produces_measurable_bias() {
     let log = run_scenario(&ScenarioConfig::preset(ScenarioId::E0CalibrationMismatch)).unwrap();

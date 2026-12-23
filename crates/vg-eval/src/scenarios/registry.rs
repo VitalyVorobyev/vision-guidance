@@ -653,7 +653,6 @@ pub static SCENARIOS: &[ScenarioSpec] = &[
         extra_criteria: &[
             "Measured object pose within 1 mm / 0.5° of the truth at the last visible frame",
             "The part is hidden by the robot at the end (scored on truth)",
-            "Final tool error reported, not gated: it carries the uncorrected joint error",
         ],
         preset: g8::static_guide_joint_error,
     },

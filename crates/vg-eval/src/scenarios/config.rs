@@ -134,6 +134,10 @@ impl ControllerMode {
     }
 }
 
+/// Length of the time before the observation is taken away over which a run that has to stop is
+/// judged (s).
+pub const BEFORE_EVENT_S: f64 = 0.3;
+
 /// Reads [`AcceptanceGate::expect_stopped`]. Files from before the reason was named have `false`,
 /// which still means no stop, or `true`, which accepted every reason.
 fn expected_stop<'de, D: Deserializer<'de>>(de: D) -> Result<Option<StopCause>, D::Error> {
@@ -186,6 +190,13 @@ pub struct AcceptanceGate {
         deserialize_with = "expected_stop"
     )]
     pub expect_stopped: Option<StopCause>,
+    /// Maximum cross-track RMS (mm) over the last [`BEFORE_EVENT_S`] before the scenario takes the
+    /// observation away. A run that has to stop is judged up to that event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cross_track_before_event_mm: Option<f64>,
+    /// Maximum yaw RMS (deg) over the same time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_yaw_before_event_deg: Option<f64>,
     /// Minimum fraction of the task path covered by the end of the run, so that a controller
     /// that stands still cannot pass on a small tracking error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,6 +227,8 @@ impl AcceptanceGate {
         max_final_standoff_mm: None,
         max_height_approach_frac: None,
         expect_stopped: None,
+        max_cross_track_before_event_mm: None,
+        max_yaw_before_event_deg: None,
         min_progress_frac: None,
         min_tracking_coverage_pct: None,
         min_watchdog_evaluated_frac: None,
@@ -268,6 +281,13 @@ impl AcceptanceGate {
         }
         if self.expect_calibration_fault {
             out.push("Watchdog reports a calibration fault that exists".to_owned());
+        }
+        let before = format!("in the last {BEFORE_EVENT_S} s before the observation is lost");
+        if let Some(v) = self.max_cross_track_before_event_mm {
+            out.push(format!("Cross-track RMS ≤ {} mm {before}", fmt_num(v)));
+        }
+        if let Some(v) = self.max_yaw_before_event_deg {
+            out.push(format!("Orientation RMS ≤ {}° {before}", fmt_num(v)));
         }
         if let Some(cause) = self.expect_stopped {
             out.push(format!(
@@ -481,6 +501,25 @@ impl ScenarioConfig {
             earliest_s,
             earliest_s + contour.safety.max_stale_s + predicted_s + self.dt_s,
         ])
+    }
+
+    /// Whether a limit of the gate covers the error of the body that the run scores.
+    #[must_use]
+    pub fn limits_the_scored_error(&self) -> bool {
+        let Some(follow) = &self.object_follow else {
+            return [
+                self.gate.max_cross_track_rms_mm,
+                self.gate.max_final_pos_mm,
+                self.gate.max_cross_track_before_event_mm,
+            ]
+            .iter()
+            .any(Option::is_some);
+        };
+        match &follow.static_camera {
+            None => follow.gates.max_follow_rms_mm.is_some(),
+            Some(camera) if camera.guide => camera.gates.max_final_tool_mm.is_some(),
+            Some(camera) => camera.gates.max_object_pos_mm.is_some(),
+        }
     }
 
     /// Construct the canonical default configuration for `id` (its registry preset).

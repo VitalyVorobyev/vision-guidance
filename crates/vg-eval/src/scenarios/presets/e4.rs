@@ -71,6 +71,9 @@ pub(crate) fn occlusion_hold_stop() -> ScenarioConfig {
         render_occlusion_window: Some((0.8, 2.5)),
         gate: AcceptanceGate {
             expect_stopped: Some(StopCause::ObservationLost),
+            // As `eye_in_hand_contour_follow`, the same task without the event.
+            max_cross_track_before_event_mm: Some(1.0),
+            max_yaw_before_event_deg: Some(3.5),
             // The run has to lose an edge that it followed. In the 0.8 s before the view is
             // blocked the tool covers 0.052 of the contour; this is about half of it, 10 mm.
             min_progress_frac: Some(0.025),
