@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use vg_core::{CellId, fnv1a64};
+use vg_eval::{InstallRoot, install_root};
 use vg_sim::{BUILT_IN_ROBOT_JSON, Cell};
 
 use crate::ROBOT_MESH_SETUP_COMMAND;
@@ -116,10 +117,21 @@ async fn on_a_blocking_thread<T: Send + 'static>(
         .map_err(ApiError::internal)
 }
 
+/// The same for the robot of the built-in cell, whose meshes a release has and a source checkout
+/// fetches.
+fn built_in_meshes_hint(root: &InstallRoot) -> String {
+    match root {
+        InstallRoot::Checkout(_) => format!("Run {ROBOT_MESH_SETUP_COMMAND} and reload."),
+        InstallRoot::Package(_) | InstallRoot::Missing(_) => {
+            "They come with the release: unpack it again and reload.".to_owned()
+        }
+    }
+}
+
 /// What to do when meshes of the robot of `cell` are missing or do not load.
 fn meshes_hint(state: &AppState, cell: &Cell) -> String {
     if cell.id() == state.cells.built_in().cell.id() {
-        format!("Run {ROBOT_MESH_SETUP_COMMAND} and reload.")
+        built_in_meshes_hint(install_root())
     } else if cell.robot_manifest().visuals.is_empty() {
         "The robot's manifest names none (`visuals`).".to_owned()
     } else {
@@ -229,4 +241,17 @@ pub(crate) async fn cell_texture_handler(
         png,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_is_not_told_to_run_a_script_that_it_does_not_have() {
+        let checkout = built_in_meshes_hint(&InstallRoot::Checkout("a".into()));
+        assert!(checkout.contains(ROBOT_MESH_SETUP_COMMAND));
+        let release = built_in_meshes_hint(&InstallRoot::Package("a".into()));
+        assert!(!release.contains("scripts/"), "{release}");
+    }
 }

@@ -826,7 +826,8 @@ impl Cell {
         let unread = |e: Unread| {
             let mut text = e.text;
             if e.missing {
-                text += "; scripts/fetch_robot.py copies the robots of etendue";
+                text += ". The files of the robot belong there; in a source checkout, \
+                         scripts/fetch_robot.py copies the robots of etendue";
             }
             issue(MANIFEST_FIELD, text)
         };
