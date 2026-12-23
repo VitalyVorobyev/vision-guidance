@@ -1,6 +1,7 @@
-//! Whether a calibration fault reported by a watchdog exists in the simulated cell.
+//! Whether a calibration fault reported by the laser watchdog or the stereo pitch check exists in
+//! the simulated cell.
 //!
-//! A watchdog claims that two sensors disagree in the image by more than its limit. The error of
+//! Such a check claims that two sensors disagree in the image by more than its limit. The error of
 //! the calibration is computed here in the image as well, without noise, from the true and the
 //! assumed calibration. Joint errors do not count: they are not errors of the calibration.
 
@@ -91,12 +92,13 @@ pub(crate) fn stripe_disagreement_px(
 }
 
 /// Largest shift (px) of a part point in the right eye between the true and the assumed stereo
-/// rig. `points_left_m` are points in the frame of the true left eye; those it sees count.
+/// rig, across the line on which the point moves with its depth. `points_left_m` are points in the
+/// frame of the true left eye; those it sees count.
 ///
-/// Every parameter of the rig moves the point, also vergence and baseline, which leave it on its
-/// epipolar line. Infinite if only one of the two rigs can project a point, `None` without a
+/// The shift along that line looks like another height of the part, and the pitch check does not
+/// claim to see it. Infinite if only one of the two rigs can project a point, `None` without a
 /// point.
-pub(crate) fn right_eye_shift_px(
+pub(crate) fn right_eye_shift_across_px(
     truth: &CalibrationSet,
     assumed: &CalibrationSet,
     points_left_m: impl Iterator<Item = Point3<f64>>,
@@ -108,8 +110,13 @@ pub(crate) fn right_eye_shift_px(
         .filter_map(|p| {
             let right =
                 |rig: &StereoRigCalibration| project_unbounded(&rig.right, &rig.left_se3_right, &p);
+            let deeper =
+                project_unbounded(&assumed_rig.right, &assumed_rig.left_se3_right, &(p * 1.01));
             match (right(true_rig), right(assumed_rig)) {
-                (Some(a), Some(b)) => Some((a - b).norm()),
+                (Some(a), Some(b)) => {
+                    let along = (deeper? - b).normalize();
+                    Some((a - b).perp(&along).abs())
+                }
                 (None, None) => None,
                 _ => Some(f64::INFINITY),
             }
@@ -208,11 +215,13 @@ mod tests {
         let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let base = cell.assumed_calibration().inner();
         let points = (-5..=5).map(|i| Point3::new(0.01 * f64::from(i), 0.01, 0.35));
-        right_eye_shift_px(&error.apply_to_true(base), base, points).unwrap()
+        right_eye_shift_across_px(&error.apply_to_true(base), base, points).unwrap()
     }
 
+    /// Pitch and roll move the part across the direction of depth. Vergence and baseline move it
+    /// along, so a pitch fault reported for them alone is a false alarm.
     #[test]
-    fn every_rig_error_moves_the_part_in_the_right_eye() {
+    fn only_pitch_and_roll_shift_the_part_across_the_depth_direction() {
         const EXACT: StereoCalibrationMismatch = StereoCalibrationMismatch {
             eih_baseline_mm: 0.0,
             eih_vergence_deg: 0.0,
@@ -223,36 +232,34 @@ mod tests {
             ext_pitch_deg: 0.0,
             ext_roll_deg: 0.0,
         };
-        let limit_px = vg_perception::StereoWatchdogConfig::default().epipolar_threshold_px;
-        let exact = shift_px(EXACT);
-        assert!(false_alarm(Some(exact), limit_px).is_some(), "{exact}");
-        for error in [
-            StereoCalibrationMismatch {
-                eih_vergence_deg: 5.0,
-                ..EXACT
-            },
-            StereoCalibrationMismatch {
-                eih_baseline_mm: 10.0,
-                ..EXACT
-            },
-            StereoCalibrationMismatch {
-                eih_pitch_deg: 15.0,
-                ..EXACT
-            },
-            StereoCalibrationMismatch {
-                eih_roll_deg: 2.0,
-                ..EXACT
-            },
-        ] {
+        let limit_px = 0.345;
+        let is_false = |error| {
             let px = shift_px(error);
-            println!("{error:?}: {px:.1} px");
-            assert_eq!(false_alarm(Some(px), limit_px), None, "{error:?}: {px}");
+            println!("{error:?}: {px:.3} px");
+            false_alarm(Some(px), limit_px).is_some()
+        };
+        assert!(is_false(EXACT));
+        for (pitch, roll, exists) in [
+            (0.01, 0.0, false),
+            (0.05, 0.0, true),
+            (-0.1, 0.0, true),
+            (15.0, 0.0, true),
+            (0.0, 2.0, true),
+        ] {
+            let error = StereoCalibrationMismatch {
+                eih_pitch_deg: pitch,
+                eih_roll_deg: roll,
+                ..EXACT
+            };
+            assert_eq!(is_false(error), !exists, "{error:?}");
         }
-        let small = shift_px(StereoCalibrationMismatch {
-            eih_vergence_deg: 0.01,
-            ..EXACT
-        });
-        assert!(false_alarm(Some(small), limit_px).is_some(), "{small}");
+        for (vergence, baseline) in [(1.0, 0.0), (0.0, 10.0)] {
+            assert!(is_false(StereoCalibrationMismatch {
+                eih_vergence_deg: vergence,
+                eih_baseline_mm: baseline,
+                ..EXACT
+            }));
+        }
     }
 
     #[test]
@@ -263,7 +270,7 @@ mod tests {
         let rig = truth.stereo_eih.as_mut().unwrap();
         rig.left_se3_right.rotation *= UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 3.0);
         let point = std::iter::once(Point3::new(0.0, 0.0, 0.35));
-        let px = right_eye_shift_px(&truth, base, point);
+        let px = right_eye_shift_across_px(&truth, base, point);
         assert_eq!(px, Some(f64::INFINITY));
         assert_eq!(false_alarm(px, 0.6), None);
     }

@@ -1,12 +1,12 @@
 //! Calibrated stereo metrology: distorted two-ray triangulation, 3x3 covariance
-//! propagation, epipolar self-check watchdog, 6-DOF elevated/tilted part pose without
+//! propagation, pitch check of the pair, 6-DOF elevated/tilted part pose without
 //! `z_table = 0` assumptions, and glare-aware binocular/single-eye edge tracking.
 
 mod edge_tracker;
 mod matching;
 mod pair;
 mod part_pose;
-mod watchdog;
+mod pitch_check;
 
 pub use edge_tracker::{StereoEdgeConfig, StereoEdgeTrackOutcome, StereoEdgeTracker};
 pub use pair::{CalibratedStereoPair, triangulate_pixel_pair};
@@ -15,7 +15,7 @@ pub use part_pose::{
     StereoPartPoseMeasurement, acquire_stereo_contour, localize_surface_from_stereo_overhead,
     measure_stereo_part_pose,
 };
-pub use watchdog::{StereoCalibrationWatchdog, StereoWatchdogConfig};
+pub use pitch_check::{StereoPitchCheckConfig, StereoPitchMonitor, StereoPitchReading};
 
 #[cfg(test)]
 mod tests {
@@ -23,7 +23,10 @@ mod tests {
         BrownConrady5, CameraParams, DistortionParams, FxFyCxCy, ProjectionParams, SensorParams,
     };
     use nalgebra::{Isometry3, Matrix3, Point3, Translation3, UnitQuaternion, Vector3};
-    use vg_core::{CalibrationBridge, CameraCalibration, DeterministicRng, StereoRigCalibration};
+    use vg_core::{
+        CalibrationBridge, CameraCalibration, DeterministicRng, StereoPitchVerdict,
+        StereoRigCalibration,
+    };
 
     use super::*;
 
@@ -157,67 +160,68 @@ mod tests {
         );
     }
 
+    /// A reading of a pitch error of `pitch_deg` on an edge that shows it.
+    fn reading(pitch_deg: f64) -> StereoPitchReading {
+        StereoPitchReading {
+            pitch_deg,
+            residual_px: 9.0 * pitch_deg.abs(),
+            unexplained_px: 0.1,
+            sensitivity_px_per_deg: 9.0,
+        }
+    }
+
     #[test]
-    fn epipolar_watchdog_catches_pitch_drift_with_zero_nominal_false_alarms() {
-        let assumed_rig = test_stereo_rig(0.080, 0.35, 520.0, [320, 240]);
-        let mut drifted_rig = assumed_rig.clone();
-        drifted_rig.left_se3_right = Isometry3::from_parts(
-            assumed_rig.left_se3_right.translation,
-            assumed_rig.left_se3_right.rotation
-                * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 0.25_f64.to_radians()),
-        );
-
-        let pair_assumed = CalibratedStereoPair::from_rig(&assumed_rig, 0.15).unwrap();
-        let cam_r_drifted = CalibrationBridge::to_calib_camera(&drifted_rig.right.params).unwrap();
-        let p_true = Point3::new(0.01, 0.01, 0.35);
-        let px_l = pair_assumed.cam_left().project_point(&p_true).unwrap();
-        let px_r_nom = pair_assumed
-            .cam_right()
-            .project_point(&(assumed_rig.left_se3_right.inverse() * p_true))
-            .unwrap();
-        let px_r_drift = cam_r_drifted
-            .project_point(&(drifted_rig.left_se3_right.inverse() * p_true))
-            .unwrap();
-
-        let mut wd = StereoCalibrationWatchdog::new(StereoWatchdogConfig::default());
-        let mut rng = DeterministicRng::new(99);
-        for _ in 0..30 {
-            let st = pair_assumed
-                .triangulate_pixel_pair(
-                    [
-                        px_l.x + rng.normal(0.0, 0.15),
-                        px_l.y + rng.normal(0.0, 0.15),
-                    ],
-                    [
-                        px_r_nom.x + rng.normal(0.0, 0.15),
-                        px_r_nom.y + rng.normal(0.0, 0.15),
-                    ],
-                )
-                .unwrap();
-            assert!(
-                !wd.update(st.epipolar_err_px),
-                "false alarm during nominal frames"
-            );
+    fn the_pitch_check_has_three_answers() {
+        use StereoPitchVerdict::{Fault, InOrder, NotChecked};
+        let monitor = || StereoPitchMonitor::new(StereoPitchCheckConfig::default(), 0.15);
+        let judge = |r| monitor().update(r);
+        assert!((monitor().limit_px() - 0.345).abs() < 1e-12);
+        assert_eq!(judge(Some(reading(0.0))), InOrder);
+        assert_eq!(judge(Some(reading(0.1))), Fault);
+        assert_eq!(judge(None), NotChecked);
+        // The edge would hide a pitch error of 0.1 degrees.
+        let hidden = StereoPitchReading {
+            sensitivity_px_per_deg: 3.4,
+            ..reading(0.0)
+        };
+        assert_eq!(judge(Some(hidden)), NotChecked);
+        // Two different edges are no evidence about the rig, neither good nor bad.
+        for pitch_deg in [0.0, 1.0] {
+            let different = StereoPitchReading {
+                unexplained_px: 1.0,
+                ..reading(pitch_deg)
+            };
+            assert_eq!(judge(Some(different)), NotChecked);
         }
-        for _ in 0..20 {
-            let st = pair_assumed
-                .triangulate_pixel_pair(
-                    [
-                        px_l.x + rng.normal(0.0, 0.15),
-                        px_l.y + rng.normal(0.0, 0.15),
-                    ],
-                    [
-                        px_r_drift.x + rng.normal(0.0, 0.15),
-                        px_r_drift.y + rng.normal(0.0, 0.15),
-                    ],
-                )
-                .unwrap();
-            wd.update(st.epipolar_err_px);
-        }
-        assert!(
-            wd.is_faulted(),
-            "watchdog should flag 0.25 deg stereo pitch drift"
-        );
+    }
+
+    /// Three checked frames above the limit in a row latch the fault. A frame that is not checked
+    /// does not hide it, a frame in order starts the count again.
+    #[test]
+    fn a_pitch_fault_needs_three_checked_frames_in_a_row() {
+        let (bad, good) = (Some(reading(0.1)), Some(reading(0.01)));
+        let faulted = |frames: &[Option<StereoPitchReading>]| {
+            let mut m = StereoPitchMonitor::new(StereoPitchCheckConfig::default(), 0.15);
+            for f in frames {
+                m.update(*f);
+            }
+            m.is_faulted()
+        };
+        assert!(!faulted(&[bad, bad]));
+        assert!(faulted(&[bad, bad, bad]));
+        assert!(faulted(&[bad, None, bad, None, bad, good]));
+        assert!(!faulted(&[bad, bad, good, bad, bad]));
+        assert!(!faulted(&[None; 20]));
+    }
+
+    /// Where the baseline runs across the edge a pitch error slides along it: the pair says so
+    /// instead of calling the rig good.
+    #[test]
+    fn an_edge_across_the_baseline_is_not_checked() {
+        let out = track_half_plane(0.0, StereoEdgeConfig::default());
+        assert_eq!(out.status, vg_core::ObservationStatus::Valid);
+        assert_eq!(out.diagnostics.pitch_check, StereoPitchVerdict::NotChecked);
+        assert!(!out.diagnostics.pitch_fault);
     }
 
     /// Around the start of a closed contour the plain mean of the two eyes' positions is half
@@ -277,6 +281,7 @@ mod tests {
         rig: StereoRigCalibration,
         tracker: StereoEdgeTracker,
         assumed_plane: Isometry3<f64>,
+        hint_s_mm: f64,
     }
 
     impl AcrossEdge {
@@ -284,6 +289,7 @@ mod tests {
             Self {
                 rig: test_stereo_rig(0.080, 0.35, 520.0, [320, 240]),
                 tracker: StereoEdgeTracker::new(cfg, None),
+                hint_s_mm: 60.0,
                 // The plane normal points back to the cameras.
                 assumed_plane: Isometry3::from_parts(
                     Translation3::new(0.0, 0.0, 0.35),
@@ -295,19 +301,19 @@ mod tests {
         /// One frame of an edge that lies `height_m` above the assumed plane and that the right
         /// eye sees displaced by `right_shift_m`.
         fn track(&mut self, height_m: f64, right_shift_m: f64) -> StereoEdgeTrackOutcome {
-            self.track_views(height_m, right_shift_m, false)
+            self.track_views(height_m, right_shift_m, None)
         }
 
-        /// One frame in which the right eye sees nothing.
+        /// One frame in which glare blinds the right eye.
         fn track_left_only(&mut self, height_m: f64) -> StereoEdgeTrackOutcome {
-            self.track_views(height_m, 0.0, true)
+            self.track_views(height_m, 0.0, Some(255))
         }
 
         fn track_views(
             &mut self,
             height_m: f64,
             right_shift_m: f64,
-            right_blank: bool,
+            right_level: Option<u8>,
         ) -> StereoEdgeTrackOutcome {
             use vision_metrology::{Point2f, curve::Curve};
             let true_plane = self.assumed_plane * Isometry3::translation(0.0, 0.0, height_m);
@@ -321,9 +327,9 @@ mod tests {
                     .collect(),
             )
             .unwrap();
-            let right = if right_blank {
+            let right = if let Some(right_level) = right_level {
                 let [w, h] = self.rig.right.resolution.map(|n| n as usize);
-                vision_metrology::Image::from_vec(w, h, vec![40; w * h]).unwrap()
+                vision_metrology::Image::from_vec(w, h, vec![right_level; w * h]).unwrap()
             } else {
                 view(&self.rig.right, right_shift_m)
             };
@@ -335,7 +341,7 @@ mod tests {
                     &self.rig.left.parent_se3_camera,
                     &self.assumed_plane,
                     &prior,
-                    60.0,
+                    self.hint_s_mm,
                     &vg_core::CalibrationUncertainty::default(),
                 )
                 .unwrap()
@@ -453,6 +459,40 @@ mod tests {
         assert_eq!(split.status, ObservationStatus::Ambiguous);
         assert!(split.observation.is_none());
         assert!(split.quality == 0.0);
+    }
+
+    /// One eye does not see the edge although nothing blinds it: the height is not measured, and
+    /// that is no evidence about the rig.
+    #[test]
+    fn one_eye_without_glare_gives_no_measurement_and_no_rig_fault() {
+        let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+        assert!(scene.track(0.0, 0.0).status.is_usable());
+        for _ in 0..30 {
+            let out = scene.track_views(0.0, 0.0, Some(40));
+            assert_eq!(out.status, vg_core::ObservationStatus::Ambiguous);
+            assert!(out.observation.is_none());
+            assert!(out.ambiguity.unwrap().contains("only one eye"));
+            assert_eq!(out.diagnostics.pitch_check, StereoPitchVerdict::NotChecked);
+            assert!(!out.diagnostics.pitch_fault);
+        }
+    }
+
+    /// Under glare one eye goes on for 57 mm along the edge and no further, until both agree.
+    #[test]
+    fn one_eye_under_glare_goes_on_for_a_limited_way() {
+        let mut scene = AcrossEdge::new(StereoEdgeConfig::default());
+        scene.hint_s_mm = 30.0;
+        assert!(scene.track(0.0, 0.0).status.is_usable());
+        let usable = |scene: &mut AcrossEdge, s_mm| {
+            scene.hint_s_mm = s_mm;
+            scene.track_left_only(0.0).status.is_usable()
+        };
+        assert!(usable(&mut scene, 30.0));
+        assert!(usable(&mut scene, 60.0));
+        assert!(usable(&mut scene, 86.0));
+        assert!(!usable(&mut scene, 88.0));
+        assert!(scene.track(0.0, 0.0).status.is_usable());
+        assert!(usable(&mut scene, 88.0));
     }
 
     #[test]

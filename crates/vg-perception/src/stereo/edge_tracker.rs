@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use vg_core::frames::m_to_mm;
 use vg_core::{
     CalibrationUncertainty, LocalEdgeObservation, ObservationStatus, OverlaySnapshot2D,
-    StereoDiagnostics, StereoEyeMode, StereoRigCalibration, TaskCovariance2D,
+    StereoDiagnostics, StereoEyeMode, StereoPitchVerdict, StereoRigCalibration, TaskCovariance2D,
 };
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
@@ -16,7 +16,7 @@ use crate::util::median_finite;
 
 use super::matching::collect_epipolar_curve_matches;
 use super::pair::CalibratedStereoPair;
-use super::watchdog::{StereoCalibrationWatchdog, StereoWatchdogConfig};
+use super::pitch_check::{StereoPitchCheckConfig, StereoPitchMonitor, read_pitch};
 
 /// Largest squared Mahalanobis distance between the two eyes' edges (lateral offset and yaw) at
 /// which they are fused: the 99.9 % quantile of chi-square with 2 degrees of freedom
@@ -27,6 +27,14 @@ const EYE_AGREEMENT_CHI2_2_999: f64 = 13.816;
 const EYES_DISAGREE: &str = "the two eyes see the edge in different places; possible causes: \
      stereo or hand-eye calibration, glare, a wrong plane height";
 
+/// One eye without the edge, and no glare that explains it.
+const ONE_EYE_WITHOUT_GLARE: &str = "only one eye sees the edge and glare does not explain it, so \
+     the height is not measured";
+
+/// One eye has measured for too long on a height that nobody confirms.
+const ONE_EYE_TOO_LONG: &str = "glare has blinded one eye for too long, so the height is no longer \
+     known";
+
 /// Fraction of saturated edge stations below which glare does not explain what an eye sees
 /// (dimensionless).
 const NEGLIGIBLE_SATURATION: f64 = 0.05;
@@ -36,8 +44,8 @@ const NEGLIGIBLE_SATURATION: f64 = 0.05;
 pub struct StereoEdgeConfig {
     /// Per-eye subpixel edge tracker tuning.
     pub local: LocalTrackerConfig,
-    /// Rolling epipolar residual watchdog tuning.
-    pub watchdog: StereoWatchdogConfig,
+    /// Pitch check of the pair.
+    pub pitch_check: StereoPitchCheckConfig,
     /// Assumed 1-sigma pixel localization noise (px).
     pub pixel_sigma_px: f64,
     /// Saturation fraction above which one eye triggers asymmetric clean-eye fallback.
@@ -48,18 +56,22 @@ pub struct StereoEdgeConfig {
     pub z_min_m: f64,
     /// Maximum stereo epipolar search depth (m).
     pub z_max_m: f64,
+    /// Longest way along the edge that one eye may measure on the last height both eyes agreed
+    /// on (mm). A surface that leaves this height at 1° is 1 mm off after 57 mm.
+    pub max_one_eye_travel_mm: f64,
 }
 
 impl Default for StereoEdgeConfig {
     fn default() -> Self {
         Self {
             local: LocalTrackerConfig::default(),
-            watchdog: StereoWatchdogConfig::default(),
+            pitch_check: StereoPitchCheckConfig::default(),
             pixel_sigma_px: 0.15,
             max_eye_sat_frac: 0.45,
             min_clean_stations: 6,
             z_min_m: 0.12,
             z_max_m: 1.20,
+            max_one_eye_travel_mm: 57.0,
         }
     }
 }
@@ -68,7 +80,7 @@ impl Default for StereoEdgeConfig {
 #[derive(Clone, Debug)]
 pub struct StereoEdgeTrackOutcome {
     /// Explicit observation status (`Valid`, `Lost`, `OutOfView`, or `Ambiguous` when the two eyes
-    /// see the edge in different places).
+    /// see the edge in different places or one eye cannot vouch for the height).
     pub status: ObservationStatus,
     /// Scalar quality score in `[0, 1]`.
     pub quality: f64,
@@ -78,7 +90,7 @@ pub struct StereoEdgeTrackOutcome {
     pub observation: Option<LocalEdgeObservation>,
     /// Updated arc length along the prior curve (mm).
     pub updated_s_mm: f64,
-    /// Stereo matching, glare-fallback, and epipolar watchdog diagnostics.
+    /// Stereo matching, glare fallback and pitch check.
     pub diagnostics: StereoDiagnostics,
     /// Left eye pixel overlay.
     pub overlay_left: OverlaySnapshot2D,
@@ -87,17 +99,20 @@ pub struct StereoEdgeTrackOutcome {
 }
 
 /// Stateful eye-in-hand stereo edge tracker with glare-aware asymmetric single-eye
-/// fallback and epipolar calibration monitoring.
+/// fallback and a pitch check of the pair.
 #[derive(Clone, Debug)]
 pub struct StereoEdgeTracker {
     pub(super) cfg: StereoEdgeConfig,
-    watchdog: StereoCalibrationWatchdog,
+    pitch: StereoPitchMonitor,
     last_plane_world: Option<Isometry3<f64>>,
     /// A plane height on which only the next image pair is judged. It becomes the tracking plane
     /// when the eyes agree there.
     trial_plane_world: Option<Isometry3<f64>>,
     /// The eyes have agreed while their matches gave a height, so the plane height is known.
     height_confirmed: bool,
+    /// Way along the edge since both eyes last agreed (mm), and the position it is counted from.
+    one_eye_travel_mm: f64,
+    one_eye_at_s_mm: Option<f64>,
 }
 
 impl StereoEdgeTracker {
@@ -105,18 +120,20 @@ impl StereoEdgeTracker {
     #[must_use]
     pub fn new(cfg: StereoEdgeConfig, initial_plane_world: Option<Isometry3<f64>>) -> Self {
         Self {
-            watchdog: StereoCalibrationWatchdog::new(cfg.watchdog),
+            pitch: StereoPitchMonitor::new(cfg.pitch_check, cfg.pixel_sigma_px),
             cfg,
             last_plane_world: initial_plane_world,
             trial_plane_world: None,
             height_confirmed: false,
+            one_eye_travel_mm: 0.0,
+            one_eye_at_s_mm: None,
         }
     }
 
-    /// Borrow the epipolar calibration watchdog.
+    /// The pitch check of the pair.
     #[must_use]
-    pub const fn watchdog(&self) -> &StereoCalibrationWatchdog {
-        &self.watchdog
+    pub const fn pitch_monitor(&self) -> &StereoPitchMonitor {
+        &self.pitch
     }
 
     /// Borrow the 3D tracking plane in world coordinates: the last one on which the eyes agreed,
@@ -135,7 +152,9 @@ impl StereoEdgeTracker {
     /// a trial plane at the triangulated height, which becomes the tracking plane when the eyes
     /// agree there. After that the height is known and a disagreement leaves it alone.
     ///
-    /// One eye cannot judge a trial plane, so it always measures on the tracking plane.
+    /// One eye cannot judge a trial plane, so it always measures on the tracking plane, and only
+    /// while glare explains why the other eye sees nothing and for a limited way
+    /// ([`StereoEdgeConfig::max_one_eye_travel_mm`]). Otherwise the outcome is `Ambiguous`.
     #[allow(clippy::too_many_arguments)]
     pub fn track(
         &mut self,
@@ -194,36 +213,20 @@ impl StereoEdgeTracker {
                     hint_s_mm,
                 )
             }
-            (true, false) => {
-                if track_r.saturated_station_frac < NEGLIGIBLE_SATURATION
-                    && track_r.outcome.status != ObservationStatus::OutOfView
-                {
-                    // Right eye had negligible glare and stayed in view yet lost the edge that the left
-                    // eye tracked cleanly: report an epipolar/extrinsic disagreement to the watchdog.
-                    self.watchdog
-                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
-                }
-                Ok(self.fallback_single_eye(
-                    StereoEyeMode::LeftOnly,
-                    track_l,
-                    track_r.outcome.overlay,
-                    true,
-                ))
-            }
-            (false, true) => {
-                if track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
-                    && track_l.outcome.status != ObservationStatus::OutOfView
-                {
-                    self.watchdog
-                        .update(self.cfg.watchdog.epipolar_threshold_px + 5.0);
-                }
-                Ok(self.fallback_single_eye(
-                    StereoEyeMode::RightOnly,
-                    track_r,
-                    track_l.outcome.overlay,
-                    false,
-                ))
-            }
+            (true, false) => Ok(self.fallback_single_eye(
+                StereoEyeMode::LeftOnly,
+                track_l,
+                track_r,
+                prior_plane_mm,
+                hint_s_mm,
+            )),
+            (false, true) => Ok(self.fallback_single_eye(
+                StereoEyeMode::RightOnly,
+                track_r,
+                track_l,
+                prior_plane_mm,
+                hint_s_mm,
+            )),
             (false, false) => {
                 let both_oov = track_l.outcome.status == ObservationStatus::OutOfView
                     && track_r.outcome.status == ObservationStatus::OutOfView;
@@ -239,7 +242,7 @@ impl StereoEdgeTracker {
                     updated_s_mm: hint_s_mm,
                     diagnostics: StereoDiagnostics {
                         eye_mode: StereoEyeMode::Binocular,
-                        watchdog_fault: self.watchdog.is_faulted(),
+                        pitch_fault: self.pitch.is_faulted(),
                         ..StereoDiagnostics::default()
                     },
                     overlay_left: track_l.outcome.overlay,
@@ -261,7 +264,6 @@ impl StereoEdgeTracker {
         hint_s_mm: f64,
     ) -> Result<StereoEdgeTrackOutcome> {
         let pair = CalibratedStereoPair::from_rig(rig, self.cfg.pixel_sigma_px)?;
-        let mut epi_errs = Vec::new();
         let mut z_offsets_m = Vec::new();
         let mut metric_matches = 0;
         let mut var_sum = [0.0_f64; 3];
@@ -278,7 +280,6 @@ impl StereoEdgeTracker {
             );
             metric_matches = matched.len();
             for c in &matched {
-                epi_errs.push(c.stereo_pt.epipolar_err_px);
                 var_sum[0] += c.stereo_pt.cov_total_m2[0][0];
                 var_sum[1] += c.stereo_pt.cov_total_m2[1][1];
                 var_sum[2] += c.stereo_pt.cov_total_m2[2][2];
@@ -286,30 +287,20 @@ impl StereoEdgeTracker {
                 let p_plane = active_plane.inverse() * p_w;
                 z_offsets_m.push(p_plane.z);
             }
-            if matched.len() < 4 {
-                // Probe wider epipolar residuals so large unmodeled pitch/roll drift (>2.5 px)
-                // still reaches the watchdog without contaminating `z_offsets_m`.
-                let wide_matched = collect_epipolar_curve_matches(
-                    &pair,
-                    &track_l.clean_points_px,
-                    curve_l,
-                    curve_r,
-                    self.cfg.z_min_m,
-                    self.cfg.z_max_m,
-                    35.0,
-                );
-                if wide_matched.len() >= 4 {
-                    epi_errs.clear();
-                    for c in &wide_matched {
-                        epi_errs.push(c.stereo_pt.epipolar_err_px);
-                    }
-                }
-            }
         }
 
-        let valid_matches = epi_errs.len();
-        let median_epi = median_finite(epi_errs.iter().copied()).unwrap_or(0.0);
-        let max_epi = epi_errs.iter().copied().fold(0.0_f64, f64::max);
+        let no_glare = track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
+            && track_r.saturated_station_frac < NEGLIGIBLE_SATURATION;
+        // Under glare the eyes may follow two different bright lines, which looks like pitch.
+        let reading = track_r
+            .active_curve_px
+            .as_ref()
+            .filter(|_| no_glare)
+            .and_then(|right| {
+                let left_se3_plane = assumed_world_se3_left.inverse() * active_plane;
+                read_pitch(&pair, &track_l.clean_points_px, right, &left_se3_plane)
+            });
+        let pitch_check = self.pitch.update(reading);
         let obs_l = track_l
             .outcome
             .observation
@@ -321,14 +312,13 @@ impl StereoEdgeTracker {
         let eyes_agree = eyes_agree(&obs_l, &obs_r, rig, assumed_world_se3_left);
         if eyes_agree {
             self.last_plane_world = Some(*active_plane);
+            self.one_eye_travel_mm = 0.0;
+            self.one_eye_at_s_mm = Some(hint_s_mm);
         }
-        if valid_matches >= 4 {
-            self.watchdog.update(median_epi);
+        if metric_matches >= 4 {
             // Smoothly anchor tracked plane Z height from stereo median without drifting wildly.
             // Eyes on different edges would triangulate a height that belongs to neither, so a
             // disagreement gives only a trial height, and only while the height is unconfirmed.
-            let no_glare = track_l.saturated_station_frac < NEGLIGIBLE_SATURATION
-                && track_r.saturated_station_frac < NEGLIGIBLE_SATURATION;
             let gain = match (eyes_agree, self.height_confirmed) {
                 (true, _) => 0.5,
                 (false, false) if no_glare => 1.0,
@@ -353,12 +343,12 @@ impl StereoEdgeTracker {
         let n_m = metric_matches as f64;
         let diagnostics = StereoDiagnostics {
             eye_mode: StereoEyeMode::Binocular,
-            valid_matches,
-            median_epipolar_err_px: median_epi,
-            max_epipolar_err_px: max_epi,
+            valid_matches: metric_matches,
             plane_rms_mm: None,
             pos_sigma_mm: (metric_matches > 0).then(|| var_sum.map(|v| m_to_mm((v / n_m).sqrt()))),
-            watchdog_fault: self.watchdog.is_faulted(),
+            pitch_check,
+            pitch_residual_px: reading.map(|r| r.residual_px),
+            pitch_fault: self.pitch.is_faulted(),
         };
         if !eyes_agree {
             return Ok(StereoEdgeTrackOutcome {
@@ -430,12 +420,24 @@ impl StereoEdgeTracker {
     }
 
     fn fallback_single_eye(
-        &self,
+        &mut self,
         mode: StereoEyeMode,
         clean_track: CameraEdgeTrack,
-        other_overlay: OverlaySnapshot2D,
-        clean_is_left: bool,
+        other_track: CameraEdgeTrack,
+        prior_plane_mm: &Curve,
+        hint_s_mm: f64,
     ) -> StereoEdgeTrackOutcome {
+        let from_s_mm = self.one_eye_at_s_mm.replace(hint_s_mm).unwrap_or(hint_s_mm);
+        self.one_eye_travel_mm += arc_difference_mm(prior_plane_mm, from_s_mm, hint_s_mm).abs();
+        let height_unknown = if other_track.glare_station_frac < NEGLIGIBLE_SATURATION {
+            Some(ONE_EYE_WITHOUT_GLARE)
+        } else if self.one_eye_travel_mm > self.cfg.max_one_eye_travel_mm {
+            Some(ONE_EYE_TOO_LONG)
+        } else {
+            None
+        };
+        let clean_is_left = mode == StereoEyeMode::LeftOnly;
+        let other_overlay = other_track.outcome.overlay;
         let mut obs = clean_track
             .outcome
             .observation
@@ -448,14 +450,14 @@ impl StereoEdgeTracker {
         let diagnostics = StereoDiagnostics {
             eye_mode: mode,
             valid_matches: 0,
-            median_epipolar_err_px: 0.0,
-            max_epipolar_err_px: 0.0,
             plane_rms_mm: None,
             pos_sigma_mm: obs.covariance.map(|c| {
                 let lat = c.var_lat_mm2.sqrt();
                 [lat, lat, 2.0 * c.calibration_sigma_lat_mm]
             }),
-            watchdog_fault: self.watchdog.is_faulted(),
+            pitch_check: StereoPitchVerdict::NotChecked,
+            pitch_residual_px: None,
+            pitch_fault: self.pitch.is_faulted(),
         };
         obs.stereo = Some(diagnostics);
         let (overlay_left, overlay_right) = if clean_is_left {
@@ -463,6 +465,18 @@ impl StereoEdgeTracker {
         } else {
             (other_overlay, clean_track.outcome.overlay)
         };
+        if let Some(why) = height_unknown {
+            return StereoEdgeTrackOutcome {
+                status: ObservationStatus::Ambiguous,
+                quality: 0.0,
+                ambiguity: Some(why),
+                observation: None,
+                updated_s_mm: hint_s_mm,
+                diagnostics,
+                overlay_left,
+                overlay_right,
+            };
+        }
         StereoEdgeTrackOutcome {
             status: ObservationStatus::Valid,
             quality: clean_track.outcome.quality * 0.9,
@@ -521,13 +535,22 @@ fn eyes_agree(
 /// Mean of two arc-length positions on `curve` (mm). On a closed curve it lies on the shorter arc
 /// between them: 2 mm before and 4 mm after the start average to 1 mm, not to the far side.
 pub(super) fn mean_arc_position_mm(curve: &Curve, a_mm: f64, b_mm: f64) -> f64 {
+    let mean = a_mm + 0.5 * arc_difference_mm(curve, a_mm, b_mm);
+    if curve.is_closed() {
+        mean.rem_euclid(f64::from(curve.length()))
+    } else {
+        mean
+    }
+}
+
+/// Way along `curve` from `a_mm` to `b_mm` (mm), signed; on a closed curve the shorter one.
+fn arc_difference_mm(curve: &Curve, a_mm: f64, b_mm: f64) -> f64 {
     if !curve.is_closed() {
-        return 0.5 * (a_mm + b_mm);
+        return b_mm - a_mm;
     }
     let length = f64::from(curve.length());
     let half = 0.5 * length;
-    let a_to_b = (b_mm - a_mm + half).rem_euclid(length) - half;
-    (a_mm + 0.5 * a_to_b).rem_euclid(length)
+    (b_mm - a_mm + half).rem_euclid(length) - half
 }
 
 pub(super) fn is_eye_clean(track: &CameraEdgeTrack, cfg: &StereoEdgeConfig) -> bool {

@@ -16,7 +16,6 @@ use vision_metrology::{Image, Point2f};
 
 use crate::error::{PerceptionError, Result};
 use crate::part_pose::extract_refined_pixel_contour;
-use crate::util::median_finite;
 
 use super::pair::{CalibratedStereoPair, MIN_DEPTH_M};
 use super::part_pose::StereoPartPoseConfig;
@@ -503,13 +502,6 @@ pub(super) fn fit_curves_to_plane(
     let contour_plane_mm =
         lift_pixel_curve_to_plane_mm(&pair.cam_left, &left_se3_plane, &curve_left_px)?;
 
-    let epi_errs: Vec<f64> = inliers
-        .iter()
-        .map(|c| c.stereo_pt.epipolar_err_px)
-        .collect();
-    let median_epipolar_err_px = median_finite(epi_errs.iter().copied()).unwrap_or(0.0);
-    let max_epipolar_err_px = epi_errs.iter().copied().fold(0.0_f64, f64::max);
-
     let mut var_sum = [0.0_f64; 3];
     for c in &inliers {
         var_sum[0] += c.stereo_pt.cov_total_m2[0][0];
@@ -525,11 +517,9 @@ pub(super) fn fit_curves_to_plane(
     let diagnostics = StereoDiagnostics {
         eye_mode: StereoEyeMode::Binocular,
         valid_matches: inliers.len(),
-        median_epipolar_err_px,
-        max_epipolar_err_px,
         plane_rms_mm: Some(plane.rms_mm),
         pos_sigma_mm: Some(pos_sigma_mm),
-        watchdog_fault: false,
+        ..StereoDiagnostics::default()
     };
 
     Ok(StereoContourPlaneFit {

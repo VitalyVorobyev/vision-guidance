@@ -1,7 +1,10 @@
 //! Tier B end-to-end stereo guidance integration tests across G1, G2, and G3 (`F21`).
 
 use vg_control::GuidanceLawKind;
-use vg_core::{ControllerStatus, FidelityTier, RecoveryEventKind, StereoRigMode};
+use vg_core::{
+    ControllerStatus, ExperimentLog, FidelityTier, RecoveryEventKind, StereoPitchVerdict,
+    StereoRigMode,
+};
 use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach, run_scenario};
 use vg_sim::{CalibrationMismatch, StereoCalibrationMismatch, Surface3D, Workcell};
 
@@ -39,6 +42,12 @@ fn g1_stereo_converges_on_elevated_tilted_part_where_mono_fails() {
         wrist_out.report.metrics.final_rot_err_deg
     );
 
+    // No pitch check exists for the part pose, and the report says so.
+    assert_eq!(
+        wrist_out.log.summary.stereo.stereo_pitch_check,
+        Some(StereoPitchVerdict::NotChecked)
+    );
+
     let mut ceil = base;
     ceil.stereo_rig = StereoRigMode::CeilingStereo;
     let ceil_out = run_pose_reach(&ceil).expect("ceiling stereo pose reach");
@@ -72,12 +81,66 @@ fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
         log.summary.standoff_rms_mm.unwrap(),
         log.summary.failure_reasons
     );
+    // All the way around the part.
+    assert_eq!(
+        log.summary.stereo.stereo_pitch_check,
+        Some(StereoPitchVerdict::InOrder)
+    );
 }
 
-/// The watchdog reports these faults because one eye loses the edge, not because it measures the
-/// rig error: its event reads 0.00 px.
+/// Seeds of the pitch check tests. An odd seed turns the camera the other way.
+const PITCH_SEEDS: std::ops::Range<u64> = 9000..9020;
+
+/// The first `duration_s` of a contour run whose right wrist camera is turned by `pitch_deg`.
+fn pitched_run(pitch_deg: f64, seed: u64, duration_s: f64) -> ExperimentLog {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.seed = seed;
+    cfg.duration_s = duration_s;
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    let sign = if seed.is_multiple_of(2) { 1.0 } else { -1.0 };
+    cfg.stereo_mismatch = StereoCalibrationMismatch {
+        eih_pitch_deg: sign * pitch_deg,
+        ..StereoCalibrationMismatch::default()
+    };
+    run_scenario(&cfg).expect("wrist stereo contour follow")
+}
+
+/// Time and text of the first pitch fault.
+fn pitch_fault(log: &ExperimentLog) -> Option<(f64, String)> {
+    log.steps.iter().find_map(|s| {
+        let e = s.recovery_event.as_ref()?;
+        (e.kind == RecoveryEventKind::StereoPitchFault).then(|| (s.sim_time_s, e.detail.clone()))
+    })
+}
+
+/// At 0.35 m a pitch error of 0.1 degrees moves the tool by more than 1 mm. The pair reports it
+/// on the third image, 0.1 s after the first, and the robot stops.
 #[test]
-fn g2_stereo_watchdog_stops_robot_on_a_large_rig_error() {
+fn g2_a_pitch_error_of_the_wrist_pair_stops_the_robot() {
+    for pitch_deg in [0.1, 0.5, 1.0] {
+        for seed in PITCH_SEEDS {
+            let log = pitched_run(pitch_deg, seed, 0.2);
+            let (time_s, detail) = pitch_fault(&log)
+                .unwrap_or_else(|| panic!("no fault at {pitch_deg} deg, seed {seed}"));
+            assert!(time_s < 0.101, "{pitch_deg} deg, seed {seed}: {time_s} s");
+            assert!(detail.contains("pitch"), "{detail}");
+            assert_eq!(
+                log.steps.last().unwrap().command.status,
+                ControllerStatus::Stopped
+            );
+            assert_eq!(
+                log.summary.stereo.stereo_pitch_check,
+                Some(StereoPitchVerdict::Fault)
+            );
+            assert!(!log.summary.success);
+        }
+    }
+}
+
+/// With a large rig error only one eye sees the edge. The robot stops for want of a height after
+/// 0.5 s. Nothing has measured the rig error, and the report does not claim it.
+#[test]
+fn g2_a_large_rig_error_stops_the_robot_for_want_of_a_height() {
     let rig = |eih_vergence_deg: f64, eih_pitch_deg: f64| StereoCalibrationMismatch {
         eih_vergence_deg,
         eih_pitch_deg,
@@ -86,32 +149,64 @@ fn g2_stereo_watchdog_stops_robot_on_a_large_rig_error() {
     for mismatch in [rig(0.0, 2.5), rig(0.0, 15.0), rig(5.0, 0.0)] {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
         cfg.seed = 405;
+        cfg.duration_s = 1.0;
         cfg.stereo_rig = StereoRigMode::WristStereo;
         cfg.stereo_mismatch = mismatch;
-
-        let log = run_scenario(&cfg).expect("stereo epipolar watchdog run");
-        let fault = log
+        let log = run_scenario(&cfg).expect("wrist stereo with a wrong rig");
+        let stop = log
             .steps
             .iter()
-            .filter_map(|s| s.recovery_event.as_ref())
-            .find(|e| e.kind == RecoveryEventKind::CrossSensorCalibrationFault);
-        let stopped = log
-            .steps
-            .last()
-            .is_some_and(|s| s.command.status == ControllerStatus::Stopped);
+            .find(|s| s.command.status == ControllerStatus::Stopped)
+            .unwrap_or_else(|| panic!("no stop for {mismatch:?}"));
+        assert!((stop.sim_time_s - 0.5).abs() < 0.02, "{}", stop.sim_time_s);
+        assert!(!log.summary.success);
         assert!(
-            fault.is_some() && stopped,
-            "expected CrossSensorCalibrationFault and Stopped controller for {mismatch:?} (fault={fault:?}, stopped={stopped})"
-        );
-        let reasons = &log.summary.failure_reasons;
-        println!("{mismatch:?}: {fault:?} {reasons:?}");
-        assert!(
-            !reasons
+            log.summary
+                .failure_reasons
                 .iter()
-                .any(|r| r.contains("false alarm") || r.contains("be checked")),
-            "a real fault is no false alarm: {reasons:?}"
+                .any(|r| r.contains("only one eye sees the edge")),
+            "{:?}",
+            log.summary.failure_reasons
+        );
+        assert_eq!(pitch_fault(&log), None, "{mismatch:?}");
+        assert_eq!(
+            log.summary.stereo.stereo_pitch_check,
+            Some(StereoPitchVerdict::NotChecked)
         );
     }
+}
+
+#[test]
+fn g2_a_calibrated_wrist_pair_is_in_order() {
+    for seed in PITCH_SEEDS {
+        let log = pitched_run(0.0, seed, 0.5);
+        assert!(pitch_fault(&log).is_none(), "seed {seed}");
+        let stereo = log.summary.stereo;
+        assert_eq!(
+            stereo.stereo_pitch_check,
+            Some(StereoPitchVerdict::InOrder),
+            "seed {seed}: {stereo:?}"
+        );
+    }
+}
+
+/// The pitch check needs the edge in both eyes without glare. A run that has too little of that
+/// is not reported as a run with a good rig, although nothing was found.
+#[test]
+fn g2_a_run_under_glare_does_not_count_as_checked() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4HarshPhotometric);
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    let log = run_scenario(&cfg).expect("wrist stereo under glare");
+    let stereo = log.summary.stereo;
+    assert_eq!(
+        stereo.stereo_pitch_check,
+        Some(StereoPitchVerdict::NotChecked)
+    );
+    assert!(
+        stereo.stereo_pitch_checked_frac.unwrap() < 0.5,
+        "{stereo:?}"
+    );
+    assert!(stereo.stereo_pitch_unchecked_s.unwrap() > 0.5, "{stereo:?}");
 }
 
 #[test]
@@ -149,6 +244,10 @@ fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
         "ceiling stereo should localize +80 mm elevated panel and lock laser seam: overhead={has_overhead} lock={has_lock} success={} ct={:.3}mm",
         log.summary.success,
         log.summary.cross_track_rms_mm.unwrap()
+    );
+    assert_eq!(
+        log.summary.stereo.stereo_pitch_check,
+        Some(StereoPitchVerdict::NotChecked)
     );
 }
 

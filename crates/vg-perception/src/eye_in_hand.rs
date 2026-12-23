@@ -113,7 +113,10 @@ pub(crate) struct CameraEdgeTrack {
     pub(crate) outcome: LocalTrackOutcome,
     pub(crate) active_curve_px: Option<Curve>,
     pub(crate) clean_points_px: Vec<Point2f>,
+    /// Share of the stations whose edge point lies in glare.
     pub(crate) saturated_station_frac: f64,
+    /// Share of the stations in glare, with those where glare leaves no edge point at all.
+    pub(crate) glare_station_frac: f64,
 }
 
 /// Track the local boundary segment visible in an eye-in-hand grayscale `image`
@@ -235,6 +238,7 @@ pub(crate) fn track_edge_on_plane(
             active_curve_px: None,
             clean_points_px: Vec::new(),
             saturated_station_frac: 0.0,
+            glare_station_frac: 0.0,
         });
     }
 
@@ -283,6 +287,7 @@ pub(crate) fn track_edge_on_plane(
     let mut clean_pts: Vec<Point2f> = Vec::with_capacity(total_stations);
     let mut all_hit_pts: Vec<Point2f> = Vec::with_capacity(total_stations);
     let mut sat_count = 0usize;
+    let mut blind_count = 0usize;
     let station_points: Vec<OverlayPoint2D> = tracked
         .stations
         .iter()
@@ -306,15 +311,19 @@ pub(crate) fn track_edge_on_plane(
                     }
                 }
             }
-            Err(_) => OverlayPoint2D {
-                u: st.point.x,
-                v: st.point.y,
-                valid: false,
-            },
+            Err(_) => {
+                blind_count += usize::from(point_has_glare(image, st.point.x, st.point.y));
+                OverlayPoint2D {
+                    u: st.point.x,
+                    v: st.point.y,
+                    valid: false,
+                }
+            }
         })
         .collect();
 
     let saturated_station_frac = sat_count as f64 / total_stations as f64;
+    let glare_station_frac = (sat_count + blind_count) as f64 / total_stations as f64;
     let clean_points_px = clean_pts.clone();
     let (used_pts, effective_support) = if cfg.reject_glare_stations {
         let sup = clean_pts.len() as f32 / total_stations as f32;
@@ -350,6 +359,7 @@ pub(crate) fn track_edge_on_plane(
             active_curve_px: None,
             clean_points_px,
             saturated_station_frac,
+            glare_station_frac,
         });
     }
 
@@ -560,6 +570,7 @@ pub(crate) fn track_edge_on_plane(
         active_curve_px: Some(active_curve_px),
         clean_points_px,
         saturated_station_frac,
+        glare_station_frac,
     })
 }
 
