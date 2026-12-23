@@ -338,7 +338,11 @@ export type RecoveryEventKind =
   | "safe_stop_latched"
   | "seam_locked"
   | "overhead_coarse_localized"
-  | "cross_sensor_calibration_fault";
+  | "cross_sensor_calibration_fault"
+  | "stereo_pitch_fault";
+
+/** Pitch check of a stereo pair. `not_checked` is no evidence of a good rig. */
+export type StereoPitchVerdict = "not_checked" | "in_order" | "fault";
 
 export interface RecoveryEvent {
   kind: RecoveryEventKind;
@@ -397,6 +401,10 @@ export interface StepRecord {
   cross_sensor_residual_px?: number | null;
   /** The cross-sensor watchdog saw too little of the stripe to judge this frame. Absent = false. */
   cross_sensor_unevaluated?: boolean;
+  /** Stereo: pitch check of the image pair of this step. Absent without a pair. */
+  stereo_pitch_check?: StereoPitchVerdict;
+  /** Stereo: difference between the eyes' edges that a pitch error explains, rms (px). */
+  stereo_pitch_residual_px?: number;
   /** G7 object-follow runs only: the filter estimate and its truth scoring. */
   object_pose?: ObjectPoseStep | null;
   /** Host wall time per pipeline stage of this step. Absent on wasm runs and older logs. */
@@ -618,6 +626,12 @@ export interface RunSummary {
   cross_sensor_residual_px?: number | null;
   /** Fraction of the watchdog's readings that it could judge. Absent without a watchdog. */
   cross_sensor_evaluated_frac?: number | null;
+  /** Stereo: pitch check of the whole run. Absent without a stereo pair. */
+  stereo_pitch_check?: StereoPitchVerdict;
+  /** Stereo: share of the image pairs that the pitch check could judge. */
+  stereo_pitch_checked_frac?: number;
+  /** Stereo: longest time without a judgement (s). */
+  stereo_pitch_unchecked_s?: number;
   success: boolean;
   failure_reasons: string[];
 }
@@ -1472,7 +1486,7 @@ export interface AcceptanceGate {
   min_progress_frac?: number | null;
   /** Minimum fraction of the cross-sensor watchdog's readings that it could judge. */
   min_watchdog_evaluated_frac?: number | null;
-  /** Require a calibration watchdog to report a fault. */
+  /** Require the laser watchdog or the stereo pitch check to report a calibration fault. */
   expect_calibration_fault?: boolean;
 }
 

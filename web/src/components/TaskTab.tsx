@@ -16,6 +16,7 @@ import {
 } from "../lib/objectFollow";
 import { stageLabel } from "../lib/robotScene";
 import { shownStaticView } from "../lib/g7Story";
+import { PITCH_CHECK_TEXT, pitchCheckText } from "../lib/stereoPitch";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -92,6 +93,7 @@ function LiveValue({
             {laser && step.groove_area_mm2 != null && ` · A ${step.groove_area_mm2.toFixed(1)} mm²`}
             {laser && step.cross_sensor_residual_px != null && ` · wd ${step.cross_sensor_residual_px.toFixed(2)} px`}
             {laser && step.cross_sensor_unevaluated && " · wd sees no stripe"}
+            {step.stereo_pitch_check && ` · pitch ${PITCH_CHECK_TEXT[step.stereo_pitch_check]}`}
           </span>
         </span>
       );
@@ -792,6 +794,14 @@ function GoalCard({ run }: { run: RunResponse }) {
                     <td className="py-1 pr-2 text-fg-muted">Watchdog residual</td>
                     <td colSpan={3} className="py-1 text-right font-mono text-fg">
                       {sum.cross_sensor_residual_px.toFixed(2)} px
+                    </td>
+                  </tr>
+                )}
+                {sum.stereo_pitch_check && (
+                  <tr className="border-t border-line/60">
+                    <td className="py-1 pr-2 text-fg-muted">Stereo pitch check</td>
+                    <td colSpan={3} className="py-1 text-right font-mono text-fg">
+                      {pitchCheckText(sum)}
                     </td>
                   </tr>
                 )}
