@@ -169,7 +169,7 @@ pub(super) fn start_q_for_model(
         return survey_start_q(cfg, cell);
     }
     if let Some(sc) = &spec.static_camera {
-        return sc.start_joints(cell);
+        return sc.start_joints(cell, &cfg.actuator);
     }
     let [dx, dy, dz, roll] = spec.start_offset_mm_deg;
     let offset = Isometry3::from_parts(
