@@ -60,7 +60,7 @@ A laser run has two orientation errors: the angle between the tool axis and the 
   - `e5_variable_gap_adaptive_speed` (largest rotation 16.6°), mainly a fault at the start: the first 14 mm of seam get the camera's x axis as their direction, and the tool, 18 mm behind the stripe, steers by those samples until about 1.1 s.
     - *Measured:* the tool keeps its heading exactly until then, while the seam turns by 16°. 93 % of the squared error falls before 2 s; after that the RMS is 2.6°. The turn starts at 0.44, 0.74 and 1.09 s for a look-ahead of 0, 9 and 18 mm, with a rotation RMS of 3.70°, 5.14° and 7.01°. That is roughly (14 mm + look-ahead) / speed. Orientation gains of 2, 8 and 12 1/s instead of 4 give 8.0°, 7.3° and 7.8°.
     - *Read in the code:* until the seam history spans 14 mm, the profile tracker (`laser3d.rs`) returns the camera's x axis and does not mark the direction as unknown.
-    - *Not explained:* a look-ahead of 27 to 40 mm fails in a different way, with 38° to 56°.
+    - A look-ahead of 27 to 40 mm failed in a different way, with 38° to 56°: the direction came from two neighbouring samples, see [below](#the-seam-direction-needs-a-baseline-2026-12-23-tier-b).
   - `e5_spatter_and_moving_seam` (largest 13.3°), mainly the motion of the seam. *Measured,* with spatter and ghost off and the panel not turning: 0.07° when it stands still, 9.0° at +5 mm/s, 6.9° with the opposite sign at −5 mm/s. *Expected from the code:* the direction is fitted to points that are fixed in the world. A seam that moves sideways at 5 mm/s under a tool that advances at 32 mm/s turns the fitted line by atan(5/32) = 8.9°. Spatter is a second cause: alone, on a still panel, it gives 3.6° and a cross-track RMS of 3.8 mm.
 - `e5_laser_calib_mismatch` fails on purpose and now for one more reason: it turns steadily away from the seam, up to 77°, until it loses the stripe and stops at 2.97 s.
 - **Settling** needs both angles below 1°: `e5_blind_search_and_lock` 1.30 s before and 2.07 s now; `e5_variable_gap_adaptive_speed` 2.86 s before and never now.
@@ -134,3 +134,35 @@ The angles are now compared with the seam frame at the process point in every pr
 | `e5_tilted_plane_laser` | −0.15 mm and 0.05° (opposite sign) | 0.429 | 0.60 |
 
 A shift and a rotation add or cancel at the process point, depending on their signs. The simulator takes the process point from the assumed calibration. **This is not the score of every torch:** a torch longer or shorter than the stand-off, or with a calibration error of its own on the flange, is not modelled, and a torch that is not on the camera axis is not represented (H98).
+
+## The seam direction needs a baseline (2026-12-23, tier B)
+
+The follower took the seam direction from the line through two neighbouring samples as soon as they were 0.01 mm apart. While the arm is at rest, such a pair is noise only, and at 1.6 mm per frame a noise of 0.05 mm turns the line by 2.5°. The direction now comes from a chord of at least 14 mm around the tool. With less seam than that, the follower uses the direction that the tracker supplies. One run per preset (release, preset seeds, `vg-cli regress`), before / after:
+
+| Scenario | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal error RMS (deg) | Rotation RMS (deg) | Passes |
+|---|---:|---:|---:|---:|---|
+| `e5_tilted_plane_laser` | 0.011 / 0.009 | 0.037 / 0.037 | 0.011 / 0.011 | 0.047 / 0.018 | yes / yes |
+| `e5_curved_surface_seam` | 0.021 / 0.014 | 0.067 / 0.064 | 3.642 / 3.642 | 0.284 / 0.028 | no / no |
+| `e5_laser_calib_mismatch` | 3.180 / 0.053 | 17.996 / 14.868 | 0.203 / 0.250 | 47.974 / 0.021 | no / no |
+| `e5_lap_joint_laser` | 0.042 / 0.007 | 0.042 / 0.028 | 0.023 / 0.026 | 0.103 / 0.021 | yes / yes |
+| `e5_fillet_corner_laser` | 0.013 / 0.008 | 0.015 / 0.014 | 0.006 / 0.006 | 0.010 / 0.009 | yes / yes |
+| `e5_variable_gap_adaptive_speed` | 1.302 / 1.281 | 0.054 / 0.047 | 0.021 / 0.021 | 7.004 / 7.042 | no / no |
+| `e5_blind_search_and_lock` | 0.695 / 0.695 | 0.089 / 0.089 | 0.066 / 0.066 | 2.480 / 2.475 | yes / yes |
+| `e5_overhead_guided_laser_lock` | 0.114 / 0.113 | 0.032 / 0.032 | 0.111 / 0.111 | 0.277 / 0.237 | yes / yes |
+| `e5_spatter_and_moving_seam` | 3.051 / 2.966 | 0.556 / 0.535 | 1.232 / 1.244 | 8.473 / 8.636 | no / no |
+
+`e5_grazing_ray_guard` and `e5_cross_sensor_calib_watchdog` do not change.
+
+- **`e5_laser_calib_mismatch` no longer turns away from the seam.** The turn of 48° RMS came from the noisy direction, not from the wrong laser plane. The run still fails its stand-off limit, on purpose: 14.9 mm of 1.0 mm.
+- **A long look-ahead no longer loses the seam.** `e5_variable_gap_adaptive_speed` with another `tool_lookahead_m` (`vg-cli run --config`, one run each):
+
+  | Look-ahead (mm) | Rotation RMS before / after (deg) | Progress before / after |
+  |---:|---:|---:|
+  | 9 | 5.12 / 5.14 | 1.00 / 1.00 |
+  | 18 (preset) | 7.00 / 7.04 | 1.00 / 1.00 |
+  | 27 | 52.57 / 2.40 | 0.11 / 1.00 |
+  | 34 | 41.04 / 2.77 | 0.00 / 0.99 |
+  | 40 | 38.72 / 3.43 | 0.00 / 0.96 |
+
+- **The three known defects stay.** They come from the invented direction at the start, from the motion of the seam and from the lag on the curved panel.
+- **The direction of the tracker alone is not enough.** It belongs to the seam some millimetres behind the stripe. With it in place of the chord, the rotation in `e5_variable_gap_adaptive_speed` rises to 10.3° (one run, code not kept).

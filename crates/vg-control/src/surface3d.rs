@@ -188,6 +188,13 @@ struct SeamSample3D {
 /// target first waits for a frame that may already show the seam.
 const APPROACH_DWELL_S: f64 = 0.3;
 
+/// Shortest chord through two seam samples whose direction counts as measured (m).
+///
+/// A sample is up to 0.07 mm off across the seam (1 sigma), which turns the chord by
+/// sqrt(2) * 0.07 / 14 = 0.4 degrees. The neighbour of a sample is 1.6 mm away at 20 Hz and
+/// 32 mm/s, where the same noise gives 3.5 degrees, and next to it while the arm is at rest.
+const DIRECTION_BASELINE_M: f64 = 0.014;
+
 /// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
 /// adaptive feed speed, blind search sweep, and overhead approach state machine.
 #[derive(Clone, Debug)]
@@ -665,15 +672,41 @@ impl Surface3dController {
             return (proj, s1.tangent, s1.normal, s1.groove_area_mm2);
         }
         let pt = s0.pt * (1.0 - best_t) + s1.pt * best_t;
-        let ab = s1.pt - s0.pt;
-        let seg_tangent = if ab.norm_squared() > 1e-10 {
-            ab.normalize()
-        } else {
-            (s0.tangent * (1.0 - best_t) + s1.tangent * best_t).normalize()
-        };
+        let supplied = (s0.tangent * (1.0 - best_t) + s1.tangent * best_t)
+            .try_normalize(1e-6)
+            .unwrap_or(s0.tangent);
+        let tangent = self.measured_direction(best_seg, pt, supplied);
         let nrm = (s0.normal * (1.0 - best_t) + s1.normal * best_t).normalize();
         let area = s0.groove_area_mm2 * (1.0 - best_t) + s1.groove_area_mm2 * best_t;
-        (pt, seg_tangent, nrm, area)
+        (pt, tangent, nrm, area)
+    }
+
+    /// Direction of the seam at `pt`, a point between the samples `seg` and `seg + 1`: that of
+    /// the chord over at least [`DIRECTION_BASELINE_M`] of samples around it, on the side of
+    /// `supplied`. Returns `supplied` itself while there are too few samples for such a chord.
+    fn measured_direction(
+        &self,
+        seg: usize,
+        pt: Vector3<f64>,
+        supplied: Vector3<f64>,
+    ) -> Vector3<f64> {
+        let apart = |i: usize, p: Vector3<f64>, m: f64| (self.history[i].pt - p).norm() >= m;
+        let first = (0..=seg)
+            .rev()
+            .find(|&i| apart(i, pt, 0.5 * DIRECTION_BASELINE_M))
+            .unwrap_or(0);
+        let start = self.history[first].pt;
+        let Some(last) =
+            (seg + 1..self.history.len()).find(|&i| apart(i, start, DIRECTION_BASELINE_M))
+        else {
+            return supplied;
+        };
+        let chord = (self.history[last].pt - start).normalize();
+        if chord.dot(&supplied) < 0.0 {
+            -chord
+        } else {
+            chord
+        }
     }
 }
 
@@ -1074,5 +1107,107 @@ mod tests {
             ctrl.step(t, &robot, &Q, &assumed, &pose, None).unwrap();
             assert_eq!(ctrl.phase(), phase, "t = {t}");
         }
+    }
+
+    /// Turn rate (rad/s) that the follower commands after it has seen the seam points `points_m`,
+    /// each with the world's x axis as its direction. The tool works at `tool_m`, at the desired
+    /// stand-off, and is aligned with that axis, so there is nothing to turn.
+    fn turn_rate_after(points_m: &[[f64; 3]], tool_m: [f64; 3]) -> f64 {
+        let (robot, assumed, env) = seam_setup();
+        let camera = Isometry3::from_parts(
+            (Vector3::from(tool_m) + Vector3::z() * 0.35).into(),
+            desired_surface_camera_rotation(Vector3::x(), Vector3::z()),
+        );
+        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+        let mut twist = [0.0; 6];
+        for (i, p) in (0_u32..).zip(points_m) {
+            let t = f64::from(i) * 0.05;
+            let mut env = ObservationEnvelope {
+                seq: u64::from(i),
+                capture_time_s: t,
+                ..env.clone()
+            };
+            let obs = env.payload.as_mut().unwrap();
+            obs.seam_point_world_m = *p;
+            twist = ctrl
+                .step(t, &robot, &Q, &assumed, &camera, Some(&env))
+                .unwrap()
+                .tcp_twist_base;
+        }
+        Vector3::new(twist[3], twist[4], twist[5]).norm()
+    }
+
+    #[test]
+    fn two_samples_of_a_tool_at_rest_do_not_give_the_seam_direction() {
+        // Before the arm moves, two frames differ by noise only: 0.05 mm across the seam. The
+        // third frame is 2 mm further along it. The tool is 18 mm behind and 1 mm to the side.
+        let points = [[0.4, 0.0, 0.0], [0.4, 0.05e-3, 0.0], [0.402, 0.0, 0.0]];
+        let turn_rad_s = turn_rate_after(&points, [0.382, 1e-3, 0.0]);
+        assert!(turn_rad_s < 1e-6, "turns at {turn_rad_s:.3} rad/s");
+    }
+
+    #[test]
+    fn the_noise_of_neighbouring_samples_does_not_turn_the_tool() {
+        // 1.6 mm of travel between two frames, and 0.05 mm of noise across the seam: the line
+        // through two neighbours is up to 3.6 degrees off, the line over 14.4 mm up to 0.4.
+        let points: Vec<[f64; 3]> = (0..13)
+            .map(|i| {
+                let y_mm = if i % 2 == 0 { 0.05 } else { -0.05 };
+                [0.4 + 0.0016 * f64::from(i), y_mm * 1e-3, 0.0]
+            })
+            .collect();
+        let turn_rad_s = turn_rate_after(&points, [0.409, 0.0, 0.0]);
+        let gain_ori = Surface3dControlConfig::default().gain_ori;
+        assert!(
+            turn_rad_s <= gain_ori * 0.41_f64.to_radians(),
+            "turns at {turn_rad_s:.3} rad/s"
+        );
+    }
+
+    #[test]
+    fn on_a_curved_seam_the_direction_does_not_lag() {
+        // A seam with a radius of 180 mm, seen every 1.6 mm. The direction that comes with each
+        // sample is that of the seam 9 mm earlier (2.9 degrees), as from a tracker that looks back.
+        let (radius_m, step_m) = (0.18, 0.0016);
+        let heading = |s_m: f64| {
+            let (sin, cos) = (s_m / radius_m).sin_cos();
+            Vector3::new(cos, sin, 0.0)
+        };
+        let point = |s_m: f64| {
+            let (sin, cos) = (s_m / radius_m).sin_cos();
+            Vector3::new(sin, 1.0 - cos, 0.0) * radius_m
+        };
+        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+        for i in 0..25 {
+            let s_m = f64::from(i) * step_m;
+            ctrl.history.push_back(SeamSample3D {
+                pt: point(s_m),
+                tangent: heading(s_m - 0.009),
+                normal: Vector3::z(),
+                groove_area_mm2: 19.25,
+            });
+        }
+        let (_, t, _, _) = ctrl.query_nearest_seam_frame(point(0.02));
+        let error_deg = t.angle(&heading(0.02)).to_degrees();
+        assert!(error_deg < 0.5, "{error_deg:.2} degrees");
+    }
+
+    #[test]
+    fn between_two_samples_the_direction_turns_from_one_to_the_other() {
+        // Too little seam to measure a direction. The supplied ones are 0 and 10 degrees; the
+        // tool is half way between the two samples.
+        let mut ctrl = Surface3dController::new(Surface3dControlConfig::default());
+        for (x_m, yaw_deg) in [(0.0, 0.0_f64), (0.002, 10.0)] {
+            let (sin, cos) = yaw_deg.to_radians().sin_cos();
+            ctrl.history.push_back(SeamSample3D {
+                pt: Vector3::new(x_m, 0.0, 0.0),
+                tangent: Vector3::new(cos, sin, 0.0),
+                normal: Vector3::z(),
+                groove_area_mm2: 19.25,
+            });
+        }
+        let (_, t, n, _) = ctrl.query_nearest_seam_frame(Vector3::new(0.001, 0.0, 0.0));
+        assert!((t.y.atan2(t.x).to_degrees() - 5.0).abs() < 1e-9, "{t:?}");
+        assert!((n - Vector3::z()).norm() < 1e-12);
     }
 }
