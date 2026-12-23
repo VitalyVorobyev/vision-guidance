@@ -89,9 +89,8 @@ impl ScenarioConfig {
         {
             errors.push("actuator.accel_scale must be within [0.01, 2.0]".to_owned());
         }
-        if !self.contour.desired_standoff_m.is_finite()
-            || !(0.10..=1.0).contains(&self.contour.desired_standoff_m)
-        {
+        let standoff = self.contour.desired_standoff_m;
+        if standoff.is_some_and(|m| !(0.10..=1.0).contains(&m)) {
             errors.push("contour.desired_standoff_m must be within [0.10, 1.0] m".to_owned());
         }
         if !self.part_elevation_mm.is_finite()
@@ -369,9 +368,8 @@ impl ScenarioConfig {
                 }
             }
         }
-        if !self.laser.control.tool_lookahead_m.is_finite()
-            || !(0.0..=0.08).contains(&self.laser.control.tool_lookahead_m)
-        {
+        let lookahead = self.laser.control.tool_lookahead_m;
+        if lookahead.is_some_and(|m| !(0.0..=0.08).contains(&m)) {
             errors.push("laser.control.tool_lookahead_m must be in [0.0, 0.08] m".to_owned());
         }
         if !self.laser.hazards.ghost_reflection_strength.is_finite()

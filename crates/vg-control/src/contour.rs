@@ -14,6 +14,9 @@ use crate::governor::{BoundMpcConfig, BoundMpcGovernor};
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
 
+/// Stand-off of the camera in a run that states none (m).
+pub(crate) const DEFAULT_STANDOFF_M: f64 = 0.35;
+
 /// Tuning parameters for [`ContourFollowerController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContourControlConfig {
@@ -21,8 +24,10 @@ pub struct ContourControlConfig {
     pub nominal_speed_m_s: f64,
     /// Desired lateral offset on the `+normal` side of the observed contour (mm).
     pub desired_lateral_offset_mm: f64,
-    /// Desired stand-off height above the assumed worktable (m).
-    pub desired_standoff_m: f64,
+    /// Desired height of the camera above the assumed worktable (m). Absent: see
+    /// [`Self::camera_standoff_m`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_standoff_m: Option<f64>,
     /// Lateral cross-track proportional gain (1/s).
     pub gain_lateral: f64,
     /// Vertical stand-off proportional gain (1/s).
@@ -51,7 +56,7 @@ impl Default for ContourControlConfig {
         Self {
             nominal_speed_m_s: 0.045,
             desired_lateral_offset_mm: 0.0,
-            desired_standoff_m: 0.35,
+            desired_standoff_m: None,
             gain_lateral: 4.0,
             gain_standoff: 3.0,
             gain_yaw: 3.5,
@@ -62,6 +67,14 @@ impl Default for ContourControlConfig {
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
         }
+    }
+}
+
+impl ContourControlConfig {
+    /// The stand-off that is used for the camera, 0.35 m if none is stated (m).
+    #[must_use]
+    pub fn camera_standoff_m(&self) -> f64 {
+        self.desired_standoff_m.unwrap_or(DEFAULT_STANDOFF_M)
     }
 }
 
@@ -243,7 +256,7 @@ impl ContourFollowerController {
         let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
             + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
 
-        let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.desired_standoff_m;
+        let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.camera_standoff_m();
         let v_world = t_w * v_tangent + obj_ff_vel_world
             - n_w * (self.cfg.gain_lateral * lat_err_m)
             - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
@@ -325,7 +338,7 @@ impl OpenLoopPathController {
         let wp_vec = Vector3::new(wp[0], wp[1], wp[2]);
         let lat_err_m = (cam_pos - wp_vec).dot(&n_w);
         let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
-        let standoff_err_m = (cam_pos.z - table_z_m) - self.cfg.desired_standoff_m;
+        let standoff_err_m = (cam_pos.z - table_z_m) - self.cfg.camera_standoff_m();
 
         let is_end = self.idx + 1 == self.waypoints_world_m.len()
             && (cam_pos.x - wp[0]).hypot(cam_pos.y - wp[1]) < 0.002;

@@ -12,6 +12,7 @@ use vg_core::{
     RobotCommand,
 };
 
+use crate::contour::DEFAULT_STANDOFF_M;
 use crate::error::Result;
 use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_twist};
 use crate::safety::{SafetyConfig, SafetyMonitor};
@@ -72,7 +73,9 @@ pub enum LaserGuidancePhase {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Surface3dControlConfig {
     /// Desired camera/tool stand-off distance along local outward surface normal (metres).
-    pub desired_standoff_m: f64,
+    /// Absent: see [`Self::camera_standoff_m`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_standoff_m: Option<f64>,
     /// Nominal tangential feed speed along the 3D seam (m/s).
     pub nominal_speed_m_s: f64,
     /// Proportional 3D cross-track + standoff gain (1/s).
@@ -87,9 +90,10 @@ pub struct Surface3dControlConfig {
     pub safety: SafetyConfig,
     /// DLS velocity resolver parameters.
     pub dls: DlsConfig,
-    /// Trailing physical tool offset behind the laser line along `-tangent` (m).
-    #[serde(default)]
-    pub tool_lookahead_m: f64,
+    /// Trailing physical tool offset behind the laser line along `-tangent` (m). Absent: see
+    /// [`Self::lookahead_m`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_lookahead_m: Option<f64>,
     /// Modulate feed speed inversely with measured groove area (`v ∝ A_nom / A_meas`).
     #[serde(default)]
     pub adaptive_speed_enabled: bool,
@@ -132,7 +136,7 @@ pub struct Surface3dControlConfig {
 impl Default for Surface3dControlConfig {
     fn default() -> Self {
         Self {
-            desired_standoff_m: 0.35,
+            desired_standoff_m: None,
             nominal_speed_m_s: 0.032,
             gain_pos: 5.0,
             gain_ori: 4.0,
@@ -140,7 +144,7 @@ impl Default for Surface3dControlConfig {
             max_angular_rad_s: 0.75,
             safety: SafetyConfig::default(),
             dls: DlsConfig::default(),
-            tool_lookahead_m: 0.0,
+            tool_lookahead_m: None,
             adaptive_speed_enabled: false,
             nominal_groove_area_mm2: default_nominal_groove_area_mm2(),
             min_speed_m_s: default_min_speed_m_s(),
@@ -154,6 +158,20 @@ impl Default for Surface3dControlConfig {
             watchdog_fault_frames: default_watchdog_fault_frames(),
             max_pos_sigma_mm: default_max_pos_sigma_mm(),
         }
+    }
+}
+
+impl Surface3dControlConfig {
+    /// The stand-off that is used for the camera, 0.35 m if none is stated (m).
+    #[must_use]
+    pub fn camera_standoff_m(&self) -> f64 {
+        self.desired_standoff_m.unwrap_or(DEFAULT_STANDOFF_M)
+    }
+
+    /// The tool offset behind the laser line that is used, 0 if none is stated (m).
+    #[must_use]
+    pub fn lookahead_m(&self) -> f64 {
+        self.tool_lookahead_m.unwrap_or(0.0)
     }
 }
 
@@ -318,8 +336,8 @@ impl Surface3dController {
                     let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
                     let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
                     let lock_goal = obs_pt
-                        + obs_n * self.cfg.desired_standoff_m
-                        + obs_t * self.cfg.tool_lookahead_m;
+                        + obs_n * self.cfg.camera_standoff_m()
+                        + obs_t * self.cfg.lookahead_m();
                     let raw_err = lock_goal - assumed_world_se3_cam_now.translation.vector;
                     // Strip longitudinal component along `obs_t` because the laser sheet sits ~18 mm ahead of optical center.
                     let align_err = (raw_err - obs_t * raw_err.dot(&obs_t)).norm();
@@ -498,8 +516,7 @@ impl Surface3dController {
         let obs_t = Vector3::from_row_slice(&obs.tangent_world).normalize();
         let obs_n = Vector3::from_row_slice(&obs.normal_world).normalize();
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
-        let p_goal =
-            obs_pt + obs_n * self.cfg.desired_standoff_m + obs_t * self.cfg.tool_lookahead_m;
+        let p_goal = obs_pt + obs_n * self.cfg.camera_standoff_m() + obs_t * self.cfg.lookahead_m();
         let e_pos = p_goal - cam_pos_w;
         let e_perp = e_pos - obs_t * e_pos.dot(&obs_t);
         let mut v_world = e_perp * self.cfg.gain_pos;
@@ -578,9 +595,9 @@ impl Surface3dController {
         // Control the physical torch point trailing `tool_lookahead_m` behind the laser line.
         let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
         let cam_x_world = assumed_world_se3_cam_now.rotation * Vector3::x();
-        let ctrl_pos_w = cam_pos_w - cam_x_world * self.cfg.tool_lookahead_m;
+        let ctrl_pos_w = cam_pos_w - cam_x_world * self.cfg.lookahead_m();
         let cam_down_n = -(assumed_world_se3_cam_now.rotation * Vector3::z());
-        let approx_surf_pt = ctrl_pos_w - cam_down_n * self.cfg.desired_standoff_m;
+        let approx_surf_pt = ctrl_pos_w - cam_down_n * self.cfg.camera_standoff_m();
         let (ref_pt, t_ref, n_ref, area_ref) = self.query_nearest_seam_frame(approx_surf_pt);
 
         let feed_speed = if self.cfg.adaptive_speed_enabled && area_ref > 0.5 {
@@ -594,7 +611,7 @@ impl Surface3dController {
 
         // Place camera `tool_lookahead_m` ahead of `ref_pt` so trailing torch sits on `ref_pt`.
         let p_desired =
-            ref_pt + n_ref * self.cfg.desired_standoff_m + t_ref * self.cfg.tool_lookahead_m;
+            ref_pt + n_ref * self.cfg.camera_standoff_m() + t_ref * self.cfg.lookahead_m();
         let e_pos = p_desired - cam_pos_w;
         // Strip longitudinal component along `t_ref` so lookahead distance never surges speed.
         let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);

@@ -407,7 +407,12 @@ impl ScenarioConfig {
     /// Construct the canonical default configuration for `id` (its registry preset).
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {
-        (id.spec().preset)()
+        let mut cfg = (id.spec().preset)();
+        let (contour, laser) = (&mut cfg.contour, &mut cfg.laser.control);
+        contour.desired_standoff_m = Some(contour.camera_standoff_m());
+        laser.desired_standoff_m = Some(laser.camera_standoff_m());
+        laser.tool_lookahead_m = Some(laser.lookahead_m());
+        cfg
     }
 
     /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.

@@ -374,7 +374,7 @@ fn acquire_path(
             wps.push([
                 line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
                 line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
-                table_z_m + cfg.contour.desired_standoff_m,
+                table_z_m + cfg.contour.camera_standoff_m(),
             ]);
             tans.push(line.tangent_world);
         }
@@ -453,7 +453,7 @@ fn acquire_path(
                 &acq.prior_plane_mm
             },
             &world_se3_plane,
-            n_dir * cfg.contour.desired_standoff_m,
+            n_dir * cfg.contour.camera_standoff_m(),
         )?;
         return Ok(PathAcquisition {
             ext_img,
@@ -484,7 +484,7 @@ fn acquire_path(
             &acq.prior_table_mm
         },
         &assumed_table,
-        cfg.contour.desired_standoff_m,
+        cfg.contour.camera_standoff_m(),
     )?;
     Ok(PathAcquisition {
         ext_img,
@@ -692,7 +692,7 @@ impl ImageMode {
         let planned_path_world_m: Vec<[f64; 3]> = acq
             .waypoints_world_m
             .iter()
-            .map(|w| [w[0], w[1], w[2] - cfg.contour.desired_standoff_m])
+            .map(|w| [w[0], w[1], w[2] - cfg.contour.camera_standoff_m()])
             .collect();
 
         // Place camera at start of extracted path via IK.

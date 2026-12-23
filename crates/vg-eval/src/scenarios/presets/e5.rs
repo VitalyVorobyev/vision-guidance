@@ -93,7 +93,7 @@ pub(crate) fn grazing_ray_guard() -> ScenarioConfig {
 
 pub(crate) fn lap_joint_laser() -> ScenarioConfig {
     let mut cfg = derived(tilted_plane_laser(), ScenarioId::E5LapJointLaser, 506, 3.4);
-    cfg.laser.control.tool_lookahead_m = 0.025;
+    cfg.laser.control.tool_lookahead_m = Some(0.025);
     cfg.gate = seam_gate(0.75, 2.5, 0.75);
     cfg
 }
@@ -105,7 +105,7 @@ pub(crate) fn fillet_corner_laser() -> ScenarioConfig {
         507,
         3.4,
     );
-    cfg.laser.control.tool_lookahead_m = 0.025;
+    cfg.laser.control.tool_lookahead_m = Some(0.025);
     cfg.gate = seam_gate(0.85, 3.0, 0.85);
     cfg
 }
@@ -118,7 +118,7 @@ pub(crate) fn variable_gap_adaptive_speed() -> ScenarioConfig {
         4.2,
     );
     let c = &mut cfg.laser.control;
-    c.tool_lookahead_m = 0.018;
+    c.tool_lookahead_m = Some(0.018);
     c.adaptive_speed_enabled = true;
     c.nominal_groove_area_mm2 = 28.0;
     c.min_speed_m_s = 0.014;
