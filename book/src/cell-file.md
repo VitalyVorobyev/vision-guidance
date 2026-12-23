@@ -111,7 +111,7 @@ Every number is one standard deviation between 0 and 100. There is one block for
 | `uncertainty.pixel_noise_floor_px` | px | Smallest error of an edge or feature position in the image. Cannot be `null` |
 | `uncertainty.robot.position_sigma_mm` | mm | Constant error of the robot's flange position, from joint zeros and kinematics, for each axis |
 | `uncertainty.robot.rotation_sigma_deg` | deg | Constant error of the flange's rotation, about each axis |
-| `uncertainty.robot.joint_repeatability_deg` | deg | Noise of each joint angle that is new in every image |
+| `uncertainty.robot.joint_noise_sigma_deg` | deg | Noise of each joint angle that is new in every image |
 | `uncertainty.table.height_sigma_mm` | mm | Height of the work plane |
 | `uncertainty.wrist_camera.position_sigma_mm` | mm | Position on the tool link, for each axis |
 | `uncertainty.wrist_camera.rotation_sigma_deg` | deg | Rotation on the tool link, about each axis |

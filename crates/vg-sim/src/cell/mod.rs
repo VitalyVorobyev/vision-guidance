@@ -193,8 +193,9 @@ pub struct RobotUncertainty {
     pub position_sigma_mm: f64,
     /// Constant error of the flange rotation, about each axis (deg).
     pub rotation_sigma_deg: f64,
-    /// Noise of each joint angle that is new in every image (deg).
-    pub joint_repeatability_deg: f64,
+    /// Noise of each joint angle that is new in every image (deg). It is not the repeatability of
+    /// a data sheet, which is a distance at the flange.
+    pub joint_noise_sigma_deg: f64,
 }
 
 /// One-sigma uncertainty of the table frame.
