@@ -1440,13 +1440,15 @@ export interface LaserRenderHazards {
 }
 
 export interface Surface3dControlConfig {
-  desired_standoff_m: number;
+  /** Absent: the value of the program, or of the tool of the cell. */
+  desired_standoff_m?: number;
   nominal_speed_m_s: number;
   gain_pos: number;
   gain_ori: number;
   max_linear_m_s: number;
   max_angular_rad_s: number;
-  tool_lookahead_m: number;
+  /** Absent: as `desired_standoff_m`. */
+  tool_lookahead_m?: number;
   adaptive_speed_enabled: boolean;
   nominal_groove_area_mm2: number;
   min_speed_m_s: number;
@@ -1652,7 +1654,8 @@ export interface ScenarioConfig {
   contour: {
     nominal_speed_m_s: number;
     desired_lateral_offset_mm: number;
-    desired_standoff_m: number;
+    /** Absent: the value of the program, or of the tool of the cell. */
+    desired_standoff_m?: number;
     gain_lateral: number;
     gain_standoff: number;
     gain_yaw: number;

@@ -83,3 +83,25 @@ fn pinned_preset_json_deserializes_and_reserializes_unchanged() {
         );
     }
 }
+
+/// A scenario may leave the camera's stand-off and the look-ahead of the tool to the program. It
+/// then stays a scenario that does not state them.
+#[test]
+fn an_absent_standoff_stays_absent_and_means_the_default() {
+    let mut json = serde_json::to_value(ScenarioConfig::preset(ScenarioId::E5FilletCornerLaser))
+        .expect("preset is written");
+    for (at, field) in [
+        ("/contour", "desired_standoff_m"),
+        ("/laser/control", "desired_standoff_m"),
+        ("/laser/control", "tool_lookahead_m"),
+    ] {
+        let block = json.pointer_mut(at).and_then(|b| b.as_object_mut());
+        let given = block.expect("a block").remove(field);
+        assert!(given.is_some_and(|v| v.is_number()), "{at}/{field}");
+    }
+    let cfg: ScenarioConfig = serde_json::from_value(json.clone()).expect("fields are optional");
+    assert_eq!(serde_json::to_value(&cfg).expect("config is written"), json);
+    assert_eq!(cfg.contour.camera_standoff_m(), 0.35);
+    assert_eq!(cfg.laser.control.camera_standoff_m(), 0.35);
+    assert_eq!(cfg.laser.control.lookahead_m(), 0.0);
+}

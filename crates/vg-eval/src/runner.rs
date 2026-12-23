@@ -191,7 +191,7 @@ pub fn resolve_initial_scene(
             .object_motion
             .table_se3_object(&cfg.initial_object_pose, 0.0);
     let object_se3_cam_goal = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+        Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
         UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     );
     let initial_cam_offset = Isometry3::from_parts(
@@ -308,7 +308,7 @@ pub(crate) fn tool_height_error_mm(
     tool_height_m: f64,
 ) -> f64 {
     let object_se3_cam = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+        Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
         UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     );
     let tool_se3_cam = cell
@@ -375,7 +375,7 @@ impl AnalyticalMode {
 
         // Goal camera pose relative to the object (straight down at stand-off 0.35 m).
         let object_se3_cam_goal = Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, cfg.contour.desired_standoff_m),
+            Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
             UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
         );
 
@@ -415,7 +415,7 @@ impl AnalyticalMode {
             .map(|i| {
                 let x_m = LINE_START_X_M + i as f64 * 0.004;
                 let p_w = assumed_world_se3_obj_init
-                    * Point3::new(x_m, 0.0, cfg.contour.desired_standoff_m);
+                    * Point3::new(x_m, 0.0, cfg.contour.camera_standoff_m());
                 let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
                 ([p_w.x, p_w.y, p_w.z], [dir_w.x, dir_w.y])
             })
@@ -526,7 +526,7 @@ impl AnalyticalMode {
                 along_track_mm: m_to_mm(cam_err.translation.vector.x),
                 standoff_mm: Some(m_to_mm(
                     (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
-                        - cfg.contour.desired_standoff_m,
+                        - cfg.contour.camera_standoff_m(),
                 )),
                 yaw_deg: Some(yaw_deg),
                 pose_pos_mm: Some(pos_mm),

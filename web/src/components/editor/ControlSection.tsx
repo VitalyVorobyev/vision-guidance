@@ -147,21 +147,23 @@ function ContourControl({ draft, update }: SectionProps) {
             }))
           }
         />
-        <RangeField
-          label="Stand-off"
-          value={draft.contour.desired_standoff_m}
-          scale={1000}
-          min={180}
-          max={550}
-          step={10}
-          unit="mm"
-          onChange={(v) =>
-            update((c) => ({
-              ...c,
-              contour: { ...c.contour, desired_standoff_m: v },
-            }))
-          }
-        />
+        {draft.contour.desired_standoff_m !== undefined && (
+          <RangeField
+            label="Stand-off"
+            value={draft.contour.desired_standoff_m}
+            scale={1000}
+            min={180}
+            max={550}
+            step={10}
+            unit="mm"
+            onChange={(v) =>
+              update((c) => ({
+                ...c,
+                contour: { ...c.contour, desired_standoff_m: v },
+              }))
+            }
+          />
+        )}
         <RangeField
           label="Lateral gain"
           value={draft.contour.gain_lateral}
@@ -244,26 +246,30 @@ function LaserControl({ draft, update }: SectionProps) {
           unit="mm/s"
           onChange={(v) => set({ nominal_speed_m_s: v })}
         />
-        <RangeField
-          label="Stand-off"
-          value={control.desired_standoff_m}
-          scale={1000}
-          min={180}
-          max={550}
-          step={10}
-          unit="mm"
-          onChange={(v) => set({ desired_standoff_m: v })}
-        />
-        <RangeField
-          label="Tool look-ahead"
-          value={control.tool_lookahead_m}
-          scale={1000}
-          min={0}
-          max={40}
-          step={2}
-          unit="mm"
-          onChange={(v) => set({ tool_lookahead_m: v })}
-        />
+        {control.desired_standoff_m !== undefined && (
+          <RangeField
+            label="Stand-off"
+            value={control.desired_standoff_m}
+            scale={1000}
+            min={180}
+            max={550}
+            step={10}
+            unit="mm"
+            onChange={(v) => set({ desired_standoff_m: v })}
+          />
+        )}
+        {control.tool_lookahead_m !== undefined && (
+          <RangeField
+            label="Tool look-ahead"
+            value={control.tool_lookahead_m}
+            scale={1000}
+            min={0}
+            max={40}
+            step={2}
+            unit="mm"
+            onChange={(v) => set({ tool_lookahead_m: v })}
+          />
+        )}
         {runnerReads(draft).laserWatchdog && (
           <RangeField
             label="Watchdog px limit"

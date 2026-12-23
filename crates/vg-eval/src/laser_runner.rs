@@ -131,7 +131,7 @@ pub(crate) fn initial_wrist_camera_pose(
     let p0 = Vector3::from_row_slice(&f0_raw.point_world_m);
     let t0 = Vector3::from_row_slice(&f0_raw.tangent_world);
     let n0 = Vector3::from_row_slice(&f0_raw.normal_world);
-    let standoff = cfg.laser.control.desired_standoff_m;
+    let standoff = cfg.laser.control.camera_standoff_m();
 
     if overhead_guided {
         // Park right over the drawn seam start: the overhead view gives the approach target.
@@ -146,7 +146,7 @@ pub(crate) fn initial_wrist_camera_pose(
     let lookahead_u = if cfg.laser.control.search_enabled {
         0.0
     } else {
-        cfg.laser.control.tool_lookahead_m
+        cfg.laser.control.lookahead_m()
     };
 
     let cam_pos = p0 + n0 * (standoff + mm_to_m(dn_mm)) + t0 * lookahead_u + b_pos * mm_to_m(dv_mm);
@@ -414,8 +414,8 @@ impl LaserMode {
             let tgt_t = Vector3::from_row_slice(&tan_w).normalize();
             let tgt_n = Vector3::from_row_slice(&norm_w).normalize();
             let tgt_p = Vector3::from_row_slice(&start_w)
-                + tgt_n * self.surf_cfg.desired_standoff_m
-                + tgt_t * self.surf_cfg.tool_lookahead_m;
+                + tgt_n * self.surf_cfg.camera_standoff_m()
+                + tgt_t * self.surf_cfg.lookahead_m();
             let tgt_cam = Isometry3::from_parts(
                 Translation3::from(tgt_p),
                 desired_surface_camera_rotation(tgt_t, tgt_n),
@@ -566,8 +566,7 @@ impl LaserMode {
         let world_se3_surface_delta = &self.world_se3_surface_delta;
         let tool = s.poses.world_se3_tcp * assumed_tool_se3_cam;
         let tool_x = tool.rotation * Vector3::x();
-        let point =
-            tool * Point3::new(-surf_cfg.tool_lookahead_m, 0.0, surf_cfg.desired_standoff_m);
+        let point = tool * Point3::new(-surf_cfg.lookahead_m(), 0.0, surf_cfg.camera_standoff_m());
         let point_unmoved = self.surface_delta_inv * point;
         let true_frame =
             self.surface
