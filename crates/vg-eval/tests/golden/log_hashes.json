@@ -209,5 +209,214 @@
       "rest": "403b85fa12376ac9"
     }
   },
-  "x86_64-linux": {}
+  "x86_64-linux": {
+    "e0_calibration_mismatch": {
+      "motion": "5a36950054ebf59f",
+      "rest": "1aad87b566cd673e"
+    },
+    "e0_ibvs_converge": {
+      "motion": "fc0da651d4e86d0d",
+      "rest": "da3a7bf931f5f72b"
+    },
+    "e0_line_follow_disturbance": {
+      "motion": "d0890247bb9a8eb8",
+      "rest": "be0cee0254cdc4b8"
+    },
+    "e0_lost_observation_stop": {
+      "motion": "731d4867ae94e4e7",
+      "rest": "660351086a5097ec"
+    },
+    "e0_pbvs_converge": {
+      "motion": "38bc8f7b57aa7407",
+      "rest": "fcc6fdb48c7e1978"
+    },
+    "e1_external_line_open_loop": {
+      "motion": "ba0697274ab95388",
+      "rest": "b41c9948cf2ba9bd"
+    },
+    "e2_hybrid_textured_ablation": {
+      "motion": "7fc6b8b80bc55562",
+      "rest": "90a14f84267a01b9"
+    },
+    "e2_unknown_contour_suite": {
+      "motion": "de46e75547099ed8",
+      "rest": "0f7fab1ed65e90f4"
+    },
+    "e3_dynamic_constant_velocity": {
+      "motion": "785066223362b7c2",
+      "rest": "d9668e9e7aee53f8"
+    },
+    "e3_dynamic_sinusoidal": {
+      "motion": "fd06ba72558781e1",
+      "rest": "b7e01e6839e0ac81"
+    },
+    "e3_false_proposal_rejection": {
+      "motion": "875755572192a73a",
+      "rest": "2bad5ab0a481cc98"
+    },
+    "e3_multirate_occlusion_recovery": {
+      "motion": "903470d08728c427",
+      "rest": "7bffdd28ee4b66aa"
+    },
+    "e4_eye_in_hand_contour_follow": {
+      "motion": "dc84244f0f4d51a3",
+      "rest": "d2a651e2f3a22674"
+    },
+    "e4_harsh_photometric": {
+      "motion": "bd6b63ee3191942a",
+      "rest": "5b8265a87eeb44bf"
+    },
+    "e4_occlusion_hold_stop": {
+      "motion": "9dbaf134746dcf94",
+      "rest": "c2bc2b4f8d714d68"
+    },
+    "e4_open_loop_baseline": {
+      "motion": "5effb11a30e5efa6",
+      "rest": "b7e38478972f3c35"
+    },
+    "e4_photometric_cross_polarized": {
+      "motion": "d696b4e577b0db7f",
+      "rest": "7822e56d36264b96"
+    },
+    "e4_photometric_metallic_glare": {
+      "motion": "6da02b04b1083de9",
+      "rest": "348599bff364bc9d"
+    },
+    "e4_servo_lag_burst_loss": {
+      "motion": "7625efb68f3b4354",
+      "rest": "ceec92d232f6e8dc"
+    },
+    "e4_specular_glare": {
+      "motion": "45a6e3f8476540f0",
+      "rest": "3ecd247f65aa9185"
+    },
+    "e5_blind_search_and_lock": {
+      "motion": "20ea2af9799cedf3",
+      "rest": "7188e63d463df93c"
+    },
+    "e5_cross_sensor_calib_watchdog": {
+      "motion": "649b3d9cbd0089a3",
+      "rest": "f5022e52b90abacd"
+    },
+    "e5_curved_surface_seam": {
+      "motion": "2719d56d136b6399",
+      "rest": "69ffc89739e5e457"
+    },
+    "e5_fillet_corner_laser": {
+      "motion": "648d9ead2e952602",
+      "rest": "a367a8dbda3b3041"
+    },
+    "e5_grazing_ray_guard": {
+      "motion": "c654e47d292006b6",
+      "rest": "a7e63adc8397b645"
+    },
+    "e5_lap_joint_laser": {
+      "motion": "607de42fd5cad580",
+      "rest": "9f28ebbb294c46c9"
+    },
+    "e5_laser_calib_mismatch": {
+      "motion": "3bb9c36b794557ce",
+      "rest": "53781e3fe0eb6ca2"
+    },
+    "e5_overhead_guided_laser_lock": {
+      "motion": "afb6162b2c662312",
+      "rest": "95daf8246adb7679"
+    },
+    "e5_spatter_and_moving_seam": {
+      "motion": "ec20eb30de76c29d",
+      "rest": "fb445d805865cfe2"
+    },
+    "e5_tilted_plane_laser": {
+      "motion": "b5bf74e338373e5d",
+      "rest": "11b19d75a440050d"
+    },
+    "e5_variable_gap_adaptive_speed": {
+      "motion": "df21ab4eb1be8450",
+      "rest": "0b4756628f89c420"
+    },
+    "e6_prior_guided_acquisition_moved": {
+      "motion": "1b3b4db35a4484cd",
+      "rest": "aef33c471b713772"
+    },
+    "e6_prior_guided_acquisition_scaled": {
+      "motion": "cf44c2b040382e63",
+      "rest": "e2a9d65a7767f060"
+    },
+    "g1_pose_reach_calib_mismatch": {
+      "motion": "e8e19dff1d6125dc",
+      "rest": "b21586cef5ff4499"
+    },
+    "g1_pose_reach_latency": {
+      "motion": "8a1b3105916f7c48",
+      "rest": "4d781afc3c3cdae8"
+    },
+    "g1_pose_reach_nominal": {
+      "motion": "75ab63f2982a532c",
+      "rest": "2bf33a63dd45a2e3"
+    },
+    "g1_pose_reach_reference": {
+      "motion": "355fa18302c1b7b4",
+      "rest": "16e4961975a27f00"
+    },
+    "g1_pose_reach_wide_start": {
+      "motion": "fed0e6fb79259824",
+      "rest": "d7f5542f7feabcf0"
+    },
+    "g7_clutter_classical": {
+      "motion": "8885e2e5181ba59c",
+      "rest": "02edb092dae5a801"
+    },
+    "g7_clutter_learned": {
+      "motion": "ea69ad02a6876af1",
+      "rest": "bb4134ad9b09ad1b"
+    },
+    "g7_clutter_proposals": {
+      "motion": "e7d724bdb158bb55",
+      "rest": "0a9b60da8beb00d8"
+    },
+    "g7_dome_conveyor_wobble": {
+      "motion": "6aa5a98a8a3f5c32",
+      "rest": "cf37d60bc637c7eb"
+    },
+    "g7_dome_fast_motion": {
+      "motion": "b00dc866eaa4c93e",
+      "rest": "5b6c5ca255c5ffac"
+    },
+    "g7_housing_turntable": {
+      "motion": "284cdbc65e7480bc",
+      "rest": "46bd1cfdabc51eb5"
+    },
+    "g7_housing_turntable_photometric": {
+      "motion": "3949a804e405456a",
+      "rest": "900e4ef91630b802"
+    },
+    "g7_occlusion_reacquire": {
+      "motion": "b40f58657c17705f",
+      "rest": "193d0feb3974233b"
+    },
+    "g7_snowflake_turntable_tilt": {
+      "motion": "fa5c96d2166b4ec9",
+      "rest": "f8dfc7cfca570c8c"
+    },
+    "g8_static_guide": {
+      "motion": "1c3eca378e1a28a7",
+      "rest": "7891636fdcc082ec"
+    },
+    "g8_static_guide_calib_error": {
+      "motion": "1750ae50e44e1693",
+      "rest": "aa7622b979a1cae2"
+    },
+    "g8_static_guide_joint_error": {
+      "motion": "d738ad191cdf0f91",
+      "rest": "b19c997593eb56a6"
+    },
+    "g8_static_guide_occluded": {
+      "motion": "0b2bff3a796ed4d8",
+      "rest": "63ffbda83f920f08"
+    },
+    "g8_static_measure": {
+      "motion": "7622a23bc1aa8ab7",
+      "rest": "af71e0863abcd3fc"
+    }
+  }
 }
