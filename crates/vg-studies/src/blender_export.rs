@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use nalgebra::{Isometry3, Point3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
@@ -103,11 +103,20 @@ pub struct BlenderExportPaths {
 
 /// Export an executable scenario trajectory into `out_dir/blender_scene.json` plus matched
 /// Tier B (`Lit` & `Photometric`) reference datasets over the identical sampled frames.
+///
+/// A scenario with joint errors is refused.
 pub fn export_blender_trajectory(
     out_dir: &Path,
     cfg: &ScenarioConfig,
     max_frames: usize,
 ) -> Result<BlenderExportPaths> {
+    // The frames draw the arm at the logged joint angles, which are the encoder's.
+    let joints = &cfg.actuator;
+    ensure!(
+        joints.repeatability_std_rad == 0.0 && joints.joint_bias_rad.iter().all(|b| *b == 0.0),
+        "cannot export {}: with joint errors the arm is not where its encoders say, and the log holds only the encoder angles",
+        cfg.id.slug()
+    );
     std::fs::create_dir_all(out_dir)
         .with_context(|| format!("failed to create export dir {}", out_dir.display()))?;
 
