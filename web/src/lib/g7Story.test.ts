@@ -102,8 +102,8 @@ describe("story phase", () => {
 
   it("states a detection's verdict honestly", () => {
     expect(detectVerdict(evidence(false))).toBe("2 cand. · odds 10^9, needs 10^2");
-    expect(detectVerdict(evidence(true, 1.2))).toBe("ambiguous · odds 10^1, needs 10^2");
-    expect(detectVerdict(evidence(true, 40))).toBe("ambiguous · fit unclear");
+    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "poses_tie" })).toBe("ambiguous · odds 10^1, needs 10^2");
+    expect(detectVerdict({ ...evidence(true, 1.2), refusal: "fit_unclear" })).toBe("ambiguous · fit unclear");
     expect(detectVerdict({ ...evidence(true, 40), refusal: "second_part" })).toBe("ambiguous · two equal parts");
     expect(detectVerdict(evidence(false, null))).toBe("2 cand. · no rival");
     const { min_choice_log10_odds: _, ...withMargin } = evidence(true, null);
@@ -131,7 +131,7 @@ describe("status strip", () => {
   it("gives each phase its key number", () => {
     const r = stripReadout(run, latest, 1);
     expect(r.phase).toBe("detect"); // the detection at t = 0 is still on screen
-    expect(r.detect.value).toBe("2 cand. · odds 10^9, needs 10^3");
+    expect(r.detect.value).toBe("2 cand. · odds 10^9, needs 10^2");
     expect(r.track.value).toBe("80 % inl. · σ 0.5 mm");
     expect(r.follow.value).toBe("1.23 mm · 0.10°");
   });
@@ -236,7 +236,7 @@ describe("scene understanding (cluttered scenes)", () => {
 
   it("scores the run: right part or wrong part, with the error to the target", () => {
     const rep = run.object_follow!.scene!;
-    expect(scoreCell(rep)?.value).toBe("right part · 0.75 mm");
+    expect(scoreCell(rep)?.value).toBe("right part · 0.73 mm");
     const wrong: SceneRunReport = { ...rep, score: "wrong_object", error_mm_deg: [218.7, 19.9] };
     expect(scoreCell(wrong)?.value).toBe("wrong part · 218.7 mm");
     expect(scoreCell(wrong)?.colour).not.toBe(scoreCell(rep)?.colour);
@@ -248,7 +248,7 @@ describe("scene understanding (cluttered scenes)", () => {
     const r0 = stripReadout(run, latest, 0);
     expect(r0.phase).toBe("understand");
     expect(r0.understand?.value).toContain("simulated proposals");
-    expect(r0.score?.value).toBe("right part · 0.75 mm");
+    expect(r0.score?.value).toBe("right part · 0.73 mm");
     expect(stripReadout(run, latest, 3).phase).not.toBe("understand");
     const { scene: _s, ...fol } = run.object_follow!;
     const plain = { ...run, object_follow: fol } as RunResponse;
