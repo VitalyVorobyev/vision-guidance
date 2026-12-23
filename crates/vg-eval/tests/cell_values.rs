@@ -1149,16 +1149,11 @@ fn no_run_starts_differently_in_a_turned_or_moved_cell() {
 }
 
 /// Turns of the cell by 1e-9 to 0.01 deg change a whole run by rounding alone: the RMS error by
-/// up to 0.013 mm and the RMS yaw error by up to 0.23 deg. The limits are near twice that. In
-/// `e5_laser_calib_mismatch` the arm turns away from the seam, and the same turns change its
-/// errors by 2 mm and 1.4 deg, so only its verdict counts.
+/// up to 0.013 mm and the RMS yaw error by up to 0.23 deg. The limits are near twice that.
 #[test]
 #[ignore = "runs every preset, before a release; use --release and --ignored"]
 fn no_whole_run_differs_in_a_turned_or_moved_cell() {
     check_turned_and_moved(f64::INFINITY, |here, there| {
-        if here.scenario_id == ScenarioId::E5LaserCalibMismatch.slug() {
-            return None;
-        }
         let rms = |log: &ExperimentLog| {
             let s = &log.summary;
             (s.cross_track_rms_mm.expect("an RMS error"), s.yaw_rms_deg)
