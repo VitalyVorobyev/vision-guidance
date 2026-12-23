@@ -214,6 +214,117 @@ mod tests {
         assert!(!faulted(&[None; 20]));
     }
 
+    /// The pitch reading of an ideal edge through `points_m` on a plane 0.35 m in front of the
+    /// rig, whose right camera is turned by `pitch_deg`. The rig is assumed to be in order and the
+    /// plane to lie `height_m` lower than it does. The baseline is `x`.
+    fn read_edge(points_m: &[[f64; 2]], pitch_deg: f64, height_m: f64) -> StereoPitchReading {
+        use vision_metrology::{Point2f, curve::Curve};
+        let rig = test_stereo_rig(0.080, 0.35, 520.0, [320, 240]);
+        let pair = CalibratedStereoPair::from_rig(&rig, 0.15).unwrap();
+        let rig_se3_plane = Isometry3::from_parts(
+            Translation3::new(0.0, 0.0, 0.35),
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
+        );
+        let left_se3_plane = rig.left.parent_se3_camera.inverse() * rig_se3_plane;
+        let turned = rig.left_se3_right
+            * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), pitch_deg.to_radians());
+        let (left, right): (Vec<Point2f>, Vec<Point2f>) = points_m
+            .iter()
+            .map(|p| {
+                let in_left = left_se3_plane * Point3::new(p[0], p[1], height_m);
+                let l = pair.cam_left().project_point(&in_left).unwrap();
+                let r = pair
+                    .cam_right()
+                    .project_point(&(turned.inverse() * in_left))
+                    .unwrap();
+                (
+                    Point2f::new(l.x as f32, l.y as f32),
+                    Point2f::new(r.x as f32, r.y as f32),
+                )
+            })
+            .unzip();
+        // The ends stay free, so that every left point has a counterpart.
+        let inner: Vec<Point2f> = left[40..left.len() - 40]
+            .iter()
+            .step_by(8)
+            .copied()
+            .collect();
+        let right = Curve::open(right).unwrap();
+        super::pitch_check::read_pitch(&pair, &inner, &right, &left_se3_plane).unwrap()
+    }
+
+    /// 401 points of a straight edge of 80 mm at `angle_deg` to the baseline.
+    fn straight_edge(angle_deg: f64) -> Vec<[f64; 2]> {
+        let (s, c) = angle_deg.to_radians().sin_cos();
+        (-200..=200)
+            .map(|i| 2e-4 * f64::from(i))
+            .map(|w| [w * c, w * s])
+            .collect()
+    }
+
+    /// Points of a round edge of radius 30 mm: the quarter between the directions along and across
+    /// the baseline, and 9 degrees more at each end that no left point uses.
+    fn quarter_circle() -> Vec<[f64; 2]> {
+        (-40..=440)
+            .map(|i| (0.225 * f64::from(i)).to_radians())
+            .map(|a| [0.03 * a.cos(), 0.03 * a.sin()])
+            .collect()
+    }
+
+    /// A pitch error moves the right image by `f · pitch`. Of that the edge shows the component
+    /// across itself, `f · pitch · sin a` at the direction `a` of its normal, and the height takes
+    /// the part of it that looks like `cos a`. Over a quarter circle the rest is
+    /// `√(1/2 − 2/π²)` = 0.545 of the whole, along the baseline all of it.
+    #[test]
+    fn the_residual_is_the_pitch_error_in_pixels() {
+        let quarter = (0.5 - 2.0 / std::f64::consts::PI.powi(2)).sqrt();
+        for pitch_deg in [-0.3_f64, -0.05, 0.05, 0.1, 0.3] {
+            for (edge, share) in [(quarter_circle(), quarter), (straight_edge(0.0), 1.0)] {
+                let r = read_edge(&edge, pitch_deg, 0.0);
+                let expected_px = 520.0 * pitch_deg.abs().to_radians() * share;
+                assert!(
+                    (r.residual_px / expected_px - 1.0).abs() < 0.04,
+                    "{pitch_deg}°: {r:?}, expected {expected_px} px"
+                );
+                assert!((r.pitch_deg / pitch_deg - 1.0).abs() < 0.02, "{r:?}");
+                assert!(r.unexplained_px < 0.02, "{r:?}");
+            }
+        }
+    }
+
+    /// Another height of the part is no pitch error, and it does not hide one.
+    #[test]
+    fn a_wrong_height_does_not_read_as_pitch() {
+        for height_m in [-0.01, 0.002, 0.01] {
+            let r = read_edge(&quarter_circle(), 0.0, height_m);
+            assert!(r.residual_px < 0.02, "{height_m} m: {r:?}");
+            assert!(r.unexplained_px < 0.02, "{height_m} m: {r:?}");
+            let both = read_edge(&quarter_circle(), 0.1, height_m);
+            assert!((both.pitch_deg - 0.1).abs() < 0.003, "{both:?}");
+        }
+    }
+
+    /// On a straight edge that is not parallel to the baseline a pitch error looks like another
+    /// height: from half a degree on the check sees nothing.
+    #[test]
+    fn a_straight_edge_off_the_baseline_is_not_checked() {
+        let seen = |angle_deg| read_edge(&straight_edge(angle_deg), 0.0, 0.0);
+        assert!(seen(0.0).sensitivity_px_per_deg > 8.5);
+        assert!(seen(1.0).sensitivity_px_per_deg < 1.0);
+        let judge = |angle_deg| {
+            StereoPitchMonitor::new(StereoPitchCheckConfig::default(), 0.15)
+                .update(Some(seen(angle_deg)))
+        };
+        assert_eq!(judge(0.0), StereoPitchVerdict::InOrder);
+        for angle_deg in [0.5, 1.0, 10.0, 45.0, 80.0] {
+            assert_eq!(
+                judge(angle_deg),
+                StereoPitchVerdict::NotChecked,
+                "{angle_deg}°"
+            );
+        }
+    }
+
     /// Where the baseline runs across the edge a pitch error slides along it: the pair says so
     /// instead of calling the rig good.
     #[test]
