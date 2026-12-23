@@ -245,7 +245,7 @@ perception's).
 
 ### Filter-only NEES
 
-`ObjectFrameError.nees_pos_filter` is the position NEES on the filter's covariance alone,
+`ObjectFrameError.nees_pos_filter_alone` is the position NEES on the filter's covariance alone,
 without the declared calibration term. With the calibration error drawn (the gated study) it
 is meaningless as a consistency check, mean 65.7 (median 44.4), and shows how overconfident
 the filter's own covariance would be as a claim about the world once the camera is off its

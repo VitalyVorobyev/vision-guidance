@@ -2217,9 +2217,9 @@ export default {
       "mask_recall": 1.0,
       "mask_score": {"n_masked":3095,"n_masked_true_hidden":2473,"n_samples":14256,"n_true_hidden":2473},
       "measured": {
-        "nees_6": 0.38133259470080416,
-        "nees_pos": 0.14488135270055283,
-        "nees_pos_filter": 1.6679143327146055,
+        "nees_6_with_calibration": 0.38133259470080416,
+        "nees_pos_filter_alone": 1.6679143327146055,
+        "nees_pos_with_calibration": 0.14488135270055283,
         "pos_mm": 0.11953061922212876,
         "rot_deg": 0.018679692107055338,
         "sigma_pos_mm": [0.4233725518186378,0.436588380646907,0.33165934216627485],

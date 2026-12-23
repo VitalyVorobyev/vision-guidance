@@ -606,14 +606,20 @@ pub struct ObjectFrameError {
     pub yaw_deg: f64,
     /// Reported 1σ of the position, filter plus declared systematic, per world axis (mm).
     pub sigma_pos_mm: [f64; 3],
-    /// Position-block NEES (3 DoF) with the reported covariance.
-    pub nees_pos: Option<f64>,
+    /// Position-block NEES (3 DoF) with the reported covariance, filter plus declared calibration.
+    #[serde(alias = "nees_pos")]
+    pub nees_pos_with_calibration: Option<f64>,
     /// Position-block NEES with the filter's covariance alone (no declared systematic term):
     /// the filter's own consistency, meaningful when the camera is exactly calibrated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nees_pos_filter: Option<f64>,
-    /// Full 6-DoF NEES with the reported covariance.
-    pub nees_6: Option<f64>,
+    #[serde(
+        default,
+        alias = "nees_pos_filter",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nees_pos_filter_alone: Option<f64>,
+    /// Full 6-DoF NEES with the reported covariance, filter plus declared calibration.
+    #[serde(alias = "nees_6")]
+    pub nees_6_with_calibration: Option<f64>,
 }
 
 /// [`ObjectFrameError`] of `est` (with its reported world covariance `cov`) against `truth`;
@@ -668,9 +674,9 @@ pub fn object_frame_error(
         tilt_deg: tilt.to_degrees(),
         yaw_deg: yaw.to_degrees(),
         sigma_pos_mm: [sigma(0), sigma(1), sigma(2)],
-        nees_pos: nees_pos_of(cov),
-        nees_pos_filter: filter_cov.and_then(nees_pos_of),
-        nees_6,
+        nees_pos_with_calibration: nees_pos_of(cov),
+        nees_pos_filter_alone: filter_cov.and_then(nees_pos_of),
+        nees_6_with_calibration: nees_6,
     }
 }
 

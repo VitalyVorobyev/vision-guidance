@@ -316,8 +316,8 @@ pub fn run_static_camera_study(config: &StaticStudyConfig) -> Result<StaticStudy
             object_mm_rot_tilt_yaw: r
                 .measured
                 .map(|m| [m.pos_mm, m.rot_deg, m.tilt_deg, m.yaw_deg]),
-            nees_pos: r.measured.and_then(|m| m.nees_pos),
-            nees_pos_filter: r.measured.and_then(|m| m.nees_pos_filter),
+            nees_pos: r.measured.and_then(|m| m.nees_pos_with_calibration),
+            nees_pos_filter: r.measured.and_then(|m| m.nees_pos_filter_alone),
             final_tool_mm_deg: [r.final_tool_mm, r.final_tool_deg],
             blind_fraction: r.blind_fraction,
             true_blind_fraction: r.true_blind_fraction,
