@@ -2,10 +2,11 @@
 //! fixed before the first run: `docs/research/honest-robustness-preregistration.md`.
 
 use anyhow::Result;
-use vg_core::{DeterministicRng, Pose2D};
 use vg_eval::{ScenarioConfig, ScenarioId};
 
-use crate::scene_draw::{RobotErrorLevel, apply_pipeline_latency, apply_servo_lag};
+use crate::scene_draw::{
+    RobotErrorLevel, apply_pipeline_latency, apply_servo_lag, place_beside_station,
+};
 use crate::studies::{
     StudyConfig, StudyReport, TrialAgg, eval_trial, pair_arms, pair_arms_by, summarize_arm,
 };
@@ -75,19 +76,12 @@ const ARMS: [Arm; 8] = [
 /// The configuration of one trial: the preset with a hidden placement (±20 mm, ±30° around the
 /// station the run is told) and the arm's errors.
 fn trial_config(id: ScenarioId, seed: u64, arm: &Arm) -> ScenarioConfig {
-    let mut rng = DeterministicRng::new(seed).fork(0x6700_57D7);
     let mut c = ScenarioConfig {
         seed,
         ..ScenarioConfig::preset(id)
     };
-    let p0 = c.initial_object_pose;
-    c.initial_object_pose = Pose2D {
-        x_m: p0.x_m + rng.uniform_range(-0.020, 0.020),
-        y_m: p0.y_m + rng.uniform_range(-0.020, 0.020),
-        yaw_rad: p0.yaw_rad + rng.uniform_range(-30.0, 30.0).to_radians(),
-    };
+    place_beside_station(&mut c);
     if let Some(of) = c.object_follow.as_mut() {
-        of.station = Some(p0);
         of.follow.feedforward = arm.feedforward;
     }
     if arm.latency {

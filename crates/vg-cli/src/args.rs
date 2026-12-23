@@ -7,7 +7,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::{StereoRigMode, WorkpieceRef};
 use vg_eval::{ControllerMode, ScenarioId};
 use vg_sim::{Cell, Shading};
-use vg_studies::{BenchmarkTier, StudyKind, StudySplit};
+use vg_studies::{BenchmarkTier, SeedSet, StudyKind, StudySplit};
 
 /// Controller mode (`--controller`, `--baseline-controller`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -122,6 +122,17 @@ impl SplitArg {
             Self::All => None,
         }
     }
+}
+
+/// Seeds of the NEES gate (`nees-gate`).
+pub fn parse_seed_set(slug: &str) -> Result<SeedSet, String> {
+    SeedSet::ALL
+        .into_iter()
+        .find(|s| s.slug() == slug)
+        .ok_or_else(|| {
+            let known = SeedSet::ALL.map(SeedSet::slug).join(", ");
+            format!("unknown seed set `{slug}`; one of {known}")
+        })
 }
 
 /// Scenario slug (legacy slugs accepted).

@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use nalgebra::{Isometry3, Vector3};
+use nalgebra::{Isometry3, Matrix6, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_control::{ObjectFollowConfig, ObjectFollowController};
 use vg_core::{
@@ -355,6 +355,22 @@ pub struct ObjectFollowOutcome {
     pub log: vg_core::ExperimentLog,
     /// Report.
     pub report: ObjectFollowReport,
+    /// The estimates behind [`ObjectFollowReport::nees_mean`], one per camera frame of the
+    /// steady window.
+    pub estimates: Vec<ScoredEstimate>,
+}
+
+/// An estimate the controller used, against the truth. World axes, `[δp; δθ]` in metres and
+/// radians.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScoredEstimate {
+    /// Truth minus estimate, for the nearest symmetric copy of the truth.
+    pub error: Vector6<f64>,
+    /// Covariance of the filter.
+    pub filter_covariance: Matrix6<f64>,
+    /// Covariance of the constant calibration and robot errors, reported beside the filter's
+    /// (ADR 0021). `None`: the follower does not report one.
+    pub constant_covariance: Option<Matrix6<f64>>,
 }
 
 /// Run one object-follow scenario in the built-in cell. `cfg.object_follow` must be set.
@@ -522,5 +538,7 @@ struct ObjectFollowMode<'a> {
     max_coast_s: f64,
     reacquire_s: Option<f64>,
     follow_cam_mm: Vec<f64>,
+    /// One entry per step, `None` without an estimate.
+    estimates: Vec<Option<ScoredEstimate>>,
     stopped: bool,
 }
