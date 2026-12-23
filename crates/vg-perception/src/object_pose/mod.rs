@@ -292,11 +292,13 @@ pub const DETECT_CANDIDATES: usize = 4;
 /// the detector turns its best pose through the whole circle and counts poses more than
 /// `WEAK_YAW_DISTINCT_DEG` apart as distinct.
 pub const WEAK_YAW_EDGE_FRACTION: f64 = 0.35;
-/// Second start from the support plane: half width and step of the grid (m) on which the model's
-/// edges are laid over the image's edges. The grid covers the sideways error of a pose that the
-/// tracker pulled off the plane.
+/// Second start near the support plane: half width and step of the grid (m) on which the model's
+/// edges are laid over the image's edges. Sideways it covers the error of a pose that the tracker
+/// pulled off the plane, and in height a wrong plane height.
 const PLANE_START_HALF_M: f64 = 3e-3;
-const PLANE_START_STEP_M: f64 = 5e-4;
+const PLANE_START_STEP_M: f64 = 1e-3;
+const PLANE_START_HALF_HEIGHT_M: f64 = 6e-3;
+const PLANE_START_HEIGHT_STEP_M: f64 = 1e-3;
 /// Steps of the whole turn of a weak-yaw model (2° each), and how many of its best places the
 /// tracker refines.
 const WEAK_YAW_TURN_STEPS: u32 = 180;
