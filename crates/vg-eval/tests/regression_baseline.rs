@@ -14,7 +14,7 @@ const FAIL_BY_DESIGN: [ScenarioId; 3] = [
     ScenarioId::E5LaserCalibMismatch,
     // Default PBVS law under a hand-eye error; the Monte Carlo case shows the laws that pass.
     ScenarioId::G1PoseReachCalibMismatch,
-    // Follows a twin of the same geometry; the proposal presets resolve it.
+    // Does not start: a second part has the same geometry. The proposal presets resolve it.
     ScenarioId::G7ClutterClassical,
 ];
 
