@@ -17,7 +17,7 @@
     "@fontsource/ibm-plex-mono": "5.2.7",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@vitavision/charts": "^0.8.5",
+    "@vitavision/charts": "^0.8.6",
     "@vitavision/overlays": "0.4.0",
     "@vitavision/stage2d": "0.17.0",
     "@vitavision/three": "^0.3.0",
