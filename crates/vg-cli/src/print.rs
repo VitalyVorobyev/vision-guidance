@@ -48,6 +48,15 @@ pub fn print_pose_reach(r: &PoseReachReport) {
     }
 }
 
+/// `success`, with what it does not cover.
+pub(crate) const fn success_text(success: bool, stop_not_judged: Option<&str>) -> &'static str {
+    match (success, stop_not_judged) {
+        (true, Some(_)) => "true (passed, time of the stop not judged)",
+        (true, None) => "true",
+        (false, _) => "false",
+    }
+}
+
 /// Summary lines of one experiment log.
 pub fn print_summary(log: &ExperimentLog) {
     let s = &log.summary;
@@ -59,11 +68,7 @@ pub fn print_summary(log: &ExperimentLog) {
         s.total_steps,
         s.total_sim_time_s,
         s.total_wall_time_ms,
-        if s.success && s.stop_not_judged.is_some() {
-            "true (passed, time of the stop not judged)".to_owned()
-        } else {
-            s.success.to_string()
-        }
+        success_text(s.success, s.stop_not_judged.as_deref())
     );
     if let Some(why) = &s.stop_not_judged {
         println!("  {why}");
@@ -172,7 +177,14 @@ pub(crate) fn measured(value: Option<f64>, decimals: usize, unit: &str) -> Strin
 mod tests {
     use serde_json::json;
 
-    use super::required_coverage;
+    use super::{required_coverage, success_text};
+
+    #[test]
+    fn a_run_whose_stop_is_not_judged_does_not_look_like_one_that_passed_in_full() {
+        assert_eq!(success_text(true, None), "true");
+        assert!(success_text(true, Some("why")).contains("not judged"));
+        assert_eq!(success_text(false, Some("why")), "false");
+    }
 
     /// A limit of 0 is allowed and checks nothing, which the printed line has to say.
     #[test]

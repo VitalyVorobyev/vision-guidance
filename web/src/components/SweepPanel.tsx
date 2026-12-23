@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, Table, type Column } from "@vitavision/ui";
 import { Activity, RefreshCw } from "lucide-react";
+import { verdictText } from "../lib/runModel";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
@@ -51,7 +52,9 @@ export function SweepPanel() {
         key: "gate",
         header: "Gate",
         cell: (r) => (
-          <Badge tone={r.success ? "normal" : "defect"}>{r.success ? "PASS" : "FAIL"}</Badge>
+          <Badge tone={r.success ? "normal" : "defect"}>
+            <span title={r.stop_not_judged}>{verdictText(r)}</span>
+          </Badge>
         ),
       },
     ],

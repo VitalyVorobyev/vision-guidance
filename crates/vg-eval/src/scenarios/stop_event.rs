@@ -102,8 +102,10 @@ impl ScenarioConfig {
             // The view is lost at the same time, but the controller reads another age.
             if self.timing.clock_offset_s != 0.0 || self.timing.clock_drift_ppm != 0.0 {
                 event.travel = None;
-                event.stop_window_s =
-                    Err("The time of the stop is not judged: the clock of the camera is wrong.");
+                event.stop_window_s = Err(
+                    "Neither the time of the stop nor the way after it is judged: the clock of \
+                         the camera is wrong.",
+                );
             }
             Ok(event)
         })

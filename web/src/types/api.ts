@@ -1368,6 +1368,8 @@ export interface SweepPoint {
   cross_track_max_mm?: number;
   yaw_rms_deg?: number;
   success: boolean;
+  /** As `RunSummary.stop_not_judged`. */
+  stop_not_judged?: string;
   wall_time_ms: number;
 }
 

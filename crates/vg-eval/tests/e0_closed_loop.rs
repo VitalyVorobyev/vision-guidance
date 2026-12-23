@@ -203,3 +203,12 @@ fn e0_the_way_to_the_start_of_the_line_is_no_progress() {
     let last = log.steps.last().unwrap().error.progress_frac.unwrap();
     assert!((0.5..0.9).contains(&last), "{last}");
 }
+
+/// A long delay makes the time of the stop unknown, and the points of a sweep say so.
+#[test]
+fn a_sweep_says_which_stop_was_not_judged() {
+    let cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
+    let points = vg_eval::run_sweep(&cfg, &[0.0, 240.0]).unwrap();
+    assert!(points[0].success && points[0].stop_not_judged.is_none());
+    assert!(points[1].stop_not_judged.is_some());
+}

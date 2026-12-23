@@ -711,9 +711,10 @@ fn summarize(
 
 /// Speed of the tool (m/s) when the view is lost at `lost_s`: the highest of the last
 /// [`MIN_SAMPLES_BEFORE_EVENT`] control steps before that. Unlimited if no step is before it, and
-/// if the robot held in the last [`BEFORE_EVENT_S`]: it may still speed up again.
+/// if the robot held in the last [`BEFORE_EVENT_S`]: it may still speed up again. The step at
+/// `lost_s` does not count: without delay a correct robot holds in it already.
 fn speed_before(steps: &[StepRecord], lost_s: f64) -> f64 {
-    let n = steps.partition_point(|s| s.sim_time_s < lost_s + TIME_EPS_S);
+    let n = steps.partition_point(|s| s.sim_time_s < lost_s - TIME_EPS_S);
     let held = steps[..n].iter().rev().any(|s| {
         s.sim_time_s > lost_s - BEFORE_EVENT_S && s.command.status == ControllerStatus::Hold
     });
@@ -899,6 +900,9 @@ pub struct SweepPoint {
     pub yaw_rms_deg: Option<f64>,
     /// Whether the scenario's acceptance gate passed.
     pub success: bool,
+    /// See [`RunSummary::stop_not_judged`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_not_judged: Option<String>,
     /// Host wall execution time (ms).
     pub wall_time_ms: f64,
 }
@@ -1368,6 +1372,28 @@ mod tests {
                 assert_eq!(s.failure_reasons, ["stop_travel_mm 1.578 > gate 1.173"]);
             }
         }
+    }
+
+    /// Without delay the robot holds in the step in which the view is lost. That hold does not raise
+    /// the limit to the commanded speed.
+    #[test]
+    fn the_hold_for_the_loss_itself_does_not_raise_the_limit() {
+        let mut cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
+        cfg.timing.delay_s = 0.0;
+        let mut steps = tracking_steps(200);
+        for (i, s) in steps.iter_mut().enumerate() {
+            s.sim_time_s = i as f64 * 0.01;
+            s.true_world_se3_tcp.translation.vector.x = 0.0263 * s.sim_time_s.min(0.84);
+            if s.sim_time_s > 0.8 - 1e-9 {
+                s.command.status = ControllerStatus::Hold;
+            }
+            if s.sim_time_s > 1.3 - 1e-9 {
+                stop(s, Some(StopCause::ObservationLost));
+            }
+        }
+        let reasons = summarize_scenario(&steps, 1.0, &cfg).failure_reasons;
+        let travel = "stop_travel_mm 1.052 > gate 0.647";
+        assert!(reasons.iter().any(|r| r == travel), "{reasons:?}");
     }
 
     /// An error is judged from five steps on.

@@ -126,3 +126,13 @@ for (const [name, Panel, run] of [
     expect(page.textContent).not.toContain("can only use the built-in cell");
   });
 }
+
+it("a sweep says at which delay the time of the stop was not judged", async () => {
+  const point = { param_name: "delay_ms", param_value: 0, success: true, wall_time_ms: 1 };
+  const why = "Neither the time of the stop nor the path before it is judged: the frames arrive too late or out of order.";
+  useGuidanceStore.setState({ sweepData: [point, { ...point, param_value: 240, stop_not_judged: why }] });
+  await show(<SweepPanel />);
+  const rows = [...page.querySelectorAll("tr")].map((r) => r.textContent ?? "");
+  expect(rows.filter((r) => r.includes("passed"))).toHaveLength(2);
+  expect(rows.filter((r) => r.includes("time of the stop not judged"))).toHaveLength(1);
+});
