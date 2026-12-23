@@ -1,7 +1,8 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore, useRunOutOfDate } from "../store/useGuidanceStore";
+import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
+import { STALE_TEXT } from "../lib/stale";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
 import { STAGE_LABEL, rateText, summariseTiming } from "../lib/stageTiming";
@@ -679,7 +680,7 @@ function ObjectFollowResult({ run }: { run: RunResponse }) {
 function GoalCard({ run }: { run: RunResponse }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
-  const dirty = useRunOutOfDate();
+  const stale = useStaleReason();
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const meta = scenarioMeta(scenarios, run, activeScenario);
@@ -726,9 +727,9 @@ function GoalCard({ run }: { run: RunResponse }) {
           )}
         </div>
 
-        {dirty && (
+        {stale && (
           <p className="text-[11px] text-amber-500">
-            Settings changed — showing previous run.
+            {STALE_TEXT[stale].long}
           </p>
         )}
 

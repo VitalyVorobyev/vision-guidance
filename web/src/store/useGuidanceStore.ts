@@ -125,8 +125,8 @@ interface GuidanceState {
   runCustomConfig: (config: ScenarioConfig, source?: RunSource) => Promise<void>;
   /** Load a pre-computed RunResponse (e.g. from Vision Lab closed-loop handoff) and open Studio. */
   loadExternalRun: (data: RunResponse) => void;
-  /** A run parameter changed since the run on screen was computed; `runOutOfDate` also has the cell. */
-  paramsDirty: boolean;
+  /** What the page asked for to get the run `runId`, as `nextRun` gives it. See `staleReason`. */
+  made: { runId: string; asked: string | ScenarioConfig } | null;
   /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
   followHistory: Record<string, FollowRecord>;
 
@@ -346,9 +346,6 @@ function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
   };
 }
 
-/** Bumped on every parameter edit; compared against the value captured when a run started. */
-let paramsRev = 0;
-
 /**
  * Bumped whenever a run is started or loaded. Latest wins: a response that arrives after a newer
  * run was started (e.g. the default scenario's run, after the user picked another one) is
@@ -433,6 +430,11 @@ useViewStore.subscribe((s, prev) => {
 /** The `POST /api/run` (or `/api/live`) body for the scenario and settings on screen. */
 function buildRunRequest(s: GuidanceState): RunRequest {
   return { ...scenarioRequest(s), ...chosenCell() };
+}
+
+/** What the next run would be asked for, without the cell: a configuration, or the request as text. */
+function nextRun(s: GuidanceState): string | ScenarioConfig {
+  return s.activeCustomConfig ?? JSON.stringify(scenarioRequest(s));
 }
 
 /** The chosen cell as a request field; the built-in one is not named. */
@@ -625,18 +627,12 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   partTiltPitchDeg: 0,
   seedTouched: false,
 
-  paramsDirty: false,
+  made: null,
   setParams: (patch) => {
     const cur = get() as unknown as Record<string, unknown>;
     const changed = Object.entries(patch).some(([k, v]) => cur[k] !== v);
     if (!changed) return;
-    paramsRev++;
-    set((s) => ({
-      ...s,
-      ...patch,
-      seedTouched: s.seedTouched || "seed" in patch,
-      paramsDirty: s.runData != null,
-    }));
+    set((s) => ({ ...s, ...patch, seedTouched: s.seedTouched || "seed" in patch }));
   },
 
   selectScenario: (slug) => {
@@ -659,7 +655,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   runCustomConfig: async (config, source = "editor") => {
     abortLive();
-    const rev = paramsRev;
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
     try {
@@ -684,7 +679,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
-        paramsDirty: paramsRev !== rev,
+        made: { runId: data.run_id, asked: config },
         workspaceTab: "studio",
         activeCamera: primaryCamera(config.id, meta?.tags),
       });
@@ -703,7 +698,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       return;
     }
     abortLive();
-    const rev = paramsRev;
+    const asked = nextRun(s);
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
     const req = buildRunRequest(s);
@@ -722,7 +717,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
-        paramsDirty: paramsRev !== rev,
+        made: { runId: data.run_id, asked },
       });
       requestFrame();
     } catch (err) {
@@ -735,7 +730,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   runLive: async () => {
     abortLive();
     const s = get();
-    const rev = paramsRev;
+    const asked = nextRun(s);
     const seq = ++runSeq;
     set({ running: true, error: null, playing: false, live: null });
     let started;
@@ -780,7 +775,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
         stereoFrameData: null,
         insetFrame: null,
         loadingFrame: false,
-        paramsDirty: paramsRev !== rev,
+        made: { runId: ev.response.run_id, asked },
         activeCamera: primaryCamera(ev.response.log.scenario_id, meta?.tags),
         live: st.live ? onStart(st.live, ev) : st.live,
       }));
@@ -821,6 +816,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
             stereoFrameData: null,
             insetFrame: null,
             loadingFrame: false,
+            made: { runId: data.run_id, asked },
             live: st.live ? { ...st.live, status: "done", rtf: done.rtf, overBudget: done.over_budget_steps, encodeTotalMs: done.encode_total_ms } : st.live,
           }));
           requestFrame();
@@ -859,7 +855,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       stereoFrameData: null,
       insetFrame: null,
       loadingFrame: false,
-      paramsDirty: false,
       workspaceTab: "studio",
       activeCamera: primaryCamera(slug, meta?.tags),
     });
@@ -980,7 +975,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 /**
  * Another cell was chosen: what is on screen belongs to the previous one. In the Studio the
  * scenario runs again at once, as after choosing a scenario; elsewhere its run is out of date
- * (`runOutOfDate`). A comparison of the previous cell goes away.
+ * (`staleReason`). A comparison of the previous cell goes away.
  */
 useCellStore.subscribe((s, prev) => {
   if (s.selected === prev.selected) return;
@@ -990,18 +985,31 @@ useCellStore.subscribe((s, prev) => {
   if (workspaceTab === "studio") void runSimulation();
 });
 
-/** The run on screen is not what a run would give now: other settings, or another cell. */
-export function runOutOfDate(
-  g: Pick<GuidanceState, "runData" | "paramsDirty">,
+/** What differs between the run on screen and the run that the page would start now. */
+export type StaleReason = "scenario" | "settings" | "cell";
+
+/**
+ * Why the run on screen is not what a run would give now, or null if it is. The scenario, the seed
+ * and the cell are those of its log. All other settings follow from what the page asked for to
+ * get this run. A run that the page got in another way, as from the Vision Lab, is out of date: no
+ * run with the settings on screen gives it.
+ */
+export function staleReason(
+  g: GuidanceState,
   c: Pick<ReturnType<typeof useCellStore.getState>, "selected" | "list">,
-): boolean {
-  return g.runData != null && (g.paramsDirty || !ranInChosenCell(g.runData.log.cell, c.selected, c.list));
+): StaleReason | null {
+  if (!g.runData) return null;
+  const { log, run_id } = g.runData;
+  const custom = g.activeCustomConfig;
+  const next = custom ? { scenario: custom.id, seed: custom.seed } : scenarioRequest(g);
+  if (log.scenario_id !== next.scenario) return "scenario";
+  const known = g.made?.runId === run_id && g.made.asked === nextRun(g);
+  if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
+  return ranInChosenCell(log.cell, c.selected, c.list) ? null : "cell";
 }
 
-export function useRunOutOfDate(): boolean {
-  const runData = useGuidanceStore((s) => s.runData);
-  const paramsDirty = useGuidanceStore((s) => s.paramsDirty);
+export function useStaleReason(): StaleReason | null {
   const selected = useCellStore((s) => s.selected);
   const list = useCellStore((s) => s.list);
-  return runOutOfDate({ runData, paramsDirty }, { selected, list });
+  return useGuidanceStore((g) => staleReason(g, { selected, list }));
 }

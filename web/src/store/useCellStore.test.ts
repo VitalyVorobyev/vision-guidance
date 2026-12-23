@@ -24,7 +24,7 @@ vi.mock("../api/client", () => ({
 }));
 
 const { useCellStore } = await import("./useCellStore");
-const { runOutOfDate, useGuidanceStore } = await import("./useGuidanceStore");
+const { staleReason, useGuidanceStore } = await import("./useGuidanceStore");
 const { useEditorStore } = await import("./useEditorStore");
 const { usePoseReachStore } = await import("./usePoseReachStore");
 
@@ -32,17 +32,25 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const requests = (name: string) => asked.filter(([n]) => n === name).map(([, ...args]) => args);
 const latest = (name: string) => requests(name).slice(-1)[0];
 const select = (id: CellId | null) => useCellStore.getState().select(id);
-const outOfDate = () => runOutOfDate(useGuidanceStore.getState(), useCellStore.getState());
-const run = (scenario: string, ranIn: CellId = builtIn) => ({
-  run_id: scenario,
+const stale = () => staleReason(useGuidanceStore.getState(), useCellStore.getState());
+const E4 = "e4_eye_in_hand_contour_follow";
+let runs = 0;
+const run = (scenario: string, ranIn: CellId = builtIn, seed = 401) => ({
+  run_id: `run-${runs++}`,
   capture_stride_steps: 1,
   cell_notes: { mismatch: [], ignored: [], unused: [] },
-  log: { scenario_id: scenario, steps: [], cell: ranIn },
+  log: { scenario_id: scenario, seed, steps: [], summary: {}, cell: ranIn },
 });
+/** Run the scenario on screen; the server answers with `answer`. */
+const runNow = async (answer: unknown) => {
+  answers.run = async () => answer;
+  await useGuidanceStore.getState().runSimulation();
+};
 
 beforeEach(async () => {
   answers = { cells: async () => list };
-  useGuidanceStore.setState({ workspaceTab: "studio", runData: null, running: false, activeCustomConfig: null });
+  useGuidanceStore.setState({ workspaceTab: "studio", runData: null, made: null, running: false, activeCustomConfig: null });
+  useGuidanceStore.setState({ activeScenario: E4, seed: 401, seedTouched: false, disturbanceMm: 4.5 });
   useEditorStore.setState({ draft: null, entry: null, rawJson: "", loadError: null, loadingConfig: false });
   useCellStore.setState({ list, listError: null, selected: null });
   await tick();
@@ -87,38 +95,76 @@ describe("choosing a cell", () => {
     expect(requests("live")).toEqual([[{ config, cell }]]);
   });
 
-  it("only marks the run as out of date while another tab is open", () => {
-    useGuidanceStore.setState({ workspaceTab: "sweep", runData: run("e4") as never, paramsDirty: false });
+  it("only marks the run as out of date while another tab is open", async () => {
+    await runNow(run(E4));
+    useGuidanceStore.setState({ workspaceTab: "sweep" });
     select(cell);
-    expect(requests("run")).toEqual([]);
-    expect(outOfDate()).toBe(true);
+    expect(requests("run")).toHaveLength(1);
+    expect(stale()).toBe("cell");
   });
 
-  it("compares the cell that the run names with the chosen one, name and content", () => {
-    const shown = (ranIn: CellId | undefined, chosen: CellId | null) => {
-      useGuidanceStore.setState({ workspaceTab: "sweep", runData: run("e4", ranIn) as never, paramsDirty: false });
+  it("compares the cell that the run names with the chosen one, name and content", async () => {
+    useGuidanceStore.setState({ workspaceTab: "sweep" });
+    const shown = async (ranIn: CellId | undefined, chosen: CellId | null) => {
+      await runNow(run(E4, ranIn));
       if (!ranIn) delete useGuidanceStore.getState().runData!.log.cell;
       select(chosen);
-      return outOfDate();
+      return stale();
     };
-    expect(shown(cell, cell)).toBe(false);
-    expect(shown(builtIn, null)).toBe(false);
-    expect(shown(undefined, null)).toBe(false);
-    expect(shown(cell, null)).toBe(true);
-    expect(shown(builtIn, cell)).toBe(true);
-    expect(shown(undefined, cell)).toBe(true);
-    expect(shown({ ...cell, content_hash: "0" }, cell)).toBe(true);
+    expect(await shown(cell, cell)).toBe(null);
+    expect(await shown(builtIn, null)).toBe(null);
+    expect(await shown(undefined, null)).toBe(null);
+    expect(await shown(cell, null)).toBe("cell");
+    expect(await shown(builtIn, cell)).toBe("cell");
+    expect(await shown(undefined, cell)).toBe("cell");
+    expect(await shown({ ...cell, content_hash: "0" }, cell)).toBe("cell");
     useGuidanceStore.setState({ runData: null });
-    expect(outOfDate()).toBe(false);
+    expect(stale()).toBeNull();
   });
 
-  it("knows a run from the Vision Lab as one of the built-in cell", () => {
-    useGuidanceStore.setState({ workspaceTab: "vision" });
-    select(cell);
-    useGuidanceStore.getState().loadExternalRun(run("e2") as never);
-    expect(outOfDate()).toBe(true);
-    select(null);
-    expect(outOfDate()).toBe(false);
+  it("does not take a run from the Vision Lab for one with the settings on screen", () => {
+    for (const seed of [7204, 401]) {
+      useGuidanceStore.getState().loadExternalRun(run("e6_prior_guided_acquisition_moved", builtIn, seed) as never);
+      expect(useGuidanceStore.getState().activeScenario).toBe("e6_prior_guided_acquisition_moved");
+      expect(stale()).toBe("settings");
+    }
+  });
+
+  it("keeps the older run apart from a scenario that the server refuses to run", async () => {
+    await runNow(run(E4));
+    expect(stale()).toBeNull();
+    answers.run = () => Promise.reject(new ApiRequestError(429, ["too many simulations"]));
+    useGuidanceStore.getState().selectScenario("e1_external_line_open_loop");
+    await tick();
+    expect(useGuidanceStore.getState()).toMatchObject({ running: false, error: { messages: ["too many simulations"] } });
+    expect(stale()).toBe("scenario");
+  });
+
+  it("compares every setting that the page asks for, and the seed of the log", async () => {
+    const { setParams } = useGuidanceStore.getState();
+    await runNow(run(E4));
+    setParams({ disturbanceMm: 9 });
+    expect(stale()).toBe("settings");
+    setParams({ disturbanceMm: 4.5 });
+    expect(stale()).toBeNull();
+    setParams({ seed: 7 });
+    expect(stale()).toBe("settings");
+    await runNow(run(E4));
+    expect(stale(), "the server used another seed").toBe("settings");
+    // An answer that a future path shows without saying what was asked.
+    await runNow(run(E4, builtIn, 7));
+    expect(stale()).toBeNull();
+    useGuidanceStore.setState({ runData: run(E4, builtIn, 7) as never });
+    expect(stale()).toBe("settings");
+  });
+
+  it("knows the run of a configuration from the Editor", async () => {
+    const config = { id: E4, seed: 5 } as unknown as ScenarioConfig;
+    answers.runConfig = async () => run(E4, builtIn, 5);
+    await useGuidanceStore.getState().runCustomConfig(config);
+    expect(stale()).toBeNull();
+    useGuidanceStore.setState({ activeCustomConfig: { ...config } });
+    expect(stale()).toBe("settings");
   });
 
   it("does not take a live run that starts late for one with the present settings", async () => {
@@ -133,21 +179,22 @@ describe("choosing a cell", () => {
         }
       },
     );
-    for (const change of [
-      () => select(cell),
-      () => useGuidanceStore.getState().setParams({ seed: 7 }),
-    ]) {
+    for (const [change, reason] of [
+      [() => {}, null],
+      [() => select(cell), "cell"],
+      [() => useGuidanceStore.getState().setParams({ disturbanceMm: 9 }), "settings"],
+    ] as const) {
       select(null);
-      useGuidanceStore.setState({ workspaceTab: "editor", runData: null, paramsDirty: false });
+      useGuidanceStore.setState({ workspaceTab: "editor", runData: null });
       let answer = (_: unknown) => {};
       answers.live = () => new Promise((resolve) => (answer = resolve));
       void useGuidanceStore.getState().runLive();
       change();
       answer({ live_id: "1", events_url: "/x" });
       await tick();
-      heard.start!({ data: JSON.stringify({ response: run("e4") }) });
+      heard.start!({ data: JSON.stringify({ response: run(E4) }) });
       expect(useGuidanceStore.getState().runData).not.toBeNull();
-      expect(outOfDate()).toBe(true);
+      expect(stale()).toBe(reason);
     }
     useGuidanceStore.getState().stopLive();
     vi.unstubAllGlobals();
@@ -159,10 +206,10 @@ describe("choosing a cell", () => {
     void useGuidanceStore.getState().runSimulation();
     useGuidanceStore.setState({ workspaceTab: "editor" });
     select(cell);
-    arrive(run("e4"));
+    arrive(run(E4));
     await tick();
     expect(useGuidanceStore.getState()).toMatchObject({ running: false });
-    expect(outOfDate()).toBe(true);
+    expect(stale()).toBe("cell");
   });
 
   it("drops comparisons of the previous cell, also one that arrives later", async () => {
