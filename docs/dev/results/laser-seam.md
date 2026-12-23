@@ -78,9 +78,11 @@ A laser run has two orientation errors: the angle between the tool axis and the 
 | a twentieth of it | 0.4 | 0.28 | false alarm |
 | none | 0.3 | 0.00 | false alarm |
 
-The stereo watchdog follows the same rule with the epipolar residual without noise: 16.5 px at a pitch error of 2.5°, limit 0.6 px.
+Joint errors do not count as a calibration error.
 
-**Progress** was the distance between the tool and the start of the path. A tool that stood still 60 mm along the seam had 0.55 and passed. It is now the length of seam travelled from that start, or from where the tool set out if that is further along; 110 mm counts as 1. The motion of every preset is bit-identical. One run per preset (release, preset seeds):
+The faults of the wrist stereo watchdog are checked with another measure, because its own, the epipolar residual, does not see every rig error: 5° of vergence give 0.07 px. A part point that the true left eye sees is projected into the right eye with the true and with the assumed rig, and the largest shift in the watchdog's window counts. At 0.35 m the shift is 47 px for 5° of vergence, 15 px for 10 mm of baseline, 140 px for 15° of pitch and 2.6 px for 2° of roll; the limit is 0.6 px. These numbers come from the simulated truth. The watchdog itself does not measure them: at 2.5° and 15° of pitch and at 5° of vergence it stops the run because one eye loses the edge, and its event reads 0.00 px ([#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243)).
+
+**Progress** was the distance between the tool and the start of the path. A tool that stood still 60 mm along the seam had 0.55 and passed. It is now the length of seam between the tool and the lowest position it has been at, counted from the start of the path at the earliest; 110 mm counts as 1. A lead at the outset does not count, and a tool that sets out ahead and first goes back is credited with what it then covers. Progress is relative to the panel: a panel that moves under a tool that stands still makes progress. The motion of every preset is bit-identical. One run per preset (release, preset seeds):
 
 | Scenario | Before | Now |
 |---|---:|---:|
@@ -90,3 +92,4 @@ The stereo watchdog follows the same rule with the epipolar residual without noi
 
 - `e5_laser_calib_mismatch` turns away from the seam (77° at the end), and the tool ends 27 mm **behind** the start. The distance counted that as progress. It fails on purpose, before and now.
 - The curved seam is measured along its arc instead of along the chord.
+- With the panel 50 mm further back (`panel_pose_offset_mm_deg` x = −50 instead of 50), `e5_overhead_guided_laser_lock` sets out ahead of the start and first goes back. It then follows 112 mm of the seam and has 1.0; counted from where it set out it had 0.73.
