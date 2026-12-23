@@ -43,8 +43,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SHOWCASES = [
   { slug: "e1_external_line_open_loop", plot: "Cross-track error" },
   { slug: "g7_dome_conveyor_wobble", plot: "Follow error at the workpiece", strip: true },
-  // Cluttered scenes: the strip gains Understand and the run's verdict (this seed: classical picks the twin).
-  { slug: "g7_clutter_classical", plot: "Follow error at the workpiece", strip: true, verdict: "wrong part" },
+  // Cluttered scenes: the strip gains Understand and the run's verdict (the search alone does not choose between two equal parts).
+  { slug: "g7_clutter_classical", plot: "Follow error at the workpiece", strip: true, verdict: "ambiguous" },
   { slug: "g7_clutter_proposals", plot: "Follow error at the workpiece", strip: true, verdict: "right part" },
   // Frozen proposals of a real model: the Understand cell names the model and shows its licence.
   {
