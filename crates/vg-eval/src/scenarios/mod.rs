@@ -13,6 +13,7 @@
 
 mod catalog;
 mod config;
+mod content;
 mod id;
 mod overrides;
 mod presets;
@@ -31,6 +32,7 @@ pub use config::{
     AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,
     LaserSensorMode, ScenarioConfig, ShapePreset,
 };
+pub use content::ContentRef;
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};

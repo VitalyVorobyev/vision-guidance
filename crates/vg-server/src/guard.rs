@@ -15,8 +15,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
-use vg_eval::object_scene::ProposalSource;
-use vg_eval::{CancelFlag, ExternalPriorMode, InstallRoot, ScenarioConfig, install_root};
+use vg_core::WorkpieceLibrary;
+use vg_eval::{CancelFlag, ContentRef, InstallRoot, ScenarioConfig, install_root};
 
 use crate::error::ApiError;
 
@@ -135,31 +135,22 @@ fn forbidden(why: &str) -> Response {
     .into_response()
 }
 
-/// Files named by `cfg` must be JSON files under the `assets/` of the unpacked release or, in
-/// a development build, of the source checkout (or `assets/` in the working directory), of at
-/// most [`MAX_CONFIG_FILE_BYTES`]. The command line, which the user types, has no such limit.
-pub(crate) fn check_config_files(cfg: &ScenarioConfig) -> Result<(), ApiError> {
+/// The local workpieces that `cfg` names must be in `workpieces`. Its files must be JSON files
+/// under the `assets/` of the unpacked release or, in a development build, of the source checkout
+/// (or `assets/` in the working directory), of at most [`MAX_CONFIG_FILE_BYTES`]. The command
+/// line, which the user types, has no such limit.
+pub(crate) fn check_content(
+    workpieces: &WorkpieceLibrary,
+    cfg: &ScenarioConfig,
+) -> Result<(), ApiError> {
     let root = install_root();
-    config_files(cfg)
-        .into_iter()
-        .try_for_each(|path| check_asset_file(root, path))
-}
-
-/// The files that a run of `cfg` reads, by the paths in the configuration.
-pub(crate) fn config_files(cfg: &ScenarioConfig) -> Vec<&str> {
-    let mut files = Vec::new();
-    if let ExternalPriorMode::FrozenJsonPrior { path } = &cfg.external_prior_mode {
-        files.push(path.as_str());
-    }
-    if let Some(ProposalSource::Frozen { path, .. }) = cfg
-        .object_follow
-        .as_ref()
-        .and_then(|of| of.scene.as_ref())
-        .map(|scene| &scene.proposals)
-    {
-        files.push(path.as_str());
-    }
-    files
+    cfg.content_refs().into_iter().try_for_each(|r| match r {
+        ContentRef::Workpiece(id) => match workpieces.model(id) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(ApiError::bad_request(e.to_string())),
+        },
+        ContentRef::File(path) => check_asset_file(root, path),
+    })
 }
 
 fn check_asset_file(root: &InstallRoot, path: &str) -> Result<(), ApiError> {

@@ -1810,6 +1810,15 @@ async fn a_saved_log_says_that_a_file_it_names_can_have_another_content() {
     assert!(reason.contains("does not say which content"), "{reason}");
     assert!(run["scene_note"].as_str().unwrap().contains("`mypart`"));
 
+    // A distractor is drawn from its file as well.
+    let mut cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::G7ClutterProposals);
+    let scene = cfg.object_follow.as_mut().unwrap().scene.as_mut().unwrap();
+    scene.distractors[2].asset = vg_core::WorkpieceRef::parse("mypart").unwrap();
+    let run = saved_run(open(&cfg)).await;
+    let reason = run["no_repeat"][0].as_str().unwrap();
+    assert!(reason.contains("the local workpiece `mypart`"), "{reason}");
+    assert!(run["scene_note"].as_str().unwrap().contains("`mypart`"));
+
     let frozen = vg_eval::ScenarioId::E6PriorGuidedAcquisitionScaled;
     let run = saved_run(open(&vg_eval::ScenarioConfig::preset(frozen))).await;
     let reason = run["no_repeat"][0].as_str().unwrap();

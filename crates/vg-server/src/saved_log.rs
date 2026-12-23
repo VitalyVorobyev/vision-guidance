@@ -10,13 +10,12 @@ use anyhow::{Context, Result as AnyResult, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vg_core::{CellId, ExperimentLog};
-use vg_eval::{MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS, run_memory};
+use vg_eval::{ContentRef, MAX_RUN_STEPS, ScenarioConfig, UPSTREAM_PINS, run_memory};
 use vg_sim::Cell;
 
 use crate::cells::StudioCell;
 use crate::changes::changes;
 use crate::error::read_json;
-use crate::guard::config_files;
 use crate::state::{
     AppState, RunReports, build_cached_run, check_config, check_files_and_workpiece, check_seed,
 };
@@ -214,9 +213,10 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
     }
     let files = files_of(cfg);
     if !files.is_empty() {
+        let them = if files.len() == 1 { "it" } else { "they" };
         reasons.push(format!(
-            "The run used {}. The log does not say which content it had, and the next run takes \
-             the content that is here now.",
+            "The run used {}. The log does not say which content {them} had, and the next run \
+             takes the content that is here now.",
             files.join(" and ")
         ));
     }
@@ -243,27 +243,32 @@ fn no_repeat(log: &ExperimentLog, cfg: &ScenarioConfig) -> Vec<String> {
     reasons
 }
 
-fn local_workpiece(cfg: &ScenarioConfig) -> Option<&str> {
-    let asset = &cfg.object_follow.as_ref()?.asset;
-    (!asset.is_builtin()).then(|| asset.slug())
-}
-
 /// What a run of `cfg` reads from files that a log only names.
 fn files_of(cfg: &ScenarioConfig) -> Vec<String> {
-    let workpiece = local_workpiece(cfg).map(|slug| format!("the local workpiece `{slug}`"));
-    let files = config_files(cfg).into_iter();
-    workpiece
-        .into_iter()
-        .chain(files.map(|path| format!("the file `{path}`")))
-        .collect()
+    let text = |r| match r {
+        ContentRef::Workpiece(id) => format!("the local workpiece `{id}`"),
+        ContentRef::File(path) => format!("the file `{path}`"),
+    };
+    cfg.content_refs().into_iter().map(text).collect()
 }
 
 /// What the 3D view and the images of a saved run can show wrongly.
 fn scene_note(cfg: &ScenarioConfig) -> Option<String> {
-    let slug = local_workpiece(cfg)?;
+    let refs = cfg.content_refs().into_iter();
+    let slugs = refs.filter_map(|r| match r {
+        ContentRef::Workpiece(id) => Some(format!("`{id}`")),
+        ContentRef::File(_) => None,
+    });
+    let slugs = slugs.collect::<Vec<_>>();
+    let (parts, content) = match slugs.len() {
+        0 => return None,
+        1 => ("workpiece", "the one"),
+        _ => ("workpieces", "those"),
+    };
     Some(format!(
-        "The log does not say which content the local workpiece `{slug}` had. The 3D view and the \
-         camera images show the one that this server has now."
+        "The log does not say which content the local {parts} {} had. The 3D view and the camera \
+         images show {content} that this server has now.",
+        slugs.join(" and ")
     ))
 }
 
