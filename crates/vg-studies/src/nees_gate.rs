@@ -390,8 +390,9 @@ pub enum NeesVerdict {
     Pass,
     /// Not as the ADR requires.
     Fail,
-    /// A run has no value, stopped, locked too late or scored too few of its frames, so nothing
-    /// is decided.
+    /// A run is missing: it has no value, stopped, locked too late or scored too few of its
+    /// frames. The check does not fail even if every missing run has a NEES of 0, so nothing is
+    /// decided.
     Undecided,
 }
 
@@ -412,6 +413,10 @@ pub struct NeesCheck {
     pub mean: Option<f64>,
     /// 95 % bootstrap interval over the seeds.
     pub ci95: Option<[f64; 2]>,
+    /// The same with a NEES of 0 for every missing run, so the real interval is not lower.
+    /// `None` when no run is missing or none has a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci95_missing_as_zero: Option<[f64; 2]>,
     /// Verdict.
     pub verdict: NeesVerdict,
 }
@@ -431,10 +436,21 @@ pub struct NeesGateReport {
 }
 
 impl NeesGateReport {
-    /// Whether every check passed. A pilot never passes.
+    /// Verdict of the gate: one failed check fails it, and otherwise one undecided check leaves
+    /// it undecided. `None` for the pilot and the baseline, which are not a gate.
     #[must_use]
-    pub fn passed(&self) -> bool {
-        self.seeds != SeedSet::Pilot && self.checks.iter().all(|c| c.verdict == NeesVerdict::Pass)
+    pub fn verdict(&self) -> Option<NeesVerdict> {
+        if matches!(self.seeds, SeedSet::Pilot | SeedSet::Baseline) {
+            return None;
+        }
+        let any = |v| self.checks.iter().any(|c| c.verdict == v);
+        Some(if any(NeesVerdict::Fail) {
+            NeesVerdict::Fail
+        } else if any(NeesVerdict::Undecided) {
+            NeesVerdict::Undecided
+        } else {
+            NeesVerdict::Pass
+        })
     }
 }
 
@@ -734,6 +750,15 @@ impl Accepted {
         }
     }
 
+    /// The upper limit, for the checks that have one. More NEES never helps such a check.
+    const fn upper_limit(self) -> Option<f64> {
+        match self {
+            Self::Position | Self::PositionUpper => Some(POSITION_NEES[1]),
+            Self::PoseUpper => Some(POSE_NEES_MAX),
+            Self::PositionOutside => None,
+        }
+    }
+
     const fn value(self, n: &MeanNees) -> Option<f64> {
         match self {
             Self::PoseUpper => n.pose,
@@ -826,13 +851,26 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
     for (cell, measured) in CELLS.iter().zip(cells) {
         let planned = planned_frames(cell);
         for Check(gate, score, accepted, expected) in checks_of(cell) {
-            let values: Option<Vec<f64>> = measured
+            let value = |r: &NeesRun| r.scored(score).and_then(|n| accepted.value(&n));
+            let values: Option<Vec<f64>> = measured.runs.iter().map(value).collect();
+            let ci95 = values.as_deref().and_then(bootstrap_ci95);
+            let present: Vec<Option<f64>> = measured
                 .runs
                 .iter()
-                .map(|r| r.scored(score).and_then(|n| accepted.value(&n)))
+                .map(|r| value(r).filter(|_| r.is_complete(planned)))
                 .collect();
-            let ci95 = values.as_deref().and_then(bootstrap_ci95);
-            let complete = measured.runs.iter().all(|r| r.is_complete(planned));
+            let complete = present.iter().all(Option::is_some);
+            // A NEES is never negative, so a check that is above its limit even with 0 for every
+            // missing run fails whatever these runs would have given.
+            let ci95_missing_as_zero = if complete || present.iter().all(Option::is_none) {
+                None
+            } else {
+                let least: Vec<f64> = present.iter().map(|v| v.unwrap_or(0.0)).collect();
+                bootstrap_ci95(&least)
+            };
+            let fails_anyway = ci95_missing_as_zero
+                .zip(accepted.upper_limit())
+                .is_some_and(|([_, hi], limit)| hi > limit);
             out.push(NeesCheck {
                 gate: gate.to_owned(),
                 cell: cell.name.to_owned(),
@@ -843,9 +881,11 @@ fn checks(cells: &[NeesCell], reports_constant_errors: bool) -> Vec<NeesCheck> {
                     .and(values.as_deref())
                     .map(|v| v.iter().sum::<f64>() / v.len() as f64),
                 ci95,
+                ci95_missing_as_zero,
                 verdict: match ci95 {
                     Some(ci) if complete && accepted.admits(ci) => NeesVerdict::Pass,
                     Some(_) if complete => NeesVerdict::Fail,
+                    _ if fails_anyway => NeesVerdict::Fail,
                     _ => NeesVerdict::Undecided,
                 },
             });
@@ -880,12 +920,17 @@ fn bootstrap_ci95(values: &[f64]) -> Option<[f64; 2]> {
 pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
     let pilot = r.seeds == SeedSet::Pilot;
     let mut out = format!(
-        "NEES gate (ADR 0021): seeds `{}` | tier B\n\n",
-        r.seeds.slug()
+        "NEES gate (ADR 0021): seeds `{}` | tier B\n\n{}\n\n",
+        r.seeds.slug(),
+        match r.verdict() {
+            Some(NeesVerdict::Pass) => "**Gate: passed.**",
+            Some(NeesVerdict::Fail) => "**Gate: FAILED.**",
+            Some(NeesVerdict::Undecided) =>
+                "**Gate: undecided, so not passed. Its seeds are used up.**",
+            None if pilot => "Not a verdict: a pilot has too few runs to decide a check.",
+            None => "Not a verdict: the baseline records the follower before the change.",
+        }
     );
-    if pilot {
-        out.push_str("A pilot: too few runs to decide a check.\n\n");
-    }
     if !r.reports_constant_errors {
         out.push_str(
             "The wrist-camera follower reports the covariance of its filter only, and N1, N2, \
@@ -905,8 +950,11 @@ pub fn format_nees_gate_markdown(r: &NeesGateReport) -> String {
             c.cell,
             c.score,
             c.mean.map_or_else(|| "–".to_owned(), |m| format!("{m:.2}")),
-            c.ci95
-                .map_or_else(|| "–".to_owned(), |[a, b]| format!("{a:.2} to {b:.2}")),
+            match (c.ci95_missing_as_zero, c.ci95) {
+                (Some([a, b]), _) => format!("at least {a:.2} to {b:.2} (missing runs as 0)"),
+                (None, Some([a, b])) => format!("{a:.2} to {b:.2}"),
+                (None, None) => "–".to_owned(),
+            },
             c.accepted,
             c.expected,
             match c.verdict {
@@ -1234,6 +1282,77 @@ mod tests {
         let first = &checks(&cells, true)[0];
         assert_eq!(first.verdict, NeesVerdict::Undecided);
         assert_eq!((first.mean, first.ci95), (None, None));
+    }
+
+    /// One of four runs is missing. Some resamples do not hold it, so the interval with 0 for it
+    /// ends at the value of the others.
+    #[test]
+    fn a_check_that_fails_even_with_zero_for_the_missing_run_is_a_failure() {
+        let checks_with = |position, stops: bool| {
+            let nees = MeanNees {
+                position,
+                pose: Some(4.0),
+            };
+            let mut cells = cells_with(nees, 3.0, 0.7);
+            let run = &mut cells[0].runs[2];
+            if stops {
+                run.stopped = true;
+            } else {
+                run.nees = None;
+            }
+            checks(&cells, true)
+        };
+        for stops in [false, true] {
+            let high = &checks_with(5.1, stops)[0];
+            assert_eq!(high.verdict, NeesVerdict::Fail);
+            let [lo, hi] = high.ci95_missing_as_zero.expect("one run is missing");
+            assert!(lo < 3.0 && (hi - 5.1).abs() < 1e-12, "{lo} to {hi}");
+            // Below the lower limit only because of the 0, so this is not certain.
+            let low = &checks_with(1.3, stops)[0];
+            assert!(low.ci95_missing_as_zero.expect("missing")[0] < POSITION_NEES[0]);
+            assert_eq!(low.verdict, NeesVerdict::Undecided);
+        }
+        // N3 has to be outside the range, and the missing run could still take it there.
+        let all = checks_with(2.5, true);
+        assert_eq!(all[1].gate, "N3");
+        assert_eq!(all[1].verdict, NeesVerdict::Undecided);
+        let other = all.iter().find(|c| c.cell == CELLS[1].name).unwrap();
+        assert_eq!(other.ci95_missing_as_zero, None, "it has all its runs");
+    }
+
+    #[test]
+    fn the_gate_has_one_verdict_and_the_pilot_and_the_baseline_have_none() {
+        use NeesVerdict::{Fail, Pass, Undecided};
+        let nees = MeanNees {
+            position: 2.5,
+            pose: Some(4.0),
+        };
+        let one = checks(&cells_with(nees, 7.0, 0.7), true).remove(0);
+        let report = |seeds, verdicts: &[NeesVerdict]| NeesGateReport {
+            seeds,
+            reports_constant_errors: true,
+            checks: verdicts
+                .iter()
+                .map(|&verdict| NeesCheck {
+                    verdict,
+                    ..one.clone()
+                })
+                .collect(),
+            cells: Vec::new(),
+        };
+        for seeds in SeedSet::ALL {
+            let gate = !matches!(seeds, SeedSet::Pilot | SeedSet::Baseline);
+            for (verdicts, expected, text) in [
+                (&[Pass, Pass][..], Pass, "**Gate: passed.**"),
+                (&[Pass, Undecided], Undecided, "**Gate: undecided"),
+                (&[Undecided, Fail, Pass], Fail, "**Gate: FAILED.**"),
+            ] {
+                let r = report(seeds, verdicts);
+                assert_eq!(r.verdict(), gate.then_some(expected));
+                let text = if gate { text } else { "Not a verdict" };
+                assert!(format_nees_gate_markdown(&r).contains(text));
+            }
+        }
     }
 
     /// The scored part of an incomplete run looks normal, so the value stays in the report, but

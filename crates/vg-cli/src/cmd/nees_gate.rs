@@ -3,9 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Args;
-use vg_studies::{SeedSet, format_nees_gate_markdown, run_nees_gate};
+use vg_studies::{NeesVerdict, SeedSet, format_nees_gate_markdown, run_nees_gate};
 
 use crate::args::parse_seed_set;
 
@@ -30,5 +30,9 @@ pub fn run(args: NeesGateArgs) -> Result<()> {
         fs::write(&path, serde_json::to_string_pretty(&report)?)?;
         println!("wrote {}", path.display());
     }
-    Ok(())
+    match report.verdict() {
+        None | Some(NeesVerdict::Pass) => Ok(()),
+        Some(NeesVerdict::Fail) => bail!("the gate failed"),
+        Some(NeesVerdict::Undecided) => bail!("the gate is undecided, so it is not passed"),
+    }
 }
