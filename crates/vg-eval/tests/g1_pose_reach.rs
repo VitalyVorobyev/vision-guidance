@@ -422,3 +422,28 @@ fn g1_wide_start_box_exposes_the_basin_of_each_law() {
             .all(|r| r.success == r.failure.is_none())
     );
 }
+
+/// The goal of a pose reach is shown to the camera. An image-based law brings the camera there in
+/// spite of a wrong hand-eye calibration. For a goal given in part coordinates the tool would miss
+/// by that calibration error, 3.9 mm and 1°, less the 0.33 mm by which the camera itself ends too
+/// close to the part. The summary says so and does not score it.
+#[test]
+fn g1_the_tool_misses_a_goal_in_part_coordinates_by_the_hand_eye_error() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch);
+    for law in GuidanceLawKind::ALL {
+        cfg.pose_reach.as_mut().unwrap().law = law;
+        let out = run_pose_reach(&cfg).expect("pose reach");
+        let (m, s) = (&out.report.metrics, &out.log.summary);
+        let miss_mm = s.tool_miss_if_goal_from_part_mm.unwrap();
+        let miss_deg = s.tool_miss_if_goal_from_part_deg.unwrap();
+        println!(
+            "{law:?}: camera {:.3} mm {:.3} deg, tool {miss_mm:.3} mm {miss_deg:.3} deg",
+            m.final_pos_err_mm, m.final_rot_err_deg
+        );
+        if law == GuidanceLawKind::Ibvs {
+            assert!(m.success, "{:?}", m.failure_reasons);
+            assert!((miss_mm - 3.67).abs() < 0.05, "{miss_mm}");
+            assert!((miss_deg - 1.0).abs() < 0.05, "{miss_deg}");
+        }
+    }
+}

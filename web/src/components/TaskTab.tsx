@@ -340,6 +340,19 @@ function GateRow({
 const fmtN = (v: number | null | undefined, d = 2) =>
   v != null && Number.isFinite(v) ? v.toFixed(d) : "—";
 
+/** Which body had to reach the goal, and the error of the other one. */
+function ShownGoal({ run }: { run: RunResponse }) {
+  const sum = run.log.summary;
+  if (sum.tool_miss_if_goal_from_part_mm == null) return null;
+  return (
+    <p className="text-[11px] text-fg-muted">
+      The goal was shown to the camera, so the camera is scored. For a goal given in part
+      coordinates the tool would miss by {fmtN(sum.tool_miss_if_goal_from_part_mm)} mm and{" "}
+      {fmtN(sum.tool_miss_if_goal_from_part_deg)}° (not scored).
+    </p>
+  );
+}
+
 function PoseReachResult({ run }: { run: RunResponse }) {
   const pr = run.pose_reach!;
   const m = pr.metrics;
@@ -384,6 +397,7 @@ function PoseReachResult({ run }: { run: RunResponse }) {
           </tr>
         </tbody>
       </table>
+      <ShownGoal run={run} />
       {m.failure_reasons.length > 0 && (
         <ul className="list-disc pl-4 text-[11px] text-rose-500">
           {m.failure_reasons.map((r) => (
@@ -732,6 +746,7 @@ function GoalCard({ run }: { run: RunResponse }) {
           <PoseReachResult run={run} />
         ) : (
           <div>
+            <ShownGoal run={run} />
             <table className="w-full text-[11px]">
               <tbody>
                 <GateRow

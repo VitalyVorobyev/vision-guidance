@@ -1239,6 +1239,14 @@ pub struct RunSummary {
     /// Time until the tool was first at height (s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_approach_s: Option<f64>,
+    /// Not scored: how far the tool ends from the goal if the goal had been given in coordinates of
+    /// the part instead of shown to the camera (mm). Only for runs that move the camera to a shown
+    /// goal. An error of the hand-eye calibration is in it, and not in the scored camera pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_miss_if_goal_from_part_mm: Option<f64>,
+    /// Not scored: the angle that belongs to `tool_miss_if_goal_from_part_mm` (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_miss_if_goal_from_part_deg: Option<f64>,
     /// First time errors entered and stayed within convergence band (`None` if never settled).
     pub settling_time_s: Option<f64>,
     /// Peak overshoot after crossing the target (mm).
@@ -1526,6 +1534,8 @@ mod tests {
                 final_standoff_mm: None,
                 height_approach_mm: None,
                 height_approach_s: None,
+                tool_miss_if_goal_from_part_mm: None,
+                tool_miss_if_goal_from_part_deg: None,
                 settling_time_s: Some(0.01),
                 overshoot_mm: 0.0,
                 saturation_fraction: 0.0,

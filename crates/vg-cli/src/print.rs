@@ -122,6 +122,13 @@ pub fn print_summary(log: &ExperimentLog) {
             "mm"
         )
     );
+    if s.tool_miss_if_goal_from_part_mm.is_some() {
+        println!(
+            "  the goal was shown to the camera; for a goal given in part coordinates the tool would miss by {} {} (not scored)",
+            measured(s.tool_miss_if_goal_from_part_mm, 3, "mm"),
+            measured(s.tool_miss_if_goal_from_part_deg, 3, "deg")
+        );
+    }
     if s.uncertainty_frame_count > 0
         && let Some(nees) = s.nees_mean
     {
