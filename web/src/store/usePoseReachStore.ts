@@ -11,7 +11,8 @@ interface PoseReachState {
   // Law comparison
   cmpScenario: string;
   cmpLaws: string[];
-  cmpEstimator: boolean;
+  /** The target pose filter, if the user has chosen; else the scenario decides. */
+  cmpEstimator: boolean | null;
   cmpSeedOverride: number | null;
   cmpData: PoseCompareResponse | null;
   cmpLoading: boolean;
@@ -43,7 +44,7 @@ const latestCmp = new Latest();
 export const usePoseReachStore = create<PoseReachState>((set, get) => ({
   cmpScenario: "g1_pose_reach_calib_mismatch",
   cmpLaws: ["look_then_move", "pbvs", "ibvs", "hybrid_2_5d"],
-  cmpEstimator: false,
+  cmpEstimator: null,
   cmpSeedOverride: null,
   cmpData: null,
   cmpLoading: false,
@@ -58,7 +59,7 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
       const data = await api.poseCompare({
         scenario: s.cmpScenario,
         laws: s.cmpLaws,
-        use_estimator: s.cmpEstimator,
+        ...(s.cmpEstimator != null ? { use_estimator: s.cmpEstimator } : {}),
         ...(s.cmpSeedOverride != null ? { seed: s.cmpSeedOverride } : {}),
         ...(cell ? { cell } : {}),
       }, signal);

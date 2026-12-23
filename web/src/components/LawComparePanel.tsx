@@ -294,6 +294,7 @@ export function LawComparePanel() {
   const scenarios = usePoseScenarios();
   const fetched = useGuidanceStore((s) => s.scenarios.length > 0);
   const meta = scenarios.find((s) => s.slug === st.cmpScenario) ?? scenarios[0];
+  const own = meta?.settings;
   const laws = meta?.guidance_laws ?? [];
   const canFilter = laws.some((l) => st.cmpLaws.includes(l.id) && l.supports_estimator);
   const [seedOn, setSeedOn] = useState(false);
@@ -369,12 +370,12 @@ export function LawComparePanel() {
     <div className="flex h-full flex-col gap-3 overflow-y-auto bg-ground p-3 [&>*]:shrink-0">
       <div className="flex flex-col gap-2 rounded-panel border border-line bg-surface p-2.5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <ScenarioSelect value={st.cmpScenario} scenarios={scenarios} onChange={(v) => st.setCmp({ cmpScenario: v })} />
+          <ScenarioSelect value={st.cmpScenario} scenarios={scenarios} onChange={(v) => st.setCmp({ cmpScenario: v, cmpEstimator: null })} />
           <LawToggles laws={laws} selected={st.cmpLaws} min={2} onChange={(v) => st.setCmp({ cmpLaws: v })} />
           <Switch
-            checked={st.cmpEstimator && canFilter}
+            checked={(st.cmpEstimator ?? own?.use_estimator ?? false) && canFilter}
             disabled={!canFilter}
-            onCheckedChange={(v) => st.setCmp({ cmpEstimator: v })}
+            onCheckedChange={(v) => st.setCmp({ cmpEstimator: v === own?.use_estimator ? null : v })}
             label="Target pose filter"
           />
           <div className="flex items-center gap-2">
