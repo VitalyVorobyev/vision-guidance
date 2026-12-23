@@ -163,7 +163,7 @@ pub struct RealRobotReport {
     pub nees_robot_corrections: Option<f64>,
     /// Parameters the covariances take as exact although the calibration only held them fixed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditional_on: Vec<String>,
+    pub taken_as_exact: Vec<String>,
     /// The gates, in order.
     pub gates: Vec<RealGate>,
 }
@@ -679,16 +679,16 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         "views.json names a camera the calibration does not have"
     );
 
-    let mut conditional_on = Vec::new();
+    let mut taken_as_exact = Vec::new();
     for camera in &manifest.cameras {
         let c = cal.cell_covariance(&[(camera.calibration_camera, Observer::WristCamera)])?;
-        for name in c.conditional_on() {
+        for name in c.held_fixed() {
             ensure!(
                 ACCEPTED_EXACT.contains(&name.as_str()),
                 "the calibration held {name} fixed, so its uncertainty is not known"
             );
-            if !conditional_on.contains(name) {
-                conditional_on.push(name.clone());
+            if !taken_as_exact.contains(name) {
+                taken_as_exact.push(name.clone());
             }
         }
     }
@@ -745,7 +745,7 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         nees_joint,
         nees_robot_only,
         nees_robot_corrections: nees_corrections.is_finite().then_some(nees_corrections),
-        conditional_on,
+        taken_as_exact,
     })
 }
 
@@ -814,12 +814,12 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
         );
     }
     s.push_str(".\n");
-    if !r.conditional_on.is_empty() {
+    if !r.taken_as_exact.is_empty() {
         let _ = writeln!(
             s,
             "\nEvery sigma and NEES is conditional on {}: the calibration held it fixed and \
              states no uncertainty.",
-            r.conditional_on.join(", ")
+            r.taken_as_exact.join(", ")
         );
     }
     s
