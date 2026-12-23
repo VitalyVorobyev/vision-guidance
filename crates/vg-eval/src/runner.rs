@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector2, Vector3};
 use vg_control::{
-    ContourFollowerController, GuidanceConfig, GuidanceLaw, OpenLoopPathController, PoseReachTask,
-    build_guidance_law,
+    ContourFollowerController, GuidanceConfig, GuidanceLaw, GuidedPoint, OpenLoopPathController,
+    PoseReachTask, build_guidance_law,
 };
 use vg_core::frames::{cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -310,7 +310,7 @@ pub(crate) fn tool_height_error_mm(
     tool_height_m: f64,
 ) -> f64 {
     let object_se3_cam = Isometry3::from_parts(
-        Translation3::new(0.0, 0.0, cfg.contour.camera_standoff_m()),
+        Translation3::new(0.0, 0.0, cfg.contour_standoff_m()),
         UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     );
     let tool_se3_cam = cell
@@ -428,8 +428,8 @@ impl AnalyticalMode {
         let (ol_wps, ol_tans): (Vec<[f64; 3]>, Vec<[f64; 2]>) = (0..=80)
             .map(|i| {
                 let x_m = LINE_START_X_M + i as f64 * 0.004;
-                let p_w = assumed_world_se3_obj_init
-                    * Point3::new(x_m, 0.0, cfg.contour.camera_standoff_m());
+                let p_w =
+                    assumed_world_se3_obj_init * Point3::new(x_m, 0.0, cfg.contour_standoff_m());
                 let dir_w = assumed_world_se3_obj_init.rotation * Vector3::x();
                 ([p_w.x, p_w.y, p_w.z], [dir_w.x, dir_w.y])
             })
@@ -452,14 +452,17 @@ impl AnalyticalMode {
             )
         });
 
+        let camera = GuidedPoint::Camera {
+            standoff_m: cfg.contour_standoff_m(),
+        };
         let mode = Self {
             table_z_m,
             object_se3_cam_goal,
             target_pts,
             goal_pixels,
             law,
-            contour_ctrl: ContourFollowerController::new(cfg.contour),
-            open_loop_ctrl: OpenLoopPathController::new(cfg.contour, ol_wps, ol_tans),
+            contour_ctrl: ContourFollowerController::new(cfg.contour, camera),
+            open_loop_ctrl: OpenLoopPathController::new(cfg.contour, camera, ol_wps, ol_tans),
             pt: ObsChannel::new(),
             edge: ObsChannel::new(),
             lowest_x_m: f64::INFINITY,

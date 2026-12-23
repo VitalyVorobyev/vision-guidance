@@ -1,7 +1,7 @@
 //! Planar contour-following feedback controller and open-loop baseline.
 
 use etendue_kinematics::RobotModel;
-use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Matrix3, Rotation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::frames::mm_to_m;
 use vg_core::{
@@ -16,7 +16,45 @@ use crate::jacobian::{DlsConfig, DlsVelocityResolver, camera_twist_to_tcp_base_t
 use crate::safety::{Halt, SafetyConfig, SafetyMonitor};
 
 /// Stand-off of the camera in a run that states none (m).
-pub(crate) const DEFAULT_STANDOFF_M: f64 = 0.35;
+pub const DEFAULT_STANDOFF_M: f64 = 0.35;
+
+/// What a contour controller brings over the edge. The point is held above the edge with its `+Z`
+/// straight down and its `+X` along the edge, and the feed is the speed of this point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GuidedPoint {
+    /// The wrist camera, for a cell that states no tool.
+    Camera {
+        /// Height of the camera above the edge (m).
+        standoff_m: f64,
+    },
+    /// The tip of a tool.
+    Tip {
+        /// Pose of the tip in the robot's tool link, as the program knows it.
+        tool0_se3_tip: Isometry3<f64>,
+        /// Distance of the tip from the part (m).
+        gap_m: f64,
+    },
+}
+
+impl GuidedPoint {
+    /// Pose of the point in the robot's tool link.
+    #[must_use]
+    pub fn tool0_se3_point(&self, assumed: &AssumedCalibration) -> Isometry3<f64> {
+        match self {
+            Self::Camera { .. } => assumed.inner().eye_in_hand.parent_se3_camera,
+            Self::Tip { tool0_se3_tip, .. } => *tool0_se3_tip,
+        }
+    }
+
+    /// Height of the point above the edge (m).
+    #[must_use]
+    pub const fn height_m(&self) -> f64 {
+        match self {
+            Self::Camera { standoff_m } => *standoff_m,
+            Self::Tip { gap_m, .. } => *gap_m,
+        }
+    }
+}
 
 /// Tuning parameters for [`ContourFollowerController`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,8 +63,8 @@ pub struct ContourControlConfig {
     pub nominal_speed_m_s: f64,
     /// Desired lateral offset on the `+normal` side of the observed contour (mm).
     pub desired_lateral_offset_mm: f64,
-    /// Desired height of the camera above the assumed worktable (m). Absent: see
-    /// [`Self::camera_standoff_m`].
+    /// Desired height of the camera above the assumed worktable (m). The controllers do not read
+    /// it: whoever starts them gives them a [`GuidedPoint`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desired_standoff_m: Option<f64>,
     /// Lateral cross-track proportional gain (1/s).
@@ -71,14 +109,6 @@ impl Default for ContourControlConfig {
     }
 }
 
-impl ContourControlConfig {
-    /// The stand-off that is used for the camera, 0.35 m if none is stated (m).
-    #[must_use]
-    pub fn camera_standoff_m(&self) -> f64 {
-        self.desired_standoff_m.unwrap_or(DEFAULT_STANDOFF_M)
-    }
-}
-
 /// Desired downward-looking OpenCV camera orientation whose `+X` axis aligns
 /// with planar tangent `(tx, ty, 0)` and `+Z` points along `-Z_world`.
 #[must_use]
@@ -96,6 +126,7 @@ pub fn desired_downward_camera_rotation(tangent_world: [f64; 2]) -> UnitQuaterni
 #[derive(Clone, Debug)]
 pub struct ContourFollowerController {
     cfg: ContourControlConfig,
+    point: GuidedPoint,
     resolver: DlsVelocityResolver,
     safety: SafetyMonitor,
     filter: EdgeStateEstimator,
@@ -105,9 +136,9 @@ pub struct ContourFollowerController {
 }
 
 impl ContourFollowerController {
-    /// Create a new closed-loop contour follower.
+    /// Create a closed-loop follower that brings `point` over the edge.
     #[must_use]
-    pub fn new(cfg: ContourControlConfig) -> Self {
+    pub fn new(cfg: ContourControlConfig, point: GuidedPoint) -> Self {
         let mut filter_cfg = cfg.delay_filter;
         filter_cfg.max_predict_s = filter_cfg.max_predict_s.max(cfg.safety.max_stale_s);
         Self {
@@ -118,6 +149,7 @@ impl ContourFollowerController {
             last_t_sim: None,
             last_is_predicted: false,
             cfg,
+            point,
         }
     }
 
@@ -163,8 +195,8 @@ impl ContourFollowerController {
     ) -> Result<RobotCommand> {
         let dof = model.dof();
         let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-        let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
+        let tool0_se3_point = self.point.tool0_se3_point(assumed);
+        let assumed_world_se3_point = base_se3_tool0 * tool0_se3_point;
         self.last_is_predicted = false;
 
         // A latched stop and a clock fault outrank everything, including the delay filter's
@@ -183,9 +215,7 @@ impl ContourFollowerController {
         let active_obs: LocalEdgeObservation = if self.cfg.use_delay_filter {
             // The filter does not see the frames of a stop, so the monitor tells it which to skip.
             let accepted = latest_obs.filter(|env| !self.safety.has_refused(t_sim, env));
-            let est = self
-                .filter
-                .step(t_sim, accepted, &assumed_world_se3_cam_now);
+            let est = self.filter.step(t_sim, accepted, &assumed_world_se3_point);
             // Without an estimate there is nothing to follow: a frame that the filter did not
             // take is not used in its place.
             let unfiltered = est.is_none();
@@ -228,13 +258,13 @@ impl ContourFollowerController {
             obs.edge_point_world_m[2],
         );
 
-        let cam_pos_w = assumed_world_se3_cam_now.translation.vector;
+        let point_w = assumed_world_se3_point.translation.vector;
         let desired_lat_m = mm_to_m(self.cfg.desired_lateral_offset_mm);
         let surface_z_m = edge_w.z;
 
         let r_desired = desired_downward_camera_rotation(obs.tangent_world);
-        let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let raw_lat_err_m = (cam_pos_w - edge_w).dot(&n_w) - desired_lat_m;
+        let r_err = assumed_world_se3_point.rotation.inverse() * r_desired;
+        let raw_lat_err_m = (point_w - edge_w).dot(&n_w) - desired_lat_m;
 
         // Smoothly modulate tangential speed around high-curvature corners and uncertain segments.
         let speed_scale = 1.0 / (1.0 + self.cfg.curvature_slowdown_mm * curvature_inv_mm.abs());
@@ -254,18 +284,20 @@ impl ContourFollowerController {
             0.0,
             v_tangent * curvature_inv_mm * 1000.0 + obj_omega_z,
         );
-        let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw
-            + assumed_world_se3_cam_now.rotation.inverse() * omega_ff_world;
+        let w_point = r_err.scaled_axis() * self.cfg.gain_yaw
+            + assumed_world_se3_point.rotation.inverse() * omega_ff_world;
 
-        let standoff_err_m = (cam_pos_w.z - surface_z_m) - self.cfg.camera_standoff_m();
+        let height_err_m = (point_w.z - surface_z_m) - self.point.height_m();
         let v_world = t_w * v_tangent + obj_ff_vel_world
             - n_w * (self.cfg.gain_lateral * lat_err_m)
-            - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
-        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
+            - Vector3::z() * (self.cfg.gain_standoff * height_err_m);
+        let v_point = assumed_world_se3_point.rotation.inverse() * v_world;
 
-        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+        let twist_point = [
+            v_point.x, v_point.y, v_point.z, w_point.x, w_point.y, w_point.z,
+        ];
         let tcp_twist =
-            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
+            camera_twist_to_tcp_base_twist(&base_se3_tool0, &tool0_se3_point, &twist_point);
 
         Ok(self
             .resolver
@@ -278,6 +310,7 @@ impl ContourFollowerController {
 #[derive(Clone, Debug)]
 pub struct OpenLoopPathController {
     cfg: ContourControlConfig,
+    point: GuidedPoint,
     waypoints_world_m: Vec<[f64; 3]>,
     tangents_world: Vec<[f64; 2]>,
     idx: usize,
@@ -285,16 +318,18 @@ pub struct OpenLoopPathController {
 }
 
 impl OpenLoopPathController {
-    /// Construct an open-loop controller over an ordered metric waypoint path in world metres.
+    /// Construct a controller that moves `point` along ordered waypoints (world, m).
     #[must_use]
     pub fn new(
         cfg: ContourControlConfig,
+        point: GuidedPoint,
         waypoints_world_m: Vec<[f64; 3]>,
         tangents_world: Vec<[f64; 2]>,
     ) -> Self {
         Self {
             resolver: DlsVelocityResolver::new(cfg.dls),
             cfg,
+            point,
             waypoints_world_m,
             tangents_world,
             idx: 0,
@@ -314,14 +349,14 @@ impl OpenLoopPathController {
         }
 
         let base_se3_tool0 = model.tcp_pose(q);
-        let assumed_tool0_se3_cam = assumed.inner().eye_in_hand.parent_se3_camera;
-        let assumed_world_se3_cam_now = base_se3_tool0 * assumed_tool0_se3_cam;
-        let cam_pos = assumed_world_se3_cam_now.translation.vector;
+        let tool0_se3_point = self.point.tool0_se3_point(assumed);
+        let assumed_world_se3_point = base_se3_tool0 * tool0_se3_point;
+        let point_w = assumed_world_se3_point.translation.vector;
 
         // Advance waypoint index when within 4 mm in XY.
         while self.idx + 1 < self.waypoints_world_m.len() {
             let wp = self.waypoints_world_m[self.idx];
-            let d = (cam_pos.x - wp[0]).hypot(cam_pos.y - wp[1]);
+            let d = (point_w.x - wp[0]).hypot(point_w.y - wp[1]);
             if d < 0.004 {
                 self.idx += 1;
             } else {
@@ -334,12 +369,12 @@ impl OpenLoopPathController {
         let t_w = Vector3::new(tan[0], tan[1], 0.0);
         let n_w = Vector3::new(-tan[1], tan[0], 0.0);
         let wp_vec = Vector3::new(wp[0], wp[1], wp[2]);
-        let lat_err_m = (cam_pos - wp_vec).dot(&n_w);
+        let lat_err_m = (point_w - wp_vec).dot(&n_w);
         let table_z_m = assumed.inner().world_se3_table.translation.vector.z;
-        let standoff_err_m = (cam_pos.z - table_z_m) - self.cfg.camera_standoff_m();
+        let height_err_m = (point_w.z - table_z_m) - self.point.height_m();
 
         let is_end = self.idx + 1 == self.waypoints_world_m.len()
-            && (cam_pos.x - wp[0]).hypot(cam_pos.y - wp[1]) < 0.002;
+            && (point_w.x - wp[0]).hypot(point_w.y - wp[1]) < 0.002;
         if is_end {
             return DlsVelocityResolver::zero_command(
                 model.dof(),
@@ -350,15 +385,17 @@ impl OpenLoopPathController {
 
         let v_world = t_w * self.cfg.nominal_speed_m_s
             - n_w * (self.cfg.gain_lateral * lat_err_m)
-            - Vector3::z() * (self.cfg.gain_standoff * standoff_err_m);
+            - Vector3::z() * (self.cfg.gain_standoff * height_err_m);
         let r_desired = desired_downward_camera_rotation(tan);
-        let r_err = assumed_world_se3_cam_now.rotation.inverse() * r_desired;
-        let w_cam = r_err.scaled_axis() * self.cfg.gain_yaw;
-        let v_cam = assumed_world_se3_cam_now.rotation.inverse() * v_world;
+        let r_err = assumed_world_se3_point.rotation.inverse() * r_desired;
+        let w_point = r_err.scaled_axis() * self.cfg.gain_yaw;
+        let v_point = assumed_world_se3_point.rotation.inverse() * v_world;
 
-        let twist_cam = [v_cam.x, v_cam.y, v_cam.z, w_cam.x, w_cam.y, w_cam.z];
+        let twist_point = [
+            v_point.x, v_point.y, v_point.z, w_point.x, w_point.y, w_point.z,
+        ];
         let tcp_twist =
-            camera_twist_to_tcp_base_twist(&base_se3_tool0, &assumed_tool0_se3_cam, &twist_cam);
+            camera_twist_to_tcp_base_twist(&base_se3_tool0, &tool0_se3_point, &twist_point);
 
         self.resolver
             .resolve(model, q, tcp_twist, ControllerStatus::Tracking, None)
@@ -376,6 +413,11 @@ mod tests {
 
     use super::*;
     use crate::jacobian::tests::ur5e_model;
+
+    fn camera_follower(cfg: ContourControlConfig) -> ContourFollowerController {
+        let standoff_m = DEFAULT_STANDOFF_M;
+        ContourFollowerController::new(cfg, GuidedPoint::Camera { standoff_m })
+    }
 
     fn test_assumed() -> AssumedCalibration {
         let cam_cal = CameraCalibration {
@@ -409,7 +451,7 @@ mod tests {
 
     #[test]
     fn delay_filter_prediction_horizon_covers_max_stale_s() {
-        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+        let mut ctrl = camera_follower(ContourControlConfig {
             use_delay_filter: true,
             ..ContourControlConfig::default()
         });
@@ -478,9 +520,53 @@ mod tests {
         }
     }
 
+    /// The tip stands over the edge, `offset_m` to its left and `lift_m` too high, and is turned by
+    /// `yaw_rad` against it. Its lever to the tool link follows from the joint angles.
+    fn tip_command(offset_m: f64, lift_m: f64, yaw_rad: f64) -> (RobotCommand, Vector3<f64>) {
+        let (robot, assumed) = (ur5e_model(), test_assumed());
+        let mut env = edge_envelope(1, 0.0);
+        env.payload.as_mut().unwrap().curvature_inv_mm = 0.001;
+        let gap_m = 0.005;
+        let world_se3_tip = Isometry3::from_parts(
+            nalgebra::Translation3::new(0.4, offset_m, gap_m + lift_m),
+            desired_downward_camera_rotation([yaw_rad.cos(), yaw_rad.sin()]),
+        );
+        let world_se3_link = robot.tcp_pose(&Q);
+        let point = GuidedPoint::Tip {
+            tool0_se3_tip: world_se3_link.inverse() * world_se3_tip,
+            gap_m,
+        };
+        let mut ctrl = ContourFollowerController::new(ContourControlConfig::default(), point);
+        let cmd = ctrl.step(0.01, &robot, &Q, &assumed, Some(&env)).unwrap();
+        let lever = world_se3_tip.translation.vector - world_se3_link.translation.vector;
+        (cmd, lever)
+    }
+
+    /// Worked out by hand: the tip moves at 45 / (1 + 20 * 0.001) = 44.12 mm/s along `+X` and
+    /// turns with the edge, 0.04412 rad/s. The tool link goes round the tip. The camera of this
+    /// calibration sits in the tool link and must have no part in it.
+    #[test]
+    fn the_feed_is_the_speed_of_the_tip() {
+        let feed = 0.045 / 1.02;
+        for (offset_m, lift_m, yaw_rad, expected, turn) in [
+            (0.0, 0.0, 0.0, [feed, 0.0, 0.0], feed),
+            (0.002, 0.0, 0.0, [feed, -0.008, 0.0], feed),
+            (0.0, 0.002, 0.0, [feed, 0.0, -0.006], feed),
+            (0.0, 0.0, 0.01, [feed, 0.0, 0.0], feed - 0.035),
+        ] {
+            let (cmd, lever) = tip_command(offset_m, lift_m, yaw_rad);
+            assert_eq!(cmd.status, ControllerStatus::Tracking, "{:?}", cmd.reason);
+            let t = cmd.tcp_twist_base;
+            let omega = Vector3::new(t[3], t[4], t[5]);
+            let tip = Vector3::new(t[0], t[1], t[2]) + omega.cross(&lever);
+            assert!((tip - Vector3::from(expected)).norm() < 1e-9, "{tip}");
+            assert!((omega - Vector3::z() * turn).norm() < 1e-9, "{omega}");
+        }
+    }
+
     #[test]
     fn latched_stop_is_honoured_while_the_delay_filter_coasts() {
-        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+        let mut ctrl = camera_follower(ContourControlConfig {
             use_delay_filter: true,
             ..ContourControlConfig::default()
         });
@@ -507,7 +593,7 @@ mod tests {
     #[test]
     fn non_finite_observation_never_reaches_the_joints() {
         for use_delay_filter in [false, true] {
-            let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            let mut ctrl = camera_follower(ContourControlConfig {
                 use_delay_filter,
                 ..ContourControlConfig::default()
             });
@@ -524,7 +610,7 @@ mod tests {
 
     #[test]
     fn a_frame_from_the_future_does_not_feed_the_delay_filter() {
-        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+        let mut ctrl = camera_follower(ContourControlConfig {
             use_delay_filter: true,
             ..ContourControlConfig::default()
         });
@@ -553,7 +639,7 @@ mod tests {
             .into_iter()
             .flat_map(|f| [0.05, 0.06, 0.08, 0.10].map(|o| (f, o)))
         {
-            let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+            let mut ctrl = camera_follower(ContourControlConfig {
                 use_delay_filter,
                 ..ContourControlConfig::default()
             });
@@ -573,7 +659,7 @@ mod tests {
     fn a_control_clock_that_jumps_back_stops_a_coasting_follower() {
         let (robot, assumed) = (ur5e_model(), test_assumed());
         let q = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
-        let mut ctrl = ContourFollowerController::new(ContourControlConfig {
+        let mut ctrl = camera_follower(ContourControlConfig {
             use_delay_filter: true,
             ..ContourControlConfig::default()
         });
@@ -613,7 +699,7 @@ mod tests {
             ..ContourControlConfig::default()
         };
         cfg.bound_mpc.enabled = bound_mpc;
-        ContourFollowerController::new(cfg)
+        camera_follower(cfg)
     }
 
     const Q: [f64; 6] = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
