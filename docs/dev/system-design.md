@@ -114,7 +114,7 @@ The law is a field of the spec, not a scenario: the same scenario and seed give 
 | `Workcell::from_cell`, `CellDeviations` | `vg-sim/src/workcell.rs` | Derives the true calibration and the true scene from the cell. A hand-eye error moves the whole sensor head: the wrist camera and the rigs that carry wrist sensors. |
 | `scenario_workcell` | `vg-eval/src/workcell.rs` | The workcell of a scenario in a cell, for the runners, studies and server: applies the scenario's deviations and its static camera. |
 
-The robot, its home position, arm capsules, pedestal and the links of the 3D view come from the cell and the robot's manifest. `vg-eval/tests/renamed_robot.rs` runs the built-in arm under other names, link order and folder, and expects the same log hashes. `crates/vg-sim/tests/data/other-cell.json` is a cell in which every value that is read differs from the built-in one. Tests load it to show that each value reaches its place of use.
+The robot, its home position, arm capsules, pedestal and the links of the 3D view come from the cell and the robot's manifest. `vg-eval/tests/renamed_robot.rs` runs the built-in cell with other names for the robot, links, capsules, cameras, rigs and table, another link order and folder, and expects the same log hashes. `vg-eval/tests/cell_values.rs` tests that a run uses a value of the cell, refuses it, or names it as not used. `crates/vg-sim/tests/data/other-cell.json` is a cell in which every value that is read differs from the built-in one. Tests load it to show that each value reaches its place of use.
 
 ## Following a moving 3D workpiece (G7)
 

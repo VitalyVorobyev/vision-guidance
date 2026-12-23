@@ -4,7 +4,9 @@
 The robot comes from a cell file (``docs/dev/adr/0020-cell-file-and-task-type.md``). Code that
 names the built-in robot, or one of its links or joints, would work with that robot only. The
 links and joints are read from the robot's URDF. Comments are searched too: they mislead in the
-same way.
+same way. A name that code puts together (``format!("wrist_{i}_link")``) or compares in part
+(``ends_with("_3_link")``) is not found here; ``crates/vg-eval/tests/renamed_robot.rs`` runs the
+scenarios with other names and finds it.
 
 Searched are the Rust sources and manifests under ``crates/`` and the page under ``web/``.
 Tests are not: files in ``tests/``, ``benches/`` and ``__fixtures__/``, ``tests.rs``,
@@ -22,6 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILT_IN = "crates/vg-sim/src/cell/built_in.rs"
 ROBOT = "ur5e"
+# The robot's name as people write it: UR5, UR5e, UR-5e, ur_5e.
+SPELLINGS = r"(?<![a-z])ur[-_ ]?5(?!\d)"
 URDF = ROOT / f"assets/robots/{ROBOT}/robot.urdf"
 
 SEARCHED = re.compile(r"crates/.+\.(rs|toml)|web/(index\.html|src/.+\.(ts|tsx|css|html))")
@@ -44,7 +48,7 @@ def pattern(names: set[str]) -> re.Pattern[str]:
     common = "|".join(sorted(map(re.escape, names & COMMON), key=len, reverse=True))
     quote = "[\"'`]"
     return re.compile(
-        rf"(?i:{ROBOT})|(?<![\w-])(?:{own})(?![\w-])|(?:{quote}|/)(?:{common})(?={quote})"
+        rf"(?i:{SPELLINGS})|(?<![\w-])(?:{own})(?![\w-])|(?:{quote}|/)(?:{common})(?={quote})"
     )
 
 
@@ -57,7 +61,9 @@ def without_tests(rust: str) -> list[tuple[int, str]]:
     kept, in_test = [], False
     for number, line in enumerate(rust.splitlines(), 1):
         if line.startswith("#[cfg(test)]"):
-            in_test = True
+            # The item may begin on the same line, and end there.
+            item = line.removeprefix("#[cfg(test)]").strip()
+            in_test = not re.search(r"[;}]$", item)
         elif not in_test:
             kept.append((number, line))
         elif line[:1].strip() and re.search(r"[;}]\s*$", line):
