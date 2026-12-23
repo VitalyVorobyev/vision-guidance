@@ -226,3 +226,20 @@ Calculated were 3.00 mm for the reference and 3.04 mm for M; measured are 3.31 a
     feed x sin(1.5 deg) / lateral gain = 45 mm/s x 0.0262 / 4 per s = 0.294 mm.
 
 At half the feed it must be 0.147 mm less. Measured are 0.149 mm in the reference and 0.151 mm in M. The remaining 0.02 mm have no known cause. The criterion stays, and it is missed in every cell and in the reference, because its formula was incomplete. The yaw error is as calculated, 1.50 and 1.52 deg.
+
+**A hand-eye tilt of 0.5 deg about the direction of travel** in place of the preset's error, seed 1, amount over the last second: 3.056 and 3.052 mm in T0 for the two signs (calculated 3.05), 3.138 and 3.144 mm in T59 (calculated 3.14). All within 0.03 mm.
+
+### A wrong tool changes the score and not the motion
+
+Seed 1, with the corrected start. Joints and commands are the same number for number with an error of `[3, -2, 1, 1, -2, 3]` and without it, in all 20 presets, in T0 and in T59. The errors of one axis changed the mean errors like this; T0 and T59 agree to 0.001 on the straight edge:
+
+| Error of the tip | Expected | Straight edge | Closed part of `e4`, T0 | Closed part of `e4`, T59 |
+|---|---|---|---|---|
+| X +1 / -1 mm | cross-track 0 | 0.000 / 0.000 | +0.060 / -0.043 | +0.042 / -0.025 |
+| Y +1 / -1 mm | cross-track -1 / +1 | -1.000 / +1.000 | -0.999 / +0.999 | -0.999 / +0.999 |
+| Z +1 / -1 mm | height -1 / +1 | -1.000 / +1.000 | -1.000 / +1.000 | -1.000 / +1.000 |
+| yaw +1 / -1 deg | yaw -1 / +1 | -1.000 / +1.000 | -1.000 / +1.000 | -1.000 / +1.000 |
+| roll or pitch +1 / -1 deg | lean +1 | +0.991 to +1.000 | +1.000 | +1.000 |
+| `[0, -6.72, -0.06, 1, 0, 0]` | cross-track +6.72, height +0.06, lean +1 | +6.720, +0.060, +0.996 | +6.711, +0.060, +1.000 | +6.716, +0.060, +1.000 |
+
+All are inside the bounds. On the closed part an error of 1 mm along the travel also changes the yaw error by 0.94 deg, because the nearest point of a curved edge has another direction. The criteria did not name that.
