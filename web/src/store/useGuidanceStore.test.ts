@@ -59,6 +59,18 @@ describe("run requests are latest-wins", () => {
     expect(s.running).toBe(false);
   });
 
+  it("asks for a delay only when the user has set one", () => {
+    const { selectScenario, setParams, runSimulation } = useGuidanceStore.getState();
+    const asked = () => pending[pending.length - 1]!.req.delay_ms;
+    selectScenario("e4_servo_lag_burst_loss");
+    expect(asked()).toBeUndefined();
+    setParams({ delayMs: 40 });
+    void runSimulation();
+    expect(asked()).toBe(40);
+    selectScenario("e4_eye_in_hand_contour_follow");
+    expect(asked()).toBeUndefined();
+  });
+
   it("ends the older request, so that the server stops its run", () => {
     const { selectScenario, runExternal } = useGuidanceStore.getState();
     selectScenario("e4_eye_in_hand_contour_follow");

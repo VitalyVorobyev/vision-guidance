@@ -358,7 +358,7 @@ fn a_descriptor_names_the_latency_that_a_frame_has() {
 }
 
 #[test]
-fn delay_override_clamps_negative_values_and_replaces_staged_latency_on_pose_reach() {
+fn delay_override_clamps_negative_values_and_replaces_staged_latency() {
     let cfg = ScenarioOverrides {
         delay_ms: Some(-5.0),
         ..ScenarioOverrides::default()
@@ -367,20 +367,21 @@ fn delay_override_clamps_negative_values_and_replaces_staged_latency_on_pose_rea
     .unwrap();
     assert_eq!(cfg.timing.delay_s, 0.0);
 
-    assert!(
-        ScenarioConfig::preset(ScenarioId::G1PoseReachLatency)
-            .timing
-            .pipeline_latency
-            .is_some()
-    );
-    let cfg = ScenarioOverrides {
-        delay_ms: Some(40.0),
-        ..ScenarioOverrides::default()
+    for id in [
+        ScenarioId::G1PoseReachLatency,
+        ScenarioId::E4ServoLagBurstLoss,
+    ] {
+        let preset = ScenarioConfig::preset(id);
+        assert!(preset.timing.pipeline_latency.is_some());
+        let cfg = ScenarioOverrides {
+            delay_ms: Some(40.0),
+            ..ScenarioOverrides::default()
+        }
+        .build(id)
+        .unwrap();
+        assert!(cfg.timing.pipeline_latency.is_none());
+        assert!((cfg.timing.delay_s - 0.04).abs() < 1e-12);
     }
-    .build(ScenarioId::G1PoseReachLatency)
-    .unwrap();
-    assert!(cfg.timing.pipeline_latency.is_none());
-    assert!((cfg.timing.delay_s - 0.04).abs() < 1e-12);
 }
 
 #[test]

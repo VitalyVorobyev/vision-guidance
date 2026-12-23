@@ -34,8 +34,8 @@ pub struct ScenarioOverrides {
     pub shape_preset: Option<ShapePreset>,
     /// Controller mode.
     pub controller: Option<ControllerMode>,
-    /// Capture-to-arrival observation delay (ms). Negative values count as 0. On a
-    /// pose-reach scenario a delay replaces the staged latency model.
+    /// Capture-to-arrival observation delay (ms). Negative values count as 0. The
+    /// delay replaces a staged latency model of the scenario.
     pub delay_ms: Option<f64>,
     /// Gaussian pixel noise on every analytical feature coordinate (px).
     pub pixel_noise_std_px: Option<f64>,
@@ -166,7 +166,7 @@ impl ScenarioOverrides {
             } else {
                 delay_ms
             };
-            cfg.timing.delay_s = delay_ms * 1e-3;
+            cfg.timing.set_delay(delay_ms * 1e-3);
         }
         if let Some(px) = self.pixel_noise_std_px {
             cfg.timing.pixel_noise_std_px = px;
@@ -285,10 +285,6 @@ impl ScenarioOverrides {
             }
             if self.delay_filter.is_some() {
                 return Err(delay_filter_elsewhere(slug));
-            }
-            // A scalar delay override replaces the scenario's staged latency model.
-            if self.delay_ms.is_some() {
-                cfg.timing.pipeline_latency = None;
             }
             return Ok(());
         }

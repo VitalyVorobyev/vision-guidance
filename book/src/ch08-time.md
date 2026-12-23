@@ -84,7 +84,8 @@ $$
 $$
 
 Without a staged model a scenario gives one number, `delay_s`, with an optional uniform
-jitter `jitter_s`. The option `--delay-ms` of `vg-cli run` sets that number.
+jitter `jitter_s`. The option `--delay-ms` of `vg-cli run` sets that number
+and replaces a staged model; so does a delay sweep.
 
 `ObservationQueue::push_capture` (`crates/vg-sim/src/observer.rs`) draws the delay,
 stamps the observation and queues it. `poll_ready` hands the controller the newest

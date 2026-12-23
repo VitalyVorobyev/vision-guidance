@@ -423,6 +423,14 @@ pub struct TimingPerturbations {
     pub clock_drift_ppm: f64,
 }
 
+impl TimingPerturbations {
+    /// Give every frame the delay `delay_s`, in place of staged latencies, which would hide it.
+    pub fn set_delay(&mut self, delay_s: f64) {
+        self.delay_s = delay_s;
+        self.pipeline_latency = None;
+    }
+}
+
 impl Default for TimingPerturbations {
     fn default() -> Self {
         Self {

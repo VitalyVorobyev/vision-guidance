@@ -204,6 +204,18 @@ fn e0_the_way_to_the_start_of_the_line_is_no_progress() {
     assert!((0.5..0.9).contains(&last), "{last}");
 }
 
+/// A sweep sets the delay also of a scenario with staged latencies.
+#[test]
+fn a_sweep_of_a_scenario_with_staged_latency_sets_its_delay() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E0LineFollowDisturbance);
+    cfg.timing.pipeline_latency = ScenarioConfig::preset(ScenarioId::E4ServoLagBurstLoss)
+        .timing
+        .pipeline_latency;
+    let points = vg_eval::run_sweep(&cfg, &[0.0, 120.0]).unwrap();
+    let rms = |i: usize| points[i].cross_track_rms_mm.unwrap();
+    assert!(rms(1) > rms(0), "{} and {}", rms(0), rms(1));
+}
+
 /// A long delay makes the time of the stop unknown, and the points of a sweep say so.
 #[test]
 fn a_sweep_says_which_stop_was_not_judged() {
