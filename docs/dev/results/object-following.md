@@ -156,6 +156,22 @@ The height of the support plane that the search assumes is 5 mm off. 400 scenes 
 
 The farthest accepted pose of the full program is 0.76 mm off. It has one small error in each snowflake and each housing row, the largest 2.1° (snowflake, plane too high).
 
+### Cold start in the closed loop
+
+400 runs of 1.5 s per part with ideal timing and without robot errors, seeds from 2,300,000. The part starts within ±20 mm and ±30° of the station of the preset. Rates with two-sided 95 % Wilson intervals.
+
+| Preset | Runs whose first image was refused, old | The same, full |
+|---|---|---|
+| `g7_dome_conveyor_wobble` | 16 of 400 [2.5, 6.4] % | 3 of 400 [0.3, 2.2] % |
+| `g7_snowflake_turntable_tilt` | 8 of 400 [1.0, 3.9] % | 2 of 400 [0.1, 1.8] % |
+| `g7_housing_turntable` | 2 of 400 [0.1, 1.8] % | 0 of 400 [0, 1.0] % |
+
+The table counts the runs in which the detector gave no start on the first camera image, so that the follower held and looked again. These are starts refused now, not lost ones: the full program refused no first image that the old one accepted, for any part. This agrees with the ordinary scenes above, where nothing was lost and the full program still refused 2 (dome), 6 (snowflake) and 1 (housing) of 2,000.
+
+With both programs every run found the part and none stopped (0 of 400 per part, at most 1.0 %). After 1.5 s the estimate was at most 0.49 mm and 0.50° off. A refused first image costs time only: with the full program the last start came after 40 ms, with the old one after 470 ms.
+
+These runs do not show how often a follower stops with real timing and robot errors.
+
 ### Cold start on fresh seeds (`H42`)
 
 Result of the [pre-registered test](../../research/honest-robustness-preregistration.md), with the detector of commit `8c5ea21` ("old" above). `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700`: placement ±25 mm, any yaw.
