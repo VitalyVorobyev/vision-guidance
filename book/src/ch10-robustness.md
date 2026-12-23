@@ -337,6 +337,11 @@ What the experiment teaches:
   one along the baseline. On any other straight edge the shift looks like another height of the
   part, or slides along the edge, and nobody can see it. Then the answer is "not checked", which is
   not the same as "in order".
+- **The better cross-track error does not make the run good.** On the first of these scenes the
+  highlight also moves the height that the pair measures, by up to 5.5 mm, while both cameras
+  agree on where the edge is. The tool follows. All 30 runs with stereo fail the height limit
+  of 0.90 mm RMS. With a new part, pose and glare per seed it costs one more run: 25 of 30
+  pass, 26 without the limit.
 
 ## In the Studio
 

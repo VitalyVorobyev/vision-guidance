@@ -65,6 +65,37 @@ Every preset has a `ScenarioCategory` (`vg-cli list` prints `show` or `regr`).
 - **Intended changes** are re-blessed with `cargo run --release -p vg-cli -- regress --bless`, and the diff of `baseline.json` is reviewed with the PR.
 - `vg-cli regress` replaces `vg-cli suite --strict`, which ran the 14 presets of the former `RegressionSuite` category (14/14 passing on 2026-12-06) and compared no metrics.
 
+## Which part of the tool pose a gate limits (2026-12-23)
+
+Six components of the true pose, against the pose that the task asks for. **Limited** means that a preset fails on it. **Reported** means that the value is in the log or the summary and no preset fails on it. **Absent** means that the log does not contain it. "Total" is one limit on the length or the angle of the whole error.
+
+| Family | Along | Across | Height | Two tilts | Rotation about the normal | Scored body |
+|---|---|---|---|---|---|---|
+| E0 set point | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | reported (total angle) | reported | camera |
+| E0 line | limited (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
+| E1 | limited (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
+| E2 | reported (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
+| E3, E4, E6 with one camera | limited (progress) | limited (RMS) | **reported** | **absent** | limited (RMS) | tool |
+| E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (RMS), new | **absent** | limited (RMS) | tool |
+| E5 | limited (progress) | limited (RMS) | limited (RMS) | limited (RMS, one angle) | limited (RMS) | **camera**, moved back by the look-ahead |
+| G1 | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | camera |
+| G7 | limited (total, RMS) | limited (total, RMS) | limited (total, RMS) | limited (total angle, RMS) | limited (total angle, RMS) | the part as the camera sees it |
+| G8 guide, guide occluded | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | tool |
+| G8 calibration error | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | reported (total angle) | reported (total angle) | tool |
+| G8 joint error | reported | reported | reported | reported | reported | tool |
+| Replay with object truth | reported | limited (RMS) | **absent** | **absent** | **absent** | assumed camera |
+
+Presets outside their family's row: `e4_open_loop_baseline` limits nothing; the stop presets (`e0_lost_observation_stop`, `e4_occlusion_hold_stop`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog`) limit no component except the progress of `e4_occlusion_hold_stop`; `g8_static_measure` does not move the robot.
+
+What follows from it:
+
+- **Height is not limited in any planar run with one camera.** That law holds the height above the assumed table, so an error of the table or of the part's height does not show in the verdict.
+- **Tilt is absent in every planar run.** `pose_rot_deg` there is the size of the yaw error, not the whole rotation.
+- **E5 scores the camera, not the tool.** An error of the hand-eye calibration moves both apart and does not show.
+- **G7 scores where the camera sees the part.** A rotation of the camera and a shift that cancel in the image pass; the error of the camera position itself is reported only.
+- **A set point of E0 may end with any rotation.**
+- **An RMS hides a late error.** Only E0 set points, G1 and G8 limit the pose at the end.
+
 ## Per-stage wall time (`F32`)
 
 Every step of every run logs `StepRecord.stage_wall_ms` (host wall time per stage, ms) and the run summary carries the per-stage `stage_wall_p50_ms` / `stage_wall_p95_ms` (nearest rank over the steps that ran the stage). A stage that did not run in a step is absent, never 0. G7 object follow measures `render` (simulated camera, simulator cost), `understand` (survey frame), `detect` (cold-start detection), `track` (frame-to-frame tracking and the refinement after a detection) and `control` (filter update plus controller). The E0 / image / laser / pose-reach runners measure only `control` and their whole capture hook as one `capture` block (render plus perception, not split). The timer lives in the shared loop kernel (`sim_loop::StageTimer`); timing is `None` on `wasm32` (no clock), in replayed datasets and in logs that predate it. It is host- and load-dependent, never feeds simulated time or any control decision, and the golden-hash / wire-contract scrubs remove its keys, so `log_hashes.json` and `regression/baseline.json` are unchanged. The Studio shows it as a stacked "Stage wall time" card in the timeline dock and a "Timing" block in the Inspector (p50 / p95 per stage and the rate perception + control would allow against the camera rate).

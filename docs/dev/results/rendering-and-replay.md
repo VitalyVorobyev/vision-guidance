@@ -51,6 +51,8 @@ Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye
 | `tier_b_photometric` (`SyntheticImage`) | `vg-sim` + `calib-light-physics` (`CrossPolarized`) | 100.0% (`15/15`) | 0.053 | −0.036 mm | 0.5008 | Closer to Cycles (`delta = −0.036 mm`) |
 | `e4_tier_c_cycles` (`PhysicallyRendered`) | Blender `5.2.2 LTS` Cycles (`64 spp`, `METAL`) | **100.0%** (`15/15`) | **0.017** | — | **0.5008** | Linear `Raw` CMOS (`9..216 DN`, `0%` clipped); `crates/vg-studies/tests/tier_c_replay.rs` runs in CI without Blender |
 
+**Coverage limit (2026-12-23).** The camera path of a replay is given, so its cross-track error does not depend on the images. One real frame and two grey ones passed with 0.026 mm at 33 % coverage. Every replay now needs a usable observation in at least 85 % of its frames, unless its manifest sets another limit. The 85 % are the coverage that the test of this dataset already asked for. The three rows above have 100 %.
+
 ## Corrected photometric physics (`C29`, 2026-12-22)
 
 `calib-light-physics` moves from `c821bcf0` to `cd2021c1`. Its formulas now come from etendue's leaf crates. What changes for the scenes here:

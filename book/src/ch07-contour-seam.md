@@ -84,6 +84,10 @@ chapter 6.
 
 A third error concerns the height: $e_z = (z_{\text{cam}} - z_{\text{table}}) - h^{*}$
 with the desired stand-off $h^{*}$ (0.35 m in these scenarios).
+The log records this error from the simulated truth, as the height of the tool. A run with one
+camera is not judged by it: the law holds the height above the assumed table, and one view of
+an edge does not measure the height of the part. A run with a stereo rig measures it and must
+keep it, to the limit of the cross-track error and at most 1 mm RMS.
 
 ## The control law on a plane
 
@@ -257,11 +261,11 @@ vg-cli compare e0_line_follow_disturbance e0_line_follow_disturbance \
 ```text
 --- Baseline ---
 scenario=e0_line_follow_disturbance fidelity=Analytical seed=103 steps=360 sim=3.59s wall=1.45ms success=false
-  cross_track: rms=5.8961mm p95=9.1729mm max=9.5262mm | yaw: rms=2.0003deg max=2.5000deg | standoff_rms=0.0438mm
+  cross_track: rms=5.8961mm p95=9.1729mm max=9.5262mm | yaw: rms=2.0003deg max=2.5000deg | standoff_rms=0.0438mm standoff_final=-0.0079mm
   ...
 --- Candidate ---
 scenario=e0_line_follow_disturbance fidelity=Analytical seed=103 steps=360 sim=3.59s wall=1.29ms success=true
-  cross_track: rms=1.3433mm p95=3.5185mm max=5.2170mm | yaw: rms=0.7368deg max=2.4767deg | standoff_rms=0.0438mm
+  cross_track: rms=1.3433mm p95=3.5185mm max=5.2170mm | yaw: rms=0.7368deg max=2.4767deg | standoff_rms=0.0438mm standoff_final=-0.0082mm
   ...
 Delta: cross_track_rms=-4.5528mm (4.39x improvement), yaw_rms=-1.2635deg
 ```
