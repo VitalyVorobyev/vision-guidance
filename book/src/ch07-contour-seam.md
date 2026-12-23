@@ -470,7 +470,7 @@ let e_perp = e_pos - t_ref * e_pos.dot(&t_ref);
 `crates/vg-sim/src/surface.rs` provides surfaces with a V-groove seam, among them a plane
 tilted by 9° and −10° and a cylindrical panel of 280 mm radius rolled by 8°, and two more
 joints: a lap joint and a fillet corner.
-`render_laser_stripe_image` intersects the **true** laser plane with the surface
+`render_laser_stripe_image_with_hazards` intersects the **true** laser plane with the surface
 (bisection along each cross-seam line), projects the intersection through the true
 camera and draws a Gaussian stripe of $\sigma = 1.25$ px on a dark image with noise.
 The image contains the stripe and nothing else: no ambient light, no surface texture and

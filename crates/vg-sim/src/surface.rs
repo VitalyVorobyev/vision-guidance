@@ -203,35 +203,6 @@ impl Surface3D {
         }
     }
 
-    /// Analytical ground-truth groove cross-sectional area at parameter `u` (mm^2).
-    #[must_use]
-    pub fn true_groove_area_mm2(&self, u: f64) -> f64 {
-        match *self {
-            Self::TiltedPlaneSeam {
-                groove_depth_m,
-                groove_half_width_m,
-                ..
-            }
-            | Self::CylindricalFilletSeam {
-                groove_depth_m,
-                groove_half_width_m,
-                ..
-            } => (groove_depth_m * 1000.0) * (groove_half_width_m * 1000.0),
-            Self::LapJointSeam { step_height_m, .. } => {
-                let h_mm = step_height_m * 1000.0;
-                0.5 * h_mm * h_mm
-            }
-            Self::FilletCornerSeam { dihedral_deg, .. } => {
-                let half_rad = (180.0 - dihedral_deg.clamp(85.0, 150.0)).to_radians() * 0.5;
-                0.5 * 8.0 * 8.0 * half_rad.tan()
-            }
-            Self::CurvedVariableGapSeam { .. } => {
-                let (_, _, depth, hw) = self.variable_gap_params(u);
-                (depth * 1000.0) * (hw * 1000.0)
-            }
-        }
-    }
-
     fn profile_offset(&self, u: f64, v: f64) -> f64 {
         match *self {
             Self::TiltedPlaneSeam {
@@ -715,30 +686,9 @@ impl Default for LaserRenderHazards {
     }
 }
 
-/// Render a realistic tier B grayscale laser-stripe image (`320×240`) by intersecting
-/// `true_laser_plane` with `surface` and projecting the 3D stripe into `true_cam`.
-#[must_use]
-pub fn render_laser_stripe_image(
-    surface: &Surface3D,
-    world_se3_cam: &Isometry3<f64>,
-    true_cam: &CameraCalibration,
-    true_laser_plane: &LaserPlaneCalibration,
-    noise_std_dn: f64,
-    rng: &mut DeterministicRng,
-) -> Image<u8> {
-    render_laser_stripe_image_with_hazards(
-        surface,
-        world_se3_cam,
-        true_cam,
-        true_laser_plane,
-        noise_std_dn,
-        &LaserRenderHazards::default(),
-        rng,
-    )
-}
-
-/// Render a tier B grayscale laser-stripe image with configurable ghost reflection and
-/// seeded spatter hazards.
+/// Render a tier B grayscale laser-stripe image by intersecting `true_laser_plane` with
+/// `surface` and projecting the 3D stripe into `true_cam`, with configurable ghost reflection
+/// and seeded spatter hazards.
 #[must_use]
 pub fn render_laser_stripe_image_with_hazards(
     surface: &Surface3D,
