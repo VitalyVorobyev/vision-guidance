@@ -61,6 +61,9 @@ pub fn print_summary(log: &ExperimentLog) {
         s.total_wall_time_ms,
         s.success
     );
+    if let Some(cell) = &log.cell {
+        println!("  cell={} hash={}", cell.name, cell.content_hash);
+    }
     println!(
         "  cross_track: rms={} p95={} max={} | yaw: rms={} max={} | standoff_rms={}",
         measured(s.cross_track_rms_mm, 4, "mm"),

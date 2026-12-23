@@ -4,7 +4,7 @@ A cell file describes a robot cell as the guidance system knows it: the robot, t
 
 The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
 
-`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. A Rust program loads a file with `vg_sim::Cell::load` and simulates it with `vg_sim::Workcell::from_cell`. The Studio and the scenarios use the built-in cell.
+`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. The log of a run names the cell and a hash of its content. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`. The Studio uses the built-in cell.
 
 ## Rules
 
@@ -172,9 +172,9 @@ A file can be valid and still describe a cell that the simulator cannot run. It 
 
 - It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
 - It cannot use a laser in the scene (`scene.lasers`, `roles.laser`). Without them the laser plane alone is enough.
-- It runs only the robot `ur5e` so far. Another robot is valid in the file and follows later.
+- It has been run only with the UR5e so far. Another robot is accepted, but no result with one has been checked.
 - It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
-- These values must be those of the built-in cell: the id of the robot, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
+- These values must be those of the built-in cell: the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
 
 The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.

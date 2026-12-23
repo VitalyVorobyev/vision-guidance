@@ -1,4 +1,4 @@
-//! `vg-cli cell <file>`: the three answers and their exit codes.
+//! `vg-cli cell <file>`: the three answers and their exit codes. `vg-cli run --cell <file>`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,4 +84,54 @@ fn a_valid_cell_that_the_simulator_cannot_run_yet() {
     assert!(text.starts_with("valid: "), "{text}");
     assert!(text.contains("cannot run this cell yet"), "{text}");
     assert!(text.contains("uncertainty.table: null"), "{text}");
+}
+
+/// Run a short scenario, in the cell of `cell` if there is one. The log, or what went wrong.
+fn run(name: &str, cell: Option<&Path>) -> Result<Value, String> {
+    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.log.json"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vg-cli"));
+    command
+        .args(["run", "g1_pose_reach_nominal", "--out"])
+        .arg(&log);
+    if let Some(cell) = cell {
+        command.arg("--cell").arg(cell);
+    }
+    let output = command.output().expect("runs");
+    if !output.status.success() {
+        return Err(String::from_utf8(output.stderr).expect("text"));
+    }
+    let text = std::fs::read_to_string(log).expect("log");
+    Ok(serde_json::from_str(&text).expect("JSON"))
+}
+
+/// The joints of every step of a log.
+fn joints(log: &Value) -> Vec<&Value> {
+    let steps = log["steps"].as_array().expect("steps");
+    steps.iter().map(|s| &s["q"]).collect()
+}
+
+#[test]
+fn a_scenario_runs_in_the_cell_of_a_file() {
+    let built_in = run("built-in", None).expect("a run");
+    assert_eq!(built_in["cell"]["name"], "ur5e-bench");
+
+    let copy = run("copy", Some(&edited("run-copy", |_| {}))).expect("a run");
+    assert_eq!(copy["cell"]["name"], "cell");
+    assert_eq!(joints(&copy), joints(&built_in));
+
+    let home = |d: &mut Value| d["scene"]["robots"][0]["initial_q"][0] = json!(0.05);
+    let other = run("other", Some(&edited("run-other", home))).expect("a run");
+    assert_ne!(other["cell"]["content_hash"], copy["cell"]["content_hash"]);
+    assert_ne!(joints(&other), joints(&built_in));
+}
+
+#[test]
+fn a_cell_that_cannot_run_is_an_error_that_names_the_field() {
+    let not_valid = edited("run-not-valid", |d| d["floor_z_m"] = json!(99.0));
+    let error = run("not-valid", Some(&not_valid)).expect_err("not valid");
+    assert!(error.contains("floor_z_m"), "{error}");
+
+    let not_yet = edited("run-not-yet", |d| d["uncertainty"]["table"] = Value::Null);
+    let error = run("not-yet", Some(&not_yet)).expect_err("cannot run");
+    assert!(error.contains("uncertainty.table: null"), "{error}");
 }
