@@ -142,7 +142,7 @@ Monte Carlo trial $k$ uses seed base $+\,k$ for every law.
 | **Monte Carlo** | `vg-cli pose-reach-mc g1_pose_reach_calib_mismatch --trials 50` |
 | **Result (N = 50, base seed 1000)** | IBVS 50/50 and hybrid 50/50 (p50 0.338 mm); look-then-move 0/50 (p50 3.095 mm); PBVS 0/50 (3.000 mm); IBVS + filter 0/50 and hybrid + filter 0/50 (3.000 mm) |
 | **Single run (seed 703)** | PBVS 3.000 mm (fails); IBVS 0.336 mm; first part-pose measurement off by 2.103 mm / 1.005° |
-| **Finding** | image-based laws reject the error; pose-based laws and the pose filter inherit the stand-off component in full. The goal was shown to the camera, and the camera is scored. For a goal in part coordinates the tool would miss by 3.67 mm with IBVS and 2.55 mm with PBVS (seed 703, not scored) |
+| **Finding** | image-based laws reject this error; pose-based laws and the pose filter inherit the stand-off component in full. No law rejects a tilt: with 1° instead of this error IBVS ends 5.26 mm and 1.0° off, like PBVS. The goal is a camera pose, and the camera is scored. For a goal in part coordinates the tool would miss by 3.67 mm with IBVS and 2.55 mm with PBVS (seed 703, not scored) |
 
 ### `g1_pose_reach_wide_start` — tier A
 
@@ -546,9 +546,10 @@ the scenarios.
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
   shifted by 2.2 mm from the assumed one. The loop cannot see the error, and the reported
   uncertainty does not contain it (NEES 575 where 1 would be consistent).
-- **The curved seam fails its limit on the normal, 3.64° of 3.5°.** The tool turns later than
-  the surface, because the normal is estimated from the seam already passed and there is no
-  feedforward (chapter 7).
+- **The curved seam fails its limit on the normal, 3.64° of 3.5°.** The tool does
+  not turn for the first second, because the first 14 mm of seam get the camera's $x$ axis as
+  their direction; there the tilt grows to 6.4°. Later it lags by 2.4 to 2.8°, because the
+  normal is estimated from the seam already passed and there is no feedforward (chapter 7).
 - **The variable gap and the moving seam fail their yaw limit**, the moving seam also its
   cross-track limit. The cause is a defect in the
   estimate of the seam direction. The first 14 mm of seam get the camera's $x$ axis as their

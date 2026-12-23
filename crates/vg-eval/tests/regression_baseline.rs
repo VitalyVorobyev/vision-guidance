@@ -48,8 +48,10 @@ const KNOWN_DEFECTS: [KnownDefect; 3] = [
     KnownDefect {
         id: ScenarioId::E5CurvedSurfaceSeam,
         exceeded: &[exceeded("normal_rms_deg", 3.642, 3.5)],
-        cause: "the tool turns too late on a panel whose normal turns along the seam: the normal \
-                is estimated from the seam already passed, and there is no feedforward for it",
+        cause: "for the first 14 mm the camera's x axis stands in for the seam direction, not \
+                marked as unknown, so the tool does not turn with the panel until 1.0 s; after \
+                that it turns too late, because the normal comes from the seam already passed and \
+                there is no feedforward for it",
     },
     KnownDefect {
         id: ScenarioId::E5VariableGapAdaptiveSpeed,

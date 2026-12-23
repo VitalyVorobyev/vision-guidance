@@ -26,7 +26,7 @@ Industrial robotic welding requires real-time detection and continuous tracking 
 
 ## Relevance to vision-guidance
 
-In `G3` (`status.md`), `vg-perception::laser3d` already achieves `0.01–0.06 mm` cross-track RMS across V-groove, lap-step, and T-fillet seams and `1.396 mm` under synthetic spatter/moving seam (`e5_spatter_and_moving_seam`) on Tier B images. Under **Tier C photometric rendering** (arc bloom, realistic metallic reflections, overlapping spatter streaks), a TAWP-inspired learned seam-keypoint proposal refined by classical 3D plane/line fitting is a prime candidate for `L3/G3`.
+In `G3` (`status.md`), `vg-perception::laser3d` already achieves `0.01–0.06 mm` cross-track RMS across V-groove, lap-step, and T-fillet seams and `3.05 mm` (above its limit of 1.65 mm) under synthetic spatter/moving seam (`e5_spatter_and_moving_seam`) on Tier B images. Under **Tier C photometric rendering** (arc bloom, realistic metallic reflections, overlapping spatter streaks), a TAWP-inspired learned seam-keypoint proposal refined by classical 3D plane/line fitting is a prime candidate for `L3/G3`.
 
 ## Actionable Hypotheses
 
