@@ -127,16 +127,16 @@ Three things followed the axes of the world. Now they follow the table that the 
 
 The table of the built-in cell lies along the world axes, so **no preset of the built-in cell moved**: all hashes and baseline values are the same as before.
 
-**After the change** all 52 presets ran at 37, 90 and 180 deg, and `e5_overhead_guided_laser_lock` with the ceiling pair as well. No verdict changes. The RMS error changes by at most 0.013 mm, which is rounding. The laser presets are measured again with the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b); their errors now differ by at most 0.0005 mm and 0.002 deg between all cells, turned by 217 deg or moved as well:
+**After the change** all 52 presets ran at 37, 90 and 180 deg, and `e5_overhead_guided_laser_lock` with the ceiling pair as well. No verdict changes. The RMS error changes by at most 0.013 mm, which is rounding. The two laser presets below were measured again with the [new start of a seam](laser-seam.md#the-start-of-a-seam-and-one-estimate-of-its-direction-2026-12-23-tier-b), and so were the curved seam, the variable gap and the blind search. The errors of these five differ by at most 0.0005 mm and 0.002 deg between the four angles:
 
 | RMS error, mm | 0 deg | 37 deg | 90 deg | 180 deg |
 |---|---|---|---|---|
 | `e5_overhead_guided_laser_lock` before | 0.114 | 0.927 (fails) | 0.876 (fails) | 0.440 |
-| `e5_overhead_guided_laser_lock` now | 0.113 | 0.113 | 0.113 | 0.113 |
+| `e5_overhead_guided_laser_lock` now | 0.171 | 0.171 | 0.171 | 0.171 |
 | `e5_laser_calib_mismatch` before (fails) | 3.18 | 0.07 | 0.11 | 3.58 |
-| `e5_laser_calib_mismatch` now (fails) | 0.053 | 0.053 | 0.053 | 0.053 |
+| `e5_laser_calib_mismatch` now (fails) | 0.061 | 0.060 | 0.061 | 0.060 |
 
-`e5_laser_calib_mismatch` needed both changes. With the panel alone it still turned away from the seam, by 48 deg RMS, and its error depended on the last digits: 3.18, 4.97, 3.20 and 4.21 mm at the four angles, and 2.0 mm of change by a turn of 7e-8 deg. With the direction from 14 mm it follows the seam. It fails by its stand-off error, 14.87 mm at every angle, because the laser plane is wrong. That the error seemed to go away at 37 and 90 deg before was an effect of the panel, which did not turn with the arm.
+`e5_laser_calib_mismatch` needed both changes. With the panel alone it still turned away from the seam, by 48 deg RMS, and its error depended on the last digits: 3.18, 4.97, 3.20 and 4.21 mm at the four angles, and 2.0 mm of change by a turn of 7e-8 deg. With the direction from 14 mm it followed the seam and failed by its stand-off error, 14.87 mm at every angle, because the laser plane is wrong. With the new start it stops after 0.6 s, 12.91 mm at every angle. That the error seemed to go away at 37 and 90 deg before was an effect of the panel, which did not turn with the arm.
 
 The RMS yaw error changes by more than 0.05 deg in `e6_prior_guided_acquisition_moved` only: 3.681 deg, and 0.229 deg of change in the moved cell. Turns of the cell by 1e-9 to 0.01 deg change it as much, so this is rounding as well.
 
