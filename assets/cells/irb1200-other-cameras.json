@@ -1,0 +1,174 @@
+{
+  "format": "vg-cell/1",
+  "calibration_version": "nominal-v1",
+  "scene": {
+    "version": 1,
+    "frames": [
+      {
+        "id": "table",
+        "parent": "world",
+        "parent_se3_self": {
+          "rotation": [0.0, 0.0, 1.0, 0.0],
+          "translation": [0.4918999999795717, 0.1333000000462919, 0.09789999997265963]
+        }
+      }
+    ],
+    "robots": [
+      {
+        "id": "irb1200",
+        "parent": "world",
+        "parent_se3_self": { "rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.0] },
+        "manifest": "../robots/abb_irb1200_5_90/robot.json",
+        "initial_q": [0.3072866022996811, 0.20448914035605914, 0.577019692384586, -0.07921349454888156, 0.6409581504213826, -1.2035242837923752]
+      }
+    ],
+    "rigs": [
+      {
+        "id": "rig_eih",
+        "parent": "irb1200/tool0",
+        "parent_se3_self": { "rotation": [-0.07845909572784494, 0.0, 0.0, 0.996917333733128], "translation": [0.0, -0.055, 0.03] }
+      },
+      {
+        "id": "rig_ext",
+        "parent": "world",
+        "parent_se3_self": {
+          "rotation": [0.0, 1.0, 6.123233995736766e-17, 0.0],
+          "translation": [0.4918999999795717, 0.1333000000462919, 0.9478999999726596]
+        }
+      }
+    ],
+    "cameras": [
+      {
+        "id": "cam_eih",
+        "parent": "irb1200/tool0",
+        "parent_se3_self": { "rotation": [-0.07845909572784494, 0.0, 0.0, 0.996917333733128], "translation": [0.0, -0.055, 0.03] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 869.5652173913044, "fy": 869.5652173913044, "cx": 366.4, "cy": 265.9 }
+        },
+        "resolution": [720, 540]
+      },
+      {
+        "id": "cam_ext",
+        "parent": "world",
+        "parent_se3_self": {
+          "rotation": [0.0, 1.0, 6.123233995736766e-17, 0.0],
+          "translation": [0.4918999999795717, 0.1333000000462919, 0.9478999999726596]
+        },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 2318.840579710145, "fy": 2318.840579710145, "cx": 731.3, "cy": 532.2 }
+        },
+        "resolution": [1440, 1080]
+      },
+      {
+        "id": "rig_eih_cam0",
+        "parent": "rig_eih",
+        "parent_se3_self": { "rotation": [0.0, 0.04273962422769427, 0.0, 0.9990862447861423], "translation": [-0.03, 0.0, 0.0] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 869.5652173913044, "fy": 869.5652173913044, "cx": 366.4, "cy": 265.9 }
+        },
+        "resolution": [720, 540]
+      },
+      {
+        "id": "rig_eih_cam1",
+        "parent": "rig_eih",
+        "parent_se3_self": { "rotation": [0.0, -0.04273962422769427, 0.0, 0.9990862447861423], "translation": [0.03, 0.0, 0.0] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 869.5652173913044, "fy": 869.5652173913044, "cx": 366.4, "cy": 265.9 }
+        },
+        "resolution": [720, 540]
+      },
+      {
+        "id": "rig_ext_cam0",
+        "parent": "rig_ext",
+        "parent_se3_self": { "rotation": [0.0, 0.058520917957273204, 0.0, 0.9982861824954997], "translation": [-0.1, 0.0, 0.0] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 2318.840579710145, "fy": 2318.840579710145, "cx": 731.3, "cy": 532.2 }
+        },
+        "resolution": [1440, 1080]
+      },
+      {
+        "id": "rig_ext_cam1",
+        "parent": "rig_ext",
+        "parent_se3_self": { "rotation": [0.0, -0.058520917957273204, 0.0, 0.9982861824954997], "translation": [0.1, 0.0, 0.0] },
+        "params": {
+          "projection": { "type": "pinhole" },
+          "distortion": { "type": "brown_conrady5", "k1": -0.06, "k2": 0.015, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8 },
+          "sensor": { "type": "identity" },
+          "intrinsics": { "fx": 2318.840579710145, "fy": 2318.840579710145, "cx": 731.3, "cy": 532.2 }
+        },
+        "resolution": [1440, 1080]
+      }
+    ],
+    "description": "ABB IRB 1200-5/0.90 at its turned bench, as in irb1200-bench.json, with other cameras: more pixels, other lenses and baselines, the wrist camera beside the tool and tilted towards it, the overhead camera higher"
+  },
+  "roles": {
+    "robot": "irb1200",
+    "table": "table",
+    "wrist_camera": "cam_eih",
+    "external_camera": "cam_ext",
+    "wrist_stereo": { "left": "rig_eih_cam0", "right": "rig_eih_cam1" },
+    "external_stereo": { "left": "rig_ext_cam0", "right": "rig_ext_cam1" }
+  },
+  "laser_plane": { "normal": [-0.8191520442889918, 0.0, -0.573576436351046], "offset_m": 0.21549648952006795 },
+  "uncertainty": {
+    "pixel_noise_floor_px": 0.15,
+    "robot": null,
+    "table": { "height_sigma_mm": 0.2 },
+    "wrist_camera": {
+      "position_sigma_mm": 0.15,
+      "rotation_sigma_deg": 0.05,
+      "focal_sigma_px": 0.0,
+      "principal_sigma_px": 0.0
+    },
+    "external_camera": {
+      "position_sigma_mm": 0.3,
+      "rotation_sigma_deg": 0.02,
+      "focal_sigma_px": 0.0,
+      "principal_sigma_px": 0.0
+    },
+    "wrist_stereo": { "baseline_sigma_mm": 0.05, "vergence_sigma_deg": 0.02 },
+    "external_stereo": { "baseline_sigma_mm": 0.05, "vergence_sigma_deg": 0.02 },
+    "laser_plane": null
+  },
+  "arm_capsules": [
+    { "name": "column", "from_link": "base", "to_link": "link_2", "radius_m": 0.129 },
+    { "name": "upper_arm", "from_link": "link_2", "to_link": "link_3", "radius_m": 0.087 },
+    { "name": "forearm", "from_link": "link_3", "to_link": "link_5", "radius_m": 0.077 },
+    { "name": "wrist", "from_link": "link_5", "to_link": "tool0", "radius_m": 0.037 }
+  ],
+  "appearance": {
+    "light": {
+      "position_m": [0.0, 0.18, 1.3],
+      "rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+      "size_m": [0.8, 0.6],
+      "samples": [4, 4]
+    },
+    "ambient_fraction": 0.25,
+    "floor_albedo": 0.35,
+    "table": {
+      "texture_seed": 502558,
+      "grain_contrast": 0.06,
+      "scratches": 120,
+      "max_scratch_length_mm": 40.0,
+      "scratch_contrast": 0.04
+    }
+  },
+  "table_size_m": [0.6, 0.5],
+  "floor_z_m": -0.75,
+  "pedestal_size_m": [0.25, 0.25]
+}
