@@ -197,7 +197,9 @@ about 10°.
 `Lost` from the share of samples with positive weight (the inlier ratio) and the
 weighted residual: below 0.35 inliers, or fewer than 40 visible samples, is `Lost`;
 below 0.6 inliers or above 0.5 px residual (widened by the model tolerance) is
-`Degraded`.
+`Degraded`. Only samples inside the image count. Edges that are left can all fit while the
+pose is wrong, so the share of the model in the image counts too: below 0.75 the track is
+`Degraded`, below 0.5 it is `Lost`.
 
 ### How honest is the covariance?
 
@@ -241,9 +243,13 @@ The detector returns `ambiguous` unless **all** of the following hold:
 
 - the best refined pose tracks cleanly (`Tracked`, not `Degraded`): a fit that sits in a
   local minimum near the object is not a confident detection;
-- the best *distinct* runner-up leaves at least $G = 6$ more dense samples unexplained
-  than the best does. Distinct means not related to the best by one of the model's
-  symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw model).
+- the edges that tell it apart are there. Against every *distinct* rival the detector looks
+  only at the edges that one of the two poses has and the other does not. Shared edges fit
+  both and say nothing. The best pose must win with odds of at least 1000 to 1, and its own
+  telling edges must be more likely with the pose there than without it. Few telling edges
+  cannot reach these odds, whatever they show. Distinct means not related to the best by one
+  of the model's symmetry transforms and farther than 5 mm or 10° away (2° for a weak-yaw
+  model).
 
 For exact symmetry this is automatic: the four dome poses $90^{\circ}$ apart are the same
 detection, so they are never each other's runner-up. The follower fixes which copy it
@@ -678,7 +684,7 @@ labelled **Detect · Track · Follow** names the phase and its evidence. What to
   and the camera-to-goal error (drawn $\times 10$) show what the follower is chasing.
   Run it once with and once without feedforward and the other camera path appears as a
   ghost. The wrist image outlines the hypotheses with their fit.
-- **`g7_snowflake_turntable_tilt`.** Watch the detection margin: the snowflake is the
+- **`g7_snowflake_turntable_tilt`.** Watch the detection odds: the snowflake is the
   case where the detector says ambiguous or picks one of six arms, and the tip decides.
 - **`g7_occlusion_reacquire`.** The occluder appears as a dark pane in the camera's
   view. The strip shows the coast time, the controller holding, and the first
