@@ -123,7 +123,7 @@ N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 
 **What the gate cannot find:**
 
 - a constant error below about 0.5 mm or 0.25° that comes from neither calibration nor robot. It stays below the limits of N9;
-- such an error of any size on a part or motion that the cells do not contain, such as the snowflake ([below](#consequences));
+- such an error of any size on a part or motion that the cells do not contain, such as the snowflake (`H82`, [below](#consequences));
 - a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
 
 **Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it. The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
@@ -179,6 +179,6 @@ Results are published after step 4 only.
 - The exit of M8 can claim agreement within the range of N1 and N2, with ideal timing and with latency and lag.
 - The cell file ([ADR 0020](0020-cell-file-and-task-type.md)) states single sigmas and the joint noise. It still needs room for a labelled matrix, including external camera and laser plane.
 - A wrong edge (`F50`) or a lost corner (`F52`) is an outlier; no sigma may be raised to cover it.
-- **Known overconfident case:** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 7.7 today (one run) and about 20 after step 4 (estimated for this error in random directions, with the camera distances of the other two parts), because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
+- **Known overconfident case (`H82`):** `g7_snowflake_turntable_tilt` has no calibration error, yet its pose is 0.53 mm and 0.42° off. Its NEES is 7.7 today (one run) and about 20 after step 4 (estimated for this error in random directions, with the camera distances of the other two parts), because 0.3 mm and 0.2° hide a tracker error. No noise is added to hide it again.
 - **Open:** the normalised innovation averaged 0.01 to 0.1 in eight of ten dome trials, where 6 is expected. For the dome the declared frame noise is too large; other parts were not tried.
 - **Assumed:** Gaussian errors, a linear filter model for all expected values, independent robot errors at two distant poses. The study's DS8 level puts the robot's 2.1 mm into a constant hand-eye; in the data it changes between views.

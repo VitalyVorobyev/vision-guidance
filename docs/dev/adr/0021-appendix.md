@@ -86,6 +86,8 @@ Memory 1.2 frames (gain 0.83). Position (3 values) / 6 values, at the scored ste
 
 ## Expected of the baseline
 
+The baseline runs on commit `8049267`, seeds 63000, four runs at a time. A rebase changes that number, so the content counts: `git rev-parse <commit>:crates` gives `3c9c6e08ff29`, and `Cargo.lock` `b5fbf47e79f7`. In a pilot run on it every run scored at least 99 % of its frames and none stopped.
+
 The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of studies that pass:
 
 | | Expected | Passes |
