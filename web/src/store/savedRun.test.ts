@@ -1,0 +1,90 @@
+import { expect, it, vi } from "vitest";
+import type { CellId, CellList, LoggedRun, RunResponse, ShownRun } from "../types/api";
+
+const builtIn: CellId = { name: "ur5e-bench", content_hash: "1" };
+const other: CellId = { name: "long-arm", content_hash: "2" };
+const list = {
+  cells: [
+    { name: builtIn.name, built_in: true, state: "ready", id: builtIn },
+    { name: other.name, built_in: false, state: "ready", id: other },
+  ],
+  notes: [],
+} as unknown as CellList;
+
+let saved: ShownRun | null = null;
+const ran: unknown[] = [];
+
+vi.mock("../api/client", () => ({
+  api: {
+    scenarios: async () => [],
+    cells: async () => list,
+    savedRun: async () => saved,
+    run: async (req: unknown) => {
+      ran.push(req);
+      return logged({ cell: { id: builtIn } } as Partial<RunResponse>);
+    },
+    runConfig: async (config: unknown, cell: CellId | null) => {
+      ran.push({ config, cell });
+      return logged({ cell: { id: cell ?? builtIn } } as Partial<RunResponse>);
+    },
+    comparePreset: () => new Promise(() => {}),
+    frame: vi.fn(() => new Promise(() => {})),
+    stereoFrame: () => new Promise(() => {}),
+  },
+}));
+
+const config = { id: "e4_eye_in_hand_contour_follow", seed: 77 };
+function logged(more: Partial<RunResponse> | Pick<LoggedRun, "no_scene">, cell?: CellId): ShownRun {
+  return {
+    run_id: "replay-0",
+    log: { scenario_id: config.id, seed: 77, steps: [], config, ...(cell ? { cell } : {}) },
+    ...more,
+  } as unknown as ShownRun;
+}
+
+/** The page as it opens on a server that was started with `run`. */
+async function open(run: ShownRun | null, scenario?: string) {
+  vi.resetModules();
+  saved = run;
+  ran.length = 0;
+  const { api } = await import("../api/client");
+  vi.mocked(api.frame).mockClear();
+  const store = await import("./useGuidanceStore");
+  const cells = await import("./useCellStore");
+  await store.useGuidanceStore.getState().init(scenario ? { scenario } : undefined);
+  const page = () => store.useGuidanceStore.getState();
+  const stale = () => store.staleReason(page(), cells.useCellStore.getState());
+  return { page, stale, chosen: () => cells.useCellStore.getState().selected, api };
+}
+
+it("opens with the saved run in its cell, and repeats it", async () => {
+  // The file of the cell has another name now.
+  const run = logged({ cell: { id: other } } as Partial<RunResponse>, { ...other, name: "old name" });
+  const { page, stale, chosen } = await open(run);
+  expect(page().runData).toBe(run);
+  expect(page().running).toBe(false);
+  expect(chosen()).toEqual(other);
+  expect(stale()).toBeNull();
+  expect(ran).toEqual([]);
+
+  await page().runSimulation();
+  expect(ran).toEqual([{ config, cell: other }]);
+});
+
+it("shows a run without its cell as one of another cell, and asks for no images", async () => {
+  const run = logged({ no_scene: "The run was made in the cell `gone`." }, { name: "gone", content_hash: "3" });
+  const { page, stale, chosen, api } = await open(run);
+  expect(page().runData).toBe(run);
+  expect(chosen()).toBeNull();
+  expect(stale()).toBe("cell");
+  page().setPlaying(true);
+  page().swapCameras();
+  expect(api.frame).not.toHaveBeenCalled();
+});
+
+it("runs the default scenario without a saved run, and a scenario named in the address before it", async () => {
+  await open(null);
+  expect(ran).toMatchObject([{ scenario: "e4_eye_in_hand_contour_follow" }]);
+  await open(logged({ no_scene: "x" }), "e0_pbvs_converge");
+  expect(ran).toHaveLength(1);
+});

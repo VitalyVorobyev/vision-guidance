@@ -117,7 +117,21 @@ function PresentOrbit({ eye, target }: { eye: readonly number[]; target: readonl
 
 /** `bare`: the scene alone (no header, legend, hints or guides), for presentation and media. */
 export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
-  const runData = useGuidanceStore((s) => s.runData);
+  const run = useGuidanceStore((s) => s.runData);
+  if (run && run.no_scene !== undefined) {
+    return (
+      <div className="grid h-full w-full place-items-center overflow-y-auto bg-ground p-6" role="status">
+        <div className="max-w-md text-xs text-fg">
+          <p className="mb-1 font-semibold">Only the log of this run is shown</p>
+          <p className="break-words text-fg-muted">{run.no_scene}</p>
+        </div>
+      </div>
+    );
+  }
+  return <RunScene bare={bare} runData={run} />;
+}
+
+function RunScene({ bare, runData }: { bare: boolean; runData: RunResponse | null }) {
   const robotInfo = useRobotInfo(runData?.cell?.id);
   const meshHealth = useMeshHealth(robotInfo);
   const forceMeshes = useCellStore((s) => s.forceMeshes);

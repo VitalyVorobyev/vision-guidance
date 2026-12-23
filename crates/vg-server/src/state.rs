@@ -11,8 +11,8 @@ use vg_core::{
 };
 use vg_eval::{
     CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
-    ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
-    run_memory, run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
+    ScenarioEvent, StepSink, extract_external_overlay_for_run, install_root, run_memory,
+    run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -20,6 +20,7 @@ use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D,
 use crate::cells::{CellStore, StudioCell};
 use crate::error::ApiError;
 use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
+use crate::saved_log::SavedLog;
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
 use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS, MAX_RUN_BYTES};
@@ -185,7 +186,7 @@ impl CachedRun {
 pub(crate) struct RunEntry {
     pub(crate) run: Arc<CachedRun>,
     pub(crate) last_used: u64,
-    /// Pinned entries (the preloaded replay run) are never evicted.
+    /// Pinned entries (the saved run) are never evicted.
     pub(crate) pinned: bool,
 }
 
@@ -293,6 +294,8 @@ pub struct AppState {
     /// Admission of scene previews, so that they do not wait for simulations.
     pub(crate) previews: JobGate,
     pub(crate) live_pending_ttl: Duration,
+    /// The run that the Studio opens with ([`AppState::open_log`]).
+    pub(crate) saved_log: Option<SavedLog>,
 }
 
 impl Default for AppState {
@@ -323,6 +326,7 @@ impl AppState {
             jobs: JobGate::new(),
             previews: JobGate::new(),
             live_pending_ttl: LIVE_PENDING_TTL,
+            saved_log: None,
         }
     }
 
@@ -398,32 +402,6 @@ impl AppState {
         self
     }
 
-    /// Preload an offline [`ExperimentLog`] for replay under run ID `"replay-0"`.
-    pub fn preload_log(&self, log: ExperimentLog) -> anyhow::Result<String> {
-        let parsed_cfg: Option<ScenarioConfig> = serde_json::from_value(log.config.clone()).ok();
-        let cfg_known = parsed_cfg.is_some();
-        let cfg = parsed_cfg
-            .unwrap_or_else(|| ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow));
-        let mut cached = build_cached_run(
-            Cell::built_in(),
-            cfg,
-            log,
-            Vec::new(),
-            RunReports::default(),
-            Arc::clone(&self.workpieces),
-        )?;
-        if !cfg_known {
-            // The fallback preset only drives re-rendering; its schedule says nothing about this log.
-            cached.events.clear();
-        }
-        let id = "replay-0".to_owned();
-        self.runs
-            .lock()
-            .expect("runs lock")
-            .insert(id.clone(), Arc::new(cached), true);
-        Ok(id)
-    }
-
     /// The cell a request names ([`CellStore::get`]).
     pub(crate) async fn cell(&self, id: Option<CellId>) -> Result<Arc<StudioCell>, ApiError> {
         let cells = Arc::clone(&self.cells);
@@ -453,19 +431,6 @@ impl AppState {
         *guard += 1;
         format!("{prefix}-{id}")
     }
-}
-
-/// What to tell the user about a saved log that was made in another cell than the built-in one,
-/// which is the only one the Studio draws and renders.
-#[must_use]
-pub fn foreign_cell_note(log: &ExperimentLog) -> Option<String> {
-    let (made_in, shown) = (log.cell.as_ref()?, Cell::built_in().id());
-    (made_in.content_hash != shown.content_hash).then(|| {
-        format!(
-            "made in the cell `{}` ({}); the views show the cell `{}` ({}) and may not fit",
-            made_in.name, made_in.content_hash, shown.name, shown.content_hash
-        )
-    })
 }
 
 /// Mean number of sim steps between consecutive captured frames (1 when fewer than two).
@@ -556,6 +521,15 @@ pub(crate) fn check_config(
     cell: &Cell,
     cfg: &ScenarioConfig,
 ) -> Result<(), ApiError> {
+    check_files_and_workpiece(state, cfg)?;
+    check_memory(cell, cfg)
+}
+
+/// The part of [`check_config`] that does not depend on the cell.
+pub(crate) fn check_files_and_workpiece(
+    state: &AppState,
+    cfg: &ScenarioConfig,
+) -> Result<(), ApiError> {
     check_config_files(cfg)?;
     if let Some(spec) = &cfg.object_follow {
         state
@@ -563,7 +537,7 @@ pub(crate) fn check_config(
             .model(&spec.asset)
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
     }
-    check_memory(cell, cfg)
+    Ok(())
 }
 
 fn check_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), ApiError> {
@@ -670,6 +644,8 @@ impl From<RunFailure> for ApiError {
 
 #[cfg(test)]
 mod tests {
+    use vg_eval::ScenarioId;
+
     use super::*;
 
     /// A run without steps, as a live run begins.

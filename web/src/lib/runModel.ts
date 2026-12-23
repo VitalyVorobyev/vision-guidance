@@ -1,5 +1,5 @@
 import type { Band, Marker } from "@vitavision/charts";
-import type { RecoveryEventKind, RunResponse, RunSummary, ScenarioDescriptor, StopCause } from "../types/api";
+import type { RecoveryEventKind, RunSummary, ScenarioDescriptor, ShownRun, StopCause } from "../types/api";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -35,7 +35,7 @@ export const STOP_CAUSE_TEXT: Record<StopCause, string> = {
   no_path: "a missing path",
 };
 
-export function gatesOf(run: RunResponse | null): RunGates {
+export function gatesOf(run: ShownRun | null): RunGates {
   const cfg = run?.log.config as
     | {
         gate?: Record<string, unknown>;
@@ -77,7 +77,7 @@ const RECOVERY_TONE: Record<RecoveryEventKind, TimelineEvent["tone"]> = {
 };
 
 /** Server-declared events (disturbance, dropout) plus recovery events found in step records. */
-export function timelineEvents(run: RunResponse | null): TimelineEvent[] {
+export function timelineEvents(run: ShownRun | null): TimelineEvent[] {
   if (!run) return [];
   const out: TimelineEvent[] = [];
   (run.events ?? []).forEach((e, i) => {
@@ -118,7 +118,7 @@ export function chartOverlays(events: TimelineEvent[]): { bands: Band[]; markers
 }
 
 /** Nearest step to a sim time (steps are uniformly spaced and sorted). */
-export function stepAtTime(run: RunResponse, t: number): number {
+export function stepAtTime(run: ShownRun, t: number): number {
   const steps = run.log.steps;
   if (steps.length < 2) return 0;
   const t0 = steps[0]!.sim_time_s;
@@ -130,7 +130,7 @@ export function stepAtTime(run: RunResponse, t: number): number {
 /** Scenario metadata for the run on screen, falling back to the selected scenario. */
 export function scenarioMeta(
   scenarios: ScenarioDescriptor[],
-  run: RunResponse | null,
+  run: ShownRun | null,
   selected: string,
 ): ScenarioDescriptor | undefined {
   const id = run?.log.scenario_id ?? selected;

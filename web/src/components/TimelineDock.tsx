@@ -20,7 +20,7 @@ import {
   type TimelineEvent,
 } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
-import type { RunResponse, StepRecord } from "../types/api";
+import type { ShownRun, StepRecord } from "../types/api";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import { ChartCard, type RefLine } from "./ChartCard";
 import { StageTimeCard, hasStageTiming } from "./StageTimeCard";
@@ -158,7 +158,7 @@ function Transport({
  * delay) and the age just before the next image replaces it (the worst the controller acts
  * on). Lost steps lift the pen, so dropouts show as gaps.
  */
-function ageEnvelope(steps: RunResponse["log"]["steps"]): Series[] {
+function ageEnvelope(steps: ShownRun["log"]["steps"]): Series[] {
   const fresh: { x: number; y: number }[] = [];
   const worst: { x: number; y: number }[] = [];
   let i = 0;
@@ -345,7 +345,7 @@ function LaserProfilePanel({
   );
 }
 
-function EventChips({ events, run }: { events: TimelineEvent[]; run: RunResponse }) {
+function EventChips({ events, run }: { events: TimelineEvent[]; run: ShownRun }) {
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
   const setPlaying = useGuidanceStore((s) => s.setPlaying);
   if (events.length === 0) return null;
@@ -378,7 +378,7 @@ function EventChips({ events, run }: { events: TimelineEvent[]; run: RunResponse
 const CAMERA_AGE_CAPTION =
   "Age of the camera data per image: low line on arrival, high line just before the next image. Good: low and steady; gaps are lost observations.";
 
-function Plots({ run }: { run: RunResponse }) {
+function Plots({ run }: { run: ShownRun }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
   const setPlaying = useGuidanceStore((s) => s.setPlaying);

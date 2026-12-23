@@ -208,6 +208,30 @@ pub struct RunResponse {
     pub stereo_rig: StereoRigWire,
 }
 
+/// A saved run of which only the log can be shown: its cell or its configuration is not to be
+/// had, so nothing is drawn.
+#[derive(Clone, Debug, Serialize)]
+pub struct LoggedRun {
+    /// Identifier of the run. The server has no images of it.
+    pub run_id: String,
+    /// The saved log.
+    pub log: ExperimentLog,
+    /// Scheduled perturbations, if the configuration in the log can be read.
+    pub events: Vec<ScenarioEvent>,
+    /// Why there is no 3D scene and no camera image, and what to do about it.
+    pub no_scene: String,
+}
+
+/// The run that the server was started with (`GET /api/saved-run`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum SavedRun {
+    /// In the cell that made it.
+    Drawn(Box<RunResponse>),
+    /// Without a scene. Only this one has the field `no_scene`.
+    LogOnly(Box<LoggedRun>),
+}
+
 /// A 3D workpiece for the Studio: where to load its display mesh and how to place it.
 #[derive(Clone, Debug, Serialize)]
 pub struct ObjectAssetWire {

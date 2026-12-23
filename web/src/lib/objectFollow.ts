@@ -12,7 +12,7 @@ import type {
   ObjectFollowGates,
   ObjectFollowReport,
   PoseErrorStats,
-  RunResponse,
+  ShownRun,
   StaticGuideReport,
   StepRecord,
 } from "../types/api";
@@ -136,7 +136,7 @@ export function followSeries(report: ObjectFollowReport): FollowSeries {
  * G8 (ADR 0018): a static, eye-to-hand camera measures the part and guides the tool. Same
  * object-follow run family as G7; only G8 records a static camera in its config.
  */
-export function isStaticCamera(run: Pick<RunResponse, "log" | "object_follow"> | null | undefined): boolean {
+export function isStaticCamera(run: Pick<ShownRun, "log" | "object_follow"> | null | undefined): boolean {
   return run?.object_follow?.static_guide != null || run?.log.config?.object_follow?.static_camera != null;
 }
 
@@ -159,7 +159,7 @@ export function hiddenAtEnd(sg: Pick<StaticGuideReport, "hidden_at_end" | "true_
 }
 
 /** The camera whose frames the object tracker used: the static camera on G8, else the wrist camera. */
-export function trackerCamera(run: Pick<RunResponse, "log" | "object_follow"> | null | undefined): "eih" | "ext" {
+export function trackerCamera(run: Pick<ShownRun, "log" | "object_follow"> | null | undefined): "eih" | "ext" {
   return isStaticCamera(run) ? "ext" : "eih";
 }
 
@@ -171,12 +171,12 @@ export function trackerCamera(run: Pick<RunResponse, "log" | "object_follow"> | 
 export const ROBOT_MASK_COLOUR = "#a78bfa";
 
 /** The gates recorded in the run's own config (all optional). */
-export function objectFollowGates(run: RunResponse | null | undefined): ObjectFollowGates {
+export function objectFollowGates(run: ShownRun | null | undefined): ObjectFollowGates {
   return run?.log.config?.object_follow?.gates ?? {};
 }
 
 /** The occluder window of the run's config, if it has one. */
-export function occluderWindow(run: RunResponse | null | undefined): [number, number] | null {
+export function occluderWindow(run: ShownRun | null | undefined): [number, number] | null {
   const o = run?.log.config?.object_follow?.occluder;
   return o && typeof o.start_s === "number" && typeof o.end_s === "number" ? [o.start_s, o.end_s] : null;
 }
@@ -234,7 +234,7 @@ export interface FollowRecord {
 export const CAM_PATH_STRIDE = 4;
 
 /** The run's switches as its own config recorded them. */
-export function followSwitches(run: RunResponse): { feedforward: boolean; fovGovernor: boolean } {
+export function followSwitches(run: ShownRun): { feedforward: boolean; fovGovernor: boolean } {
   const f = run.log.config?.object_follow?.follow;
   return {
     feedforward: run.object_follow?.feedforward ?? f?.feedforward !== false,
@@ -254,7 +254,7 @@ export function followKey(
 }
 
 /** `history` with `run` recorded (unchanged when `run` is not an object-follow run). */
-export function recordFollow(history: Readonly<Record<string, FollowRecord>>, run: RunResponse): Record<string, FollowRecord> {
+export function recordFollow(history: Readonly<Record<string, FollowRecord>>, run: ShownRun): Record<string, FollowRecord> {
   const rep = run.object_follow;
   if (!rep) return { ...history };
   const sw = followSwitches(run);
@@ -279,7 +279,7 @@ const SCENE_TWIN: Record<string, string> = {
 /** The other cluttered showcase: its slug and, if it ran with the same seed and switches, its record. */
 export function sceneCounterpart(
   history: Readonly<Record<string, FollowRecord>>,
-  run: RunResponse,
+  run: ShownRun,
 ): { slug: string; record: FollowRecord | null } | null {
   const slug = SCENE_TWIN[run.log.scenario_id];
   if (!slug) return null;
@@ -290,7 +290,7 @@ export function sceneCounterpart(
 /** The recorded run of the same scenario and seed with feedforward the other way, if any. */
 export function feedforwardCounterpart(
   history: Readonly<Record<string, FollowRecord>>,
-  run: RunResponse,
+  run: ShownRun,
 ): FollowRecord | null {
   const sw = followSwitches(run);
   return history[followKey(run.log.cell, run.log.scenario_id, run.log.seed, !sw.feedforward, sw.fovGovernor)] ?? null;

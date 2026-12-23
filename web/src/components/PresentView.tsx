@@ -67,7 +67,7 @@ export function PresentView() {
   const staticCam = isStaticCamera(runData);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-ground" data-present-ready={runData && frame ? "1" : "0"}>
+    <div className="relative h-screen w-screen overflow-hidden bg-ground" data-present-ready={runData && (frame || runData.no_scene !== undefined) ? "1" : "0"}>
       <Viewport3D bare />
 
       {error && (

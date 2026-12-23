@@ -1635,39 +1635,70 @@ async fn preview_scene_lists_every_validation_error() {
     assert!(errors.iter().any(|e| e.contains("part_elevation_mm")));
 }
 
-/// A log saved before logs named their cell opens in the Studio, and no cell is made up for it.
-#[tokio::test]
-async fn a_saved_log_without_a_cell_still_opens() {
-    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
-    let log = vg_eval::run_scenario(&cfg).unwrap();
-    assert_eq!(vg_server::foreign_cell_note(&log), None);
-    let mut elsewhere = log.clone();
-    elsewhere.cell.as_mut().unwrap().name = "a-copy".to_owned();
-    assert_eq!(vg_server::foreign_cell_note(&elsewhere), None);
-    elsewhere.cell.as_mut().unwrap().content_hash = "0".repeat(16);
-    let note = vg_server::foreign_cell_note(&elsewhere).unwrap();
-    assert!(note.contains("`a-copy`"), "{note}");
-
-    let mut json = serde_json::to_value(&log).unwrap();
-    let removed = json.as_object_mut().unwrap().remove("cell");
-    assert_eq!(removed.unwrap()["name"], "ur5e-bench");
-
-    let old = vg_core::ExperimentLog::from_json(&json.to_string()).unwrap();
-    assert_eq!(old.cell, None);
-    assert_eq!(vg_server::foreign_cell_note(&old), None);
-    let state = AppState::new();
-    let id = state.preload_log(old).unwrap();
-    let request = Request::builder().uri(format!("/api/runs/{id}"));
+async fn saved_run(state: AppState) -> Value {
+    let request = Request::builder().uri("/api/saved-run");
     let resp = build_router(state, None)
         .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let run: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        run["log"]["steps"].as_array().unwrap().len(),
-        log.steps.len()
-    );
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// A log saved before logs named their cell opens in the built-in cell, which was the only one
+/// then, and the page says so.
+#[tokio::test]
+async fn a_saved_log_without_a_cell_still_opens() {
+    assert_eq!(saved_run(AppState::new()).await, Value::Null);
+
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let log = vg_eval::run_scenario(&cfg).unwrap();
+    let mut json = serde_json::to_value(&log).unwrap();
+    json.as_object_mut().unwrap().remove("cell").unwrap();
+    let old = vg_core::ExperimentLog::from_json(&json.to_string()).unwrap();
+    assert_eq!(old.cell, None);
+
+    let mut state = AppState::new();
+    assert_eq!(state.open_log(old), None);
+    let run = saved_run(state).await;
+    let steps = run["log"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), log.steps.len());
     assert!(run["log"].get("cell").is_none());
+    assert_eq!(run["cell"]["id"]["name"], "ur5e-bench");
+    let note = run["cell_notes"]["mismatch"][0].as_str().unwrap();
+    assert!(note.contains("does not name the cell"), "{note}");
+}
+
+/// What cannot be drawn is said, and the log is shown all the same.
+#[tokio::test]
+async fn a_saved_log_with_an_unusable_configuration_shows_only_the_log() {
+    let cfg = vg_eval::ScenarioConfig::preset(vg_eval::ScenarioId::E4EyeInHandContourFollow);
+    let log = vg_eval::run_scenario(&cfg).unwrap();
+    let reason_for = |edit: &dyn Fn(&mut vg_core::ExperimentLog)| {
+        let mut edited = log.clone();
+        edit(&mut edited);
+        let mut state = AppState::new();
+        let reason = state.open_log(edited).expect("not drawn");
+        (state, reason)
+    };
+    for (edit, expected) in [
+        (
+            &(|l: &mut vg_core::ExperimentLog| l.config["id"] = "e99_unknown".into())
+                as &dyn Fn(&mut vg_core::ExperimentLog),
+            "cannot read the configuration in the log: id: ",
+        ),
+        (&|l| l.config["dt_s"] = (-1.0).into(), "dt_s"),
+        (&|l| l.steps[3].q.truncate(2), "has 2 joint values"),
+    ] {
+        let (state, reason) = reason_for(edit);
+        assert!(reason.contains(expected), "{reason}");
+        let run = saved_run(state).await;
+        assert_eq!(run["no_scene"], reason);
+        assert_eq!(
+            run["log"]["steps"].as_array().unwrap().len(),
+            log.steps.len()
+        );
+        assert!(run.get("cell").is_none());
+    }
 }

@@ -131,6 +131,25 @@ impl CellStore {
         Ok(self.keep(cell))
     }
 
+    /// A cell with the content of `id`, by preference the one with its name. Blocking.
+    pub(crate) fn with_content_of(&self, id: &CellId) -> Option<Arc<StudioCell>> {
+        if self.built_in.cell.id().content_hash == id.content_hash {
+            return Some(Arc::clone(&self.built_in));
+        }
+        self.get(Some(id)).ok().or_else(|| {
+            let cells = self.list().cells;
+            let mut ids = cells.iter().filter_map(|c| c.id.as_ref());
+            let same = ids.find(|c| c.content_hash == id.content_hash)?;
+            self.get(Some(same)).ok()
+        })
+    }
+
+    /// Whether the cell `name` is here, whatever its content.
+    pub(crate) fn has_name(&self, name: &str) -> bool {
+        let folder = self.folder.as_ref().and_then(|f| f.names().ok());
+        name == self.built_in.cell.id().name || folder.is_some_and(|n| n.iter().any(|n| n == name))
+    }
+
     /// Read the cell folder again: every cell with its id or with everything that is wrong with
     /// it. Blocking.
     pub(crate) fn list(&self) -> CellList {
