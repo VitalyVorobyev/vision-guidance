@@ -1,5 +1,5 @@
 import type { Band, Marker } from "@vitavision/charts";
-import type { RecoveryEventKind, RunResponse, ScenarioDescriptor, StopCause } from "../types/api";
+import type { RecoveryEventKind, RunResponse, RunSummary, ScenarioDescriptor, StopCause } from "../types/api";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -19,6 +19,12 @@ export interface RunGates {
 
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+/** The verdict of a run, with what it does not cover. */
+export function verdictText(summary: Pick<RunSummary, "success" | "stop_not_judged">): string {
+  if (!summary.success) return "failed";
+  return summary.stop_not_judged ? "passed, time of the stop not judged" : "passed";
+}
 
 /** The reasons of a stop, as the reports name them. */
 export const STOP_CAUSE_TEXT: Record<StopCause, string> = {

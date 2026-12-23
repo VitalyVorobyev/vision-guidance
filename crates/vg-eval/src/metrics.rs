@@ -135,8 +135,9 @@ fn summarize(
     gate: &AcceptanceGate,
     event: Option<Result<StopEvent, &'static str>>,
 ) -> RunSummary {
-    let not_judged = event.and_then(Result::err);
+    let no_event = event.and_then(Result::err);
     let event = event.and_then(Result::ok);
+    let not_judged = no_event.or_else(|| event?.stop_window_s.err());
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
 
@@ -554,19 +555,19 @@ fn summarize(
             "cross_track_before_event_mm",
             cross_track_before_event_mm,
             gate.max_cross_track_before_event_mm
-                .filter(|_| not_judged.is_none()),
+                .filter(|_| no_event.is_none()),
         ),
         (
             "yaw_before_event_deg",
             yaw_before_event_deg,
-            gate.max_yaw_before_event_deg
-                .filter(|_| not_judged.is_none()),
+            gate.max_yaw_before_event_deg.filter(|_| no_event.is_none()),
         ),
         (
             "stop_travel_mm",
             stop_travel_mm,
             // Without a stop there is no way to its end, and the missing stop fails the run.
-            stop.and(event).and_then(|e| e.max_travel_mm),
+            stop.and(event)
+                .and_then(|e| Some(e.travel?.max_mm(speed_before(steps, e.lost_s)))),
         ),
     ] {
         match (value, max) {
@@ -708,13 +709,32 @@ fn summarize(
     }
 }
 
+/// Speed of the tool (m/s) when the view is lost at `lost_s`: the highest of the last
+/// [`MIN_SAMPLES_BEFORE_EVENT`] control steps before that. Unlimited if no step is before it, and
+/// if the robot held in the last [`BEFORE_EVENT_S`]: it may still speed up again.
+fn speed_before(steps: &[StepRecord], lost_s: f64) -> f64 {
+    let n = steps.partition_point(|s| s.sim_time_s < lost_s + TIME_EPS_S);
+    let held = steps[..n].iter().rev().any(|s| {
+        s.sim_time_s > lost_s - BEFORE_EVENT_S && s.command.status == ControllerStatus::Hold
+    });
+    if held {
+        return f64::INFINITY;
+    }
+    let tool = |s: &StepRecord| s.true_world_se3_tcp.translation.vector;
+    steps[n.saturating_sub(MIN_SAMPLES_BEFORE_EVENT + 1)..n]
+        .windows(2)
+        .map(|w| (tool(&w[1]) - tool(&w[0])).norm() / (w[1].sim_time_s - w[0].sim_time_s))
+        .reduce(f64::max)
+        .unwrap_or(f64::INFINITY)
+}
+
 /// Why the first stop of a run is not the one that the gate expects.
 fn stop_failure(
     stop: Option<&StepRecord>,
     expected: Option<StopCause>,
     event: Option<StopEvent>,
 ) -> Option<String> {
-    let window = event.map(|e| e.stop_window_s);
+    let window = event.and_then(|e| e.stop_window_s.ok());
     let in_window = |t: f64| window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S);
     let expected_text = expected.map(|cause| {
         let when = window.map_or_else(String::new, |[a, b]| format!(" at {a:.2} to {b:.2} s"));
@@ -1240,10 +1260,11 @@ mod tests {
     /// A run of 2 s that loses the view at 0.8 s, `cross_track_mm(t)` beside its path, and stops
     /// at `stop_s`. The tool moves at the commanded 40 mm/s until 0.84 s.
     fn run_with_event(stop_s: f64, cross_track_mm: fn(f64) -> f64) -> RunSummary {
-        run_that_moves_until(0.84, stop_s, cross_track_mm)
+        run_that_moves_until(0.04, 0.84, stop_s, cross_track_mm)
     }
 
     fn run_that_moves_until(
+        speed_m_s: f64,
         still_s: f64,
         stop_s: f64,
         cross_track_mm: fn(f64) -> f64,
@@ -1254,7 +1275,7 @@ mod tests {
         for (i, s) in steps.iter_mut().enumerate() {
             let t = i as f64 * 0.01;
             s.sim_time_s = t;
-            s.true_world_se3_tcp.translation.vector.x = 0.04 * t.min(still_s);
+            s.true_world_se3_tcp.translation.vector.x = speed_m_s * t.min(still_s);
             s.error.cross_track_mm = Some(cross_track_mm(t));
             s.error.progress_frac = Some(0.05);
             if t >= stop_s - 1e-9 {
@@ -1270,7 +1291,8 @@ mod tests {
     fn a_stop_has_to_follow_the_event_in_time() {
         for (stop_s, passes) in [
             (0.79, false),
-            (1.31, false),
+            (1.30, false),
+            (1.31, true),
             (1.32, true),
             (1.33, true),
             (1.34, false),
@@ -1282,7 +1304,7 @@ mod tests {
             if !passes {
                 let reason = &s.failure_reasons[0];
                 assert!(reason.contains(&format!("at {stop_s:.2} s")), "{reason}");
-                assert!(reason.contains("at 1.32 to 1.33 s"), "{reason}");
+                assert!(reason.contains("at 1.31 to 1.33 s"), "{reason}");
             }
         }
     }
@@ -1324,13 +1346,26 @@ mod tests {
             (1.0, 8.0, false),
             (1.32, 20.8, false),
         ] {
-            let s = run_that_moves_until(still_s, 1.32, |_| 0.0);
+            let s = run_that_moves_until(0.04, still_s, 1.32, |_| 0.0);
             let travel = s.stop_travel_mm.unwrap();
             assert!((travel - travel_mm).abs() < 1e-9, "{still_s} s: {travel}");
             assert_eq!(s.success, passes, "{still_s} s: {:?}", s.failure_reasons);
             if !passes {
                 let expected = format!("stop_travel_mm {travel_mm:.3} > gate 2.089");
                 assert_eq!(s.failure_reasons, [expected]);
+            }
+        }
+    }
+
+    /// A tool that is slower than commanded has less way. At 26.3 mm/s one image period more, 0.04 s,
+    /// is too late.
+    #[test]
+    fn a_slow_tool_has_a_shorter_way() {
+        for (still_s, passes) in [(0.83, true), (0.86, false)] {
+            let s = run_that_moves_until(0.0263, still_s, 1.32, |_| 0.0);
+            assert_eq!(s.success, passes, "{still_s} s: {:?}", s.failure_reasons);
+            if !passes {
+                assert_eq!(s.failure_reasons, ["stop_travel_mm 1.578 > gate 1.173"]);
             }
         }
     }

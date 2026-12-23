@@ -727,6 +727,13 @@ function GoalCard({ run }: { run: RunResponse }) {
           )}
         </div>
 
+        {!streaming && sum.stop_not_judged && (
+          <p className="text-[11px] text-amber-500">
+            {ok && "Passed, time of the stop not judged. "}
+            {sum.stop_not_judged}
+          </p>
+        )}
+
         {stale && (
           <p className="text-[11px] text-amber-500">
             {STALE_TEXT[stale].long}
@@ -890,7 +897,7 @@ function GoalCard({ run }: { run: RunResponse }) {
             {gates.expectStopped && (
               <p className="mt-1 text-[11px] text-fg-muted">
                 Safety gate: expects latched <span className="font-mono text-fg">Stopped</span> because
-                of {gates.expectStopped}. {sum.stop_not_judged}
+                of {gates.expectStopped}.
               </p>
             )}
             {sum.failure_reasons.length > 0 && (

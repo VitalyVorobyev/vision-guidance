@@ -1,3 +1,4 @@
+import { verdictText } from "./lib/runModel";
 import { useEffect, useState } from "react";
 import { Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import {
@@ -147,7 +148,7 @@ export function App() {
   const of = streaming ? undefined : runData?.object_follow;
   const statusEnd = of
     ? [
-        { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
+        { label: "Gate", value: summary && verdictText(summary) },
         // G8 guides the tool to a pose: its final error, not a steady follow RMS.
         of.static_guide
           ? {
@@ -173,7 +174,7 @@ export function App() {
         },
       ]
     : [
-    { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
+    { label: "Gate", value: summary && verdictText(summary) },
     {
       label: "CT RMS",
       value: summary?.cross_track_rms_mm != null ? `${summary.cross_track_rms_mm.toFixed(3)} mm` : undefined,

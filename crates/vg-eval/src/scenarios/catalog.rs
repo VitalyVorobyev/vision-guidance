@@ -412,11 +412,15 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         None => {}
         Some(Err(why)) => out.push(why.to_owned()),
         Some(Ok(event)) => {
-            let [from_s, to_s] = event.stop_window_s;
-            out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
-            if let Some(v) = event.max_travel_mm {
+            out.push(match event.stop_window_s {
+                Ok([from_s, to_s]) => format!("The stop comes at {from_s:.2} to {to_s:.2} s"),
+                Err(why) => why.to_owned(),
+            });
+            if let Some(travel) = event.travel {
                 out.push(format!(
-                    "The tool moves at most {v:.1} mm after the first image without a view"
+                    "The tool moves at most {:.1} mm after the first image without a view, and \
+                     less if it was slower than commanded",
+                    travel.max_mm(travel.nominal_speed_m_s)
                 ));
             }
         }
