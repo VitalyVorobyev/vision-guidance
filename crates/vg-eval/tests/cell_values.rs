@@ -250,6 +250,58 @@ fn a_stated_value_that_a_reader_would_expect_in_the_result_gets_a_sentence() {
     }
 }
 
+/// The scenario's static camera is the only sensor that takes the place of one of the cell:
+/// every other camera and rig of the calibration follows the cell file in every preset.
+#[test]
+fn a_run_with_another_camera_than_the_cell_says_so() {
+    let moved = edited("moved-cameras", |d| {
+        for camera in d["scene"]["cameras"].as_array_mut().expect("cameras") {
+            for path in [
+                "/parent_se3_self/translation/0",
+                "/params/intrinsics/fx",
+                "/params/intrinsics/fy",
+            ] {
+                let value = camera.pointer_mut(path).expect(path);
+                *value = json!(value.as_f64().expect("number") * 1.02 + 0.01);
+            }
+        }
+    });
+    let sensors = |cell: &Cell, cfg: &ScenarioConfig| {
+        let cell = scenario_workcell(cell, cfg).expect("runs");
+        let set = cell.true_calibration().inner();
+        let pose = |p| serde_json::to_value(p).expect("a pose");
+        let mut all = Vec::new();
+        for (name, camera) in [("wrist", &set.eye_in_hand), ("external", &set.external)] {
+            all.push((name, pose(camera.parent_se3_camera)));
+            all.push((name, json!(camera.params.intrinsics.fx)));
+        }
+        for (name, rig) in [("wrist", &set.stereo_eih), ("ceiling", &set.stereo_ext)] {
+            let rig = rig.as_ref().expect("a pair");
+            for side in [&rig.left, &rig.right] {
+                all.push((name, json!(side.params.intrinsics.fx)));
+            }
+        }
+        all
+    };
+    for descriptor in list_scenarios() {
+        let cfg = ScenarioConfig::preset(descriptor.id);
+        let pairs = sensors(&moved, &cfg)
+            .into_iter()
+            .zip(sensors(Cell::built_in(), &cfg));
+        let same: Vec<_> = pairs.filter(|(a, b)| a == b).map(|(a, _)| a.0).collect();
+        let notes = cell_notes(&moved, &cfg).ignored;
+        let said = "this run uses the static camera of the scenario, not roles.external_camera; \
+                    its uncertainty is ext_sigma_mm and ext_sigma_deg of the scenario";
+        if notes.iter().any(|n| n == said) {
+            assert_eq!(same, ["external"; 2], "{:?}", descriptor.id);
+        } else {
+            assert!(same.is_empty(), "{:?}: {same:?} {notes:?}", descriptor.id);
+        }
+    }
+    let guide = cell_notes(&moved, &ScenarioConfig::preset(ScenarioId::G8StaticGuide));
+    assert!(guide.ignored.iter().any(|n| n.contains("static camera")));
+}
+
 /// The panel of an exported laser scenario is stated in the world, so it fits one cell.
 #[test]
 fn a_panel_from_another_cell_is_named() {
