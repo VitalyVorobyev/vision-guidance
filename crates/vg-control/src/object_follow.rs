@@ -287,7 +287,12 @@ impl ObjectFollowController {
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
             let reason = format!("object track lost for {:.0} ms", coast * 1000.0);
-            return self.stop(dof, StopCause::ObservationLost, reason);
+            let cause = if refused.is_some() {
+                StopCause::ClockFault
+            } else {
+                StopCause::ObservationLost
+            };
+            return self.stop(dof, cause, reason);
         }
         let Some(est) = self.filter.predict_to(t_sim + self.cfg.lookahead_s) else {
             return Halt::hold("acquiring object".to_owned()).into_command(dof);
@@ -752,6 +757,33 @@ mod tests {
                 assert_eq!(stopped, i > 100, "offset {offset_s}, step {i}");
                 assert!(cmd.reason.unwrap().contains("ahead"), "step {i}");
             }
+        }
+    }
+
+    /// The track is lost either way, and the time of the stop is the same. The cause says whether
+    /// frames were missing or came with a wrong time.
+    #[test]
+    fn a_track_lost_to_a_wrong_clock_names_the_clock() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        for (ahead_s, cause) in [
+            (Some(0.5), StopCause::ClockFault),
+            (None, StopCause::ObservationLost),
+        ] {
+            let mut ctl = follower();
+            let _ = ctl.step(0.0, &robot, &q, &assumed, Some(&wrist_env(1, 0.0, cam)));
+            let mut stops = Vec::new();
+            for i in 1..=110_u32 {
+                let t = f64::from(i) * 0.01;
+                let env = ahead_s.map(|a| wrist_env(u64::from(i) + 1, t + a, cam));
+                let cmd = ctl.step(t, &robot, &q, &assumed, env.as_ref());
+                if cmd.status == ControllerStatus::Stopped {
+                    stops.push((i, cmd.stop_cause));
+                }
+            }
+            assert_eq!(stops[0], (101, Some(cause)));
+            assert!(stops.iter().all(|s| s.1 == Some(cause)));
         }
     }
 
