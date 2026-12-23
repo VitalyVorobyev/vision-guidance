@@ -131,7 +131,7 @@ Stereo wins 30 of 30 pairs (p < 0.0001), mean margin +0.670 mm (95 % interval 0.
 
 - **`wrist_stereo vs mono` (N = 30):** wins **25/25** unclipped starts (`p = 0.0000`), mean margin **`+43.967 mm`** (`95% CI [+33.948, +53.986]`); 5/30 extreme elevated start draws clipped one EIH eye at `t = 0`.
 - **`ceiling_stereo vs mono` (N = 30):** wins **30/30** (`p = 0.0000`), mean margin **`+53.963 mm`** (`95% CI [+46.972, +60.954]`); full overhead visibility yields **`0.997 mm`** mean error (`0.19°`) with `0/30` FOV stops (`12/30` end slightly between `1.0` and `~2.4 mm`, inside 3D precision expectations at `0.72 m` ceiling range).
-- **End-to-end stereo guidance tests (`crates/vg-eval/tests/stereo_guidance.rs`, Tier B `Lit`, `--release`, 4/4 pass):** verifies `G1` `+60 mm / [6,-4]°` convergence (`WristStereo`, `CeilingStereo`) where `Mono` fails (`20.04 mm`), `G2` `DualStereo` elevated `+50 mm` contour tracking without `z_table = 0`, `G2` `StereoCalibrationWatchdog` `CrossSensorCalibrationFault` safe stop on `2.5°` unmodeled pitch drift (only because one eye loses the edge; the watchdog measures 0.00 px and misses 0.1° to 1.0°, [#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243)), and `G3` `CeilingStereo` passive 3D localization & seam lock on a `+80 mm` elevated E5 panel.
+- **End-to-end stereo guidance tests (`crates/vg-eval/tests/stereo_guidance.rs`, Tier B `Lit`, `--release`):** verifies `G1` `+60 mm / [6,-4]°` convergence (`WristStereo`, `CeilingStereo`) where `Mono` fails (`20.04 mm`), `G2` `DualStereo` elevated `+50 mm` contour tracking without `z_table = 0`, `G2` safe stop on a pitch error of the wrist pair (`stereo_pitch_fault`), and `G3` `CeilingStereo` passive 3D localization & seam lock on a `+80 mm` elevated E5 panel.
 
 Readings:
 - **Glare uncertainty calibrated (`T1`, Phase 4b); large unmodeled mismatch remains conservative-bound:** Clean scenes remain conservative (NEES `0.016–0.090`, Lat Cov95 `99.9–100%`), while calibrated glare-bloom systematic bias variance (`saturated_station_frac > 0`) brought the active-view `e4_active_glare_avoidance` from `NEES 1.797 / 67.1%` to `NEES 0.881 / Lat Cov95 86.8% / Yaw Cov95 98.7%` (`CT RMS 0.6917 mm`). Re-measured on 2026-12-08 on the fixed-view `e4_specular_glare` (same scene, nominal policy, seed 505, release): **`NEES 0.804`, `Lat Cov95 94.7%`, `CT RMS 0.726 mm`**. `F9` (`PartPoseMeasurement::covariance_xy_yaw`, `focal_sigma_px`, `principal_sigma_px`) and `F10` (`clock_offset_s`, `clock_drift_ppm` with interpolated 256-sample `q_history` exposure association) are now modeled (`0 ms` bit-identical; `30 ms + 2500 ppm` shifts `E3 CV` from `0.1209` to `2.4183 mm`).
@@ -140,6 +140,29 @@ Readings:
 - **`vg-cli study bound-mpc --seeds 30 --fixed-scene` (`LIT-009`, `F7`, high-speed `0.065 m/s` static Kidney):** `bound_mpc` wins **30/30 (`p = 0.0000`)**, cutting CT RMS **`0.256 [0.256, 0.257] mm` -> `0.126 [0.125, 0.126] mm`** (mean margin `+0.131 [+0.130, +0.131] mm`, `-51%`) and yaw `2.27° -> 1.75°` with equal progress (true travel `0.465` vs `0.467`, measured again on 2026-12-23, `30/30` pass). On sharp 90° `BracketL` corners (seed `401`), yaw RMS drops from `24.12°` to `9.33°`.
 - **`vg-cli study fov-governor --seeds 50` (`LIT-010`, `g1_pose_reach_wide_start` PBVS):** `pbvs_fov_governed` reaches **`50/50 (94.9% LB95%)`**, `0.011 [0.009, 0.012] mm` / `0.01°` (`1.000` progress) vs `pbvs_ungoverned` `49/50 (91.5%)`, `0.970 [-0.910, 2.849] mm` / `2.07°` (mean margin `+0.959 mm`).
 - **Adaptive IBVS (`LIT-008`) — closed, negative, code removed 2026-12-08.** Last measured with `vg-cli study adaptive-ibvs --seeds 30` (severe `65°` / `[4, -3, 5] mm` mismatch G1, base seed 703): right-multiplicative `6×6` `M_cal` beat unconstrained additive `2N×6` `Delta_L` (`22/30, 10.580 mm` vs `19/30, 15.795 mm`) and had lower final error in 21/23 paired trials over `fixed_ibvs` (`p = 0.0001`), but passed fewer trials than fixed IBVS (`22/30` vs `23/30`, one extra FOV exit, mean margin `-1.375 [-4.388, +1.638] mm`), and its log entries reported it as plain IBVS. With no gain in pass rate and a misleading log label, `AdaptiveIbvsController` and the study were removed (`SIM-0015`); the code is in git history.
+
+## Pitch check of the wrist stereo pair (2026-12-23, tier B)
+
+What the check compares, its limit and what it cannot see: [ADR 0013](../adr/0013-calibrated-stereo-vision.md). In a contour run with the wrist pair (`vg-cli run <preset> --stereo wrist`, three seeds per preset, one for `e4_specular_glare` and `e4_servo_lag_burst_loss`) it can judge this share of the image pairs:
+
+| Preset | Judged | Longest time without (s) | Verdict of the run | Why not |
+|---|---:|---:|---|---|
+| `e4_eye_in_hand_contour_follow` | 100 % | 0.05 | in order | |
+| `e4_servo_lag_burst_loss` | 100 % | 0.05 | in order | |
+| `e4_photometric_cross_polarized` | 33 to 34 % | 2.50 | not checked | glare |
+| `e4_occlusion_hold_stop` | 32 % | 1.70 | not checked | the camera is covered |
+| `e4_harsh_photometric` | 21 to 23 % | 3.50 to 3.55 | not checked | glare |
+| `e4_specular_glare` | 0 % | 3.75 | not checked | glare |
+| `e4_photometric_metallic_glare` | 0 % | 4.45 | not checked | the edge is never found |
+| part pose (G1), seam search with the ceiling pair (E5) | 0 % | whole run | not checked | no check exists |
+
+With `dual_stereo` the shares are the same within two percentage points. The kidney's edge shows a pitch error everywhere on the path; an edge across the baseline is covered by a unit test. The advantage of two cameras under glare (above) is therefore measured with a rig that nothing checks during the run.
+
+- **Correct rig:** residual at most 0.046 px on these presets, limit 0.345 px. The first 0.5 s are in order in 20 of 20 noise seeds.
+- **Pitch errors of 0.1°, 0.5° and 1.0°**, both signs: reported in 20 of 20 noise seeds each, on the third image pair, 0.10 s after the first.
+- **Large errors** (2.5° and 15° of pitch, 5° of vergence): only one eye sees the edge, and the robot stops after 0.5 s without a height.
+- **Way until the stop:** with 0.3° the tool has moved 1.9 mm at that moment, nearly all of it along the path, and is 0.3 mm away from where it would be with a correct rig (three seeds, from standstill). At the full 40 mm/s, three image pairs are 4 mm.
+- **No preset and no study changes its result.** On `stereo-glare` with 30 new scenes (base seed 45000) both eyes saw the edge in all 2,280 image pairs, so the limit of 57 mm for one eye is reached in no run; only unit tests cover it.
 
 ## PR #7 E3 Dynamic Tracking & Multirate Recovery (tier B, synthetic image)
 

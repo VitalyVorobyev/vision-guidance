@@ -34,8 +34,8 @@ Rather than creating an isolated stereo experiment family, calibrated stereo is 
 4. **Calibrated stereo metrology and observable faults (`vg-perception::stereo`)**:
    - `CalibratedStereoPair` unprojects distorted Brown-Conrady pixels via `CalibrationBridge::to_calib_camera`, computes optimal two-ray closest-approach midpoint triangulation, rejects grazing/behind-camera rays, evaluates joint distorted reprojection epipolar error (`epipolar_err_px`), and propagates `3×3` measurement (`cov_meas_m2`) and total (`cov_total_m2`) covariance.
    - `measure_stereo_part_pose` matches left/right subpixel boundaries along curved epipolar polylines with polarity filtering, fits the 3D object plane via deterministic `ChaCha8Rng` RANSAC + weighted SVD, lifts the refined contour onto that measured 3D plane, and reuses `part_pose::register_contour` to recover full 6-DOF pose plus `feature_depths_m` and `surface_normal_cam`.
-   - `StereoCalibrationWatchdog` monitors rolling median `epipolar_err_px` and raises an explicit fault if it stays above its limit. This does not detect a rig error, neither in `StereoEdgeTracker` nor in `measure_stereo_part_pose`: the match is the point where the epipolar curve crosses the right contour, so its residual is zero by construction. The edge tracker feeds a fixed value above the limit when only one eye loses the edge without glare ([#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243)).
-   - `StereoEdgeTracker` fuses binocular subpixel edge tracks and falls back explicitly (`StereoEyeMode::LeftOnly` or `RightOnly`) on the last verified 3D plane with inflated systematic covariance whenever directional glare saturates only one eye.
+   - `StereoPitchMonitor` stops the contour follower when the two eyes' edges differ as after a pitch error between the cameras (amendment of 2026-12-23).
+   - `StereoEdgeTracker` fuses binocular subpixel edge tracks and falls back explicitly (`StereoEyeMode::LeftOnly` or `RightOnly`) on the last verified 3D plane with inflated systematic covariance while directional glare blinds only one eye, for a limited way along the edge.
 
 ## Consequences
 
@@ -49,3 +49,23 @@ Rather than creating an isolated stereo experiment family, calibrated stereo is 
 - Where the baseline runs across the edge, a wrong plane height has the same effect as two different edges, and one image pair cannot tell them apart. Until the eyes have agreed once, a disagreement without glare is taken as a wrong height, and the next pair is judged on a trial plane at the triangulated height. The trial plane becomes the tracking plane only when the eyes agree there. After the first agreement a disagreement leaves the height alone.
 - One eye cannot judge a trial plane. It measures on the tracking plane, which is the last one on which the eyes agreed, or the initial one.
 - **Open:** at the first lock, two eyes on two different parallel edges can agree at a false height. One image pair cannot exclude this without a declared tolerance of the part height, which the configuration does not have.
+
+## Amendment (2026-12-23): what the pair can check about itself
+
+A contour gives each eye one offset across the edge per point. A search along the epipolar curve always finds the other eye's edge, so its residual is zero by construction and says nothing about the rig. What remains is the shape of the difference between the two edges, and it separates only one of the six rig parameters from the height of the part:
+
+| Error of the wrist pair | Smallest one the images show | Error of 1 mm at the tool |
+|---|---:|---:|
+| Pitch | 0.04 to 0.07° | 0.07 to 0.08° |
+| Roll | 0.5° at best | 0.25° |
+| Vergence | about 5° | 0.04° |
+| Baseline | about 17 mm | 0.25 mm |
+
+A vergence or baseline error looks like another height of the part. A run with 1° of vergence error ends successfully with a height error of 26.8 mm.
+
+- **Pitch check.** The left edge is carried over the work plane into the right image; the offsets to the right edge are fitted with a height and a pitch. The residual is the rms offset that only the pitch explains. Three image pairs in a row above the limit stop the robot (`stereo_pitch_fault`).
+- **Limit.** 2.3 times the sigma of an edge point in one image, 0.345 px at 0.15 px. The errors along one window are correlated: 23 points of the kidney are worth 5.8 independent ones, so the residual's sigma is √2 · 0.15 / √5.8 = 0.088 px and the limit is 3.9 sigma, about 1 in 10,000 per independent place. Consecutive images show nearly the same place (correlation 0.72 to 0.87 over 12 mm), so three in a row do not make a false alarm rarer; they only bridge a single bad image. Renders give 0.03 to 0.07 px instead of 0.15 px, but real images gave 0.16 and 0.27 px ([real-robot.md](../results/real-robot.md)); with a worse edge the sigma must be configured, or the check reports faults that are none.
+- **Three answers.** `in_order`, `fault`, `not_checked`. A pitch error slides along an edge that runs across the baseline and is invisible there. An image pair counts as checked only if a pitch error of 0.08° (1 mm at the tool) would exceed the limit, the edge is free of glare in both eyes, and no other difference between the edges remains. Under glare the eyes can follow different bright lines: on `e4_specular_glare` a correct rig reads up to 0.65 px with 5 to 20 % of the edge points in glare. A run is `in_order` only if no time without a judgement is longer than 0.5 s, the time after which a missing observation also stops the robot.
+- **One eye without glare.** The height is not measured, so there is no usable observation and the robot stops after 0.5 s. This is no calibration fault, even when a large rig error is the cause: at 2.5° and 15° of pitch and at 5° of vergence the run stops this way.
+- **One eye under glare.** It goes on at the last height both eyes agreed on, for at most 57 mm along the edge: a surface that leaves this height at 1° is then 1 mm off.
+- **Not covered.** Vergence, baseline and roll need a regular check on a target of known size. The part pose of the wrist and ceiling pairs has no pitch check; its runs report `not_checked`.
