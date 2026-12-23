@@ -26,8 +26,8 @@ pub use catalog::{
     ScenarioEventKind, guidance_law_catalog, list_scenarios,
 };
 pub use config::{
-    AcceptanceGate, ControllerMode, ExternalPriorMode, LaserRunConfig, LaserSensorMode,
-    ScenarioConfig, ShapePreset,
+    AcceptanceGate, BEFORE_EVENT_S, ControllerMode, ExternalPriorMode, LaserRunConfig,
+    LaserSensorMode, ScenarioConfig, ShapePreset,
 };
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};

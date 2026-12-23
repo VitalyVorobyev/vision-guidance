@@ -359,6 +359,31 @@ impl ScenarioConfig {
     }
 }
 
+/// Why the preset `id` does not limit the error of the body that it scores.
+pub(crate) const fn why_no_error_limit(id: ScenarioId) -> Option<&'static str> {
+    Some(match id {
+        ScenarioId::E4OpenLoopBaseline => {
+            "No limit on the path error: the run shows the error without feedback, for comparison \
+             with e4_eye_in_hand_contour_follow"
+        }
+        ScenarioId::E4PhotometricMetallicGlare => {
+            "No limit on the path error: glare hides the edge from the start, so there is no path \
+             to judge"
+        }
+        ScenarioId::E5GrazingRayGuard => {
+            "No limit on the path error: the laser line is never measured, so there is no path to \
+             judge"
+        }
+        ScenarioId::E5CrossSensorCalibWatchdog => {
+            "No limit on the path error: the calibration is wrong on purpose, so the tool is off"
+        }
+        ScenarioId::G8StaticGuideJointError => {
+            "Final tool error reported, not gated: it carries the uncorrected joint error"
+        }
+        _ => return None,
+    })
+}
+
 fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
     let mut out = cfg.gate.describe();
     // Extra pass conditions enforced by the runners on top of the generic gate.
@@ -390,6 +415,7 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
     }
     out.extend(cfg.id.spec().extra_criteria.iter().map(|c| (*c).to_owned()));
+    out.extend(why_no_error_limit(cfg.id).map(str::to_owned));
     if out.is_empty() {
         out.push("No acceptance gate configured".to_owned());
     }

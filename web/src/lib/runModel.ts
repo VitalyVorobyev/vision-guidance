@@ -9,6 +9,9 @@ export interface RunGates {
   yawRmsDeg?: number | undefined;
   normalRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
+  /** Limits over the last 0.3 s before the scenario takes the observation away. */
+  crossTrackBeforeEventMm?: number | undefined;
+  yawBeforeEventDeg?: number | undefined;
   /** Why the run has to stop, in words. */
   expectStopped?: string | undefined;
   manipulabilityGuard?: number | undefined;
@@ -41,6 +44,8 @@ export function gatesOf(run: RunResponse | null): RunGates {
     yawRmsDeg: num(g?.max_yaw_rms_deg),
     normalRmsDeg: num(g?.max_normal_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),
+    crossTrackBeforeEventMm: num(g?.max_cross_track_before_event_mm),
+    yawBeforeEventDeg: num(g?.max_yaw_before_event_deg),
     expectStopped: STOP_CAUSE_TEXT[g?.expect_stopped as StopCause],
     manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
   };

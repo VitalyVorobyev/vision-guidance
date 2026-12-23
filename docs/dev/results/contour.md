@@ -288,13 +288,33 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 
 `e4_occlusion_hold_stop` passed with the view blocked from the start: no observation, progress 0, stopped. Its gate now also asks for a progress of 0.025, 10 mm of the 398 mm contour. In the 0.8 s before the view is blocked the tool covers 0.0522, in the preset (seed 403) and in 30 other seeds (0 to 29, range 0.05215 to 0.05228). The limit is about half of that. The run itself does not change.
 
-## A run that has to stop names the reason (2026-12-23)
+## A run that has to stop is judged up to the event (2026-12-23, limits written before the values)
 
-A stop preset passed with a stop for any reason and at any time. The gate now names the reason, and in `e0_lost_observation_stop` and `e4_occlusion_hold_stop` the stop has to come between 0.50 s and 0.76 s after the scenario drops the frames or covers the view: the dropout limit (0.50 s) at the earliest, plus the age at which the last frame becomes unusable (0.25 s) and one step at the latest. A delay filter adds its prediction time. A stop at another time or for another reason fails, and the report names both.
+The two presets that lose the view on the way limited no error of the tool: `e0_lost_observation_stop` and `e4_occlusion_hold_stop` passed with the tool anywhere, as long as it stopped. A stop for any reason and at any time passed too.
 
-All five stop presets stop for their reason: `e5_cross_sensor_calib_watchdog` for the calibration fault, the others for lost observations. The two with an event stop 0.50 s and 0.52 s after it.
+**The path.** The RMS of the true error of the tool over the last 0.3 s before the event is limited. The event is the time at which the scenario drops the frames or covers the view, not the time of the stop. Every control step counts, with or without a usable measurement. One sample could be right by luck, and the limits of the sister presets are RMS limits too. Each preset has the limits of its sister, the same task without the event:
+
+| Preset | Cross-track | Yaw | Limits of |
+|---|---:|---:|---|
+| `e0_lost_observation_stop` | 1.6 mm | 1.5° | `e0_line_follow_disturbance` |
+| `e4_occlusion_hold_stop` | 1.0 mm | 3.5° | `e4_eye_in_hand_contour_follow` |
+
+**Known before the limits were set:** `e4_photometric_metallic_glare` has a cross-track RMS of 2.92 mm, `e5_cross_sensor_calib_watchdog` a stand-off error of 4.4 mm, and in the ABB cell three E4 presets that limit no error, `e4_occlusion_hold_stop` among them, are 25 to 27 mm off and `e0_lost_observation_stop` 59 mm. The whole-run RMS of the two presets in the built-in cell is in the tables above. The values before the event had not been read.
+
+**The stop.** The gate names the reason, and the stop has to come between 0.50 s and 0.76 s after the event: the dropout limit (0.50 s) at the earliest, plus the age at which the last frame becomes unusable (0.25 s) and one step at the latest. A delay filter adds its prediction time. A stop at another time or for another reason fails, and the report names both.
+
+**What the runs give** (built-in cell, one run each):
+
+| Preset | Cross-track before the event | Yaw before the event | Stop after the event | Way of the tool after the event |
+|---|---:|---:|---:|---:|
+| `e0_lost_observation_stop` (seed 105) | 0.004 mm | 0.02° | 0.50 s | 0.61 mm |
+| `e4_occlusion_hold_stop` (seed 403) | 0.193 mm | 2.93° | 0.52 s | 0.65 mm |
+
+Both pass, and also in the ABB cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). A hand-eye error of 3 mm fails the first one. The robot brakes at the first step without an observation, in the hold, not at the stop. The way after the event has no limit.
 
 The named reason also shows a wrong pass of a test case: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
+
+**No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog` and `g8_static_guide_joint_error`.
 
 ## True height of the tool: the limit (2026-12-23, written before the values)
 

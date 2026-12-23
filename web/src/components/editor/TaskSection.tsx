@@ -117,8 +117,24 @@ export function TaskSection({ draft, update }: SectionProps) {
               onChange={(e) => {
                 const cause = (e.target.value || undefined) as StopCause | undefined;
                 update((c) => {
-                  const { expect_stopped: _, ...gate } = c.gate;
-                  return { ...c, gate: cause ? { ...gate, expect_stopped: cause } : gate };
+                  // The limits up to the loss of the observation need a stop because of it.
+                  const {
+                    expect_stopped: _,
+                    max_cross_track_before_event_mm: crossTrack,
+                    max_yaw_before_event_deg: yaw,
+                    ...gate
+                  } = c.gate;
+                  if (!cause) return { ...c, gate };
+                  if (cause !== "observation_lost") return { ...c, gate: { ...gate, expect_stopped: cause } };
+                  return {
+                    ...c,
+                    gate: {
+                      ...gate,
+                      expect_stopped: cause,
+                      max_cross_track_before_event_mm: crossTrack,
+                      max_yaw_before_event_deg: yaw,
+                    },
+                  };
                 });
               }}
               className="h-7 w-full rounded-control border border-line bg-ground px-2 text-xs text-fg focus:border-signal focus:outline-none"
@@ -131,6 +147,30 @@ export function TaskSection({ draft, update }: SectionProps) {
               ))}
             </select>
           </Field>
+          {draft.gate.expect_stopped === "observation_lost" && (
+            <>
+              <OptionalNumberField
+                label="Max cross-track before the loss (mm)"
+                value={draft.gate.max_cross_track_before_event_mm ?? null}
+                step={0.1}
+                start={1}
+                onChange={(v) =>
+                  update((c) => ({ ...c, gate: { ...c.gate, max_cross_track_before_event_mm: v ?? undefined } }))
+                }
+                tip="RMS over the last 0.3 s before the scenario drops the frames or covers the view."
+              />
+              <OptionalNumberField
+                label="Max yaw before the loss (°)"
+                value={draft.gate.max_yaw_before_event_deg ?? null}
+                step={0.1}
+                start={1}
+                onChange={(v) =>
+                  update((c) => ({ ...c, gate: { ...c.gate, max_yaw_before_event_deg: v ?? undefined } }))
+                }
+                tip="RMS over the last 0.3 s before the scenario drops the frames or covers the view."
+              />
+            </>
+          )}
         </div>
       </Section>
     </div>

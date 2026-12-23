@@ -43,6 +43,8 @@ const ROWS: readonly Row[] = [
   ["task", "Max rotation about normal RMS (°)", 1.7, "gate.max_yaw_rms_deg", 1.7],
   ["task", "Max standoff RMS (mm)", 1.7, "gate.max_standoff_rms_mm", 1.7],
   ["task", "Max final pos error (mm)", 1.7, "gate.max_final_pos_mm", 1.7],
+  ["task", "Max cross-track before the loss (mm)", 1.7, "gate.max_cross_track_before_event_mm", 1.7],
+  ["task", "Max yaw before the loss (°)", 1.7, "gate.max_yaw_before_event_deg", 1.7],
 
   ["scene", "Part X (mm)", 12.5, "initial_object_pose.x_m", 0.0125],
   ["scene", "Part Y (mm)", -12.5, "initial_object_pose.y_m", -0.0125],
@@ -162,6 +164,8 @@ const SCENARIOS: Record<string, ScenarioConfig> = {
     gate: {
       ...contour.gate,
       expect_stopped: "observation_lost",
+      max_cross_track_before_event_mm: 1,
+      max_yaw_before_event_deg: 1,
     },
   },
   "contour, no images": { ...contour, fidelity: "analytical" },
@@ -315,7 +319,7 @@ describe("a number of the form changes its own entry of the configuration and no
   });
 });
 
-it("the reason of the stop is chosen from a list", async () => {
+it("another reason of the stop drops the limits that only a lost observation has", async () => {
   const stops = SCENARIOS["contour, has to stop"]!;
   const choose = async (cause: string) => {
     await act(async () => reset(stops));

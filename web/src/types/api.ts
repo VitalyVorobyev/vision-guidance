@@ -605,6 +605,11 @@ export interface RunSummary {
   final_standoff_mm?: number;
   height_approach_mm?: number;
   height_approach_s?: number;
+  /** RMS over the last 0.3 s before the scenario takes the observation away from a run that has to stop. */
+  cross_track_before_event_mm?: number;
+  yaw_before_event_deg?: number;
+  /** Way of the tool after the observation was taken away (mm). Not limited. */
+  stop_travel_mm?: number;
   /** Not scored: the tool's error for a goal given in part coordinates instead of shown. */
   tool_miss_if_goal_from_part_mm?: number;
   tool_miss_if_goal_from_part_deg?: number;
@@ -1562,6 +1567,9 @@ export interface AcceptanceGate {
   max_height_approach_frac?: number | null;
   /** The controller has to stop for this reason. Without it, a run in which it stops fails. */
   expect_stopped?: StopCause;
+  /** Limits over the last 0.3 s before the scenario takes the observation away. */
+  max_cross_track_before_event_mm?: number | undefined;
+  max_yaw_before_event_deg?: number | undefined;
   /** Minimum fraction of the path covered by the end of the run. */
   min_progress_frac?: number | null;
   min_tracking_coverage_pct?: number | null;

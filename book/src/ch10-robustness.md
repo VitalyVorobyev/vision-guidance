@@ -229,7 +229,9 @@ The wrist camera image is blanked from 0.8 s to the end of the run. The log show
 `Hold` from 0.82 s (the first step at which the blank frame has arrived) and `Stopped`
 from 1.32 s, 0.50 s later. `success=true` means here that the gate `expect_stopped`
 was met: the scenario *passes by stopping*. The gate names the reason, here lost
-observations, and the stop has to come 0.50 s to 0.76 s after the view is covered. The cross-track RMS of 0.214 mm describes the
+observations, and the stop has to come 0.50 s to 0.76 s after the view is covered.
+The tool also has to be on its path until then: over the last 0.3 s before the cover the
+cross-track RMS may be 1.0 mm and the yaw RMS 3.5°. The cross-track RMS of 0.214 mm describes the
 0.8 s of motion before the occlusion. (Tier B, seed 403, one run. The tier A
 counterpart `e0_lost_observation_stop` behaves the same.)
 

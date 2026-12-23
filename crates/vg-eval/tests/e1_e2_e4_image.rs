@@ -221,8 +221,10 @@ fn a_view_that_is_blocked_from_the_start_does_not_pass_as_a_lost_edge() {
     cfg.render_occlusion_window = Some((0.0, 2.5));
     let (success, reasons) = progress(&cfg);
     assert!(!success);
-    let [progress] = &reasons[..] else {
+    let [cross_track, yaw, progress] = &reasons[..] else {
         panic!("{reasons:?}")
     };
+    assert!(cross_track.starts_with("cross_track_before_event_mm not measured"));
+    assert!(yaw.starts_with("yaw_before_event_deg not measured"));
     assert!(progress.starts_with("final_progress_frac"), "{progress}");
 }

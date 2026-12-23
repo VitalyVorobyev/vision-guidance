@@ -820,6 +820,27 @@ function GoalCard({ run }: { run: RunResponse }) {
                     pass={within(lastStep?.error.pose_pos_mm, gates.finalPosMm)}
                   />
                 )}
+                {gates.crossTrackBeforeEventMm != null && (
+                  <GateRow
+                    label="Cross-track before the loss"
+                    measured={sum.cross_track_before_event_mm}
+                    limit={gates.crossTrackBeforeEventMm}
+                    unit="mm"
+                    pass={within(sum.cross_track_before_event_mm, gates.crossTrackBeforeEventMm)}
+                  />
+                )}
+                {gates.yawBeforeEventDeg != null && (
+                  <GateRow
+                    label="Yaw before the loss"
+                    measured={sum.yaw_before_event_deg}
+                    limit={gates.yawBeforeEventDeg}
+                    unit="°"
+                    pass={within(sum.yaw_before_event_deg, gates.yawBeforeEventDeg)}
+                  />
+                )}
+                {sum.stop_travel_mm != null && (
+                  <GateRow label="Way after the loss" measured={sum.stop_travel_mm} unit="mm" pass={null} />
+                )}
                 <GateRow
                   label="Coverage"
                   measured={sum.tracking_coverage_pct}

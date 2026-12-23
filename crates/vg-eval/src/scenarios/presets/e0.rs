@@ -99,6 +99,9 @@ pub(crate) fn lost_observation_stop() -> ScenarioConfig {
             ControllerMode::ContourClosedLoop,
             AcceptanceGate {
                 expect_stopped: Some(StopCause::ObservationLost),
+                // As `line_follow_disturbance`, the same task without the event.
+                max_cross_track_before_event_mm: Some(1.6),
+                max_yaw_before_event_deg: Some(1.5),
                 ..AcceptanceGate::NONE
             },
         )
