@@ -100,6 +100,8 @@ fn tier_c_calibrated_stereo_recovers_elevated_tilted_part_where_mono_fails() {
         stereo_ext: None,
         world_se3_table,
         uncertainty: CalibrationUncertainty::default(),
+        calibration_covariance: None,
+        robot_uncertainty: None,
         laser_plane: None,
         version: "q9-tier-c".to_owned(),
     });

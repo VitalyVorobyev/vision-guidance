@@ -714,6 +714,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test".to_owned(),
         });
@@ -785,6 +787,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test".to_owned(),
         });

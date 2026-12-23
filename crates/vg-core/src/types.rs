@@ -1,6 +1,7 @@
 //! Shared domain contracts: fidelity tiers, calibration isolation newtypes,
 //! observation envelopes, controller commands, task errors, and experiment logs.
 
+use crate::calibration_covariance::{CalibrationCovariance, RobotUncertainty};
 use etendue_core::calibration::CameraParams;
 use nalgebra::{Isometry3, Matrix6, Point2};
 use serde::{Deserialize, Serialize};
@@ -563,6 +564,13 @@ pub struct CalibrationSet {
     /// Calibration uncertainty priors (noise floor, hand-eye SE(3) sigma).
     #[serde(default)]
     pub uncertainty: CalibrationUncertainty,
+    /// Covariance of the constant calibration errors with all correlations; `None` when not
+    /// known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_covariance: Option<CalibrationCovariance>,
+    /// Errors of the robot itself; `None` when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub robot_uncertainty: Option<RobotUncertainty>,
     /// Calibrated eye-in-hand laser light sheet (`n · X_cam + offset_m = 0`); `None` for a cell
     /// without a calibrated laser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1335,6 +1343,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test-v1".to_owned(),
         };

@@ -550,6 +550,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: None,
             version: "test".to_owned(),
         });
