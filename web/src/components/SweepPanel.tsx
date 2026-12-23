@@ -183,6 +183,7 @@ export function SweepPanel() {
                 label="Error vs Observation Transport Delay"
                 xLabel="Delay (ms)"
                 yLabel="RMS error"
+                variant="fluid"
                 height={210}
               />
             </div>

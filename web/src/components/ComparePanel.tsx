@@ -349,6 +349,7 @@ export function ComparePanel() {
               label={pose ? "Position Error Over Simulated Time" : "Absolute Cross-Track Error Over Simulated Time"}
               xLabel="Simulated time (s)"
               yLabel={pose ? "position error (mm)" : "|cross_track| (mm)"}
+              variant="fluid"
               height={240}
             />
           </div>
