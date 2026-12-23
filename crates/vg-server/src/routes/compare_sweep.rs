@@ -20,13 +20,39 @@ pub(crate) async fn compare_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<CompareRequest>,
 ) -> Result<Json<CompareResponse>, ApiError> {
+    let (base_cfg, cand_cfg) = compared_configs(&req)?;
     let cell_of = |run: &Option<RunRequest>| run.as_ref().and_then(|r| r.cell.clone());
     let named = req.preset.is_none();
     let base_cell = cell_of(&req.baseline)
         .filter(|_| named)
         .or_else(|| req.cell.clone());
     let cand_cell = cell_of(&req.candidate).filter(|_| named).or(req.cell);
-    let (base_cfg, cand_cfg) = match req.preset.as_deref() {
+    let base_cell = state.cell(base_cell).await?;
+    let cand_cell = state.cell(cand_cell).await?;
+    let base_cfg = fit_to_tool(&base_cell.cell, base_cfg);
+    let cand_cfg = fit_to_tool(&cand_cell.cell, cand_cfg);
+    let jobs = state.jobs.clone();
+    let resp = jobs
+        .run(move |cancel| -> Result<CompareResponse, ApiError> {
+            // Neither run starts if one of them is refused.
+            check_config(&state, &base_cell.cell, &base_cfg)?;
+            check_config(&state, &cand_cell.cell, &cand_cfg)?;
+            let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg, cancel)?;
+            let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg, cancel)?;
+            let comparison = compare_logs(&baseline.log, &candidate.log);
+            Ok(CompareResponse {
+                baseline,
+                candidate,
+                comparison,
+            })
+        })
+        .await?;
+    Ok(Json(resp))
+}
+
+/// The baseline and the candidate, before they are fitted to their cells.
+fn compared_configs(req: &CompareRequest) -> Result<(ScenarioConfig, ScenarioConfig), ApiError> {
+    Ok(match req.preset.as_deref() {
         Some("e4_feedback_vs_open") => (
             ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline),
             ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow),
@@ -102,29 +128,7 @@ pub(crate) async fn compare_handler(
                 .ok_or_else(|| ApiError::bad_request("missing candidate config or preset"))?;
             (build_config_from_request(b)?, build_config_from_request(c)?)
         }
-    };
-
-    let base_cell = state.cell(base_cell).await?;
-    let cand_cell = state.cell(cand_cell).await?;
-    let base_cfg = fit_to_tool(&base_cell.cell, base_cfg);
-    let cand_cfg = fit_to_tool(&cand_cell.cell, cand_cfg);
-    let jobs = state.jobs.clone();
-    let resp = jobs
-        .run(move |cancel| -> Result<CompareResponse, ApiError> {
-            // Neither run starts if one of them is refused.
-            check_config(&state, &base_cell.cell, &base_cfg)?;
-            check_config(&state, &cand_cell.cell, &cand_cfg)?;
-            let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg, cancel)?;
-            let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg, cancel)?;
-            let comparison = compare_logs(&baseline.log, &candidate.log);
-            Ok(CompareResponse {
-                baseline,
-                candidate,
-                comparison,
-            })
-        })
-        .await?;
-    Ok(Json(resp))
+    })
 }
 
 pub(crate) async fn sweep_handler(
@@ -134,12 +138,7 @@ pub(crate) async fn sweep_handler(
     state
         .cells
         .require_built_in(req.cell.as_ref(), "The latency sweep")?;
-    let id = ScenarioId::from_slug(&req.scenario)
-        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
-    let mut cfg = ScenarioConfig::preset(id);
-    if let Some(seed) = req.seed {
-        cfg.seed = seed;
-    }
+    let cfg = swept_config(&req)?;
     let delays = if req.delays_ms.is_empty() {
         vec![0.0, 20.0, 40.0, 80.0, 120.0]
     } else {
@@ -160,4 +159,39 @@ pub(crate) async fn sweep_handler(
         .run(move |cancel| run_sweep_with(&cfg, &delays, cancel).map_err(ApiError::internal))
         .await?;
     Ok(Json(points))
+}
+
+fn swept_config(req: &SweepRequest) -> Result<ScenarioConfig, ApiError> {
+    let id = ScenarioId::from_slug(&req.scenario)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
+    let mut cfg = ScenarioConfig::preset(id);
+    if let Some(seed) = req.seed {
+        cfg.seed = seed;
+    }
+    Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vg_eval::list_scenarios;
+
+    /// The page names a scenario and nothing else, so both start from the scenario as it is.
+    #[test]
+    fn a_comparison_and_a_sweep_of_a_scenario_start_from_its_preset() {
+        let json = |cfg: &ScenarioConfig| serde_json::to_value(cfg).unwrap();
+        for d in list_scenarios() {
+            let preset = json(&ScenarioConfig::preset(d.id));
+            let run = serde_json::json!({ "scenario": d.slug });
+            let compare = serde_json::json!({ "baseline": run, "candidate": run });
+            let sides = compared_configs(&serde_json::from_value(compare).unwrap());
+            let (baseline, candidate) = sides.ok().unwrap();
+            assert_eq!(json(&baseline), preset, "{}", d.slug);
+            assert_eq!(json(&candidate), preset, "{}", d.slug);
+
+            let sweep = serde_json::json!({ "scenario": d.slug, "delays_ms": [0.0] });
+            let swept = swept_config(&serde_json::from_value(sweep).unwrap());
+            assert_eq!(json(&swept.ok().unwrap()), preset, "{}", d.slug);
+        }
+    }
 }
