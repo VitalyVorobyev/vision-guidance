@@ -150,6 +150,31 @@ fn a_replay_of_frames_without_an_edge_has_no_cross_track_error() {
     }
 }
 
+/// A replay manifest is checked like a scenario file: outside its range the limit of the coverage
+/// can never fail, or never pass.
+#[test]
+fn a_replay_refuses_a_coverage_limit_outside_its_range() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/datasets/e4_tier_c_cycles/manifest.json");
+    let raw = std::fs::read_to_string(source).unwrap();
+    for limit in [-5.0, 500.0] {
+        let mut manifest: ReplayDatasetManifest = serde_json::from_str(&raw).unwrap();
+        manifest.gate.min_tracking_coverage_pct = Some(limit);
+        let path = std::env::temp_dir().join(format!(
+            "vg_replay_limit_{limit}_{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let err = run_replay_dataset(vg_sim::Cell::built_in(), &path)
+            .expect_err("a limit outside its range");
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            err.to_string().contains("gate.min_tracking_coverage_pct"),
+            "{err}"
+        );
+    }
+}
+
 /// The camera path of a replay is given, so its error can be small although the tracker saw
 /// nothing. Too few tracked frames fail every replay, unless its manifest sets another limit.
 #[test]

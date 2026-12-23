@@ -32,6 +32,7 @@ pub use config::{
 pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
+pub(crate) use validate::gate_errors;
 
 /// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).
 pub(crate) fn fmt_num(v: f64) -> String {
