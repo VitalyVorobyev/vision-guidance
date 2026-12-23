@@ -28,6 +28,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H105 | The robot moves again after a hold when an image without the edge arrives (long prediction, slow camera). | control | ✱ | [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296) |
 | H106 | The preset with a hidden joint error passes wherever the tool is. | eval |  | [#297](https://github.com/VitalyVorobyev/vision-guidance/issues/297) |
 | H108 | The edge tracker loses a moving edge with a longer lens, because its search window is fixed in pixels. | perception | ✱ | [#300](https://github.com/VitalyVorobyev/vision-guidance/issues/300) |
+| H111 | A log does not say which content its files had, nor which program wrote it. | core |  | [#305](https://github.com/VitalyVorobyev/vision-guidance/issues/305) |
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
@@ -51,16 +52,12 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
 | H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
-| H101 | The Studio shows runs that its button cannot repeat, and settings that have no effect. | web |  | [#282](https://github.com/VitalyVorobyev/vision-guidance/issues/282) |
 | F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |
-| H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
 | F54 | Replace the closed list of scenarios by a task type ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), step 3). An ABB IRB 1200 [runs](dev/results/other-robots.md) with the cameras of the UR5e cell; with cameras of its own 26 of 52 presets pass. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
-| F73 | Move a laser panel to its place when the cell changes. | web |  | [#280](https://github.com/VitalyVorobyev/vision-guidance/issues/280) |
-| F71 | Open a saved run in its own cell. | web |  | [#268](https://github.com/VitalyVorobyev/vision-guidance/issues/268) |
-| C40 | Content-Security-Policy for the Studio. | server |  | [#269](https://github.com/VitalyVorobyev/vision-guidance/issues/269) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
+| H109 | Saved scenarios of two browser tabs overwrite each other. | web |  | [#301](https://github.com/VitalyVorobyev/vision-guidance/issues/301) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
 | F56 | Import a part from the Studio. | web |  | [#196](https://github.com/VitalyVorobyev/vision-guidance/issues/196) |
 | F57 | Sweeps, trials and export for any scenario. | server |  | [#197](https://github.com/VitalyVorobyev/vision-guidance/issues/197) |
