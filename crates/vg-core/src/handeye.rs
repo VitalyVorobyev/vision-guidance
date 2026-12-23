@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::calibration_covariance::{
     CalibrationCovariance, MIN_ROBOT_VIEWS, Observer, POSE_AXES, RobotUncertainty,
-    flange_from_corrections, flange_from_sigmas, lens_parameters,
+    camera_parameters, flange_from_corrections, flange_from_sigmas, lens_parameters,
 };
 use crate::error::{CoreError, Result};
 use crate::frames::m_to_mm;
@@ -288,6 +288,8 @@ impl HandEyeCalibration {
     ///
     /// # Errors
     /// No covariance, an unknown camera, a role twice, or a role off the robot.
+    /// [`CoreError::MissingUncertainty`] names the camera parameters that the export neither
+    /// gives an uncertainty nor lists as held fixed.
     pub fn cell_covariance(&self, roles: &[(usize, Observer)]) -> Result<CalibrationCovariance> {
         let cov = self
             .covariance
@@ -310,6 +312,7 @@ impl HandEyeCalibration {
         let mut labels: Vec<String> = Vec::new();
         let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
         let mut held: Vec<String> = Vec::new();
+        let mut expected: Vec<String> = Vec::new();
 
         for &(cam, observer) in roles {
             let (Some(params), Some(cam_se3_rig)) =
@@ -322,6 +325,7 @@ impl HandEyeCalibration {
                     "a hand-eye calibration has no external camera".to_owned(),
                 ));
             }
+            expected.extend(camera_parameters(observer, params)?);
             let role = observer.camera_label();
             let rig = format!("cam{cam}.cam_se3_rig");
             let defines_rig = cam == 0 && *cam_se3_rig == Isometry3::identity();
@@ -366,6 +370,10 @@ impl HandEyeCalibration {
                     held.push(label);
                 }
             }
+        }
+        expected.retain(|p| !labels.contains(p) && !held.contains(p));
+        if !expected.is_empty() {
+            return Err(CoreError::MissingUncertainty(expected));
         }
         let board = POSE_AXES.map(|a| format!("board.pose.{a}"));
         if let Some(columns) = pose("base_se3_target") {
@@ -708,6 +716,32 @@ mod tests {
                 .count()
         };
         assert_eq!((of(0), of(1)), (0, 6));
+    }
+
+    /// The export of DS8 lists `k3` as held fixed. Without that line, or without the row of a
+    /// parameter, nobody knows what the parameter's uncertainty is.
+    #[test]
+    fn a_parameter_that_the_export_does_not_mention_is_an_error() {
+        let missing = |edit: &dyn Fn(&mut ParameterCovariance)| {
+            let mut h = ds8();
+            edit(h.covariance.as_mut().unwrap());
+            match h.cell_covariance(&[(1, Observer::WristCamera)]) {
+                Err(CoreError::MissingUncertainty(names)) => names,
+                other => panic!("{other:?}"),
+            }
+        };
+        let k3 = missing(&|c| c.fixed.retain(|f| f != "cam1.k3"));
+        assert_eq!(k3, ["wrist_camera.k3"]);
+        let unnamed = |name: &'static str| {
+            missing(&move |c| {
+                for l in c.labels.iter_mut().filter(|l| *l == name) {
+                    l.push('?');
+                }
+            })
+        };
+        assert_eq!(unnamed("cam1.p2"), ["wrist_camera.p2"]);
+        // One axis of the rig pose is part of all six axes of the camera on the robot.
+        assert_eq!(unnamed("cam1.cam_se3_rig.ry").len(), 6);
     }
 
     #[test]
