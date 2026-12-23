@@ -8,12 +8,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use nalgebra::{Isometry3, Matrix3, Point2, Point3, Vector3, Vector6};
+use nalgebra::{Isometry3, Matrix3, Matrix6, Point2, Point3, Vector3, Vector6};
 use serde::{Deserialize, Serialize};
 use vg_core::bridge::CalibCameraModel;
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, CalibrationSet, CoreError, HandEyeCalibration,
-    ObservationStatus, m_to_mm, mm_to_m, perturb_right,
+    AssumedCalibration, CalibrationBridge, CalibrationSet, CoreError, FlangeBasis,
+    HandEyeCalibration, ObservationStatus, Observer, RobotError, RobotUncertainty, m_to_mm,
+    mm_to_m, perturb_right,
 };
 use vg_eval::load_gray_png;
 use vg_perception::{LocalTrackerConfig, track_local_edge, triangulate_pixel_pair};
@@ -30,6 +31,10 @@ const WINDOW_SHARE: f64 = 0.35;
 
 /// A tracked point this far from the reference line is not on the side (px).
 pub const GROSS_ERROR_PX: f64 = 2.0;
+
+/// Parameters this evaluation takes as exact when the calibration held them fixed, although
+/// their uncertainty is not known. The report repeats those it used.
+const ACCEPTED_EXACT: [&str; 1] = ["wrist_camera.k3"];
 
 /// Pixel noise given to the triangulation. It only scales that function's covariance, which
 /// this study does not use.
@@ -151,6 +156,14 @@ pub struct RealRobotReport {
     /// Diagnostic, added after the first run: the same with only the measurement and the
     /// robot-pose terms of the joint prediction, i.e. as if the calibration were exact.
     pub nees_robot_only: f64,
+    /// Diagnostic, added after the first run: `nees_joint` with the robot's error as the second
+    /// moment of the corrections the calibration made, instead of its stated sigmas. `None`
+    /// with too few views for a matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nees_robot_corrections: Option<f64>,
+    /// Parameters the covariances take as exact although the calibration only held them fixed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditional_on: Vec<String>,
     /// The gates, in order.
     pub gates: Vec<RealGate>,
 }
@@ -248,6 +261,8 @@ struct Tracked {
     var_marginal: f64,
     var_joint: f64,
     var_robot_only: f64,
+    /// `var_joint` with the robot's covariance from its corrections; NaN without one.
+    var_corrections: f64,
 }
 
 /// Mean grey level at the centres of the squares with an even and an odd index sum.
@@ -279,6 +294,8 @@ fn squares(board: &Board) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 struct ImageRun<'a> {
     cal: &'a HandEyeCalibration,
+    /// Covariance of the robot pose from its corrections.
+    robot_corrections: Option<Matrix6<f64>>,
     assumed: AssumedCalibration,
     cam: usize,
     reported: Isometry3<f64>,
@@ -334,7 +351,9 @@ impl ImageRun<'_> {
                 side.b_mm,
             ))
         };
-        let mut var_robot_only = cov.measurement_sigma_lat_mm.powi(2);
+        let var_measurement = cov.measurement_sigma_lat_mm.powi(2);
+        let mut var_robot_only = var_measurement;
+        let mut by_robot = Vector6::zeros();
         if let Some((rot, trans)) = self.cal.robot_sigma {
             for axis in 0..6 {
                 let sigma = if axis < 3 { rot } else { trans };
@@ -343,6 +362,7 @@ impl ImageRun<'_> {
                 let hi = lateral(self.cal, &perturb_right(&self.reported, &d))?;
                 let lo = lateral(self.cal, &perturb_right(&self.reported, &-d))?;
                 var_robot_only += ((hi - lo) / 0.02).powi(2);
+                by_robot[axis] = (hi - lo) / (0.02 * sigma);
             }
         }
         let var_calibration = self.cal.propagate(|c| lateral(c, &self.reported))?;
@@ -353,6 +373,9 @@ impl ImageRun<'_> {
             var_marginal: cov.var_lat_mm2,
             var_joint: var_robot_only + var_calibration,
             var_robot_only,
+            var_corrections: self.robot_corrections.map_or(f64::NAN, |r| {
+                var_measurement + var_calibration + (by_robot.transpose() * r * by_robot)[0]
+            }),
         }))
     }
 }
@@ -363,6 +386,7 @@ struct ImageOutcome {
     nees_marginal_sum: f64,
     nees_joint_sum: f64,
     nees_robot_only_sum: f64,
+    nees_corrections_sum: f64,
 }
 
 fn run_image(
@@ -391,8 +415,17 @@ fn run_image(
         .get(view.calibration_view)
         .context("no corrected robot pose for the view")?;
     let eih = cal.camera(cam, camera.resolution);
+    let robot = cal.robot_uncertainty()?;
+    let robot_corrections = match robot.as_ref().and_then(RobotUncertainty::systematic) {
+        Some(RobotError::Flange {
+            matrix,
+            basis: FlangeBasis::Corrections { .. },
+        }) => Some(Matrix6::from_fn(|i, j| matrix[i][j])),
+        _ => None,
+    };
     let run = ImageRun {
         cal,
+        robot_corrections,
         assumed: AssumedCalibration::new(CalibrationSet {
             external: eih.clone(),
             eye_in_hand: eih,
@@ -456,6 +489,7 @@ fn run_image(
         nees_marginal_sum: nees_marginal.iter().sum(),
         nees_joint_sum: nees_joint.iter().sum(),
         nees_robot_only_sum: col(|t| t.world_mm.powi(2) / t.var_robot_only).iter().sum(),
+        nees_corrections_sum: col(|t| t.world_mm.powi(2) / t.var_corrections).iter().sum(),
         result: RealImageResult {
             file: frame.file.clone(),
             sides: chain_px.len(),
@@ -645,6 +679,20 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         "views.json names a camera the calibration does not have"
     );
 
+    let mut conditional_on = Vec::new();
+    for camera in &manifest.cameras {
+        let c = cal.cell_covariance(&[(camera.calibration_camera, Observer::WristCamera)])?;
+        for name in c.conditional_on() {
+            ensure!(
+                ACCEPTED_EXACT.contains(&name.as_str()),
+                "the calibration held {name} fixed, so its uncertainty is not known"
+            );
+            if !conditional_on.contains(name) {
+                conditional_on.push(name.clone());
+            }
+        }
+    }
+
     let jobs: Vec<(&View, &Camera, &Frame)> = manifest
         .views
         .iter()
@@ -683,6 +731,7 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
     let nees_marginal = outcomes.iter().map(|o| o.nees_marginal_sum).sum::<f64>() / valid;
     let nees_joint = outcomes.iter().map(|o| o.nees_joint_sum).sum::<f64>() / valid;
     let nees_robot_only = outcomes.iter().map(|o| o.nees_robot_only_sum).sum::<f64>() / valid;
+    let nees_corrections = outcomes.iter().map(|o| o.nees_corrections_sum).sum::<f64>() / valid;
     let images: Vec<RealImageResult> = outcomes.into_iter().map(|o| o.result).collect();
     let stereo = run_stereo(&manifest, &cal)?;
     Ok(RealRobotReport {
@@ -695,6 +744,8 @@ pub fn run_real_robot_eval(dir: &Path) -> Result<RealRobotReport> {
         nees_marginal,
         nees_joint,
         nees_robot_only,
+        nees_robot_corrections: nees_corrections.is_finite().then_some(nees_corrections),
+        conditional_on,
     })
 }
 
@@ -748,6 +799,13 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
          {GROSS_ERROR_PX} px off; NEES with an exact calibration and only the robot's error {:.3}",
         r.nees_robot_only
     );
+    if let Some(nees) = r.nees_robot_corrections {
+        let _ = write!(
+            s,
+            "; joint NEES with the robot's error from its corrections instead of its stated \
+             sigmas {nees:.3}"
+        );
+    }
     if let Some(st) = &r.stereo {
         let _ = write!(
             s,
@@ -756,6 +814,14 @@ pub fn format_real_robot_markdown(r: &RealRobotReport) -> String {
         );
     }
     s.push_str(".\n");
+    if !r.conditional_on.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nEvery sigma and NEES is conditional on {}: the calibration held it fixed and \
+             states no uncertainty.",
+            r.conditional_on.join(", ")
+        );
+    }
     s
 }
 

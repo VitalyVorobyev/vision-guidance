@@ -43,10 +43,12 @@ These explain the result; they do not change a gate.
 
 - **The tracker can report a wrong edge as valid.** In two `kuka_1` images 284 of 1,728 sides are more than 2 px off, with full support and a residual below 0.45 px. The reported pose is off by about 4.3 px *along* the edge there. That pushes the 14 mm window past the corner of the 20 mm square, the last station finds the neighbouring side, and the fitted curve bends towards it. With a ±5 mm window the error disappears: 0 gross errors, largest image 0.300 px. Nothing in the tracker's output shows that the window crossed a corner (`F50`).
 - **Where DS8's cautious prediction comes from.** With an exact calibration and only the robot's stated error (1.7 mrad, 2.2 mm) the NEES is 0.515 on DS8 and 0.920 on `kuka_1`. The rest is the calibration covariance, which `calibration-rs` had scaled up by 53 for scatter between views (`F51`).
+- **The robot's error has a direction** (2026-12-23, one run on all images). The export holds one correction per view: 33 for DS8, 30 for `kuka_1`. Their second moment replaces the two stated sigmas and shows what these hide: on DS8 the rotation error is 2.4 mrad about the gripper's x axis and 0.8 mrad about z, and rotation about x and shift along y have a correlation of 0.72. The joint NEES changes from 0.161 to 0.189 on DS8 and from 0.816 to 0.901 on `kuka_1`. The corrections come from the same views, so this is a consistency check, not a proof. The gate R5 keeps the stated sigmas.
+- **Every sigma and NEES here is conditional on `k3`.** Both calibrations held it fixed at 0, so its uncertainty is not known. The report repeats this.
 
 ## Committed subset
 
-`vg-cli real-eval` without arguments evaluates `assets/real/ds8` (8 poses, 15 images, 7 pairs): A 0.148 px, B 1.187 px / 1.606 mm (medians), grid 2.496 mm, NEES 0.0028 and 0.099. The same gates pass and fail. `crates/vg-studies/tests/real_robot.rs` checks these numbers in CI.
+`vg-cli real-eval` without arguments evaluates `assets/real/ds8` (8 poses, 15 images, 7 pairs): A 0.148 px, B 1.187 px / 1.606 mm (medians), grid 2.496 mm, NEES 0.0028 and 0.099, or 0.116 with the robot's corrections. The same gates pass and fail. `crates/vg-studies/tests/real_robot.rs` checks these numbers in CI.
 
 ## Limits
 
