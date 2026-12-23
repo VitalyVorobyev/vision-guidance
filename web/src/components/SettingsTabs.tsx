@@ -133,7 +133,18 @@ interface Range {
   readout: (v: number) => string;
 }
 
-function RangeSlider({ range, value, onChange }: { range: Range; value: number | null; onChange: (v: number) => void }) {
+function RangeSlider({
+  range,
+  value,
+  own,
+  onChange,
+}: {
+  range: Range;
+  value: number | null;
+  /** The scenario's value. It can lie outside the usual range, and the way back to it stays open. */
+  own: number | null | undefined;
+  onChange: (v: number) => void;
+}) {
   const ignored = useGuidanceStore((s) => s.activeCustomConfig != null);
   const { label, min, max, step, readout } = range;
   return (
@@ -142,9 +153,8 @@ function RangeSlider({ range, value, onChange }: { range: Range; value: number |
         aria-label={label}
         disabled={ignored}
         value={value ?? 0}
-        // The scenario may have a value outside the usual range.
-        min={Math.min(min, value ?? min)}
-        max={Math.max(max, value ?? max)}
+        min={Math.min(min, own ?? min, value ?? min)}
+        max={Math.max(max, own ?? max, value ?? max)}
         step={step}
         readout={value == null ? "of the scenario" : readout(value)}
         onValueChange={onChange}
@@ -154,17 +164,19 @@ function RangeSlider({ range, value, onChange }: { range: Range; value: number |
 }
 
 function SliderSetting({ name, ...range }: Range & { name: NumberKey }) {
+  const own = useOwn()?.[name];
   const value = useSetting(name);
   const changeSettings = useGuidanceStore((s) => s.changeSettings);
   return (
     <div>
-      <RangeSlider range={range} value={value} onChange={(v) => changeSettings({ [name]: v })} />
+      <RangeSlider range={range} value={value} own={own} onChange={(v) => changeSettings({ [name]: v })} />
       <ChangedMark name={name} />
     </div>
   );
 }
 
 function PartPoseSettings() {
+  const own = useOwn()?.part_tilt_deg;
   const tilt = useSetting("part_tilt_deg");
   const changeSettings = useGuidanceStore((s) => s.changeSettings);
   const range = { min: -15, max: 15, step: 1, readout: (v: number) => `${v.toFixed(0)}°` };
@@ -182,12 +194,14 @@ function PartPoseSettings() {
       <RangeSlider
         range={{ label: "Part roll (°)", ...range }}
         value={tilt && roll}
+        own={own?.[0]}
         onChange={(v) => changeSettings({ part_tilt_deg: [v, pitch] })}
       />
       <div>
         <RangeSlider
           range={{ label: "Part pitch (°)", ...range }}
           value={tilt && pitch}
+          own={own?.[1]}
           onChange={(v) => changeSettings({ part_tilt_deg: [roll, v] })}
         />
         <ChangedMark name="part_tilt_deg" />
