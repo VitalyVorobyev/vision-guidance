@@ -4,7 +4,19 @@ A cell file describes a robot cell as the guidance system knows it: the robot, t
 
 The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
 
-`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first prints one line with the values of the file that this run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`. The Studio uses the built-in cell.
+`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first prints one line with the values of the file that this run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`.
+
+## In the Studio
+
+The button *Cell* in the header lists the cells of one folder. A run, a live run, a comparison, the preview in the Editor and the 3D view then use the chosen cell. The parameter sweeps, the Monte Carlo trials and the studies of the Vision Lab always use the built-in cell, and say so.
+
+`vg-server --cell-dir <folder>` names the folder; without the option it is the `assets` that come with the program. It is laid out like `assets`: cell files in `cells/`, and the robots they name anywhere else in it. A manifest, a URDF or a mesh outside the folder is refused. Whoever can open the page can read parts of what lies in the folder, so do not name your home folder.
+
+- The list shows every problem of a file, and *Read the cell folder again* reads the files after a correction.
+- A run uses the content that was checked, and its log has the hash of that content. If you change a file, the page offers the new version. Until you take it, runs still use the old content under its old hash, as long as the server has it. After a restart the server no longer has it and refuses the run.
+- The link meshes are not part of the hash, because they change only the picture. A robot without meshes is drawn as a simplified arm, and so is one with a mesh that the server does not pass on. A mesh must be a glTF binary file (`.glb`) of at most 64 MB that holds all its data and refers to no other file or address.
+- A URDF has at most 256 links and 64 elements inside each other.
+- Large images need memory: one run took 1.0 GB with images of 3200 × 2400 pixels and 1.65 GB with 4096 × 3072 (measured). The server does not limit how many runs it computes at the same time.
 
 ## Rules
 

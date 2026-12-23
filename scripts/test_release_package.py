@@ -1,6 +1,7 @@
 """Tests of `release_package.py`: tag check, release text and archives."""
 
 import hashlib
+import json
 import subprocess
 import tarfile
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import release_package as rp
 
+ROBOT_FILES = ["robot.json", "arm.urdf", "LICENSE"]
 CHANGELOG = """# Changelog
 
 ## [Unreleased]
@@ -118,9 +120,9 @@ class Assets(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root, self.out = Path(tmp.name, "repo"), Path(tmp.name, "out")
-        for pattern in [p for group in rp.GROUPS.values() for p in group]:
+        for pattern in [p for group in rp.GROUPS.values() for p in group if p != "cells/*.json"]:
             self.write(pattern.replace("**", "a").replace("*", "file"), "{}")
-        self.write("robots/ur5e/robot.json", '{"visuals": [{"mesh": "meshes/link.glb"}]}')
+        self.cell(rp.BUILT_IN_CELL, "ur5e")
         subprocess.run(["git", "init", "-q", self.root], check=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
@@ -129,20 +131,71 @@ class Assets(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
+    def cell(self, name: str, robot: str) -> None:
+        manifest = {"manifest": f"../robots/{robot}/robot.json"}
+        self.write(f"cells/{name}", json.dumps({"scene": {"robots": [manifest]}}))
+        described = {"urdf": "arm.urdf", "visuals": [{"mesh": "meshes/link.glb"}]}
+        self.write(f"robots/{robot}/robot.json", json.dumps(described))
+        self.write(f"robots/{robot}/arm.urdf", "<robot/>")
+        self.write(f"robots/{robot}/LICENSE", "terms")
+
+    def pack(self) -> set[str]:
+        notice = "`assets/robots/ur5e` and `assets/robots/other`"
+        rp.copy_assets(self.root, self.out, notice)
+        assets = self.out / "assets"
+        return {f.relative_to(assets).as_posix() for f in assets.rglob("*") if f.is_file()}
+
+    def test_every_cell_is_packed_with_its_robot(self) -> None:
+        self.write("robots/ur5e/meshes/link.glb", "mesh")
+        self.cell("other.json", "other")
+        self.write("robots/other/meshes/link.glb", "not in git")
+        self.cell("local.json", "unlicensed")
+        subprocess.run(["git", "add", "assets/*/other*"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "rm", "-q", "--cached", "assets/robots/other/meshes/link.glb"],
+            cwd=self.root,
+            check=True,
+        )
+        packed = self.pack()
+        for file in ["cells/other.json", *(f"robots/other/{f}" for f in ROBOT_FILES)]:
+            self.assertIn(file, packed)
+        self.assertNotIn("robots/other/meshes/link.glb", packed)
+        self.assertNotIn("cells/local.json", packed, "not in git")
+
+    def test_a_robot_without_a_licence_or_a_word_about_it_is_an_error(self) -> None:
+        self.write("robots/ur5e/meshes/link.glb", "mesh")
+        with self.assertRaisesRegex(rp.ReleaseError, "does not name `assets/robots/ur5e`"):
+            rp.copy_assets(self.root, self.out, "nothing about it")
+        subprocess.run(
+            ["git", "rm", "-q", "--cached", "assets/robots/ur5e/LICENSE"], cwd=self.root, check=True
+        )
+        with self.assertRaisesRegex(rp.ReleaseError, "ur5e/LICENSE is not in git"):
+            self.pack()
+
+    def test_the_cells_of_this_repository_can_be_packed(self) -> None:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "assets"], cwd=rp.ROOT, capture_output=True, check=True
+        )
+        tracked = {rp.ROOT / f for f in listed.stdout.decode().split("\0") if f}
+        built_in = rp.ROOT / "assets/cells" / rp.BUILT_IN_CELL
+        self.assertIn(built_in, tracked)
+        notice = (rp.TEXTS / "data.md").read_text("utf-8")
+        # The meshes of the built-in cell are not in git, so they may be missing here.
+        rp.robot_files(rp.ROOT, tracked - {built_in}, notice)
+
     def test_only_tracked_files_and_the_built_meshes_are_packed(self) -> None:
         self.write("robots/ur5e/meshes/link.glb", "mesh")
         self.write("robots/ur5e/meshes/other.glb", "not in robot.json")
         self.write("priors/local.json", "not in git")
         self.write("priors/learned/l1_clutter/a/local.json", "not in git")
-        rp.copy_assets(self.root, self.out)
-        packed = {f.name for f in self.out.rglob("*") if f.is_file()}
+        packed = {Path(f).name for f in self.pack()}
         self.assertIn("link.glb", packed)
         self.assertIn("file.json", packed)
         self.assertTrue(packed.isdisjoint({"local.json", "other.glb"}))
 
     def test_a_missing_mesh_is_an_error(self) -> None:
         with self.assertRaisesRegex(rp.ReleaseError, "link.glb"):
-            rp.copy_assets(self.root, self.out)
+            self.pack()
 
     def test_no_checkout_holds_the_marker_of_a_package(self) -> None:
         self.assertFalse((rp.ROOT / rp.MARKER).exists())

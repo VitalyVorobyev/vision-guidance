@@ -24,6 +24,8 @@ On Linux it needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
 OPTIONS
 
   --port 9000                  use another port
+  --cell-dir <folder>          offer your own robot cells: the folder holds "cells" and the
+                               robots they name, like the folder "assets"
   --workpiece-dir <folder>     offer your own 3D parts in the Editor
   --help                       all options
 
