@@ -736,7 +736,9 @@ function GoalCard({ run }: { run: ShownRun }) {
         </div>
 
         {!streaming && !ok && meta?.known_failure && (
-          <p className="border-l-2 border-line pl-2 text-[11px] text-fg">{meta.known_failure}</p>
+          <p className="border-l-2 border-line pl-2 text-[11px] text-fg">
+            {run.changes?.length ? meta.known_failure.changed : meta.known_failure.as_is}
+          </p>
         )}
         {!!run.changes?.length && (
           <div className="border-l-2 border-amber-500 pl-2 text-[11px] text-fg">

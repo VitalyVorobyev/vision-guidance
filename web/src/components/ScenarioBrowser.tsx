@@ -59,7 +59,7 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
 
-      {sc.known_failure && <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">{sc.known_failure}</p>}
+      {sc.known_failure && <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">{sc.known_failure.as_is}</p>}
 
       {sc.success_criteria && sc.success_criteria.length > 0 && (
         <section>
