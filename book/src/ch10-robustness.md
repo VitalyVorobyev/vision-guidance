@@ -333,9 +333,10 @@ What the experiment teaches:
 - **Two eyes can check each other, but not everything.** If one camera of the pair is turned up or
   down, its image shifts across the baseline, and the two edges no longer fit together. The
   follower stops when this *pitch check* fails on three image pairs in a row; it notices 0.1°,
-  which moves the tool by more than 1 mm. Where the edge runs across the baseline, the shift slides
-  along the edge and nobody can see it. Then the answer is "not checked", which is not the same as
-  "in order".
+  which moves the tool by more than 1 mm. That takes a curved edge, or a straight
+  one along the baseline. On any other straight edge the shift looks like another height of the
+  part, or slides along the edge, and nobody can see it. Then the answer is "not checked", which is
+  not the same as "in order".
 
 ## In the Studio
 
