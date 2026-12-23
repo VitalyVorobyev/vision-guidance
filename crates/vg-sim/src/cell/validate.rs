@@ -53,10 +53,12 @@ const MAX_SCRATCHES: usize = 1000;
 const MAX_UNDISTORT_ITERS: u64 = 100;
 /// Most entries of any list in the file. Following the frames takes time with their square.
 const MAX_LIST_LEN: usize = 256;
-/// Most elements of a URDF inside each other, and most links. `urdf-rs` reads nested elements by
-/// recursion: without a limit a small file overflows the stack, which ends the whole program.
+/// Most elements of a URDF inside each other, most links, and most elements in all. `urdf-rs`
+/// reads nested elements by recursion: without a limit a small file overflows the stack, which
+/// ends the whole program. It keeps about 150 times the size of a short element in memory.
 const MAX_URDF_DEPTH: usize = 64;
 const MAX_URDF_LINKS: usize = 256;
+const MAX_URDF_ELEMENTS: usize = 10_000;
 
 const UNUSED: &str = "not used by vg-cell/1; remove it";
 const NO_ROLE: &str = "it has no role, so it is not used by vg-cell/1; remove it";
@@ -107,11 +109,12 @@ impl Issues {
 pub(super) fn check_urdf(urdf: &str) -> Checked<()> {
     let mut parser = xml::Parser::new();
     parser.feed_str(urdf);
-    let (mut depth, mut links) = (0_usize, 0_usize);
+    let (mut depth, mut elements, mut links) = (0_usize, 0_usize, 0_usize);
     for event in parser {
         match event {
             Ok(xml::Event::ElementStart(tag)) => {
                 depth += 1;
+                elements += 1;
                 // The links are the children of `<robot>`.
                 links += usize::from(depth == 2 && tag.name == "link");
             }
@@ -120,15 +123,16 @@ pub(super) fn check_urdf(urdf: &str) -> Checked<()> {
             // `urdf-rs` stops here as well, and says why.
             Err(_) => break,
         }
-        if depth > MAX_URDF_DEPTH {
-            let text =
-                format!("the URDF has more than {MAX_URDF_DEPTH} elements inside each other");
-            return Err(super::issue(MANIFEST_FIELD, text));
+        for (number, limit, what) in [
+            (depth, MAX_URDF_DEPTH, "elements inside each other"),
+            (links, MAX_URDF_LINKS, "links"),
+            (elements, MAX_URDF_ELEMENTS, "elements"),
+        ] {
+            if number > limit {
+                let text = format!("the URDF has more than {limit} {what}");
+                return Err(super::issue(MANIFEST_FIELD, text));
+            }
         }
-    }
-    if links > MAX_URDF_LINKS {
-        let text = format!("the URDF must have at most {MAX_URDF_LINKS} links, got {links}");
-        return Err(super::issue(MANIFEST_FIELD, text));
     }
     Ok(())
 }
