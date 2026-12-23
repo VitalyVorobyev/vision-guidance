@@ -32,9 +32,9 @@ use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
-    CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt, NeesScale,
-    ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent,
-    RobotCommand, RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
+    CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt,
+    NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D,
+    RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{ActuatorLimits, ActuatorState, ObservationQueue, TimingPerturbations, Workcell};
@@ -114,6 +114,17 @@ pub(crate) fn apply_joint_bias(q: &[f64], limits: &ActuatorLimits) -> Vec<f64> {
             .map(|(i, &qi)| qi + limits.joint_bias_rad.get(i).copied().unwrap_or(0.0))
             .collect()
     }
+}
+
+/// A robot stated without error must not have a simulated one.
+fn check_exact_robot(
+    assumed: &CalibrationSet,
+    limits: &ActuatorLimits,
+    dof: usize,
+) -> vg_core::Result<()> {
+    assumed.robot_uncertainty.as_ref().map_or(Ok(()), |r| {
+        r.check_exact_against(&apply_joint_bias(&vec![0.0; dof], limits))
+    })
 }
 
 fn interpolate_q_history(
@@ -731,9 +742,11 @@ pub(crate) fn run_loop<M: LoopMode>(
     };
     let cell = k.cell;
     let robot = cell.robot();
-    if let Some(r) = &cell.assumed_calibration().inner().robot_uncertainty {
-        r.check_exact_against(&apply_joint_bias(&vec![0.0; robot.dof()], &k.cfg.actuator))?;
-    }
+    check_exact_robot(
+        cell.assumed_calibration().inner(),
+        &k.cfg.actuator,
+        robot.dof(),
+    )?;
     let mut steps = Vec::with_capacity(k.n_steps);
     for step_idx in 0..k.n_steps {
         let step_wall_start = WallClock::start();
@@ -827,7 +840,30 @@ pub(crate) fn run_loop<M: LoopMode>(
 
 #[cfg(test)]
 mod tests {
+    use vg_core::{RobotError, RobotUncertainty};
+    use vg_sim::CalibrationMismatch;
+
     use super::*;
+
+    /// One simulated joint error is given and the other five joints have none.
+    #[test]
+    fn a_run_refuses_a_joint_error_that_the_cell_states_as_zero() {
+        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let mut assumed = cell.assumed_calibration().inner().clone();
+        let limits = ActuatorLimits {
+            joint_bias_rad: vec![1e-3],
+            ..ActuatorLimits::default()
+        };
+        let mut check = |sigma_rad: Vec<f64>| {
+            let error = RobotError::Joints { sigma_rad };
+            assumed.robot_uncertainty = Some(RobotUncertainty::new(Some(error), None).unwrap());
+            check_exact_robot(&assumed, &limits, 6)
+        };
+        check(vec![1e-3, 0.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
+        assert!(check(vec![0.0; 6]).is_err());
+        assert!(check(vec![1e-3; 7]).is_err());
+        check_exact_robot(cell.assumed_calibration().inner(), &limits, 6).unwrap();
+    }
 
     #[test]
     fn a_frame_from_the_future_is_logged_as_such() {
