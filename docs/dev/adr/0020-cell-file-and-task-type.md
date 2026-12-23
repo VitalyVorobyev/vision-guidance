@@ -30,7 +30,7 @@ The task is not explicit either. `runner_kind` infers it from a scenario ID, fro
    - Every number has a range, because a slip in the unit would otherwise ask for terabytes. A cell can ask for at most 256 MB for the table's texture and 4 GB for the camera rays.
    - Numbers with a unit carry it in their name, except in the `etendue` part. Rotations are quaternions `x, y, z, w`. `etendue` accepts a length within 1e-9 of 1; a cell file may be off by 1e-6 and is then normalised.
 3. **Missing means missing.** A task that needs a role the cell lacks is rejected by validation with the name of the role. Nothing is filled in with a default camera or laser. The format allows more than the simulator can use today, so `Workcell::from_cell` refuses, by name, a valid cell
-   - without a wrist camera, an external camera or a laser plane, which `CalibrationSet` holds in every case;
+   - without a wrist camera or an external camera, which `CalibrationSet` holds in every case;
    - with `null` for an uncertainty that perception computes with, or with different focal or principal point uncertainties for the two cameras, for which `CalibrationSet` has one value;
    - with another value than the built-in cell in a field that nothing reads yet: the robot, home position, arm capsules and pedestal (until step 2), the external camera's position and rotation uncertainty (until step 3), and the laser plane's uncertainty.
 

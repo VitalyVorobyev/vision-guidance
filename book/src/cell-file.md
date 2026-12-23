@@ -1,0 +1,166 @@
+# The cell file
+
+A cell file describes a robot cell as the guidance system knows it: the robot, the table, the cameras, the laser and how well they are calibrated. It is a JSON file of the format `vg-cell/1`. The built-in cell, [`assets/cells/ur5e-bench.json`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/ur5e-bench.json), is a complete example.
+
+The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
+
+A Rust program loads a file with `vg_sim::Cell::load` and simulates it with `vg_sim::Workcell::from_cell`. The Studio and the command line use the built-in cell.
+
+## Rules
+
+- **Nothing is guessed.** An unknown field, a missing value or a value out of range is an error that names the field. Nothing is replaced by a default.
+- **Units** are at the end of a field's name: `_m`, `_mm`, `_px`, `_deg`. The part under `scene` follows the scene format of [`etendue`](https://github.com/VitalyVorobyev/etendue), where lengths are in metres and angles in radians.
+- **A pose** `parent_se3_self` maps points of the item into its parent: `p_parent = rotation · p_self + translation`. The translation is in metres, each coordinate between -10 and 10.
+- **A rotation** is a unit quaternion in the order `x, y, z, w`. Write at least seven decimals. Its length may differ from 1 by up to 1e-6; if it is off by more than 1e-9, it is normalised. `etendue` itself accepts only 1e-9.
+- **Camera frames** have `+Z` along the view, `+X` to the right in the image and `+Y` down.
+- **Ids** are chosen freely, but each is used once. They have letters, digits, `_` and `-`.
+- A list has at most 256 entries.
+
+## Document
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `format` | | Format and version | `"vg-cell/1"` |
+| `calibration_version` | | Label of this calibration. Every run log repeats it | not empty |
+| `table_size_m` | m | Size of the tabletop along X and Y of the table frame, centred on it | 0.05 to 4 |
+| `floor_z_m` | m | Height of the floor in the world | -10 to 10, below the table |
+| `pedestal_size_m` | m | Size of the robot's pedestal along X and Y of the world, centred under the robot | 0.01 to 4 |
+
+## Scene
+
+The world frame is the base of the robot. Items may hang on frames and rigs, but not on a camera or a laser. Other kinds of `etendue` items (`lights`, `ambient`, `targets`, `parts`, `enclosures`), a rig's `layout`, a camera's `optics` and a robot's `reflectance` are not used and therefore refused, and so are cameras and lasers without a role.
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `scene.version` | | Version of the scene format | `1` |
+| `scene.description` | | Text for the reader (optional) | |
+| `scene.frames[].id` | | Name of a frame | |
+| `scene.frames[].parent` | | What it is fixed to | `"world"`, a robot link `"<robot>/<link>"`, a frame or a rig |
+| `scene.frames[].parent_se3_self` | m | Pose in its parent | |
+| `scene.robots[].id` | | Name of the robot | exactly one robot |
+| `scene.robots[].parent` | | | `"world"` |
+| `scene.robots[].parent_se3_self` | m | | no translation, no rotation |
+| `scene.robots[].manifest` | | The robot's `robot.json`, which names its URDF and its tool link | a path relative to the cell file |
+| `scene.robots[].initial_q` | rad, m | Home position of each joint, in the order of the manifest | one value for each joint, within its limits |
+| `scene.rigs[].id` | | Name of a mount that carries sensors | |
+| `scene.rigs[].parent` | | What it is fixed to | as for a frame |
+| `scene.rigs[].parent_se3_self` | m | Pose in its parent | |
+| `scene.cameras[].id` | | Name of the camera | |
+| `scene.cameras[].parent` | | What it is fixed to | as for a frame |
+| `scene.cameras[].parent_se3_self` | m | Pose in its parent, from the hand-eye or extrinsic calibration | the camera must see the centre of the table; a wrist camera from the home position |
+| `scene.cameras[].resolution` | px | Width and height of the image | all cameras together: 14,000,000 pixels |
+| `scene.cameras[].params.projection.type` | | Projection | `"pinhole"` |
+| `scene.cameras[].params.intrinsics.fx` | px | Focal length along the image's X | 10 to 100,000 |
+| `scene.cameras[].params.intrinsics.fy` | px | Focal length along the image's Y | 10 to 100,000 |
+| `scene.cameras[].params.intrinsics.cx` | px | Principal point, X | in the image |
+| `scene.cameras[].params.intrinsics.cy` | px | Principal point, Y | in the image |
+| `scene.cameras[].params.distortion.type` | | Lens distortion | `"brown_conrady5"`, or `"none"` without the fields below |
+| `scene.cameras[].params.distortion.k1` | | Radial coefficient | -100 to 100 |
+| `scene.cameras[].params.distortion.k2` | | Radial coefficient | -100 to 100 |
+| `scene.cameras[].params.distortion.k3` | | Radial coefficient | -100 to 100 |
+| `scene.cameras[].params.distortion.p1` | | Tangential coefficient | -100 to 100 |
+| `scene.cameras[].params.distortion.p2` | | Tangential coefficient | -100 to 100 |
+| `scene.cameras[].params.distortion.iters` | | Most steps when a pixel is undistorted; 0 means 20 | 0 to 100 |
+| `scene.cameras[].params.sensor.type` | | Sensor tilt | `"identity"` (none) |
+| `scene.lasers[].id` | | Name of the laser. A laser in the scene is only drawn; guidance uses `laser_plane` | |
+| `scene.lasers[].parent` | | What it is fixed to | as for a frame |
+| `scene.lasers[].parent_se3_self` | m | Pose in its parent. The light sheet is the laser's own plane `x = 0` | within 0.05 deg and 0.1 mm of `laser_plane` |
+| `scene.lasers[].fan_half_angle` | rad | Half the opening angle of the sheet | between 0 and π/2 |
+| `scene.lasers[].fan_length` | m | How far the sheet reaches | more than 0 |
+| `scene.lasers[].wavelength_nm` | nm | Wavelength | more than 0 |
+| `scene.lasers[].beam_waist_m` | m | Radius of the beam at its waist (1/e²) | more than 0 |
+| `scene.lasers[].waist_distance_m` | m | Distance from the laser to the waist (optional) | |
+| `scene.lasers[].power_w` | W | Optical power (optional) | |
+| `scene.lasers[].camera` | | Camera that images the line (optional) | a camera id |
+
+## Roles
+
+The roles say what guidance uses each item for. A role that is absent means that the cell does not have the item. A camera has at most one role.
+
+| Field | Meaning | Allowed |
+|---|---|---|
+| `roles.robot` | The robot | its id |
+| `roles.table` | The frame at the centre of the work plane | a level frame, `+Z` up, fixed to the world |
+| `roles.wrist_camera` | Camera on the robot (optional) | fixed to the robot's tool link |
+| `roles.external_camera` | Camera beside or above the table (optional) | fixed to the world |
+| `roles.wrist_stereo.left` | Left camera of the pair on the robot (optional) | fixed to the robot's tool link |
+| `roles.wrist_stereo.right` | Right camera of that pair | on the `+X` side of the left one |
+| `roles.external_stereo.left` | Left camera of the fixed pair (optional) | fixed to the world |
+| `roles.external_stereo.right` | Right camera of that pair | on the `+X` side of the left one |
+| `roles.laser` | The laser that is drawn for `laser_plane` (optional) | fixed to the robot's tool link |
+
+## Laser plane
+
+Optional; seam following with the laser needs it. It is the calibrated light sheet of the wrist laser, in the frame of the wrist camera. A point `X` of the sheet satisfies
+
+> `normal · X + offset_m = 0`
+
+The offset is positive, so the normal points from the sheet towards the camera. For a sheet 0.2 m in front of the camera and at right angles to its view, the normal is `[0, 0, -1]` and the offset 0.2. If your calibration gives a negative offset, change the sign of all four numbers.
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `laser_plane.normal` | | Unit normal in the wrist camera's frame | length 1 to within 1e-6 |
+| `laser_plane.offset_m` | m | Offset, the distance of the sheet from the camera's centre | more than 0, at most 10 |
+
+## Uncertainty
+
+Every number is one standard deviation between 0 and 100. There is one block for each calibrated item: `table` always, the others exactly when the cell has the item. A block may be `null`, which means that the uncertainty is not known. It is never replaced by a number.
+
+| Field | Unit | Meaning |
+|---|---|---|
+| `uncertainty.pixel_noise_floor_px` | px | Smallest error of an edge or feature position in the image. Cannot be `null` |
+| `uncertainty.table.height_sigma_mm` | mm | Height of the work plane |
+| `uncertainty.wrist_camera.position_sigma_mm` | mm | Position on the tool link, for each axis |
+| `uncertainty.wrist_camera.rotation_sigma_deg` | deg | Rotation on the tool link, about each axis |
+| `uncertainty.wrist_camera.focal_sigma_px` | px | Focal length |
+| `uncertainty.wrist_camera.principal_sigma_px` | px | Principal point, for each axis |
+| `uncertainty.external_camera.position_sigma_mm` | mm | Position in the world, for each axis |
+| `uncertainty.external_camera.rotation_sigma_deg` | deg | Rotation in the world, about each axis |
+| `uncertainty.external_camera.focal_sigma_px` | px | Focal length |
+| `uncertainty.external_camera.principal_sigma_px` | px | Principal point, for each axis |
+| `uncertainty.wrist_stereo.baseline_sigma_mm` | mm | Distance between the two cameras |
+| `uncertainty.wrist_stereo.vergence_sigma_deg` | deg | Angle between the two cameras |
+| `uncertainty.external_stereo.baseline_sigma_mm` | mm | Distance between the two cameras |
+| `uncertainty.external_stereo.vergence_sigma_deg` | deg | Angle between the two cameras |
+| `uncertainty.laser_plane.offset_sigma_mm` | mm | Offset of the light sheet |
+| `uncertainty.laser_plane.normal_sigma_deg` | deg | Direction of its normal |
+
+## Robot arm
+
+The arm as capsules between the origins of two links, for shadows and occlusion.
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `arm_capsules[].name` | | Name of the segment | |
+| `arm_capsules[].from_link` | | Link at one end | a link of the robot |
+| `arm_capsules[].to_link` | | Link at the other end | a link of the robot |
+| `arm_capsules[].radius_m` | m | Radius | 0.001 to 1 |
+
+## Appearance
+
+Light, tabletop and floor, for the rendered images. The part's material and the exposure belong to the scenario.
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `appearance.light.position_m` | m | Centre of the light panel in the table frame | -10 to 10; the whole panel above the table |
+| `appearance.light.rotation_xyzw` | | Rotation of the panel in the table frame. It shines along its own `-Z` axis, so `[0, 0, 0, 1]` shines straight down | must shine on the centre of the table |
+| `appearance.light.size_m` | m | Size along the panel's own X and Y | 0.01 to 20 |
+| `appearance.light.samples` | | Samples along X and Y, for soft shadows | 1 to 4096 in total |
+| `appearance.ambient_fraction` | | Share of the light at the table's centre that comes from the room | 0 to 0.95 |
+| `appearance.floor_albedo` | | Albedo of the floor | 0 to 1 |
+| `appearance.table.texture_seed` | | Seed of the tabletop's texture | a whole number, 0 or more |
+| `appearance.table.grain_contrast` | | Relative variation of the albedo by the grain | 0 to 1 |
+| `appearance.table.scratches` | | Number of scratches | 0 to 1000 |
+| `appearance.table.max_scratch_length_mm` | mm | Largest length of a scratch; the shortest has 4 mm | 4 to 200 |
+| `appearance.table.scratch_contrast` | | Largest relative change of the albedo along a scratch | 0 to 1 |
+
+## What the simulator can run
+
+A file can be valid and still describe a cell that the simulator cannot run. It then says which field is the reason:
+
+- It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
+- It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the laser plane only.
+- `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
+- These values must be those of the built-in cell: the robot and its id, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the laser plane.
+
+The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.

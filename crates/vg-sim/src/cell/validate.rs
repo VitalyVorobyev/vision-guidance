@@ -1,18 +1,16 @@
 //! The rules a cell file must satisfy. Each problem is reported with the path of its field.
 
-use etendue_kinematics::RobotModel;
 use etendue_scene::{
-    CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, SceneSpec, UNIT_QUATERNION_TOLERANCE,
-    ValidationError,
+    CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, ParsedFrameRef, SceneSpec,
+    UNIT_QUATERNION_TOLERANCE, ValidationError,
 };
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde_json::Value;
 use vg_core::CalibrationBridge;
 
-use crate::appearance::AreaLight;
 use crate::raster::{MAX_CELL_PIXELS, pixels};
 
-use super::{CELL_FORMAT, CellSpec, Checked, StereoRole, StereoUncertainty, anchored_pose};
+use super::{CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, StereoRole, anchored_pose};
 
 /// Largest deviation of a laser plane normal's length from 1.
 const UNIT_NORMAL_TOLERANCE: f64 = 1e-6;
@@ -57,7 +55,7 @@ const NO_ROLE: &str = "it has no role, so it is not used by vg-cell/1; remove it
 
 /// Collects problems, so that one reading of a file shows them all.
 #[derive(Default)]
-struct Issues(Vec<Issue>);
+pub(super) struct Issues(Vec<Issue>);
 
 impl Issues {
     fn push(&mut self, path: impl Into<String>, message: impl Into<String>) {
@@ -67,7 +65,12 @@ impl Issues {
         });
     }
 
-    fn require(&mut self, ok: bool, path: impl Into<String>, message: impl Into<String>) {
+    pub(super) fn require(
+        &mut self,
+        ok: bool,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) {
         if !ok {
             self.push(path, message);
         }
@@ -80,7 +83,7 @@ impl Issues {
         self.require((min..=max).contains(&value), path, message);
     }
 
-    fn finish(self) -> Checked<()> {
+    pub(super) fn finish(self) -> Checked<()> {
         if self.0.is_empty() {
             Ok(())
         } else {
@@ -146,6 +149,11 @@ fn written(spec: &CellSpec) -> Value {
 /// as `null`.
 fn check_values(value: &Value, path: &str, issues: &mut Issues) {
     match value {
+        // A whole block may be `null`: its uncertainty is not known.
+        Value::Null if path.starts_with("uncertainty.") && path.matches('.').count() == 1 => {
+            let number = path == "uncertainty.pixel_noise_floor_px";
+            issues.require(!number, path, "must be a finite number");
+        }
         Value::Null => issues.push(path, "must be a finite number"),
         Value::Object(map) => {
             for (key, value) in map {
@@ -185,10 +193,12 @@ pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
         "calibration_version",
         "must not be empty",
     );
+    check_parents(&spec.scene, &mut issues);
     check_robot_placement(spec, &mut issues);
     check_table(spec, &mut issues);
     check_cameras(spec, &mut issues);
     check_laser(spec, &mut issues);
+    check_uncertainty(spec, &mut issues);
     check_numbers(spec, &mut issues);
     issues.finish()?;
 
@@ -235,6 +245,22 @@ fn check_unused_items(scene: &SceneSpec, issues: &mut Issues) {
     for (i, rig) in rigs.iter().enumerate() {
         let path = format!("scene.rigs[{i}].layout");
         issues.require(rig.layout.is_none(), path, UNUSED);
+    }
+}
+
+/// A deviation moves cameras and lasers. An item below one would have two true poses: one that
+/// follows, and the one that the calibration states.
+fn check_parents(scene: &SceneSpec, issues: &mut Issues) {
+    for item in scene.mounted() {
+        let parent = scene.mounted().find(|m| m.id == item.parent.as_str());
+        if let Some(parent) = parent {
+            let path = format!("scene.{}[{}].parent", item.kind, item.index);
+            let message = format!(
+                "must be the world, a robot link, a frame or a rig, but `{}` is in scene.{}",
+                parent.id, parent.kind
+            );
+            issues.require(matches!(parent.kind, "frames" | "rigs"), path, message);
+        }
     }
 }
 
@@ -308,7 +334,6 @@ fn check_table(spec: &CellSpec, issues: &mut Issues) {
         issues.push("roles.table", message);
         return;
     }
-    check_carriers(spec, "roles.table", id, issues);
     // Planar tasks take the table's height as the height of the whole work plane.
     let tilt = (world_se3_table.rotation * Vector3::z()).angle(&Vector3::z());
     issues.require(
@@ -331,9 +356,8 @@ fn check_table(spec: &CellSpec, issues: &mut Issues) {
 
 fn check_cameras(spec: &CellSpec, issues: &mut Issues) {
     let roles = &spec.roles;
-    let (tool, world) = (spec.tool_frame(), FrameRef::world());
     let mut used: Vec<&str> = Vec::new();
-    let mut check = |path: &str, id: &'_ String, anchor: &FrameRef, issues: &mut Issues| {
+    let mut check = |path: &str, id: &'_ String, mount: Mount, issues: &mut Issues| {
         let cameras = &spec.scene.cameras;
         let Some((i, camera)) = cameras.iter().enumerate().find(|(_, c)| &c.id == id) else {
             issues.push(path, format!("no camera `{id}` in scene.cameras"));
@@ -346,15 +370,15 @@ fn check_cameras(spec: &CellSpec, issues: &mut Issues) {
             format!("camera `{id}` already has another role"),
         );
         used.push(&camera.id);
-        check_attached(spec, path, id, anchor, issues);
+        check_attached(spec, path, id, mount, issues);
         check_camera_model(&format!("scene.cameras[{i}]"), camera, issues);
     };
 
     if let Some(id) = &roles.wrist_camera {
-        check("roles.wrist_camera", id, &tool, issues);
+        check("roles.wrist_camera", id, Mount::Robot, issues);
     }
     if let Some(id) = &roles.external_camera {
-        check("roles.external_camera", id, &world, issues);
+        check("roles.external_camera", id, Mount::World, issues);
     }
     let cameras = &spec.scene.cameras;
     let total: u64 = cameras
@@ -365,50 +389,84 @@ fn check_cameras(spec: &CellSpec, issues: &mut Issues) {
         "scene.cameras",
         format!("all cameras together must have at most {MAX_CELL_PIXELS} pixels, got {total}"),
     );
-    let u = &spec.uncertainty;
     let pairs = [
-        ("wrist_stereo", &roles.wrist_stereo, u.wrist_stereo, &tool),
-        (
-            "external_stereo",
-            &roles.external_stereo,
-            u.external_stereo,
-            &world,
-        ),
+        ("wrist_stereo", &roles.wrist_stereo, Mount::Robot),
+        ("external_stereo", &roles.external_stereo, Mount::World),
     ];
-    for (name, role, sigma, anchor) in pairs {
+    for (name, role, mount) in pairs {
         if let Some(StereoRole { left, right }) = role {
-            check(&format!("roles.{name}.left"), left, anchor, issues);
-            check(&format!("roles.{name}.right"), right, anchor, issues);
+            check(&format!("roles.{name}.left"), left, mount, issues);
+            check(&format!("roles.{name}.right"), right, mount, issues);
             check_stereo_order(spec, name, left, right, issues);
         }
-        issues.require(
-            role.is_some() == sigma.is_some(),
-            format!("uncertainty.{name}"),
-            if role.is_some() {
-                format!("missing; roles.{name} names a stereo pair")
-            } else {
-                format!("the cell has no stereo pair: roles.{name} is missing")
-            },
-        );
     }
 }
 
-/// Between `id` and the world or robot link there must be frames and rigs only. A deviation moves
-/// cameras and lasers, and an item below one would have two true poses.
-fn check_carriers(spec: &CellSpec, path: &str, id: &str, issues: &mut Issues) {
-    let find = |id: &str| spec.scene.mounted().find(|m| m.id == id);
-    let parents = std::iter::successors(find(id), |m| find(m.parent.as_str())).skip(1);
-    // A chain that does not end is an error of the scene, which is checked before.
-    let bad = parents
-        .take(spec.scene.mounted().count())
-        .find(|m| !matches!(m.kind, "frames" | "rigs"));
-    if let Some(bad) = bad {
-        let message = format!(
-            "`{id}` hangs on `{}` (scene.{}), but only frames and rigs may carry it",
-            bad.id, bad.kind
-        );
-        issues.push(path, message);
+/// Each calibrated item has its block in `uncertainty`, and no block is without its item. Every
+/// number is in range.
+fn check_uncertainty(spec: &CellSpec, issues: &mut Issues) {
+    let (u, roles) = (&spec.uncertainty, &spec.roles);
+    for (name, item, there, stated) in [
+        (
+            "wrist_camera",
+            "roles.wrist_camera",
+            roles.wrist_camera.is_some(),
+            u.wrist_camera.is_some(),
+        ),
+        (
+            "external_camera",
+            "roles.external_camera",
+            roles.external_camera.is_some(),
+            u.external_camera.is_some(),
+        ),
+        (
+            "wrist_stereo",
+            "roles.wrist_stereo",
+            roles.wrist_stereo.is_some(),
+            u.wrist_stereo.is_some(),
+        ),
+        (
+            "external_stereo",
+            "roles.external_stereo",
+            roles.external_stereo.is_some(),
+            u.external_stereo.is_some(),
+        ),
+        (
+            "laser_plane",
+            "laser_plane",
+            spec.laser_plane.is_some(),
+            u.laser_plane.is_some(),
+        ),
+    ] {
+        let message = if there {
+            format!("missing; the cell has {item}. Write null if it is not known")
+        } else {
+            format!("the cell has no {item}")
+        };
+        issues.require(there == stated, format!("uncertainty.{name}"), message);
     }
+
+    fn walk(value: &Value, path: &str, issues: &mut Issues) {
+        for (name, value) in value.as_object().into_iter().flatten() {
+            let path = format!("{path}.{name}");
+            // Every number carries its unit at the end of its name.
+            if let Some(number) = value.as_f64() {
+                let unit = name.rsplit('_').next().unwrap_or_default();
+                issues.range(&path, number, SIGMA, unit);
+            }
+            walk(value, &path, issues);
+        }
+    }
+    let written = serde_json::to_value(u).unwrap_or(Value::Null);
+    walk(&written, "uncertainty", issues);
+}
+
+/// What a sensor is fixed to.
+#[derive(Clone, Copy)]
+enum Mount {
+    /// A link of the robot. [`check_robot`] checks that it is the tool link.
+    Robot,
+    World,
 }
 
 /// [`check_view`] for the camera and the stereo pair whose roles start with `place`.
@@ -453,12 +511,20 @@ fn check_view(
         None => Err("it is behind the camera".to_owned()),
         Some(px) => {
             let ray = model.backproject_pixel(&px).direction;
-            // Strong distortion can fold a point from outside the view into the image.
             let inside = (0.0..=f64::from(w - 1)).contains(&px.x)
-                && (0.0..=f64::from(h - 1)).contains(&px.y)
-                && ray.angle(&p.coords) < 1e-3;
-            let at = format!("it is at ({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
-            if inside { Ok(()) } else { Err(at) }
+                && (0.0..=f64::from(h - 1)).contains(&px.y);
+            if !inside {
+                let at = format!("({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
+                Err(format!("it is at {at}"))
+            } else if ray.angle(&p.coords) > 1e-3 {
+                // Strong distortion folds points from outside the view into the image.
+                let angle = p.coords.angle(&Vector3::z()).to_degrees();
+                Err(format!(
+                    "it is {angle:.0} deg off its axis, where the distortion model no longer holds"
+                ))
+            } else {
+                Ok(())
+            }
         }
     };
     if let Err(why) = seen {
@@ -470,16 +536,19 @@ fn check_view(
     }
 }
 
-/// `id` must be fixed to `anchor`, directly or through rigs and frames.
-fn check_attached(spec: &CellSpec, path: &str, id: &str, anchor: &FrameRef, issues: &mut Issues) {
-    check_carriers(spec, path, id, issues);
-    if let Some((found, _)) = anchored_pose(&spec.scene, id) {
-        issues.require(
-            &found == anchor,
-            path,
-            format!("`{id}` must be attached to `{anchor}`, but it is attached to `{found}`"),
-        );
-    }
+/// `id` must be fixed to its mount, directly or through rigs and frames.
+fn check_attached(spec: &CellSpec, path: &str, id: &str, mount: Mount, issues: &mut Issues) {
+    let Some((anchor, _)) = anchored_pose(&spec.scene, id) else {
+        return;
+    };
+    let on_robot = matches!(anchor.parse(),
+        Ok(ParsedFrameRef::RobotLink { robot, .. }) if robot == spec.roles.robot);
+    let (ok, wanted) = match mount {
+        Mount::Robot => (on_robot, "a link of the robot"),
+        Mount::World => (anchor == FrameRef::world(), "the world"),
+    };
+    let message = format!("`{id}` must be fixed to {wanted}, but it is fixed to `{anchor}`");
+    issues.require(ok, path, message);
 }
 
 fn check_camera_model(path: &str, camera: &CameraSpec, issues: &mut Issues) {
@@ -563,10 +632,10 @@ fn check_laser(spec: &CellSpec, issues: &mut Issues) {
         path,
         format!("must be > 0 and at most {max} m, got {}", plane.offset_m),
     );
-    let normal = Vector3::from(plane.normal_cam);
+    let normal = Vector3::from(plane.normal);
     if (normal.norm() - 1.0).abs() > UNIT_NORMAL_TOLERANCE {
         let message = format!("must have length 1, got {}", normal.norm());
-        issues.push("laser_plane.normal_cam", message);
+        issues.push("laser_plane.normal", message);
         return;
     }
 
@@ -575,14 +644,18 @@ fn check_laser(spec: &CellSpec, issues: &mut Issues) {
         issues.push("roles.laser", format!("no laser `{id}` in scene.lasers"));
         return;
     };
-    check_attached(spec, "roles.laser", id, &spec.tool_frame(), issues);
+    check_attached(spec, "roles.laser", id, Mount::Robot, issues);
     let camera = spec.roles.wrist_camera.as_ref();
-    let (Some((_, tool_se3_laser)), Some((_, tool_se3_camera))) = (
+    let (Some((laser_link, tool_se3_laser)), Some((camera_link, tool_se3_camera))) = (
         anchored_pose(&spec.scene, id),
         camera.and_then(|c| anchored_pose(&spec.scene, c)),
     ) else {
         return;
     };
+    if laser_link != camera_link {
+        // One of the two is not on the tool link, which `check_robot` reports.
+        return;
+    }
     // The fan lies in the laser's own `x = 0` plane.
     let camera_se3_laser = tool_se3_camera.inverse() * tool_se3_laser;
     let cos = (camera_se3_laser.rotation * Vector3::x()).dot(&normal);
@@ -600,34 +673,6 @@ fn check_laser(spec: &CellSpec, issues: &mut Issues) {
 }
 
 fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
-    let u = &spec.uncertainty;
-    for (name, value, unit) in [
-        ("pixel_noise_floor_px", u.pixel_noise_floor_px, "px"),
-        ("eih_pos_sigma_mm", u.eih_pos_sigma_mm, "mm"),
-        ("eih_rot_sigma_deg", u.eih_rot_sigma_deg, "deg"),
-        ("table_z_sigma_mm", u.table_z_sigma_mm, "mm"),
-        ("focal_sigma_px", u.focal_sigma_px, "px"),
-        ("principal_sigma_px", u.principal_sigma_px, "px"),
-    ] {
-        issues.range(&format!("uncertainty.{name}"), value, SIGMA, unit);
-    }
-    for (name, pair) in [
-        ("wrist_stereo", u.wrist_stereo),
-        ("external_stereo", u.external_stereo),
-    ] {
-        if let Some(StereoUncertainty {
-            baseline_sigma_mm,
-            vergence_sigma_deg,
-        }) = pair
-        {
-            let path = format!("uncertainty.{name}");
-            let field = format!("{path}.baseline_sigma_mm");
-            issues.range(&field, baseline_sigma_mm, SIGMA, "mm");
-            let field = format!("{path}.vergence_sigma_deg");
-            issues.range(&field, vergence_sigma_deg, SIGMA, "deg");
-        }
-    }
-
     for m in spec.scene.mounted() {
         for (axis, value) in m.parent_se3_self.translation.vector.iter().enumerate() {
             let item = format!("scene.{}[{}]", m.kind, m.index);
@@ -650,7 +695,7 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
     let a = &spec.appearance;
     check_light(&a.light, issues);
     for (name, value, limits, unit) in [
-        ("ambient_frac", a.ambient_frac, AMBIENT, ""),
+        ("ambient_fraction", a.ambient_fraction, AMBIENT, ""),
         ("floor_albedo", a.floor_albedo, FRACTION, ""),
         ("table.grain_contrast", a.table.grain_contrast, FRACTION, ""),
         (
@@ -660,8 +705,8 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
             "",
         ),
         (
-            "table.max_scratch_len_mm",
-            a.table.max_scratch_len_mm,
+            "table.max_scratch_length_mm",
+            a.table.max_scratch_length_mm,
             SCRATCH_LEN_MM,
             "mm",
         ),
@@ -678,18 +723,16 @@ fn check_numbers(spec: &CellSpec, issues: &mut Issues) {
 
 /// The light panel must hang above the table and shine on its centre. The renderer sets the
 /// exposure by the light that arrives there.
-fn check_light(light: &AreaLight, issues: &mut Issues) {
-    let pose = &light.table_se3_light;
+fn check_light(light: &LightPanelSpec, issues: &mut Issues) {
+    let pose = light.table_se3_light();
     let norm = pose.rotation.quaternion().norm();
     if (norm - 1.0).abs() > UNIT_QUATERNION_TOLERANCE {
-        issues.push(
-            "appearance.light.table_se3_light",
-            format!("rotation quaternion must have length 1, got {norm}"),
-        );
+        let message = format!("must have length 1, got {norm}");
+        issues.push("appearance.light.rotation_xyzw", message);
         return;
     }
-    for (axis, value) in pose.translation.vector.iter().enumerate() {
-        let path = format!("appearance.light.table_se3_light.translation[{axis}]");
+    for (axis, value) in light.position_m.iter().enumerate() {
+        let path = format!("appearance.light.position_m[{axis}]");
         issues.range(&path, *value, COORDINATE_M, "m");
     }
     for (i, side) in light.size_m.iter().enumerate() {
@@ -719,22 +762,31 @@ fn check_light(light: &AreaLight, issues: &mut Issues) {
 }
 
 /// The rules between a valid file and the robot model it names.
-pub(super) fn check_robot(spec: &CellSpec, robot: &RobotModel) -> Checked<()> {
-    let links = robot.links();
-    FrameGraph::build(&spec.scene, &[links.to_vec()]).map_err(|e| in_scene(&e))?;
+pub(super) fn check_robot(cell: &Cell) -> Checked<()> {
+    let (spec, robot) = (cell.spec(), cell.robot());
+    FrameGraph::build(&spec.scene, &[robot.links().to_vec()]).map_err(|e| in_scene(&e))?;
 
     let mut issues = Issues::default();
+    let roles = &spec.roles;
+    let pair = roles.wrist_stereo.as_ref();
     // Kinematics and control move the manifest's tool link.
-    let tool = &links[robot.tcp_link()];
-    issues.require(
-        &spec.roles.tool == tool,
-        "roles.tool",
-        format!(
-            "`{}` is not the tool link of robot `{}`, which is `{tool}`",
-            spec.roles.tool,
-            robot.id()
-        ),
-    );
+    let tool = cell.tool_frame();
+    for (path, id) in [
+        ("roles.wrist_camera", roles.wrist_camera.as_ref()),
+        ("roles.wrist_stereo.left", pair.map(|p| &p.left)),
+        ("roles.wrist_stereo.right", pair.map(|p| &p.right)),
+        ("roles.laser", roles.laser.as_ref()),
+    ] {
+        if let Some(id) = id
+            && let Some((anchor, _)) = anchored_pose(&spec.scene, id)
+        {
+            let message = format!(
+                "`{id}` must be fixed to the robot's tool link `{tool}`, but it is fixed to \
+                 `{anchor}`"
+            );
+            issues.require(anchor == tool, path, message);
+        }
+    }
     if let Some(q) = &spec.scene.robots[0].initial_q
         && let Err(e) = robot.check_q(q, 0.0)
     {
@@ -743,7 +795,6 @@ pub(super) fn check_robot(spec: &CellSpec, robot: &RobotModel) -> Checked<()> {
     }
     let home = spec.scene.robots[0].initial_q.as_deref();
     if let Some(world_se3_tool) = home.map(|q| robot.link_poses(q)[robot.tcp_link()]) {
-        let roles = &spec.roles;
         let wrist = ("wrist", &roles.wrist_camera, &roles.wrist_stereo);
         check_views(spec, wrist, &world_se3_tool, &mut issues);
     }

@@ -59,7 +59,7 @@ pub(crate) fn cell_wire_from_cell(cell: &Workcell, cfg: &ScenarioConfig) -> Cell
     let k = app.exposure_dn_per_albedo;
     let top = ctx.world_se3_table() * Isometry3::translation(0.0, 0.0, -ctx.thickness_m());
     CellWire {
-        floor_z_m: vg_sim::FLOOR_Z_WORLD_M,
+        floor_z_m: cell.cell().spec().floor_z_m,
         table: TableWire {
             world_se3_top: top,
             size_m: ctx.table_size_m(),
@@ -567,4 +567,46 @@ pub(crate) fn build_preview_scene(
         ik_warning: initial.ik_warning,
         stereo_rig,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::Value;
+    use vg_eval::ScenarioId;
+    use vg_sim::{Cell, CellDeviations};
+
+    use super::*;
+
+    /// The 3D view shows the user's cell: table, floor and light from its file.
+    #[test]
+    fn the_cell_view_shows_the_values_of_the_cell_file() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../vg-sim/tests/data/other-cell.json"
+        );
+        let document: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cell = Cell::load(Path::new(path)).unwrap();
+        let cell = Workcell::from_cell(&cell, &CellDeviations::default()).unwrap();
+        let cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        let wire = serde_json::to_value(cell_wire_from_cell(&cell, &cfg)).unwrap();
+
+        assert_eq!(wire["floor_z_m"], document["floor_z_m"]);
+        assert_eq!(wire["table"]["size_m"], document["table_size_m"]);
+        let light = &document["appearance"]["light"];
+        assert_eq!(wire["light"]["size_m"], light["size_m"]);
+        assert_eq!(
+            wire["light"]["ambient_frac"],
+            document["appearance"]["ambient_fraction"]
+        );
+        let table = cell.true_calibration().inner().world_se3_table;
+        let centre: [f64; 3] = serde_json::from_value(light["position_m"].clone()).unwrap();
+        let expected = table * nalgebra::Point3::from(centre);
+        let shown: [f64; 3] =
+            serde_json::from_value(wire["light"]["world_se3_light"]["translation"].clone())
+                .unwrap();
+        assert!((expected - nalgebra::Point3::from(shown)).norm() < 1e-12);
+    }
 }

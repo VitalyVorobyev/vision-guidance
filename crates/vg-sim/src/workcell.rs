@@ -72,6 +72,7 @@ pub struct Workcell {
     frames: CellFrames,
     true_cal: TrueCalibration,
     assumed_cal: AssumedCalibration,
+    appearance: CellAppearance,
     render_ctx: OnceLock<Arc<CellRenderContext>>,
 }
 
@@ -159,10 +160,10 @@ impl Workcell {
     /// one, and `deviations` move the true sensors away from it.
     ///
     /// # Errors
-    /// - [`SimError::MissingRole`] when the cell lacks a wrist camera, an external camera or a
-    ///   laser plane;
+    /// - [`SimError::UnsupportedCell`] for a cell that the simulator cannot run yet
+    ///   ([`Cell::assumed_calibration`]);
     /// - [`SimError::InvalidConfig`] for a deviation that is not finite or that puts the laser
-    ///   plane behind the camera, and for `force_grazing_incidence`, which changes the assumed
+    ///   plane behind the camera, for a laser deviation of a cell without a laser plane, and for `force_grazing_incidence`, which changes the assumed
     ///   calibration and is therefore another cell, not a deviation.
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         if deviations.laser.force_grazing_incidence {
@@ -176,6 +177,12 @@ impl Workcell {
         let truth = deviations.cameras.apply_to_true(&assumed);
         let truth = deviations.laser.apply_to_set(&truth);
         let truth = deviations.stereo.apply_to_true(&truth);
+        if assumed.laser_plane.is_none() && deviations.laser != LaserCalibrationMismatch::default()
+        {
+            return Err(SimError::InvalidConfig(
+                "laser_mismatch is set, but the cell has no laser plane".to_owned(),
+            ));
+        }
         if let (Some(told), Some(real)) = (assumed.laser_plane, truth.laser_plane)
             && real.offset_m <= 0.0
         {
@@ -200,9 +207,8 @@ impl Workcell {
                 .ok_or_else(|| SimError::InvalidConfig(format!("no frame `{id}` in the cell")))
         };
         let roles = &cell.spec().roles;
-        let camera = |role: &Option<String>, name| {
-            frame(role.as_deref().ok_or(SimError::MissingRole(name))?)
-        };
+        // `Cell::assumed_calibration` refuses a cell without these cameras.
+        let camera = |role: &Option<String>| frame(role.as_deref().unwrap_or_default());
         let pair = |role: &Option<StereoRole>| {
             role.as_ref()
                 .map(|s| Ok::<_, SimError>([frame(&s.left)?, frame(&s.right)?]))
@@ -211,14 +217,15 @@ impl Workcell {
         let link = |name: &str| frame(FrameRef::robot_link(&roles.robot, name).as_str());
         let frames = CellFrames {
             base: link(&robot.links()[robot.base_link()])?,
-            tcp: link(&roles.tool)?,
+            tcp: frame(cell.tool_frame().as_str())?,
             table: frame(&roles.table)?,
-            cam_eih: camera(&roles.wrist_camera, "wrist_camera")?,
-            cam_ext: camera(&roles.external_camera, "external_camera")?,
+            cam_eih: camera(&roles.wrist_camera)?,
+            cam_ext: camera(&roles.external_camera)?,
             stereo_eih: pair(&roles.wrist_stereo)?,
             stereo_ext: pair(&roles.external_stereo)?,
         };
         Ok(Self {
+            appearance: cell.spec().appearance.for_renderer(),
             cell,
             scene,
             frame_graph: graph,
@@ -301,10 +308,11 @@ impl Workcell {
         &self.cell
     }
 
-    /// The cell's appearance: overhead light, tabletop and part material (ADR 0012).
+    /// The appearance: light, tabletop and floor of the cell, and the renderer's part material
+    /// and exposure (ADR 0012).
     #[must_use]
     pub const fn appearance(&self) -> &CellAppearance {
-        &self.cell.spec().appearance
+        &self.appearance
     }
 
     /// Scale the eye-in-hand camera's resolution and intrinsics by `factor` in both the true
@@ -318,9 +326,10 @@ impl Workcell {
         if (factor - 1.0).abs() < 1e-12 {
             return Ok(self);
         }
-        let own = pixels(self.assumed_cal.inner().eye_in_hand.resolution);
-        let cameras = &self.scene.cameras;
-        let others = cameras.iter().map(|c| pixels(c.resolution)).sum::<u64>() - own;
+        // The scene keeps the wrist camera's unscaled resolution, so that camera is left out.
+        let wrist = self.cell.spec().roles.wrist_camera.as_ref();
+        let others = self.scene.cameras.iter().filter(|c| Some(&c.id) != wrist);
+        let others = others.map(|c| pixels(c.resolution)).sum::<u64>();
         let scale = |cal: &mut CameraCalibration| -> Result<()> {
             let res = cal.resolution.map(|r| f64::from(r) * factor);
             if factor.is_nan()
