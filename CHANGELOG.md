@@ -10,6 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **vision-metrology 0.4.2.** Its repaired line detector is used by `e1_external_line_open_loop` only. In 90 paired runs, 9 failed before and none now. The preset itself: cross-track RMS 0.048 to 0.052 mm, 95th percentile 0.137 to 0.101 mm.
 - **Release archives (`C34`).** A tag `v<version>` builds one archive with the server, the Studio and its data for Linux, Windows and macOS, tests each without the sources, and publishes it. The commit must be on `main` with a green CI run. `vg-server` finds its data and the Studio next to the executable, stops at start-up when the data is missing, and has `--version`.
 - **Faster CI (`C32`).** The 35-minute release job is split into two regression and two whole-study jobs. Each preset runs once for its metrics and its golden log hash, tests run with cargo-nextest, and a pull request that changes only documents skips the Rust jobs. The required check "Rust check, clippy, test" now covers the whole simulation set. `vg-cli regress` gains `--shard K/N` and `--hashes`, and `--bless` also writes the golden hashes.
 - **`vg-eval` API:** `run_regression` returns `RegressionRun`, `compare_regression` takes `&RegressionOptions`; new `golden` module and `shard_cases`.
