@@ -6,10 +6,10 @@ all-features = true
 [advisories]
 version = 2
 ignore = [
-    # Both through etendue's URDF reader, which here parses only the UR5e model in this
-    # repository, never input from outside.
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml: parses only the committed URDF" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml: parses only the committed URDF" },
+    # Both are about the reader of quick-xml. It comes in through urdf-rs, which only writes
+    # with it; a URDF is read with RustyXML and serde-xml-rs.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml: urdf-rs does not use its reader" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml: urdf-rs does not use its reader" },
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained macro crate below nalgebra, no replacement upstream" },
 ]
 

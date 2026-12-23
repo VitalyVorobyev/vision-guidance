@@ -282,8 +282,108 @@ fn a_mesh_replaced_by_a_link_out_of_the_folder_is_not_found() {
     let error = scratch.error();
     assert!(error.contains("must not lead out"), "{error}");
 
+    // A link inside the folder could give any of its files the name LICENSE.
     let license = scratch.0.join("inside/robots/ur5e/LICENSE");
-    std::fs::remove_file(&license).unwrap();
-    symlink(scratch.0.join("outside/LICENSE"), &license).unwrap();
-    assert_eq!(folder.robot_license(&cell), None);
+    for other in ["outside/LICENSE", "inside/robots/ur5e/robot.urdf"] {
+        std::fs::remove_file(&license).unwrap();
+        symlink(scratch.0.join(other), &license).unwrap();
+        assert_eq!(folder.robot_license(&cell), None, "{other}");
+    }
+}
+
+/// The stack of a worker thread of a server.
+const WORKER_STACK: usize = 2 * 1024 * 1024;
+
+/// A file that is only deep, not large, must not end the program: an overflow of the stack aborts
+/// the process, and this test with it.
+#[test]
+fn no_nesting_overflows_the_stack_of_a_worker() {
+    const DEEP: usize = 100_000;
+    let nested = |open: &str, close: &str| open.repeat(DEEP) + &close.repeat(DEEP);
+    let on_a_worker = |scratch: &Scratch| {
+        std::thread::scope(|s| {
+            let worker = std::thread::Builder::new().stack_size(WORKER_STACK);
+            worker
+                .spawn_scoped(s, || scratch.error())
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    };
+    let robot = "inside/robots/ur5e";
+    let urdf = Scratch::new("deep-link");
+    let text = std::fs::read_to_string(urdf.0.join(robot).join("robot.urdf")).unwrap();
+    let elements = nested("<a>", "</a>");
+    for parent in ["gazebo", "link name=\"deep\""] {
+        let close = parent.split(' ').next().unwrap();
+        let part = format!("<{parent}>{elements}</{close}></robot>");
+        urdf.write(
+            &format!("{robot}/robot.urdf"),
+            &text.replace("</robot>", &part),
+        );
+        let error = on_a_worker(&urdf);
+        let limit = "scene.robots[0].manifest: the URDF has more than 64 elements inside";
+        assert!(error.contains(limit), "{error}");
+    }
+    // Text after the robot, and tags that are never closed.
+    for part in [format!("</robot>{elements}"), "<a>".repeat(DEEP)] {
+        urdf.write(
+            &format!("{robot}/robot.urdf"),
+            &text.replace("</robot>", &part),
+        );
+        assert!(on_a_worker(&urdf).contains("more than 64 elements"));
+    }
+
+    // `serde_json` has a limit of its own, for known fields, unknown ones and free ones.
+    let json = Scratch::new("deep-json");
+    for list in [
+        nested("[", "]"),
+        nested("{\"a\":", "}").replace(":}", ":0}"),
+    ] {
+        // The version is read first, before the type of any other field is known.
+        json.write(CELL, &format!("{{\"format\": {list}}}"));
+        let error = on_a_worker(&json);
+        assert!(error.contains("recursion limit"), "{error}");
+        for known in ["{", "\"projection\": {"] {
+            let deep = BUILT_IN_CELL_JSON.replacen(known, &format!("{known}\"a\": {list},"), 1);
+            assert_ne!(deep, BUILT_IN_CELL_JSON);
+            json.write(CELL, &deep);
+            on_a_worker(&json);
+        }
+        json.write(CELL, BUILT_IN_CELL_JSON);
+        for field in ["a", "license", "visuals"] {
+            json.write(
+                &format!("{robot}/robot.json"),
+                &format!("{{\"{field}\": {list}}}"),
+            );
+            let error = on_a_worker(&json);
+            assert!(error.contains("scene.robots[0].manifest"), "{error}");
+        }
+        let manifest = std::fs::read_to_string(json.0.join("outside/robot.json")).unwrap();
+        json.write(&format!("{robot}/robot.json"), &manifest);
+    }
+}
+
+#[test]
+fn a_robot_has_at_most_256_links() {
+    let scratch = Scratch::new("links");
+    let file = "inside/robots/ur5e/robot.urdf";
+    let text = std::fs::read_to_string(scratch.0.join(file)).unwrap();
+    let there = Cell::built_in().robot().links().len();
+    let with = |links: usize| {
+        let more: String = (there..links)
+            .map(|i| {
+                format!(
+                    "<link name=\"x{i}\"/><joint name=\"j{i}\" type=\"fixed\">\
+                     <parent link=\"tool0\"/><child link=\"x{i}\"/></joint>"
+                )
+            })
+            .collect();
+        scratch.write(file, &text.replace("</robot>", &(more + "</robot>")));
+    };
+    with(256);
+    assert!(scratch.folder().load("bench").is_ok());
+    with(257);
+    let error = scratch.error();
+    assert!(error.contains("at most 256 links, got 257"), "{error}");
 }

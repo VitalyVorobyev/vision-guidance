@@ -122,26 +122,28 @@ impl CellFolder {
     /// The file of the mesh that the robot of `cell` names `mesh` in its manifest. `None` when
     /// the manifest does not name it, or when the file is missing, is not in the folder or does
     /// not end in `.glb`. Links are followed again, because the file may have changed since the
-    /// cell was loaded.
+    /// cell was loaded. The content of the file is not checked.
     #[must_use]
     pub fn mesh(&self, cell: &Cell, mesh: &str) -> Option<PathBuf> {
         let named = cell.robot_manifest().visuals.iter();
         named.map(|v| v.mesh.as_str()).find(|m| *m == mesh)?;
-        self.robot_file(cell, mesh, "glb")
-    }
-
-    /// The file `LICENSE` beside the robot's manifest, under the conditions of [`Self::mesh`].
-    #[must_use]
-    pub fn robot_license(&self, cell: &Cell) -> Option<PathBuf> {
-        self.robot_file(cell, "LICENSE", "")
-    }
-
-    fn robot_file(&self, cell: &Cell, written: &str, extension: &str) -> Option<PathBuf> {
         let folder = cell.source.robot_folder.as_deref()?;
-        match self.find(folder, written) {
-            Target::File(file) if file.extension().unwrap_or_default() == extension => Some(file),
+        match self.find(folder, mesh) {
+            Target::File(file) if is_glb(&file) => Some(file),
             _ => None,
         }
+    }
+
+    /// The file `LICENSE` beside the robot's manifest. A link is not followed: it could give any
+    /// other file of the folder this name.
+    #[must_use]
+    pub fn robot_license(&self, cell: &Cell) -> Option<PathBuf> {
+        let folder = cell.source.robot_folder.as_deref()?;
+        let Target::File(file) = self.find(folder, "LICENSE") else {
+            return None;
+        };
+        let beside = folder.canonicalize().ok()?.join("LICENSE");
+        (file == beside).then_some(file)
     }
 
     fn check_meshes(&self, cell: &Cell) -> Checked<()> {
@@ -151,7 +153,7 @@ impl CellFolder {
             if matches!(self.find(folder, mesh), Target::Outside) {
                 return Err(issue(MESHES_FIELD, outside(mesh)));
             }
-            if Path::new(mesh).extension().unwrap_or_default() != "glb" {
+            if !is_glb(Path::new(mesh)) {
                 let text = format!("`{mesh}`: a mesh must be a glTF binary file, `.glb`");
                 return Err(issue(MESHES_FIELD, text));
             }
@@ -210,6 +212,10 @@ impl CellFolder {
             text,
         })
     }
+}
+
+fn is_glb(file: &Path) -> bool {
+    file.extension().unwrap_or_default() == "glb"
 }
 
 fn outside(written: &str) -> String {

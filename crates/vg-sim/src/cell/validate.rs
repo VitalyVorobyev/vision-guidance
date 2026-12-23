@@ -23,7 +23,9 @@ const SHEET_TOLERANCE_MM: f64 = 0.1;
 
 // Limits. Together with `MAX_CELL_PIXELS` they bound the memory that a cell can ask for: the
 // table's texture takes 16 MB per square metre, so at most 256 MB, and the camera rays at most
-// 280 bytes per pixel, so at most 4 GB (1.3 GB with the usual 2 x 2 samples per pixel).
+// 280 bytes per pixel, so at most 4 GB. With the usual 2 x 2 samples per pixel the rays take
+// 1.1 GB at the limit (computed); a whole run took 1.0 GB with a 3200 x 2400 camera and 1.65 GB
+// with a 4096 x 3072 one (measured).
 
 /// Side of the tabletop (m).
 const TABLE_SIDE_M: [f64; 2] = [0.05, 4.0];
@@ -51,6 +53,10 @@ const MAX_SCRATCHES: usize = 1000;
 const MAX_UNDISTORT_ITERS: u64 = 100;
 /// Most entries of any list in the file. Following the frames takes time with their square.
 const MAX_LIST_LEN: usize = 256;
+/// Most elements of a URDF inside each other, and most links. `urdf-rs` reads nested elements by
+/// recursion: without a limit a small file overflows the stack, which ends the whole program.
+const MAX_URDF_DEPTH: usize = 64;
+const MAX_URDF_LINKS: usize = 256;
 
 const UNUSED: &str = "not used by vg-cell/1; remove it";
 const NO_ROLE: &str = "it has no role, so it is not used by vg-cell/1; remove it";
@@ -94,6 +100,37 @@ impl Issues {
             Err(ValidationError { issues: self.0 })
         }
     }
+}
+
+/// Check what must be known before the URDF is parsed. This reads one element after the other with
+/// the reader that `urdf-rs` uses, so both see the same elements.
+pub(super) fn check_urdf(urdf: &str) -> Checked<()> {
+    let mut parser = xml::Parser::new();
+    parser.feed_str(urdf);
+    let (mut depth, mut links) = (0_usize, 0_usize);
+    for event in parser {
+        match event {
+            Ok(xml::Event::ElementStart(tag)) => {
+                depth += 1;
+                // The links are the children of `<robot>`.
+                links += usize::from(depth == 2 && tag.name == "link");
+            }
+            Ok(xml::Event::ElementEnd(_)) => depth = depth.saturating_sub(1),
+            Ok(_) => {}
+            // `urdf-rs` stops here as well, and says why.
+            Err(_) => break,
+        }
+        if depth > MAX_URDF_DEPTH {
+            let text =
+                format!("the URDF has more than {MAX_URDF_DEPTH} elements inside each other");
+            return Err(super::issue(MANIFEST_FIELD, text));
+        }
+    }
+    if links > MAX_URDF_LINKS {
+        let text = format!("the URDF must have at most {MAX_URDF_LINKS} links, got {links}");
+        return Err(super::issue(MANIFEST_FIELD, text));
+    }
+    Ok(())
 }
 
 pub(super) fn check_format(format: Option<&Value>) -> Checked<()> {
