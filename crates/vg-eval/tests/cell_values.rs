@@ -192,7 +192,7 @@ fn hash(cell: &Cell, cfg: &ScenarioConfig) -> RunHashes {
 fn a_joint_error_list_of_another_length_is_named() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G8StaticGuideJointError);
     let mentions = |cfg: &ScenarioConfig| {
-        let notes = cell_notes(Cell::built_in(), cfg);
+        let notes = cell_notes(Cell::built_in(), cfg).mismatch;
         notes.iter().any(|n| n.contains("joint_bias_rad"))
     };
     assert!(!mentions(&cfg));
@@ -204,6 +204,52 @@ fn a_joint_error_list_of_another_length_is_named() {
     assert!(!mentions(&cfg), "no joint error");
 }
 
+/// The sentences that are shown at once, not only in the list of unused fields.
+#[test]
+fn a_stated_value_that_a_reader_would_expect_in_the_result_gets_a_sentence() {
+    let ignored = |cell: &Cell, id| cell_notes(cell, &ScenarioConfig::preset(id)).ignored;
+    let built_in = Cell::built_in();
+    // The camera is used and its uncertainty is not; the stereo pairs are not used at all.
+    let contour = ignored(built_in, ScenarioId::E4EyeInHandContourFollow);
+    assert_eq!(contour.len(), 1, "{contour:?}");
+    assert!(contour[0].ends_with("for them: uncertainty.external_camera"));
+    let reach = ignored(built_in, ScenarioId::G1PoseReachNominal);
+    assert_eq!(
+        reach,
+        ["uncertainty: this run uses none of the uncertainties in the file"]
+    );
+
+    let field = "roles.table.parent_se3_self.rotation";
+    let turned = edited("turned-table", |d| {
+        let (sin, cos) = 0.15_f64.sin_cos();
+        d["scene"]["frames"][0]["parent_se3_self"]["rotation"] = json!([0.0, 0.0, sin, cos]);
+    });
+    let laser = ScenarioId::E5TiltedPlaneLaser;
+    let about = |cell: &Cell, id| ignored(cell, id).into_iter().find(|n| n.contains(field));
+    assert_eq!(about(built_in, laser), None, "nothing is lost");
+    assert_eq!(
+        about(&turned, ScenarioId::G1PoseReachNominal),
+        None,
+        "it is used"
+    );
+    let note = about(&turned, laser).expect("the panel ignores it");
+    assert!(note.contains("turned by 17.2 deg"), "{note}");
+
+    // Each of them is in the list as well.
+    for descriptor in list_scenarios() {
+        let notes = cell_notes(built_in, &ScenarioConfig::preset(descriptor.id));
+        for note in &notes.ignored {
+            if let Some((_, fields)) = note.split_once("for them: ") {
+                assert!(
+                    fields
+                        .split(", ")
+                        .all(|f| notes.unused.iter().any(|u| u == f))
+                );
+            }
+        }
+    }
+}
+
 /// The panel of an exported laser scenario is stated in the world, so it fits one cell.
 #[test]
 fn a_panel_from_another_cell_is_named() {
@@ -212,7 +258,7 @@ fn a_panel_from_another_cell_is_named() {
         *z = json!(z.as_f64().expect("number") + 0.02);
     });
     let panel = |cell: &Cell, cfg: &ScenarioConfig| {
-        let notes = cell_notes(cell, cfg);
+        let notes = cell_notes(cell, cfg).mismatch;
         notes.into_iter().find(|n| n.contains("surface_3d"))
     };
     let id = ScenarioId::E5TiltedPlaneLaser;
@@ -357,12 +403,10 @@ fn names_of(path: &str, cell: &Value) -> Vec<String> {
     names
 }
 
-/// Whether the line about unused fields names this value or something that contains it.
-fn is_named(note: &str, names: &[String]) -> bool {
-    let list = note.split_once(": ").expect("a list").1;
-    let list = list.split(';').next().expect("a list");
-    let mut fields = list
-        .split(", ")
+/// Whether the unused fields have this value or something that contains it.
+fn is_named(unused: &[String], names: &[String]) -> bool {
+    let mut fields = unused
+        .iter()
         .map(|f| f.split(" (").next().expect("a field"));
     fields.any(|field| {
         let within = |name: &String| {
@@ -461,8 +505,8 @@ struct Changed {
 }
 
 impl Changed {
-    fn is_named(&self, note: &str) -> bool {
-        is_named(note, &self.names)
+    fn is_named(&self, unused: &[String]) -> bool {
+        is_named(unused, &self.names)
     }
 }
 
@@ -584,7 +628,7 @@ const NOT_CHANGED: [(&str, &[&str]); 6] = [
         ],
     ),
     (
-        "names of parameters; the note always names it, and the test of every preset sets it",
+        "names of parameters; it is always in the list of unused fields, and the test of every preset sets it",
         &["uncertainty.assumed_exact"],
     ),
 ];
@@ -633,8 +677,8 @@ fn every_run_names_the_parameters_that_are_taken_as_exact() {
     let field = ["uncertainty.assumed_exact".to_owned()];
     for descriptor in list_scenarios() {
         let cfg = ScenarioConfig::preset(descriptor.id);
-        let note = &cell_notes(&cell, &cfg)[0];
-        assert!(is_named(note, &field), "{}: {note}", cfg.id.slug());
+        let unused = &cell_notes(&cell, &cfg).unused;
+        assert!(is_named(unused, &field), "{}: {unused:?}", cfg.id.slug());
     }
 }
 
@@ -668,13 +712,13 @@ fn every_place_of_a_cell_file_is_changed_or_listed() {
     );
 }
 
-/// The built-in cell with every number changed that the note of `cfg` names, and with a camera
+/// The built-in cell with every number changed that a run of `cfg` is said not to use, and with a camera
 /// parameter taken as exact.
 fn unused_changed(folder: &str, cells: &[Changed], cfg: &ScenarioConfig) -> Cell {
-    let note = &cell_notes(Cell::built_in(), cfg)[0];
+    let unused = &cell_notes(Cell::built_in(), cfg).unused;
     edited(folder, |d| {
         d["uncertainty"]["assumed_exact"] = json!(["wrist_camera.k1", "external_camera.k1"]);
-        for c in cells.iter().filter(|c| c.is_named(note)) {
+        for c in cells.iter().filter(|c| c.is_named(unused)) {
             // Some of them the simulator does not accept at all.
             if scenario_workcell(&c.cell, cfg).is_ok() {
                 change(d, &c.leaf);
@@ -705,15 +749,15 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
     let (cells, _) = changed_one_by_one(folder);
     let found = Mutex::new(Vec::new());
     for (cfg, name) in runs {
-        let note = &cell_notes(Cell::built_in(), &cfg)[0];
+        let unused = &cell_notes(Cell::built_in(), &cfg).unused;
         let before = hash(Cell::built_in(), &cfg);
         let all_unused = unused_changed(&format!("{folder}-unused"), &cells, &cfg);
         let wrong = hash(&all_unused, &cfg) != before;
         // One run for each value that is not named, and for the others only to find a wrong one.
-        let runs = cells.iter().filter(|c| wrong || !c.is_named(note));
+        let runs = cells.iter().filter(|c| wrong || !c.is_named(unused));
         on_all_cores(&runs.collect::<Vec<_>>(), |c| {
             let run = ScenarioRun::run(&c.cell, &cfg).map(|r| r.golden_hashes().expect("hash"));
-            let problem = match (c.is_named(note), run) {
+            let problem = match (c.is_named(unused), run) {
                 (false, Ok(after)) if after == before => "changes nothing and is not named",
                 (true, Ok(after)) if after != before => "is named and changes the run",
                 _ => return,
@@ -750,7 +794,7 @@ fn every_number_of_a_cell_changes_the_run_or_is_named() {
     check_every_number("slow", one_run_of_each_kind());
 }
 
-/// The other half of the claim, for whole runs: nothing that the note names changes a preset.
+/// The other half of the claim, for whole runs: nothing that is named as unused changes a preset.
 #[test]
 #[ignore = "runs every preset, before a release; use --release and --ignored"]
 fn every_preset_is_free_of_the_values_that_it_is_said_not_to_use() {

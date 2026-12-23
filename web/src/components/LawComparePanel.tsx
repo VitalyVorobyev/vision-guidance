@@ -406,7 +406,11 @@ export function LawComparePanel() {
 
       {data ? (
         <>
-          <CellNotesCallout name={data.runs[0]?.log.cell?.name} notes={notesOfRuns(data.runs.map((r, i) => ({ name: rowName(data.rows[i]!), notes: r.cell_notes })))} />
+          <CellNotesCallout
+            name={data.runs[0]?.log.cell?.name}
+            notes={notesOfRuns(data.runs.map((r, i) => ({ name: rowName(data.rows[i]!), notes: r.cell_notes })))}
+            runs="one or more of these runs"
+          />
           <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="h-[430px] overflow-hidden rounded-panel border border-line">
               <LawScene data={data} idx={idx} />

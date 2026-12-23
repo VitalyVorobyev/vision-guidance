@@ -19,7 +19,8 @@ import { cameraGoalText } from "../lib/poseReach";
 import { stageLabel } from "../lib/robotScene";
 import { shownStaticView } from "../lib/g7Story";
 import { PITCH_CHECK_TEXT, pitchCheckText } from "../lib/stereoPitch";
-import { CellNotes } from "./CellMenu";
+import { hasNotes } from "../lib/cells";
+import { CellNotesList } from "./CellMenu";
 import type {
   ControllerStatus,
   ObservationStatus,
@@ -941,9 +942,9 @@ export function TaskTab() {
   return (
     <div className="flex flex-col gap-3">
       <GoalCard run={runData} />
-      {runData.cell_notes.length > 0 && (
+      {hasNotes(runData.cell_notes) && (
         <Section title="Cell" hint={runData.log.cell?.name}>
-          <CellNotes notes={runData.cell_notes} />
+          <CellNotesList notes={runData.cell_notes} />
         </Section>
       )}
       {step && (

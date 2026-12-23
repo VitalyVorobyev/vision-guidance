@@ -240,12 +240,11 @@ async fn a_run_uses_the_cell_and_the_robot_that_the_request_names() {
     let q: Vec<f64> = serde_json::from_value(run["log"]["steps"][last]["q"].clone()).unwrap();
     let there = long.resolve_true_poses(&q).world_se3_tcp;
     assert!((tcp.translation.vector - there.translation.vector).norm() < 1e-9);
-    assert!(
-        run["cell_notes"][0]
-            .as_str()
-            .unwrap()
-            .contains("does not use")
-    );
+    let notes = &run["cell_notes"];
+    let unused = notes["unused"].as_array().unwrap();
+    assert!(unused.contains(&json!("pedestal_size_m")), "{notes}");
+    assert_eq!(notes["ignored"].as_array().unwrap().len(), 1, "{notes}");
+    assert_eq!(notes["mismatch"], json!([]));
 
     // Everything drawn comes from the same cell: robot, mesh, licence, textures, images.
     let assets = run["cell"]["table"]["texture_url"].as_str().unwrap();
@@ -283,7 +282,7 @@ async fn a_run_uses_the_cell_and_the_robot_that_the_request_names() {
     let run = ok(&app, "/api/run", Some(json!({ "scenario": SCENARIO }))).await;
     assert_eq!(run["log"]["cell"], json!(Cell::built_in().id()));
     assert!(off_by(&run, &built_in, last) < 1e-6);
-    assert_eq!(run["cell_notes"], json!([]));
+    assert_eq!(run["cell_notes"]["unused"], json!([]));
 }
 
 #[tokio::test]
@@ -304,7 +303,7 @@ async fn every_way_to_run_or_draw_a_scenario_takes_the_cell() {
     for uri in ["/api/run-config", "/api/preview-scene"] {
         let answer = ok(&app, uri, Some(payload.clone())).await;
         assert_eq!(answer["cell"]["id"], id, "{uri}");
-        assert_ne!(answer["cell_notes"], json!([]), "{uri}");
+        assert_ne!(answer["cell_notes"]["unused"], json!([]), "{uri}");
     }
     ok(&app, "/api/read-config", Some(payload.clone())).await;
 

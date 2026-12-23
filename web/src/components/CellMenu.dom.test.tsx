@@ -13,7 +13,7 @@ vi.mock("../api/client", () => ({
 
 const { useCellStore } = await import("../store/useCellStore");
 const { useGuidanceStore } = await import("../store/useGuidanceStore");
-const { CellButton, CellNotice } = await import("./CellMenu");
+const { CellButton, CellNotesList, CellNotice } = await import("./CellMenu");
 const { MonteCarloPanel } = await import("./MonteCarloPanel");
 const { SweepPanel } = await import("./SweepPanel");
 
@@ -75,6 +75,18 @@ it("names the errors when the chosen file has some now, and leads back to the bu
   expect(page.textContent).toContain(broken[0]!.problems[0]!);
   await click(button("Use the built-in cell"));
   expect(useCellStore.getState().selected).toBeNull();
+});
+
+it("shows at once what matters for the result, and the other unused values on demand", async () => {
+  const notes = { mismatch: ["panel elsewhere"], ignored: ["uncertainty not used"], unused: ["a", "b"] };
+  await show(<CellNotesList notes={notes} />);
+  const details = page.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector("summary")!.textContent).toBe("2 entries of the cell file not used in this run");
+  expect([...page.querySelectorAll("li")].filter((li) => !details.contains(li)).map((li) => li.textContent)).toEqual([
+    "panel elsewhere",
+    "uncertainty not used",
+  ]);
 });
 
 for (const [name, Panel, run] of [

@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { Badge, Button, Callout, Listbox, Popover, cn } from "@vitavision/ui";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { cellKey } from "../lib/cells";
+import { cellKey, hasNotes } from "../lib/cells";
 import { useCellStanding, useCellStore } from "../store/useCellStore";
-import type { CellInfo } from "../types/api";
+import type { CellInfo, CellNotes } from "../types/api";
 import { ErrorCallout } from "./ErrorCallout";
 
 /** Name of the built-in cell, once the list has arrived. */
@@ -65,31 +65,53 @@ export function CellNotice({ className }: { className?: string | undefined }) {
   }
 }
 
-/** What the server says about a run or a preview in a cell of the cell folder. */
-export function CellNotes({ notes }: { notes: readonly string[] }) {
+/**
+ * What the server says about runs or a preview in their cell. What a reader of the result has to
+ * know is shown at once; the list of all unused fields opens on demand.
+ */
+export function CellNotesList({ notes, runs = "this run" }: { notes: CellNotes; runs?: string }) {
+  const n = notes.unused.length;
   return (
-    <ul className="flex flex-col gap-1 text-[11px] leading-snug break-words text-fg-muted">
-      {notes.map((n) => (
-        <li key={n}>{n}</li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-1.5 text-xs leading-snug break-words">
+      {notes.mismatch.length + notes.ignored.length > 0 && (
+        <ul className="flex flex-col gap-1 text-fg">
+          {[...notes.mismatch, ...notes.ignored].map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      )}
+      {n > 0 && (
+        <details className="text-fg-muted">
+          <summary className="cursor-pointer rounded-control focus-visible:outline-2 focus-visible:outline-signal">
+            {n} {n === 1 ? "entry" : "entries"} of the cell file not used in {runs}
+          </summary>
+          <p className="mt-1 text-[11px]">An entry stands for everything below it.</p>
+          <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-4 font-mono text-[11px]">
+            {notes.unused.map((field) => (
+              <li key={field}>{field}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 
 /** The same with a frame of its own, where there is no section to put it in. */
 export function CellNotesCallout({
   name,
-  notes,
   className,
+  ...list
 }: {
   name: string | undefined;
-  notes: readonly string[];
+  notes: CellNotes;
+  runs?: string;
   className?: string | undefined;
 }) {
-  if (notes.length === 0) return null;
+  if (!hasNotes(list.notes)) return null;
   return (
     <Callout tone="info" title={`About the cell ${name ?? ""}`} className={cn("text-xs", className)}>
-      <CellNotes notes={notes} />
+      <CellNotesList {...list} />
     </Callout>
   );
 }

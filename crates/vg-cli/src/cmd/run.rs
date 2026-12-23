@@ -101,11 +101,15 @@ pub fn run(args: RunArgs) -> Result<()> {
         ..ScenarioOverrides::default()
     }
     .apply(&mut cfg)?;
-    // Without a cell file the first line matters only for a joint error of another length.
-    let errors = cfg.actuator.joint_bias_rad.len();
-    let known = args.cell.is_none() && (errors == 0 || errors == cell.robot().dof());
-    for note in cell_notes(&cell, &cfg).iter().skip(usize::from(known)) {
+    let notes = cell_notes(&cell, &cfg);
+    for note in &notes.mismatch {
         eprintln!("note: {note}");
+    }
+    if args.cell.is_some() {
+        for note in &notes.ignored {
+            eprintln!("note: {note}");
+        }
+        eprintln!("note: this run does not use: {}", notes.unused.join(", "));
     }
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let log = if pose_reach {

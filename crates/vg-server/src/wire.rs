@@ -6,8 +6,8 @@ use vg_control::GuidanceLawKind;
 use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
-    ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics, PoseReachReport,
-    PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
+    CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics,
+    PoseReachReport, PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
 };
 use vg_sim::PlatformSpec;
 
@@ -199,9 +199,9 @@ pub struct RunResponse {
     /// The cell the camera images are rendered in: floor, table, light, part material and
     /// robot pedestal (ADR 0012). The 3D view draws the same cell.
     pub cell: CellWire,
-    /// What the user should know about this run in a cell of the cell folder, such as values of
-    /// the cell file that it does not use. Empty for the built-in cell.
-    pub cell_notes: Vec<String>,
+    /// What the user should know about this run in its cell. For the built-in cell only what does
+    /// not fit it.
+    pub cell_notes: CellNotes,
     /// Active stereo camera rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }
@@ -656,7 +656,7 @@ pub struct PreviewSceneResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ik_warning: Option<String>,
     /// What the user should know about a run in this cell, as [`RunResponse::cell_notes`].
-    pub cell_notes: Vec<String>,
+    pub cell_notes: CellNotes,
     /// Active stereo rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }

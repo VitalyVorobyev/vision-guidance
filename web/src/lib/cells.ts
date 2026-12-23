@@ -1,6 +1,6 @@
 /** Names of cells, and how a chosen cell compares with the server's list. Pure. */
 
-import type { CellId, CellInfo, CellList } from "../types/api";
+import type { CellId, CellInfo, CellList, CellNotes } from "../types/api";
 
 /** One text per cell and content; empty for the built-in cell when it is named by absence. */
 export function cellKey(id: CellId | null | undefined): string {
@@ -27,10 +27,13 @@ export function standingOf(list: CellList | null, chosen: CellId | null): CellSt
 }
 
 /** The server's notes on several runs, each once; one that is not for all runs names its runs. */
-export function notesOfRuns(runs: readonly { name: string; notes: readonly string[] | undefined }[]): string[] {
-  const texts = [...new Set(runs.flatMap((r) => r.notes ?? []))];
-  return texts.map((text) => {
-    const names = runs.filter((r) => r.notes?.includes(text)).map((r) => r.name);
-    return names.length === runs.length ? text : `${names.join(", ")}: ${text}`;
-  });
+export function notesOfRuns(runs: readonly { name: string; notes: CellNotes }[]): CellNotes {
+  const merged = (kind: keyof CellNotes) =>
+    [...new Set(runs.flatMap((r) => r.notes[kind]))].map((text) => {
+      const names = runs.filter((r) => r.notes[kind].includes(text)).map((r) => r.name);
+      return names.length === runs.length ? text : `${names.join(", ")}: ${text}`;
+    });
+  return { mismatch: merged("mismatch"), ignored: merged("ignored"), unused: merged("unused") };
 }
+
+export const hasNotes = (n: CellNotes) => n.mismatch.length + n.ignored.length + n.unused.length > 0;

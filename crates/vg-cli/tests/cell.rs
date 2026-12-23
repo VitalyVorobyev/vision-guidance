@@ -138,7 +138,7 @@ fn output(args: &[&str]) -> (String, String) {
 }
 
 #[test]
-fn a_run_in_a_cell_file_prints_one_line_with_the_values_it_does_not_use() {
+fn a_run_in_a_cell_file_prints_the_values_it_does_not_use() {
     let file = edited("run-unused", |_| {});
     let file = file.to_str().expect("path");
     let notes = |args: &[&str]| {
@@ -148,8 +148,10 @@ fn a_run_in_a_cell_file_prints_one_line_with_the_values_it_does_not_use() {
     };
     let scenario = "e0_line_follow_disturbance";
     let lines = notes(&["run", scenario, "--cell", file]);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("pedestal_size_m"), "{lines:?}");
+    // First what a reader of the result would expect in it, then everything.
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("focal_sigma_px") && !lines[0].contains("pedestal_size_m"));
+    assert!(lines[1].contains("pedestal_size_m"), "{lines:?}");
     assert_eq!(notes(&["run", scenario]), Vec::<String>::new());
 }
 

@@ -239,6 +239,7 @@ export function ComparePanel() {
               { name: "Baseline", notes: compareData.baseline.cell_notes },
               { name: "Candidate", notes: compareData.candidate.cell_notes },
             ])}
+            runs="one or both of these runs"
           />
           <ReadoutStrip
             items={[
