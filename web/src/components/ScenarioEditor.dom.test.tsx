@@ -589,6 +589,40 @@ describe("the comparison", () => {
     expect(await cells({ yaw_rms_deg: 1 }, { yaw_rms_deg: 2 }, "Normal Error")).toBeUndefined();
   });
 
+  it("compares runs to a pose by their pose errors, not by one axis of them", async () => {
+    const reach = (final_pos_err_mm: number) => ({
+      pose_reach: { metrics: { final_pos_err_mm, final_rot_err_deg: 0.5 }, time_s: [0], pos_err_mm: [9] },
+    });
+    const follow = (rms_mm: number) => ({
+      object_follow: {
+        follow: { n: 3, rms_mm, rms_deg: 0.1, max_mm: 2 * rms_mm },
+        time_s: [0],
+        follow_pos_mm: [null],
+      },
+    });
+    const table = async (a: object, b: object) => {
+      const compareData = {
+        baseline: { ...run({ cross_track_rms_mm: 80, yaw_rms_deg: 5 }), changes: ["Seed: 7 (scenario: 1)"], ...a },
+        candidate: { ...run({ cross_track_rms_mm: 16, yaw_rms_deg: 1 }), changes: [], ...b },
+        comparison: { delta_cross_track_rms_mm: -64, cross_track_improvement_factor: 5 },
+      } as unknown as ReturnType<typeof useGuidanceStore.getState>["compareData"];
+      await act(async () => useGuidanceStore.setState({ compareData, compareError: null }));
+      await show(<ComparePanel />);
+      const text = page.textContent!;
+      await act(async () => useGuidanceStore.setState({ compareData: null }));
+      return text;
+    };
+    const g1 = await table(reach(3), reach(1));
+    expect(g1).toContain("Final Position Error (mm)3.0001.000-2.000");
+    expect(g1).toContain("Final Orientation Error (deg)0.5000.500");
+    expect(g1).toContain("Baseline: x, changed: Seed: 7 (scenario: 1)");
+    const g7 = await table(follow(1), follow(2));
+    expect(g7).toContain("Steady Follow Position Error (mm)1.0002.000+1.000");
+    expect(g7).toContain("Largest Steady Follow Position Error (mm)2.0004.000+2.000");
+    for (const text of [g1, g7]) expect(text).not.toMatch(/cross.track|improvement|yaw/i);
+    expect(await table({}, {})).toMatch(/Cross-Track Improvement/);
+  });
+
   it("does not let a run too short for a jerk win on it", async () => {
     const jerk = { control_jerk_rms_rad_s3: 120 };
     expect(await cells(jerk, {}, "Joint Jerk")).toEqual(["120.0", "—", "—"]);

@@ -103,6 +103,20 @@ describe("run requests are latest-wins", () => {
     expect(asked()).toEqual({ scenario });
   });
 
+  it("sends every delay that differs from the scenario's, whatever the slider showed before", () => {
+    useGuidanceStore.setState({ scenarios: scenarioList });
+    const { selectScenario, changeSettings, runSimulation } = useGuidanceStore.getState();
+    for (const { slug, settings } of scenarioList) {
+      selectScenario(slug);
+      for (const delay_ms of [0, 15, 40]) {
+        changeSettings({ delay_ms });
+        void runSimulation();
+        const sent = delay_ms === settings.delay_ms ? { scenario: slug } : { scenario: slug, delay_ms };
+        expect(pending[pending.length - 1]!.req, slug).toEqual(sent);
+      }
+    }
+  });
+
   it("ends the older request, so that the server stops its run", () => {
     const { selectScenario, runExternal } = useGuidanceStore.getState();
     selectScenario("e4_eye_in_hand_contour_follow");

@@ -6,7 +6,8 @@ import { GitCompare, RefreshCw } from "lucide-react";
 import { notesOfRuns } from "../lib/cells";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
-import type { RunSummary } from "../types/api";
+import { familyFlags, runFamily } from "../lib/runFamily";
+import type { RunResponse, RunSummary } from "../types/api";
 import { CellNotesCallout } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 
@@ -43,7 +44,7 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   },
   {
     value: "stereo_vs_mono_glare",
-    label: "G2: Passive Wrist Stereo vs Mono (Glare)",
+    label: "E4: Wrist Stereo vs Mono (Glare)",
     tooltip: "Compare passive wrist stereo binocular/clean-eye fallback against monocular fixed view under specular glare",
   },
   {
@@ -76,6 +77,38 @@ function uncertaintyText(s: RunSummary): string {
   return `${s.nees_mean.toFixed(2)} (ideal ${expected}) / ${coverage}`;
 }
 
+/**
+ * Errors of a run to a pose (of the camera or of a part), from its report; null for a run along a
+ * contour or a seam. A run to a pose has no path to be beside of: its cross-track error is only one
+ * axis of the position error.
+ */
+function poseErrors(run: RunResponse) {
+  const { pose_reach: reach, object_follow: follow } = run;
+  if (reach) {
+    return {
+      name: "Final",
+      posMm: reach.metrics.final_pos_err_mm,
+      rotDeg: reach.metrics.final_rot_err_deg,
+      maxMm: undefined,
+      points: reach.time_s.map((x, i) => ({ x, y: reach.pos_err_mm[i] ?? NaN })),
+    };
+  }
+  if (!follow) return null;
+  const steady = follow.follow.n > 0 ? follow.follow : undefined;
+  return {
+    name: "Steady Follow",
+    posMm: steady?.rms_mm,
+    rotDeg: steady?.rms_deg,
+    maxMm: steady?.max_mm,
+    points: follow.time_s.map((x, i) => ({ x, y: follow.follow_pos_mm[i] ?? NaN })),
+  };
+}
+
+/** Whether a comparison is about poses; a contour run and a pose run have no error in common. */
+const isPoseRun = (run: RunResponse) => familyFlags(runFamily(run)).cameraPath;
+
+const difference = (a: number | undefined, b: number | undefined) => (a == null || b == null ? undefined : b - a);
+
 interface DeltaRow {
   key: string;
   metric: string;
@@ -92,8 +125,16 @@ export function ComparePanel() {
   const compareError = useGuidanceStore((s) => s.compareError);
   const runCompare = useGuidanceStore((s) => s.runCompare);
 
+  const pose = compareData != null && (isPoseRun(compareData.baseline) || isPoseRun(compareData.candidate));
+
   const errorSeries: Series[] = useMemo(() => {
     if (!compareData) return [];
+    if (pose) {
+      return (["baseline", "candidate"] as const).map((k) => ({
+        name: `${k === "baseline" ? "Baseline" : "Candidate"} (${compareData[k].log.scenario_id})`,
+        points: poseErrors(compareData[k])?.points ?? [],
+      }));
+    }
     return [
       {
         name: `Baseline (${compareData.baseline.log.scenario_id})`,
@@ -110,7 +151,7 @@ export function ComparePanel() {
         })),
       },
     ];
-  }, [compareData]);
+  }, [compareData, pose]);
 
   const rows: DeltaRow[] = useMemo(() => {
     if (!compareData) return [];
@@ -126,43 +167,63 @@ export function ComparePanel() {
       a.control_jerk_rms_rad_s3 != null && b.control_jerk_rms_rad_s3 != null
         ? b.control_jerk_rms_rad_s3 - a.control_jerk_rms_rad_s3
         : null;
+    const errorName = (poseErrors(compareData.baseline) ?? poseErrors(compareData.candidate))?.name ?? "";
+    const [poseA, poseB] = [poseErrors(compareData.baseline), poseErrors(compareData.candidate)];
+    const poseRow = (key: string, metric: string, x: number | undefined, y: number | undefined): DeltaRow => ({
+      key,
+      metric,
+      baseline: x?.toFixed(3) ?? "—",
+      candidate: y?.toFixed(3) ?? "—",
+      ...change(difference(x, y)),
+    });
+    const errors: DeltaRow[] = pose
+      ? [
+          poseRow("pos", `${errorName} Position Error (mm)`, poseA?.posMm, poseB?.posMm),
+          ...(poseA?.maxMm != null || poseB?.maxMm != null
+            ? [poseRow("pos_max", "Largest Steady Follow Position Error (mm)", poseA?.maxMm, poseB?.maxMm)]
+            : []),
+          poseRow("rot", `${errorName} Orientation Error (deg)`, poseA?.rotDeg, poseB?.rotDeg),
+        ]
+      : [
+          {
+            key: "ct_rms",
+            metric: "Cross-Track RMS (mm)",
+            baseline: a.cross_track_rms_mm?.toFixed(3) ?? "—",
+            candidate: b.cross_track_rms_mm?.toFixed(3) ?? "—",
+            ...change(d.delta_cross_track_rms_mm),
+          },
+          {
+            key: "ct_max",
+            metric: "Cross-Track Max (mm)",
+            baseline: a.cross_track_max_mm?.toFixed(3) ?? "—",
+            candidate: b.cross_track_max_mm?.toFixed(3) ?? "—",
+            ...change(d.delta_cross_track_max_mm),
+          },
+          {
+            key: "yaw_rms",
+            metric: laser ? "Rotation About the Normal RMS (deg)" : "Yaw RMS (deg)",
+            baseline: a.yaw_rms_deg?.toFixed(3) ?? "—",
+            candidate: b.yaw_rms_deg?.toFixed(3) ?? "—",
+            delta: dYaw != null ? `${dYaw >= 0 ? "+" : ""}${dYaw.toFixed(3)}` : "—",
+            improved:
+              dYaw == null ? null : dYaw < -1e-4 ? true : dYaw > 1e-4 ? false : null,
+          },
+          ...(laser
+            ? [
+                {
+                  key: "normal_rms",
+                  metric: "Normal Error RMS (deg)",
+                  baseline: a.normal_rms_deg?.toFixed(3) ?? "—",
+                  candidate: b.normal_rms_deg?.toFixed(3) ?? "—",
+                  delta: dNormal != null ? `${dNormal >= 0 ? "+" : ""}${dNormal.toFixed(3)}` : "—",
+                  improved:
+                    dNormal == null ? null : dNormal < -1e-4 ? true : dNormal > 1e-4 ? false : null,
+                },
+              ]
+            : []),
+        ];
     return [
-      {
-        key: "ct_rms",
-        metric: "Cross-Track RMS (mm)",
-        baseline: a.cross_track_rms_mm?.toFixed(3) ?? "—",
-        candidate: b.cross_track_rms_mm?.toFixed(3) ?? "—",
-        ...change(d.delta_cross_track_rms_mm),
-      },
-      {
-        key: "ct_max",
-        metric: "Cross-Track Max (mm)",
-        baseline: a.cross_track_max_mm?.toFixed(3) ?? "—",
-        candidate: b.cross_track_max_mm?.toFixed(3) ?? "—",
-        ...change(d.delta_cross_track_max_mm),
-      },
-      {
-        key: "yaw_rms",
-        metric: laser ? "Rotation About the Normal RMS (deg)" : "Yaw RMS (deg)",
-        baseline: a.yaw_rms_deg?.toFixed(3) ?? "—",
-        candidate: b.yaw_rms_deg?.toFixed(3) ?? "—",
-        delta: dYaw != null ? `${dYaw >= 0 ? "+" : ""}${dYaw.toFixed(3)}` : "—",
-        improved:
-          dYaw == null ? null : dYaw < -1e-4 ? true : dYaw > 1e-4 ? false : null,
-      },
-      ...(laser
-        ? [
-            {
-              key: "normal_rms",
-              metric: "Normal Error RMS (deg)",
-              baseline: a.normal_rms_deg?.toFixed(3) ?? "—",
-              candidate: b.normal_rms_deg?.toFixed(3) ?? "—",
-              delta: dNormal != null ? `${dNormal >= 0 ? "+" : ""}${dNormal.toFixed(3)}` : "—",
-              improved:
-                dNormal == null ? null : dNormal < -1e-4 ? true : dNormal > 1e-4 ? false : null,
-            },
-          ]
-        : []),
+      ...errors,
       {
         key: "cov",
         metric: "Tracking Coverage (%)",
@@ -188,7 +249,7 @@ export function ComparePanel() {
         improved: null,
       },
     ];
-  }, [compareData]);
+  }, [compareData, pose]);
 
   const columns: Column<DeltaRow>[] = useMemo(
     () => [
@@ -242,12 +303,28 @@ export function ComparePanel() {
             ])}
             runs="one or both of these runs"
           />
+          <ul className="flex flex-col gap-0.5 text-[11px] text-fg-muted">
+            {(["baseline", "candidate"] as const).map((k) => {
+              const { log, changes } = compareData[k];
+              return (
+                <li key={k}>
+                  <span className="font-medium text-fg">{k === "baseline" ? "Baseline" : "Candidate"}:</span>{" "}
+                  {log.scenario_id}
+                  {!!changes?.length && `, changed: ${changes.join("; ")}`}
+                </li>
+              );
+            })}
+          </ul>
           <ReadoutStrip
             items={[
-              {
-                label: "Improvement",
-                value: `${compareData.comparison.cross_track_improvement_factor?.toFixed(2) ?? "—"}×`,
-              },
+              ...(pose
+                ? []
+                : [
+                    {
+                      label: "Cross-Track Improvement",
+                      value: `${compareData.comparison.cross_track_improvement_factor?.toFixed(2) ?? "—"}×`,
+                    },
+                  ]),
               {
                 label: "Baseline Verdict",
                 value: verdictText(compareData.baseline.log.summary),
@@ -269,9 +346,9 @@ export function ComparePanel() {
           <div className="rounded-panel border border-line bg-surface p-2.5">
             <LineChart
               series={errorSeries}
-              label="Absolute Cross-Track Error Over Simulated Time"
+              label={pose ? "Position Error Over Simulated Time" : "Absolute Cross-Track Error Over Simulated Time"}
               xLabel="Simulated time (s)"
-              yLabel="|cross_track| (mm)"
+              yLabel={pose ? "position error (mm)" : "|cross_track| (mm)"}
               height={240}
             />
           </div>
