@@ -771,11 +771,21 @@ pub struct TaskError {
     /// a full orientation error is in [`Self::pose_rot_deg`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_deg: Option<f64>,
+    /// Signed lean of the tool along the path (deg), positive when its upper end leans forwards.
+    /// Only for a planar contour run, as [`Self::tilt_across_deg`]. The rotation about the normal of
+    /// the part is [`Self::yaw_deg`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_along_deg: Option<f64>,
+    /// Signed lean of the tool across the path (deg), positive when its upper end leans to the left
+    /// of the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_across_deg: Option<f64>,
     /// Euclidean 3D position error to desired pose (mm). Absent in the replay of a dataset, which
     /// measures only the cross-track part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_pos_mm: Option<f64>,
-    /// Geodesic SO(3) orientation error (deg). Absent in the replay of a dataset, which does not
+    /// Geodesic SO(3) orientation error (deg). In a planar contour run only the magnitude of the yaw;
+    /// the tilt has fields of its own. Absent in the replay of a dataset, which does not
     /// measure it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_rot_deg: Option<f64>,
@@ -783,6 +793,22 @@ pub struct TaskError {
     /// following an object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress_frac: Option<f64>,
+}
+
+impl TaskError {
+    /// Angle between the axis of the tool and the normal of the part (deg): its lean along and
+    /// across the path together.
+    #[must_use]
+    pub fn tilt_deg(&self) -> Option<f64> {
+        let [along, across] = [self.tilt_along_deg?, self.tilt_across_deg?].map(f64::to_radians);
+        let from_the_axis = along.tan().hypot(across.tan()).atan().to_degrees();
+        let points_at_the_part = along.abs() < std::f64::consts::FRAC_PI_2;
+        Some(if points_at_the_part {
+            from_the_axis
+        } else {
+            180.0 - from_the_axis
+        })
+    }
 }
 
 /// Explicit lifecycle / recovery event emitted by hierarchical perception or safety logic.
@@ -1313,6 +1339,25 @@ pub struct RunSummary {
     /// Maximum absolute yaw error (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_max_deg: Option<f64>,
+    /// RMS of [`TaskError::tilt_deg`] over the scored steps, which start with the run. Only for a
+    /// planar contour run, as the fields that follow with `tilt` in their name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_rms_deg: Option<f64>,
+    /// Largest [`TaskError::tilt_deg`] of these steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_max_deg: Option<f64>,
+    /// RMS of [`TaskError::tilt_along_deg`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_along_rms_deg: Option<f64>,
+    /// RMS of [`TaskError::tilt_across_deg`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_across_rms_deg: Option<f64>,
+    /// Lean along the path in the last step (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_tilt_along_deg: Option<f64>,
+    /// Lean across the path in the last step (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_tilt_across_deg: Option<f64>,
     /// Stand-off RMS error (mm). Absent when no step measured it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standoff_rms_mm: Option<f64>,
@@ -1637,6 +1682,12 @@ mod tests {
                 yaw_rms_deg: Some(0.0),
                 yaw_p95_deg: Some(0.0),
                 yaw_max_deg: Some(0.0),
+                tilt_rms_deg: None,
+                tilt_max_deg: None,
+                tilt_along_rms_deg: None,
+                tilt_across_rms_deg: None,
+                final_tilt_along_deg: None,
+                final_tilt_across_deg: None,
                 standoff_rms_mm: Some(0.0),
                 final_standoff_mm: None,
                 height_approach_mm: None,

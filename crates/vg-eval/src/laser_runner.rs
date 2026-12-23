@@ -611,6 +611,8 @@ impl LaserMode {
             yaw_deg: Some(yaw_deg),
             pose_pos_mm: Some(pos_3d_mm),
             pose_rot_deg: Some(pose_rot_deg),
+            tilt_along_deg: None,
+            tilt_across_deg: None,
             progress_frac: Some(progress_frac),
         };
         (error, normal_err_deg)

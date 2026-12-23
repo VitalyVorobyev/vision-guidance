@@ -2497,6 +2497,7 @@ pub fn build_closed_loop_config_for_l1_scene(
         max_cross_track_rms_mm: None,
         max_final_pos_mm: None,
         max_yaw_rms_deg: None,
+        max_tilt_rms_deg: None,
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,

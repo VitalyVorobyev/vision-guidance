@@ -1,5 +1,6 @@
 import type { Band, Marker } from "@vitavision/charts";
-import type { RecoveryEventKind, RunSummary, ScenarioDescriptor, ShownRun, StopCause } from "../types/api";
+import type { RecoveryEventKind, RunSummary, ScenarioConfig, ScenarioDescriptor, ShownRun, StopCause } from "../types/api";
+import { configFamily } from "./runFamily";
 
 /** Pass/fail limits recorded in the run's own config. Every field is optional. */
 export interface RunGates {
@@ -8,6 +9,7 @@ export interface RunGates {
   finalStandoffMm?: number | undefined;
   yawRmsDeg?: number | undefined;
   normalRmsDeg?: number | undefined;
+  tiltRmsDeg?: number | undefined;
   finalPosMm?: number | undefined;
   /** Limits over the last 0.3 s before the scenario takes the observation away. */
   crossTrackBeforeEventMm?: number | undefined;
@@ -54,12 +56,24 @@ export function gatesOf(run: ShownRun | null): RunGates {
     finalStandoffMm: num(g?.max_final_standoff_mm),
     yawRmsDeg: num(g?.max_yaw_rms_deg),
     normalRmsDeg: num(g?.max_normal_rms_deg),
+    tiltRmsDeg: num(g?.max_tilt_rms_deg),
     finalPosMm: num(g?.max_final_pos_mm),
     crossTrackBeforeEventMm: num(g?.max_cross_track_before_event_mm),
     yawBeforeEventDeg: num(g?.max_yaw_before_event_deg),
     expectStopped: STOP_CAUSE_TEXT[g?.expect_stopped as StopCause],
     manipulabilityGuard: num(cfg?.contour?.dls?.manipulability_threshold),
   };
+}
+
+/** Whether one camera guides a planar contour run; as `ScenarioConfig::height_is_declared`. */
+export function heightIsDeclared(run: ShownRun): boolean {
+  const cfg = run.log.config as ScenarioConfig;
+  return (
+    configFamily(cfg) === "contour" &&
+    cfg.controller !== "pbvs" &&
+    cfg.controller !== "ibvs" &&
+    (cfg.fidelity === "analytical" || (cfg.stereo_rig ?? "mono") === "mono")
+  );
 }
 
 export interface TimelineEvent {

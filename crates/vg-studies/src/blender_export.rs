@@ -294,6 +294,7 @@ pub fn export_blender_trajectory(
         max_cross_track_rms_mm: Some(1.0),
         max_final_pos_mm: None,
         max_yaw_rms_deg: None,
+        max_tilt_rms_deg: None,
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,

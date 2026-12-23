@@ -344,13 +344,15 @@ The named reason also showed that one condition was met for the wrong reason: `e
 
 A planar contour run reports one angle, the rotation about the normal of the part (yaw). `pose_rot_deg` is its magnitude there. A tool that leans is neither reported nor limited.
 
-**What is measured.** The goal orientation has the camera look straight down on the part, and the tool follows through the assumed hand-eye calibration, as for the height. The tilt is the angle between the true tool axis and its direction in that goal, seen from the true part. It has two signed parts: along the path (`tilt_along_deg`, the tool leans forwards or backwards) and across it (`tilt_across_deg`, it leans to the side).
+**What is measured.** The angle between the true axis of the tool link and the normal of the true part. It has two signed parts: along the path (`tilt_along_deg`, the tool leans forwards or backwards) and across it (`tilt_across_deg`, it leans to the side). The yaw is measured at the same body, the tool link. A tool that leans because the camera is mounted at an angle leans all the same.
 
 **What the task gives.** Every seam preset limits the error of the surface normal and the rotation about it with the same angle. A planar path is the same task on a flat part, so the tilt gets the limit of the yaw. Some planar presets have a wide yaw limit because glare or a cover disturbs the measured direction of the edge: 10° in `e4_specular_glare`, 6° in `e3_multirate_occlusion_recovery`, 4° in four others. The tilt does not come from the image, so this reason does not hold for it.
 
 **Limit: the RMS of the tilt over the whole run, both parts together, may not exceed the preset's yaw limit, and never 3.5°**, the yaw limit of `e4_eye_in_hand_contour_follow`, the plain task of the family. `e0_lost_observation_stop` and `e4_occlusion_hold_stop` have no yaw limit for the whole run and get that of their sister presets, 1.5° and 3.5°. The value at the end is reported and not limited. This is a rule carried over from the seam presets, not a tolerance of a process.
 
-**Known before the limit was set:** the controller turns the camera to look straight down, as far as the assumed calibration tells it, and the hand-eye errors of the presets have no tilt. Small values are therefore expected. No value had been read.
+**Known before the limit was set:** the controller turns the camera to look straight down, as far as the assumed calibration tells it. In the built-in cell the camera is not tilted against the tool, and the hand-eye errors of the presets have no tilt, so small values are expected there. In a cell whose camera is tilted by 9° the tool leans by 9° ([ADR 0022](../adr/0022-tool-point.md)), so these runs will fail there. No value of a preset in the built-in cell had been read.
+
+**Arrived after the limit was set:** the RMS of the lean of the tool link in the logs of that day, computed by someone else, was at most 0.017° in the built-in cell and 0.043° in the ABB cell with the cameras of the built-in cell. The limit was not changed.
 
 ## True height of the tool: the limit (2026-12-23, written before the values)
 

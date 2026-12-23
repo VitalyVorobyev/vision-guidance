@@ -86,6 +86,23 @@ pub fn print_summary(log: &ExperimentLog) {
         measured(s.standoff_rms_mm, 4, "mm"),
         measured(s.final_standoff_mm, 4, "mm")
     );
+    if s.tilt_rms_deg.is_some() {
+        println!(
+            "  tilt of the tool: rms={} max={} | along the path rms={} final={} | across it rms={} final={}",
+            measured(s.tilt_rms_deg, 4, "deg"),
+            measured(s.tilt_max_deg, 4, "deg"),
+            measured(s.tilt_along_rms_deg, 4, "deg"),
+            measured(s.final_tilt_along_deg, 4, "deg"),
+            measured(s.tilt_across_rms_deg, 4, "deg"),
+            measured(s.final_tilt_across_deg, 4, "deg")
+        );
+    }
+    // A log of a newer or older version may hold a configuration that this one cannot read.
+    if serde_json::from_value::<vg_eval::ScenarioConfig>(log.config.clone())
+        .is_ok_and(|cfg| cfg.height_is_declared())
+    {
+        println!("  {}", vg_eval::ScenarioConfig::HEIGHT_IS_DECLARED);
+    }
     if s.height_approach_s.is_some() {
         println!(
             "  at height after: {} {}",

@@ -194,6 +194,17 @@ fn summarize(
     let yaw_rms_deg = measured_rms(&yaws);
     let yaw_p95_deg = yaw_rms_deg.map(|_| percentile_abs(&yaws, 0.95));
     let yaw_max_deg = yaw_rms_deg.map(|_| max_abs(&yaws));
+    let tilt_rms = |tilt: fn(&TaskError) -> Option<f64>| {
+        let tilts: Vec<f64> = eval_steps.iter().filter_map(|s| tilt(&s.error)).collect();
+        measured_rms(&tilts)
+    };
+    let tilt_rms_deg = tilt_rms(TaskError::tilt_deg);
+    let tilt_max_deg = eval_steps
+        .iter()
+        .filter_map(|s| s.error.tilt_deg())
+        .reduce(f64::max);
+    let tilt_along_rms_deg = tilt_rms(|e| e.tilt_along_deg);
+    let tilt_across_rms_deg = tilt_rms(|e| e.tilt_across_deg);
     let standoff_rms_mm = measured_rms(&standoffs);
     let normals: Vec<f64> = eval_steps
         .iter()
@@ -540,6 +551,7 @@ fn summarize(
         ),
         ("final pose_pos_mm", final_pos_mm, gate.max_final_pos_mm),
         ("yaw_rms_deg", yaw_rms_deg, gate.max_yaw_rms_deg),
+        ("tilt_rms_deg", tilt_rms_deg, gate.max_tilt_rms_deg),
         ("normal_rms_deg", normal_rms_deg, gate.max_normal_rms_deg),
         (
             "standoff_rms_mm",
@@ -650,6 +662,12 @@ fn summarize(
         yaw_rms_deg,
         yaw_p95_deg,
         yaw_max_deg,
+        tilt_rms_deg,
+        tilt_max_deg,
+        tilt_along_rms_deg,
+        tilt_across_rms_deg,
+        final_tilt_along_deg: steps.last().and_then(|s| s.error.tilt_along_deg),
+        final_tilt_across_deg: steps.last().and_then(|s| s.error.tilt_across_deg),
         standoff_rms_mm,
         final_standoff_mm,
         height_approach_mm: at_height.flatten().map(|s| s.error.along_track_mm),
@@ -1135,6 +1153,7 @@ mod tests {
         for (step, name) in [(yaw, "yaw_rms_deg"), (normal, "normal_rms_deg")] {
             let gate = AcceptanceGate {
                 max_yaw_rms_deg: None,
+                max_tilt_rms_deg: None,
                 ..AcceptanceGate::default()
             };
             let summary = summarize_run(&[step], 1.0, &gate);
@@ -1281,6 +1300,7 @@ mod tests {
             s.sim_time_s = t;
             s.true_world_se3_tcp.translation.vector.x = speed_m_s * t.min(still_s);
             s.error.cross_track_mm = Some(cross_track_mm(t));
+            (s.error.tilt_along_deg, s.error.tilt_across_deg) = (Some(0.0), Some(0.0));
             s.error.progress_frac = Some(0.05);
             if t >= stop_s - 1e-9 {
                 stop(s, Some(StopCause::ObservationLost));
@@ -1413,6 +1433,36 @@ mod tests {
         steps.insert(0, steps[0].clone());
         steps[0].sim_time_s = 0.75;
         assert!(measured(&steps));
+    }
+
+    /// A tool that leans to both sides by 2.4° leans by 3.4°, which one limit judges.
+    #[test]
+    fn a_tool_that_leans_fails_its_own_limit() {
+        let mut steps = tracking_steps(100);
+        let gate = AcceptanceGate {
+            max_yaw_rms_deg: Some(3.0),
+            max_tilt_rms_deg: Some(3.0),
+            ..AcceptanceGate::NONE
+        };
+        let unknown = summarize_run(&steps, 1.0, &gate);
+        assert_eq!(
+            unknown.failure_reasons,
+            ["tilt_rms_deg not measured, gate 3.000"]
+        );
+        for (across_deg, passes) in [(1.0, true), (-2.4, false)] {
+            for s in &mut steps {
+                s.error.tilt_along_deg = Some(2.4);
+                s.error.tilt_across_deg = Some(across_deg);
+            }
+            let s = summarize_run(&steps, 1.0, &gate);
+            assert_eq!(s.success, passes, "{:?}", s.failure_reasons);
+            assert!((s.tilt_along_rms_deg.unwrap() - 2.4).abs() < 1e-9);
+            assert_eq!(s.final_tilt_across_deg, Some(across_deg));
+            if !passes {
+                assert_eq!(s.failure_reasons, ["tilt_rms_deg 3.392 > gate 3.000"]);
+                assert!((s.tilt_max_deg.unwrap() - 3.392).abs() < 1e-3);
+            }
+        }
     }
 
     /// A run that has to stop is not judged by a height that it had no time to reach. Every other

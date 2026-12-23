@@ -320,6 +320,18 @@ pub(crate) fn tool_height_error_mm(
     m_to_mm(tool_height_m - goal.translation.vector.z)
 }
 
+/// How far the tool leans (deg) along the path and across it: the angle between the axis of the tool
+/// link and the normal of the part. Positive values: the upper end leans forwards, and to the left.
+/// A yaw error does not count as tilt.
+pub(crate) fn tool_tilt_deg(
+    object_r_tool: &UnitQuaternion<f64>,
+    path_direction: Vector2<f64>,
+) -> [f64; 2] {
+    let up = -(object_r_tool * Vector3::z());
+    let t = path_direction.normalize();
+    [t.x * up.x + t.y * up.y, t.x * up.y - t.y * up.x].map(|lean| lean.atan2(up.z).to_degrees())
+}
+
 /// Add to `summary` how far the tool ends from a goal given in coordinates of the part. The robot
 /// program would place the tool for that goal through the assumed hand-eye calibration. The
 /// distance is measured at the process point: on the declared optical axis, as far from the camera
@@ -531,6 +543,8 @@ impl AnalyticalMode {
                 yaw_deg: Some(yaw_deg),
                 pose_pos_mm: Some(pos_mm),
                 pose_rot_deg: Some(rot_deg),
+                tilt_along_deg: None,
+                tilt_across_deg: None,
                 progress_frac: Some(if command.status == ControllerStatus::Converged {
                     1.0
                 } else {
@@ -544,6 +558,8 @@ impl AnalyticalMode {
                 m_to_mm(tcp_in_obj.translation.vector.y) - cfg.contour.desired_lateral_offset_mm;
             let yaw_deg = wrap_angle_rad(tcp_x_in_obj.y.atan2(tcp_x_in_obj.x)).to_degrees();
             let standoff_mm = tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z);
+            // The line lies along x of the object.
+            let [along_deg, across_deg] = tool_tilt_deg(&tcp_in_obj.rotation, Vector2::x());
             let x_m = tcp_in_obj.translation.vector.x;
             self.lowest_x_m = self.lowest_x_m.min(x_m).max(LINE_START_X_M);
             let progress_frac = ((x_m - self.lowest_x_m) / LINE_LENGTH_M).clamp(0.0, 1.0);
@@ -554,6 +570,8 @@ impl AnalyticalMode {
                 yaw_deg: Some(yaw_deg),
                 pose_pos_mm: Some(ct_mm.hypot(standoff_mm)),
                 pose_rot_deg: Some(yaw_deg.abs()),
+                tilt_along_deg: Some(along_deg),
+                tilt_across_deg: Some(across_deg),
                 progress_frac: Some(progress_frac),
             }
         }
@@ -703,4 +721,31 @@ pub fn run_sweep_with(
         });
     }
     Ok(points)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tilt_has_two_signed_parts_and_does_not_count_the_yaw() {
+        let down = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI);
+        // The path runs along y, so its left is -x. A turn about -x brings the top forwards.
+        let path = Vector2::y();
+        for yaw in [0.0, 0.7, -2.5] {
+            let turned = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
+            for (axis, expected) in [
+                (-Vector3::x_axis(), [2.0, 0.0]),
+                (-Vector3::y_axis(), [0.0, 2.0]),
+                (Vector3::z_axis(), [0.0, 0.0]),
+            ] {
+                let lean = UnitQuaternion::from_axis_angle(&axis, 2.0_f64.to_radians());
+                let tool = lean * turned * down;
+                let tilt = tool_tilt_deg(&tool, path);
+                for (got, want) in tilt.iter().zip(expected) {
+                    assert!((got - want).abs() < 1e-9, "{yaw}: {tilt:?} {expected:?}");
+                }
+            }
+        }
+    }
 }

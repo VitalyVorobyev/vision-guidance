@@ -1271,6 +1271,8 @@ impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
             yaw_deg: Some(x_axis.y.atan2(x_axis.x).to_degrees()),
             pose_pos_mm: Some(pos_mm),
             pose_rot_deg: Some(rot_deg),
+            tilt_along_deg: None,
+            tilt_across_deg: None,
             progress_frac: Some(if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
                 1.0
             } else {

@@ -68,7 +68,7 @@ square on the table, or a straight edge.
 | **Goal** | Follow a straight edge; at 1.4 s the edge jumps by 6 mm and 2.5° |
 | **Setup** | 20 ms measurement delay; compared against an open-loop baseline that executes the initially planned path |
 | **Command** | `vg-cli compare e0_line_follow_disturbance e0_line_follow_disturbance --baseline-controller open_loop_baseline` |
-| **Gate** | cross-track RMS ≤ 1.6 mm and yaw RMS ≤ 1.5° |
+| **Gate** | cross-track RMS ≤ 1.6 mm, yaw RMS ≤ 1.5° and tilt RMS ≤ 1.5° |
 | **Result** | closed loop: cross-track RMS 1.343 mm, final error 0.011 mm (pass). Open loop, not gated: RMS 5.896 mm, final error 9.526 mm. **Tier A, seed 103, one run each** of 3.6 s |
 | **Used in** | chapter 1 |
 
@@ -79,7 +79,7 @@ square on the table, or a straight edge.
 | **Goal** | Quantify the tool-position bias caused by a wrong hand-eye transform in a tool-centred task |
 | **Setup** | Edge following; true camera 3 mm sideways and 1.5° rotated relative to the assumed hand-eye transform |
 | **Command** | `vg-cli run e0_calibration_mismatch` |
-| **Gate** | cross-track RMS ≤ 5.0 mm and yaw RMS ≤ 3.0° (deliberately loose: the scenario measures a bias) |
+| **Gate** | cross-track RMS ≤ 5.0 mm, yaw RMS ≤ 3.0° and tilt RMS ≤ 3.0° (deliberately loose: the scenario measures a bias) |
 | **Result** | constant cross-track error 3.28 mm (RMS 3.281, max 3.325) and yaw error 1.49°; NEES 197 where 1 would be consistent, so the reported uncertainty does not contain the error. **Tier A, seed 104, one run** of 3 s |
 | **Used in** | chapter 2 |
 
@@ -356,7 +356,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Measure one straight edge in a single overhead image and follow it without further feedback |
 | **Setup** | Bar of 220 × 48 mm at (10, −14) mm, 16°; LSD-like line detector, longest segment ≥ 30 px, lifted to the assumed table; 51 waypoints over the middle 76 % of the segment; open-loop execution; static scene |
 | **Command** | `vg-cli run e1_external_line_open_loop` |
-| **Gate** | cross-track RMS ≤ 0.5 mm, yaw RMS ≤ 1.5° and at least 80 % of the path |
+| **Gate** | cross-track RMS ≤ 0.5 mm, yaw RMS ≤ 1.5°, tilt RMS ≤ 1.5° and at least 80 % of the path |
 | **Result** | cross-track RMS 0.052 mm, maximum 0.148 mm; yaw RMS 0.004°; 99.3 % of the path. **Tier B, seed 201, one run** of 3.8 s |
 | **Note** | The bar has two equally long edges. Either may be followed, and the error counts to the nearest one (chapter 6) |
 | **Used in** | chapter 6 |
@@ -382,7 +382,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Show that a coarse region prior followed by subpixel refinement yields a usable outline on a textured scene where thresholding fails |
 | **Setup** | Kidney on a textured background (edge blur 0.34 mm, noise 6.5 grey levels, texture 14/22 grey levels) with a distractor; **simulated** prior: a polygon derived from ground truth, perturbed by 3.6 px bias, 3.0 px jitter and 2.2 px wobble; two-pass refinement; open-loop execution of the result |
 | **Command** | `vg-cli e2-hybrid`; single run: `vg-cli run e2_hybrid_textured_ablation` |
-| **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 3.0°; the `e2-hybrid` command also requires the refined run to beat the unrefined one by at least 2.5× |
+| **Gate** | cross-track RMS ≤ 0.55 mm, yaw RMS ≤ 3.0° and tilt RMS ≤ 3.0°; the `e2-hybrid` command also requires the refined run to beat the unrefined one by at least 2.5× |
 | **Result** | acquisition error: threshold 94.5 mm (wrong object), prior + refinement 0.434 mm. Execution: unrefined prior 1.414 mm RMS (max 2.917), refined 0.492 mm RMS (max 0.575), ratio 2.88; yaw RMS 2.95°. The frozen-file variant is identical. **Tier B, seed 203, one run each** of 3.2 s |
 | **Note** | No learned model is involved in this scenario (real models are compared in the last entry below). The prior cannot select the wrong object, by construction; the threshold row and the prior row are therefore not a comparison of two methods on equal terms. The yaw result is 0.05° inside its gate |
 | **Used in** | chapters 6 and 11 |
@@ -396,7 +396,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Follow the outline of a part that moves at constant velocity, with delayed measurements |
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; without the estimator: add `--estimator off` |
-| **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
+| **Gate** | cross-track RMS ≤ 1.2 mm, yaw RMS ≤ 3.0° and tilt RMS ≤ 3.0° |
 | **Result** | with estimator 0.121 mm RMS (maximum 0.549 mm, yaw 0.86°), without 0.876 mm (yaw 0.73°). **Tier B, seed 301**, 4.5 s. Study on the same part, 10 noise seeds: better on 10/10 ($p = 0.002$). With a new part, pose and motion per seed (N = 30): 11 runs stop with the estimator and 22 without, mostly on parts with corners. Better on 13 of 13 decided pairs, where a run that stops or covers too little loses to a scored one; the mean errors, 0.268 and 1.446 mm, are over 13 and 5 scored runs and are not a paired comparison |
 | **Note** | In the Studio: *Compare*, preset "E3: Delayed vs Delay Filter" |
 | **Used in** | chapter 8 |
@@ -408,7 +408,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | The same with an oscillating part and jittering delay |
 | **Setup** | Sinusoidal motion, 6.5 mm amplitude at 0.35 Hz; delay 35 ± 8 ms; estimator on |
 | **Command** | `vg-cli run e3_dynamic_sinusoidal --estimator on\|off` |
-| **Gate** | cross-track RMS ≤ 1.5 mm and yaw RMS ≤ 3.2° |
+| **Gate** | cross-track RMS ≤ 1.5 mm, yaw RMS ≤ 3.2° and tilt RMS ≤ 3.2° |
 | **Result** | with estimator 0.359 mm RMS (maximum 0.932 mm, yaw 2.81°), without 1.446 mm (yaw 2.96°). **Tier B, seed 302**. With a new part, pose and motion per seed (N = 30): better on 30/30; mean 0.392 mm (30 runs) and 1.349 mm (29 runs; one run without the estimator has no score and counts as lost) |
 | **Used in** | chapter 8 |
 
@@ -419,7 +419,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Goal** | Survive an occlusion of the wrist camera during which the part jumps, using slow global re-localisation |
 | **Setup** | Occlusion 0.85–1.35 s; the part jumps by 21.3 mm and 12° at 1.05 s; overhead shape matching at 4 Hz with 80 ms delay, checked against a live wrist image; estimator on; the robot may hold for 1.2 s before it stops |
 | **Command** | `vg-cli run e3_multirate_occlusion_recovery` |
-| **Gate** | cross-track RMS ≤ 7.5 mm and yaw RMS ≤ 6.0° over the whole run, including the time the robot cannot see |
+| **Gate** | cross-track RMS ≤ 7.5 mm, yaw RMS ≤ 6.0° and tilt RMS ≤ 3.5° over the whole run, including the time the robot cannot see |
 | **Result** | 5.426 mm RMS over the whole run, yaw 3.54°; the global proposal is accepted at 1.59 s; from 2.2 s on 0.047 mm and 2.25° RMS. **Tier B, seed 303, one run** of 4.0 s |
 | **Used in** | chapter 10 |
 
@@ -447,7 +447,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | Closed-loop contour following through a step disturbance of the part |
 | **Setup** | Step of 4.5 mm and 2° at 2.0 s; 15 ms delay |
 | **Command** | `vg-cli run e4_eye_in_hand_contour_follow` |
-| **Gate** | cross-track RMS ≤ 1.0 mm and yaw RMS ≤ 3.5° |
+| **Gate** | cross-track RMS ≤ 1.0 mm, yaw RMS ≤ 3.5° and tilt RMS ≤ 3.5° |
 | **Result** | 0.476 mm RMS, maximum 2.747 mm, final 0.236 mm, yaw RMS 3.04°; usable observations 99.6 %. Three seeds from base seed 500 (`vg-cli bench`): mean 0.476 mm, all pass. Reported covariance: NEES 0.031, coverage 100 % (conservative). **Tier B, seed 401, one run** of 4.5 s |
 | **Note** | Over ten seeds the yaw RMS averages 3.05°. With a scalar delay of 80 ms or more (`vg-cli sweep`) the yaw gate fails; at 40 ms it passes by 0.06° (chapter 8) |
 | **Used in** | chapters 7, 8, 9 |
@@ -504,7 +504,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | Follow a contour under directional specular glare with the camera held perpendicular; check that the reported covariance stays honest |
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
-| **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10°; with stereo also the height of the tool, ≤ 0.90 mm RMS and at the end, counted from the end of the approach |
+| **Gate** | cross-track RMS ≤ 0.90 mm, yaw RMS ≤ 10° and tilt RMS ≤ 3.5°; with stereo also the height of the tool, ≤ 0.90 mm RMS and at the end, counted from the end of the approach |
 | **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.298 mm (27 runs; three runs with a single camera have no score and count as lost). These errors are across the path only. The glare also moves the measured height: with the height limit 24 of 30 stereo runs pass, and none of 30 on the fixed scene |
 | **Used in** | chapters 9 and 10 |
 
@@ -515,7 +515,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | A steel part under a light beside the camera lens, without and with crossed polarisers |
 | **Setup** | Photometric image model with a coaxial light; otherwise as E4 |
 | **Command** | `vg-cli run e4_photometric_metallic_glare`, `vg-cli run e4_photometric_cross_polarized` |
-| **Gate** | without polarisers: the controller must stop; with them: cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 4.0° |
+| **Gate** | without polarisers: the controller must stop; with them: cross-track RMS ≤ 0.55 mm, yaw RMS ≤ 4.0° and tilt RMS ≤ 3.5° |
 | **Result** | without: the edge is never found and the robot stops. With: 0.483 mm RMS, yaw 2.90°. **Tier B, seeds 407 and 408, one run each**. With a new part and pose per seed (N = 20), no run starts without polarisers and all 20 do with them (0.340 mm) |
 | **Used in** | chapter 4 |
 
@@ -591,7 +591,7 @@ the scenarios.
 | **Goal** | Acquire and follow the outline of a plate that is not where it was expected |
 | **Setup** | Plate moved by (18, −12) mm and 14°; simulated prior (perturbed ground truth) with two-pass refinement; path 2.5 mm inside the outline; closed-loop following with the wrist camera |
 | **Command** | `vg-cli run e6_prior_guided_acquisition_moved` |
-| **Gate** | cross-track RMS ≤ 0.55 mm and yaw RMS ≤ 4.0° |
+| **Gate** | cross-track RMS ≤ 0.55 mm, yaw RMS ≤ 4.0° and tilt RMS ≤ 3.5° |
 | **Result** | 0.180 mm RMS (p95 0.296 mm), yaw 3.68°. **Tier B, seed 601, one run** of 3.5 s |
 | **Used in** | chapters 6 and 11 |
 
@@ -602,7 +602,7 @@ the scenarios.
 | **Goal** | The same for a plate of different proportions |
 | **Setup** | Plate variant; prior replayed from a file written by the simulated provider |
 | **Command** | `vg-cli run e6_prior_guided_acquisition_scaled` |
-| **Gate** | cross-track RMS ≤ 0.60 mm and yaw RMS ≤ 4.0° |
+| **Gate** | cross-track RMS ≤ 0.60 mm, yaw RMS ≤ 4.0° and tilt RMS ≤ 3.5° |
 | **Result** | 0.196 mm RMS (p95 0.310 mm), yaw 3.58°. **Tier B, seed 602, one run** of 3.5 s |
 | **Used in** | chapters 6 and 11 |
 

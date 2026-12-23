@@ -228,3 +228,25 @@ fn a_view_that_is_blocked_from_the_start_does_not_pass_as_a_lost_edge() {
     assert!(yaw.starts_with("yaw_before_event_deg not measured"));
     assert!(progress.starts_with("final_progress_frac"), "{progress}");
 }
+
+/// The camera is held level with the table, so the tool leans on a part that is tilted by 5°. One
+/// camera does not see it, and the yaw does not show it.
+#[test]
+fn a_tool_that_leans_on_a_tilted_part_fails() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    cfg.duration_s = 1.0;
+    cfg.gate.min_progress_frac = None;
+    let level = run_scenario(&cfg).unwrap().summary;
+    assert!(level.success, "{:?}", level.failure_reasons);
+    cfg.part_tilt_deg = [5.0, 0.0];
+    let s = run_scenario(&cfg).unwrap().summary;
+    let tilt = s.tilt_rms_deg.unwrap();
+    assert!((tilt - 5.0).abs() < 0.5, "{tilt}");
+    assert!(
+        s.failure_reasons
+            .iter()
+            .any(|r| r.starts_with("tilt_rms_deg")),
+        "{:?}",
+        s.failure_reasons
+    );
+}

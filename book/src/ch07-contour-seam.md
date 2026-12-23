@@ -97,6 +97,14 @@ Only the wrist pair measures the height while the tool moves. The ceiling pair m
 before the start. With the ceiling pair alone the law still holds the height above the assumed
 table, so on a raised part the tool sinks and the run fails.
 
+The orientation has two more errors, because the tool can lean. The log records them from the
+simulated truth: `tilt_along_deg` along the path and `tilt_across_deg` across it. They are zero
+when the axis of the tool is perpendicular to the part, whatever the heading. The image measures
+neither of them. The law turns the camera to look straight down as far as the assumed
+calibration tells it, so the tool leans when the part is tilted, when the camera is mounted at an
+angle to the tool, or when the calibration is wrong. The RMS of both together is limited like the heading, and
+to at most 3.5°.
+
 ## The control law on a plane
 
 ### Lateral feedback

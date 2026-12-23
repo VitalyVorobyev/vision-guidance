@@ -243,6 +243,7 @@ fn scenario_case(
         insert_opt(&mut metrics, "cross_track_rms_mm", s.cross_track_rms_mm);
         insert_opt(&mut metrics, "cross_track_p95_mm", s.cross_track_p95_mm);
         insert_opt(&mut metrics, "yaw_rms_deg", s.yaw_rms_deg);
+        insert_opt(&mut metrics, "tilt_rms_deg", s.tilt_rms_deg);
         insert_opt(&mut metrics, "standoff_rms_mm", s.standoff_rms_mm);
         metrics.insert("tracking_coverage_pct".into(), s.tracking_coverage_pct);
         insert_opt(&mut metrics, "final_progress_frac", s.final_progress_frac);

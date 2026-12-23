@@ -24,6 +24,7 @@ pub(crate) fn dynamic_constant_velocity() -> ScenarioConfig {
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(1.2),
         max_yaw_rms_deg: Some(3.0),
+        max_tilt_rms_deg: Some(3.0),
         min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };
@@ -49,6 +50,7 @@ pub(crate) fn dynamic_sinusoidal() -> ScenarioConfig {
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(1.5),
         max_yaw_rms_deg: Some(3.2),
+        max_tilt_rms_deg: Some(3.2),
         min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };
@@ -74,6 +76,7 @@ pub(crate) fn multirate_occlusion_recovery() -> ScenarioConfig {
     cfg.gate = AcceptanceGate {
         max_cross_track_rms_mm: Some(7.5),
         max_yaw_rms_deg: Some(6.0),
+        max_tilt_rms_deg: Some(3.5),
         min_progress_frac: Some(MIN_CONTOUR_PROGRESS),
         ..AcceptanceGate::NONE
     };

@@ -453,16 +453,44 @@ fn the_mount_of_the_wrist_camera_moves_the_tool_as_the_text_says() {
     let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
     let errors = |cell: &Cell| {
         let summary = run(cell, &line).expect("runs").summary;
-        let mm = summary.cross_track_rms_mm.expect("a contour run");
-        (mm, summary.yaw_rms_deg.expect("a contour run"))
+        [
+            summary.cross_track_rms_mm,
+            summary.yaw_rms_deg,
+            summary.tilt_rms_deg,
+        ]
+        .map(|value| value.expect("a contour run"))
     };
-    let near = |found: (f64, f64), expected: (f64, f64)| {
-        let close = (found.0 - expected.0).abs() < 0.2 && (found.1 - expected.1).abs() < 0.1;
-        assert!(close, "{found:?} and not {expected:?} mm and deg");
+    let near = |found: [f64; 3], expected: [f64; 3]| {
+        let off = |i: usize| (found[i] - expected[i]).abs();
+        let close = off(0) < 0.2 && off(1) < 0.1 && off(2) < 0.1;
+        assert!(close, "{found:?} and not {expected:?} mm, deg and deg");
     };
-    near(errors(&camera_mounted(10.0, 0.0, 0.0)), (10.0, 0.0));
-    near(errors(&camera_mounted(0.0, 5.0, 0.0)), (0.0, 0.0));
-    near(errors(&camera_mounted(0.0, 0.0, 2.0)), (0.0, 2.0));
+    near(errors(&camera_mounted(10.0, 0.0, 0.0)), [10.0, 0.0, 0.0]);
+    near(errors(&camera_mounted(0.0, 5.0, 0.0)), [0.0, 0.0, 5.0]);
+    near(errors(&camera_mounted(0.0, 0.0, 2.0)), [0.0, 2.0, 0.0]);
+}
+
+/// A tilted camera is not refused. The contour run fails the limit of its tilt, and only a seam run
+/// says that its score leaves the lean out.
+#[test]
+fn a_tilted_wrist_camera_fails_a_contour_run_by_the_tilt_of_the_tool() {
+    let cell = camera_mounted(0.0, 5.0, 0.0);
+    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    let reasons = run(&cell, &line).expect("runs").summary.failure_reasons;
+    assert!(
+        matches!(&reasons[..], [only] if only.starts_with("tilt_rms_deg")),
+        "{reasons:?}"
+    );
+    let laser = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    for (cfg, scored) in [(line, true), (laser, false)] {
+        let note = mount_note(&cell, &cfg, TILTED).expect("a text");
+        assert_eq!(note.ends_with("counts as its tilt"), scored, "{note}");
+        assert_eq!(
+            note.ends_with("the score does not show it"),
+            !scored,
+            "{note}"
+        );
+    }
 }
 
 /// The texts start at a tenth of the limits of the run, here 0.5 mm and 1.5 deg.

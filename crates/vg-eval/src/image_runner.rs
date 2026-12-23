@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
-use nalgebra::{Isometry3, Point3, Translation3, Vector3};
+use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
     ContourFollowerController, OpenLoopPathController, desired_downward_camera_rotation,
@@ -1282,10 +1282,14 @@ impl ImageMode {
         let tcp_x_in_obj = eval_pose_obj.rotation * Vector3::x();
         let actual_yaw = tcp_x_in_obj.y.atan2(tcp_x_in_obj.x);
         let ref_yaw = true_cw_tan[1].atan2(true_cw_tan[0]);
+        let mut path_direction = Vector2::new(true_cw_tan[0], true_cw_tan[1]);
         let mut yaw_deg = wrap_angle_rad(actual_yaw - ref_yaw).to_degrees();
         if yaw_deg.abs() > 90.0 && self.active_prior_curve.is_none() {
             yaw_deg = wrap_angle_rad(actual_yaw - (ref_yaw + std::f64::consts::PI)).to_degrees();
+            path_direction = -path_direction;
         }
+        let [along_deg, across_deg] =
+            crate::runner::tool_tilt_deg(&eval_pose_obj.rotation, path_direction);
         let travel = self.travel.get_or_insert_with(|| {
             let [tx, ty] = self.path_start_tangent;
             let t_obj = true_world_se3_obj.inverse_transform_vector(&Vector3::new(tx, ty, 0.0));
@@ -1304,6 +1308,8 @@ impl ImageMode {
             yaw_deg: Some(yaw_deg),
             pose_pos_mm: Some(cross_track_mm.hypot(standoff_mm)),
             pose_rot_deg: Some(yaw_deg.abs()),
+            tilt_along_deg: Some(along_deg),
+            tilt_across_deg: Some(across_deg),
             progress_frac: Some((travelled_mm / path_len_mm).clamp(0.0, 1.0)),
         }
     }

@@ -167,6 +167,10 @@ pub struct AcceptanceGate {
     pub max_final_pos_mm: Option<f64>,
     /// Maximum acceptable yaw RMS (deg): the rotation about the path normal.
     pub max_yaw_rms_deg: Option<f64>,
+    /// Maximum RMS of the tilt of the tool (deg), along and across the path together. Only a planar
+    /// contour run measures it; the rotation about the normal of the part has its own limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tilt_rms_deg: Option<f64>,
     /// Maximum acceptable RMS angle between the tool axis and the surface normal (deg), for 3D
     /// laser surface following.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +232,7 @@ impl AcceptanceGate {
         max_cross_track_rms_mm: None,
         max_final_pos_mm: None,
         max_yaw_rms_deg: None,
+        max_tilt_rms_deg: None,
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
         max_final_standoff_mm: None,
@@ -266,6 +271,9 @@ impl AcceptanceGate {
         }
         if let Some(v) = self.max_yaw_rms_deg {
             out.push(format!("Orientation RMS ≤ {}°", fmt_num(v)));
+        }
+        if let Some(v) = self.max_tilt_rms_deg {
+            out.push(format!("Tilt of the tool RMS ≤ {}°", fmt_num(v)));
         }
         if let Some(v) = self.max_normal_rms_deg {
             out.push(format!("Normal error RMS ≤ {}°", fmt_num(v)));
@@ -311,6 +319,7 @@ impl Default for AcceptanceGate {
         Self {
             max_cross_track_rms_mm: Some(2.5),
             max_yaw_rms_deg: Some(3.0),
+            max_tilt_rms_deg: None,
             ..Self::NONE
         }
     }
@@ -502,6 +511,22 @@ impl ScenarioConfig {
     #[must_use]
     pub fn has_outage(&self) -> bool {
         self.render_occlusion_window.is_some() || !self.timing.dropout_windows.is_empty()
+    }
+
+    /// What a reader of a planar contour run with one camera has to know about its height.
+    pub const HEIGHT_IS_DECLARED: &str = "The height of the tool follows the declared height of \
+         the table: one camera does not measure it";
+
+    /// Whether [`Self::HEIGHT_IS_DECLARED`] applies.
+    #[must_use]
+    pub fn height_is_declared(&self) -> bool {
+        self.controller.guidance_law().is_none()
+            && match runner_kind(self) {
+                // Without images a stereo pair is not used.
+                RunnerKind::Analytical => true,
+                RunnerKind::Image => self.stereo_rig == StereoRigMode::Mono,
+                RunnerKind::Laser | RunnerKind::PoseReach | RunnerKind::ObjectFollow => false,
+            }
     }
 
     /// Construct the canonical default configuration for `id` (its registry preset).

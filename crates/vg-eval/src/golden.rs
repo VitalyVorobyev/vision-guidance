@@ -484,6 +484,8 @@ mod tests {
                 yaw_deg: Some(0.5),
                 pose_pos_mm: Some(0.5),
                 pose_rot_deg: Some(0.5),
+                tilt_along_deg: Some(0.5),
+                tilt_across_deg: Some(0.5),
                 progress_frac: Some(0.5),
             },
             nees: Some(0.5),

@@ -171,6 +171,7 @@ pub fn compare_replay_logs(
 fn default_replay_gate() -> AcceptanceGate {
     AcceptanceGate {
         max_yaw_rms_deg: None,
+        max_tilt_rms_deg: None,
         ..AcceptanceGate::default()
     }
 }
@@ -366,6 +367,8 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                     yaw_deg: None,
                     pose_pos_mm: None,
                     pose_rot_deg: None,
+                    tilt_along_deg: None,
+                    tilt_across_deg: None,
                     progress_frac: None,
                 },
                 obs_perc_err,
@@ -385,6 +388,8 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
                     yaw_deg: None,
                     pose_pos_mm: None,
                     pose_rot_deg: None,
+                    tilt_along_deg: None,
+                    tilt_across_deg: None,
                     progress_frac: None,
                 },
                 None,
@@ -578,6 +583,7 @@ pub fn write_synthetic_replay_dataset(
             max_cross_track_rms_mm: Some(1.0),
             max_final_pos_mm: None,
             max_yaw_rms_deg: None,
+            max_tilt_rms_deg: None,
             max_normal_rms_deg: None,
             max_standoff_rms_mm: None,
             max_final_standoff_mm: None,
