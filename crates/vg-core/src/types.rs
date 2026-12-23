@@ -1338,8 +1338,9 @@ pub struct LaserSummaryExt {
 /// they are about the wrist pair; the ceiling pair that finds the contour has no pitch check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StereoSummaryExt {
-    /// Pitch check of the whole run. `in_order` only if no time without a judgement was longer
-    /// than [`Self::MAX_UNCHECKED_S`]. Absent without a stereo pair.
+    /// Pitch check of the whole run. `in_order` only if no image pair was above the limit and no
+    /// time without a judgement was longer than [`Self::MAX_UNCHECKED_S`]; `fault` only if enough
+    /// pairs in a row were above it to stop the robot. Absent without a stereo pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stereo_pitch_check: Option<StereoPitchVerdict>,
     /// Share of the image pairs that the pitch check could judge.
@@ -1348,6 +1349,9 @@ pub struct StereoSummaryExt {
     /// Longest time without a judgement (s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stereo_pitch_unchecked_s: Option<f64>,
+    /// Image pairs above the limit. Absent if there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo_pitch_pairs_above: Option<usize>,
 }
 
 impl StereoSummaryExt {

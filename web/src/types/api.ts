@@ -632,6 +632,8 @@ export interface RunSummary {
   stereo_pitch_checked_frac?: number;
   /** Stereo: longest time without a judgement (s). */
   stereo_pitch_unchecked_s?: number;
+  /** Stereo: image pairs above the limit of the pitch check. Absent if there are none. */
+  stereo_pitch_pairs_above?: number;
   success: boolean;
   failure_reasons: string[];
 }
