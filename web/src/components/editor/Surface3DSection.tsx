@@ -1,6 +1,7 @@
 import { Section } from "@vitavision/ui";
 import type { LaserRunConfig, Surface3D } from "../../types/api";
 import { ChoiceGroup } from "../ChoiceGroup";
+import { PanelPlacement } from "./PanelPlacement";
 import { NumberField, RangeField, defaultLaserConfig, type SectionProps } from "./shared";
 
 export function Surface3DSection({ draft, update }: SectionProps) {
@@ -23,6 +24,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
   return (
     <Section title="3D Seam Surface (Laser Triangulation)">
       <div className="flex flex-col gap-3">
+        <PanelPlacement surface={surf} onMove={(place) => setSurface({ ...surf, ...place })} />
         <ChoiceGroup<Surface3D["kind"]>
           ariaLabel="3D surface geometry"
           value={surf.kind}

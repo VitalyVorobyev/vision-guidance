@@ -1413,6 +1413,12 @@ export interface FrameResponse {
   overlay: OverlaySnapshot2D;
 }
 
+/** Where a laser panel stands: these fields of `Surface3D`. */
+export interface PanelPlace {
+  origin_world_m: [number, number, number];
+  yaw_deg: number;
+}
+
 export type Surface3D =
   | {
       kind: "tilted_plane_seam";
@@ -1795,6 +1801,8 @@ export interface PreviewSceneResponse {
   cell: CellWire;
   /** What the user should know about a run in this cell; empty for the built-in one. */
   cell_notes: CellNotes;
+  /** The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it elsewhere. */
+  panel_place?: PanelPlace;
   eih_png_base64?: string | null;
   ext_png_base64?: string | null;
   image_width: number;
