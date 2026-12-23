@@ -148,7 +148,7 @@ fn predicted_occluders_follow_the_measured_joints() {
         .external
         .parent_se3_camera;
     let true_cam = cell.true_calibration().inner().external.parent_se3_camera;
-    let q = spec.start_joints(&cell).unwrap();
+    let q = spec.start_joints(&cell, &cfg.actuator).unwrap();
     let q_true: Vec<f64> = q
         .iter()
         .zip(&cfg.actuator.joint_bias_rad)

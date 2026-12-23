@@ -20,8 +20,8 @@ use vg_core::{
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
-    CalibrationMismatch, ExternalCameraOverride, HeldPlateSpec, OccluderSurface, Workcell,
-    default_camera_params, look_at, robot_occluders,
+    ActuatorLimits, CalibrationMismatch, ExternalCameraOverride, HeldPlateSpec, OccluderSurface,
+    Workcell, default_camera_params, look_at, robot_occluders,
 };
 
 use crate::metrics::exceeds;
@@ -271,7 +271,7 @@ impl StaticCameraSpec {
     /// # Errors
     /// `start_q` has another number of joints than the robot of `cell`, or the first joint
     /// cannot turn by [`PARKED_TURN_RAD`] to either side.
-    pub fn start_joints(&self, cell: &Workcell) -> Result<Vec<f64>> {
+    pub fn start_joints(&self, cell: &Workcell, limits: &ActuatorLimits) -> Result<Vec<f64>> {
         if self.start_q.is_empty() {
             let parked = |turn: f64| {
                 let mut q = cell.home_q().to_vec();
@@ -279,11 +279,11 @@ impl StaticCameraSpec {
                 q
             };
             let away = parked(PARKED_TURN_RAD);
-            if check_start_pose(cell, &away).is_ok() {
+            if check_start_pose(cell, limits, &away).is_ok() {
                 return Ok(away);
             }
             let other_way = parked(-PARKED_TURN_RAD);
-            check_start_pose(cell, &other_way)?;
+            check_start_pose(cell, limits, &other_way)?;
             return Ok(other_way);
         }
         let (given, dof) = (self.start_q.len(), cell.robot().dof());

@@ -208,13 +208,16 @@ pub(crate) fn solve_camera_ik(
     Ok(sol.q)
 }
 
-/// Refuse a start pose outside the joint limits of the robot; the error names the joint.
-pub(crate) fn check_start_pose(cell: &Workcell, q: &[f64]) -> Result<()> {
+/// Refuse a start pose where the actuator holds no joint, because it is outside the joint limits
+/// or within the margin that `limits` keeps from them; the error names the joint.
+pub(crate) fn check_start_pose(cell: &Workcell, limits: &ActuatorLimits, q: &[f64]) -> Result<()> {
+    let margin = limits.position_margin_rad;
     for (i, (&q, joint)) in q.iter().zip(cell.robot().active_joints()).enumerate() {
-        let (lo, hi) = (joint.lower, joint.upper);
+        let (lo, hi) = (joint.lower + margin, joint.upper - margin);
         ensure!(
             (lo..=hi).contains(&q),
-            "start pose: joint {} (`{}`) at {q:.4} rad is outside its limits, {lo:.4} to {hi:.4} rad",
+            "start pose: joint {} (`{}`) at {q:.4} rad is outside its limits, {lo:.4} to {hi:.4} rad \
+             with the margin of {margin} rad",
             i + 1,
             joint.name
         );
@@ -762,7 +765,7 @@ pub(crate) fn run_loop<M: LoopMode>(
     sink: Option<&mut dyn EihFrameSink>,
     mut step_sink: Option<&mut dyn StepSink>,
 ) -> Result<M::Outcome> {
-    check_start_pose(k.cell, &k.q)?;
+    check_start_pose(k.cell, &k.cfg.actuator, &k.q)?;
     let live = step_sink.is_some();
     let mut tee = ImageTee {
         inner: sink,
