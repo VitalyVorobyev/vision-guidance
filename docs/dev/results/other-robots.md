@@ -57,7 +57,7 @@ No run comes near a singularity: the smallest manipulability is 0.027, the thres
 | Baseline of the wrist pair and of the overhead pair | 80 mm, 240 mm | 60 mm, 200 mm |
 | Home position | as the first ABB cell | another one, with the wrist camera where it was at the start |
 
-`vg-cli cell` says that the axis of the wrist camera passes the tool link at 59.0 mm, and that the camera is tilted by 9.0 deg against the axis of the tool link.
+`vg-cli cell` says that the axis of the wrist camera passes the tool link at 59.0 mm, and that the camera is tilted by 9.0 deg against the axis of the tool link. In all contour runs the tool leans by these 9.0 deg (RMS 9.00 to 9.01), which [every limit for the tilt](contour.md#tilt-of-the-tool-in-planar-runs-the-limit-2026-12-23-written-before-the-values) refuses.
 
 Each preset ran once, with no change to a preset, limit or gain. To find the causes, the mounts and the lenses were also changed alone:
 
@@ -82,7 +82,7 @@ The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_cu
 
 **A pass that does not hold for the tool.** Nine of the 26 runs that pass. In all of them the tool link is up to 59 mm beside the point that the run guides (`H98`).
 
-- `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass without a limit for the position, as their catalogue text says. The tool is 25.3 and 27.1 mm (RMS) beside the edge.
+- `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass without a limit for the position, as their catalogue text says. The tool is 25.3 and 27.1 mm (RMS) beside the edge and leans by 9.0°.
 - Seven laser runs score the point on the axis of the camera and not the tool, whose link is 59 mm beside it: `e5_tilted_plane_laser`, `e5_grazing_ray_guard`, `e5_lap_joint_laser`, `e5_fillet_corner_laser`, `e5_variable_gap_adaptive_speed`, `e5_blind_search_and_lock` and `e5_cross_sensor_calib_watchdog`. The note of each run says so.
 
 `e0_lost_observation_stop` and `e4_occlusion_hold_stop` passed here in the same way until they got a [limit for the path before the loss](contour.md#a-run-that-has-to-stop-is-judged-up-to-the-event-2026-12-23-limits-written-before-the-values). Now they fail with 59.0 mm and 26.5 mm.
