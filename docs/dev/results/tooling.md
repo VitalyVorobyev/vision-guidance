@@ -76,7 +76,7 @@ Six components of the true pose, against the pose that the task asks for. **Limi
 | E1 | limited (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
 | E2 | reported (progress) | limited (RMS) | reported | **absent** | limited (RMS) | tool |
 | E3, E4, E6 with one camera | limited (progress) | limited (RMS) | **reported** | **absent** | limited (RMS) | tool |
-| E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (RMS), new | **absent** | limited (RMS) | tool |
+| E1 to E6 planar with a stereo rig | as above | limited (RMS) | limited (RMS and at the end) | **absent** | limited (RMS) | tool |
 | E5 | limited (progress) | limited (RMS) | limited (RMS) | limited (RMS, one angle) | limited (RMS) | **camera**, moved back by the look-ahead |
 | G1 | limited (total, at the end) | limited (total, at the end) | limited (total, at the end) | limited (total angle, at the end) | limited (total angle, at the end) | camera |
 | G7 | limited (total, RMS) | limited (total, RMS) | limited (total, RMS) | limited (total angle, RMS) | limited (total angle, RMS) | the part as the camera sees it |
@@ -89,12 +89,12 @@ Presets outside their family's row: `e4_open_loop_baseline` limits nothing; the 
 
 What follows from it:
 
-- **Height is not limited in any planar run with one camera.** That law holds the height above the assumed table, so an error of the table or of the part's height does not show in the verdict.
+- **Height is not limited in any planar run with one camera, on purpose.** Such a run does not measure the height of the part: it holds the height above the declared table. A limit would test the calibration of the table, not the run.
 - **Tilt is absent in every planar run.** `pose_rot_deg` there is the size of the yaw error, not the whole rotation.
 - **E5 scores the camera, not the tool.** An error of the hand-eye calibration moves both apart and does not show.
 - **G7 scores where the camera sees the part.** A rotation of the camera and a shift that cancel in the image pass; the error of the camera position itself is reported only.
 - **A set point of E0 may end with any rotation.**
-- **An RMS hides a late error.** Only E0 set points, G1 and G8 limit the pose at the end.
+- **An RMS hides a late error.** Only E0 set points, G1, G8 and the height with a stereo rig are limited at the end.
 
 ## Per-stage wall time (`F32`)
 

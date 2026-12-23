@@ -748,6 +748,18 @@ function GoalCard({ run }: { run: RunResponse }) {
                     pass={within(sum.standoff_rms_mm, gates.standoffRmsMm)}
                   />
                 )}
+                {gates.finalStandoffMm != null && (
+                  <GateRow
+                    label="Final standoff"
+                    measured={sum.final_standoff_mm}
+                    limit={gates.finalStandoffMm}
+                    unit="mm"
+                    pass={within(
+                      sum.final_standoff_mm != null ? Math.abs(sum.final_standoff_mm) : undefined,
+                      gates.finalStandoffMm,
+                    )}
+                  />
+                )}
                 {(sum.normal_rms_deg != null || gates.normalRmsDeg != null) && (
                   <GateRow
                     label="Normal error RMS"

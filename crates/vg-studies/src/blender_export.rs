@@ -296,6 +296,7 @@ pub fn export_blender_trajectory(
         max_yaw_rms_deg: None,
         max_normal_rms_deg: None,
         max_standoff_rms_mm: None,
+        max_final_standoff_mm: None,
         expect_stopped: false,
         min_progress_frac: None,
         min_tracking_coverage_pct: None,

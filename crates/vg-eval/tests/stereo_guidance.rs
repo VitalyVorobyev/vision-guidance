@@ -190,7 +190,9 @@ fn g2_a_stereo_contour_run_fails_at_the_wrong_height() {
     for rig in [StereoRigMode::WristStereo, StereoRigMode::DualStereo] {
         let log = run(rig, none);
         assert!(log.summary.success, "{:?}", log.summary.failure_reasons);
-        assert_eq!(log.config["gate"]["max_standoff_rms_mm"], 1.0);
+        for key in ["max_standoff_rms_mm", "max_final_standoff_mm"] {
+            assert_eq!(log.config["gate"][key], 1.0, "{key}");
+        }
     }
     for mismatch in [
         StereoCalibrationMismatch {
@@ -218,6 +220,19 @@ fn g2_a_stereo_contour_run_fails_at_the_wrong_height() {
             s.failure_reasons
         );
     }
+}
+
+/// Known defect: near the end the pair loses the height while both eyes agree on the edge. The RMS
+/// over the run is within its limit; the height at the end is not.
+#[test]
+fn g2_a_late_height_error_fails_the_run() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E6PriorGuidedAcquisitionMoved);
+    cfg.stereo_rig = StereoRigMode::WristStereo;
+    let s = run_scenario(&cfg).expect("moved part").summary;
+    assert!(s.standoff_rms_mm.unwrap() < 0.55);
+    assert!(s.final_standoff_mm.unwrap() < -3.0, "{s:?}");
+    assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
+    assert!(s.failure_reasons[0].starts_with("final standoff_mm"));
 }
 
 /// The height is that of the tool. With the camera 5 mm lower on the flange than calibrated, a
