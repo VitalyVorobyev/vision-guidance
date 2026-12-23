@@ -2014,6 +2014,7 @@ dependencies = [
 name = "vg-sim"
 version = "0.1.0"
 dependencies = [
+ "RustyXML",
  "approx",
  "calib-light-physics",
  "etendue-core",

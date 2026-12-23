@@ -1084,6 +1084,16 @@ const BLOCKS: [(&str, &[&str]); 5] = [
     ("table", &["height_sigma_mm"]),
 ];
 
+/// A file that ends too early has no field to name; the message is about the file itself.
+#[test]
+fn a_truncated_file_is_named_as_a_whole() {
+    for text in ["", "{", "{ \"format\": \"vg-cell/1\", "] {
+        let error = CellSpec::from_json(text).unwrap_err();
+        assert_eq!(error.issues.len(), 1, "{text:?}");
+        assert_eq!(error.issues[0].path, "document", "{text:?}");
+    }
+}
+
 /// Nobody measured a value that the file leaves out, so none is filled in.
 #[test]
 fn a_missing_uncertainty_is_rejected() {

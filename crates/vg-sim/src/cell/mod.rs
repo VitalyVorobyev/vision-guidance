@@ -375,7 +375,9 @@ fn parse_json<T: DeserializeOwned>(text: &str) -> Checked<T> {
     let mut de = serde_json::Deserializer::from_str(text);
     let value = serde_path_to_error::deserialize(&mut de).map_err(|e| {
         let path = e.path().to_string();
-        issue(if path == "." { "document" } else { &path }, e.inner())
+        // `?`: the text ends before the first field has a name.
+        let whole = matches!(path.as_str(), "." | "?");
+        issue(if whole { "document" } else { &path }, e.inner())
     })?;
     de.end().map_err(|e| issue("document", e))?;
     Ok(value)
@@ -771,6 +773,7 @@ impl Cell {
         urdf: &str,
     ) -> Checked<Self> {
         spec.validate()?;
+        validate::check_urdf(urdf)?;
         let robot =
             RobotModel::from_urdf_str(urdf, &manifest).map_err(|e| issue(MANIFEST_FIELD, e))?;
         let cell = Self {
