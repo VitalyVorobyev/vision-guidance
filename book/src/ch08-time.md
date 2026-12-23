@@ -477,8 +477,8 @@ with a new part, pose and motion for every seed (tier B, N = 30):
 - Constant velocity: many runs lose the part. 11 of 30 stop early with the filter and 22 of
   30 without. A run that stops, or covers less than 15 % of the outline, has no error to
   score and loses against a run that has one. That leaves 13 scored runs with the filter and
-  7 without, and 13 pairs with a winner. The filter wins all 13. The mean errors, 0.157 mm
-  and 1.233 mm, are over these 13 and 7 runs, so they are not a paired comparison. Most of
+  5 without, and 13 pairs with a winner. The filter wins all 13. The mean errors, 0.268 mm
+  and 1.446 mm, are over these 13 and 5 runs, so they are not a paired comparison. Most of
   the parts that are lost are plates and brackets, so corners are the likely cause. The target
   set before the study, 24 wins, was missed.
 

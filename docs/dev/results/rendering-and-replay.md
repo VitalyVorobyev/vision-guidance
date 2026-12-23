@@ -29,16 +29,14 @@ Backed by shared `calib-light-physics` (`VitalyVorobyev/calib-light#18`, `d9c4e3
 - **Material caveat (2026-12-10, backlog `F38`):** the planar renderer keeps the metal values these numbers were measured with (`PhotometricMaterialPreset::planar_legacy_material`): this `BrushedSteel` is upstream brushed *aluminium* constants with diffuse 0.28 and reflects 1.055 of the light it receives at 0° (525 nm), which the energy check of the mesh model rejects. With the corrected steel (iron, sheen 0.07; measured 2026-12-10, not adopted) the cross-polarised part reads about 55 instead of 106 grey levels (table 6.7), `e4_photometric_cross_polarized` gives 0.4813 instead of 0.4828 mm (NEES 0.0219 instead of 0.0086) and the unpolarised preset still fails (2.9209 mm). The numbers below stand for the legacy material until `F38` re-measures them.
 
 - **Single-seed radiometric check (`seed = 407`, E4 EIH initial pose + closed-loop `vg-cli compare`):**
-  - `e4_photometric_metallic_glare` (`Unpolarized`): `138,509 e-` mean specular photo-electrons on part (`86.6%` saturated pixels, `247.1 DN` mean part vs `14.8 DN` table) -> glare overwhelms `EdgeTracker` (`0.0%` coverage, `progress = 0.000`, `hold_fraction = 0.111`, safe `Stopped`, `2.9209 mm` RMS, `wall = 7.99 s`).
-  - `e4_photometric_cross_polarized` (`CrossPolarized`, exact same `0.85 W` cell): **`11,081 e-` specular photo-electrons (`-92%`)**, `7.8%` saturation (`106.1 DN` part vs `6.8 DN` table) -> **`99.6%` coverage**, `0.4828 mm` cross-track RMS (`2.90°` yaw RMS, `0.2434 mm` final pos, `progress = 0.284`, **`6.05×` lower RMS**, `wall = 7.92 s`, passes `< 0.55 mm` / `< 4.0°` gates).
-- **`N = 10` paired study (`vg-cli study photometric-polarization --seeds 10 --shading photometric`, release, `193.15 s` total wall):**
+  - `e4_photometric_metallic_glare` (`Unpolarized`): `138,509 e-` mean specular photo-electrons on part (`86.6%` saturated pixels, `247.1 DN` mean part vs `14.8 DN` table) -> glare overwhelms `EdgeTracker` (`0.0%` coverage, `progress = 0.004`, `hold_fraction = 0.111`, safe `Stopped`, `2.9209 mm` RMS, `wall = 7.99 s`).
+  - `e4_photometric_cross_polarized` (`CrossPolarized`, exact same `0.85 W` cell): **`11,081 e-` specular photo-electrons (`-92%`)**, `7.8%` saturation (`106.1 DN` part vs `6.8 DN` table) -> **`99.6%` coverage**, `0.4828 mm` cross-track RMS (`2.90°` yaw RMS, `0.2434 mm` final pos, `progress = 0.302`, **`6.05×` lower RMS**, `wall = 7.92 s`, passes `< 0.55 mm` / `< 4.0°` gates).
+- **`N = 10` paired study** (`vg-cli study photometric-polarization --seeds 10 --shading photometric --fixed-scene`, release, 2026-12-23; progress is the [travel of the tool](contour.md#progress-is-the-true-travel-2026-12-22-tier-b)). The NEES was 0.015 in the first run of this study; the new scoring does not touch it, and the cause was not examined.
 
-*Measured with the earlier scoring: "Progress" is the tracker's position on the path, not the [travel of the tool](contour.md#progress-is-the-true-travel-2026-12-22-tier-b).*
-
-| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) | Wall (s) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `unpolarized` | 10/10 (78.7%) | 2.916 [2.912, 2.920] | 0.38 | 0.000 | 0.111 | 0.0 | — | — | 97.15 |
-| `cross_polarized` | 10/10 (78.7%) | **0.480** [0.479, 0.481] | 2.92 | **0.284** | **0.004** | 459.3 | 0.015 | 100.0 [99.6, 100.0] | 96.00 |
+| Arm | Pass (LB95%) | CT RMS mean [95% CI] (mm) | Yaw RMS (°) | Progress | Hold frac | Jerk (rad/s³) | NEES | Lat Cov95 [95% CI] (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `unpolarized` | 10/10 (78.7%) | 2.916 [2.912, 2.920] | 0.38 | 0.004 | 0.111 | 0.0 | — | — |
+| `cross_polarized` | 10/10 (78.7%) | **0.480** [0.479, 0.481] | 2.92 | **0.302** | **0.004** | 459.4 | 0.009 | 100.0 [99.6, 100.0] |
 
 - **`cross_polarized vs unpolarized` (`N = 10`):** Cross-polarization wins **10/10 seeds** (two-sided exact sign test `p = 0.0020`), mean margin **+2.436 mm** (95% CI `[+2.432, +2.441] mm`).
 - **With a new part, pose and glare per seed (`N = 20`, 2026-12-22):** cross-polarisation tracks in 20 of 20 scenes with 0.340 mm mean RMS; without it no run starts ([contour.md](contour.md), S5).

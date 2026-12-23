@@ -66,7 +66,7 @@ Questions the project cannot answer yet. Each needs a design decision (**T**, te
 
 ### Q6 — Active optical inspection
 - **Question:** Does choosing the view from the expected information beat a fixed view on shiny or curved parts?
-- **Evidence:** tier B, N = 30: tilting the camera away from glare lost to the fixed view (better on 5 of 30). A second wrist camera won 30 of 30 on new scenes (0.064 against 0.360 mm).
+- **Evidence:** tier B, N = 30: tilting the camera away from glare lost to the fixed view (better on 5 of 30). A second wrist camera won 30 of 30 on new scenes (0.064 against 0.298 mm).
 - **Next:** a view rule driven by a calibrated covariance; needs T1.
 
 ### Q7 — Joint design of optics, algorithm and control in simulation
