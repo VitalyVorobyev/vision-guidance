@@ -29,7 +29,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 
    | JS function | Rust behind it | Used by |
    |---|---|---|
-   | `poseReachRun(options)` | `vg_eval::run_pose_reach` on `g1_pose_reach_reference` with overrides (seed, law, filter, pixel noise, hand-eye error, delay, start box, duration); returns error curves, image feature tracks, the draw and `PoseReachMetrics` | chapter 5 |
+   | `poseReachRun(options)` | `vg_eval::run_pose_reach_analytical` on `g1_pose_reach_reference` with overrides (seed, law, filter, pixel noise, hand-eye error, delay, start box, duration); returns error curves, image feature tracks, the draw and `PoseReachMetrics` | chapter 5 |
    | `poseReachTrial(options)` | the same run, outcome only | chapter 5, "run N random starts" (seeds `1000 + k`, as `vg-cli pose-reach-mc`) |
    | `poseReachDefaults()`, `guidanceLaws()` | the preset's values; `GuidanceLawKind` labels and descriptions | controls |
    | `dlsSweep(options)` | `DlsVelocityResolver::resolve`, `DlsConfig::damping`, `RobotModel::{manipulability, tcp_jacobian}`, `Workcell::link_poses_world` along a joint sweep | chapter 3 |
@@ -37,7 +37,10 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    | `parityCases()` | the fixed case list of the parity check | CI only |
 
    Only tier A (analytical observations) is exposed. Tier B rendering and perception compile
-   to wasm but are not offered: no demo needs them yet.
+   to wasm but no demo needs them, so the module does not contain them.
+   `run_pose_reach_analytical` is `run_pose_reach` for scenarios without rendered images: the same
+   loop, with the image sensor selected by a type parameter. A tier B demo would call
+   `run_pose_reach` and add about 300 kB.
 4. **Changes to existing crates**, both without effect on native results:
    - `vg-eval`: `pose_reach.rs` takes wall time through a private `WallClock`
      (`wall_clock.rs`). Native targets use `Instant` as before; on `wasm32-unknown-unknown`
@@ -64,7 +67,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
    --profile wasm-release` into `book/src/demos/pkg/` (not committed). The profile
    (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) exists only for this build.
    `wasm-bindgen` is pinned exactly because `wasm-pack` downloads the command-line tool of
-   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1791 kB, 689 kB with `gzip -9`).
+   the same version. The script fails if the binary exceeds 1.8 MB (measured: 1492 kB, 557 kB with `gzip -9`).
    The limit was 1.5 MB until the module had to read the built-in cell file, which needs the
    reader of a whole `etendue` scene ([ADR 0020](0020-cell-file-and-task-type.md)).
    Demos are plain ES modules in `book/src/demos/` with hand-written SVG; a chapter embeds
@@ -80,7 +83,7 @@ panics on that target, and the runners use it for the wall-clock fields of the l
 - The demos add `wasm-bindgen`, `js-sys` and `serde-wasm-bindgen` to native
   `cargo build/test --workspace` (a few seconds). The wasm build itself runs only in the
   `book` CI job and the Pages workflow.
-- The download is about 0.67 MB compressed, mostly cell file and URDF/XML parsing, `serde_json` and
+- The download is about 0.56 MB compressed, mostly cell file and URDF/XML parsing, `serde_json` and
   `nalgebra` code reached through the workcell. Reducing it would need a kinematic model
   constructor upstream that does not parse URDF at run time; not pursued.
 - The demo's conditions go beyond the `vg-cli` flags (pixel noise, hand-eye error and start

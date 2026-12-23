@@ -1,5 +1,5 @@
 // Chapter 5 demo: the four guidance laws on one seeded pose-reach situation.
-// Every curve is the output of `vg_eval::run_pose_reach` compiled to WebAssembly
+// Every curve is the output of `vg_eval::run_pose_reach_analytical` compiled to WebAssembly
 // (`poseReachRun` / `poseReachTrial` of crates/vg-wasm). This file only draws.
 import { h, slider, fmt, lineChart, figure, onLayout, rafDebounce } from "./runtime.js";
 
@@ -369,7 +369,7 @@ export function mount(root, wasm) {
     const wideBox = wide.checked && same(c.start_xy_mm, WIDE.xy) && same(c.start_yaw_deg, WIDE.yaw) && same(c.duration_s, WIDE.duration);
     const scenario = baseOnly && refBox ? "g1_pose_reach_reference" : baseOnly && wideBox ? "g1_pose_reach_wide_start" : null;
     const lines = [
-      h("div", {}, "What runs: ", h("code", {}, "vg_eval::run_pose_reach"), ", the same Rust code as ", h("code", {}, "vg-cli"), ", compiled to WebAssembly; tier A (analytical observations: exact projections of the part's six corners plus pixel noise)."),
+      h("div", {}, "What runs: ", h("code", {}, "vg_eval::run_pose_reach_analytical"), ", the same Rust code as ", h("code", {}, "vg-cli"), ", compiled to WebAssembly; tier A (analytical observations: exact projections of the part's six corners plus pixel noise)."),
     ];
     if (scenario) {
       const flags = `${same(c.delay_ms, 0) ? "" : ` --delay-ms ${c.delay_ms}`}${c.use_filter ? " --estimator" : ""}`;

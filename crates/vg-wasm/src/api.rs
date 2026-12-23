@@ -1,6 +1,6 @@
 //! Target-independent demo API: plain Rust in, plain `serde` data out.
 //!
-//! Everything here runs the workspace's own code — `vg_eval::run_pose_reach`,
+//! Everything here runs the workspace's own code — `vg_eval::run_pose_reach_analytical`,
 //! `vg_control::DlsVelocityResolver`, the `etendue` kinematics behind `vg_sim::Workcell` —
 //! and only selects, renames and copies values for display. No control law, kinematics or
 //! simulation step is implemented in this crate (ADR 0011).
@@ -11,7 +11,7 @@ use vg_control::{DlsConfig, DlsVelocityResolver, GuidanceLawKind};
 use vg_core::ControllerStatus;
 use vg_eval::{
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseTolerance, ScenarioConfig, ScenarioId,
-    ScenarioOverrides, StartPoseBox, guidance_law_catalog, run_pose_reach,
+    ScenarioOverrides, StartPoseBox, guidance_law_catalog, run_pose_reach_analytical,
 };
 use vg_sim::{Cell, Workcell};
 
@@ -210,10 +210,10 @@ fn reduce_run(outcome: PoseReachOutcome) -> PoseReachRun {
     }
 }
 
-/// Run one analytical (tier A) pose-reach simulation with `vg_eval::run_pose_reach`.
+/// Run one analytical (tier A) pose-reach simulation with `vg_eval::run_pose_reach_analytical`.
 pub fn pose_reach_run(opts: &PoseReachOptions) -> Result<PoseReachRun, String> {
     let cfg = opts.to_config()?;
-    run_pose_reach(&cfg)
+    run_pose_reach_analytical(&cfg)
         .map(reduce_run)
         .map_err(|e| format!("{e:#}"))
 }
@@ -250,7 +250,9 @@ pub struct PoseReachTrial {
 /// Run one pose-reach simulation and keep only its outcome.
 pub fn pose_reach_trial(opts: &PoseReachOptions) -> Result<PoseReachTrial, String> {
     let cfg = opts.to_config()?;
-    let report = run_pose_reach(&cfg).map_err(|e| format!("{e:#}"))?.report;
+    let report = run_pose_reach_analytical(&cfg)
+        .map_err(|e| format!("{e:#}"))?
+        .report;
     let m = report.metrics;
     Ok(PoseReachTrial {
         seed: report.seed,

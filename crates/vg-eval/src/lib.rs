@@ -51,7 +51,8 @@ pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,
     PoseReachDraw, PoseReachMetrics, PoseReachOutcome, PoseReachReport, PoseReachSpec,
     PoseTolerance, Quantiles, StartPoseBox, TrialRecord, format_monte_carlo_markdown,
-    run_pose_reach, run_pose_reach_monte_carlo, run_pose_reach_with, sample_draw,
+    run_pose_reach, run_pose_reach_analytical, run_pose_reach_monte_carlo, run_pose_reach_with,
+    sample_draw,
 };
 pub use regression::{
     REGRESSION_SCHEMA, RegressionCase, RegressionDiff, RegressionOptions, RegressionReport,
