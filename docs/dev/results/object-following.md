@@ -111,7 +111,9 @@ A missed limit alone proves nothing. At exactly the development rates each limit
 
 ### Cold start: result of the confirmation
 
-16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes: 128 with the plain search beside a second, equal part in clutter, and 29 spread over the other series. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** So `H89` is solved and `H88` stays open.
+16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes: 128 with the plain search beside a second, equal part in clutter, and 29 spread over the other series. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** `H88` stays open, and so does `H89`, because of scenes that were run later (next paragraph).
+
+**Two wrong poses on other scenes.** On development scenes with 0.4 to 0.9 of the part in the image, run after this test, the full program accepted two domes that are off: scene 2110460 with 0.79 in the image by 3.69 mm and 0.3°, scene 2110562 with 0.90 by 3.21 mm and 1.4°. The old program refused both. Of all dome starts at the edge of the image so far, 2 of 634 are wrong: about 0.3 %, 95 % interval 0.09 to 1.1 %. The test above allowed up to 1.3 % there, so it could not exclude this.
 
 | Row | Scenes | Wrong, old → full | Refused, old → full | Lost, 95 % interval | Limit |
 |---|---:|---:|---:|---|---|
