@@ -26,7 +26,7 @@
 
 use nalgebra::{Isometry3, Matrix6, Rotation2, Vector2};
 use serde::{Deserialize, Serialize};
-use vg_core::{CameraCalibration, ObjectModel, ObjectTrackState, Occluders};
+use vg_core::{CameraCalibration, ObjectDetectRefusal, ObjectModel, ObjectTrackState, Occluders};
 use vision_metrology::Image;
 
 use crate::error::Result;
@@ -331,11 +331,10 @@ pub struct ObjectDetectOutcome {
     /// The same count for the best distinct runner-up.
     pub runner_up_misses: Option<usize>,
     /// log10 of the odds of the best pose against its closest rival, from the edges that tell the
-    /// two apart. 0 if a second such part lies beside it. `None` without a rival.
+    /// two apart. `None` without a rival.
     pub choice_log10_odds: Option<f64>,
-    /// The best pose does not track cleanly, or does not beat every other one by
-    /// [`ObjectTrackerConfig::min_choice_log10_odds`].
-    pub ambiguous: bool,
+    /// Why the best pose is not accepted. `None` if it is, or if there is none.
+    pub refusal: Option<ObjectDetectRefusal>,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,
     /// Hypotheses refined by the tracker (search seeds plus near-symmetric copies).
@@ -346,7 +345,22 @@ pub struct ObjectDetectOutcome {
     pub occluded_refinements: usize,
 }
 
+/// How close the origins of two equal parts on one plane can come: the width of a part that lies
+/// lengthwise beside the other, or the radius where outlines reach into each other, as the arms of
+/// two snowflakes do.
+fn least_distance_of_two_parts_m(model: &ObjectModel) -> f64 {
+    let (lo, hi) = model.bounds();
+    let size = hi - lo;
+    model.bounding_radius_m().min(size.x).min(size.y)
+}
+
 impl ObjectDetectOutcome {
+    /// There is a best pose, but it is not accepted.
+    #[must_use]
+    pub const fn ambiguous(&self) -> bool {
+        self.refusal.is_some()
+    }
+
     /// Every refined hypothesis was blind behind the predicted occluders (see
     /// [`Self::occluded_refinements`]).
     #[must_use]

@@ -13,7 +13,8 @@ use vg_sim::{
 use vision_metrology::Image;
 
 use crate::object_scene::{
-    mesh_scene, object_scene_layout, object_start_pose, placed_distractors, survey_start_q,
+    PlacedDistractor, mesh_scene, object_scene_layout, object_start_pose, placed_distractors,
+    survey_start_q,
 };
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::solve_camera_ik;
@@ -62,6 +63,42 @@ pub fn render_object_follow_view(
     )
 }
 
+/// [`render_object_follow_view`] with a second part of the same shape in the scene, at the given
+/// world pose and with its albedo scaled by the given factor.
+///
+/// # Errors
+/// As [`render_object_follow_view`].
+#[allow(clippy::too_many_arguments)]
+pub fn render_object_follow_view_with_second_part(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    workpieces: &WorkpieceLibrary,
+    cache: &RayCache,
+    world_se3_cam: &Isometry3<f64>,
+    world_se3_object: &Isometry3<f64>,
+    (world_se3_second, albedo_scale): (&Isometry3<f64>, f64),
+    rng: &mut DeterministicRng,
+) -> Result<Image<u8>> {
+    let second = PlacedDistractor {
+        label: "second_part".to_owned(),
+        model: object_follow_model(cfg, workpieces)?,
+        albedo_scale,
+        marking: None,
+        world_se3_object: *world_se3_second,
+    };
+    render_view(
+        cfg,
+        cell,
+        workpieces,
+        cache,
+        world_se3_cam,
+        world_se3_object,
+        Some(second),
+        None,
+        rng,
+    )
+}
+
 /// [`render_object_follow_view`] with the robot arm at joints `robot_q` in the image (and,
 /// on a static-camera run, the plate it holds). Used to re-render G8 static-camera frames
 /// for display; the logged joints are the encoder angles, so the arm can differ from the
@@ -81,15 +118,41 @@ pub fn render_object_follow_view_with_robot(
     robot_q: Option<&[f64]>,
     rng: &mut DeterministicRng,
 ) -> Result<Image<u8>> {
+    render_view(
+        cfg,
+        cell,
+        workpieces,
+        cache,
+        world_se3_cam,
+        world_se3_object,
+        None,
+        robot_q,
+        rng,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_view(
+    cfg: &ScenarioConfig,
+    cell: &Workcell,
+    workpieces: &WorkpieceLibrary,
+    cache: &RayCache,
+    world_se3_cam: &Isometry3<f64>,
+    world_se3_object: &Isometry3<f64>,
+    second_part: Option<PlacedDistractor>,
+    robot_q: Option<&[f64]>,
+    rng: &mut DeterministicRng,
+) -> Result<Image<u8>> {
     let spec = cfg
         .object_follow
         .as_ref()
         .context("scenario has no object-follow specification")?;
     let model = workpieces.model(&spec.asset)?;
-    let distractors = match object_scene_layout(cfg)? {
+    let mut distractors = match object_scene_layout(cfg)? {
         Some(l) => placed_distractors(cfg, cell, workpieces, &l)?,
         None => Vec::new(),
     };
+    distractors.extend(second_part);
     let mut scene = mesh_scene(spec, &model, *world_se3_object, &distractors);
     if let Some(q) = robot_q {
         let plate = spec

@@ -289,7 +289,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         detect_object_pose_masked_in(&img, &cal, model, &world_se3_cam, &hint, &tracker, &mask)
             .unwrap();
     let best = masked.best.as_ref().expect("a detection");
-    assert!(!masked.ambiguous, "{masked:?}");
+    assert!(!masked.ambiguous(), "{masked:?}");
     assert!(best.n_masked > 0);
     let sym = model.symmetry_transforms();
     let err = |o: &vg_perception::ObjectTrackOutcome| {
@@ -310,7 +310,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         detect_object_pose_in(&img, &cal, model, &world_se3_cam, &hint, &tracker).unwrap();
     eprintln!(
         "unmasked: ambiguous {} best {:?}; masked: {mm:.3} mm {deg:.3}°",
-        unmasked.ambiguous,
+        unmasked.ambiguous(),
         unmasked.best.as_ref().map(err)
     );
     let empty = OcclusionMask {
@@ -370,7 +370,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
             .unwrap();
     eprintln!(
         "mispredicted mask: ambiguous {} best {:?} misses {} runner-up {:?} occluded {}/{}",
-        wrong_mask.ambiguous,
+        wrong_mask.ambiguous(),
         wrong_mask.best.as_ref().map(err),
         wrong_mask.best_misses,
         wrong_mask.runner_up_misses,
@@ -381,7 +381,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
     // detector finds), 375 misses against 569 for the runner-up. The verification's misses
     // carry it: the plate's edges explain no model edge.
     let found = wrong_mask.best.as_ref().expect("a detection");
-    assert!(!wrong_mask.ambiguous);
+    assert!(!wrong_mask.ambiguous());
     let (mm, deg) = err(found);
     assert!(mm < 1.5 && deg < 1.0, "{mm} mm, {deg}°");
 }

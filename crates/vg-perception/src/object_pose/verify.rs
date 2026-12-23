@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
-use vg_core::{AssumedCalibration, CameraCalibration, ObjectModel, ObjectTrackState};
+use vg_core::{
+    AssumedCalibration, CameraCalibration, ObjectDetectRefusal, ObjectModel, ObjectTrackState,
+};
 use vision_metrology::Image;
 
 use super::covariance::{ModelTolerance, widen};
@@ -18,7 +20,7 @@ use super::{
     Cam, DETECT_CANDIDATES, DetectFrame, DetectHypothesis, ObjectDetectOutcome, ObjectTrackOutcome,
     ObjectTrackerConfig, OcclusionMask, PLANE_START_HALF_HEIGHT_M, PLANE_START_HALF_M,
     PLANE_START_HEIGHT_STEP_M, PLANE_START_STEP_M, WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION,
-    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
+    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS, least_distance_of_two_parts_m,
 };
 use crate::error::Result;
 
@@ -81,8 +83,8 @@ const SUPPORT_BY_CHANCE: f64 = 0.25;
 /// Neighbouring samples gain and lose support together. The counts of the same renders scatter
 /// 1.6 to 5.7 times as much as those of independent samples would.
 const SAMPLES_PER_INDEPENDENT_ONE: f64 = 4.0;
-/// A pose beside the best one is a second part from this share of supported edges on. In cluttered
-/// scenes a second part had at least 75 %, a place without one at most 55 %.
+/// A pose beside the best one is a second part from this share of supported edges on. In 260
+/// cluttered scenes real second parts had 73 % and more, places without one at most 63 %.
 const SECOND_PART_SUPPORT: f64 = 0.65;
 
 /// The edges that one pose has and another one does not have.
@@ -440,7 +442,7 @@ pub(super) fn refine_and_verify(
             best_misses: 0,
             runner_up_misses: None,
             choice_log10_odds: None,
-            ambiguous: false,
+            refusal: None,
             hypotheses,
             refined: n_refined,
             occluded_refinements: n_occluded,
@@ -475,20 +477,20 @@ pub(super) fn refine_and_verify(
     let runner = refined.iter().skip(1).find(|(o, _)| distinct(o));
     let runner_up_score = runner.map_or(0.0, |(o, _)| o.score());
     let runner_up_misses = runner.map(|(_, m)| *m);
-    // Poses that overlap exclude each other. They share most edges, and shared edges say nothing
-    // about which one is right, so the odds come from the edges only one of them has. Few such
-    // edges cannot give high odds, whatever they show. Closer than twice the tolerance, one image
-    // edge would support both.
-    // A pose beside the best one does not exclude it. If its edges are there, too, two such parts
-    // lie in the image, and nothing says which one is meant: odds of 1 to 1.
+    // Two poses of one part share most edges, and shared edges say nothing about which one is
+    // right, so the odds come from the edges only one of them has. Few such edges cannot give high
+    // odds, whatever they show. Closer than twice the tolerance, one image edge would support both.
+    // Two parts can both be there, and then the odds mean nothing. A pose far enough away to be a
+    // part of its own is one if its edges are in the image.
     let apart_px = 2.0
         * widen(
             cfg.verify_tolerance_px,
             ModelTolerance::of(model, cam.focal_px(), &best.camera_se3_object).px,
         );
     let (best_support, _) = support_of(&best.camera_se3_object);
-    let beside_m = 2.0 * model.bounding_radius_m();
+    let beside_m = least_distance_of_two_parts_m(model);
     let mut choice_log10_odds: Option<f64> = None;
+    let mut second_part = false;
     // The turned copies of a near-cyclic model count as they are: the tracker may have moved the
     // refined ones away.
     let copies = (1..near_cyclic).map(|k| best.camera_se3_object * turn(k, near_cyclic));
@@ -501,19 +503,22 @@ pub(super) fn refine_and_verify(
         let (support, _) = support_of(&other);
         let theirs = telling_edges(&support, &best_support, apart_px);
         let apart_m = (other.translation.vector - best.camera_se3_object.translation.vector).norm();
-        let odds = if apart_m <= beside_m {
-            telling_edges(&best_support, &support, apart_px).log10_odds() - theirs.log10_odds()
-        } else if theirs.is_second_part() {
-            0.0
-        } else {
-            continue;
-        };
+        second_part |= apart_m >= beside_m && theirs.is_second_part();
+        let odds =
+            telling_edges(&best_support, &support, apart_px).log10_odds() - theirs.log10_odds();
         choice_log10_odds = Some(choice_log10_odds.map_or(odds, |o| o.min(odds)));
     }
     // A best fit that does not track cleanly (few inliers, high residual) sits in a local
     // minimum near the object: not a confident detection either.
-    let ambiguous = best.state != ObjectTrackState::Tracked
-        || choice_log10_odds.is_some_and(|o| o < cfg.min_choice_log10_odds);
+    let refusal = if best.state != ObjectTrackState::Tracked {
+        Some(ObjectDetectRefusal::FitUnclear)
+    } else if second_part {
+        Some(ObjectDetectRefusal::SecondPart)
+    } else if choice_log10_odds.is_some_and(|o| o < cfg.min_choice_log10_odds) {
+        Some(ObjectDetectRefusal::PosesTie)
+    } else {
+        None
+    };
     best.state = ObjectTrackState::Detecting;
     ObjectDetectOutcome {
         best: Some(best),
@@ -522,7 +527,7 @@ pub(super) fn refine_and_verify(
         best_misses,
         runner_up_misses,
         choice_log10_odds,
-        ambiguous,
+        refusal,
         hypotheses,
         refined: n_refined,
         occluded_refinements: n_occluded,

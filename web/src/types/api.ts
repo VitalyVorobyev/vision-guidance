@@ -453,16 +453,25 @@ export interface ObjectDetectCandidate {
   misses: number;
 }
 
+/**
+ * Why a detection names no winner (`vg_core::ObjectDetectRefusal`): the best hypothesis does not
+ * track cleanly, another pose of the same part fits about as well, or a second part of the same
+ * shape lies beside it.
+ */
+export type ObjectDetectRefusal = "fit_unclear" | "poses_tie" | "second_part";
+
 /** Evidence of one cold-start detection (`vg_core::ObjectDetectEvidence`). */
 export interface ObjectDetectEvidence {
   /** Up to four mutually distinct hypotheses, best first. Overlay label of rank k: `candidate_k`. */
   candidates: ObjectDetectCandidate[];
-  /** log10 of the odds of the best hypothesis against its closest rival, 0 with a second such part beside it. Absent without a rival. */
+  /** log10 of the odds of the best hypothesis against its closest rival. Absent without a rival. */
   choice_log10_odds?: number | null;
   /** What the odds must reach to call a winner. Absent in logs that hold a margin instead. */
   min_choice_log10_odds?: number;
-  /** No winner: the odds are too low, or the best hypothesis does not track cleanly. */
+  /** No winner; `refusal` says why. */
   ambiguous: boolean;
+  /** Absent with a winner, and in logs that do not say it. */
+  refusal?: ObjectDetectRefusal;
   /** Chamfer hypotheses searched. */
   hypotheses: number;
 }

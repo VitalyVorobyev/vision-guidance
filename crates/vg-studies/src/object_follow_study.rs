@@ -11,12 +11,13 @@ use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    CameraCalibration, CameraProjection, DeterministicRng, ObjectModel, WorkpieceLibrary,
-    WorkpieceRef, visible_model_edge_samples,
+    CameraCalibration, CameraProjection, DeterministicRng, EdgeChain, ObjectDetectRefusal,
+    ObjectModel, WorkpieceLibrary, WorkpieceRef, visible_model_edge_samples,
 };
 use vg_eval::{
     ScenarioConfig, ScenarioId, object_follow_true_pose, render_object_follow_view,
-    scenario_workcell, wilson_interval_95, wilson_lower_95_one_sided,
+    render_object_follow_view_with_second_part, scenario_workcell, wilson_interval_95,
+    wilson_lower_95_one_sided,
 };
 use vg_perception::{SupportPlaneHint, detect_object_pose};
 use vg_sim::{ObjectMotion, RayCache};
@@ -25,6 +26,9 @@ use vg_sim::{ObjectMotion, RayCache};
 pub const COLD_START_RIGHT_MM: f64 = 1.5;
 /// See [`COLD_START_RIGHT_MM`].
 pub const COLD_START_RIGHT_DEG: f64 = 1.0;
+
+/// Largest gap to the part of [`ColdStartConfig::second_part`].
+pub const SECOND_PART_GAP_MM: f64 = 10.0;
 
 /// Configuration of [`run_cold_start_study`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,6 +45,10 @@ pub struct ColdStartConfig {
     /// visible edges between these two is in its image. `None` leaves it over the station.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_view: Option<[f64; 2]>,
+    /// Put a second part of the same shape beside the first one: random direction and yaw, gap 0 to
+    /// [`SECOND_PART_GAP_MM`]. The value scales its albedo (1 = the same finish).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_part: Option<f64>,
     /// Another workpiece than the scenario's (built-in or local slug).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<WorkpieceRef>,
@@ -57,6 +65,7 @@ impl ColdStartConfig {
             base_seed: 6700,
             placement_half_mm: 25.0,
             in_view: None,
+            second_part: None,
             asset: None,
         }
     }
@@ -87,8 +96,15 @@ pub struct ColdStartTrial {
     /// [`ColdStartConfig::in_view`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_view: Option<f64>,
+    /// Gap to the second part and distance of the two origins (mm). Only with
+    /// [`ColdStartConfig::second_part`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_part_mm: Option<[f64; 2]>,
     /// Outcome.
     pub outcome: ColdStartOutcome,
+    /// Why the detection was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<ObjectDetectRefusal>,
     /// Error of the best hypothesis modulo symmetry (mm, deg), if any.
     pub error_mm_deg: Option<[f64; 2]>,
     /// Model samples with no image edge: best and runner-up hypothesis.
@@ -190,8 +206,30 @@ pub fn run_cold_start_study(
                 (cam, Some(seen))
             }
         };
-        let img =
-            render_object_follow_view(&cfg, &cell, workpieces, &cache, &cam, &truth, &mut rng)?;
+        let (img, second_part_mm) = match config.second_part {
+            None => (
+                render_object_follow_view(&cfg, &cell, workpieces, &cache, &cam, &truth, &mut rng)?,
+                None,
+            ),
+            Some(albedo_scale) => {
+                let gap_mm = rng.uniform_range(0.0, SECOND_PART_GAP_MM);
+                let direction = rng.uniform_range(0.0, std::f64::consts::TAU);
+                let yaw = rng.uniform_range(0.0, std::f64::consts::TAU);
+                let second = truth * part_beside(model, gap_mm * 1e-3, direction, yaw);
+                let apart_mm = (second.translation.vector - truth.translation.vector).norm() * 1e3;
+                let img = render_object_follow_view_with_second_part(
+                    &cfg,
+                    &cell,
+                    workpieces,
+                    &cache,
+                    &cam,
+                    &truth,
+                    (&second, albedo_scale),
+                    &mut rng,
+                )?;
+                (img, Some([gap_mm, apart_mm]))
+            }
+        };
         let det = detect_object_pose(
             &img,
             cell.assumed_calibration(),
@@ -215,7 +253,7 @@ pub fn run_cold_start_study(
                 .min_by(|a, b| a[1].total_cmp(&b[1]))
                 .unwrap_or([f64::INFINITY; 2])
         });
-        let outcome = match (det.ambiguous, error) {
+        let outcome = match (det.ambiguous(), error) {
             (true, _) | (false, None) => ColdStartOutcome::Ambiguous,
             (false, Some([mm, deg])) if mm < COLD_START_RIGHT_MM && deg < COLD_START_RIGHT_DEG => {
                 ColdStartOutcome::Right
@@ -227,7 +265,9 @@ pub fn run_cold_start_study(
             seed,
             placement_mm_deg: [dx, dy, dyaw],
             in_view,
+            second_part_mm,
             outcome,
+            refusal: det.refusal,
             error_mm_deg: error,
             misses: (det.best_misses, det.runner_up_misses),
         });
@@ -250,6 +290,43 @@ pub fn run_cold_start_study(
         wrong_upper_95_pct: (1.0 - wilson_lower_95_one_sided(n - wrong, n)) * 100.0,
         trials,
     })
+}
+
+/// Pose of a second part in the frame of the first: turned by `yaw` and brought in along
+/// `direction` until the outlines seen from above are `gap_m` apart.
+fn part_beside(model: &ObjectModel, gap_m: f64, direction: f64, yaw: f64) -> Isometry3<f64> {
+    const STEP_M: f64 = 1e-3;
+    let points: Vec<Vector3<f64>> = model
+        .edges
+        .iter()
+        .flat_map(EdgeChain::segments)
+        .flat_map(|(a, b)| {
+            let n = ((b - a).norm() / STEP_M).ceil().max(1.0) as usize;
+            (0..n).map(move |i| a.lerp(&b, i as f64 / n as f64))
+        })
+        .collect();
+    let turn = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw);
+    let turned: Vec<Vector3<f64>> = points.iter().map(|p| turn * p).collect();
+    let at = |distance_m: f64| {
+        Vector3::new(
+            distance_m * direction.cos(),
+            distance_m * direction.sin(),
+            0.0,
+        )
+    };
+    let free = |distance_m: f64| {
+        let shift = at(distance_m);
+        turned.iter().all(|p| {
+            points
+                .iter()
+                .all(|q| (p + shift - q).xy().norm_squared() >= gap_m * gap_m)
+        })
+    };
+    let mut distance_m = 2.0 * model.bounding_radius_m() + gap_m;
+    while distance_m > STEP_M && free(distance_m - STEP_M) {
+        distance_m -= STEP_M;
+    }
+    Isometry3::from_parts(Translation3::from(at(distance_m)), turn)
 }
 
 /// `world_se3_camera` moved along `direction` of its image plane until only about `share` of the
@@ -306,7 +383,11 @@ pub fn format_cold_start_markdown(r: &ColdStartReport) -> String {
         c.placement_half_mm,
         c.in_view.map_or_else(String::new, |[a, b]| format!(
             ", {a} to {b} of the visible edges in the image"
-        ))
+        )) + if c.second_part.is_some() {
+            ", a second part beside it"
+        } else {
+            ""
+        }
     );
     out.push_str("| Right | Ambiguous | Confidently wrong | Right rate 95 % CI | Wrong rate one-sided 95 % bound |\n");
     out.push_str("|---:|---:|---:|---|---:|\n");

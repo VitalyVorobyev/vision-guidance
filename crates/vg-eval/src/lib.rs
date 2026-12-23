@@ -50,7 +50,7 @@ pub use metrics::{
 pub use object_follow::{
     ObjectFollowOutcome, ObjectFollowReport, ObjectFollowSpec, ScoredEstimate, object_follow_model,
     object_follow_true_pose, render_object_follow_view, render_object_follow_view_with_robot,
-    run_object_follow, run_object_follow_with,
+    render_object_follow_view_with_second_part, run_object_follow, run_object_follow_with,
 };
 pub use pose_reach::{
     DetectionStats, LawSummary, LawVariant, MonteCarloReport, PartDetection, PartPoseBox, PartSpec,

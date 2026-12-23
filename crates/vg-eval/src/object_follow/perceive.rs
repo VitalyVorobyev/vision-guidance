@@ -168,13 +168,13 @@ impl ObjectFollowMode<'_> {
             && st.first_detection.is_none()
         {
             st.first_detection = Some((
-                det.ambiguous || det.best.is_none(),
+                det.ambiguous() || det.best.is_none(),
                 det.best
                     .as_ref()
                     .map(|b| st.assumed_world_se3_cam * b.camera_se3_object),
             ));
         }
-        if det.ambiguous {
+        if det.ambiguous() {
             self.frames.ambiguous += 1;
             return Ok(None);
         }
@@ -206,7 +206,8 @@ impl ObjectFollowMode<'_> {
             candidates,
             choice_log10_odds: det.choice_log10_odds,
             min_choice_log10_odds: self.spec.tracker.min_choice_log10_odds,
-            ambiguous: det.ambiguous,
+            ambiguous: det.ambiguous(),
+            refusal: det.refusal,
             hypotheses: det.hypotheses,
         });
         self.candidate_outlines = det

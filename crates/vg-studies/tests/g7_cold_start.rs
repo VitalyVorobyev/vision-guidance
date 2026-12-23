@@ -1,6 +1,6 @@
 //! G7 cold-start study: a short deterministic run (the N = 50 study is `vg-cli g7-cold-start`).
 
-use vg_core::WorkpieceLibrary;
+use vg_core::{ObjectDetectRefusal, WorkpieceLibrary};
 use vg_eval::ScenarioId;
 use vg_studies::{ColdStartConfig, ColdStartOutcome, run_cold_start_study};
 
@@ -43,6 +43,23 @@ fn a_pose_far_from_every_hypothesis_is_found() {
             "{:?}",
             r.trials[0]
         );
+    }
+}
+
+/// Two equal snowflakes 0 to 8 mm apart. The best hypotheses all lie on the wrong one, so the right
+/// one must be looked for on purpose.
+#[test]
+fn a_second_part_close_by_is_noticed() {
+    for seed in [2_120_022, 2_120_191] {
+        let cfg = ColdStartConfig {
+            trials: 1,
+            base_seed: seed,
+            second_part: Some(1.0),
+            ..ColdStartConfig::new(ScenarioId::G7SnowflakeTurntableTilt)
+        };
+        let r = run_cold_start_study(&cfg, &WorkpieceLibrary::default()).expect("study");
+        let t = &r.trials[0];
+        assert_eq!(t.refusal, Some(ObjectDetectRefusal::SecondPart), "{t:?}");
     }
 }
 

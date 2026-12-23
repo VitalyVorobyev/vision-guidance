@@ -166,7 +166,8 @@ fn detector_in_cold_start_on_an_oblique_static_camera() {
         let (ep, er) = pose_error(model, &best.camera_se3_object, &(cam.inverse() * obj));
         eprintln!(
             "{id:?}: {} hyp, err {ep:.3} mm / {er:.3} deg, ambiguous {}",
-            det.hypotheses, det.ambiguous
+            det.hypotheses,
+            det.ambiguous()
         );
         assert!(ep <= 0.5 && er <= 0.5, "{id:?}: {ep:.3} mm / {er:.3} deg");
     }

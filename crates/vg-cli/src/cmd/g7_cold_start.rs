@@ -29,6 +29,10 @@ pub struct G7ColdStartArgs {
     /// in the image, for example `0.4,0.9`.
     #[arg(long, value_parser = parse_share_range)]
     pub in_view: Option<[f64; 2]>,
+    /// Put a second part of the same shape beside the first, 0 to 10 mm apart. The value scales its
+    /// albedo: 1 is the same finish, 1.5 the bright twin of the clutter scenario.
+    #[arg(long)]
+    pub second_part: Option<f64>,
     /// Workpiece to use instead of the scenario's: a built-in asset or a local slug.
     #[arg(long, value_parser = parse_workpiece)]
     pub asset: Option<WorkpieceRef>,
@@ -49,6 +53,7 @@ pub fn run(args: G7ColdStartArgs) -> Result<()> {
             base_seed: args.base_seed,
             placement_half_mm: args.placement_mm,
             in_view: args.in_view,
+            second_part: args.second_part,
             asset: args.asset,
             ..ColdStartConfig::new(args.scenario)
         },

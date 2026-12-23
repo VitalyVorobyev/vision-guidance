@@ -3,6 +3,7 @@
 //! The full presets take a few seconds each in release and minutes in debug, so they run
 //! with `--ignored` (the CI job `whole-study` runs ignored tests).
 
+use vg_core::ObjectDetectRefusal;
 use vg_eval::object_follow::{ObjectFollowReport, run_object_follow};
 use vg_eval::scenarios::{ScenarioConfig, ScenarioId};
 
@@ -66,7 +67,8 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
         assert_eq!(&step.q, q0, "at {} s", step.sim_time_s);
         if let Some(d) = step.object_pose.as_ref().and_then(|o| o.detect.as_ref()) {
             detections += 1;
-            assert!(d.ambiguous && !d.candidates.is_empty(), "{d:?}");
+            assert!(!d.candidates.is_empty(), "{d:?}");
+            assert_eq!(d.refusal, Some(ObjectDetectRefusal::FitUnclear), "{d:?}");
         }
     }
     assert!(detections > 3, "{detections}");
