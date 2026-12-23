@@ -1239,9 +1239,10 @@ pub struct RunSummary {
     /// Time until the tool was first at height (s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_approach_s: Option<f64>,
-    /// Not scored: how far the tool ends from the goal if the goal had been given in coordinates of
-    /// the part instead of shown to the camera (mm). Only for runs that move the camera to a shown
-    /// goal. An error of the hand-eye calibration is in it, and not in the scored camera pose.
+    /// Not scored: how far the tool would miss a goal given in coordinates of the part (mm),
+    /// at the process point: on the declared optical axis, as far from the camera as the part's
+    /// origin is at the goal. Only for runs whose goal is a camera pose; they score the camera, and
+    /// an error of the hand-eye calibration is not in that score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_miss_if_goal_from_part_mm: Option<f64>,
     /// Not scored: the angle that belongs to `tool_miss_if_goal_from_part_mm` (deg).

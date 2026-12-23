@@ -61,7 +61,7 @@ Questions the project cannot answer yet. Each needs a design decision (**T**, te
 - **Next:** regularise the correspondences with the contour's topology, or use features of higher resolution.
 
 ### Q5 — Which guidance law tolerates which error?
-- **Evidence:** tier B, N = 50: a hand-eye error of 3.9 mm and 1° defeats the pose-based laws and not the image-based ones. This holds for a goal that was shown to the camera. For a goal given in part coordinates the tool misses with every law (seed 703): by 3.67 mm and 1.0° with the image-based laws, 2.55 mm with PBVS and 2.10 mm with look-then-move. An adaptive image-based law passed 22 of 30 trials against 23 for the fixed one and was removed.
+- **Evidence:** tier B, N = 50: a hand-eye error of 3.9 mm and 1° defeats the pose-based laws and not the image-based ones. The 1° is a yaw about the optical axis. A tilt of 1° defeats every law: 5.26 mm and 1.0° with IBVS, hybrid and PBVS (seed 703). The camera is scored, because the goal is a camera pose. For a goal given in part coordinates the tool misses with every law (seed 703): by 3.67 mm and 1.0° with the image-based laws, 2.55 mm with PBVS and 2.10 mm with look-then-move. An adaptive image-based law passed 22 of 30 trials against 23 for the fixed one and was removed.
 - **Next:** more part shapes, clutter and motion; a goal in part coordinates as a task of its own.
 
 ### Q6 — Active optical inspection

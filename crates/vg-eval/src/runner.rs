@@ -325,7 +325,9 @@ pub(crate) fn tool_height_error_mm(
 }
 
 /// Add to `summary` how far the tool ends from a goal given in coordinates of the part. The robot
-/// program would place the tool for that goal through the assumed hand-eye calibration.
+/// program would place the tool for that goal through the assumed hand-eye calibration. The
+/// distance is measured at the process point: on the declared optical axis, as far from the camera
+/// as the part's origin is at the goal.
 pub(crate) fn add_tool_miss(
     summary: &mut vg_core::RunSummary,
     cell: &Workcell,
@@ -338,10 +340,15 @@ pub(crate) fn add_tool_miss(
         .inner()
         .eye_in_hand
         .parent_se3_camera;
-    let goal = last.true_world_se3_object * object_se3_cam_goal * tool_se3_cam.inverse();
-    let miss = goal.inverse() * last.true_world_se3_tcp;
-    summary.tool_miss_if_goal_from_part_mm = Some(m_to_mm(miss.translation.vector.norm()));
-    summary.tool_miss_if_goal_from_part_deg = Some(miss.rotation.angle().to_degrees());
+    let goal = last.true_world_se3_object * object_se3_cam_goal;
+    let reached = last.true_world_se3_tcp * tool_se3_cam;
+    let depth_m = (object_se3_cam_goal.inverse() * Point3::origin()).z;
+    let process_point = Point3::new(0.0, 0.0, depth_m);
+    summary.tool_miss_if_goal_from_part_mm = Some(m_to_mm(
+        (reached * process_point - goal * process_point).norm(),
+    ));
+    summary.tool_miss_if_goal_from_part_deg =
+        Some(goal.rotation.angle_to(&reached.rotation).to_degrees());
 }
 
 /// The E0 tier A loop: exact feature projections (PBVS/IBVS set-point) or local edge
