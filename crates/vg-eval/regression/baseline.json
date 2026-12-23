@@ -50,6 +50,7 @@
         "nees_mean": 0.3124259044464782,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.04377411428162803,
+        "tilt_rms_deg": 0.006986805287976039,
         "tracking_coverage_pct": 99.44444444444444,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 0.7367852211124177
@@ -69,6 +70,7 @@
         "nees_mean": 197.05592071849722,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0501132209732768,
+        "tilt_rms_deg": 0.00806114489973029,
         "tracking_coverage_pct": 100.0,
         "uncertainty_coverage_95_pct": 0.0,
         "yaw_rms_deg": 1.4935185781759517
@@ -88,6 +90,7 @@
         "nees_mean": 0.31599517280369277,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.06407327148370495,
+        "tilt_rms_deg": 0.010791721615108222,
         "tracking_coverage_pct": 32.0,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 0.020766714546258704
@@ -106,6 +109,7 @@
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.06816152500428181,
+        "tilt_rms_deg": 0.011696663088156358,
         "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 0.0035616774811838875
       }
@@ -123,6 +127,7 @@
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.003490182688942278,
+        "tilt_rms_deg": 0.0003484545736102987,
         "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 2.177276108879872
       }
@@ -140,6 +145,7 @@
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.008777565989750902,
+        "tilt_rms_deg": 0.0010837401896820113,
         "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 2.9547131462629324
       }
@@ -158,6 +164,7 @@
         "nees_mean": 0.01590039443434426,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0015690274700769172,
+        "tilt_rms_deg": 0.00011672438801926425,
         "tracking_coverage_pct": 99.11111111111111,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 0.8576433538810441
@@ -177,6 +184,7 @@
         "nees_mean": 0.015411561622988543,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0014068639986948301,
+        "tilt_rms_deg": 0.0001225361342897342,
         "tracking_coverage_pct": 98.88888888888889,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.809487613190819
@@ -196,6 +204,7 @@
         "nees_mean": 0.019426937926796933,
         "recovery_count": 5.0,
         "standoff_rms_mm": 0.011873192924831957,
+        "tilt_rms_deg": 0.0014433806887985397,
         "tracking_coverage_pct": 85.75,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 3.540487795977143
@@ -215,6 +224,7 @@
         "nees_mean": 0.022407168301367714,
         "recovery_count": 1.0,
         "standoff_rms_mm": 0.016728542566733385,
+        "tilt_rms_deg": 0.002943327757973273,
         "tracking_coverage_pct": 99.55555555555556,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.360700484594728
@@ -234,6 +244,7 @@
         "nees_mean": 0.031215120701450744,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0014601496342981262,
+        "tilt_rms_deg": 0.00012228128594489752,
         "tracking_coverage_pct": 99.55555555555556,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 3.043368694838054
@@ -252,6 +263,7 @@
         "hold_fraction": 0.0,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0036457645183138633,
+        "tilt_rms_deg": 0.0002718590368051556,
         "tracking_coverage_pct": 100.0,
         "yaw_rms_deg": 3.3638793505049627
       }
@@ -270,6 +282,7 @@
         "nees_mean": 0.03259186083466743,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.004522875730788043,
+        "tilt_rms_deg": 0.0011428629570762608,
         "tracking_coverage_pct": 32.0,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.276974199661111
@@ -289,6 +302,7 @@
         "nees_mean": 0.05045429012910012,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.001453822587749969,
+        "tilt_rms_deg": 0.00012364588086650642,
         "tracking_coverage_pct": 99.55555555555556,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.951980602780335
@@ -307,6 +321,7 @@
         "hold_fraction": 0.1111111111111111,
         "recovery_count": 0.0,
         "standoff_rms_mm": 1.1102230246251565e-13,
+        "tilt_rms_deg": 1.2722218725854108e-14,
         "tracking_coverage_pct": 0.0,
         "yaw_rms_deg": 0.37937642271594213
       }
@@ -325,6 +340,7 @@
         "nees_mean": 0.00855264146649832,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0014577607583425454,
+        "tilt_rms_deg": 0.00012199969087596266,
         "tracking_coverage_pct": 99.55555555555556,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.9024908264326643
@@ -344,6 +360,7 @@
         "nees_mean": 0.8037059152673167,
         "recovery_count": 48.0,
         "standoff_rms_mm": 0.00145481902512854,
+        "tilt_rms_deg": 0.0001582826812916893,
         "tracking_coverage_pct": 99.47368421052632,
         "uncertainty_coverage_95_pct": 94.73684210526316,
         "yaw_rms_deg": 2.2109683644119826
@@ -363,6 +380,7 @@
         "nees_mean": 0.04932797608353473,
         "recovery_count": 8.0,
         "standoff_rms_mm": 0.10606481598588939,
+        "tilt_rms_deg": 0.017330338959879822,
         "tracking_coverage_pct": 86.0,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 2.511888844728465
@@ -602,6 +620,7 @@
         "nees_mean": 1.0315484626733848,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.0022021236091108653,
+        "tilt_rms_deg": 1.4080277512193458e-6,
         "tracking_coverage_pct": 99.42857142857143,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 3.680892627052421
@@ -621,6 +640,7 @@
         "nees_mean": 0.4386148695524119,
         "recovery_count": 0.0,
         "standoff_rms_mm": 0.005285505235767888,
+        "tilt_rms_deg": 0.0005422712262793005,
         "tracking_coverage_pct": 99.42857142857143,
         "uncertainty_coverage_95_pct": 100.0,
         "yaw_rms_deg": 3.5776743315599338

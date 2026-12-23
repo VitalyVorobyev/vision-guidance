@@ -342,7 +342,7 @@ The named reason also showed that one condition was met for the wrong reason: `e
 
 ## Tilt of the tool in planar runs: the limit (2026-12-23, written before the values)
 
-A planar contour run reports one angle, the rotation about the normal of the part (yaw). `pose_rot_deg` is its magnitude there. A tool that leans is neither reported nor limited.
+Until this change a planar contour run reported one angle, the rotation about the normal of the part (yaw). `pose_rot_deg` is its magnitude there. A tool that leaned was neither reported nor limited.
 
 **What is measured.** The angle between the true axis of the tool link and the normal of the true part. It has two signed parts: along the path (`tilt_along_deg`, the tool leans forwards or backwards) and across it (`tilt_across_deg`, it leans to the side). The yaw is measured at the same body, the tool link. A tool that leans because the camera is mounted at an angle leans all the same.
 
@@ -353,6 +353,39 @@ A planar contour run reports one angle, the rotation about the normal of the par
 **Known before the limit was set:** the controller turns the camera to look straight down, as far as the assumed calibration tells it. In the built-in cell the camera is not tilted against the tool, and the hand-eye errors of the presets have no tilt, so small values are expected there. In a cell whose camera is tilted by 9° the tool leans by 9° ([ADR 0022](../adr/0022-tool-point.md)), so these runs will fail there. No value of a preset in the built-in cell had been read.
 
 **Arrived after the limit was set:** the RMS of the lean of the tool link in the logs of that day, computed by someone else, was at most 0.017° in the built-in cell and 0.043° in the ABB cell with the cameras of the built-in cell. The limit was not changed.
+
+**What the runs give.** No preset fails its limit, in the built-in cell or in the ABB cell `irb1200-bench`. All values in degrees, over the whole run:
+
+| Preset | Limit of the RMS | Built-in: RMS | largest | ABB: RMS | largest |
+|---|---:|---:|---:|---:|---:|
+| `e0_line_follow_disturbance` | 1.5 | 0.007 | 0.034 | 0.011 | 0.054 |
+| `e0_calibration_mismatch` | 3.0 | 0.008 | 0.035 | 0.014 | 0.061 |
+| `e0_lost_observation_stop` | 1.5 | 0.011 | 0.028 | 0.043 | 0.057 |
+| `e1_external_line_open_loop` | 1.5 | 0.012 | 0.044 | 0.014 | 0.067 |
+| `e2_unknown_contour_suite` | 3.5 | 0.000 | 0.001 | 0.011 | 0.037 |
+| `e2_hybrid_textured_ablation` | 3.0 | 0.001 | 0.007 | 0.007 | 0.040 |
+| `e3_dynamic_constant_velocity` | 3.0 | 0.000 | 0.001 | 0.002 | 0.012 |
+| `e3_dynamic_sinusoidal` | 3.2 | 0.000 | 0.001 | 0.002 | 0.015 |
+| `e3_multirate_occlusion_recovery` | 3.5 | 0.001 | 0.009 | 0.007 | 0.040 |
+| `e3_false_proposal_rejection` | 3.5 | 0.003 | 0.033 | 0.006 | 0.066 |
+| `e4_eye_in_hand_contour_follow` | 3.5 | 0.000 | 0.001 | 0.002 | 0.015 |
+| `e4_open_loop_baseline` | none | 0.000 | 0.002 | 0.005 | 0.038 |
+| `e4_occlusion_hold_stop` | 3.5 | 0.001 | 0.001 | 0.009 | 0.015 |
+| `e4_harsh_photometric` | 3.5 | 0.000 | 0.001 | 0.002 | 0.015 |
+| `e4_photometric_metallic_glare` | none | 0.000 | 0.000 | 0.000 | 0.000 |
+| `e4_photometric_cross_polarized` | 3.5 | 0.000 | 0.001 | 0.002 | 0.015 |
+| `e4_specular_glare` | 3.5 | 0.000 | 0.001 | 0.004 | 0.024 |
+| `e4_servo_lag_burst_loss` | 3.5 | 0.017 | 0.049 | 0.017 | 0.042 |
+| `e6_prior_guided_acquisition_moved` | 3.5 | 0.000 | 0.000 | 0.000 | 0.000 |
+| `e6_prior_guided_acquisition_scaled` | 3.5 | 0.001 | 0.004 | 0.001 | 0.005 |
+
+- **The limit is far away.** The largest RMS of a preset with a limit is 0.017° in the built-in cell and 0.043° in the ABB cell. The limit catches a tilted part, camera or calibration, not a small loss of accuracy. For that, `regress` compares the RMS with its baseline (tolerance 0.001° plus 2 %).
+- **The limit can fail.** With a part tilted by 5°, `e4_eye_in_hand_contour_follow` fails it. With a wrist camera tilted by 5°, `e1_external_line_open_loop` fails it and no other limit.
+- `e4_open_loop_baseline` and `e4_photometric_metallic_glare` limit no error, so they report the tilt without a limit. In the second one the tool never moves.
+- **A camera that is mounted at an angle shows up in full.** In the ABB cell with other cameras, whose wrist camera is tilted by 9°, the RMS is 9.00° to 9.01° in all 19 runs. All 17 runs with a limit fail it. They also fail by their position, so no verdict changes there. `e4_open_loop_baseline` and `e4_photometric_metallic_glare` have no limit and pass with the 9°. `e6_prior_guided_acquisition_scaled` is refused in this cell.
+- **Only the new fields changed the logs.** Without them, every log hash of the 52 presets is the one from before (macOS). On macOS and Linux the same 20 presets change, and no motion hash does.
+
+Commands: `vg-cli regress --check` and `vg-cli run <preset> --cell <file>` with `assets/cells/irb1200-bench.json` and `assets/cells/irb1200-other-cameras.json`.
 
 ## True height of the tool: the limit (2026-12-23, written before the values)
 
