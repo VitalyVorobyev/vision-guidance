@@ -45,6 +45,7 @@ class DocsOnly(unittest.TestCase):
             "docs/research/measurements.json",
             "book/src/demos/runtime.js",
             "book/book.toml",
+            "book/src/cell-file.md",
             ".github/workflows/ci.yml",
             "docs/tool.md.py",
             '"docs/quoted\\303\\251.md"',
