@@ -12,15 +12,16 @@ import type { StepRecord, SweepPoint } from "../types/api";
 export function SweepPanel() {
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const sweepData = useGuidanceStore((s) => s.sweepData);
+  const sweepScenario = useGuidanceStore((s) => s.sweepScenario);
   const loadingSweep = useGuidanceStore((s) => s.loadingSweep);
   const sweepError = useGuidanceStore((s) => s.sweepError);
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
   const otherCell = useOtherCell();
   const scenarios = useGuidanceStore((s) => s.scenarios);
-  const meta = scenarios.find((d) => d.slug === activeScenario);
+  const sweptMeta = scenarios.find((d) => d.slug === sweepScenario);
   // These runs guide to a pose and follow no contour, so they have no contour errors.
-  const sweepsPose = familyFlags(scenarioFamily(activeScenario, meta)).cameraPath;
+  const sweepsPose = familyFlags(scenarioFamily(sweepScenario ?? "", sweptMeta)).cameraPath;
   const showsPose = familyFlags(runFamily(runData)).cameraPath;
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
 
@@ -154,8 +155,14 @@ export function SweepPanel() {
       </div>
 
       <BuiltInOnly what="A sweep" />
-      {sweepError && <ErrorCallout title="The sweep failed" messages={sweepError} />}
+      {sweepError && <ErrorCallout title={`The sweep of ${sweepScenario} failed`} messages={sweepError} />}
 
+      {sweepData.length > 0 && (
+        <p className={`text-xs ${sweepScenario === activeScenario ? "text-fg-muted" : "text-amber-500"}`}>
+          Result for {sweepScenario}
+          {sweepScenario !== activeScenario && ". Another scenario is chosen now."}
+        </p>
+      )}
       {sweepData.length > 0 && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {sweepsPose ? (
