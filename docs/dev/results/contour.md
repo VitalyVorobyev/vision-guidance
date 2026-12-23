@@ -256,3 +256,7 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 
 - **0.4.1 failed 9 of 90 runs.** In 8 of them the measured line lay along the middle of the bar, 24 mm from either edge. In the ninth it found a short, tilted segment.
 - **Which edge is followed is arbitrary.** It depends on the pose: 0.4.2 takes the −24 mm side in all 30 noise runs at the preset pose, but only in 34 of the 60 poses. A task that needs one particular edge has to say which.
+
+## The occlusion preset has to follow the edge first (2026-12-23, tier B)
+
+`e4_occlusion_hold_stop` passed with the view blocked from the start: no observation, progress 0, stopped. Its gate now also asks for a progress of 0.025, 10 mm of the 398 mm contour. In the 0.8 s before the view is blocked the tool covers 0.0522, in the preset (seed 403) and in 30 other seeds (0 to 29, range 0.05215 to 0.05228). The limit is about half of that. The run itself does not change.

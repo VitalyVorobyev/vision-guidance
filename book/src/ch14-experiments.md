@@ -470,7 +470,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Goal** | On loss of the image the controller holds and then stops for good |
 | **Setup** | Wrist image blanked from 0.8 s to the end; no estimator |
 | **Command** | `vg-cli run e4_occlusion_hold_stop` |
-| **Gate** | the controller must reach `Stopped` |
+| **Gate** | the controller must reach `Stopped`, after at least 2.5 % of the contour |
 | **Result** | `Hold` from 0.82 s, `Stopped` from 1.32 s; usable observations 32.0 %; 0.214 mm RMS. **Tier B, seed 403, one run** of 2.5 s |
 | **Used in** | chapter 10 |
 
@@ -559,7 +559,7 @@ the scenarios.
 |---|---|
 | **Goal** | Detect the wrong laser plane of `e5_laser_calib_mismatch` with the overhead camera |
 | **Command** | `vg-cli run e5_cross_sensor_calib_watchdog` |
-| **Gate** | the controller must reach `Stopped`, the check must report a calibration fault, and it must be able to judge every reading |
+| **Gate** | the controller must reach `Stopped`, the check must report a calibration fault that exists, and it must be able to judge every reading |
 | **Result** | median distance between predicted and seen stripe 5.51 px against a limit of 3 px; stops. With the correct plane 0.50 px. **Tier B, seed 511, one run** |
 | **Used in** | chapter 7 |
 
