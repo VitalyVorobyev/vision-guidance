@@ -60,6 +60,35 @@ fn a_valid_cell_that_the_simulator_can_run() {
     );
 }
 
+/// The tool is printed for comparison with the robot controller, and the text says which tasks it
+/// stops and what to do.
+#[test]
+fn a_cell_with_a_tool() {
+    let with = |name: &str, x_m: f64| {
+        edited(name, |d| {
+            d["tools"] = json!([{
+                "id": "torch",
+                "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [x_m, 0.0, 0.3]},
+            }]);
+            d["uncertainty"]["tools"] = json!({"torch": null});
+        })
+    };
+    let (code, text) = check(&with("tool", 0.0));
+    assert_eq!(code, 0, "{text}");
+    for part in [
+        "z 300.000 mm; rotation about the fixed axes x 0.000, then y 0.000, then z 0.000 deg",
+        "q1 to q4: 1.000000, 0.000000, 0.000000, 0.000000",
+        "300.0 mm in front of the tool link; the tool points along +Z and travels along +X",
+        "note: tools: no controller steers the tip",
+        "Without `tools` and `uncertainty.tools`",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // Inside the image, but less than the search window from its border.
+    let (_, text) = check(&with("tool-border", 0.075));
+    assert!(text.contains("less 22 px on each side"), "{text}");
+}
+
 #[test]
 fn a_cell_that_is_not_valid() {
     let file = edited("not-valid", |d| {

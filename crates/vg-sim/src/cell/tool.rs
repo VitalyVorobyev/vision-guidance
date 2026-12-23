@@ -7,8 +7,8 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{CameraCalibration, LaserPlaneCalibration, m_to_mm};
 
-use super::CellSpec;
 use super::validate::{COORDINATE_M, Issues, pixel_in_view};
+use super::{CellSpec, QUATERNION_TOLERANCE};
 
 /// A tool at the robot's tool link. Its tip is the point where the process happens, for a torch
 /// the end of the wire.
@@ -57,6 +57,14 @@ impl ToolSpec {
         )
     }
 
+    /// Height of `camera` above the part, along the axis of the tool (mm), with the tip `gap_m`
+    /// from the part.
+    #[must_use]
+    pub fn camera_height_mm(&self, camera: &CameraCalibration, gap_m: f64) -> f64 {
+        let tip_se3_camera = self.parent_se3_self.inverse() * camera.parent_se3_camera;
+        m_to_mm(gap_m - tip_se3_camera.translation.z)
+    }
+
     /// A point on the part as `camera` sees it: `ahead_m` from the point under the tip in the
     /// direction of travel. The tip stands perpendicular to a flat part, `gap_m` above it.
     ///
@@ -73,17 +81,17 @@ impl ToolSpec {
         let (under, travel) = self.goal_in(&camera.parent_se3_camera, gap_m);
         let point = under + travel * ahead_m;
         let pixel = pixel_in_view(&camera.params, camera.resolution, &point, margin_px)?;
-        let tip_se3_camera = self.parent_se3_self.inverse() * camera.parent_se3_camera;
         let k = &camera.params.intrinsics;
         Ok(TipView {
             pixel,
-            camera_height_mm: m_to_mm(gap_m - tip_se3_camera.translation.z),
+            camera_height_mm: self.camera_height_mm(camera, gap_m),
             scale_px_per_mm: 0.5 * (k.fx + k.fy) / m_to_mm(point.z),
         })
     }
 
     /// Distance from the point under the tip to the laser line on a flat part (mm), positive in
-    /// the direction of travel. `None` if the light sheet does not cross that direction.
+    /// the direction of travel. `None` if the light sheet does not cross that direction, or at less
+    /// than 0.06 deg.
     #[must_use]
     pub fn laser_ahead_mm(
         &self,
@@ -94,7 +102,7 @@ impl ToolSpec {
         let (point, travel) = self.goal_in(&camera.parent_se3_camera, gap_m);
         let normal = Vector3::from(plane.normal_cam);
         let along = normal.dot(&travel);
-        (along.abs() > 1e-6).then(|| m_to_mm(-(normal.dot(&point.coords) + plane.offset_m) / along))
+        (along.abs() > 1e-3).then(|| m_to_mm(-(normal.dot(&point.coords) + plane.offset_m) / along))
     }
 }
 
@@ -128,7 +136,10 @@ pub(super) fn check_tools(spec: &CellSpec, issues: &mut Issues) {
         issues.require(
             (norm - 1.0).abs() <= UNIT_QUATERNION_TOLERANCE,
             format!("{path}.rotation"),
-            format!("must have length 1, got {norm}"),
+            format!(
+                "must have length 1 to within {QUATERNION_TOLERANCE}, got {norm}; write more \
+                 decimals or divide the four numbers by the length"
+            ),
         );
         for (axis, value) in pose.translation.vector.iter().enumerate() {
             let path = format!("{path}.translation[{axis}]");

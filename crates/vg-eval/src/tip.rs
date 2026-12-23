@@ -1,5 +1,6 @@
 //! The start check of a run that follows an edge or a seam with the tool of the cell.
 
+use nalgebra::{UnitQuaternion, Vector3};
 use vg_core::{CalibrationSet, CameraCalibration, StereoRigMode, m_to_mm, mm_to_m};
 use vg_perception::LocalTrackerConfig;
 use vg_sim::{Cell, SimError, TipView, ToolSpec};
@@ -42,8 +43,9 @@ pub fn fit_to_tool(cell: &Cell, mut cfg: ScenarioConfig) -> ScenarioConfig {
 /// or a tool of their own.
 pub(crate) fn follows_edge(cfg: &ScenarioConfig) -> bool {
     match runner_kind(cfg) {
-        RunnerKind::Laser => true,
-        RunnerKind::Image | RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
+        RunnerKind::Laser | RunnerKind::Image => true,
+        // With a guidance law this runner goes to a set point.
+        RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
         RunnerKind::ObjectFollow | RunnerKind::PoseReach => false,
     }
 }
@@ -66,10 +68,10 @@ impl Goal {
         gap_mm: f64,
     ) -> Result<Self, SimError> {
         let gap_m = mm_to_m(gap_mm);
+        check_direction(tool, set, gap_m).map_err(refusal)?;
         let laser = runner_kind(cfg) == RunnerKind::Laser;
         let mut laser_ahead_mm = None;
-        let (mut ahead_mm, mut margin_px) =
-            (0.0, f64::from(LocalTrackerConfig::default().max_offset_px));
+        let (mut ahead_mm, mut margin_px) = (0.0, search_window_px());
         if laser {
             let plane = set.laser_plane.as_ref();
             let ahead = plane.and_then(|p| tool.laser_ahead_mm(&set.eye_in_hand, p, gap_m));
@@ -127,13 +129,69 @@ impl Goal {
     }
 }
 
+/// How far the trackers look for the edge from where they expect it (px).
+fn search_window_px() -> f64 {
+    f64::from(LocalTrackerConfig::default().max_offset_px)
+}
+
+/// A camera below the part means that the tool points the wrong way, and that is nearly always a
+/// rotation with its numbers in the wrong order.
+fn check_direction(tool: &ToolSpec, set: &CalibrationSet, gap_m: f64) -> Result<(), String> {
+    let height_mm = tool.camera_height_mm(&set.eye_in_hand, gap_m);
+    if height_mm > 0.0 {
+        return Ok(());
+    }
+    Err(format!(
+        "tools: the wrist camera would be {:.1} mm below the part, because tool `{}` points along \
+         {} of the tool link. The file has a rotation as x, y, z, w; an ABB controller shows w \
+         first",
+        -height_mm,
+        tool.id,
+        direction(&(tool.parent_se3_self.rotation * Vector3::z()))
+    ))
+}
+
+/// `v` as it is printed with three decimals, without the sign of a zero.
+fn rounded(v: f64) -> f64 {
+    (v * 1e3).round() / 1e3 + 0.0
+}
+
+/// A unit vector in words, with the name of an axis if it is within 0.05 deg of one.
+fn direction(v: &Vector3<f64>) -> String {
+    let on_axis = 0.05_f64.to_radians().cos();
+    let axis = v
+        .iter()
+        .zip(["X", "Y", "Z"])
+        .find(|(c, _)| c.abs() > on_axis);
+    match axis {
+        Some((c, name)) => format!("{}{name}", if *c > 0.0 { '+' } else { '-' }),
+        None => {
+            let [x, y, z] = [v.x, v.y, v.z].map(rounded);
+            format!("({x:.3}, {y:.3}, {z:.3})")
+        }
+    }
+}
+
+/// Angles about the fixed axes x, then y, then z (rad). Where y is 90 deg, only the difference or
+/// the sum of the other two counts, and the one about x is 0.
+fn fixed_axis_angles(rotation: &UnitQuaternion<f64>) -> [f64; 3] {
+    let m = rotation.to_rotation_matrix();
+    let level = m[(0, 0)].hypot(m[(1, 0)]);
+    let pitch = (-m[(2, 0)]).atan2(level);
+    if level < 1e-5 {
+        [0.0, pitch, (-m[(0, 1)]).atan2(m[(1, 1)])]
+    } else {
+        let roll = m[(2, 1)].atan2(m[(2, 2)]);
+        [roll, pitch, m[(1, 0)].atan2(m[(0, 0)])]
+    }
+}
+
 /// Refuse a run whose tool, scenario and cameras do not fit together.
 ///
 /// # Errors
 /// - the scenario has a field for the tool, but the cell has no tool or the run does not use it;
-/// - the scenario states a distance that the tool of the cell gives, or no gap;
-/// - a camera does not see the point it has to measure, or the laser line is not ahead of the tip;
-/// - the run would have to steer the tip, which no controller does yet.
+/// - the run would have to steer the tip, which no controller does yet. The text also names the
+///   first thing that [`check_fit`] finds.
 pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimError> {
     let given = [
         ("tool_gap_mm", cfg.tool_gap_mm.is_some()),
@@ -150,6 +208,33 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimErr
         }
         return Ok(());
     };
+    let also = check_fit(tool, &cell.assumed_calibration()?, cfg).err();
+    Err(SimError::Unsupported(format!(
+        "{}{}",
+        no_controller(tool),
+        also.map_or_else(String::new, |why| format!(
+            ". The run also has this problem: {why}"
+        ))
+    )))
+}
+
+/// Why no contour or seam run starts in a cell with `tool`, and what a user can do.
+pub(crate) fn no_controller(tool: &ToolSpec) -> String {
+    format!(
+        "tools: no controller steers the tip of a tool yet, so contour and seam runs are refused \
+         in a cell with `{}`. Without `tools` and `uncertainty.tools` in the cell file they run, \
+         and bring the wrist camera to the edge instead of the tool",
+        tool.id
+    )
+}
+
+/// Whether `cfg` and the cameras fit to `tool`.
+///
+/// # Errors
+/// - the scenario states a distance that the tool gives, or no gap;
+/// - the tool points away from the part;
+/// - a camera does not see the point it has to measure, or the laser line is not ahead of the tip.
+fn check_fit(tool: &ToolSpec, set: &CalibrationSet, cfg: &ScenarioConfig) -> Result<(), SimError> {
     let stated: &[(&str, bool)] = match runner_kind(cfg) {
         RunnerKind::Laser => &[
             (
@@ -180,12 +265,7 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimErr
             tool.id
         )));
     };
-    Goal::of(tool, &cell.assumed_calibration()?, cfg, gap_mm)?;
-    Err(refusal(format!(
-        "tools: no controller steers the tip of a tool yet, so contour and seam runs are refused \
-         in a cell with `{}`",
-        tool.id
-    )))
+    Goal::of(tool, set, cfg, gap_mm).map(|_| ())
 }
 
 /// What a user should know about `gap_mm` between the tool of `cell` and the part in a run of
@@ -229,20 +309,43 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
         return Vec::new();
     };
     let pose = &tool.parent_se3_self;
-    let [x, y, z] = [pose.translation.x, pose.translation.y, pose.translation.z].map(m_to_mm);
-    let (roll, pitch, yaw) = pose.rotation.euler_angles();
-    let [roll, pitch, yaw] = [roll, pitch, yaw].map(f64::to_degrees);
-    let mut lines = vec![format!(
-        "tool `{}` in `{}`: x {x:.3}, y {y:.3}, z {z:.3} mm; rotation about the fixed axes x \
-         {roll:.3}, then y {pitch:.3}, then z {yaw:.3} deg",
-        tool.id,
-        cell.tool_frame()
-    )];
+    let [x, y, z] =
+        [pose.translation.x, pose.translation.y, pose.translation.z].map(|m| rounded(m_to_mm(m)));
+    let [roll, pitch, yaw] = fixed_axis_angles(&pose.rotation).map(|a| rounded(a.to_degrees()));
+    // A rotation has two quaternions; controllers show the one with a positive first number.
+    let q = pose.rotation.quaternion().coords;
+    let sign = if q.w < 0.0 { -1.0 } else { 1.0 };
+    let q = (q * sign).map(|v| v + 0.0);
+    let side = if z < 0.0 { "behind" } else { "in front of" };
+    let along = |axis| direction(&(pose.rotation * axis));
+    let mut lines = vec![
+        format!(
+            "tool `{}` in `{}`: x {x:.3}, y {y:.3}, z {z:.3} mm; rotation about the fixed axes x \
+             {roll:.3}, then y {pitch:.3}, then z {yaw:.3} deg",
+            tool.id,
+            cell.tool_frame()
+        ),
+        format!(
+            "the same rotation as ABB shows it, q1 to q4: {:.6}, {:.6}, {:.6}, {:.6}",
+            q.w, q.x, q.y, q.z
+        ),
+        format!(
+            "the tip is {:.1} mm {side} the tool link; the tool points along {} and travels along \
+             {} of the tool link",
+            z.abs(),
+            along(Vector3::z()),
+            along(Vector3::x())
+        ),
+    ];
     let Ok(set) = cell.assumed_calibration() else {
         return lines;
     };
     let gap_m = mm_to_m(PRESET_TOOL_GAP_MM);
-    lines.push(match tool.seen_by(&set.eye_in_hand, gap_m, 0.0, 0.0) {
+    if let Err(why) = check_direction(tool, &set, gap_m) {
+        lines.push(why);
+        return lines;
+    }
+    lines.push(match tool.seen_by(&set.eye_in_hand, gap_m, 0.0, search_window_px()) {
         Ok(view) => format!(
             "with a gap of {PRESET_TOOL_GAP_MM} mm the wrist camera is {:.1} mm above the part and \
              sees the point under the tip at ({:.1}, {:.1}) px with {:.2} px/mm",
@@ -253,12 +356,13 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
              the tip: {why}"
         ),
     });
-    let plane = set.laser_plane.as_ref();
-    if let Some(mm) = plane.and_then(|p| tool.laser_ahead_mm(&set.eye_in_hand, p, gap_m)) {
-        lines.push(if mm > 0.0 {
-            format!("the laser line is {mm:.1} mm ahead of the tip")
-        } else {
-            format!("the laser line is {:.1} mm behind the tip", -mm)
+    if let Some(plane) = &set.laser_plane {
+        lines.push(match tool.laser_ahead_mm(&set.eye_in_hand, plane, gap_m) {
+            Some(mm) if mm > 0.0 => format!("the laser line is {mm:.1} mm ahead of the tip"),
+            Some(mm) => format!("the laser line is {:.1} mm behind the tip", -mm),
+            None => "the light sheet of the laser does not cross the direction of travel, so no \
+                     seam run can use it"
+                .to_owned(),
         });
     }
     lines

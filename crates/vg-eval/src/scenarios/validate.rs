@@ -99,9 +99,12 @@ impl ScenarioConfig {
         {
             errors.push("set_point_height_m must be within [0.10, 1.0] m".to_owned());
         }
-        if self.set_point_height_m.is_some() && self.controller.guidance_law().is_none() {
+        let set_point =
+            runner_kind(self) == RunnerKind::Analytical && self.controller.guidance_law().is_some();
+        if self.set_point_height_m.is_some() && !set_point {
             errors.push(
-                "set_point_height_m is only for a run with controller pbvs or ibvs".to_owned(),
+                "set_point_height_m is only for an analytical run with controller pbvs or ibvs"
+                    .to_owned(),
             );
         }
         if self
