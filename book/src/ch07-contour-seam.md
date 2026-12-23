@@ -617,11 +617,11 @@ The moving seam exceeds its limits on the cross-track error and on the yaw about
 (7.3° RMS, limit 3.5°). The direction is fitted to places that the stripe has passed. When the
 seam moves sideways, the older ones no longer lie on it, so the fitted line is turned.
 
-A seam that starts beside the tool costs path error until the tool has closed the distance. A
-panel turned by 6° about the table's origin puts the seam 5.6 mm beside the tool. Then the error
-over the whole run is 1.2 mm RMS (limit 0.60 mm), but only 0.10 mm from 0.5 s on. Turned by 3°,
-2.8 mm beside, the run is just inside the limit at 0.59 mm. This limit does not depend on the depth
-of the groove.
+**A seam that starts beside the tool costs path error until the tool has closed the distance.** In
+the scenes on a flat panel with a limit of 0.60 mm RMS, runs that start up to about 3 mm beside the
+seam pass (0.54 to 0.60 mm) and runs that start 5.6 mm beside it do not (1.1 to 1.2 mm). The way to
+the seam is what counts: from 0.5 s on, the error is 0.10 mm in a run that starts 5.6 mm beside. The
+depth of the groove makes no difference.
 
 ### In the Studio
 

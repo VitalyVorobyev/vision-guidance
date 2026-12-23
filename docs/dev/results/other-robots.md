@@ -19,7 +19,7 @@ The manipulability at home is 0.0761 (UR5e: 0.0820), so [ADR 0020](../adr/0020-c
 
 ### All 52 presets
 
-Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 44 pass, 8 fail, none is refused. Six of the eight fail with the UR5e as well: `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `e5_variable_gap_adaptive_speed`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The other two:
+Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 46 pass, 6 fail, none is refused. Four of the six fail with the UR5e as well: `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The laser runs were measured again with the [new start of a seam](laser-seam.md#the-start-of-a-seam-and-one-estimate-of-its-direction-2026-12-23-tier-b), with which `e5_curved_surface_seam` and `e5_variable_gap_adaptive_speed` pass. The other two:
 
 | Preset | Gate | UR5e | ABB |
 |---|---|---|---|
@@ -39,7 +39,7 @@ Many seeds miss these two gates with either robot, and the seed of the preset fa
 
 The difference between the robots comes from the joint acceleration limit: with ten times the acceleration they agree, at the preset's seed too (0.772 and 0.771 mm, 1.376 and 1.381 deg). It is not the cause of the failures: more acceleration does not help `e0_ibvs_converge`, and the median error of the UR5e gets worse. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it.
 
-The bench of this cell is turned, so the correction in the next section moved the RMS error of 19 of the 52 runs; no verdict changed. RMS errors before it and now, mm, the laser runs also with the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b): `e5_overhead_guided_laser_lock` 0.486 and 0.100, `e5_blind_search_and_lock` 0.716 and 0.678, `e5_variable_gap_adaptive_speed` 1.271 and 1.263, `e5_spatter_and_moving_seam` 3.231 and 2.969, `e5_lap_joint_laser` 0.041 and 0.027, `e1_external_line_open_loop` 0.044 and 0.041, `g8_static_guide` 165.0 and 158.2 (over the whole approach). The others moved by less than 0.1 mm.
+The bench of this cell is turned, so the correction in the next section moved the RMS error of 19 of the 52 runs; no verdict changed. RMS errors before it and after it, mm, the laser runs also with the [direction of the seam from 14 mm of samples](laser-seam.md#the-seam-direction-needs-a-baseline-2026-12-23-tier-b): `e5_overhead_guided_laser_lock` 0.486 and 0.100, `e5_blind_search_and_lock` 0.716 and 0.678, `e5_variable_gap_adaptive_speed` 1.271 and 1.263, `e5_spatter_and_moving_seam` 3.231 and 2.969, `e5_lap_joint_laser` 0.041 and 0.027, `e1_external_line_open_loop` 0.044 and 0.041, `g8_static_guide` 165.0 and 158.2 (over the whole approach). The others moved by less than 0.1 mm.
 
 No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail. The number depends on the home position: 13 to 21, by the choice of the inverse kinematics solution.
 
@@ -59,16 +59,16 @@ No run comes near a singularity: the smallest manipulability is 0.027, the thres
 
 `vg-cli cell` says that the axis of the wrist camera passes the tool link at 59.0 mm, and that the camera is tilted by 9.0 deg against the axis of the tool link. In all contour runs the tool leans by these 9.0 deg (RMS 9.00 to 9.01), which [every limit for the tilt](contour.md#tilt-of-the-tool-in-planar-runs-the-limit-2026-12-23-written-before-the-values) refuses.
 
-Each preset ran once, with no change to a preset, limit or gain. To find the causes, the mounts and the lenses were also changed alone:
+Each preset ran once, with no change to a preset, limit or gain. To find the causes, the mounts and the lenses were also changed alone. The laser runs of the first and the last row were measured again with the [new start of a seam](laser-seam.md#the-start-of-a-seam-and-one-estimate-of-its-direction-2026-12-23-tier-b); the two rows between them are from before it:
 
 | Cell | Pass | Fail | Refused |
 |---|---:|---:|---:|
-| ABB with the cameras of the UR5e cell | 44 | 8 | 0 |
+| ABB with the cameras of the UR5e cell | 46 | 6 | 0 |
 | Only the new mounts | 28 | 24 | 0 |
 | Only the new lenses and resolutions | 41 | 10 | 1 |
-| Both, this cell | 26 | 25 | 1 |
+| Both, this cell | 28 | 23 | 1 |
 
-**A cell that fails honestly.** 26 of the 52 presets do not pass here, for these reasons. "Measured" means that one change alone brings the failure or removes it; "read" means that the code or the log shows it.
+**A cell that fails honestly.** 24 of the 52 presets do not pass here, for these reasons. "Measured" means that one change alone brings the failure or removes it; "read" means that the code or the log shows it.
 
 | Runs | Cause | Known from |
 |---|---|---|
@@ -76,18 +76,17 @@ Each preset ran once, with no change to a preset, limit or gain. To find the cau
 | `e3_dynamic_constant_velocity`, also one of the 17, loses the edge after 3.5 s | The search window of the edge tracker is 22 px, whatever the lens (`H108`). With the new lens alone, five of five seeds fail; with the window scaled by the focal length (36.8 px), five of five pass at 0.19 to 0.21 mm | measured |
 | `e6_prior_guided_acquisition_scaled` is refused | The frozen contour is stored in pixels of the UR5e cell's overhead camera (`H100`). Its length is 617.8 px in every cell, and a wider search does not find the edge | measured |
 | `g7_clutter_learned` never finds the part | The frozen proposals are looked up by image size and brightness, which another camera never matches (`H100`). The run says only that the part was not acquired | lens or resolution alone: measured; the reason: read |
-| `e5_overhead_guided_laser_lock` (yaw 3.65 deg, limit 3.5 deg) | The wider view sees the stripe after 0.02 s instead of 0.22 s. The arm is pulled to the seam before the approach has turned the camera, and the error of 7.7 deg stays for 1.6 s, because the direction of the seam is known only after 14 mm of travel (`H75`) | wider view alone: measured; the reason: read |
 
-The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`.
+The other failures are known from the first ABB cell: `e0_ibvs_converge`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`.
 
-**A pass that does not hold for the tool.** Nine of the 26 runs that pass. In all of them the tool link is up to 59 mm beside the point that the run guides (`H98`).
+**The wide view of the wrist camera no longer costs the overhead lock.** It sees the stripe after 0.02 s instead of 0.22 s. The arm was pulled to the seam before the approach had turned the camera, and a yaw error of 7.7 deg stayed for 1.6 s, so `e5_overhead_guided_laser_lock` failed at 3.65 deg (limit 3.5 deg). Now the tool advances until the direction is known, and the run has 0.27 deg.
+
+**A pass that does not hold for the tool.** Eleven of the 28 runs that pass. In all of them the tool link is up to 59 mm beside the point that the run guides (`H98`).
 
 - `e4_open_loop_baseline` and `e4_photometric_metallic_glare` pass without a limit for the position, as their catalogue text says. The tool is 25.3 and 27.1 mm (RMS) beside the edge and leans by 9.0°.
-- Seven laser runs score the point on the axis of the camera and not the tool, whose link is 59 mm beside it: `e5_tilted_plane_laser`, `e5_grazing_ray_guard`, `e5_lap_joint_laser`, `e5_fillet_corner_laser`, `e5_variable_gap_adaptive_speed`, `e5_blind_search_and_lock` and `e5_cross_sensor_calib_watchdog`. The note of each run says so.
+- Nine laser runs score the point on the axis of the camera and not the tool, whose link is 59 mm beside it: `e5_tilted_plane_laser`, `e5_curved_surface_seam`, `e5_overhead_guided_laser_lock`, `e5_grazing_ray_guard`, `e5_lap_joint_laser`, `e5_fillet_corner_laser`, `e5_variable_gap_adaptive_speed`, `e5_blind_search_and_lock` and `e5_cross_sensor_calib_watchdog`. The note of each run says so.
 
 `e0_lost_observation_stop` and `e4_occlusion_hold_stop` passed here in the same way until they got a [limit for the path before the loss](contour.md#a-run-that-has-to-stop-is-judged-up-to-the-event-2026-12-23-limits-written-before-the-values). Now they fail with 59.0 mm and 26.5 mm.
-
-**One preset passes here and not in the first ABB cell.** `e5_variable_gap_adaptive_speed` has a yaw error of 2.67 deg here and 7.03 deg there (limit 4.5 deg). A wrist camera that is only shifted by 55 mm brings the pass; the tilt, the lens and the overhead camera do not (measured). In both cells the tool first turns the wrong way. In this cell it turns back after 0.5 s, at 6.3 deg, in the first one after 1.2 s, at 16.7 deg (read from the logs). Why it does so earlier is not known, so this pass says nothing in favour of such a mount. Before the seam direction came from 14 mm of samples, the tool turned away from the seam in this cell (76.6 deg).
 
 ### With a stated tool (2026-12-24)
 
@@ -98,7 +97,7 @@ The tables above are of 2026-12-23. The cell file had no tool then, and every ru
 | Runs | Before: camera over the edge | Now without a tool | Now with the tool |
 |---|---|---|---|
 | 20 contour runs | 2 pass, 17 fail, 1 refused | 20 refused | **16 pass, 3 fail, 1 refused** |
-| 11 seam runs | 7 pass, 4 fail | 7 pass, 4 fail | 11 refused |
+| 11 seam runs, with the [new start](laser-seam.md#the-start-of-a-seam-and-one-estimate-of-its-direction-2026-12-23-tier-b) | 9 pass, 2 fail | 9 pass, 2 fail | 11 refused |
 | 21 others: pose reach, part following, static guide | 17 pass, 4 fail | 17 pass, 4 fail | 17 pass, 4 fail, the same numbers |
 
 **15 of the 17 contour runs that ran beside the edge pass now.** Their cross-track RMS is inside the limits of the presets, which are 0.5 to 7.5 mm, instead of 19 to 59 mm. `e4_open_loop_baseline` passes as before, now 1.475 mm beside the edge and not 25.3 mm. These four do not pass:
