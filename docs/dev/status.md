@@ -32,9 +32,10 @@ Tiers are defined in [ADR 0008](adr/0008-fidelity-vocabulary.md).
 Tracking and control:
 
 - **The follower often loses parts that move at constant speed.** 11 of 30 new scenes end in a stop, even with the delay filter. The cause is not confirmed.
-- **The edge tracker does not notice when its window passes a corner.** In two real images 284 of 1,728 valid sides were over 2 px off.
-- **Thin margins.** `e4_eye_in_hand_contour_follow` passes its yaw gate at 3.04° of 3.5° and fails from 80 ms delay. `e2_hybrid_textured_ablation` passes at 2.95° of 3.0°.
-- **Staleness needs synchronised clocks.** A camera clock ahead is noticed only beyond latency plus 40 ms.
+- **A cold start needs the whole part [in view](results/object-following.md).**
+- **The edge tracker does not notice a corner in its window.** In two real images 284/1,728 valid sides were over 2 px off.
+- **Thin margins.** `e4_eye_in_hand_contour_follow` has 3.04° yaw of 3.5° and fails from 80 ms delay. `e2_hybrid_textured_ablation` has 2.95° of 3.0°.
+- **Staleness needs synchronised clocks.** A camera clock ahead shows only beyond latency plus 40 ms.
 - **A stereo pair checks only its own pitch**, not under glare. Other rig errors need a known target.
 - **The laser watchdog takes any thin bright line for the stripe.**
 - **Three laser presets fail**: rotation 7.0° of 4.5° and 8.5° of 3.5°, tilt 3.6° of 3.5° (curved panel): [laser-seam.md](results/laser-seam.md).
@@ -43,7 +44,7 @@ Tracking and control:
 Uncertainty:
 
 - **The reported covariance is not calibrated.** From one run per preset (1 is consistent): the E3 and E4 presets without strong glare give 0.009 to 0.05 (too cautious), `e4_specular_glare` 0.80. The covariance is too small in `e5_variable_gap_adaptive_speed` (2.15, 65.5 % coverage, exact calibration) and far too small for a worse-than-declared calibration (197 in `e0_calibration_mismatch`). No planar contour law uses it for its gain or speed.
-- **A constant hand-eye error is filtered as noise.** With the errors of two real arms the following error stays at 0.38 to 0.42 mm, but the part's position in the robot's frame is off by 1.2 and 3.7 mm.
+- **A constant hand-eye error is filtered as noise.** With the errors of two real arms following stays at 0.38 to 0.42 mm, but the part's position in the robot's frame is off by 1.2 and 3.7 mm.
 
 Simulation:
 
