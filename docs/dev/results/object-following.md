@@ -111,7 +111,7 @@ A missed limit alone proves nothing. At exactly the development rates each limit
 
 ### Cold start: result of the confirmation
 
-16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** So `H89` is solved and `H88` stays open.
+16,800 trials per program on the scenes above, 2026-12-23: simulated images of three parts only. **The full program accepted no wrong pose; the old one did in 157 scenes: 128 with the plain search beside a second, equal part in clutter, and 29 spread over the other series. One limit for lost starts is missed: the snowflake with 0.75 and more of it in the image.** So `H89` is solved and `H88` stays open.
 
 | Row | Scenes | Wrong, old → full | Refused, old → full | Lost, 95 % interval | Limit |
 |---|---:|---:|---:|---|---|
@@ -136,10 +136,11 @@ Below 0.6 in the image neither program started. The brightness check and the sim
 
 - **The limit for the snowflake at the edge of the image is missed.** At 0.75 and more in the image 36 of 189 right starts are lost, with an upper end of 25.24 % against the limit of 25 %. That is 19 %, above the 13 % of the development scenes.
 - **Below 0.75 in the image the full program hardly starts.** 197 of 198 housing and 149 of 149 snowflake starts are lost there. The whole part must be brought into view first.
-- **In clutter the limit of 3 mm is met only just.** The farthest accepted pose is 2.94 mm off (scene 2600115), and four of five accepted poses are small errors. The result for clutter therefore depends on the open question of the accuracy there ([#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284)). Outside clutter the farthest is 1.01 mm off and the largest angle 1.8°.
+- **For the snowflake, somewhat more of the part in the image does not help.** About half of its starts are refused at every share: 47 of 94 at 0.75 to 0.8, 47 of 106 at 0.8 to 0.85, 51 of 105 at 0.85 to 0.9. In 139 of these 145 refusals another pose fits about as well. The best pose was right in 88 of them and not in 57. With the whole part in view 6 of 2,000 are refused.
+- **In clutter the limit of 3 mm is met only just.** The farthest accepted pose is 2.94 mm off (scene 2600115), and four of five accepted poses are small errors. The result for clutter therefore depends on the open question of the accuracy there ([#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284)). The largest angle is 3.1° (scene 2600241). Outside clutter the farthest is 1.01 mm off and the largest angle 1.8°.
 - **None in the scenes is not never.** 0 of 5,991 accepted poses in the ordinary rows allows a rate of up to 0.05 % (one-sided 95 % bound).
 - **Limit of 65 % for a second part.** With a twin, the second place beside an accepted right part came up to it (0.650, twin partly outside the image); beside a snowflake it reached 0.640.
-- **The detector in the repository is the tested one.** Commit `2cca4ff5` is not in the history; the detector was joined afterwards with a search area that follows the axes of a turned table. On 600 of the scenes (12 pieces of 50, from every series, with the results closest to a limit among them) both give the same reports bit by bit, except the wall time.
+- **The detector in the repository is the tested one.** Commit `2cca4ff5` is not in the history; the detector was joined afterwards with a search area that follows the axes of a turned table. On 600 of the scenes (12 pieces of 50, from every series, with the results closest to a limit among them) both give the same reports bit by bit, except the wall time. In all of these scenes the table is at 0°, so they say nothing about a turned one.
 - **Small errors remain.** In the ordinary rows 8 housing and 5 snowflake poses are more than 1° off (at most 1.8°). 6 of the 8 housing poses were right before.
 
 ### Cold start with a wrong support plane
@@ -167,11 +168,35 @@ The farthest accepted pose of the full program is 0.76 mm off. It has one small 
 | `g7_snowflake_turntable_tilt` | 8 of 400 [1.0, 3.9] % | 2 of 400 [0.1, 1.8] % |
 | `g7_housing_turntable` | 2 of 400 [0.1, 1.8] % | 0 of 400 [0, 1.0] % |
 
-The table counts the runs in which the detector gave no start on the first camera image, so that the follower held and looked again. These are starts refused now, not lost ones: the full program refused no first image that the old one accepted, for any part. This agrees with the ordinary scenes above, where nothing was lost and the full program still refused 2 (dome), 6 (snowflake) and 1 (housing) of 2,000.
+The table counts the runs in which the detector gave no start on the first camera image, so that the follower held and looked again. These are starts refused now, not lost ones: the full program refused no first image that the old one accepted, for any part.
+
+For the dome more first images are refused than in the ordinary scenes above: 3 of 400 against 2 of 2,000 (one-sided p = 0.035). The likely reason is the start offset of the camera in the preset (14 mm sideways, 25 mm in distance, 6° turned): in the pose of one of the three runs 31 of 40 noise draws were refused with it and 17 of 40 without it. That pose is hard in both cases.
 
 With both programs every run found the part and none stopped (0 of 400 per part, at most 1.0 %). After 1.5 s the estimate was at most 0.49 mm and 0.50° off. A refused first image costs time only: with the full program the last start came after 40 ms, with the old one after 470 ms.
 
 These runs do not show how often a follower stops with real timing and robot errors.
+
+### Presets with the new cold start
+
+`vg-cli regress`, one run per preset, the same on macOS and Linux. All other presets are unchanged. The hashes move for all 14 G7 and G8 presets, because the log has new fields. In 15 values the difference is above the tolerance of 2 %:
+
+| Preset | Value | Before | Now | Reason |
+|---|---|---:|---:|---|
+| `g7_clutter_classical` | `lock_time_s` | 0.49 | none | refuses to choose between two equal parts |
+| | `nees_mean` | 119,712 | none | no estimate; before it was the estimate of the wrong part |
+| | `follow_rms_mm`, `follow_p95_mm` | 173.6, 173.8 | 0, 0 | nothing followed; 0 stands for no value |
+| | `follow_rms_deg` | 35.8 | 0 | the same |
+| | `estimate_rms_mm`, `estimate_rms_deg` | 174.5, 35.9 | 0, 0 | the same |
+| | `fov_exit_steps` | 376 | 0 | the robot stays at the survey pose |
+| | `understand_latency_s` | 0.485 | 0.513 | seven more poses refined |
+| `g7_clutter_proposals` | `lock_time_s` | 0.22 | 0.23 | one more pose refined, one control step later |
+| | `follow_rms_mm`, `follow_p95_mm` | 0.577, 1.218 | 0.550, 1.163 | later start of the approach |
+| `g7_snowflake_turntable_tilt` | `follow_p95_mm`, `follow_rms_deg` | 0.728, 0.493 | 0.713, 0.481 | first pose refined from another start, 6 µm away |
+| `g7_housing_turntable_photometric` | `follow_p95_mm` | 0.360 | 0.343 | the same, 1 µm away |
+
+- **One run each: the small changes are no improvement and no loss.**
+- **`g7_clutter_classical` still fails its gate on purpose**, now because no part is followed. It showed a robot that follows the wrong part; it shows a robot that holds and stops after 1 s.
+- **The latency of the survey is modelled, not measured:** 4.5 ms per 1,000 hypotheses and 4 ms per refined pose, from an earlier measurement on the development Mac. With more poses refined, each preset with a survey starts later: by 4 ms with proposals (`g7_clutter_learned` too, 1.704 to 1.708 s), by 28 ms with the classical search. The presets without a survey do not model the time of a cold start; there the CPU time above (21 to 48 % more) is what a user sees.
 
 ### Cold start on fresh seeds (`H42`)
 
@@ -244,7 +269,7 @@ What it shows:
 - **Pose error is unchanged by proposals**: the same refinement measures (1.10 vs 1.13 mm in the control; the with-twin classical 0.58 mm is n = 4). The pose error of the survey frame (about 1 mm / 1.4° at 0.55 m) is what the approach starts from; the tracker refines it to the ADR 0016 numbers once close.
 - **Frozen replay.** `assets/proposals/g7_clutter_sim.json` (scenes 9100–9102, written by `g7-scene-export --simulated-proposals`) replays to exactly the simulated source on those frames (test `frozen_replay_matches_the_simulated_source_it_was_written_from`); a frame with no entry gets no proposals.
 
-**Showcases** (preset seed 776, release, `vg-cli regress`): `g7_clutter_proposals` — the labelled proposal skips the twin, found correct (0.75 mm / 0.76° from the survey frame), result and lock-on at 0.22 s, follow RMS at the workpiece 0.58 mm / 0.16° (p95 1.22 mm), estimate 0.21 mm / 0.16°, NEES 0.72, gate pass. `g7_clutter_classical` — the classical search picks the brighter twin (`wrong_object`), result and lock-on at 0.49 s, the robot follows the wrong part (follow RMS 173.6 mm / 35.8°), gate **fails by design**. Other seeds of the classical preset are ambiguous and hold at the survey pose.
+**Showcases** (preset seed 776, release, `vg-cli regress`): `g7_clutter_proposals` — the labelled proposal skips the twin, found correct (0.75 mm / 0.76° from the survey frame), result and lock-on at 0.23 s, follow RMS at the workpiece 0.55 mm / 0.17° (p95 1.16 mm), estimate 0.21 mm / 0.16°, gate pass. `g7_clutter_classical` — the classical search finds the target and its brighter twin, refuses to choose (`second_part`), and the robot holds and stops after 1 s, gate **fails by design**.
 
 **Caveats.** Tier B: the image is drawn from the same simplified models the detector matches. The simulated proposer is truth-derived. `UnderstandCost` is calibrated on one machine. The survey covers 34 × 25 cm, not the table. One survey attempt; re-surveys (`survey_attempts`) re-render the same static scene and change only the noise.
 
@@ -463,7 +488,7 @@ The mean NEES and the coverage of the filter counted every control step of the s
 | `g7_dome_fast_motion` | 1.142 | 1.694 | 90.0 % | 100 % | 60 |
 | `g7_clutter_proposals` | 0.722 | 1.050 | 69.4 % | 100 % | 54 |
 | `g7_clutter_learned` | 1.104 | 1.577 | 62.5 % | 100 % | 39 |
-| `g7_clutter_classical` (follows the wrong part) | 87 411 | 119 712 | 0 % | 0 % | 46 |
+| `g7_clutter_classical` (with the earlier detector, which followed the wrong part) | 87 411 | 119 712 | 0 % | 0 % | 46 |
 | `g7_housing_turntable` | 0.222 | 0.325 | 100 % | 100 % | 240 |
 | `g7_housing_turntable_photometric` | 0.184 | 0.265 | 100 % | 100 % | 240 |
 
