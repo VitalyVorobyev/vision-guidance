@@ -19,7 +19,7 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   {
     value: "e3_ekf_vs_no_ekf",
     label: "E3: Delayed vs Delay Filter",
-    tooltip: "Compare uncompensated 40 ms delayed feedback against linear edge filter velocity feedforward on a moving part",
+    tooltip: "Compare uncompensated delayed feedback against linear edge filter velocity feedforward on a moving part",
   },
   {
     value: "e2_coarse_vs_hybrid",
@@ -34,12 +34,12 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   {
     value: "contour_bound_mpc",
     label: "E4: BoundMPC vs Plain Follower",
-    tooltip: "Compare the plain contour follower against the corridor-bounded predictive speed governor (BoundMPC) at 65 mm/s",
+    tooltip: "Compare the plain contour follower against the corridor-bounded predictive speed governor (BoundMPC)",
   },
   {
     value: "stereo_vs_mono_pose_reach",
     label: "G1: Wrist Stereo vs Mono (Elevated 6-DOF)",
-    tooltip: "Compare 6-DOF calibrated wrist stereo against monocular planar PBVS on a +60 mm elevated, [6°, −4°] tilted bracket",
+    tooltip: "Compare 6-DOF calibrated wrist stereo against monocular planar PBVS on an elevated and tilted bracket",
   },
   {
     value: "stereo_vs_mono_glare",
@@ -54,7 +54,7 @@ const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
   {
     value: "e0_calib_mismatch",
     label: "E0: Calib Mismatch vs Nominal",
-    tooltip: "Compare unmodeled 3 mm / 1.5 deg hand-eye offset against nominal calibration",
+    tooltip: "Compare an unmodeled hand-eye offset against nominal calibration",
   },
 ];
 

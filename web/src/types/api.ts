@@ -105,6 +105,39 @@ export interface ScenarioDescriptor {
   guidance_laws?: GuidanceLawMeta[];
   default_guidance_law?: string | null;
   pose_tolerance?: PoseTolerance | null;
+  /** Its values for the settings that a run request can change. */
+  settings: ScenarioSettings;
+}
+
+/** Answer of `GET /api/scenarios`. */
+export type ScenarioList = ScenarioDescriptor[];
+
+/**
+ * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
+ * refuses the setting or, for a step of the part, moves the part in another way.
+ */
+export interface ScenarioSettings {
+  seed: number;
+  shape_preset: ShapePreset | null;
+  controller: ControllerMode | null;
+  disturbance_mm: number | null;
+  disturbance_yaw_deg: number | null;
+  /** How the part moves, in words; null at rest. Not a setting. */
+  motion: string | null;
+  /** The mean, if the latency of the scenario has stages. */
+  delay_ms: number;
+  dropout_enabled: boolean;
+  calib_mismatch_mm: number;
+  calib_mismatch_deg: number;
+  calib_mismatch_z_mm: number;
+  stereo_rig: StereoRigMode | null;
+  part_elevation_mm: number | null;
+  part_tilt_deg: [number, number] | null;
+  bound_mpc: boolean | null;
+  guidance_law: string | null;
+  use_estimator: boolean | null;
+  fov_governor: boolean | null;
+  feedforward: boolean | null;
 }
 
 export type GuidanceLawId = "look_then_move" | "pbvs" | "ibvs" | "hybrid_2_5d";

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../lib/apiError";
 import cellList from "../types/__fixtures__/cellList";
+import scenarioList from "../types/__fixtures__/scenarioList";
 import type { CellId, CellList, RobotInfo, ScenarioConfig } from "../types/api";
 
 const list = cellList as CellList;
@@ -50,7 +51,7 @@ const runNow = async (answer: unknown) => {
 beforeEach(async () => {
   answers = { cells: async () => list };
   useGuidanceStore.setState({ workspaceTab: "studio", runData: null, made: null, running: false, activeCustomConfig: null });
-  useGuidanceStore.setState({ activeScenario: E4, seed: 401, seedTouched: false, disturbanceMm: 4.5 });
+  useGuidanceStore.setState({ scenarios: scenarioList, activeScenario: E4, changes: {} });
   useEditorStore.setState({ draft: null, entry: null, rawJson: "", loadError: null, loadingConfig: false });
   useCellStore.setState({ list, listError: null, selected: null });
   await tick();
@@ -144,13 +145,13 @@ describe("choosing a cell", () => {
   });
 
   it("compares every setting that the page asks for, and the seed of the log", async () => {
-    const { setParams } = useGuidanceStore.getState();
+    const { changeSettings } = useGuidanceStore.getState();
     await runNow(run(E4));
-    setParams({ disturbanceMm: 9 });
+    changeSettings({ disturbance_mm: 9 });
     expect(stale()).toBe("settings");
-    setParams({ disturbanceMm: 4.5 });
+    changeSettings({ disturbance_mm: 4.5 });
     expect(stale()).toBeNull();
-    setParams({ seed: 7 });
+    changeSettings({ seed: 7 });
     expect(stale()).toBe("settings");
     await runNow(run(E4));
     expect(stale(), "the server used another seed").toBe("settings");
@@ -185,7 +186,7 @@ describe("choosing a cell", () => {
     for (const [change, reason] of [
       [() => {}, null],
       [() => select(cell), "cell"],
-      [() => useGuidanceStore.getState().setParams({ disturbanceMm: 9 }), "settings"],
+      [() => useGuidanceStore.getState().changeSettings({ disturbance_mm: 9 }), "settings"],
     ] as const) {
       select(null);
       useGuidanceStore.setState({ workspaceTab: "editor", runData: null });

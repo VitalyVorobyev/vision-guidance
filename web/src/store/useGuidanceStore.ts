@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 import { api } from "../api/client";
 import { errorMessages } from "../lib/apiError";
@@ -13,13 +14,12 @@ import {
   onStart,
   reduceStep,
 } from "../lib/liveRun";
-import { familyFlags, scenarioFamily, staticCameraScenario } from "../lib/runFamily";
+import { type Changes, type SettingKey, changeTexts, changesAsked, settingsOf, withChanges } from "../lib/settings";
 import { ranInChosenCell } from "../lib/cells";
 import { checkSelectedCell, useCellStore } from "./useCellStore";
 import { useViewStore } from "./useViewStore";
 import type {
   CompareResponse,
-  ControllerMode,
   FrameResponse,
   LiveDoneEvent,
   LiveFrameEvent,
@@ -32,7 +32,6 @@ import type {
   ScenarioDescriptor,
   ShapePreset,
   StereoFrameResponse,
-  StereoRigMode,
   SweepPoint,
 } from "../types/api";
 
@@ -77,35 +76,12 @@ interface GuidanceState {
 
   scenarios: ScenarioDescriptor[];
   activeScenario: string;
-  seed: number;
-  shapePreset: ShapePreset;
-  controllerOverride: ControllerMode;
-  disturbanceMm: number;
-  disturbanceYawDeg: number;
-  delayMs: number;
-  dropoutEnabled: boolean;
-  calibMismatchMm: number;
-  calibMismatchDeg: number;
-  /** G1 pose-reach only. */
-  guidanceLaw: string;
-  useEstimator: boolean;
-  /** G1 pose-reach and G7 object-follow only: FOV-safe reference governor. */
-  fovGovernor: boolean;
-  /** G7 object-follow only: velocity feedforward of the follower. */
-  feedforward: boolean;
-  /** Planar contour follower only: BoundMPC corridor speed governor. */
-  boundMpc: boolean;
-  calibMismatchZMm: number;
-  stereoRig: StereoRigMode;
-  partElevationMm: number;
-  partTiltRollDeg: number;
-  partTiltPitchDeg: number;
-  /** G1 and G7: false means "use the scenario's own seed" (it is not sent). */
-  seedTouched: boolean;
-  /** The delay was set by the user. Otherwise a run has the latency of its scenario. */
-  delayTouched: boolean;
-
-  setParams: (patch: Partial<GuidanceParamsPatch>) => void;
+  /** What the user has changed of the chosen scenario; only this is sent with its name. */
+  changes: Changes;
+  /** Change settings. One that gets the value of the scenario again is no longer changed. */
+  changeSettings: (patch: Changes) => void;
+  /** Give the settings, or the one named, back to the scenario. */
+  resetSettings: (key?: SettingKey) => void;
   selectScenario: (slug: string) => void;
 
   runData: ShownRun | null;
@@ -189,170 +165,6 @@ export interface InitOptions {
   seed?: number | undefined;
   /** Skip the background comparison run (it is only for the Compare tab). */
   skipCompare?: boolean | undefined;
-}
-
-export interface GuidanceParamsPatch {
-  guidanceLaw: string;
-  useEstimator: boolean;
-  /** G1 pose-reach and G7 object-follow only: FOV-safe reference governor. */
-  fovGovernor: boolean;
-  /** G7 object-follow only: velocity feedforward of the follower. */
-  feedforward: boolean;
-  /** Planar contour follower only: BoundMPC corridor speed governor. */
-  boundMpc: boolean;
-  calibMismatchZMm: number;
-  stereoRig: StereoRigMode;
-  partElevationMm: number;
-  partTiltRollDeg: number;
-  partTiltPitchDeg: number;
-  seed: number;
-  shapePreset: ShapePreset;
-  controllerOverride: ControllerMode;
-  disturbanceMm: number;
-  disturbanceYawDeg: number;
-  delayMs: number;
-  dropoutEnabled: boolean;
-  calibMismatchMm: number;
-  calibMismatchDeg: number;
-}
-
-function defaultsForSlug(slug: string): Partial<GuidanceParamsPatch> {
-  if (slug === "e4_eye_in_hand_contour_follow") {
-    return {
-      seed: 401,
-      shapePreset: "kidney",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 4.5,
-      disturbanceYawDeg: 2.0,
-      delayMs: 15,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e4_open_loop_baseline") {
-    return {
-      seed: 401,
-      shapePreset: "kidney",
-      controllerOverride: "open_loop_baseline",
-      disturbanceMm: 4.5,
-      disturbanceYawDeg: 2.0,
-      delayMs: 15,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e4_occlusion_hold_stop") {
-    return {
-      seed: 403,
-      shapePreset: "kidney",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 15,
-      dropoutEnabled: true,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e0_pbvs_converge") {
-    return {
-      seed: 101,
-      shapePreset: "straight_edge",
-      controllerOverride: "pbvs",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 0,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e0_ibvs_converge") {
-    return {
-      seed: 102,
-      shapePreset: "straight_edge",
-      controllerOverride: "ibvs",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 0,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e0_line_follow_disturbance") {
-    return {
-      seed: 103,
-      shapePreset: "straight_edge",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 6.0,
-      disturbanceYawDeg: 2.5,
-      delayMs: 20,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (slug === "e0_calibration_mismatch") {
-    return {
-      seed: 104,
-      shapePreset: "straight_edge",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 0,
-      dropoutEnabled: false,
-      calibMismatchMm: 3.0,
-      calibMismatchDeg: 1.5,
-    };
-  }
-  if (slug === "e0_lost_observation_stop") {
-    return {
-      seed: 105,
-      shapePreset: "straight_edge",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 0,
-      dropoutEnabled: true,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  if (scenarioFamily(slug) === "laser") {
-    const seed =
-      slug === "e5_tilted_plane_laser"
-        ? 501
-        : slug === "e5_curved_surface_seam"
-          ? 502
-          : slug === "e5_laser_calib_mismatch"
-            ? 503
-            : 504;
-    return {
-      seed,
-      shapePreset: "kidney",
-      controllerOverride: "contour_closed_loop",
-      disturbanceMm: 0,
-      disturbanceYawDeg: 0,
-      delayMs: 15,
-      dropoutEnabled: false,
-      calibMismatchMm: 0,
-      calibMismatchDeg: 0,
-    };
-  }
-  return {
-    seed: 201,
-    shapePreset: slug === "e1_external_line_open_loop" ? "straight_edge" : "kidney",
-    controllerOverride: "open_loop_baseline",
-    disturbanceMm: 0,
-    disturbanceYawDeg: 0,
-    delayMs: 0,
-    dropoutEnabled: false,
-    calibMismatchMm: 0,
-    calibMismatchDeg: 0,
-  };
 }
 
 /**
@@ -450,70 +262,9 @@ function chosenCell(): Pick<RunRequest, "cell"> {
   return selected ? { cell: selected } : {};
 }
 
+/** The scenario by its name and what the user has changed. The server has all other values. */
 function scenarioRequest(s: GuidanceState): RunRequest {
-  const meta = s.scenarios.find((d) => d.slug === s.activeScenario);
-  const {
-    poseReach: isPoseReach,
-    laser: isLaser,
-    objectFollow: isObjectFollow,
-  } = familyFlags(scenarioFamily(s.activeScenario, meta));
-  // Pose-reach scenarios take their perturbations from the scenario; the contour-run fields
-  // must not be sent (the server rejects the pose-reach ones on every other scenario).
-  const stereoPatch: Partial<RunRequest> = {
-    ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
-    ...(s.partElevationMm !== 0 ? { part_elevation_mm: s.partElevationMm } : {}),
-    ...(s.partTiltRollDeg !== 0 || s.partTiltPitchDeg !== 0
-      ? { part_tilt_deg: [s.partTiltRollDeg, s.partTiltPitchDeg] as [number, number] }
-      : {}),
-  };
-  // Object following (G7) takes only its own switches and the seed; the server answers 400
-  // for the contour, stereo and pose-reach knobs. A static camera (G8) runs its preset's own
-  // follower tuning (no feedforward, no wrist-camera FOV governor): only the seed.
-  return isObjectFollow && staticCameraScenario(s.activeScenario, meta)
-    ? { scenario: s.activeScenario, ...(s.seedTouched ? { seed: s.seed } : {}) }
-    : isObjectFollow
-    ? {
-        scenario: s.activeScenario,
-        feedforward: s.feedforward,
-        fov_governor: s.fovGovernor,
-        ...(s.seedTouched ? { seed: s.seed } : {}),
-      }
-    : isPoseReach
-    ? {
-        scenario: s.activeScenario,
-        guidance_law: s.guidanceLaw,
-        use_estimator: s.useEstimator,
-        ...(s.fovGovernor ? { fov_governor: true } : {}),
-        ...(s.seedTouched ? { seed: s.seed } : {}),
-        ...(s.calibMismatchZMm !== 0 ? { calib_mismatch_z_mm: s.calibMismatchZMm } : {}),
-        ...stereoPatch,
-      }
-    : isLaser
-      ? {
-          scenario: s.activeScenario,
-          seed: s.seed,
-          disturbance_mm: s.disturbanceMm,
-          disturbance_yaw_deg: s.disturbanceYawDeg,
-          ...(s.delayTouched ? { delay_ms: s.delayMs } : {}),
-          dropout_enabled: s.dropoutEnabled,
-          calib_mismatch_mm: s.calibMismatchMm,
-          calib_mismatch_deg: s.calibMismatchDeg,
-          ...(s.stereoRig !== "mono" ? { stereo_rig: s.stereoRig } : {}),
-        }
-      : {
-          scenario: s.activeScenario,
-          seed: s.seed,
-          shape_preset: s.shapePreset,
-          controller: s.controllerOverride,
-          disturbance_mm: s.disturbanceMm,
-          disturbance_yaw_deg: s.disturbanceYawDeg,
-          ...(s.delayTouched ? { delay_ms: s.delayMs } : {}),
-          dropout_enabled: s.dropoutEnabled,
-          calib_mismatch_mm: s.calibMismatchMm,
-          calib_mismatch_deg: s.calibMismatchDeg,
-          ...(s.boundMpc && s.controllerOverride === "contour_closed_loop" ? { bound_mpc: true } : {}),
-          ...stereoPatch,
-        };
+  return { scenario: s.activeScenario, ...s.changes };
 }
 
 /** The open event stream of the live run, and what arrived since the last screen update. */
@@ -582,28 +333,8 @@ function scheduleFlush(h: LiveHandle): void {
 /** Make `slug` the scenario on screen with its defaults, without running it. */
 function applyScenario(slug: string): void {
   const { getState: get, setState } = useGuidanceStore;
-  const defaults = defaultsForSlug(slug);
   const meta = get().scenarios.find((d) => d.slug === slug);
-  setState((s) => ({
-    ...s,
-    activeScenario: slug,
-    ...defaults,
-    // G1: start from the scenario's own default law, no estimator, scenario seed.
-    guidanceLaw: meta?.default_guidance_law ?? meta?.guidance_laws?.[0]?.id ?? "pbvs",
-    useEstimator: false,
-    // The G7 presets run with the FOV governor and feedforward on; G1 starts with the governor
-    // off. G7 always sends both, so what runs is what the switches show.
-    fovGovernor: scenarioFamily(slug, meta) === "object_follow",
-    feedforward: true,
-    boundMpc: false,
-    calibMismatchZMm: 0,
-    stereoRig: "mono",
-    partElevationMm: 0,
-    partTiltRollDeg: 0,
-    partTiltPitchDeg: 0,
-    seedTouched: false,
-    delayTouched: false,
-  }));
+  setState({ activeScenario: slug, changes: {} });
   // Lead with the camera that drives perception; the other one goes to the inset.
   get().setActiveCamera(primaryCamera(slug, meta?.tags));
 }
@@ -627,10 +358,6 @@ function showWithItsSettings(run: ShownRun): void {
   useGuidanceStore.setState({
     activeScenario: log.scenario_id,
     activeCustomConfig: config,
-    stereoRig: config?.stereo_rig ?? "mono",
-    partElevationMm: config?.part_elevation_mm ?? 0,
-    partTiltRollDeg: config?.part_tilt_deg?.[0] ?? 0,
-    partTiltPitchDeg: config?.part_tilt_deg?.[1] ?? 0,
     runData: run,
     live: null,
     stepIndex: 0,
@@ -658,40 +385,12 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
 
   scenarios: [],
   activeScenario: "e4_eye_in_hand_contour_follow",
-  seed: 401,
-  shapePreset: "kidney",
-  controllerOverride: "contour_closed_loop",
-  disturbanceMm: 4.5,
-  disturbanceYawDeg: 2.0,
-  delayMs: 15,
-  dropoutEnabled: false,
-  calibMismatchMm: 0,
-  calibMismatchDeg: 0,
-  guidanceLaw: "pbvs",
-  useEstimator: false,
-  fovGovernor: false,
-  feedforward: true,
-  boundMpc: false,
-  calibMismatchZMm: 0,
-  stereoRig: "mono",
-  partElevationMm: 0,
-  partTiltRollDeg: 0,
-  partTiltPitchDeg: 0,
-  seedTouched: false,
-  delayTouched: false,
+  changes: {},
 
   made: null,
-  setParams: (patch) => {
-    const cur = get() as unknown as Record<string, unknown>;
-    const changed = Object.entries(patch).some(([k, v]) => cur[k] !== v);
-    if (!changed) return;
-    set((s) => ({
-      ...s,
-      ...patch,
-      seedTouched: s.seedTouched || "seed" in patch,
-      delayTouched: s.delayTouched || "delayMs" in patch,
-    }));
-  },
+  changeSettings: (patch) =>
+    set((s) => ({ changes: withChanges(s.changes, patch, settingsOf(s.scenarios, s.activeScenario)) })),
+  resetSettings: (key) => set((s) => ({ changes: key ? withChanges(s.changes, { [key]: undefined }, undefined) : {} })),
 
   selectScenario: (slug) => {
     applyScenario(slug);
@@ -725,10 +424,6 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       set({
         activeScenario: config.id,
         activeCustomConfig: config,
-        stereoRig: config.stereo_rig ?? "mono",
-        partElevationMm: config.part_elevation_mm ?? 0,
-        partTiltRollDeg: config.part_tilt_deg?.[0] ?? 0,
-        partTiltPitchDeg: config.part_tilt_deg?.[1] ?? 0,
         runData: data,
         followHistory: recordFollow(get().followHistory, data),
         stepIndex: 0,
@@ -1005,7 +700,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
     const s = get();
     set({ loadingSweep: true, sweepError: null });
     try {
-      const pts = await api.sweep(s.activeScenario, [0, 20, 40, 60, 80, 100, 120], s.seed);
+      const pts = await api.sweep(s.activeScenario, [0, 20, 40, 60, 80, 100, 120], s.changes.seed);
       set({ sweepData: pts, sweepScenario: s.activeScenario, loadingSweep: false });
     } catch (err) {
       set({
@@ -1026,8 +721,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       // Initial scenarios fetch failure surfaces on first run.
     }
     if (opts?.scenario && get().scenarios.some((d) => d.slug === opts.scenario)) applyScenario(opts.scenario);
-    if (opts?.shape) set({ shapePreset: opts.shape });
-    if (opts?.seed != null) set({ seed: opts.seed, seedTouched: true });
+    get().changeSettings({
+      ...(opts?.shape ? { shape_preset: opts.shape } : {}),
+      ...(opts?.seed != null ? { seed: opts.seed } : {}),
+    });
     // A scenario in the address is asked for by name; else the server may have a saved run.
     const signal = latestRun.start();
     set({ running: true });
@@ -1075,13 +772,26 @@ export function staleReason(
   if (!g.runData) return null;
   const { log, run_id } = g.runData;
   const custom = g.activeCustomConfig;
-  const next = custom ? { scenario: custom.id, seed: custom.seed } : scenarioRequest(g);
+  const next = custom
+    ? { scenario: custom.id, seed: custom.seed }
+    : { scenario: g.activeScenario, seed: g.changes.seed ?? settingsOf(g.scenarios, g.activeScenario)?.seed };
   if (log.scenario_id !== next.scenario) return "scenario";
   if (g.runData.no_scene !== undefined || g.runData.no_repeat?.length) return "saved";
   const known = g.made?.runId === run_id && g.made.asked === nextRun(g);
   if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
   // By the cell it is drawn in: that of a saved log may have another name now.
   return ranInChosenCell(g.runData.cell?.id ?? log.cell, c.selected, c.list) ? null : "cell";
+}
+
+/** How the run on screen differs from its scenario, one text for each setting that was changed. */
+export function useRunChanges(): string[] {
+  const run = useGuidanceStore((g) => g.runData);
+  const made = useGuidanceStore((g) => g.made);
+  const scenarios = useGuidanceStore((g) => g.scenarios);
+  return useMemo(() => {
+    if (!run || made?.runId !== run.run_id) return [];
+    return changeTexts(changesAsked(made.asked), settingsOf(scenarios, run.log.scenario_id));
+  }, [run, made, scenarios]);
 }
 
 export function useStaleReason(): StaleReason | null {

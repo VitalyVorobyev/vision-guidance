@@ -491,6 +491,12 @@ impl ScenarioConfig {
         }
     }
 
+    /// Whether the eye-in-hand camera is occluded or loses its frames in a scheduled window.
+    #[must_use]
+    pub fn has_outage(&self) -> bool {
+        self.render_occlusion_window.is_some() || !self.timing.dropout_windows.is_empty()
+    }
+
     /// Construct the canonical default configuration for `id` (its registry preset).
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {

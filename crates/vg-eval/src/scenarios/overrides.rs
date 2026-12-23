@@ -40,12 +40,13 @@ pub struct ScenarioOverrides {
     /// Gaussian pixel noise on every analytical feature coordinate (px).
     pub pixel_noise_std_px: Option<f64>,
     /// `true` adds a camera outage at 0.8–1.45 s (a fully occluded eye-in-hand image at
-    /// tier B, dropped frames otherwise); `false` removes every scheduled outage.
+    /// tier B, dropped frames otherwise) to a scenario without one; `false` removes every
+    /// scheduled outage.
     pub dropout_enabled: Option<bool>,
-    /// Lateral (Y) step shift of the workpiece at 42 % of the run (mm). Together with
-    /// `disturbance_yaw_deg`; both zero makes the part static.
+    /// Lateral (Y) step shift of the workpiece (mm). It changes the step of the scenario, or
+    /// replaces another motion by a step at 42 % of the run. A step of zero is a static part.
     pub disturbance_mm: Option<f64>,
-    /// Yaw step shift of the workpiece at 42 % of the run (deg).
+    /// Yaw step shift of the workpiece (deg), as `disturbance_mm`.
     pub disturbance_yaw_deg: Option<f64>,
     /// True minus assumed hand-eye translation along the flange X axis (mm).
     pub handeye_dx_mm: Option<f64>,
@@ -172,12 +173,22 @@ impl ScenarioOverrides {
             cfg.timing.pixel_noise_std_px = px;
         }
         if self.disturbance_mm.is_some() || self.disturbance_yaw_deg.is_some() {
-            let dy = self.disturbance_mm.unwrap_or(0.0);
-            let dyaw = self.disturbance_yaw_deg.unwrap_or(0.0);
-            cfg.object_motion = if dy.abs() > 1e-6 || dyaw.abs() > 1e-6 {
+            // What is not given stays as the step of the scenario has it.
+            let (at_s, dx, dy, dyaw) = match cfg.object_motion {
                 ObjectMotion::StepShift {
-                    at_s: cfg.duration_s * DISTURBANCE_AT_FRACTION,
-                    delta_x_mm: 0.0,
+                    at_s,
+                    delta_x_mm,
+                    delta_y_mm,
+                    delta_yaw_deg,
+                } => (at_s, delta_x_mm, delta_y_mm, delta_yaw_deg),
+                _ => (cfg.duration_s * DISTURBANCE_AT_FRACTION, 0.0, 0.0, 0.0),
+            };
+            let dy = self.disturbance_mm.unwrap_or(dy);
+            let dyaw = self.disturbance_yaw_deg.unwrap_or(dyaw);
+            cfg.object_motion = if [dx, dy, dyaw].iter().any(|d| d.abs() > 1e-6) {
+                ObjectMotion::StepShift {
+                    at_s,
+                    delta_x_mm: dx,
                     delta_y_mm: dy,
                     delta_yaw_deg: dyaw,
                 }
@@ -186,6 +197,7 @@ impl ScenarioOverrides {
             };
         }
         match self.dropout_enabled {
+            Some(true) if cfg.has_outage() => {}
             Some(true) if cfg.fidelity == FidelityTier::SyntheticImage => {
                 cfg.render_occlusion_window = Some(DROPOUT_WINDOW_S);
                 cfg.timing.dropout_windows.clear();

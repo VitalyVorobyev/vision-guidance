@@ -421,6 +421,21 @@ async fn a_saved_run_without_its_cell_matches_the_typescript_fixture() {
     check_typed_fixture("savedRun.logOnly.ts", "LoggedRun", &run);
 }
 
+/// Every scenario with its settings. The page is tested with this list, so that each new preset is
+/// too. The long texts are kept for the first one only.
+#[tokio::test]
+async fn the_list_of_scenarios_matches_the_typescript_fixture() {
+    let app = build_router(AppState::new(), None);
+    let mut list = request(&app, "GET", "/api/scenarios?include=regression", None).await;
+    for scenario in list.as_array_mut().unwrap().iter_mut().skip(1) {
+        let fields = scenario.as_object_mut().unwrap();
+        for text in ["goal", "success_criteria", "pipeline", "fidelity_note"] {
+            fields.remove(text);
+        }
+    }
+    check_typed_fixture("scenarioList.ts", "ScenarioList", &list);
+}
+
 /// The preview of a laser panel that is not at its place on the table.
 #[tokio::test]
 async fn the_place_of_a_panel_matches_the_typescript_fixture() {

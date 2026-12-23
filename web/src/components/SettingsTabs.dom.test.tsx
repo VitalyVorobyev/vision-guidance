@@ -3,7 +3,8 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { TooltipProvider } from "@vitavision/ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import scenarioList from "../types/__fixtures__/scenarioList";
+import type { ScenarioConfig } from "../types/api";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { SetupTab } from "./SettingsTabs";
 
@@ -15,8 +16,7 @@ let root: Root;
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const scenario = { slug, id: slug, title: "Contour", fidelity: "synthetic_image" } as unknown as ScenarioDescriptor;
-  useGuidanceStore.setState({ scenarios: [scenario], activeScenario: slug });
+  useGuidanceStore.setState({ scenarios: scenarioList, activeScenario: slug, changes: {}, activeCustomConfig: null });
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
   await act(async () =>
@@ -60,4 +60,25 @@ it("disables the settings that a run with its own configuration ignores, says wh
   await act(async () => button("Run the scenario with its settings")!.click());
   expect(sliders().some(off)).toBe(false);
   expect(useGuidanceStore.getState().activeCustomConfig).toBeNull();
+});
+
+it("shows the values of the scenario, marks a changed one, and gives the way back", async () => {
+  expect(page.textContent).toContain("4.5 mm");
+  expect(page.textContent).not.toContain("differ");
+  await act(async () => useGuidanceStore.getState().changeSettings({ disturbance_mm: 9, seed: 7 }));
+  expect(page.textContent).toContain("2 settings differ from the scenario.");
+  expect(page.textContent).toContain("Changed. Scenario: 4.5 mm");
+  expect(page.textContent).toContain("Changed. Scenario: 401");
+  await act(async () => (page.querySelector('[aria-label="Undo the change of Step shift ΔY"]') as HTMLElement).click());
+  expect(page.textContent).toContain("1 setting differs from the scenario.");
+  await act(async () => button("Undo all")!.click());
+  expect(useGuidanceStore.getState().changes).toEqual({});
+  expect(page.textContent).not.toContain("Changed.");
+});
+
+it("says how the part of a scenario moves that no step describes", async () => {
+  const drifting = scenarioList.find((d) => d.settings.motion && d.settings.disturbance_mm == null && d.slug.startsWith("e3_"))!;
+  await act(async () => useGuidanceStore.setState({ activeScenario: drifting.slug }));
+  expect(page.textContent).toContain(`${drifting.settings.motion}. A step shift replaces this motion.`);
+  expect(page.textContent).toContain("of the scenario");
 });

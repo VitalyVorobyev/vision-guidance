@@ -7,8 +7,8 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use vg_core::CellId;
 use vg_eval::{
-    ScenarioCategory, ScenarioConfig, ScenarioDescriptor, ScenarioId, editable_preset, fit_to_tool,
-    list_scenarios, with_editable_fields,
+    ScenarioCategory, ScenarioConfig, ScenarioId, editable_preset, fit_to_tool, list_scenarios,
+    with_editable_fields,
 };
 
 use crate::cells::StudioCell;
@@ -19,7 +19,8 @@ use crate::scene::build_preview_scene;
 use crate::state::{AppState, FrameCamera, check_config, check_seed, execute_and_cache};
 use crate::wire::{
     CellQuery, ConfigPayloadRequest, DrawnRun, FrameQuery, FrameResponse, LoggedRun,
-    PreviewSceneResponse, RunRequest, RunResponse, SavedRun, StereoFrameQuery, StereoFrameResponse,
+    PreviewSceneResponse, RunRequest, RunResponse, SavedRun, ScenarioEntry, ScenarioSettings,
+    StereoFrameQuery, StereoFrameResponse,
 };
 
 /// The preset that the request names, with its changes. The caller fits it to the tool of the cell
@@ -45,12 +46,16 @@ pub(crate) struct ScenarioListQuery {
     include: Option<String>,
 }
 
-pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<ScenarioDescriptor>> {
+pub(crate) async fn scenarios(Query(q): Query<ScenarioListQuery>) -> Json<Vec<ScenarioEntry>> {
     let with_regression = q.include.as_deref() == Some("regression");
     Json(
         list_scenarios()
             .into_iter()
             .filter(|d| with_regression || d.category == ScenarioCategory::Showcase)
+            .map(|scenario| ScenarioEntry {
+                settings: ScenarioSettings::of(&ScenarioConfig::preset(scenario.id)),
+                scenario,
+            })
             .collect(),
     )
 }
@@ -261,6 +266,73 @@ mod request_compat_tests {
                 "validation_errors": e.validation_errors,
             }),
         }
+    }
+
+    /// The configuration of a request that names `id` and the given fields.
+    fn config(id: ScenarioId, fields: serde_json::Value) -> Option<ScenarioConfig> {
+        let mut req = fields;
+        req["scenario"] = id.slug().into();
+        build_config_from_request(&serde_json::from_value(req).unwrap()).ok()
+    }
+
+    fn json(cfg: &ScenarioConfig) -> serde_json::Value {
+        serde_json::to_value(cfg).unwrap()
+    }
+
+    /// The Studio names a scenario and what the user has changed, so this is a run without a
+    /// change: what `vg-cli run` does with the name alone.
+    #[test]
+    fn a_request_with_only_a_name_is_the_preset() {
+        for d in list_scenarios() {
+            let cfg = config(d.id, serde_json::json!({})).unwrap();
+            assert_eq!(
+                json(&cfg),
+                json(&ScenarioConfig::preset(d.id)),
+                "{}",
+                d.slug
+            );
+        }
+    }
+
+    /// The Studio shows these values as those of the scenario, so each has to mean what a request
+    /// means by it: given back alone, it changes nothing.
+    #[test]
+    fn the_settings_of_a_scenario_change_nothing_when_they_are_given_back() {
+        for d in list_scenarios() {
+            let preset = ScenarioConfig::preset(d.id);
+            let settings = serde_json::to_value(ScenarioSettings::of(&preset)).unwrap();
+            for (field, value) in settings.as_object().unwrap() {
+                // A text for the reader, and what a request cannot give back.
+                if field == "motion" || value.is_null() {
+                    continue;
+                }
+                let cfg = config(d.id, serde_json::json!({ field: value }))
+                    .unwrap_or_else(|| panic!("{} refuses {field}", d.slug));
+                let mut expected = preset.clone();
+                if field == "delay_ms" && expected.timing.pipeline_latency.take().is_some() {
+                    expected.timing.delay_s = cfg.timing.delay_s;
+                }
+                assert_eq!(json(&cfg), json(&expected), "{} {field}", d.slug);
+            }
+        }
+    }
+
+    /// An override changes what it names and leaves the rest of the step to the scenario.
+    #[test]
+    fn a_step_keeps_what_the_request_does_not_name() {
+        let id = ScenarioId::E3MultirateOcclusionRecovery;
+        let step = |fields| match config(id, fields).unwrap().object_motion {
+            vg_sim::ObjectMotion::StepShift {
+                at_s,
+                delta_x_mm,
+                delta_y_mm,
+                delta_yaw_deg,
+            } => [at_s, delta_x_mm, delta_y_mm, delta_yaw_deg],
+            other => panic!("{other:?}"),
+        };
+        let [at_s, x, _, yaw] = step(serde_json::json!({}));
+        let changed = step(serde_json::json!({ "disturbance_mm": 3.0 }));
+        assert_eq!(changed, [at_s, x, 3.0, yaw]);
     }
 
     fn fnv1a64(text: &str) -> String {

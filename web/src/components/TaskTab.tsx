@@ -1,7 +1,7 @@
 import { Badge, Section, Tooltip } from "@vitavision/ui";
 import { ArrowDown, Check, Info, X } from "lucide-react";
 import { useRobotInfo } from "../store/useCellStore";
-import { useGuidanceStore, useStaleReason } from "../store/useGuidanceStore";
+import { useGuidanceStore, useRunChanges, useStaleReason } from "../store/useGuidanceStore";
 import { STALE_TEXT, savedRunNotes } from "../lib/stale";
 import { gatesOf, scenarioMeta } from "../lib/runModel";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -684,6 +684,7 @@ function GoalCard({ run }: { run: ShownRun }) {
   const scenarios = useGuidanceStore((s) => s.scenarios);
   const activeScenario = useGuidanceStore((s) => s.activeScenario);
   const stale = useStaleReason();
+  const runChanges = useRunChanges();
   // A streaming run has only a placeholder summary: the verdict comes when it ends.
   const streaming = useGuidanceStore((s) => s.live != null && s.live.status !== "done");
   const meta = scenarioMeta(scenarios, run, activeScenario);
@@ -729,6 +730,17 @@ function GoalCard({ run }: { run: ShownRun }) {
             <Badge tone={ok ? "normal" : "defect"}>{ok ? "Pass" : "Fail"}</Badge>
           )}
         </div>
+
+        {runChanges.length > 0 && (
+          <div className="border-l-2 border-amber-500 pl-2 text-[11px] text-fg">
+            This run is not the scenario as it is. Changed:
+            <ul className="list-disc pl-4">
+              {runChanges.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {!streaming && sum.stop_not_judged && (
           <p className="text-[11px] text-amber-500">
