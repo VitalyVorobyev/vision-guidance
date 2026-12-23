@@ -1032,7 +1032,7 @@ export default {
     },
     "fidelity": "synthetic_image",
     "scenario_id": "g7_clutter_proposals",
-    "schema_version": 1,
+    "schema_version": 2,
     "seed": 776,
     "steps": [
       {
@@ -1057,13 +1057,12 @@ export default {
           "cross_track_mm": -43.53418426035943,
           "pose_pos_mm": 218.71515567415773,
           "pose_rot_deg": 19.900370411805145,
-          "progress_frac": 0.0,
-          "standoff_mm": -208.00000000000023,
-          "yaw_deg": 0.0
+          "standoff_mm": -208.00000000000023
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.05082364796089382,
         "min_joint_margin_rad": 2.4730304088707182,
+        "nees_scale": "chi2_dof6",
         "object_pose": {
           "coast_s": 0.0,
           "detect": {
@@ -1249,13 +1248,12 @@ export default {
           "cross_track_mm": -43.53416271109617,
           "pose_pos_mm": 218.69124535774458,
           "pose_rot_deg": 19.900013707015752,
-          "progress_frac": 0.016666666666666666,
-          "standoff_mm": -207.9748679204767,
-          "yaw_deg": 0.0
+          "standoff_mm": -207.9748679204767
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.05082364796089382,
         "min_joint_margin_rad": 2.4730304088707182,
+        "nees_scale": "chi2_dof6",
         "object_pose": {"coast_s":0.0,"detection":false,"object_in_view":true},
         "observation": {
           "age_ms": 0.0,
@@ -1326,14 +1324,13 @@ export default {
           "cross_track_mm": -43.52266764114574,
           "pose_pos_mm": 218.19238700432544,
           "pose_rot_deg": 19.725908859677187,
-          "progress_frac": 0.3666666666666667,
-          "standoff_mm": -207.4541382176891,
-          "yaw_deg": 0.0
+          "standoff_mm": -207.4541382176891
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.05082364796089382,
         "min_joint_margin_rad": 2.4727304088707185,
         "nees": 0.015120574907199005,
+        "nees_scale": "chi2_dof6",
         "object_pose": {
           "coast_s": 0.22,
           "detection": false,
@@ -1430,14 +1427,13 @@ export default {
           "cross_track_mm": -43.60518184970738,
           "pose_pos_mm": 218.2149224263071,
           "pose_rot_deg": 19.670954646722883,
-          "progress_frac": 0.38333333333333336,
-          "standoff_mm": -207.45825178269038,
-          "yaw_deg": 0.0
+          "standoff_mm": -207.45825178269038
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.050830062715150705,
         "min_joint_margin_rad": 2.4721304088707186,
         "nees": 0.014321796501826179,
+        "nees_scale": "chi2_dof6",
         "object_pose": {
           "coast_s": 0.23,
           "detection": false,
@@ -1533,14 +1529,13 @@ export default {
           "cross_track_mm": -43.76818666609999,
           "pose_pos_mm": 218.2834718045461,
           "pose_rot_deg": 19.579005519853467,
-          "progress_frac": 0.4,
-          "standoff_mm": -207.49078332109943,
-          "yaw_deg": 0.0
+          "standoff_mm": -207.49078332109943
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.050842830150255244,
         "min_joint_margin_rad": 2.4712304088707184,
         "nees": 43.68753823844899,
+        "nees_scale": "chi2_dof6",
         "object_pose": {
           "coast_s": 0.0,
           "detection": false,
@@ -1652,14 +1647,13 @@ export default {
           "cross_track_mm": -44.01482115580793,
           "pose_pos_mm": 218.3983824674179,
           "pose_rot_deg": 19.44720930760659,
-          "progress_frac": 0.4166666666666667,
-          "standoff_mm": -207.55190755787234,
-          "yaw_deg": 0.0
+          "standoff_mm": -207.55190755787234
         },
         "has_ground_truth_poses": true,
         "manipulability": 0.0508618261072836,
         "min_joint_margin_rad": 2.4700304088707186,
         "nees": 36.25468774449159,
+        "nees_scale": "chi2_dof6",
         "object_pose": {
           "coast_s": 0.010000000000000009,
           "detection": false,
@@ -1728,9 +1722,7 @@ export default {
       "cross_track_rms_mm": 44.78790540679891,
       "failure_reasons": ["no steady-state window after lock-on"],
       "false_recovery_count": 0,
-      "final_progress_frac": 0.9833333333333333,
       "hold_fraction": 0.36666666666666664,
-      "joint_coverage_95_pct": 8.333333333333334,
       "lock_time_s": 0.22,
       "lost_steps": 22,
       "mean_latency_ms": 22.894736842105257,
@@ -1738,6 +1730,7 @@ export default {
       "min_joint_margin_rad": 2.2507304088707185,
       "min_manipulability": 0.05082364796089382,
       "nees_mean": null,
+      "nees_scale": "chi2_dof6",
       "overshoot_mm": 0.0,
       "p95_latency_ms": 30.00000000000003,
       "recovery_count": 0,
@@ -1750,10 +1743,7 @@ export default {
       "total_wall_time_ms": 0.0,
       "tracking_coverage_pct": 63.333333333333336,
       "uncertainty_coverage_95_pct": null,
-      "uncertainty_frame_count": 12,
-      "yaw_max_deg": 0.0,
-      "yaw_p95_deg": 0.0,
-      "yaw_rms_deg": 0.0
+      "uncertainty_frame_count": 0
     },
     "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.1,calib-light@cd2021c"
   },

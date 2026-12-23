@@ -499,7 +499,7 @@ export default {
       [-0.5031946738992494,-0.0806191681371122,0.09789999997265963]
     ],
     "scenario_id": "e4_eye_in_hand_contour_follow",
-    "schema_version": 1,
+    "schema_version": 2,
     "seed": 401,
     "steps": [
       {
@@ -520,11 +520,11 @@ export default {
           "tcp_twist_base": [0.0,0.0,0.0,0.0,0.0,0.0]
         },
         "error": {
-          "along_track_mm": 396.9165954589844,
+          "along_track_mm": 0.0,
           "cross_track_mm": 0.012742761662835278,
           "pose_pos_mm": 0.012742761662835278,
           "pose_rot_deg": 0.07728854406131669,
-          "progress_frac": 0.9999922345110017,
+          "progress_frac": 0.0,
           "standoff_mm": -5.551115123125783e-14,
           "yaw_deg": 0.07728854406131669
         },
@@ -621,11 +621,11 @@ export default {
           ]
         },
         "error": {
-          "along_track_mm": 396.9165954589844,
+          "along_track_mm": 0.0,
           "cross_track_mm": 0.012742761662835278,
           "pose_pos_mm": 0.012742761662835278,
           "pose_rot_deg": 0.07728854406131669,
-          "progress_frac": 0.9999922345110017,
+          "progress_frac": 0.0,
           "standoff_mm": -5.551115123125783e-14,
           "yaw_deg": 0.07728854406131669
         },
@@ -679,7 +679,7 @@ export default {
       "cross_track_rms_mm": 0.47569801738767364,
       "failure_reasons": [],
       "false_recovery_count": 0,
-      "final_progress_frac": 0.2849549839984795,
+      "final_progress_frac": 0.30247365684763683,
       "hold_fraction": 0.0044444444444444444,
       "joint_coverage_95_pct": 100.0,
       "lost_steps": 2,
