@@ -98,6 +98,11 @@ fn g2_stereo_epipolar_watchdog_stops_robot_on_unmodeled_pitch_drift() {
         has_fault && stopped,
         "expected CrossSensorCalibrationFault and Stopped controller (fault={has_fault}, stopped={stopped})"
     );
+    let reasons = &log.summary.failure_reasons;
+    assert!(
+        !reasons.iter().any(|r| r.contains("false alarm")),
+        "a real fault is no false alarm: {reasons:?}"
+    );
 }
 
 #[test]
