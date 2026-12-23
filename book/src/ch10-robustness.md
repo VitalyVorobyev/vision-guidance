@@ -328,7 +328,8 @@ What the experiment teaches:
 - **A second, fixed view does help.** A calibrated stereo pair on the wrist sees the
   highlight at two different places on the part. On the same scene it reduces the error from
   0.701 mm to 0.031 mm (30 of 30 seeds), and with a new part, pose and glare per seed from
-  0.360 mm to 0.064 mm (30 of 30; tier B, `vg-cli study stereo-glare`).
+  0.298 mm to 0.064 mm (30 of 30; tier B, `vg-cli study stereo-glare`). The 0.298 mm is the
+  mean of 27 runs, because three runs with a single camera have no score.
 
 ## In the Studio
 

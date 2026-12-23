@@ -397,7 +397,7 @@ joints hides more than 60 % of the true part's edge samples from the true camera
 | **Setup** | Kidney moving at (8, −5) mm/s and 1.5°/s; 25 Hz camera, 40 ms delay; travel speed 38 mm/s; edge-state estimator on |
 | **Command** | `vg-cli run e3_dynamic_constant_velocity`; without the estimator: add `--estimator off` |
 | **Gate** | cross-track RMS ≤ 1.2 mm and yaw RMS ≤ 3.0° |
-| **Result** | with estimator 0.121 mm RMS (maximum 0.549 mm, yaw 0.86°), without 0.876 mm (yaw 0.73°). **Tier B, seed 301**, 4.5 s. Study on the same part, 10 noise seeds: better on 10/10 ($p = 0.002$). With a new part, pose and motion per seed (N = 30): 11 runs stop with the estimator and 22 without, mostly on parts with corners. Better on 13 of 13 decided pairs, where a run that stops or covers too little loses to a scored one; the mean errors, 0.157 and 1.233 mm, are over 13 and 7 scored runs and are not a paired comparison |
+| **Result** | with estimator 0.121 mm RMS (maximum 0.549 mm, yaw 0.86°), without 0.876 mm (yaw 0.73°). **Tier B, seed 301**, 4.5 s. Study on the same part, 10 noise seeds: better on 10/10 ($p = 0.002$). With a new part, pose and motion per seed (N = 30): 11 runs stop with the estimator and 22 without, mostly on parts with corners. Better on 13 of 13 decided pairs, where a run that stops or covers too little loses to a scored one; the mean errors, 0.268 and 1.446 mm, are over 13 and 5 scored runs and are not a paired comparison |
 | **Note** | In the Studio: *Compare*, preset "E3: Delayed vs Delay Filter" |
 | **Used in** | chapter 8 |
 
@@ -505,7 +505,7 @@ overhead camera, a 20 Hz wrist camera and a travel speed of 40 mm/s.
 | **Setup** | Static part; three view-dependent specular spots (peak 220–360 grey levels, lobe 0.055 rad) on the path |
 | **Command** | `vg-cli run e4_specular_glare`; with stereo: `vg-cli study stereo-glare --seeds 30` |
 | **Gate** | cross-track RMS ≤ 0.90 mm and yaw RMS ≤ 10° |
-| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.360 mm (29 runs; one run with a single camera has no score and counts as lost) |
+| **Result** | 0.726 mm RMS, yaw RMS 2.21°, NEES 0.804, lateral 95 % coverage 94.7 % (**tier B, seed 505, one run**). Two wrist cameras instead of one, with a new part, pose and glare per seed (N = 30): better on 30/30; mean 0.064 mm (30 runs) and 0.298 mm (27 runs; three runs with a single camera have no score and count as lost) |
 | **Used in** | chapters 9 and 10 |
 
 ### `e4_photometric_metallic_glare` and `e4_photometric_cross_polarized`
