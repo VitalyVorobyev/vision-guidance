@@ -173,6 +173,8 @@ Seeds 1 and 2, all six cells, before the review and before the final seeds. The 
 | `e0_calibration_mismatch` in M and N | lean RMS 0.061 deg, reference 0.014 deg | +0.02 deg | The start of the run, corrected, below |
 | `e0_calibration_mismatch`, steady cross-track in all cells and in the reference | 0.3 mm more than calculated | 0.03 mm | A term was missing in the calculation, below |
 
+**Expected at the final seeds**, written before they run: `e6_prior_guided_acquisition_scaled` misses its yaw limit in T10, as at the seeds 11 to 20, and is reported as a miss. The tracker stays as it is for these runs. The suspected cause is the direction of the measured edge (`H118`); that it is the cause here is not measured, because the static view does not show 0.5 deg for this preset. After the tracker is corrected, the cells are measured again with other seeds.
+
 ### Why the measured edge depends on the view
 
 The tip follows the measured edge, and that has two errors that are no noise. Both are in the edge tracker, with and without a tool. They were measured on single images, without a robot: camera, part and calibration exactly known, 6 or 12 images for each number, spread 0.002 to 0.003 mm and 0.03 to 0.07 deg.
@@ -181,7 +183,7 @@ The tip follows the measured edge, and that has two errors that are no noise. Bo
 
 The error of the tool there is 0.044 and 0.106 mm, and together with that of the measurement 0.11 and 0.10 mm. So the loop stays about 0.1 mm behind on this part, and in the reference the error of the measurement cancels half of it. The bound allowed for noise only.
 
-**Its direction, up to 4.5 deg.** With the camera fixed and the tracker's window moved along the edge in steps of 0.25 mm, the measured direction runs as a saw tooth with a period of about 2.75 mm: from 0 to -4.5 deg, then a jump to +4.0 deg, on the arc of 16 mm; by 1.7 to 2.5 deg to each side on arcs of 30 to 34 mm; by less than 0.1 deg on a straight side. The tracker gives the direction of the piece of its polyline that is nearest, and not one between two pieces. Where the pieces lie depends on the last image and on the view, so another mount sees another part of the saw tooth. In M the static view has up to 5 deg where the reference has 0. This is why the yaw RMS is worse in two of the misses, and better by up to 1.0 deg in `e4_eye_in_hand_contour_follow`.
+**Its direction, up to 4.5 deg.** With the camera fixed and the tracker's window moved along the edge in steps of 0.25 mm, the measured direction runs as a saw tooth with a period of about 2.75 mm: from 0 to -4.5 deg, then a jump to +4.0 deg, on the arc of 16 mm; by 1.7 to 2.5 deg to each side on arcs of 30 to 34 mm; by less than 0.1 deg on a straight side. The tracker gives the direction of the piece of its polyline that is nearest, and not one between two pieces (`H118`). Where the pieces lie depends on the last image and on the view, so another mount sees another part of the saw tooth. In M the static view has up to 5 deg where the reference has 0. This is why the yaw RMS is worse in two of the misses, and better by up to 1.0 deg in `e4_eye_in_hand_contour_follow`.
 
 In `e3_multirate_occlusion_recovery` the mean yaw error after 2.4 s is 2.2 deg in the reference and 2.7 deg in M, of which the measured direction has 1.0 and 1.5. The remaining 1.2 deg are in both. At half the feed they are 0.5 deg, so this is mostly a lag that grows with the feed.
 
@@ -200,7 +202,7 @@ In `e3_multirate_occlusion_recovery` the mean yaw error after 2.4 s is 2.2 deg i
 
 The matt part has nearly no reflection and stays the same. So the steel is bright only because the ring light is still mirrored into the camera through the crossed filters, and from 9 deg on that is gone. A camera 59 mm beside the tip looks at 9.6 deg. In the view of M the tracker finds the edge at 32 of 50 places, in that of the reference at all.
 
-What a user can take from it: with a ring light, crossed filters and a camera that looks from the side, the image of metal can be too dark. In M the same run passes with 3, 4 or 8 ms of exposure instead of 2 ms (0.51 mm); these times belong to this scene, whose steel is brighter than real steel (`F38`). The run says only that the edge was expected inside the image and not found there; it does not say that the image is dark.
+What a user can take from it: with a ring light, crossed filters and a camera that looks from the side, the image of metal can be too dark. In M the same run passes with 3, 4 or 8 ms of exposure instead of 2 ms (0.51 mm); these times belong to this scene, whose steel is brighter than real steel (`F38`). The run says only that the edge was expected inside the image and not found there; it does not say that the image is dark (`H119`).
 
 ### The start of `e0_calibration_mismatch`
 
