@@ -51,16 +51,18 @@ pub(crate) fn changes(cell: Option<&Cell>, cfg: &ScenarioConfig) -> Vec<String> 
         preset.laser.control.tool_lookahead_m = cfg.laser.control.tool_lookahead_m;
         preset.tool_gap_mm = cfg.tool_gap_mm;
     }
-    // Geometry that one of them leaves to the program is the same as when it is written out.
-    let json = |mut cfg: ScenarioConfig| {
-        // A name that the user gave changes nothing.
-        cfg.custom_title = None;
-        let full = cell.and_then(|cell| with_editable_fields(cell, cfg.clone()).ok());
-        let full = full.unwrap_or(cfg);
-        serde_json::to_value(full).unwrap_or_default()
-    };
+    // A name that the user gave changes nothing.
+    let mut run = cfg.clone();
+    run.custom_title = None;
+    // Geometry that one of them leaves to the program is the same as when it is written out. A
+    // configuration that does not fit the cell has none, so then both stay as they are.
+    let full = |cfg: &ScenarioConfig| with_editable_fields(cell?, cfg.clone()).ok();
+    if let Some((r, p)) = full(&run).zip(full(&preset)) {
+        (run, preset) = (r, p);
+    }
+    let json = |cfg: &ScenarioConfig| serde_json::to_value(cfg).unwrap_or_default();
     let mut out = Vec::new();
-    compare("", &json(cfg.clone()), &json(preset), &mut out);
+    compare("", &json(&run), &json(&preset), &mut out);
     if out.len() > MAX_TEXTS {
         let more = out.len() - MAX_TEXTS;
         out.truncate(MAX_TEXTS);
@@ -142,7 +144,11 @@ mod tests {
         let mut cfg = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
         cfg.laser.control.desired_standoff_m = None;
         cfg.tool_gap_mm = Some(5.0);
-        assert_eq!(of(&cfg).len(), 2);
+        // The built-in cell has no tool, so this run does not fit it and its panel is not known.
+        assert!(with_editable_fields(Cell::built_in(), cfg.clone()).is_err());
+        let texts = of(&cfg);
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("surface_3d")), "{texts:?}");
         assert_eq!(changes(None, &cfg), Vec::<String>::new());
         cfg.seed += 1;
         assert_eq!(changes(None, &cfg).len(), 1);
