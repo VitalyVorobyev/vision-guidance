@@ -264,9 +264,9 @@ camera frame counts once.
 | Study | Command | Result |
 |---|---|---|
 | Feedforward | `vg-cli study g7-feedforward --seeds 30` | feedforward wins 30/30 (sign test p < 0.0001): follow RMS at the workpiece 0.247 mm against 7.588 mm without. **Tier B, N = 30 paired seeds** (base 771) |
-| Cold start | `vg-cli g7-cold-start <scenario> --trials 200 --base-seed 26700` | snowflake 194 right / 6 ambiguous / 0 wrong; dome 185 / 15 / 0; housing 198 / 2 / 0; one-sided 95 % bound on confidently wrong 1.3 %. **Tier B, N = 200 per part**, seeds not used before |
+| Cold start | `vg-cli g7-cold-start <scenario> --trials 2000 --base-seed 2200000` | snowflake 1,994 accepted / 6 ambiguous; dome 1,998 / 2; housing 1,999 / 1; none more than 3 mm or 5° off, one-sided 95 % bound 0.14 % per part. The part must be in view: with 0.6 to 0.75 of it in the image 5 of 978 started. **Tier B, N = 2,000 per part**, pre-registered |
 | Real robot errors | `vg-cli study g7-realistic --seeds 20` | with latency, servo lag and the errors of two real arms: follow RMS 0.38 to 0.42 mm (ideal 0.22 to 0.23 mm); position in the robot frame off by 1.2 mm (KUKA) and 3.7 mm (DS8). **Tier B, N = 20 per arm**, pre-registered |
-| Scene study | `vg-cli g7-scene-study --scenes 200 --threads 1` | classical search right on 4/200 with a brighter twin in view (53 wrong object), 196/200 without; a simulated labelled proposer 196/200. **Tier B, N = 200** |
+| Scene study | `vg-cli g7-scene-study --design identity --scenes 600 --base-seed 2600000`, without the twin `--drop-twins` | classical search right on 27/600 with a brighter twin in view (573 ambiguous, 0 wrong object) and 591/600 without; with the full appearance check 594/600 and 595/600. **Tier B, N = 600**, pre-registered |
 | Scene identity study | `vg-cli g7-scene-study --design identity --scenes 400 --split heldout --threads 1` | classical + appearance check 196/200, 198/200 and 199/200 (brighter twin, twins dropped, marked twin); all twelve gate tests of the learned proposers fail (smallest p = 0.50). **Tier B, N = 200 held-out per condition**, pre-registered |
 
 ## G8: a static camera guides the robot (tier B)
