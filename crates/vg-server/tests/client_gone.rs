@@ -29,11 +29,13 @@ async fn runs_of_a_closed_page_make_room_for_the_next() {
     let app = build_router(AppState::new(), None);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    // 30,000 steps with 6000 images: minutes, also in a release build.
-    let mut long = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+    // 6000 images of a part, each drawn and searched on one thread. A release build needs about
+    // 14 minutes for them on a busy Mac; the test waits for two minutes at most.
+    let mut long = ScenarioConfig::preset(ScenarioId::G7HousingTurntable);
     long.duration_s = 30.0;
     long.dt_s = 0.001;
     long.timing.camera_fps = 200.0;
+    long.object_follow.as_mut().unwrap().render_threads = 1;
     let long = json!({ "config": long });
     let short = json!({ "scenario": ScenarioId::E0PbvsConverge.slug() });
 
