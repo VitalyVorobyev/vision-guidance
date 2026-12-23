@@ -417,6 +417,13 @@ as `GrazingRay` when the angle between ray and sheet is below `min_incidence_deg
    parabola through it and its two neighbours refines the position. The **seam point
    is then placed on the chord**, not at the groove bottom: the controller should hold
    its stand-off from the surface, not from the bottom of the notch.
+5. **Lean of the sheet.** The laser sheet is inclined by 35°, so a point that lies $h$ below
+   the surface is lit $h\tan 35°$ further along the camera's $x$ axis. If the tool is turned by
+   $\psi$ against the seam, this shift has a part across the seam, $h\tan 35°\sin\psi$. The
+   corner of a fillet is computed with the shift. The step of a lap joint does not need it,
+   because its wall runs along the seam. The groove point leaves it out and is off to the
+   side by 0.26 mm at 6° for a depth of 3.5 mm: its correction needs the direction of the
+   seam, which one profile does not show.
 
 ### Building a surface frame
 
@@ -562,7 +569,7 @@ the robot goes on; the log marks these frames.
 | Scenario | What it adds | Cross-track RMS | Stand-off RMS |
 |---|---|---:|---:|
 | `e5_lap_joint_laser` | 4 mm lap step | 0.007 mm | 0.028 mm |
-| `e5_fillet_corner_laser` | fillet corner of 100° | 0.008 mm | 0.014 mm |
+| `e5_fillet_corner_laser` | fillet corner of 100° | 0.007 mm | 0.014 mm |
 | `e5_variable_gap_adaptive_speed` | groove depth 2.0–4.8 mm, speed follows the cross-section | 1.281 mm | 0.047 mm |
 | `e5_blind_search_and_lock` | starts 92 mm beside the seam; the wrist sweeps until the laser finds it, after 0.97 s | 0.695 mm | 0.089 mm |
 | `e5_overhead_guided_laser_lock` | seam outside the wrist view; the overhead camera gives the start, locked after 1.12 s | 0.113 mm | 0.032 mm |
