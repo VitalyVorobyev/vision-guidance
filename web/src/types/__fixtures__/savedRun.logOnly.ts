@@ -63,7 +63,6 @@ export default {
       "false_proposal_times_s": [0.9,1.8,2.7],
       "fidelity": "synthetic_image",
       "gate": {
-        "expect_stopped": false,
         "max_cross_track_rms_mm": 1.0,
         "max_final_pos_mm": null,
         "max_standoff_rms_mm": null,
@@ -182,7 +181,7 @@ export default {
         "texture_freq_per_mm": 0.15
       },
       "render_occlusion_window": null,
-      "seed": 401,
+      "seed": 9007199254740993,
       "shape_preset": "kidney",
       "stereo_mismatch": {
         "eih_baseline_mm": 0.0,
@@ -214,7 +213,7 @@ export default {
     ],
     "scenario_id": "e4_eye_in_hand_contour_follow",
     "schema_version": 2,
-    "seed": 401,
+    "seed": 9007199254740993,
     "steps": [
       {
         "actuator_saturated": false,
@@ -426,6 +425,9 @@ export default {
     },
     "upstream_pins": "etendue@d95ad19,vision-metrology@0.4.2,calib-light@cd2021c"
   },
+  "no_repeat": [
+    "The server refuses to repeat this run, which has the seed 9007199254740993: seed is above 9007199254740991, the largest seed that the page keeps exactly. Take a smaller one, or run the configuration with `vg-cli run --config`, which takes any seed."
+  ],
   "no_scene": "The run was made in the cell `ur5e-bench` (content 0000000000000000). The cell of that name on this server has another content. To see the 3D scene and the camera images, put the files of that cell into the cell folder and start the server again.",
   "run_id": "wire-fixture-log-only"
 } satisfies LoggedRun;

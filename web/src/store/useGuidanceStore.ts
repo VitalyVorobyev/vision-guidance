@@ -1063,13 +1063,14 @@ useCellStore.subscribe((s, prev) => {
 });
 
 /** What differs between the run on screen and the run that the page would start now. */
-export type StaleReason = "scenario" | "settings" | "cell";
+export type StaleReason = "scenario" | "saved" | "settings" | "cell";
 
 /**
  * Why the run on screen is not what a run would give now, or null if it is. The scenario, the seed
  * and the cell are those of its log. All other settings follow from what the page asked for to
  * get this run. A run that the page got in another way, as from the Vision Lab, is out of date: no
- * run with the settings on screen gives it.
+ * run with the settings on screen gives it. So is a saved run that the server cannot draw or
+ * calls not repeatable.
  */
 export function staleReason(
   g: GuidanceState,
@@ -1080,6 +1081,7 @@ export function staleReason(
   const custom = g.activeCustomConfig;
   const next = custom ? { scenario: custom.id, seed: custom.seed } : scenarioRequest(g);
   if (log.scenario_id !== next.scenario) return "scenario";
+  if (g.runData.no_scene !== undefined || g.runData.no_repeat?.length) return "saved";
   const known = g.made?.runId === run_id && g.made.asked === nextRun(g);
   if (!known || (next.seed != null && next.seed !== log.seed)) return "settings";
   // By the cell it is drawn in: that of a saved log may have another name now.

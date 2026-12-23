@@ -35,6 +35,7 @@ pub use id::{ScenarioCategory, ScenarioFamily, ScenarioId};
 pub use overrides::{OverrideError, ScenarioOverrides};
 pub use registry::{SCENARIOS, ScenarioSpec};
 pub use stop_event::{StopEvent, TravelLimit};
+pub use validate::MAX_RUN_STEPS;
 pub(crate) use validate::gate_errors;
 
 /// Format a quantity with at most two decimals, keeping at least one (`1.0`, `0.55`).

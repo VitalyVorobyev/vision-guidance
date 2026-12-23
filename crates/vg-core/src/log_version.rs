@@ -10,8 +10,9 @@ impl ExperimentLog {
     /// Reads a log. The schema version is checked before the rest is parsed.
     ///
     /// # Errors
-    /// Returns an error for text that is not a log, and one that says what to do for a log of
-    /// any other schema version or without one.
+    /// Returns an error for text that is not a log, with the field that cannot be read
+    /// (`steps[12].q[1]`), and one that says what to do for a log of any other schema version or
+    /// without one.
     pub fn from_json(text: &str) -> serde_json::Result<Self> {
         #[derive(Deserialize)]
         struct Version {
@@ -19,7 +20,10 @@ impl ExperimentLog {
         }
         let version: Version = serde_json::from_str(text)?;
         check(version.schema_version.as_ref()).map_err(serde_json::Error::custom)?;
-        serde_json::from_str(text)
+        let mut de = serde_json::Deserializer::from_str(text);
+        let log = serde_path_to_error::deserialize(&mut de).map_err(serde_json::Error::custom)?;
+        de.end()?;
+        Ok(log)
     }
 }
 
@@ -93,5 +97,19 @@ mod tests {
         assert_eq!(log.schema_version, 2);
         let err = ExperimentLog::from_json(r#"{"schema_version": 2}"#).unwrap_err();
         assert!(err.to_string().contains("missing field"), "{err}");
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_is_named_with_its_step() {
+        let mut log = with_version(Some(ExperimentLog::SCHEMA_VERSION.into()));
+        log["steps"][0]["q"][1] = Value::Null;
+        let err = ExperimentLog::from_json(&log.to_string()).unwrap_err();
+        let err = err.to_string();
+        assert!(
+            err.starts_with("steps[0].q[1]: invalid type: null"),
+            "{err}"
+        );
+        let err = ExperimentLog::from_json(&format!("{} x", with_version(Some(2.into()))));
+        assert!(err.unwrap_err().to_string().contains("trailing"));
     }
 }

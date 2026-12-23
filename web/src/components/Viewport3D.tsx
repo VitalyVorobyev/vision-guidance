@@ -57,18 +57,19 @@ function StepStatus({ run }: { run: RunResponse }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
   const step = run.log.steps[stepIndex];
   if (!step) return null;
+  const family = familyFlags(runFamily(run));
   return (
     <div className="mt-0.5 flex items-center gap-1.5 border-t border-line/60 pt-1 font-mono">
       <span
         className="inline-block size-2 shrink-0 rounded-full"
         style={{ backgroundColor: statusHex(step.command.status) }}
       />
-      {run.pose_reach ? (
+      {family.cameraPath ? (
         <span>
           to goal {step.error.pose_pos_mm?.toFixed(2) ?? "—"} mm · {step.error.pose_rot_deg?.toFixed(2) ?? "—"}° ·{" "}
           {step.command.status}
         </span>
-      ) : familyFlags(runFamily(run)).laser ? (
+      ) : family.laser ? (
         <span>
           ct {signed(step.error.cross_track_mm)} mm · standoff {signed(step.error.standoff_mm)} mm
           {step.normal_err_deg != null && <> · normal {step.normal_err_deg.toFixed(2)}°</>} ·{" "}

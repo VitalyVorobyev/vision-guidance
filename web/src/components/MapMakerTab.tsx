@@ -12,7 +12,9 @@ function severityTone(sev: MapMakerSeverity): "normal" | "warning" | "defect" {
 }
 
 export function MapMakerTab() {
-  const runId = useGuidanceStore((s) => s.runData?.run_id ?? null);
+  // The server has no run for a log that it cannot draw.
+  const noScene = useGuidanceStore((s) => s.runData?.no_scene);
+  const runId = useGuidanceStore((s) => (s.runData?.no_scene === undefined ? (s.runData?.run_id ?? null) : null));
   const [report, setReport] = useState<MapMakerReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -41,6 +43,14 @@ export function MapMakerTab() {
       cancelled = true;
     };
   }, [runId]);
+
+  if (noScene !== undefined) {
+    return (
+      <Callout tone="info" title="No MapMaker digest: only the log of this run is shown">
+        {noScene}
+      </Callout>
+    );
+  }
 
   if (!runId) {
     return (
