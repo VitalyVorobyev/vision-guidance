@@ -286,9 +286,20 @@ impl Workcell {
     /// move the true sensors.
     ///
     /// # Errors
-    /// As [`Self::from_cell`].
+    /// As [`Self::from_cell`]; and for `force_grazing_incidence` in a cell with another laser
+    /// plane than the built-in one, because the grazing plane does not depend on the cell's.
     pub fn with_known_laser_mounting(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         deviations.check_finite()?;
+        if deviations.laser.force_grazing_incidence
+            && cell.spec().laser_plane != Cell::built_in().spec().laser_plane
+        {
+            return Err(SimError::InvalidConfig(
+                "force_grazing_incidence replaces the laser plane by a fixed one that belongs to \
+                 the built-in cell; this cell states another laser_plane, which the run would \
+                 ignore"
+                    .to_owned(),
+            ));
+        }
         let assumed = deviations.laser.apply_to_set(&cell.assumed_calibration()?);
         let truth = deviations.cameras.apply_to_true(&assumed);
         let truth = deviations.stereo.apply_to_true(&truth);

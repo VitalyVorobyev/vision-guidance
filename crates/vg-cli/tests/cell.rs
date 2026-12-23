@@ -125,6 +125,65 @@ fn a_scenario_runs_in_the_cell_of_a_file() {
     assert_ne!(joints(&other), joints(&built_in));
 }
 
+/// `vg-cli` with `args`; standard output and standard error of a run that ends well.
+fn output(args: &[&str]) -> (String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_vg-cli"))
+        .args(args)
+        .output()
+        .expect("runs");
+    let text = |bytes| String::from_utf8(bytes).expect("text");
+    let (out, error) = (text(output.stdout), text(output.stderr));
+    assert!(output.status.success(), "{args:?}: {error}");
+    (out, error)
+}
+
+#[test]
+fn a_run_in_a_cell_file_prints_one_line_with_the_values_it_does_not_use() {
+    let file = edited("run-unused", |_| {});
+    let file = file.to_str().expect("path");
+    let notes = |args: &[&str]| {
+        let (_, error) = output(args);
+        let lines = error.lines().filter(|l| l.starts_with("note: "));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let scenario = "e0_line_follow_disturbance";
+    let lines = notes(&["run", scenario, "--cell", file]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("pedestal_size_m"), "{lines:?}");
+    assert_eq!(notes(&["run", scenario]), Vec::<String>::new());
+}
+
+#[test]
+fn an_exported_panel_lies_on_the_table_of_the_cell() {
+    let file = edited("export-higher", |d| {
+        let z = &mut d["scene"]["frames"][0]["parent_se3_self"]["translation"][2];
+        *z = json!(z.as_f64().expect("number") + 0.02);
+    });
+    let cell = ["--cell", file.to_str().expect("path")];
+    let scenario = "e5_tilted_plane_laser";
+    let export = |more: &[&str]| output(&[&["export-config", scenario][..], more].concat()).0;
+    let height = |text: &str| {
+        let config: Value = serde_json::from_str(text).expect("JSON");
+        let panel = config["surface_3d"].as_object().expect("a panel");
+        let panel = panel.get("origin_world_m").or_else(|| {
+            let mut variants = panel.values();
+            variants.find_map(|v| v.get("origin_world_m"))
+        });
+        panel.expect("origin")[2].as_f64().expect("height")
+    };
+    let (here, there) = (export(&[]), export(&cell));
+    assert!((height(&there) - height(&here) - 0.02).abs() < 1e-12);
+
+    let config = file.with_file_name("built-in.json");
+    std::fs::write(&config, here).expect("written");
+    let config = config.to_str().expect("path");
+    let (_, error) = output(&[&["run", "--config", config][..], &cell].concat());
+    assert!(
+        error.contains("surface_3d") && error.contains("20.0 mm"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_cell_that_cannot_run_is_an_error_that_names_the_field() {
     let not_valid = edited("run-not-valid", |d| d["floor_z_m"] = json!(99.0));

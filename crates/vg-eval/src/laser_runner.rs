@@ -268,6 +268,11 @@ impl LaserMode {
         let f0_raw = surface.eval_seam(path_start_u(cfg));
         let tracker = LaserSeamTracker::new(LaserSeamTrackerConfig {
             joint_kind: surface.joint_kind(),
+            pixel_sigma_px: cell
+                .assumed_calibration()
+                .inner()
+                .uncertainty
+                .pixel_noise_floor_px,
             ..LaserSeamTrackerConfig::default()
         });
         let mode = Self {

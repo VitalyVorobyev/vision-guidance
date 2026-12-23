@@ -4,7 +4,7 @@ A cell file describes a robot cell as the guidance system knows it: the robot, t
 
 The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
 
-`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. The log of a run names the cell and a hash of its content. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`. The Studio uses the built-in cell.
+`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first prints one line with the values of the file that this run does not use. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`. The Studio uses the built-in cell.
 
 ## Rules
 
@@ -23,8 +23,8 @@ The file holds the values that the system is *told*. How the real cell deviates 
 | `format` | | Format and version | `"vg-cell/1"` |
 | `calibration_version` | | Label of this calibration. Every run log repeats it | not empty |
 | `table_size_m` | m | Size of the tabletop along X and Y of the table frame, centred on it | 0.05 to 4 |
-| `floor_z_m` | m | Height of the floor in the world | -10 to 10, below the table |
-| `pedestal_size_m` | m | Size of the robot's pedestal along X and Y of the world, centred under the robot | 0.01 to 4 |
+| `floor_z_m` | m | Height of the floor in the world. It shows only where a camera sees past the table | -10 to 10, below the table |
+| `pedestal_size_m` | m | Size of the robot's pedestal along X and Y of the world, centred under the robot. Only the 3D view and the Blender export draw it | 0.01 to 4 |
 
 ## Scene
 
@@ -176,5 +176,6 @@ A file can be valid and still describe a cell that the simulator cannot run. It 
 - It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
 - These values must be those of the built-in cell: the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
+- The scenario `e5_grazing_ray_guard` has a laser plane of its own, which fits the built-in cell. It needs the `laser_plane` of that cell.
 
 The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.
