@@ -1082,6 +1082,8 @@ export interface ObjectTrackerConfig {
   floor_rot_rad: number;
   min_samples: number;
   lost_inlier_ratio: number;
+  degraded_in_view_ratio: number;
+  lost_in_view_ratio: number;
   degraded_inlier_ratio: number;
   degraded_residual_px: number;
   detect_step_m: number;

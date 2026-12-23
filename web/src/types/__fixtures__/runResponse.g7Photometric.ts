@@ -593,6 +593,7 @@ export default {
         "steady_after_lock_s": 2.0,
         "tracker": {
           "covariance_scale": 4.0,
+          "degraded_in_view_ratio": 0.75,
           "degraded_inlier_ratio": 0.6,
           "degraded_residual_px": 0.5,
           "detect_refine_top": 5,
@@ -602,6 +603,7 @@ export default {
           "floor_rot_rad": 0.0017453292519943296,
           "huber_k": 1.5,
           "iterations": 6,
+          "lost_in_view_ratio": 0.5,
           "lost_inlier_ratio": 0.35,
           "max_samples": 400,
           "min_choice_log10_odds": 3.0,

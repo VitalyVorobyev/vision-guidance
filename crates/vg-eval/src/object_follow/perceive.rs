@@ -319,7 +319,7 @@ impl ObjectFollowMode<'_> {
             ObservationStatus::Lost
         } else {
             self.perception.consecutive_lost += 1;
-            if out.in_view_ratio < 0.5 {
+            if out.in_view_ratio < self.spec.tracker.lost_in_view_ratio {
                 ObservationStatus::OutOfView
             } else {
                 ObservationStatus::Lost
