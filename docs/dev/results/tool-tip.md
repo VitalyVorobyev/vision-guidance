@@ -175,6 +175,8 @@ Seeds 1 and 2, all six cells, before the review and before the final seeds. The 
 
 **Expected at the final seeds**, written before they run: `e6_prior_guided_acquisition_scaled` misses its yaw limit in T10, as at the seeds 11 to 20, and is reported as a miss. The tracker stays as it is for these runs. The suspected cause is the direction of the measured edge (`H118`); that it is the cause here is not measured, because the static view does not show 0.5 deg for this preset. After the tracker is corrected, the cells are measured again with other seeds.
 
+**One final run was seen before.** The test of the ABB cell with other cameras and its own tool runs `e4_eye_in_hand_contour_follow` at the seed of the preset, and it passed before the code was final. That run stays in the table and is marked "seen before". Seed 9004 is added for this preset in this cell as the unseen one. This was written before any of the final seeds ran.
+
 ### Why the measured edge depends on the view
 
 The tip follows the measured edge, and that has two errors that are no noise. Both are in the edge tracker, with and without a tool. They were measured on single images, without a robot: camera, part and calibration exactly known, 6 or 12 images for each number, spread 0.002 to 0.003 mm and 0.03 to 0.07 deg.
