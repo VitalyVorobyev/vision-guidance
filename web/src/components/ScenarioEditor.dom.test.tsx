@@ -619,7 +619,15 @@ describe("the comparison", () => {
     const g7 = await table(follow(1), follow(2));
     expect(g7).toContain("Steady Follow Position Error (mm)1.0002.000+1.000");
     expect(g7).toContain("Largest Steady Follow Position Error (mm)2.0004.000+2.000");
-    for (const text of [g1, g7]) expect(text).not.toMatch(/cross.track|improvement|yaw/i);
+    // A run without images goes to a pose with a guidance law, and has no report.
+    const setPoint = (mm: number) => {
+      const steps = [2 * mm, mm].map((e, i) => ({ sim_time_s: i, error: { pose_pos_mm: e, pose_rot_deg: 0.1 } }));
+      const { log } = run({ cross_track_rms_mm: 6 });
+      return { log: { ...log, steps, config: { controller: "pbvs", fidelity: "analytical" } } };
+    };
+    const e0 = await table(setPoint(0.483), setPoint(0.04));
+    expect(e0).toContain("Final Position Error (mm)0.4830.040-0.443");
+    for (const text of [g1, g7, e0]) expect(text).not.toMatch(/cross.track|improvement|yaw/i);
     expect(await table({}, {})).toMatch(/Cross-Track Improvement/);
   });
 

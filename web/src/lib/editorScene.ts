@@ -22,6 +22,7 @@ const SCENE_OF: Record<RunFamily, SceneKind> = {
   laser: "surface",
   pose_reach: "pose_reach",
   contour: "planar",
+  set_point: "planar",
 };
 
 export function sceneKind(cfg: Pick<ScenarioConfig, "id" | "object_follow" | "pose_reach">): SceneKind {

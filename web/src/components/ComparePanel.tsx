@@ -78,7 +78,7 @@ function uncertaintyText(s: RunSummary): string {
 }
 
 /**
- * Errors of a run to a pose (of the camera or of a part), from its report; null for a run along a
+ * Errors of a run to a pose (of the camera or of a part); null for a run along a
  * contour or a seam. A run to a pose has no path to be beside of: its cross-track error is only one
  * axis of the position error.
  */
@@ -93,7 +93,19 @@ function poseErrors(run: RunResponse) {
       points: reach.time_s.map((x, i) => ({ x, y: reach.pos_err_mm[i] ?? NaN })),
     };
   }
-  if (!follow) return null;
+  if (!follow) {
+    if (!isPoseRun(run)) return null;
+    // Without a report, the errors are only in the steps.
+    const { steps } = run.log;
+    const last = steps[steps.length - 1]?.error;
+    return {
+      name: "Final",
+      posMm: last?.pose_pos_mm,
+      rotDeg: last?.pose_rot_deg,
+      maxMm: undefined,
+      points: steps.map((s) => ({ x: s.sim_time_s, y: s.error.pose_pos_mm ?? NaN })),
+    };
+  }
   const steady = follow.follow.n > 0 ? follow.follow : undefined;
   return {
     name: "Steady Follow",

@@ -541,7 +541,13 @@ function Plots({ run }: { run: ShownRun }) {
               unit="mm, log scale"
               caption={`Distance from the goal pose. Good: falls steadily${pose ? " and stays under the dashed tolerance line" : ""}.`}
               series={poseSeries("Position error", steps.map((s) => s.error.pose_pos_mm ?? NaN))}
-              refs={pose ? [{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }] : []}
+              refs={
+                pose
+                  ? [{ value: pose.tolerance.pos_mm, label: `tolerance ${pose.tolerance.pos_mm} mm` }]
+                  : gates.finalPosMm != null
+                    ? [{ value: gates.finalPosMm, label: `limit at the end ${gates.finalPosMm} mm` }]
+                    : []
+              }
               readout={[{ label: "v", text: fmt(steps[idx]?.error.pose_pos_mm, 2) }]}
               logY
               {...common}
