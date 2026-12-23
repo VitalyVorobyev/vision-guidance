@@ -5,7 +5,7 @@ use clap::Args;
 use vg_eval::{ScenarioConfig, ScenarioId, run_sweep};
 
 use crate::args::parse_scenario;
-use crate::print::measured;
+use crate::print::{measured, success_text};
 
 #[derive(Args, Debug)]
 pub struct SweepArgs {
@@ -32,8 +32,11 @@ pub fn run(args: SweepArgs) -> Result<()> {
             measured(p.cross_track_max_mm, 4, "mm"),
             measured(p.yaw_rms_deg, 4, "deg"),
             p.wall_time_ms,
-            p.success
+            success_text(p.success, p.stop_not_judged.as_deref())
         );
+        if let Some(why) = &p.stop_not_judged {
+            println!("  {why}");
+        }
     }
     Ok(())
 }

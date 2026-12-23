@@ -698,6 +698,7 @@ pub fn run_sweep_with(
             cross_track_max_mm: log.summary.cross_track_max_mm,
             yaw_rms_deg: log.summary.yaw_rms_deg,
             success: log.summary.success,
+            stop_not_judged: log.summary.stop_not_judged,
             wall_time_ms: log.summary.total_wall_time_ms,
         });
     }
