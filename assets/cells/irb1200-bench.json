@@ -126,7 +126,7 @@
         "resolution": [640, 480]
       }
     ],
-    "description": "ABB IRB 1200-5/0.90 at the bench of the UR5e cell: the same table, cameras and stereo pairs"
+    "description": "ABB IRB 1200-5/0.90 at the bench of the UR5e cell, with the same cameras. The table and what hangs above it are turned by 180 deg about the robot's base, because joint 1 turns by only +-170 deg"
   },
   "roles": {
     "robot": "irb1200",

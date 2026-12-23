@@ -2,7 +2,9 @@
 
 ## The ABB IRB 1200-5/0.90 cell
 
-`assets/cells/irb1200-bench.json` puts another robot at the bench of the built-in cell. `python3 scripts/fetch_robot.py abb_irb1200_5_90` copies the robot's files from the pinned `etendue` (Apache-2.0, ROS-Industrial `abb_irb1200_support`); they are not committed here. The values were fixed before the first run:
+`assets/cells/irb1200-bench.json` puts another robot at the bench of the built-in cell. The bench is turned by 180° about the robot's base, because joint 1 of the ABB turns by only ±170°. Without the turn `e4_eye_in_hand_contour_follow` (4.598 mm) and `g7_dome_conveyor_wobble` (81.6 mm) fail. The cameras are those of the UR5e cell, so step 4 of [ADR 0020](../adr/0020-cell-file-and-task-type.md), an ABB cell with different cameras, stays open.
+
+`python3 scripts/fetch_robot.py abb_irb1200_5_90` copies the robot's files from the pinned `etendue` (Apache-2.0, ROS-Industrial `abb_irb1200_support`); they are not committed here. The values were fixed before the first run:
 
 | Value | Source |
 |---|---|
@@ -24,9 +26,20 @@ Each preset ran once with `--cell`, with no change to a preset, limit or gain (a
 | `e0_ibvs_converge` | final position error at most 0.8 mm | 0.483 mm | 0.910 mm |
 | `e2_hybrid_textured_ablation` | RMS yaw error at most 3.0 deg | 2.955 deg | 3.034 deg |
 
-Both differences come from the joint acceleration limit. With ten times the acceleration the two robots agree: 0.772 and 0.771 mm, 1.376 and 1.381 deg. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it. Both gates also depend on the seed. Over 30 seeds, the UR5e passes the first in 8 runs and the ABB in none; the second passes in 18 and 16 runs.
+Many seeds miss these two gates with either robot, and the seed of the preset falls on the other side with the ABB. Runs that pass, of 30 seeds each (first series: seeds 1 to 30; second series: other seeds, from the independent review):
 
-No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail.
+| Preset | Series | UR5e | ABB |
+|---|---|---|---|
+| `e0_ibvs_converge` | first | 8 | 0 |
+| | second | 4 | 0 |
+| | second, ten times the joint acceleration | 1 | 1 |
+| `e2_hybrid_textured_ablation` | first | 18 | 16 |
+| | second | 17 | 17 |
+| | second, ten times the joint acceleration | 22 | 22 |
+
+The difference between the robots comes from the joint acceleration limit: with ten times the acceleration they agree, at the preset's seed too (0.772 and 0.771 mm, 1.376 and 1.381 deg). It is not the cause of the failures: more acceleration does not help `e0_ibvs_converge`, and the median error of the UR5e gets worse. The limit of 5 rad/s² in both robot files is a default of `etendue`, not a value of ABB, and the scenarios use 60 % of it.
+
+No run comes near a singularity: the smallest manipulability is 0.027, the threshold of the runs 0.015. The smallest distance to a joint limit is 0.42 rad. If the table stays where the built-in cell has it, joint 3 of the ABB reaches its limit (joint 6 in `e6_prior_guided_acquisition_moved`), and 21 more presets fail. The number depends on the home position: 13 to 21, by the choice of the inverse kinematics solution.
 
 `crates/vg-eval/tests/other_robot.rs` keeps pose reach, contour following and part following passing in this cell.
 
@@ -36,7 +49,7 @@ Robot, cameras and table of the built-in cell are turned together about the vert
 
 | Runs | Change with a turn | Cause |
 |---|---|---|
-| E5, all but the grazing guard | From the first steps. **`e5_overhead_guided_laser_lock` fails** at 37 deg (1.447 mm, gate 0.9 mm; yaw 3.72 deg, gate 3.5 deg) and at 90 deg (1.350 mm, 3.71 deg); 0.381 mm at 0 deg, 0.885 mm at 180 deg | The panel lies along the axes of the world and does not turn with the table. At 37 and 90 deg it reaches the lower border of the overhead image, the localisation finds nothing, and the arm searches |
+| E5, all but the grazing guard | From the first steps. **`e5_overhead_guided_laser_lock` fails** at 37 deg (1.447 mm, gate 0.9 mm; yaw 3.72 deg, gate 3.5 deg) and at 90 deg (1.350 mm, 3.71 deg); 0.381 mm at 0 deg, 0.885 mm at 180 deg. The largest change is that of `e5_laser_calib_mismatch`, which fails at every angle: 3.51 mm and 48.0 deg at 0 deg, 0.079 mm and 0.10 deg at 37 deg | The panel lies along the axes of the world and does not turn with the table. At 37 and 90 deg it reaches the lower border of the overhead image, the localisation finds nothing, and the arm searches |
 | `e1_external_line_open_loop` | 0.0520 to 0.0448 mm at 90 and 180 deg | The end of the line is the one with the larger world `x` |
 | G7 and G8 with a part search | `g7_housing_turntable_photometric` 1.465 to 1.863 mm at 37 deg, the other G7 runs less. `g8_static_guide` 159.2 to 166.0 mm at 180 deg, an RMS over the whole approach | The first search uses a grid of yaw angles and positions along the world axes. With a grid that turns with the cell, all runs agree to 1e-3 mm, except two G7 clutter runs, whose search box also lies along the world axes |
 

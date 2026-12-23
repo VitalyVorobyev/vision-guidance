@@ -172,7 +172,7 @@ A file can be valid and still describe a cell that the simulator cannot run. It 
 
 - It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
 - It cannot use a laser in the scene (`scene.lasers`, `roles.laser`). Without them the laser plane alone is enough.
-- It has been run only with the UR5e so far. Another robot is accepted, but no result with one has been checked.
+- Two robots have been checked: the UR5e and, in [`assets/cells/irb1200-bench.json`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/irb1200-bench.json), an ABB IRB 1200. The table of the ABB cell is turned by 180° about the robot's base, because joint 1 of this robot turns by only ±170°; without the turn contour and part following fail. The [results](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/results/other-robots.md) say what passes. The robot's files are not in the repository: `python3 scripts/fetch_robot.py abb_irb1200_5_90` copies them. Another robot is accepted, but no result with one has been checked.
 - It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
 - These values must be those of the built-in cell: the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.

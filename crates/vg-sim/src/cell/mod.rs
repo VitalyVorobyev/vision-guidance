@@ -756,8 +756,13 @@ impl Cell {
             error,
         };
         let read = |path: &Path, field: &str| {
-            std::fs::read_to_string(path)
-                .map_err(|e| in_file(issue(field, format!("cannot read {}: {e}", path.display()))))
+            std::fs::read_to_string(path).map_err(|e| {
+                let mut text = format!("cannot read {}: {e}", path.display());
+                if field == MANIFEST_FIELD {
+                    text += "; scripts/fetch_robot.py copies the robots of etendue";
+                }
+                in_file(issue(field, text))
+            })
         };
         let document = read(path, "document")?;
         let spec = CellSpec::from_json(&document).map_err(in_file)?;
