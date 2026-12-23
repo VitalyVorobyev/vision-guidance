@@ -253,9 +253,18 @@ ADR 0018 scales these radii with the image scale on a static camera
 five. Three kinds of start are added at the best pose: the copies of a near-cyclic model, the 8
 best yaws of a weak-yaw model, and the place near the support plane at which the model's edges lie
 closest to the image's (±3 mm sideways, ±6 mm in height, 1 mm steps). Without the last one the dome
-could settle one plate thickness (4 mm) too high. A start only adds a candidate. The pose with the
-fewest unsupported edge samples still wins. The height range is there for a wrong plane height: with
-the start exactly on a plane that is 5 mm too high, 16 of 400 domes were accepted 4 mm too high.
+could settle one plate thickness (4 mm) too high. The height range is there for a wrong plane
+height: with the start exactly on a plane that is 5 mm too high, 16 of 400 domes were accepted 4 mm
+too high.
+
+The search also gives its best 5 places that are far enough from the first one for a part of its
+own. Without them all starts can lie on a neighbour of the same shape: 3 of 300 snowflakes with a
+second one 0 to 10 mm beside them were taken for the wrong one.
+
+A start only adds a candidate. The pose with the fewest unsupported edge samples still wins. Samples
+that cannot be checked, because the robot hides them or they lie outside the image, count with the
+highest miss rate that the checked ones allow (95 %). A pose therefore does not win by lying mostly
+outside the image.
 
 **Which edges decide.** The candidates share most of their edges, and shared edges say nothing about
 the choice. For the best pose against each other one, the detector uses only the edges that one of
@@ -263,17 +272,35 @@ the two has and the other does not (none within twice the verification tolerance
 compares two cases: the pose is right and each of these edges has support in the image with
 probability 0.7, or it is wrong and has support by chance with 0.25. Neighbouring samples gain and
 lose support together, so four count as one. The best pose is accepted if the odds for it are at
-least 100 to 1 against every other pose that overlaps it. Few telling edges cannot reach these odds,
+least 100 to 1 against every other pose. Few telling edges cannot reach these odds,
 so the result is then ambiguous. One set of numbers serves all parts. Poses that are equal under the
 declared symmetry are no rivals. A part that looks symmetric but does not declare it is refused.
 
-**Two equal parts.** A pose beside the best one, farther away than twice the bounding radius, does
-not exclude it. If 65 % of its edges have support, a second such part lies in the image and the
-result is ambiguous. In 200 cluttered scenes a second part had at least 75 %, a place without one at
-most 55 %.
+**Two equal parts.** Two parts of one shape can both be in the image, and then the odds mean
+nothing. Their origins cannot be closer than the smallest of the bounding radius and the two widths
+of the part (dome 85 mm, housing 80 mm, snowflake 46 mm). If a pose at least that far away has 65 %
+of its own edges in the image, a second part is there and the result is ambiguous. The limit was set on 600 cluttered scenes with domes, 300 of them with a second dome of the same shape:
+
+| At the place | Highest share of its edges found |
+|---|---|
+| Second part, entirely in the image (225 scenes) | 70 % and more |
+| Second part, partly outside the image (68 scenes) | 37 to 85 % |
+| No part | 59 % at most |
+| A dome of 0.85 times the size, matched at a wrong depth | up to 74 % |
+
+A second part that is half outside the image can thus stay unnoticed; the accepted pose was then
+always the part that is entirely visible. A smaller part of the same shape can count as a second one
+or rank first (3 of 300 scenes without a twin), and an empty place above 65 % would count too. In
+these scenes the start was refused and no wrong pose accepted. The share is in the log (`other_place_support`). Which of two equal parts is meant stays
+the job of the task.
+
+**Why a start is refused.** The log and the Studio name one of three reasons: the best pose does
+not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose fits as well
+(`poses_tie`), or there is a second part (`second_part`). While following, `Degraded` only lowers
+the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
 
 **What the odds are not.** They are no probability in clutter: other parts' edges give support more
-often than 0.25, and a place without a part reached 10^7 for itself. The limit is set by the view in
+often than 0.25, and a place without a part reached 10^20 for itself. The limit is set by the view in
 which it decides, the snowflake partly outside the image. In 900 such scenes the 65 wrong poses that
 tracked cleanly had odds of at most 10^0.3; 269 of the 322 right ones had more than that, 221 more
 than 100 to 1. In the other scenes the additional starts leave no wrong pose for this test to find.
@@ -298,8 +325,10 @@ with placements up to 110 mm off the station, these passed the ratio (0.6) and t
 | 0.6 to 0.7 | 59 | 16 | 4.6 mm |
 | 0.75 and more | 108 | 0 | 0.9 mm |
 
-The other two parts need less: with 0.55 in the image none of their 493 poses was off. The dome sets
-the limits: `Degraded` below 0.75, `Lost` below 0.5, where the run already calls the part out of view.
+The dome sets the limits: `Degraded` below 0.75, `Lost` below 0.5, where the run already calls the
+part out of view. The other two parts need less: with 0.55 in the image none of their 493 poses was
+off. One limit for all parts costs them right starts between 0.6 and 0.75 in the image: of 88
+housings the old code started 47 right and the new one 1, of 396 snowflakes 167 and 0.
 
 **Open.** 16 % of the dome's samples lie on the circle where the dome meets its plate. The image
 shows no edge there, so a right pose of the dome has an inlier ratio of about 0.77.

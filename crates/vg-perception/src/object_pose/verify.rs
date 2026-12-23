@@ -86,7 +86,7 @@ const SUPPORT_BY_CHANCE: f64 = 0.25;
 /// 1.6 to 5.7 times as much as those of independent samples would.
 const SAMPLES_PER_INDEPENDENT_ONE: f64 = 4.0;
 /// A pose beside the best one is a second part from this share of supported edges on. In clutter
-/// real second parts had more and places without one less (ADR 0016, amendment of 2026-12-23).
+/// real second parts had more and places without one less (ADR 0016).
 const SECOND_PART_SUPPORT: f64 = 0.65;
 
 /// The edges that one pose has and another one does not have.
