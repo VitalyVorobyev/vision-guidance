@@ -1,7 +1,7 @@
 //! The demo API must be a faithful window onto the native runner, not a second model.
 
 use vg_control::{DlsConfig, GuidanceLawKind};
-use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach};
+use vg_eval::{ScenarioConfig, ScenarioId, run_pose_reach, run_pose_reach_analytical};
 use vg_wasm::api::{
     DlsSweepOptions, PoseReachOptions, dls_sweep, guidance_laws, pose_reach_run, pose_reach_trial,
 };
@@ -48,6 +48,16 @@ fn run_matches_run_pose_reach_exactly() {
         );
         assert_eq!(trial.success, native.report.metrics.success);
     }
+}
+
+#[test]
+fn a_scenario_with_rendered_images_is_refused_and_not_run_without_them() {
+    let cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachNominal);
+    let error = run_pose_reach_analytical(&cfg).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "scenario `g1_pose_reach_nominal` needs rendered images"
+    );
 }
 
 #[test]

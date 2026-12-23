@@ -137,7 +137,7 @@ export interface DlsDefaults {
   joint_names: string[];
 }
 
-/** Run one tier A pose-reach simulation (`vg_eval::run_pose_reach`). */
+/** Run one tier A pose-reach simulation (`vg_eval::run_pose_reach_analytical`). */
 export function poseReachRun(options?: PoseReachOptions): PoseReachRun;
 /** Same run, outcome only (for batches over seeds). */
 export function poseReachTrial(options?: PoseReachOptions): PoseReachTrial;

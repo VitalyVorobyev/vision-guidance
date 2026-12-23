@@ -19,7 +19,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use etendue_kinematics::IkOptions;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
@@ -726,6 +726,30 @@ pub fn run_pose_reach_with(
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<PoseReachOutcome> {
+    if cfg.fidelity == FidelityTier::SyntheticImage {
+        run_with_sensor::<true>(cell, cfg, opts)
+    } else {
+        run_with_sensor::<false>(cell, cfg, opts)
+    }
+}
+
+/// [`run_pose_reach`] for a scenario without rendered images. A program that calls only this
+/// function contains neither the renderer nor the image processing (the book's demos).
+pub fn run_pose_reach_analytical(cfg: &ScenarioConfig) -> Result<PoseReachOutcome> {
+    ensure!(
+        cfg.fidelity != FidelityTier::SyntheticImage,
+        "scenario `{}` needs rendered images",
+        cfg.id.slug()
+    );
+    run_with_sensor::<false>(Cell::built_in(), cfg, RunOptions::default())
+}
+
+/// `IMAGE`: the wrist or ceiling cameras deliver rendered images (tier B), not projected points.
+fn run_with_sensor<const IMAGE: bool>(
+    cell: &Cell,
+    cfg: &ScenarioConfig,
+    opts: RunOptions<'_>,
+) -> Result<PoseReachOutcome> {
     let frame_sink = opts.frame_sink;
     let wants_images = frame_sink.is_some() || opts.step_sink.is_some();
     let spec = cfg
@@ -737,7 +761,7 @@ pub fn run_pose_reach_with(
     let draw = sample_draw(spec, cfg.seed, &cell)?;
     // Sensor/actuator noise stream: independent of the draw and of the law.
     let rng = DeterministicRng::new(cfg.seed).fork(0x5E50_0002);
-    let mode = PoseReachMode::new(cfg, spec, &cell, draw, wants_images)?;
+    let mode = PoseReachMode::<IMAGE>::new(cfg, spec, &cell, draw, wants_images)?;
     let q0 = mode.draw.initial_q.clone();
     let kernel = LoopKernel::new(cfg, &cell, rng, q0, run_clock);
     run_loop(kernel, mode, frame_sink, opts.step_sink)
@@ -752,13 +776,12 @@ type PartObservation = (ObservationStatus, f64, Option<PointSetObservation>);
 /// The G1 pose-reach loop: measure the part (tier A projection or tier B perception,
 /// mono or stereo), feed the guidance law (optionally through the target pose filter and
 /// the FOV governor), and score the camera pose against the true part.
-struct PoseReachMode<'a> {
+struct PoseReachMode<'a, const IMAGE: bool> {
     spec: &'a PoseReachSpec,
     part_plane: Isometry3<f64>,
     initial_part_pose: Pose2D,
     draw: PoseReachDraw,
     resolution: [u32; 2],
-    is_image: bool,
     eih_cache: Option<RayCache>,
     /// Noise of the views rendered only for a sink, so that watching a run cannot change it.
     sink_rng: DeterministicRng,
@@ -799,7 +822,7 @@ fn stereo_rig_caches(
     ))
 }
 
-impl<'a> PoseReachMode<'a> {
+impl<'a, const IMAGE: bool> PoseReachMode<'a, IMAGE> {
     fn new(
         cfg: &'a ScenarioConfig,
         spec: &'a PoseReachSpec,
@@ -812,8 +835,7 @@ impl<'a> PoseReachMode<'a> {
         let true_eih = &true_cal.eye_in_hand;
         let true_eih_model = CalibrationBridge::to_calib_camera(&true_eih.params)?;
         let resolution = true_eih.resolution;
-        let is_image = cfg.fidelity == FidelityTier::SyntheticImage;
-        let eih_cache = if is_image
+        let eih_cache = if IMAGE
             && (cfg.stereo_rig == StereoRigMode::Mono
                 || (cfg.stereo_rig == StereoRigMode::CeilingStereo && has_sink))
         {
@@ -821,7 +843,7 @@ impl<'a> PoseReachMode<'a> {
         } else {
             None
         };
-        let wrist_caches = if is_image
+        let wrist_caches = if IMAGE
             && matches!(
                 cfg.stereo_rig,
                 StereoRigMode::WristStereo | StereoRigMode::DualStereo
@@ -833,7 +855,7 @@ impl<'a> PoseReachMode<'a> {
         } else {
             None
         };
-        let ceil_caches = if is_image
+        let ceil_caches = if IMAGE
             && matches!(
                 cfg.stereo_rig,
                 StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
@@ -879,7 +901,6 @@ impl<'a> PoseReachMode<'a> {
             initial_part_pose: draw.part_pose(),
             draw,
             resolution,
-            is_image,
             eih_cache,
             sink_rng: DeterministicRng::new(cfg.seed).fork(0x5E50_0003),
             wrist_caches,
@@ -1135,7 +1156,7 @@ impl<'a> PoseReachMode<'a> {
     }
 }
 
-impl LoopMode for PoseReachMode<'_> {
+impl<const IMAGE: bool> LoopMode for PoseReachMode<'_, IMAGE> {
     type Outcome = PoseReachOutcome;
 
     fn true_world_se3_object(
@@ -1164,7 +1185,7 @@ impl LoopMode for PoseReachMode<'_> {
         sink: Option<&mut dyn EihFrameSink>,
     ) -> Result<()> {
         self.total_frames += 1;
-        let (status, quality, payload) = if self.is_image {
+        let (status, quality, payload) = if IMAGE {
             self.observe_image(k, s, sink)?
         } else {
             let out = observe_point_set_mode_a(
