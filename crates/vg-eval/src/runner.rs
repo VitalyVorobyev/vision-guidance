@@ -297,6 +297,9 @@ fn run_analytical_scenario(
     )
 }
 
+/// Length of the line that an E0 contour run follows (m).
+const LINE_LENGTH_M: f64 = 0.16;
+
 /// Height of the tool above the part against its height at the goal pose of a planar contour run
 /// (mm). At that pose the camera looks straight down from the desired stand-off, and the tool
 /// follows through the assumed hand-eye calibration, which is all the robot program knows.
@@ -331,6 +334,8 @@ struct AnalyticalMode {
     open_loop_ctrl: OpenLoopPathController,
     pt: ObsChannel<PointSetObservation>,
     edge: ObsChannel<LocalEdgeObservation>,
+    /// Lowest position of the tool along the line so far, from which the progress counts (m).
+    lowest_x_m: f64,
 }
 
 impl AnalyticalMode {
@@ -416,6 +421,7 @@ impl AnalyticalMode {
             open_loop_ctrl: OpenLoopPathController::new(cfg.contour, ol_wps, ol_tans),
             pt: ObsChannel::new(),
             edge: ObsChannel::new(),
+            lowest_x_m: f64::INFINITY,
         };
         Ok((mode, q0))
     }
@@ -459,7 +465,12 @@ impl AnalyticalMode {
     }
 
     /// Ground-truth task error of this step.
-    fn truth_error(&self, k: &LoopKernel<'_>, s: &StepCtx, command: &RobotCommand) -> TaskError {
+    fn truth_error(
+        &mut self,
+        k: &LoopKernel<'_>,
+        s: &StepCtx,
+        command: &RobotCommand,
+    ) -> TaskError {
         let (cfg, cell) = (k.cfg, k.cell);
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
@@ -506,7 +517,9 @@ impl AnalyticalMode {
                 m_to_mm(tcp_in_obj.translation.vector.y) - cfg.contour.desired_lateral_offset_mm;
             let yaw_deg = wrap_angle_rad(tcp_x_in_obj.y.atan2(tcp_x_in_obj.x)).to_degrees();
             let standoff_mm = tool_height_error_mm(cell, cfg, tcp_in_obj.translation.vector.z);
-            let progress_frac = ((tcp_in_obj.translation.vector.x + 0.08) / 0.16).clamp(0.0, 1.0);
+            let x_m = tcp_in_obj.translation.vector.x;
+            self.lowest_x_m = self.lowest_x_m.min(x_m);
+            let progress_frac = ((x_m - self.lowest_x_m) / LINE_LENGTH_M).clamp(0.0, 1.0);
             TaskError {
                 cross_track_mm: Some(ct_mm),
                 along_track_mm: m_to_mm(tcp_in_obj.translation.vector.x),
