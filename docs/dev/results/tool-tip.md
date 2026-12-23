@@ -51,7 +51,7 @@ With the limits of the presets, unchanged, at the seed of the preset:
 | Cell | Must pass | Named in advance |
 |---|---|---|
 | T10 | all 20 | |
-| T59 | 18 | `e3_multirate_occlusion_recovery` may fail, see below. `e4_photometric_metallic_glare` may fail, because it expects that the glare stops the run: the ring light sits around the camera, and 59 mm beside it the edge may be free of glare |
+| T59 | 18 | `e3_multirate_occlusion_recovery` may fail, see below. `e4_photometric_metallic_glare` may fail its gate and that is no fault: the gate expects that the glare stops the run, but the ring light sits around the camera, and 59 mm beside it the edge may be free of glare. The run then works |
 | T90 | all 20 | |
 | M | 18 | `e2_hybrid_textured_ablation` may fail: the reference fails too (yaw 3.03 deg, limit 3.0). `e4_photometric_metallic_glare` may fail as in T59 |
 | N | 16 | `e3_dynamic_constant_velocity` must fail as in its reference: the search window of 22 px is only 9 mm wide with this lens. `e6_prior_guided_acquisition_scaled` must be refused: its frozen contour belongs to the overhead camera of the built-in cell (H100). `e2_hybrid_textured_ablation` may fail: about half of the seeds miss its yaw limit with either robot. `e4_photometric_metallic_glare` may fail as in T59 |
@@ -116,14 +116,16 @@ each within 0.05 mm. The signs are worked out by hand: `+X` is the direction of 
 
 The angles, `roll, pitch, yaw` about the axes of the tip. The turn is about the tip itself:
 
-| Error of the tip | Yaw error (deg) | Position |
-|---|---:|---|
-| yaw +1 deg / -1 deg | -1 / +1: `+Z` points down, so a positive turn is clockwise seen from above, and the yaw error counts the other way | stays |
-| roll or pitch by 1 deg | 0 | stays |
+| Error of the tip | Yaw error (deg) | Lean (deg) | Position |
+|---|---:|---:|---|
+| yaw +1 deg / -1 deg | -1 / +1: `+Z` points down, so a positive turn is clockwise seen from above, and the yaw error counts the other way | 0 | stays |
+| roll or pitch by +1 deg or -1 deg | 0 | 1 | stays |
 
-The yaw within 0.02 deg, the positions within 0.05 mm. **A contour run does not score the lean of the tool**: roll and pitch show nowhere, and the page of the results says so.
+The angles within 0.02 deg, the positions within 0.05 mm.
 
-A tool that is mounted with a tilt has both errors, because the tip then moves with the length of the tool. A tilt of 1 deg about the tool link's `X` moves the tip of a tool of 385 mm by `Y = -385 sin(1 deg) = -6.72 mm` and `Z = -385 (1 - cos(1 deg)) = -0.06 mm`. So `tool_error_mm_deg = [0, -6.72, -0.06, 1, 0, 0]` changes the cross-track error by +6.72 mm and the height by +0.06 mm on the straight edge, within 0.05 mm, and `[0, 0, 0, 1, 0, 0]` by nothing.
+**The lean** is the angle between the `+Z` of the true tool and the true surface normal. A run with a tool reports its RMS and its largest value in the summary, the CLI and the Studio. It has no limit yet, so no run fails by it. A run without a tool does not have it.
+
+A tool that is mounted with a tilt has both errors, because the tip then moves with the length of the tool. A tilt of 1 deg about the tool link's `X` moves the tip of a tool of 385 mm by `Y = -385 sin(1 deg) = -6.72 mm` and `Z = -385 (1 - cos(1 deg)) = -0.06 mm`. So `tool_error_mm_deg = [0, -6.72, -0.06, 1, 0, 0]` changes the cross-track error by +6.72 mm and the height by +0.06 mm on the straight edge, within 0.05 mm. `[0, 0, 0, 1, 0, 0]` leaves both. The lean is 1 deg in both cases.
 
 ### 4. Without a tool nothing changes, except what is refused
 
