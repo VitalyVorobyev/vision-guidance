@@ -52,7 +52,7 @@ pub use raster::{
 };
 pub use shapes::{PartRenderStyle, PlanarShape, SceneShapeSpec, ShapeOutline};
 pub use surface::{
-    LaserRenderHazards, SeamFrame3D, Surface3D, SurfaceMesh3D, render_laser_stripe_image,
+    LaserRenderHazards, SeamFrame3D, Surface3D, SurfaceMesh3D,
     render_laser_stripe_image_with_hazards, render_surface_overhead_image,
     render_surface_stereo_view,
 };
