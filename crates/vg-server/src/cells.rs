@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vg_core::CellId;
+use vg_eval::camera_mount_notes;
 use vg_sim::{Cell, CellFolder, SimError, Workcell};
 
 use crate::error::ApiError;
@@ -224,6 +225,7 @@ fn info(cell: &Cell, built_in: bool) -> CellInfo {
         id: Some(cell.id().clone()),
         robot: Some(cell.robot_manifest().name.clone()),
         problems: Vec::new(),
+        notes: camera_mount_notes(cell),
     }
 }
 
@@ -239,6 +241,7 @@ fn refused(name: String, error: &SimError) -> CellInfo {
         id: None,
         robot: None,
         problems: problems(error),
+        notes: Vec::new(),
     }
 }
 

@@ -115,6 +115,8 @@ pub struct CellInfo {
     pub robot: Option<String>,
     /// Everything that is wrong with it, each text with the path of the field.
     pub problems: Vec<String>,
+    /// What the user should know before choosing a task in it.
+    pub notes: Vec<String>,
 }
 
 /// Response of `GET /api/cells`.

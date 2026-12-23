@@ -702,7 +702,7 @@ export interface CellId {
 
 /** What to know about a run in its cell (`vg_eval::CellNotes`). */
 export interface CellNotes {
-  /** Values of the scenario that do not fit the cell. */
+  /** Where the scenario does not fit the cell. */
   mismatch: string[];
   /** Statements of the cell file that a reader would expect in the result and that have no effect. */
   ignored: string[];
@@ -722,6 +722,8 @@ export interface CellInfo {
   robot: string | null;
   /** Everything that is wrong with it, each text with the path of the field. */
   problems: string[];
+  /** What the user should know before choosing a task in it. An older server does not send it. */
+  notes?: string[];
 }
 
 /** `GET /api/cells`: the built-in cell first. */

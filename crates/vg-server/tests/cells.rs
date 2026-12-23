@@ -172,6 +172,11 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
         c["scene"]["robots"][0]["manifest"] = json!(secret);
     });
     scratch.write("cells/text.json", SECRET);
+    scratch.cell("camera beside", |c| {
+        let cameras = c["scene"]["cameras"].as_array_mut().unwrap();
+        let wrist = cameras.iter_mut().find(|camera| camera["id"] == "cam_eih");
+        wrist.unwrap()["parent_se3_self"]["translation"][1] = json!(-0.01);
+    });
 
     let app = scratch.app();
     let list = ok(&app, "/api/cells", None).await;
@@ -180,12 +185,23 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
     // The unchanged file of the built-in cell is not a second cell.
     assert_eq!(
         names,
-        ["ur5e-bench", "broken", NAME, "no camera", "outside", "text"]
+        [
+            "ur5e-bench",
+            "broken",
+            "camera beside",
+            NAME,
+            "no camera",
+            "outside",
+            "text"
+        ]
     );
+    let note = cells[2]["notes"][0].as_str().unwrap();
+    assert!(note.contains("10.0 mm"), "{note}");
+    assert_eq!(cells[0]["notes"], json!([]));
     assert_eq!(cells[0]["built_in"], true);
     assert_eq!(cells[0]["state"], "ready");
-    assert_eq!(cells[2]["built_in"], false);
-    assert_eq!(cells[2]["robot"], "Long arm");
+    assert_eq!(cells[3]["built_in"], false);
+    assert_eq!(cells[3]["robot"], "Long arm");
     assert_eq!(list["notes"], json!([]));
 
     for (index, state, fields) in [
@@ -194,9 +210,9 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
             "invalid",
             &["table_size_m", "uncertainty.pixel_noise"][..],
         ),
-        (3, "unsupported", &["roles.external_camera"]),
-        (4, "invalid", &["scene.robots[0].manifest", secret.as_str()]),
-        (5, "invalid", &["document"]),
+        (4, "unsupported", &["roles.external_camera"]),
+        (5, "invalid", &["scene.robots[0].manifest", secret.as_str()]),
+        (6, "invalid", &["document"]),
     ] {
         let cell = &cells[index];
         assert_eq!(cell["state"], state, "{cell}");
@@ -209,7 +225,7 @@ async fn the_list_has_every_cell_and_everything_that_is_wrong_with_it() {
         assert!(!problems.contains(root.to_str().unwrap()), "{problems}");
     }
     // The file outside holds the word; a file inside may be quoted.
-    assert!(!cells[4].to_string().contains(SECRET));
+    assert!(!cells[5].to_string().contains(SECRET));
 }
 
 #[tokio::test]

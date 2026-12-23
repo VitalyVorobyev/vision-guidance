@@ -46,7 +46,18 @@ fn a_valid_cell_that_the_simulator_can_run() {
         assert_eq!(code, 0, "{text}");
         assert!(text.starts_with("valid: "), "{text}");
         assert!(text.contains("the simulator can run this cell"), "{text}");
+        assert!(!text.contains("note: "), "{text}");
     }
+    let (code, text) = check(&edited("camera-beside", |d| {
+        let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
+        let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
+        wrist.expect("a wrist camera")["parent_se3_self"]["translation"][1] = json!(-0.01);
+    }));
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("note: the wrist camera is beside the tool"),
+        "{text}"
+    );
 }
 
 #[test]

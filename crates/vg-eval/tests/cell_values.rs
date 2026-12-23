@@ -12,8 +12,8 @@ use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
 use vg_eval::golden::{RunHashes, ScenarioRun};
 use vg_eval::{
-    ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
-    scenario_workcell,
+    ScenarioConfig, ScenarioId, camera_mount_notes, cell_notes, editable_preset, list_scenarios,
+    run_scenario_with, scenario_workcell,
 };
 use vg_sim::{Cell, Surface3D, Workcell};
 
@@ -370,6 +370,139 @@ fn a_panel_from_another_cell_is_named() {
     let cell = scenario_workcell(&higher, &there).expect("runs");
     let origin = there.surface_3d.expect("a panel").origin_world_m();
     assert!((origin[2] - cell.table_centre_world_m()[2] - 0.015).abs() < 1e-12);
+}
+
+/// The built-in cell with its wrist camera `beside_mm` from the tool axis, tilted by `tilt_deg` and
+/// turned by `turn_deg` about its own axis. Without a distance the axis passes through the tool
+/// link.
+fn camera_mounted(beside_mm: f64, tilt_deg: f64, turn_deg: f64) -> Cell {
+    edited(&format!("mount-{beside_mm}-{tilt_deg}-{turn_deg}"), |d| {
+        let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
+        let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
+        let mount = &mut wrist.expect("a wrist camera")["parent_se3_self"];
+        let (tilt, turn) = (tilt_deg.to_radians(), turn_deg.to_radians());
+        let ((sy, cy), (sz, cz)) = ((tilt / 2.0).sin_cos(), (turn / 2.0).sin_cos());
+        mount["rotation"] = json!([sy * sz, sy * cz, cy * sz, cy * cz]);
+        mount["translation"] = json!([0.04 * tilt.sin(), -beside_mm * 1e-3, 0.04 * tilt.cos()]);
+    })
+}
+
+const BESIDE: &str = "beside the tool";
+const TILTED: &str = "tilted by";
+const TURNED: &str = "about its axis";
+
+/// The text on the mount of the wrist camera that holds `about` and belongs to a run of `cfg`.
+fn mount_note(cell: &Cell, cfg: &ScenarioConfig, about: &str) -> Option<String> {
+    let notes = cell_notes(cell, cfg).mismatch;
+    notes
+        .into_iter()
+        .find(|n| n.starts_with("the wrist camera is") && n.contains(about))
+}
+
+/// Contour following steers the camera and scores the tool, so each of the three shows up at the
+/// tool in its own way, and each text comes only with its own cause.
+#[test]
+fn a_wrist_camera_that_does_not_look_along_the_tool_is_named() {
+    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    let laser = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
+    let all = |cell: &Cell, cfg: &ScenarioConfig| {
+        [BESIDE, TILTED, TURNED].map(|about| mount_note(cell, cfg, about).is_some())
+    };
+    for info in list_scenarios() {
+        let cfg = ScenarioConfig::preset(info.id);
+        assert_eq!(all(Cell::built_in(), &cfg), [false; 3], "{:?}", info.id);
+    }
+
+    let (beside, tilted, turned) = (
+        camera_mounted(10.0, 0.0, 0.0),
+        camera_mounted(0.0, 5.0, 0.0),
+        camera_mounted(0.0, 0.0, 2.0),
+    );
+    assert_eq!(all(&beside, &line), [true, false, false]);
+    assert_eq!(all(&tilted, &line), [false, true, false]);
+    assert_eq!(all(&turned, &line), [false, false, true]);
+    assert_eq!(all(&camera_mounted(10.0, 5.0, 2.0), &line), [true; 3]);
+    // The seam follower turns the camera as well, but scores the camera and not the tool.
+    assert_eq!(all(&beside, &laser), [true, false, false]);
+    assert_eq!(all(&tilted, &laser), [false, true, false]);
+    assert_eq!(all(&turned, &laser), [false; 3]);
+
+    let has = |cell: &Cell, about: &str, number: &str| {
+        let text = mount_note(cell, &line, about).expect("a text");
+        assert!(text.contains(number), "{text}");
+    };
+    has(&beside, BESIDE, "at 10.0 mm");
+    has(&tilted, TILTED, "by 5.0 deg");
+    has(&turned, TURNED, "by 2.0 deg");
+
+    // The goal of these tasks is a pose of the camera or of a tool that the scenario states.
+    for id in [
+        ScenarioId::E0PbvsConverge,
+        ScenarioId::G1PoseReachNominal,
+        ScenarioId::G8StaticGuide,
+    ] {
+        let cfg = ScenarioConfig::preset(id);
+        assert_eq!(all(&camera_mounted(10.0, 5.0, 2.0), &cfg), [false; 3]);
+    }
+}
+
+/// What the texts say is what the tool does in a run along a straight line, where the nearest edge
+/// is the one that it follows.
+#[test]
+fn the_mount_of_the_wrist_camera_moves_the_tool_as_the_text_says() {
+    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    let errors = |cell: &Cell| {
+        let summary = run(cell, &line).expect("runs").summary;
+        let mm = summary.cross_track_rms_mm.expect("a contour run");
+        (mm, summary.yaw_rms_deg.expect("a contour run"))
+    };
+    let near = |found: (f64, f64), expected: (f64, f64)| {
+        let close = (found.0 - expected.0).abs() < 0.2 && (found.1 - expected.1).abs() < 0.1;
+        assert!(close, "{found:?} and not {expected:?} mm and deg");
+    };
+    near(errors(&camera_mounted(10.0, 0.0, 0.0)), (10.0, 0.0));
+    near(errors(&camera_mounted(0.0, 5.0, 0.0)), (0.0, 0.0));
+    near(errors(&camera_mounted(0.0, 0.0, 2.0)), (0.0, 2.0));
+}
+
+/// The texts start at a tenth of the limits of the run, here 0.5 mm and 1.5 deg.
+#[test]
+fn a_small_error_of_the_mount_is_not_named() {
+    let line = ScenarioConfig::preset(ScenarioId::E1ExternalLineOpenLoop);
+    for (below, above, about) in [
+        ([0.049, 0.0, 0.0], [0.051, 0.0, 0.0], BESIDE),
+        ([0.0, 0.149, 0.0], [0.0, 0.151, 0.0], TILTED),
+        ([0.0, 0.0, 0.149], [0.0, 0.0, 0.151], TURNED),
+        ([0.0, 0.0, -0.149], [0.0, 0.0, -0.151], TURNED),
+    ] {
+        let note = |[mm, tilt, turn]: [f64; 3]| {
+            mount_note(&camera_mounted(mm, tilt, turn), &line, about).is_some()
+        };
+        assert!(!note(below), "{below:?}");
+        assert!(note(above), "{above:?}");
+    }
+}
+
+/// Before a task is chosen, each text says how many presets it concerns.
+#[test]
+fn a_cell_says_how_many_presets_its_camera_mount_concerns() {
+    assert_eq!(camera_mount_notes(Cell::built_in()), Vec::<String>::new());
+    let cell = camera_mounted(10.0, 5.0, 2.0);
+    let notes = camera_mount_notes(&cell);
+    let presets = list_scenarios();
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    for (note, about) in notes.iter().zip([BESIDE, TILTED, TURNED]) {
+        let named = presets
+            .iter()
+            .filter(|p| mount_note(&cell, &ScenarioConfig::preset(p.id), about).is_some());
+        let share = format!("{} of the {} presets", named.count(), presets.len());
+        assert!(note.contains(about) && note.contains(&share), "{note}");
+    }
+    let turned = camera_mount_notes(&camera_mounted(0.0, 0.0, 90.0));
+    assert!(
+        turned.len() == 1 && turned[0].contains("90.0 deg"),
+        "{turned:?}"
+    );
 }
 
 /// One value of a cell file and a change that a run which uses it has to show.

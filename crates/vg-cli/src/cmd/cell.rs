@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
+use vg_eval::camera_mount_notes;
 use vg_sim::{Cell, CellDeviations, SimError, Workcell};
 
 /// Most problems that are printed.
@@ -30,6 +31,9 @@ pub fn run(args: &CellArgs) -> ExitCode {
     match Workcell::from_cell(&cell, &CellDeviations::default()) {
         Ok(_) => {
             println!("the simulator can run this cell");
+            for note in camera_mount_notes(&cell) {
+                println!("note: {note}");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {

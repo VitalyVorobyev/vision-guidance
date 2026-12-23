@@ -59,6 +59,29 @@ it("offers the usable cells and says everything that is wrong with the others", 
   expect(trigger.textContent).toContain(file.name);
 });
 
+it("says in the list what to know about a usable cell", async () => {
+  const note = "the wrist camera is beside the tool";
+  list = { ...list, cells: list.cells.map((c) => (c === file ? { ...c, notes: [note] } : c)) };
+  await show(<CellButton />);
+  await click(page.querySelector("button")!);
+  expect(document.querySelector('[aria-label="Robot cells"]')).not.toBeNull();
+  expect(document.body.textContent).toContain(`${file.name}: ${note}.`);
+});
+
+it("shows the list of an older server, which sends no notes about a cell", async () => {
+  list = {
+    ...list,
+    cells: list.cells.map((c) => {
+      const older = { ...c };
+      delete older.notes;
+      return older;
+    }),
+  };
+  await show(<CellButton />);
+  await click(page.querySelector("button")!);
+  expect(document.querySelector('[aria-label="Robot cells"]')!.textContent).toContain(file.name);
+});
+
 it("says that the file of the chosen cell has changed, and takes the new version on request", async () => {
   const older = { name: file.name, content_hash: "0123456789abcdef" };
   useCellStore.setState({ selected: older });

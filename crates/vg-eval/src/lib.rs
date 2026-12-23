@@ -84,4 +84,4 @@ pub use static_camera::{
     StaticCameraSpec, StaticColdStart, StaticGates, StaticGuideReport, object_frame_error,
     predicted_occluders, score_occlusion, true_occluders,
 };
-pub use workcell::{CellNotes, cell_notes, scenario_workcell};
+pub use workcell::{CellNotes, camera_mount_notes, cell_notes, scenario_workcell};
