@@ -610,6 +610,8 @@ export interface RunSummary {
   yaw_before_event_deg?: number;
   /** Way of the tool after the observation was taken away (mm). The limit follows from the speed and the safety settings. */
   stop_travel_mm?: number;
+  /** Why neither the time of the stop nor the path before it was judged. */
+  stop_not_judged?: string;
   /** Not scored: the tool's error for a goal given in part coordinates instead of shown. */
   tool_miss_if_goal_from_part_mm?: number;
   tool_miss_if_goal_from_part_deg?: number;
@@ -1567,6 +1569,8 @@ export interface AcceptanceGate {
   max_height_approach_frac?: number | null;
   /** The controller has to stop for this reason. Without it, a run in which it stops fails. */
   expect_stopped?: StopCause;
+  /** The scene hides what the robot follows from the first frame on. */
+  view_lost_from_start?: boolean | undefined;
   /** Limits over the last 0.3 s before the scenario takes the observation away. */
   max_cross_track_before_event_mm?: number | undefined;
   max_yaw_before_event_deg?: number | undefined;

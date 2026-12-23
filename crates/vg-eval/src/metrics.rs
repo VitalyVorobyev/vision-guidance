@@ -10,7 +10,7 @@ use vg_core::{
     TimingSummaryExt,
 };
 
-use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig};
+use crate::scenarios::{AcceptanceGate, BEFORE_EVENT_S, ScenarioConfig, StopEvent};
 
 /// Normalized 2-DOF estimation error squared (`0.5 * e^T P^-1 e`) using full 2×2
 /// task covariance `[var_lat_mm2, cov_lat_yaw; cov_lat_yaw, var_yaw_deg2]`.
@@ -76,6 +76,9 @@ pub(crate) fn exceeds(value: f64, max: f64) -> bool {
     value.is_nan() || value > max
 }
 
+/// Fewest control steps from which an error before the loss of the view is judged.
+const MIN_SAMPLES_BEFORE_EVENT: usize = 5;
+
 /// Smaller than a control step: keeps a rounded time on its side of a limit (s).
 const TIME_EPS_S: f64 = 1e-6;
 
@@ -105,14 +108,6 @@ fn max_abs(values: &[f64]) -> f64 {
     values.iter().map(|v| v.abs()).fold(0.0, f64::max)
 }
 
-/// The moment at which a scenario takes the observation away from a run that has to stop.
-struct Event {
-    start_s: f64,
-    /// Earliest and latest time of the stop (s).
-    stop_window_s: [f64; 2],
-    max_stop_travel_mm: f64,
-}
-
 /// Compute independent summary metrics over `steps` of a run without a scenario, such as a
 /// replay. The time of a stop is not judged.
 #[must_use]
@@ -130,22 +125,18 @@ pub(crate) fn summarize_scenario(
     total_wall_time_ms: f64,
     cfg: &ScenarioConfig,
 ) -> RunSummary {
-    let event = || {
-        Some(Event {
-            start_s: cfg.observation_ends_s()?,
-            stop_window_s: cfg.stop_window_s()?,
-            max_stop_travel_mm: cfg.max_stop_travel_mm()?,
-        })
-    };
-    summarize(steps, total_wall_time_ms, &cfg.gate, event().as_ref())
+    summarize(steps, total_wall_time_ms, &cfg.gate, cfg.stop_event())
 }
 
+/// `event`: [`ScenarioConfig::stop_event`].
 fn summarize(
     steps: &[StepRecord],
     total_wall_time_ms: f64,
     gate: &AcceptanceGate,
-    event: Option<&Event>,
+    event: Option<Result<StopEvent, &'static str>>,
 ) -> RunSummary {
+    let not_judged = event.and_then(Result::err);
+    let event = event.and_then(Result::ok);
     let total_steps = steps.len();
     let total_sim_time_s = steps.last().map_or(0.0, |s| s.sim_time_s);
 
@@ -507,20 +498,23 @@ fn summarize(
         .iter()
         .find(|s| s.command.status == ControllerStatus::Stopped);
     let before_event = |error: fn(&TaskError) -> Option<f64>| {
-        let start_s = event?.start_s;
+        let start_s = event?.lost_s;
         let window = start_s - BEFORE_EVENT_S - TIME_EPS_S..start_s - TIME_EPS_S;
         let errors: Vec<f64> = steps
             .iter()
             .filter(|s| window.contains(&s.sim_time_s))
             .filter_map(|s| error(&s.error))
             .collect();
-        measured_rms(&errors)
+        // One or two samples can be right by luck.
+        (errors.len() >= MIN_SAMPLES_BEFORE_EVENT)
+            .then(|| measured_rms(&errors))
+            .flatten()
     };
     let cross_track_before_event_mm = before_event(|e| e.cross_track_mm);
     let yaw_before_event_deg = before_event(|e| e.yaw_deg);
     let stop_travel_mm = event.and(stop).zip(event).map(|(_, event)| {
         let tool = |s: &StepRecord| s.true_world_se3_tcp.translation.vector;
-        let after = steps.partition_point(|s| s.sim_time_s < event.start_s - TIME_EPS_S);
+        let after = steps.partition_point(|s| s.sim_time_s < event.lost_s - TIME_EPS_S);
         let moved = steps[after..]
             .windows(2)
             .map(|w| (tool(&w[1]) - tool(&w[0])).norm());
@@ -559,18 +553,20 @@ fn summarize(
         (
             "cross_track_before_event_mm",
             cross_track_before_event_mm,
-            gate.max_cross_track_before_event_mm,
+            gate.max_cross_track_before_event_mm
+                .filter(|_| not_judged.is_none()),
         ),
         (
             "yaw_before_event_deg",
             yaw_before_event_deg,
-            gate.max_yaw_before_event_deg,
+            gate.max_yaw_before_event_deg
+                .filter(|_| not_judged.is_none()),
         ),
         (
             "stop_travel_mm",
             stop_travel_mm,
             // Without a stop there is no way to its end, and the missing stop fails the run.
-            stop.and(event).map(|e| e.max_stop_travel_mm),
+            stop.and(event).and_then(|e| e.max_travel_mm),
         ),
     ] {
         match (value, max) {
@@ -660,6 +656,7 @@ fn summarize(
         cross_track_before_event_mm,
         yaw_before_event_deg,
         stop_travel_mm,
+        stop_not_judged: not_judged.map(str::to_owned),
         tool_miss_if_goal_from_part_mm: None,
         tool_miss_if_goal_from_part_deg: None,
         settling_time_s,
@@ -715,7 +712,7 @@ fn summarize(
 fn stop_failure(
     stop: Option<&StepRecord>,
     expected: Option<StopCause>,
-    event: Option<&Event>,
+    event: Option<StopEvent>,
 ) -> Option<String> {
     let window = event.map(|e| e.stop_window_s);
     let in_window = |t: f64| window.is_none_or(|[a, b]| t > a - TIME_EPS_S && t < b + TIME_EPS_S);
@@ -1241,9 +1238,9 @@ mod tests {
     }
 
     /// A run of 2 s that loses the view at 0.8 s, `cross_track_mm(t)` beside its path, and stops
-    /// at `stop_s`. The tool moves at the commanded 40 mm/s until 0.9 s.
+    /// at `stop_s`. The tool moves at the commanded 40 mm/s until 0.84 s.
     fn run_with_event(stop_s: f64, cross_track_mm: fn(f64) -> f64) -> RunSummary {
-        run_that_moves_until(0.9, stop_s, cross_track_mm)
+        run_that_moves_until(0.84, stop_s, cross_track_mm)
     }
 
     fn run_that_moves_until(
@@ -1252,7 +1249,7 @@ mod tests {
         cross_track_mm: fn(f64) -> f64,
     ) -> RunSummary {
         let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
-        assert_eq!(cfg.observation_ends_s(), Some(0.8));
+        assert_eq!(cfg.stop_event().unwrap().unwrap().lost_s, 0.8);
         let mut steps = tracking_steps(200);
         for (i, s) in steps.iter_mut().enumerate() {
             let t = i as f64 * 0.01;
@@ -1267,23 +1264,25 @@ mod tests {
         summarize_scenario(&steps, 1.0, &cfg)
     }
 
-    /// The stop may come from 0.50 s after the loss (dropout limit) until 0.25 s (age limit) and
-    /// one step later.
+    /// The first covered image is taken at 0.80 s and arrives 15 ms later, so the monitor counts
+    /// its 0.50 s from the step at 0.82 s. A monitor with a dropout limit of 0.55 s is too late.
     #[test]
     fn a_stop_has_to_follow_the_event_in_time() {
         for (stop_s, passes) in [
             (0.79, false),
-            (1.29, false),
-            (1.30, true),
-            (1.56, true),
-            (1.57, false),
+            (1.31, false),
+            (1.32, true),
+            (1.33, true),
+            (1.34, false),
+            (1.37, false),
+            (1.52, false),
         ] {
             let s = run_with_event(stop_s, |_| 0.0);
             assert_eq!(s.success, passes, "{stop_s}: {:?}", s.failure_reasons);
             if !passes {
                 let reason = &s.failure_reasons[0];
                 assert!(reason.contains(&format!("at {stop_s:.2} s")), "{reason}");
-                assert!(reason.contains("at 1.30 to 1.56 s"), "{reason}");
+                assert!(reason.contains("at 1.32 to 1.33 s"), "{reason}");
             }
         }
     }
@@ -1292,46 +1291,67 @@ mod tests {
     #[test]
     fn the_path_before_the_event_has_to_be_right() {
         let error = |f: fn(f64) -> f64| {
-            let s = run_with_event(1.4, f);
+            let s = run_with_event(1.32, f);
             (s.cross_track_before_event_mm.unwrap(), s.success)
         };
         assert_eq!(error(|t| if t < 0.495 { 9.0 } else { 0.5 }), (0.5, true));
         assert_eq!(error(|t| if t < 0.795 { 0.5 } else { 9.0 }), (0.5, true));
         let (rms, passes) = error(|t| if t < 0.645 { 0.0 } else { 2.0 });
         assert!((rms - 2.0_f64.sqrt()).abs() < 1e-9 && !passes, "{rms}");
-        let s = run_with_event(1.4, |_| 2.0);
+        let s = run_with_event(1.32, |_| 2.0);
         assert!(s.failure_reasons[0].contains("cross_track_before_event_mm 2.000 > gate 1.000"));
     }
 
     #[test]
     fn the_way_after_the_event_is_measured_until_standstill() {
-        let travel = run_with_event(1.4, |_| 0.0).stop_travel_mm.unwrap();
-        assert!((travel - 4.0).abs() < 1e-9, "{travel}");
+        let travel = run_with_event(1.32, |_| 0.0).stop_travel_mm.unwrap();
+        assert!((travel - 1.6).abs() < 1e-9, "{travel}");
         assert_eq!(run_with_event(9.0, |_| 0.0).stop_travel_mm, None);
         let no_event = summarize_run(&tracking_steps(5), 1.0, &AcceptanceGate::NONE);
         assert_eq!(no_event.stop_travel_mm, None);
         assert_eq!(no_event.cross_track_before_event_mm, None);
     }
 
-    /// The robot may act on its last frame for 0.25 s, 10 mm at 40 mm/s. One that moves on until
-    /// it stops fails, even though it stops in time and for the right reason.
+    /// The robot learns of the loss after 0.02 s, brakes from the next step on and needs at most
+    /// 0.89 mm for it: 2.09 mm at 40 mm/s. One that reacts later fails, even though it stops in
+    /// time and for the right reason.
     #[test]
     fn a_tool_that_keeps_moving_without_a_view_fails() {
         for (still_s, travel_mm, passes) in [
             (0.8, 0.0, true),
-            (1.04, 9.6, true),
-            (1.06, 10.4, false),
-            (1.4, 24.0, false),
+            (0.85, 2.0, true),
+            (0.86, 2.4, false),
+            (1.0, 8.0, false),
+            (1.32, 20.8, false),
         ] {
-            let s = run_that_moves_until(still_s, 1.4, |_| 0.0);
+            let s = run_that_moves_until(still_s, 1.32, |_| 0.0);
             let travel = s.stop_travel_mm.unwrap();
             assert!((travel - travel_mm).abs() < 1e-9, "{still_s} s: {travel}");
             assert_eq!(s.success, passes, "{still_s} s: {:?}", s.failure_reasons);
             if !passes {
-                let expected = format!("stop_travel_mm {travel_mm:.3} > gate 10.000");
+                let expected = format!("stop_travel_mm {travel_mm:.3} > gate 2.089");
                 assert_eq!(s.failure_reasons, [expected]);
             }
         }
+    }
+
+    /// An error is judged from five steps on.
+    #[test]
+    fn a_path_of_a_few_steps_before_the_event_is_not_measured() {
+        let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
+        let mut steps = tracking_steps(200);
+        for (i, s) in steps.iter_mut().enumerate() {
+            s.sim_time_s = 0.8 + (i as f64 - 4.0) * 0.01;
+        }
+        let measured = |steps: &[StepRecord]| {
+            let s = summarize_scenario(steps, 1.0, &cfg);
+            assert!(!s.success);
+            s.cross_track_before_event_mm.is_some()
+        };
+        assert!(!measured(&steps));
+        steps.insert(0, steps[0].clone());
+        steps[0].sim_time_s = 0.75;
+        assert!(measured(&steps));
     }
 
     /// A run that has to stop is not judged by a height that it had no time to reach. Every other

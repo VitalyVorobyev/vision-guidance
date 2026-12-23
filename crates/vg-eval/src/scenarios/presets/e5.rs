@@ -20,6 +20,7 @@ const fn seam_gate(cross_track_mm: f64, angle_deg: f64, standoff_mm: f64) -> Acc
         max_final_standoff_mm: None,
         max_height_approach_frac: None,
         expect_stopped: None,
+        view_lost_from_start: false,
         max_cross_track_before_event_mm: None,
         max_yaw_before_event_deg: None,
         min_progress_frac: Some(0.4),
@@ -29,9 +30,10 @@ const fn seam_gate(cross_track_mm: f64, angle_deg: f64, standoff_mm: f64) -> Acc
     }
 }
 
-/// A gate that only requires the controller to stop because it sees nothing.
+/// A gate that only requires the controller to stop because it sees nothing from the start.
 const STOP_GATE: AcceptanceGate = AcceptanceGate {
     expect_stopped: Some(StopCause::ObservationLost),
+    view_lost_from_start: true,
     ..AcceptanceGate::NONE
 };
 

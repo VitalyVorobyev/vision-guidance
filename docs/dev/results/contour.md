@@ -292,7 +292,7 @@ The RMS of this one run is 9 % larger, but the two runs follow different edges. 
 
 The two presets that lose the view on the way limited no error of the tool: `e0_lost_observation_stop` and `e4_occlusion_hold_stop` passed with the tool anywhere, as long as it stopped. A stop for any reason and at any time passed too.
 
-**The path.** The RMS of the true error of the tool over the last 0.3 s before the event is limited. The event is the time at which the scenario drops the frames or covers the view, not the time of the stop. Every control step counts, with or without a usable measurement. One sample could be right by luck, and the limits of the sister presets are RMS limits too. Each preset has the limits of its sister, the same task without the event:
+**The path.** The RMS of the true error of the tool over the last 0.3 s before the event is limited. The event is the first camera frame that the scenario drops or covers, not the time of the stop. Every control step counts, with or without a usable measurement. One sample could be right by luck, and the limits of the sister presets are RMS limits too. Each preset has the limits of its sister, the same task without the event:
 
 | Preset | Cross-track | Yaw | Limits of |
 |---|---:|---:|---|
@@ -301,7 +301,26 @@ The two presets that lose the view on the way limited no error of the tool: `e0_
 
 **Known before the limits were set:** `e4_photometric_metallic_glare` has a cross-track RMS of 2.92 mm, `e5_cross_sensor_calib_watchdog` a stand-off error of 4.4 mm, and in the ABB cell three E4 presets that limit no error, `e4_occlusion_hold_stop` among them, are 25 to 27 mm off and `e0_lost_observation_stop` 59 mm. The whole-run RMS of the two presets in the built-in cell is in the tables above. The values before the event had not been read.
 
-**The stop.** The gate names the reason, and the stop has to come between 0.50 s and 0.76 s after the event: the dropout limit (0.50 s) at the earliest, plus the age at which the last frame becomes unusable (0.25 s) and one step at the latest. A delay filter adds its prediction time. A stop at another time or for another reason fails, and the report names both.
+Fewer than five control steps before the event are not judged but count as not measured. The start pose of `e0_lost_observation_stop` lies on the line, so a robot that stands still has no error either. This preset therefore also needs a progress of 20 %: at 45 mm/s the tool covers 36 mm of the 160 mm line until 0.8 s, a share of 0.225, and a tenth of that is left for the start.
+
+**The stop.** The gate names the reason, and the stop has to come at the right time. The time follows from the camera frames of the scenario:
+
+- The event is the exposure of the first frame without a view. Gaps with no frame between them are one gap, and a gap between two frames is none.
+- The robot holds when the lost frame arrives, or when its last good frame is older than `max_stale_s` if that is earlier. With the delay filter it holds when the last good frame is older than the longer one of `max_predict_s` and `max_stale_s`.
+- It stops `max_dropout_s` after the start of the hold. One control step is added for rounding, and the jitter of the delay widens the window.
+- A gap that the robot survives is not the event. The first gap that it cannot survive is.
+- The settings are those of the controller that runs.
+
+| Preset | Event | First lost frame arrives | Stop allowed | Stop |
+|---|---:|---:|---:|---:|
+| `e0_lost_observation_stop` | 0.80 s | 0.80 s | 1.30 to 1.31 s | 1.30 s |
+| `e4_occlusion_hold_stop` | 0.80 s | 0.82 s | 1.32 to 1.33 s | 1.32 s |
+
+In `e4_photometric_metallic_glare` and `e5_grazing_ray_guard` the scene hides the edge from the first frame on (`view_lost_from_start`), so the event is at 0 s and the stop has to come at 0.50 to 0.51 s. Both stop at 0.50 s. A robot that follows a false edge for some time and then stops fails.
+
+Some scenarios of a user do not determine the time: random losses, a camera with a wrong clock, frames that arrive too late, or a controller with rules of its own for a lost view. Then only the reason of the stop is judged. The success criteria and the summary (`stop_not_judged`) say why.
+
+The rules were checked in more than 250 runs with random camera rates (3 to 60 images/s), delays, limits, speeds and accelerations. Every run passes, and every run of a robot whose dropout limit is three control steps too long fails.
 
 **What the runs give** (built-in cell, one run each):
 
@@ -314,7 +333,11 @@ Both pass, and also in the ABB cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). 
 
 The named reason also showed that one condition was met for the wrong reason: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
 
-**The way after the event** (limit set after the values above were seen). The tool may move at most the commanded speed times the time for which the controller may act on its last frame, 0.25 s: 11.25 mm at the 45 mm/s of `e0_lost_observation_stop`, 10.0 mm at the 40 mm/s of `e4_occlusion_hold_stop`. A delay filter adds its prediction time. The limit follows from the safety settings, not from the values. It is 15 to 18 times larger than they are, so it catches only a robot that keeps moving on old frames.
+**The way after the event** (limit set after the values above were seen). The tool may move at the commanded speed until the robot can know of the loss, and then for one control step and the delay of the actuator. The braking distance $v^2/2a$ is added. The deceleration $a$ is 1.5 m/s² times the acceleration scale of the actuator: the joint limit of 5 rad/s² at a distance of 0.3 m from the axis. The limits are 1.6 mm for `e0_lost_observation_stop` and 2.1 mm for `e4_occlusion_hold_stop`. A robot that reacts 0.2 s late moves about 9 mm and fails. A part that moves and a set-point law have no limit.
+
+With the delay filter, one case moves the robot longer: when the camera period is longer than `max_stale_s`, the robot holds because its frame is too old, and moves again when the next frame is reported as lost, until the filter gives up. The limit allows this, because the controller works that way. No preset does it.
+
+**No decision changed.** For every preset the hash of the motion without the new field `stop_cause` is the hash from before. This shows it for the presets and nothing more.
 
 **No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog` and `g8_static_guide_joint_error`.
 

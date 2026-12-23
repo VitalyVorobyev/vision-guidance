@@ -145,6 +145,7 @@ pub(crate) fn photometric_metallic_glare() -> ScenarioConfig {
         // can show is that the controller stops instead of following a false edge.
         gate: AcceptanceGate {
             expect_stopped: Some(StopCause::ObservationLost),
+            view_lost_from_start: true,
             ..AcceptanceGate::NONE
         },
         ..eye_in_hand_contour_follow()

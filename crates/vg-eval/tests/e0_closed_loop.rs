@@ -141,6 +141,16 @@ fn e0_dropout_triggers_hold_and_prolonged_loss_latches_stop() {
     assert!(last.command.joint_vel_rad_s.iter().all(|&v| v == 0.0));
 }
 
+/// The start pose lies on the line, so a robot that stands still has no error either.
+#[test]
+fn a_robot_that_stands_still_does_not_pass_as_one_that_lost_the_line() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E0LostObservationStop);
+    cfg.contour.nominal_speed_m_s = 0.0001;
+    let summary = run_scenario(&cfg).unwrap().summary;
+    assert!(!summary.success);
+    assert!(summary.failure_reasons[0].starts_with("final_progress_frac"));
+}
+
 /// A correct stop does not make up for a tool that was beside its path before the frames were lost.
 #[test]
 fn a_stop_after_a_wrong_path_fails() {

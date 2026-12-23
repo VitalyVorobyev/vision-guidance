@@ -2502,6 +2502,7 @@ pub fn build_closed_loop_config_for_l1_scene(
         max_final_standoff_mm: None,
         max_height_approach_frac: None,
         expect_stopped: None,
+        view_lost_from_start: false,
         max_cross_track_before_event_mm: None,
         max_yaw_before_event_deg: None,
         min_progress_frac: None,

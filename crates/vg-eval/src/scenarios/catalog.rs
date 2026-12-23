@@ -408,13 +408,18 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         RunnerKind::Analytical => cfg.controller.guidance_law().is_some(),
         RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
     };
-    if let Some([from_s, to_s]) = cfg.stop_window_s() {
-        out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
-    }
-    if let Some(v) = cfg.max_stop_travel_mm() {
-        out.push(format!(
-            "The tool moves at most {v:.2} mm after the observation is lost"
-        ));
+    match cfg.stop_event() {
+        None => {}
+        Some(Err(why)) => out.push(why.to_owned()),
+        Some(Ok(event)) => {
+            let [from_s, to_s] = event.stop_window_s;
+            out.push(format!("The stop comes at {from_s:.2} to {to_s:.2} s"));
+            if let Some(v) = event.max_travel_mm {
+                out.push(format!(
+                    "The tool moves at most {v:.1} mm after the first image without a view"
+                ));
+            }
+        }
     }
     if goal_is_a_camera_pose {
         out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
