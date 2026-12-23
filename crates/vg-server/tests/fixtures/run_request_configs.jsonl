@@ -417,8 +417,8 @@
 {"fnv":"9c08df7b4a6d2c05","req":{"guidance_law":"pbvs","part_tilt_deg":[50.0,0.0],"scenario":"e4_specular_glare"}}
 {"fnv":"66ff4982de9a1471","req":{"fov_governor":true,"part_elevation_mm":500.0,"scenario":"e4_specular_glare"}}
 {"fnv":"d7723db4c567e05e","req":{"scenario":"e4_servo_lag_burst_loss"}}
-{"fnv":"26ba0803abe44720","req":{"delay_ms":35.0,"scenario":"e4_servo_lag_burst_loss","seed":7}}
-{"fnv":"bf697b407d5b0168","req":{"delay_ms":-5.0,"scenario":"e4_servo_lag_burst_loss"}}
+{"fnv":"7c3632b7972d4bba","req":{"delay_ms":35.0,"scenario":"e4_servo_lag_burst_loss","seed":7}}
+{"fnv":"5fbe0e6f8aba6d92","req":{"delay_ms":-5.0,"scenario":"e4_servo_lag_burst_loss"}}
 {"fnv":"b3c05e22701eb525","req":{"disturbance_mm":3.0,"disturbance_yaw_deg":1.0,"scenario":"e4_servo_lag_burst_loss"}}
 {"fnv":"45c508ab9e16a696","req":{"disturbance_yaw_deg":2.0,"scenario":"e4_servo_lag_burst_loss"}}
 {"fnv":"6bd19bf976e9fca6","req":{"disturbance_mm":0.0,"scenario":"e4_servo_lag_burst_loss"}}

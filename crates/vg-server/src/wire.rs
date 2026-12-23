@@ -36,7 +36,7 @@ pub struct RunRequest {
     pub disturbance_mm: Option<f64>,
     /// Optional mid-run yaw step shift (deg).
     pub disturbance_yaw_deg: Option<f64>,
-    /// Optional observation delay override (ms).
+    /// Optional observation delay (ms), in place of the latency of the scenario.
     pub delay_ms: Option<f64>,
     /// Optional dropout window toggle.
     pub dropout_enabled: Option<bool>,
