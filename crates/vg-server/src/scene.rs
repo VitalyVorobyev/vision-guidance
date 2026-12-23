@@ -430,6 +430,7 @@ pub(crate) fn build_preview_scene(
     workpieces: &WorkpieceLibrary,
 ) -> Result<PreviewSceneResponse, ApiError> {
     let cell_notes = cell_notes(cell, cfg);
+    let panel_place = vg_eval::panel_place(cell, cfg);
     let cell = vg_eval::scenario_workcell(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
     let stereo_rig = stereo_rig_wire(&cell, cfg.stereo_rig);
     let true_cal = cell.true_calibration().inner();
@@ -582,6 +583,7 @@ pub(crate) fn build_preview_scene(
         image_height: true_cal.eye_in_hand.resolution[1],
         ik_warning: initial.ik_warning,
         cell_notes,
+        panel_place,
         stereo_rig,
     })
 }

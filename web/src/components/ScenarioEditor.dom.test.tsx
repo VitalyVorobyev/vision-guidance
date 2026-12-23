@@ -272,6 +272,32 @@ describe("the badge and the actions follow the text on screen", () => {
   });
 });
 
+describe("a laser panel from another cell", () => {
+  const place = { origin_world_m: [0.4, 0.1, 0.05] as [number, number, number], yaw_deg: 30 };
+  const away = { ...accepted, cell: { id: { name: "high table", content_hash: "1" } }, panel_place: place } as PreviewSceneResponse;
+
+  it("is named beside its place in the world, and one button puts it on the table of the cell", async () => {
+    await openEditor(laser, "scene");
+    await act(async () => useEditorStore.setState({ preview: accepted }));
+    expect(page.textContent).toContain("X 500.0, Y 0.0, Z 15.0 mm, yaw 0.0°");
+    expect(page.textContent).not.toContain("not at its place");
+
+    await act(async () => useEditorStore.setState({ preview: away }));
+    expect(page.textContent).toContain("In the cell high table its place is X 400.0, Y 100.0, Z 50.0 mm, yaw 30.0°.");
+    await act(async () => useEditorStore.setState({ check: { state: "checking" } }));
+    expect(button("Put the panel on this table").disabled, "the preview may be of another cell").toBe(true);
+    await act(async () => useEditorStore.setState({ check: { state: "valid" } }));
+
+    await act(async () => button("Put the panel on this table").click());
+    expect(useEditorStore.getState().draft).toEqual({ ...laser, surface_3d: { ...laser.surface_3d, ...place } });
+    expect(page.querySelector('p[role="status"]')!.textContent).toContain(
+      "moved from X 500.0, Y 0.0, Z 15.0 mm, yaw 0.0° to its place",
+    );
+    expect(page.textContent).toContain("X 400.0, Y 100.0, Z 50.0 mm, yaw 30.0°");
+    expect(page.textContent).not.toContain("not at its place");
+  });
+});
+
 describe("a configuration the server refused", () => {
   it("cannot be run, and the scene shown is marked as the last accepted one", async () => {
     await openEditor(planar);

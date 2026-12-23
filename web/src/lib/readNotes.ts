@@ -15,6 +15,7 @@ const LEFT_OUT_WHEN_EMPTY = new Set([
   "lit_lens_psf",
   "detect_hidden_lines",
   "distractor_styles",
+  "yaw_deg",
 ]);
 
 /** Former names of fields, which the server still accepts and answers with the new ones. */

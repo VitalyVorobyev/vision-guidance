@@ -6,7 +6,7 @@ use vg_control::GuidanceLawKind;
 use vg_core::{CellId, ExperimentLog, OverlaySnapshot2D, StereoRigMode};
 use vg_core::{ObjectModel, WorkpieceRef};
 use vg_eval::{
-    CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PoseReachMetrics,
+    CellNotes, ComparisonReport, ControllerMode, ObjectFollowReport, PanelPlace, PoseReachMetrics,
     PoseReachReport, PoseTolerance, ScenarioConfig, ScenarioEvent, ScenarioOverrides, ShapePreset,
 };
 use vg_sim::PlatformSpec;
@@ -698,6 +698,10 @@ pub struct PreviewSceneResponse {
     pub ik_warning: Option<String>,
     /// What the user should know about a run in this cell, as [`RunResponse::cell_notes`].
     pub cell_notes: CellNotes,
+    /// The place of the scenario's laser panel on this cell's table, when `surface_3d` puts it
+    /// elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel_place: Option<PanelPlace>,
     /// Active stereo rig extrinsics and baseline geometry (`F22`).
     pub stereo_rig: StereoRigWire,
 }

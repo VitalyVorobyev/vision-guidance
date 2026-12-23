@@ -475,6 +475,52 @@ async fn a_scenario_that_does_not_fit_the_cell_is_refused_with_the_field() {
     .await;
 }
 
+/// An exported laser scenario states its panel in the world. In a cell with another table the
+/// preview and the run say how far off it is, and the preview names its place there.
+#[tokio::test]
+async fn a_panel_from_another_cell_is_named_and_can_be_put_in_its_place() {
+    let scratch = Scratch::new("panel");
+    scratch.cell("other table", |c| {
+        let pose = &mut c["scene"]["frames"][0]["parent_se3_self"];
+        let z = pose["translation"][2].as_f64().unwrap();
+        pose["translation"][2] = json!(z + 0.02);
+        let half = 15_f64.to_radians();
+        pose["rotation"] = json!([0.0, 0.0, half.sin(), half.cos()]);
+    });
+    let app = scratch.app();
+    let id = id_of(&app, "other table").await;
+    let mut config = ok(&app, "/api/scenarios/e5_tilted_plane_laser/config", None).await;
+    config["duration_s"] = json!(0.2);
+    let ask = async |uri: &str, config: &Value| {
+        let body = json!({ "config": config, "cell": id });
+        ok(&app, uri, Some(body)).await
+    };
+
+    let preview = ask("/api/preview-scene", &config).await;
+    let run = ask("/api/run-config", &config).await;
+    let said = preview["cell_notes"]["mismatch"].as_array().unwrap();
+    assert_eq!(said.len(), 1, "{said:?}");
+    for part in ["surface_3d", "20.0 mm in height", "30.0 deg"] {
+        assert!(said[0].as_str().unwrap().contains(part), "{part}: {said:?}");
+    }
+    assert_eq!(
+        run["cell_notes"]["mismatch"],
+        preview["cell_notes"]["mismatch"]
+    );
+
+    let place = &preview["panel_place"];
+    assert!(
+        (place["yaw_deg"].as_f64().unwrap() - 30.0).abs() < 1e-9,
+        "{place}"
+    );
+    for field in ["origin_world_m", "yaw_deg"] {
+        config["surface_3d"][field] = place[field].clone();
+    }
+    let preview = ask("/api/preview-scene", &config).await;
+    assert_eq!(preview["cell_notes"]["mismatch"], json!([]));
+    assert_eq!(preview["panel_place"], Value::Null);
+}
+
 #[tokio::test]
 async fn no_request_reaches_a_file_outside_the_folder() {
     let scratch = Scratch::new("reach");

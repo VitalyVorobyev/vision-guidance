@@ -5,7 +5,7 @@ use nalgebra::{Point3, Vector3};
 use serde::Serialize;
 use vg_control::GuidanceLawKind;
 use vg_core::{FidelityTier, StereoRigMode, m_to_mm};
-use vg_sim::{Cell, CellDeviations, Shading, SimError, Workcell};
+use vg_sim::{Cell, CellDeviations, Shading, SimError, Surface3D, Workcell};
 
 use crate::image_runner::external_render_config;
 use crate::laser_runner::surface_for_scenario;
@@ -366,13 +366,62 @@ pub fn camera_mount_notes(cell: &Cell) -> Vec<String> {
         .collect()
 }
 
+/// Where a laser panel stands, as `surface_3d` states it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PanelPlace {
+    /// `surface_3d.origin_world_m` (m).
+    pub origin_world_m: [f64; 3],
+    /// `surface_3d.yaw_deg` (deg).
+    pub yaw_deg: f64,
+}
+
+impl PanelPlace {
+    fn of(panel: &Surface3D) -> Self {
+        Self {
+            origin_world_m: panel.origin_world_m(),
+            yaw_deg: panel.yaw_deg(),
+        }
+    }
+}
+
+/// The panel of `cfg.surface_3d` and the one that the scenario itself puts on the table of
+/// `cell`, when they stand at different places.
+fn panels_apart(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelsApart> {
+    let panel = cfg.surface_3d.as_ref()?;
+    // A cell that cannot run has no calibration; the run itself reports that.
+    let table = cell.assumed_calibration().ok()?.world_se3_table;
+    let mut preset = cfg.clone();
+    preset.surface_3d = None;
+    let own = surface_for_scenario(&preset, &table);
+    let (here, there) = (own.world_se3_origin(), panel.world_se3_origin());
+    let by_mm = (there.translation.vector - here.translation.vector).map(m_to_mm);
+    let turn_deg = there.rotation.angle_to(&here.rotation).to_degrees();
+    (by_mm.norm() > 1e-6 || turn_deg > 1e-6).then(|| PanelsApart {
+        place: PanelPlace::of(&own),
+        by_mm,
+        turn_deg,
+    })
+}
+
+struct PanelsApart {
+    /// The scenario's own.
+    place: PanelPlace,
+    /// From there to the panel of the configuration, in the world.
+    by_mm: Vector3<f64>,
+    turn_deg: f64,
+}
+
+/// The place of the scenario's laser panel on the table of `cell`; `None` when `cfg.surface_3d`
+/// is there already or states no panel.
+#[must_use]
+pub fn panel_place(cell: &Cell, cfg: &ScenarioConfig) -> Option<PanelPlace> {
+    panels_apart(cell, cfg).map(|p| p.place)
+}
+
 /// What a user should know about a run of `cfg` in `cell`.
 #[must_use]
 pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
     let mut notes = CellNotes::default();
-    // A cell that cannot run has no calibration; the run itself reports that.
-    let table = cell.assumed_calibration().ok().map(|c| c.world_se3_table);
-
     let (given, joints) = (cfg.actuator.joint_bias_rad.len(), cell.robot().dof());
     if given > 0 && given != joints {
         let effect = if given > joints {
@@ -384,23 +433,18 @@ pub fn cell_notes(cell: &Cell, cfg: &ScenarioConfig) -> CellNotes {
             "actuator.joint_bias_rad has {given} values for {joints} joints, {effect}"
         ));
     }
-    if let (Some(panel), Some(table)) = (&cfg.surface_3d, table) {
-        let mut preset = cfg.clone();
-        preset.surface_3d = None;
-        let here = surface_for_scenario(&preset, &table).world_se3_origin();
-        let there = panel.world_se3_origin();
-        let by = (there.translation.vector - here.translation.vector).map(m_to_mm);
-        let turn_deg = there.rotation.angle_to(&here.rotation).to_degrees();
-        if by.norm() > 1e-6 || turn_deg > 1e-6 {
-            notes.mismatch.push(format!(
-                "surface_3d puts the panel {:.1} mm from its place on this cell's table \
-                 ({:.1} mm in height) and turns it by {turn_deg:.1} deg. It is stated in the \
-                 world frame; loading the scenario again in the Editor, or \
-                 `export-config --cell`, writes it for this cell",
-                by.norm(),
-                by.z
-            ));
-        }
+    if let Some(PanelsApart {
+        by_mm, turn_deg, ..
+    }) = panels_apart(cell, cfg)
+    {
+        notes.mismatch.push(format!(
+            "surface_3d puts the panel {:.1} mm from its place on this cell's table \
+             ({:.1} mm in height) and turns it by {turn_deg:.1} deg. It is stated in the \
+             world frame. The Scene section of the Editor can put it in its place, and \
+             `export-config --cell` writes the scenario for this cell",
+            by_mm.norm(),
+            by_mm.z
+        ));
         if turn_deg > 90.0 && cfg.laser.sensor_mode == LaserSensorMode::OverheadGuided {
             notes.mismatch.push(format!(
                 "the overhead view takes the table's +X as the direction of travel, and the panel \
