@@ -8,8 +8,13 @@ pub struct CellId {
     /// File name of the cell without its extension.
     pub name: String,
     /// Hash of the cell file, the robot's manifest and its URDF ([`fnv1a64`]), 16 hexadecimal
-    /// digits. It does not depend on the name of the file or on white space and field order in
-    /// the two JSON files. It is no protection against a file that was changed on purpose.
+    /// digits. Names and places of the files, white space, line ends, comments of the URDF, the
+    /// order of JSON fields and the way a number is written do not count.
+    ///
+    /// Some files that behave the same still differ: in a description or another name for an
+    /// item, in the order of a list or of XML elements and attributes, in an optional field that
+    /// is left out or written with its default. The link meshes are not part of the hash. It is
+    /// no protection against a file that was changed on purpose.
     pub content_hash: String,
 }
 

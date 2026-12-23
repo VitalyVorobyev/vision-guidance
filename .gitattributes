@@ -1,0 +1,2 @@
+# The hash of a cell reads the URDF text; it must be the same in every checkout.
+*.urdf text eol=lf
