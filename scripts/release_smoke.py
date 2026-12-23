@@ -34,6 +34,8 @@ RUNS = {
     "e6_prior_guided_acquisition_scaled": "assets/priors/e6_variant_prior.json",
     "g7_clutter_learned": "assets/proposals/g7_clutter_learned.json",
 }
+# The run in every further cell.
+CELL_RUN = "e4_eye_in_hand_contour_follow"
 WORKPIECES = ["dome_fixture", "bead_snowflake", "turned_housing"]
 
 
@@ -147,6 +149,14 @@ def check_server(server: Server, version: str, files: set[str]) -> None:
     packed = {Path(f).stem for f in files if f.startswith("assets/cells/")}
     problems = [f"{c['name']}: {p}" for c in cells for p in c["problems"]]
     check(packed and ready == packed, f"cells to choose from: {sorted(ready)} {problems or ''}")
+
+    for cell in cells:
+        if cell["built_in"] or cell["state"] != "ready":
+            continue
+        run = server.json("/api/run", {"scenario": CELL_RUN, "cell": cell["id"]})
+        steps = len(run["log"]["steps"])
+        named = run["log"]["cell"] == cell["id"]
+        check(named and steps > 100, f"run {CELL_RUN} in {cell['name']}: {steps} steps")
 
     for slug in WORKPIECES:
         if f"assets/workpieces/{slug}/{slug}.glb" not in files:

@@ -154,7 +154,8 @@ def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
     """The files of every robot that a tracked cell of `assets/cells` names: manifest, URDF,
     licence and meshes.
 
-    The licence text `notice` must name the folder of each robot. The robot of the built-in cell
+    The licence text `notice` must name the folder of each robot. Only the robot of the built-in
+    cell is in git; `scripts/fetch_robot.py` copies the others from etendue. The robot of the built-in cell
     needs all its meshes, which are built and not in git. Of another robot only the meshes in
     git are packed; without them the Studio draws a simplified arm.
     """
@@ -169,8 +170,11 @@ def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
         robot = json.loads(manifest.read_text("utf-8"))
         needed = [manifest, Path(os.path.normpath(folder / robot["urdf"])), folder / "LICENSE"]
         for file in needed:
-            if file not in tracked:
-                raise ReleaseError(f"{file.relative_to(root).as_posix()} is not in git")
+            if not file.is_file():
+                raise ReleaseError(
+                    f"{file.relative_to(root).as_posix()} is missing; "
+                    f"run scripts/fetch_robot.py {folder.name}"
+                )
         meshes = [folder / visual["mesh"] for visual in robot["visuals"]]
         if cell.name == BUILT_IN_CELL:
             for mesh in meshes:
