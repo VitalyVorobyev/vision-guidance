@@ -10,7 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
-- **Any robot in a cell file (`F54`, step 2).** `vg-cli run <scenario> --cell <file>` runs a scenario in another cell: robot, home position, arm capsules, pedestal, tool link and names come from the file. A run says which values of the file it does not use, and refuses a start pose outside the joint limits. `export-config` takes `--cell`. Only the UR5e has been measured so far, and the Studio draws the built-in cell only.
+- **Any robot in a cell file (`F54`, step 2).** `vg-cli run <scenario> --cell <file>` runs a scenario in another cell: robot, home position, arm capsules, pedestal, tool link and names come from the file. A run says which values of the file it does not use, and refuses a start pose at or beyond a joint limit. `export-config` takes `--cell`. Only the UR5e has been measured so far, and the Studio draws the built-in cell only.
 - **Run logs name their cell** and a hash of its content. The hash does not depend on folder, layout or number format. Older logs still open.
 - **`vg-sim` and `vg-eval` API (breaking):** the runners take a `Cell` first; `Workcell::new*` and the UR5e constants are removed.
 - **Unused code removed (`C37`):** the `/diagnose` route of the ML sidecar, `scripts/rsi_loop.py`, and `render_laser_stripe_image` and `true_groove_area_mm2` in `vg-sim`.
