@@ -272,8 +272,8 @@ Paired, position estimate RMS: `photometric` lower than lit in 12/12 (p = 0.0005
 
 Paired, position estimate RMS: `photometric` lower than lit in 12/12 (p = 0.0005, +0.046 mm [+0.043, +0.048]); `lit_lens_psf` lower than lit in 12/12 (+0.017 mm [+0.015, +0.020]) and higher than photometric in 12/12 (−0.028 mm [−0.032, −0.025]); the noise arm against lit 6/12 (p = 1.0). Rotation: `lit_lens_psf` and `photometric` higher than lit in 12/12. Follow error of `photometric` against lit: 9/12 (p = 0.146), no difference shown.
 
-- **Every ranking above holds. The share of the lens blur is smaller:** it accounts for 0.017 of the 0.046 mm position gap, about a third and not half. The rest (0.028 mm) stays unexplained.
-- **Not from the scoring:** the first run of this table, on 2026-12-22, gave `lit_lens_psf` 0.137 mm / 0.093° and `photometric` 0.113 mm; `lit` had the same errors. Between the two runs the light physics was corrected and the exposure began to follow the lens's focus setting ([rendering-and-replay.md](rendering-and-replay.md)).
+- **Every ranking above holds. The share of the lens blur is smaller:** it accounts for 0.017 of the 0.046 mm position gap, about a third and not half. The blur model changed between the two runs (next point), so this is not a better measurement of the same thing. The rest (0.028 mm) stays unexplained.
+- **Not from the scoring:** the first run of this table, on 2026-12-22, gave `lit_lens_psf` 0.137 mm / 0.093° and `photometric` 0.113 mm; `lit` had the same errors. Between the two runs `calib-light` replaced its lens blur model: out of focus the new one blurs less (0.68 instead of 0.80 px at 0.35 m, calculated). It is the only change found that reaches a `lit` arm with lens blur. No run isolated it. For `photometric` the corrected light physics and the exposure changed as well ([rendering-and-replay.md](rendering-and-replay.md)).
 
 **What the model is** (`crates/vg-sim/src/mesh_render/photometric.rs`; ADR 0014 addendum):
 

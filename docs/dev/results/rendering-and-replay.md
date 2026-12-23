@@ -83,6 +83,6 @@ Exported 15 frames (`t = 0.0..4.21 s`, `stride = 30`, `seed = 401`) from `e4_eye
 3. **Tracking held, brightness did not.** The housing gets 0.6 % brighter on average (median 1.2 %), not 10 to 25 %. The estimate used the masking change at one face angle; most of the light in this view comes from faces where incidence and view are close to the normal, and from diffuse reflection.
 4. **Held.** In `study g7-photometric --seeds 12` the photometric model measures position better than the lit one in 12 of 12 pairs, mean 0.112 mm (0.113 mm before) against 0.158 mm. Its rotation is still worse in 12 of 12 pairs (0.079° against 0.057°). The follow error does not differ clearly (9 of 12, p = 0.15). No frame was lost after lock-on.
 
-One change was not foreseen: the exposure now follows the lens's focus setting. Before, it used the depth of each target point.
+Two changes were not foreseen. The exposure now follows the lens's focus setting; before, it used the depth of each target point. The lens blur is weaker out of focus, because `calib-light` replaced its model.
 
 **What this means.** The conclusions of `SIM-0022` do not depend on the masking approximation that `calib-light` corrected.
