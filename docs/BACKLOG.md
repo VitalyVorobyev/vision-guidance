@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H85, C39, F70.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H91, C40, F71.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -24,13 +24,20 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H75 | The first 14 mm of a laser seam get an invented direction, and the tangent of a moving seam is biased. Two presets fail their rotation limit. | perception | ✱ | [#226](https://github.com/VitalyVorobyev/vision-guidance/issues/226) |
 | H81 | The stereo watchdogs do not measure a rig error, and an edge hidden from one eye raises a false fault. Two eyes can check pitch only, so an honest pitch check replaces them. | perception | ✱ | [#243](https://github.com/VitalyVorobyev/vision-guidance/issues/243) |
 | H83 | A stereo pitch error of 0.1° tilts the measured part pose by up to 5°, and its covariance does not say so. | perception | ✱ | [#248](https://github.com/VitalyVorobyev/vision-guidance/issues/248) |
+| H89 | The follower of a moving part can start with a wrong pose and report nothing: 22 of 3,000 housing scenes, 5 of them by 5° to 173°. | perception | ✱ | [#257](https://github.com/VitalyVorobyev/vision-guidance/issues/257) |
+| H88 | The cold start refuses the right pose of the dome in 2 of 60 new scenes, and the run stops. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
+| H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
+| H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
 | H84 | A stereo contour run passes with a height error of 27 mm. | eval | ✱ | [#249](https://github.com/VitalyVorobyev/vision-guidance/issues/249) |
+| H86 | Laser seam runs score the camera instead of the tool. | eval | ✱ | [#254](https://github.com/VitalyVorobyev/vision-guidance/issues/254) |
+| H87 | Planar runs do not report the tilt of the tool. | eval | ✱ | [#255](https://github.com/VitalyVorobyev/vision-guidance/issues/255) |
 | H76 | Progress of the open-loop pose run is a position, not travel. A replay with object truth passes at 0 % coverage. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
 | C38 | Make the WebAssembly demo module smaller; it is 9 kB below its limit. | ci |  | [#252](https://github.com/VitalyVorobyev/vision-guidance/issues/252) |
+| C39 | Separate the hash of the motion from the hash of the summary. | ci |  | [#256](https://github.com/VitalyVorobyev/vision-guidance/issues/256) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
 
@@ -72,6 +79,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H82 | The snowflake pose has a constant error of 0.53 mm and 0.42° that its covariance does not contain. | perception | ✱ | [#246](https://github.com/VitalyVorobyev/vision-guidance/issues/246) |
 | F52 | The contour follower loses parts that move at constant speed: 11 of 30 new scenes stop, 7 of them L-brackets. | control | ✱ | [#170](https://github.com/VitalyVorobyev/vision-guidance/issues/170) |
 | F53 | Compare BoundMPC with a nominal controller slowed to the same average speed. | eval |  | [#171](https://github.com/VitalyVorobyev/vision-guidance/issues/171) |
+| F70 | Let a scenario require a checked stereo rig. | eval |  | [#259](https://github.com/VitalyVorobyev/vision-guidance/issues/259) |
 | F64 | Calibrate inside the simulated cell, then guide. | core |  | [#203](https://github.com/VitalyVorobyev/vision-guidance/issues/203) |
 | F65 | Error budget for a cell. | eval |  | [#205](https://github.com/VitalyVorobyev/vision-guidance/issues/205) |
 
