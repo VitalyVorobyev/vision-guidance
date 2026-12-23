@@ -1,6 +1,7 @@
 //! Image-driven tier B experiment runners for E1 (external LSD),
 //! E2 (unknown contour extraction & topology), and E4 (eye-in-hand contour following).
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
@@ -30,7 +31,7 @@ use vg_sim::{
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
-use crate::calibration_fault::{epipolar_disagreement_px, fail_on, false_alarm};
+use crate::calibration_fault::{fail_on, false_alarm, right_eye_shift_px};
 use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
@@ -642,6 +643,8 @@ struct ImageMode {
     wd_fault_emitted: bool,
     /// Why the fault that the stereo watchdog reported does not exist.
     false_alarm: Option<String>,
+    /// The part in the true left eye over the frames of the stereo watchdog's window.
+    stereo_views: VecDeque<Isometry3<f64>>,
     reacq_cfg: ReacquireConfig,
     stereo_edge_tracker: Option<StereoEdgeTracker>,
     hint_s_mm: f64,
@@ -781,6 +784,7 @@ impl ImageMode {
             stop_event_emitted: false,
             wd_fault_emitted: false,
             false_alarm: None,
+            stereo_views: VecDeque::new(),
             reacq_cfg: ReacquireConfig::default(),
             stereo_edge_tracker,
             hint_s_mm: 0.0,
@@ -925,6 +929,11 @@ impl ImageMode {
             sink.on_eih_frame(s.step_idx, s.t_sim, &eih_l);
         }
         self.latest_eih_frame = Some(EihFrame::new(s, &eih_l));
+        self.stereo_views
+            .push_back(true_left.inverse() * render.true_world_se3_obj);
+        if self.stereo_views.len() > StereoWatchdogConfig::default().window_size {
+            self.stereo_views.pop_front();
+        }
 
         let st_outcome = st_tracker.track(
             &eih_l,
@@ -958,19 +967,16 @@ impl ImageMode {
             if !self.wd_fault_emitted {
                 self.wd_fault_emitted = true;
                 let outline = self.scene_shape.primary.outline_mm(0.1);
-                let noise_free_px = epipolar_disagreement_px(
+                let points = outline.outer.iter().chain(outline.holes.iter().flatten());
+                let seen = self.stereo_views.iter().flat_map(|left_se3_obj| {
+                    let at = |p: &[f64; 2]| Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0);
+                    points.clone().map(move |p| left_se3_obj * at(p))
+                });
+                let noise_free_px = right_eye_shift_px(
                     cell.true_calibration().inner(),
                     cell.assumed_calibration().inner(),
-                    outline
-                        .outer
-                        .iter()
-                        .chain(outline.holes.iter().flatten())
-                        .map(|p| {
-                            render.true_world_se3_obj
-                                * Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0)
-                        }),
-                    [&true_left, &true_right],
-                )?;
+                    seen,
+                );
                 let limit_px = StereoWatchdogConfig::default().epipolar_threshold_px;
                 self.false_alarm = false_alarm(noise_free_px, limit_px);
                 self.recovery_event = Some(RecoveryEvent {

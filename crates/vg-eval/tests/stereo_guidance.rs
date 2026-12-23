@@ -74,35 +74,44 @@ fn g2_dual_stereo_tracks_elevated_contour_without_table_assumption() {
     );
 }
 
+/// The watchdog reports these faults because one eye loses the edge, not because it measures the
+/// rig error: its event reads 0.00 px.
 #[test]
-fn g2_stereo_epipolar_watchdog_stops_robot_on_unmodeled_pitch_drift() {
-    let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
-    cfg.seed = 405;
-    cfg.stereo_rig = StereoRigMode::WristStereo;
-    cfg.stereo_mismatch = StereoCalibrationMismatch {
-        eih_pitch_deg: 2.5,
+fn g2_stereo_watchdog_stops_robot_on_a_large_rig_error() {
+    let rig = |eih_vergence_deg: f64, eih_pitch_deg: f64| StereoCalibrationMismatch {
+        eih_vergence_deg,
+        eih_pitch_deg,
         ..StereoCalibrationMismatch::default()
     };
+    for mismatch in [rig(0.0, 2.5), rig(0.0, 15.0), rig(5.0, 0.0)] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);
+        cfg.seed = 405;
+        cfg.stereo_rig = StereoRigMode::WristStereo;
+        cfg.stereo_mismatch = mismatch;
 
-    let log = run_scenario(&cfg).expect("stereo epipolar watchdog run");
-    let has_fault = log.steps.iter().any(|s| {
-        s.recovery_event
-            .as_ref()
-            .is_some_and(|e| e.kind == RecoveryEventKind::CrossSensorCalibrationFault)
-    });
-    let stopped = log
-        .steps
-        .last()
-        .is_some_and(|s| s.command.status == ControllerStatus::Stopped);
-    assert!(
-        has_fault && stopped,
-        "expected CrossSensorCalibrationFault and Stopped controller (fault={has_fault}, stopped={stopped})"
-    );
-    let reasons = &log.summary.failure_reasons;
-    assert!(
-        !reasons.iter().any(|r| r.contains("false alarm")),
-        "a real fault is no false alarm: {reasons:?}"
-    );
+        let log = run_scenario(&cfg).expect("stereo epipolar watchdog run");
+        let fault = log
+            .steps
+            .iter()
+            .filter_map(|s| s.recovery_event.as_ref())
+            .find(|e| e.kind == RecoveryEventKind::CrossSensorCalibrationFault);
+        let stopped = log
+            .steps
+            .last()
+            .is_some_and(|s| s.command.status == ControllerStatus::Stopped);
+        assert!(
+            fault.is_some() && stopped,
+            "expected CrossSensorCalibrationFault and Stopped controller for {mismatch:?} (fault={fault:?}, stopped={stopped})"
+        );
+        let reasons = &log.summary.failure_reasons;
+        println!("{mismatch:?}: {fault:?} {reasons:?}");
+        assert!(
+            !reasons
+                .iter()
+                .any(|r| r.contains("false alarm") || r.contains("be checked")),
+            "a real fault is no false alarm: {reasons:?}"
+        );
+    }
 }
 
 #[test]
