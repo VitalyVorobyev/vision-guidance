@@ -12,10 +12,10 @@ use vg_control::{
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
-    CameraId, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
-    ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent, RecoveryEventKind,
-    RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt, StopCause,
-    TaskError,
+    CameraCalibration, CameraId, ControllerStatus, DeterministicRng, ExperimentLog,
+    LocalEdgeObservation, ObservationStatus, ObservationSummary, OverlaySnapshot2D, RecoveryEvent,
+    RecoveryEventKind, RobotCommand, StepRecord, StereoPitchVerdict, StereoRigMode, StereoStepExt,
+    StopCause, TaskError,
 };
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
@@ -43,6 +43,7 @@ use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, is_from_future, lost_summary,
     run_loop, solve_camera_ik,
 };
+use crate::tip::{LossReport, Tip, guided_point};
 use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
@@ -302,7 +303,7 @@ struct PathAcquisition {
     ext_img: Image<u8>,
     /// Acquired contour prior on the work plane (mm); `None` for the E1 line.
     prior_curve: Option<Curve>,
-    /// Camera waypoints (world, m) at the stand-off.
+    /// Waypoints (world, m) of the point that the run guides, at its height above the edge.
     waypoints_world_m: Vec<[f64; 3]>,
     /// Unit path tangents (world XY).
     tangents_world: Vec<[f64; 2]>,
@@ -312,14 +313,14 @@ struct PathAcquisition {
     world_se3_plane: Isometry3<f64>,
 }
 
-/// Camera waypoints (world, m) and unit XY tangents of a planned path.
+/// Waypoints (world, m) and unit XY tangents of a planned path.
 type PathWaypoints = (Vec<[f64; 3]>, Vec<[f64; 2]>);
 
-/// Waypoints and tangents at the stand-off above `curve_mm` on `world_se3_plane`.
+/// Waypoints and tangents at `height_m` above `curve_mm` on `world_se3_plane`.
 fn plane_path_waypoints(
     curve_mm: &Curve,
     world_se3_plane: &Isometry3<f64>,
-    standoff_z_m: f64,
+    height_m: f64,
 ) -> Result<PathWaypoints> {
     let resampled = curve_mm.resample(2.5)?;
     let frames = resampled.frames(6.0)?;
@@ -327,11 +328,7 @@ fn plane_path_waypoints(
     let mut tans = Vec::with_capacity(resampled.points().len());
     for (p, t) in resampled.points().iter().zip(&frames.tangents) {
         let p_w = world_se3_plane
-            * Point3::new(
-                mm_to_m(f64::from(p.x)),
-                mm_to_m(f64::from(p.y)),
-                standoff_z_m,
-            );
+            * Point3::new(mm_to_m(f64::from(p.x)), mm_to_m(f64::from(p.y)), height_m);
         let t_w = world_se3_plane.rotation * Vector3::new(f64::from(t.x), f64::from(t.y), 0.0);
         let tn = t_w.x.hypot(t_w.y).max(1e-12);
         wps.push([p_w.x, p_w.y, p_w.z]);
@@ -342,9 +339,10 @@ fn plane_path_waypoints(
 
 /// Acquisition stage: render the external view(s) at `t = 0` and extract the path the
 /// controller follows (E1: LSD line; ceiling stereo: triangulated contour; otherwise the
-/// configured classical / hybrid / frozen prior).
+/// configured classical / hybrid / frozen prior). `point` is what the run brings over the path.
 fn acquire_path(
     cfg: &ScenarioConfig,
+    point: &GuidedPoint,
     cell: &Workcell,
     files: &RunFiles,
     caches: &ImageCaches,
@@ -379,7 +377,7 @@ fn acquire_path(
             wps.push([
                 line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
                 line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
-                table_z_m + cfg.contour_standoff_m(),
+                table_z_m + point.height_m(),
             ]);
             tans.push(line.tangent_world);
         }
@@ -458,7 +456,7 @@ fn acquire_path(
                 &acq.prior_plane_mm
             },
             &world_se3_plane,
-            n_dir * cfg.contour_standoff_m(),
+            n_dir * point.height_m(),
         )?;
         return Ok(PathAcquisition {
             ext_img,
@@ -490,7 +488,7 @@ fn acquire_path(
             &acq.prior_table_mm
         },
         &assumed_table,
-        cfg.contour_standoff_m(),
+        point.height_m(),
     )?;
     Ok(PathAcquisition {
         ext_img,
@@ -634,6 +632,9 @@ struct ImageMode {
     assumed_ext_cam: Isometry3<f64>,
     assumed_table: Isometry3<f64>,
     active_world_se3_plane: Isometry3<f64>,
+    /// The tool that the run brings to the edge.
+    tip: Option<Tip>,
+    loss: LossReport,
     contour_ctrl: ContourFollowerController,
     open_loop_ctrl: OpenLoopPathController,
     edge: ObsChannel<LocalEdgeObservation>,
@@ -672,7 +673,7 @@ struct ImageMode {
 }
 
 impl ImageMode {
-    /// Acquire the path, place the camera at its start and build the loop state.
+    /// Acquire the path, place the camera or the tip at its start and build the loop state.
     /// Draws the acquisition render noise from `rng`.
     fn new(
         cfg: &ScenarioConfig,
@@ -686,8 +687,10 @@ impl ImageMode {
         let initial_world_se3_obj =
             true_poses_init.world_se3_table * part_plane * cfg.initial_object_pose.to_isometry();
         let scene_shape = scene_shape_for_config(cfg);
+        let point = guided_point(cell.cell(), cfg);
         let acq = acquire_path(
             cfg,
+            &point,
             cell,
             files,
             &caches,
@@ -696,24 +699,24 @@ impl ImageMode {
             rng,
         )?;
 
-        // The planned path on the work plane, for display: the waypoints without the stand-off.
+        // The planned path on the work plane, for display: the waypoints without their height.
         let planned_path_world_m: Vec<[f64; 3]> = acq
             .waypoints_world_m
             .iter()
-            .map(|w| [w[0], w[1], w[2] - cfg.contour_standoff_m()])
+            .map(|w| [w[0], w[1], w[2] - point.height_m()])
             .collect();
 
-        // Place camera at start of extracted path via IK.
+        // Place the camera or the tip at the start of the extracted path via IK.
         let start_pos = acq.waypoints_world_m[0];
-        let start_cam_pose = Isometry3::from_parts(
+        let start_pose = Isometry3::from_parts(
             Translation3::new(start_pos[0], start_pos[1], start_pos[2]),
             desired_downward_camera_rotation(acq.tangents_world[0]),
         );
         let assumed = cell.assumed_calibration();
         let q0 = solve_camera_ik(
             cell,
-            &start_cam_pose,
-            &assumed.inner().eye_in_hand.parent_se3_camera,
+            &start_pose,
+            &point.tool0_se3_point(assumed),
             cell.home_q(),
             "IK failed for start contour pose",
         )?;
@@ -757,9 +760,6 @@ impl ImageMode {
             });
         let path_start_tangent = acq.tangents_world[0];
 
-        let camera = GuidedPoint::Camera {
-            standoff_m: cfg.contour_standoff_m(),
-        };
         let mode = Self {
             part_plane,
             scene_shape: Rc::new(scene_shape),
@@ -768,10 +768,12 @@ impl ImageMode {
             assumed_ext_cam,
             assumed_table: assumed.inner().world_se3_table,
             active_world_se3_plane: acq.world_se3_plane,
-            contour_ctrl: ContourFollowerController::new(cfg.contour, camera),
+            tip: Tip::of(cell.cell(), cfg),
+            loss: LossReport::default(),
+            contour_ctrl: ContourFollowerController::new(cfg.contour, point),
             open_loop_ctrl: OpenLoopPathController::new(
                 cfg.contour,
-                camera,
+                point,
                 acq.waypoints_world_m,
                 acq.tangents_world,
             ),
@@ -896,6 +898,27 @@ impl ImageMode {
         }
     }
 
+    /// Keep where the edge was expected in the images of `cameras` if they do not show it.
+    fn note_loss(
+        &mut self,
+        usable: bool,
+        near: Option<&Point3<f64>>,
+        world_se3_plane: &Isometry3<f64>,
+        cameras: &[(&CameraCalibration, Isometry3<f64>)],
+    ) -> Result<()> {
+        if usable {
+            self.loss.seen();
+        } else if let (Some(near), Some(prior)) = (near, self.active_prior_curve.as_ref()) {
+            let tip = world_se3_plane.inverse() * near;
+            let tip_mm = Point2f::new(m_to_mm(tip.x) as f32, m_to_mm(tip.y) as f32);
+            let edge = prior.nearest(tip_mm, 2.0)?.point;
+            let [x, y] = [edge.x, edge.y].map(|mm| mm_to_m(f64::from(mm)));
+            let edge = world_se3_plane * Point3::new(x, y, 0.0);
+            self.loss.lost(&edge, cameras);
+        }
+        Ok(())
+    }
+
     /// Slowly re-anchor the active prior on a moving workpiece from the observation only.
     fn anchor_prior(&mut self, obs: &LocalEdgeObservation, world_se3_plane: &Isometry3<f64>) {
         if let Some(cur_curve) = self.active_prior_curve.as_ref()
@@ -937,7 +960,10 @@ impl ImageMode {
             .stereo_eih
             .as_ref()
             .context("assumed calibration missing stereo_eih rig")?;
-        let (assumed_left_now, _) = cell
+        let near = self
+            .tip
+            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()));
+        let (assumed_left_now, assumed_right_now) = cell
             .assumed_world_se3_cam_eih_stereo(&s.cap_q)
             .context("the cell has no wrist stereo pair")?;
         let (true_left, true_right) = s
@@ -958,7 +984,7 @@ impl ImageMode {
             &self.active_world_se3_plane,
             self.active_prior_curve.as_ref().expect("checked some"),
             self.hint_s_mm,
-            None,
+            near.as_ref(),
             &cell.assumed_calibration().inner().uncertainty,
         )?;
         if let Some(updated_plane) = st_tracker.last_plane_world() {
@@ -1019,11 +1045,16 @@ impl ImageMode {
             );
         } else {
             self.last_eih_usable = st_outcome.status.is_usable();
+            let plane = self.active_world_se3_plane;
+            let cameras = [
+                (&rig.left, assumed_left_now),
+                (&rig.right, assumed_right_now),
+            ];
+            self.note_loss(self.last_eih_usable, near.as_ref(), &plane, &cameras)?;
             if cfg.contour.use_delay_filter
                 && st_outcome.status.is_usable()
                 && let Some(obs) = st_outcome.observation.as_ref()
             {
-                let plane = self.active_world_se3_plane;
                 self.anchor_prior(obs, &plane);
             }
             k.push(
@@ -1062,6 +1093,9 @@ impl ImageMode {
             reject_glare_stations: cfg.reject_glare_stations,
             ..LocalTrackerConfig::default()
         };
+        let near = self
+            .tip
+            .map(|tip| tip.seen_from(&s.assumed_cam_cap, cell.assumed_calibration()));
         let outcome = if cfg.global_reloc_fps > 0.0 || self.prev_eih_img.is_some() {
             let hier = track_hierarchical_edge(
                 &eih_img,
@@ -1070,7 +1104,7 @@ impl ImageMode {
                 &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
-                None,
+                near.as_ref(),
                 &tracker_cfg,
             )?;
             if hier.tier2_recovered {
@@ -1090,7 +1124,7 @@ impl ImageMode {
                 &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
-                None,
+                near.as_ref(),
                 &tracker_cfg,
             )?
         };
@@ -1101,13 +1135,16 @@ impl ImageMode {
         self.hint_s_mm = outcome.updated_s_mm;
         self.last_eih_usable = outcome.status.is_usable();
         self.step_overlay = Some(outcome.overlay);
+        let camera = &cell.assumed_calibration().inner().eye_in_hand;
+        let table = self.assumed_table;
+        let cameras = [(camera, s.assumed_cam_cap)];
+        self.note_loss(self.last_eih_usable, near.as_ref(), &table, &cameras)?;
 
         // Keep active prior curve slowly anchored on moving dynamic workpieces (using observation only).
         if cfg.contour.use_delay_filter
             && outcome.status.is_usable()
             && let Some(obs) = outcome.observation.as_ref()
         {
-            let table = self.assumed_table;
             self.anchor_prior(obs, &table);
         }
 
@@ -1144,12 +1181,14 @@ impl ImageMode {
         }
         let cur_cam_pose = frame.assumed_world_se3_cam;
         let (eih_cap_s, eih_stamp_s) = (frame.capture_time_s, frame.stamp_s);
+        let assumed = k.cell.assumed_calibration();
+        let near = self.tip.map(|tip| tip.seen_from(&cur_cam_pose, assumed));
         match verify_global_proposal(
             &frame.image,
-            k.cell.assumed_calibration(),
+            assumed,
             &cur_cam_pose,
             &prop,
-            None,
+            near.as_ref(),
             &self.reacq_cfg,
         )? {
             GlobalVerifyOutcome::Accepted {
@@ -1264,6 +1303,9 @@ impl ImageMode {
         summary.observed_lateral_mm = env.payload.as_ref().map(|p| p.lateral_error_mm);
         summary.sigma_lat_mm = cov.map(|c| c.var_lat_mm2.sqrt());
         summary.sigma_yaw_deg = cov.map(|c| c.var_yaw_deg2.sqrt());
+        if let Some(tip) = &self.tip {
+            tip.state_sigma(&mut summary);
+        }
         (summary, nees)
     }
 
@@ -1273,9 +1315,18 @@ impl ImageMode {
         let cfg = k.cfg;
         let poses = &s.poses;
         let true_world_se3_obj = &s.true_world_se3_object;
-        let eval_pose_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
-        let standoff_mm =
-            crate::runner::tool_height_error_mm(k.cell, cfg, eval_pose_obj.translation.vector.z);
+        let link_in_obj = true_world_se3_obj.inverse() * poses.world_se3_tcp;
+        let (eval_pose_obj, standoff_mm) = match &self.tip {
+            Some(tip) => {
+                let real = tip.real_at(&link_in_obj);
+                (real, tip.height_error_mm(&real))
+            }
+            None => {
+                let height_m = link_in_obj.translation.vector.z;
+                let error_mm = crate::runner::tool_height_error_mm(k.cell, cfg, height_m);
+                (link_in_obj, error_mm)
+            }
+        };
         let tcp_xy_mm = [
             m_to_mm(eval_pose_obj.translation.vector.x),
             m_to_mm(eval_pose_obj.translation.vector.y),
@@ -1465,12 +1516,13 @@ impl LoopMode for ImageMode {
 
     fn control(&mut self, k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<RobotCommand> {
         let (robot, assumed) = (k.cell.robot(), k.cell.assumed_calibration());
-        let command = match k.cfg.controller {
+        let mut command = match k.cfg.controller {
             ControllerMode::OpenLoopBaseline => self.open_loop_ctrl.step(robot, &k.q, assumed),
             _ => self
                 .contour_ctrl
                 .step(s.t_sim, robot, &k.q, assumed, self.edge.latest())?,
         };
+        self.loss.explain(&mut command);
         if command.status == ControllerStatus::Stopped && !self.stop_event_emitted {
             self.stop_event_emitted = true;
             if self.recovery_event.is_none() {
@@ -1509,6 +1561,9 @@ impl LoopMode for ImageMode {
         let mut summary = summarize_scenario(&steps, k.total_wall_ms(), cfg);
         summary.prior_provenance = self.prior_provenance;
         fail_on(self.false_alarm, &mut summary);
+        if let Some(tip) = &self.tip {
+            tip.judge(&steps, &mut summary);
+        }
 
         if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
             let suite = run_e2_contour_suite(k.cell.cell(), cfg.seed)?;

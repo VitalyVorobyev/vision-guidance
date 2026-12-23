@@ -1,16 +1,22 @@
-//! The start check of a run that follows an edge or a seam with the tool of the cell.
+//! The tool of the cell in a run that follows an edge or a seam: the check at the start, what the
+//! robot program knows of the tip, and where the tip really is.
 
-use nalgebra::{UnitQuaternion, Vector3};
-use vg_core::{CalibrationSet, CameraCalibration, StereoRigMode, m_to_mm, mm_to_m};
+use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use vg_control::GuidedPoint;
+use vg_core::{
+    AssumedCalibration, CalibrationSet, CameraCalibration, ControllerStatus, ObservationSummary,
+    RobotCommand, RunSummary, StepRecord, StereoRigMode, m_to_mm, mm_to_m,
+};
 use vg_perception::LocalTrackerConfig;
-use vg_sim::{Cell, SimError, TipView, ToolSpec};
+use vg_sim::{Cell, SimError, TipView, ToolSpec, ToolUncertainty, pixel_in_view};
 
+use crate::calibration_fault::fail_on;
 use crate::runner::{RunnerKind, runner_kind};
 use crate::scenarios::{ControllerMode, ScenarioConfig, ScenarioId};
 
 /// The refusal of a run whose scenario does not fit its cell. The type says that the input is at
 /// fault and not the program.
-fn refusal(why: String) -> SimError {
+pub(crate) fn refusal(why: String) -> SimError {
     SimError::InvalidConfig(why)
 }
 
@@ -47,6 +53,163 @@ pub(crate) fn follows_edge(cfg: &ScenarioConfig) -> bool {
         // With a guidance law this runner goes to a set point.
         RunnerKind::Analytical => cfg.controller.guidance_law().is_none(),
         RunnerKind::ObjectFollow | RunnerKind::PoseReach => false,
+    }
+}
+
+/// Whether `cfg` follows an edge of a part, and not a seam with the laser.
+pub(crate) fn follows_contour(cfg: &ScenarioConfig) -> bool {
+    follows_edge(cfg) && runner_kind(cfg) != RunnerKind::Laser
+}
+
+/// The tool of a run that brings its tip to the edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tip {
+    /// Pose of the tip in the robot's tool link as the cell states it. The robot program knows
+    /// only this one.
+    stated: Isometry3<f64>,
+    /// Where the tip really is in the tool link. Only the score may use it.
+    real: Isometry3<f64>,
+    gap_mm: f64,
+    sigma: Option<ToolUncertainty>,
+}
+
+impl Tip {
+    /// `None` if the cell has no tool or the run does not use it.
+    pub(crate) fn of(cell: &Cell, cfg: &ScenarioConfig) -> Option<Self> {
+        let tool = cell.tool().filter(|_| follows_edge(cfg))?;
+        let error = cfg.tool_error_mm_deg.map_or_else(
+            Isometry3::identity,
+            |[x, y, z, roll, pitch, yaw]| {
+                let [roll, pitch, yaw] = [roll, pitch, yaw].map(f64::to_radians);
+                Isometry3::from_parts(
+                    Translation3::from([x, y, z].map(mm_to_m)),
+                    UnitQuaternion::from_euler_angles(roll, pitch, yaw),
+                )
+            },
+        );
+        let sigma = cell.spec().uncertainty.tools.get(&tool.id);
+        Some(Self {
+            stated: tool.parent_se3_self,
+            real: tool.parent_se3_self * error,
+            gap_mm: cfg.tool_gap_mm?,
+            sigma: sigma.copied().flatten(),
+        })
+    }
+
+    fn guided(&self) -> GuidedPoint {
+        GuidedPoint::Tip {
+            tool0_se3_tip: self.stated,
+            gap_m: mm_to_m(self.gap_mm),
+        }
+    }
+
+    /// Pose of the stated tip in the world, if the tool link is at `world_se3_link`.
+    pub(crate) fn stated_at(&self, world_se3_link: &Isometry3<f64>) -> Isometry3<f64> {
+        world_se3_link * self.stated
+    }
+
+    /// Where the robot program has the tip (world, m), if it has the wrist camera at
+    /// `world_se3_cam`.
+    pub(crate) fn seen_from(
+        &self,
+        world_se3_cam: &Isometry3<f64>,
+        assumed: &AssumedCalibration,
+    ) -> Point3<f64> {
+        let cam_se3_link = assumed.inner().eye_in_hand.parent_se3_camera.inverse();
+        let tip = self.stated_at(&(world_se3_cam * cam_se3_link));
+        Point3::from(tip.translation.vector)
+    }
+
+    /// Pose of the real tip in the part, if the true tool link is at `part_se3_link`.
+    pub(crate) fn real_at(&self, part_se3_link: &Isometry3<f64>) -> Isometry3<f64> {
+        part_se3_link * self.real
+    }
+
+    /// Height of the real tip above the part against the gap (mm).
+    pub(crate) fn height_error_mm(&self, part_se3_tip: &Isometry3<f64>) -> f64 {
+        m_to_mm(part_se3_tip.translation.vector.z) - self.gap_mm
+    }
+
+    /// Add the uncertainty of the tool to that of the observation. It is one constant error, so it
+    /// is added after everything that averages over images.
+    pub(crate) fn state_sigma(&self, observation: &mut ObservationSummary) {
+        let Some(tool) = self.sigma else { return };
+        let with = |edge: Option<f64>, tool: f64| edge.map(|edge| edge.hypot(tool));
+        observation.tip_sigma_lat_mm = with(observation.sigma_lat_mm, tool.position_sigma_mm);
+        observation.tip_sigma_yaw_deg = with(observation.sigma_yaw_deg, tool.rotation_sigma_deg);
+    }
+
+    /// Fail the run if the tool touches the part.
+    pub(crate) fn judge(&self, steps: &[StepRecord], summary: &mut RunSummary) {
+        let touches = |s: &&StepRecord| s.error.standoff_mm.is_some_and(|mm| mm <= -self.gap_mm);
+        let touch = steps.iter().find(touches).map(|s| {
+            format!(
+                "the tip of the tool touches the part at {:.2} s",
+                s.sim_time_s
+            )
+        });
+        fail_on(touch, summary);
+    }
+}
+
+/// The point that a contour run of `cfg` in `cell` brings over the edge.
+pub(crate) fn guided_point(cell: &Cell, cfg: &ScenarioConfig) -> GuidedPoint {
+    Tip::of(cell, cfg).map_or(
+        GuidedPoint::Camera {
+            standoff_m: cfg.contour_standoff_m(),
+        },
+        |tip| tip.guided(),
+    )
+}
+
+/// Where a run with a tool expected the edge when it lost it, for the reason of a hold or a stop.
+#[derive(Debug, Default)]
+pub(crate) struct LossReport {
+    latest: Option<String>,
+    at_stop: Option<Option<String>>,
+}
+
+impl LossReport {
+    /// The last image shows the edge.
+    pub(crate) fn seen(&mut self) {
+        self.latest = None;
+    }
+
+    /// The last image does not show the edge, whose point nearest to the tip was expected at
+    /// `edge` (world, m). `cameras` are those that look for it, each with its assumed pose.
+    pub(crate) fn lost(
+        &mut self,
+        edge: &Point3<f64>,
+        cameras: &[(&CameraCalibration, Isometry3<f64>)],
+    ) {
+        let view = |(camera, world_se3_cam): &(&CameraCalibration, Isometry3<f64>)| {
+            let point = world_se3_cam.inverse_transform_point(edge);
+            pixel_in_view(&camera.params, camera.resolution, &point, 0.0)
+        };
+        let views: Result<Vec<_>, _> = cameras.iter().map(view).collect();
+        self.latest = match views.as_deref() {
+            Ok([[x, y], ..]) => Some(format!(
+                "the edge under the tip was expected at ({x:.0}, {y:.0}) px, inside the image, and \
+                 not found there"
+            )),
+            Ok([]) => None,
+            Err(why) => Some(format!(
+                "the edge under the tip was expected outside the image: {why}"
+            )),
+        };
+    }
+
+    /// Add the report to the reason of `command` if that holds or stops the robot. A stop keeps the
+    /// report of the moment when it came.
+    pub(crate) fn explain(&mut self, command: &mut RobotCommand) {
+        let report = match command.status {
+            ControllerStatus::Hold => &self.latest,
+            ControllerStatus::Stopped => self.at_stop.get_or_insert_with(|| self.latest.clone()),
+            _ => return,
+        };
+        if let (Some(reason), Some(report)) = (&mut command.reason, report) {
+            *reason = format!("{reason}; {report}");
+        }
     }
 }
 
@@ -190,8 +353,9 @@ fn fixed_axis_angles(rotation: &UnitQuaternion<f64>) -> [f64; 3] {
 ///
 /// # Errors
 /// - the scenario has a field for the tool, but the cell has no tool or the run does not use it;
-/// - the run would have to steer the tip, which no controller does yet. The text also names the
-///   first thing that [`check_fit`] finds.
+/// - a seam run would have to steer the tip, which its controller does not do yet. The text also
+///   names the first thing that [`check_fit`] finds;
+/// - what [`check_fit`] finds.
 pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimError> {
     let given = [
         ("tool_gap_mm", cfg.tool_gap_mm.is_some()),
@@ -208,7 +372,11 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimErr
         }
         return Ok(());
     };
-    let also = check_fit(tool, &cell.assumed_calibration()?, cfg).err();
+    let fit = check_fit(tool, &cell.assumed_calibration()?, cfg);
+    if runner_kind(cfg) != RunnerKind::Laser {
+        return fit;
+    }
+    let also = fit.err();
     Err(SimError::Unsupported(format!(
         "{}{}",
         no_controller(tool),
@@ -218,12 +386,12 @@ pub(crate) fn check_tool(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), SimErr
     )))
 }
 
-/// Why no contour or seam run starts in a cell with `tool`, and what a user can do.
+/// Why no seam run starts in a cell with `tool`, and what a user can do.
 pub(crate) fn no_controller(tool: &ToolSpec) -> String {
     format!(
-        "tools: no controller steers the tip of a tool yet, so contour and seam runs are refused \
-         in a cell with `{}`. Without `tools` and `uncertainty.tools` in the cell file they run, \
-         and bring the wrist camera to the edge instead of the tool",
+        "tools: the controller of the seam runs does not steer the tip of a tool yet, so they are \
+         refused in a cell with `{}`. Without `tools` and `uncertainty.tools` in the cell file they \
+         run, and bring a point on the axis of the wrist camera to the seam instead of the tool",
         tool.id
     )
 }
@@ -301,6 +469,18 @@ pub(crate) fn tool_notes(cell: &Cell, cfg: &ScenarioConfig) -> Vec<String> {
     notes
 }
 
+/// What a run of `cfg` does without, if the uncertainty of its tool is not known.
+pub(crate) fn unknown_tool_note(cell: &Cell, cfg: &ScenarioConfig) -> Option<String> {
+    let tool = cell.tool().filter(|_| follows_contour(cfg))?;
+    let sigma = cell.spec().uncertainty.tools.get(&tool.id);
+    sigma.copied().flatten().is_none().then(|| {
+        format!(
+            "uncertainty.tools.{}: not known, so this run states no uncertainty of the tip",
+            tool.id
+        )
+    })
+}
+
 /// The tool of `cell` in the units of a robot controller, and how the wrist camera sees a part
 /// [`PRESET_TOOL_GAP_MM`] in front of it.
 #[must_use]
@@ -366,4 +546,46 @@ pub fn describe_tool(cell: &Cell) -> Vec<String> {
         });
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use vg_core::ControllerStatus::{Hold, Stopped, Tracking};
+
+    use super::*;
+
+    fn reason(loss: &mut LossReport, status: ControllerStatus) -> String {
+        let mut command = RobotCommand {
+            joint_vel_rad_s: Vec::new(),
+            tcp_twist_base: [0.0; 6],
+            status,
+            reason: Some("lost".to_owned()),
+            stop_cause: None,
+        };
+        loss.explain(&mut command);
+        command.reason.expect("a reason")
+    }
+
+    /// The camera of the built-in cell has 520 px of focal length and 320 x 240 px: a point 100 mm
+    /// beside its axis at 350 mm is 149 px from the centre, and one at 120 mm is outside.
+    #[test]
+    fn a_loss_says_on_which_side_of_the_border_the_edge_was_expected() {
+        let set = Cell::built_in().assumed_calibration().expect("a cell");
+        let camera = [(&set.eye_in_hand, Isometry3::identity())];
+        let mut loss = LossReport::default();
+        loss.lost(&Point3::new(0.10, 0.0, 0.35), &camera);
+        assert_eq!(reason(&mut loss, Tracking), "lost");
+        assert!(reason(&mut loss, Hold).contains("px, inside the image"));
+        loss.lost(&Point3::new(0.12, 0.0, 0.35), &camera);
+        let why = reason(&mut loss, Stopped);
+        assert!(why.starts_with("lost; the edge under the tip"), "{why}");
+        assert!(
+            why.contains("expected outside the image: it is at"),
+            "{why}"
+        );
+        // What comes after the stop is not its cause.
+        loss.seen();
+        assert_eq!(reason(&mut loss, Stopped), why);
+        assert_eq!(reason(&mut loss, Hold), "lost");
+    }
 }

@@ -96,7 +96,7 @@ pub const MOTION_FIELDS: [&str; 48] = [
 /// Everything else in a log: errors against the truth, stated uncertainties, texts, drawing and
 /// the summary. Where a stated uncertainty acts on the robot, its commands change. Hashing fails
 /// for a field that is in neither list.
-pub const REST_FIELDS: [&str; 32] = [
+pub const REST_FIELDS: [&str; 34] = [
     "schema_version",
     "scenario_id",
     "fidelity",
@@ -114,6 +114,8 @@ pub const REST_FIELDS: [&str; 32] = [
     "steps.command.reason",
     "steps.observation.sigma_lat_mm",
     "steps.observation.sigma_yaw_deg",
+    "steps.observation.tip_sigma_lat_mm",
+    "steps.observation.tip_sigma_yaw_deg",
     "steps.observation.perception_lat_err_mm",
     "steps.observation.perception_yaw_err_deg",
     "steps.recovery_event.detail",
@@ -468,6 +470,8 @@ mod tests {
                 observed_lateral_mm: Some(0.5),
                 sigma_lat_mm: Some(0.5),
                 sigma_yaw_deg: Some(0.5),
+                tip_sigma_lat_mm: Some(0.5),
+                tip_sigma_yaw_deg: Some(0.5),
                 perception_lat_err_mm: Some(0.5),
                 perception_yaw_err_deg: Some(0.5),
                 is_predicted: true,
@@ -688,6 +692,7 @@ mod tests {
             "/steps/0/manipulability",
             "/steps/0/command/reason",
             "/steps/0/observation/sigma_lat_mm",
+            "/steps/0/observation/tip_sigma_lat_mm",
             "/steps/0/observation/perception_lat_err_mm",
             "/steps/0/recovery_event/detail",
             "/steps/0/overlay/polylines/0/label",

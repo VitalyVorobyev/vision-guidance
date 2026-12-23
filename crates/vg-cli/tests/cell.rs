@@ -79,7 +79,7 @@ fn a_cell_with_a_tool() {
         "z 300.000 mm; rotation about the fixed axes x 0.000, then y 0.000, then z 0.000 deg",
         "q1 to q4: 1.000000, 0.000000, 0.000000, 0.000000",
         "300.0 mm in front of the tool link; the tool points along +Z and travels along +X",
-        "note: tools: no controller steers the tip",
+        "note: tools: the controller of the seam runs does not steer the tip",
         "Without `tools` and `uncertainty.tools`",
     ] {
         assert!(text.contains(part), "{part}: {text}");

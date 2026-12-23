@@ -597,7 +597,7 @@ fn check_views(
 ///
 /// # Errors
 /// Why the camera does not see the point there.
-pub(super) fn pixel_in_view(
+pub fn pixel_in_view(
     params: &CameraParams,
     [w, h]: [u32; 2],
     point: &Point3<f64>,

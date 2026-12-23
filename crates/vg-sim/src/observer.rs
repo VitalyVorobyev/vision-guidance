@@ -226,15 +226,17 @@ pub fn observe_point_set_mode_a(
 ///
 /// Projects points from the true edge (`y = 0` in `true_world_se3_object`) into
 /// `cam_eih` using `TrueCalibration`, injects pixel noise, and reconstructs the
-/// metric edge strictly using `AssumedCalibration` (`CalibrationBridge` + `pixel_to_plane`
-/// + `fit_line`).
+/// metric edge strictly using `AssumedCalibration` (`CalibrationBridge`, `pixel_to_plane`
+/// and `fit_line`). The points lie around the edge point nearest to `true_point` (world, m), which
+/// moves with the arm; the measured one is the nearest to `near`, or to the camera without it.
 #[allow(clippy::too_many_arguments)]
 pub fn observe_local_edge_mode_a(
     true_cal: &TrueCalibration,
     assumed_cal: &AssumedCalibration,
     true_world_se3_cam: &Isometry3<f64>,
     assumed_world_se3_cam: &Isometry3<f64>,
-    true_world_se3_tcp: &Isometry3<f64>,
+    true_point: &Point3<f64>,
+    near: Option<&Point3<f64>>,
     true_world_se3_object: &Isometry3<f64>,
     pixel_noise_std_px: f64,
     rng: &mut DeterministicRng,
@@ -242,10 +244,8 @@ pub fn observe_local_edge_mode_a(
     let true_cam_spec = &true_cal.inner().eye_in_hand;
     let true_cam_model = CalibrationBridge::to_calib_camera(&true_cam_spec.params)?;
 
-    // Project TCP onto the true object's X axis (the edge `y = 0, z = 0`).
-    let tcp_in_obj =
-        true_world_se3_object.inverse() * Point3::from(true_world_se3_tcp.translation.vector);
-    let s_center = tcp_in_obj.x;
+    // Project the point onto the true object's X axis (the edge `y = 0, z = 0`).
+    let s_center = (true_world_se3_object.inverse() * true_point).x;
     let half_span_m = 0.045;
     let n_samples = 11usize;
     let obj_pts: Vec<[f64; 3]> = (0..n_samples)
@@ -295,12 +295,12 @@ pub fn observe_local_edge_mode_a(
     let line_fit = fit_line(&table_pts_mm, &FitConfig::default())?;
     let line = line_fit.model;
 
-    // Project assumed camera XY (on the assumed table) onto the fitted line.
+    // Project `near`, or the assumed camera, onto the fitted line (XY on the assumed table).
     let cam_in_table = assumed_cal.inner().world_se3_table.inverse() * assumed_world_se3_cam;
-    let query_mm = Point2f::new(
-        m_to_mm(cam_in_table.translation.vector.x) as f32,
-        m_to_mm(cam_in_table.translation.vector.y) as f32,
-    );
+    let query = near.map_or(cam_in_table.translation.vector, |near| {
+        (assumed_cal.inner().world_se3_table.inverse() * near).coords
+    });
+    let query_mm = Point2f::new(m_to_mm(query.x) as f32, m_to_mm(query.y) as f32);
     let mut dir_table = line.dir;
     let dir_len = dir_table.norm().max(1e-9);
     dir_table /= dir_len;
@@ -323,9 +323,10 @@ pub fn observe_local_edge_mode_a(
     let tangent_world = [dir_world.x / t_norm, dir_world.y / t_norm];
     let normal_world = [-tangent_world[1], tangent_world[0]];
 
+    let query_world = near.map_or(assumed_world_se3_cam.translation.vector, |near| near.coords);
     let delta_mm = [
-        m_to_mm(assumed_world_se3_cam.translation.vector.x - closest_world_m.x),
-        m_to_mm(assumed_world_se3_cam.translation.vector.y - closest_world_m.y),
+        m_to_mm(query_world.x - closest_world_m.x),
+        m_to_mm(query_world.y - closest_world_m.y),
     ];
     let lateral_error_mm = delta_mm[0] * normal_world[0] + delta_mm[1] * normal_world[1];
 
@@ -472,7 +473,8 @@ mod tests {
             cell.assumed_calibration(),
             &poses.world_se3_cam_eih,
             &poses.world_se3_cam_eih,
-            &poses.world_se3_tcp,
+            &Point3::from(poses.world_se3_tcp.translation.vector),
+            None,
             &poses.world_se3_table,
             0.0,
             &mut rng,

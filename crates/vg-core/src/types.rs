@@ -771,7 +771,8 @@ pub struct TaskError {
     /// a full orientation error is in [`Self::pose_rot_deg`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaw_deg: Option<f64>,
-    /// Signed lean of the tool along the path (deg), positive when its upper end leans forwards.
+    /// Signed lean of the tool along the path (deg), positive when its upper end leans forwards:
+    /// that of the tip if the run brings a tool to the edge, and otherwise that of the tool link.
     /// Only for a planar contour run, as [`Self::tilt_across_deg`]. The rotation about the normal of
     /// the part is [`Self::yaw_deg`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -863,6 +864,13 @@ pub struct ObservationSummary {
     /// Propagated 1-sigma planar yaw uncertainty (deg), if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sigma_yaw_deg: Option<f64>,
+    /// 1-sigma uncertainty of the tip of the tool against the edge, across it (mm): that of the
+    /// observation with that of the tool. Absent without a tool, or if one of the two is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_sigma_lat_mm: Option<f64>,
+    /// The same for the angle in the plane (deg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_sigma_yaw_deg: Option<f64>,
     /// Independent ground-truth perception lateral error at capture time (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perception_lat_err_mm: Option<f64>,
@@ -1663,6 +1671,8 @@ mod tests {
                     observed_lateral_mm: Some(0.1234567),
                     sigma_lat_mm: Some(0.30),
                     sigma_yaw_deg: Some(0.25),
+                    tip_sigma_lat_mm: None,
+                    tip_sigma_yaw_deg: None,
                     perception_lat_err_mm: Some(0.05),
                     perception_yaw_err_deg: Some(0.1),
                     is_predicted: false,

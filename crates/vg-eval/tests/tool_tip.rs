@@ -1,0 +1,297 @@
+//! Contour runs that bring the tip of the cell's tool to the edge. The expected numbers are worked
+//! out by hand from the pose of the tool.
+
+use nalgebra::{Rotation3, Vector3};
+use serde_json::json;
+use vg_core::{ControllerStatus, ExperimentLog};
+use vg_eval::golden::{RunHashes, ScenarioRun};
+use vg_eval::{RunOptions, ScenarioConfig, ScenarioId, preset_in, run_scenario_with};
+use vg_sim::Cell;
+
+mod tool_cell;
+use tool_cell::{load, with_tool, with_turned_tool};
+
+/// Follows a given path along a straight edge.
+const LINE: ScenarioId = ScenarioId::E1ExternalLineOpenLoop;
+const CONTOUR: ScenarioId = ScenarioId::E4EyeInHandContourFollow;
+
+fn run(cell: &Cell, cfg: &ScenarioConfig) -> ExperimentLog {
+    run_scenario_with(cell, cfg, RunOptions::default()).expect("runs")
+}
+
+fn hashes(cell: &Cell, cfg: &ScenarioConfig) -> RunHashes {
+    let run = ScenarioRun::run(cell, cfg).expect("runs");
+    run.golden_hashes().expect("hashes")
+}
+
+fn mean(values: impl Iterator<Item = f64>) -> f64 {
+    let values: Vec<f64> = values.collect();
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
+/// Mean cross-track error and height error (mm), yaw error and lean (deg) of a run.
+fn errors(log: &ExperimentLog) -> [f64; 4] {
+    let steps = || log.steps.iter();
+    [
+        mean(steps().map(|s| s.error.cross_track_mm.expect("a contour run"))),
+        mean(steps().map(|s| s.error.standoff_mm.expect("a contour run"))),
+        mean(steps().map(|s| s.error.yaw_deg.expect("a contour run"))),
+        mean(steps().map(|s| s.error.tilt_deg().expect("a contour run"))),
+    ]
+}
+
+/// The true tool moves the score by exactly its own error, and nothing else in the run. The tool
+/// points down, `+X` is the direction of travel and so `+Y` the right-hand side of it, where the
+/// cross-track error is negative.
+#[test]
+fn the_score_is_that_of_the_true_tip() {
+    let cell = with_tool("tip-error", 0.0, 0.385);
+    let cfg = preset_in(&cell, LINE);
+    let motion = hashes(&cell, &cfg).motion;
+    let exact = errors(&run(&cell, &cfg));
+    let lean = 385.0 * 1.0_f64.to_radians().sin();
+    let drop = 385.0 * (1.0 - 1.0_f64.to_radians().cos());
+    for (error, change) in [
+        ([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+        ([-1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+        ([0.0, 1.0, 0.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
+        ([0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0]),
+        ([0.0, 0.0, -1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]),
+        ([0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, -1.0, 0.0]),
+        ([0.0, 0.0, 0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 1.0, 0.0]),
+        ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 0.0, 0.0, -1.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        // A tool that is mounted with a tilt of 1 deg about the X of the tool link.
+        ([0.0, -lean, -drop, 1.0, 0.0, 0.0], [lean, drop, 0.0, 1.0]),
+    ] {
+        let mut wrong = cfg.clone();
+        wrong.tool_error_mm_deg = Some(error);
+        assert_eq!(hashes(&cell, &wrong).motion, motion, "{error:?}");
+        let found = errors(&run(&cell, &wrong));
+        for (i, within) in [0.05, 0.05, 0.02, 0.02].into_iter().enumerate() {
+            let off = found[i] - exact[i] - change[i];
+            assert!(off.abs() < within, "{error:?}: {found:?} after {exact:?}");
+        }
+    }
+}
+
+/// The program and its images do not know the true tool in a run that measures the edge either.
+#[test]
+fn a_wrong_tool_does_not_change_the_motion_of_a_closed_loop() {
+    let cell = with_tool("tip-blind", 0.0, 0.385);
+    for (id, duration_s) in [(ScenarioId::E0LineFollowDisturbance, 3.0), (CONTOUR, 0.6)] {
+        let mut cfg = preset_in(&cell, id);
+        cfg.duration_s = duration_s;
+        let exact = hashes(&cell, &cfg);
+        cfg.tool_error_mm_deg = Some([3.0, -2.0, 1.0, 1.0, -2.0, 3.0]);
+        let wrong = hashes(&cell, &cfg);
+        assert_eq!(wrong.motion, exact.motion, "{}", id.slug());
+        assert_ne!(wrong.rest, exact.rest, "{}", id.slug());
+    }
+}
+
+/// The tool goes where the wrist camera is not: beside it, and with the camera turned.
+#[test]
+fn the_tip_follows_the_edge_wherever_the_camera_is() {
+    let mounted = |name: &str, beside_m: f64, turn_deg: f64| {
+        load(name, |d| {
+            let half = 0.5 * turn_deg.to_radians();
+            let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
+            let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
+            let mount = &mut wrist.expect("a wrist camera")["parent_se3_self"];
+            mount["translation"][1] = json!(-beside_m);
+            mount["rotation"] = json!([0.0, 0.0, half.sin(), half.cos()]);
+            d["tools"] = json!([{
+                "id": "torch",
+                "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.385]},
+            }]);
+            d["uncertainty"]["tools"] = json!({"torch": null});
+        })
+    };
+    let ids = [ScenarioId::E0LineFollowDisturbance, LINE];
+    let on_axis = mounted("tip-axis", 0.0, 0.0);
+    let reference = ids.map(|id| errors(&run(&on_axis, &preset_in(&on_axis, id))));
+    for cell in [
+        mounted("tip-beside", 0.059, 0.0),
+        mounted("tip-turned", 0.0, 90.0),
+    ] {
+        for (id, reference) in ids.into_iter().zip(reference) {
+            let log = run(&cell, &preset_in(&cell, id));
+            assert!(log.summary.success, "{:?}", log.summary.failure_reasons);
+            for (found, expected) in errors(&log).into_iter().zip(reference) {
+                let off = (found - expected).abs();
+                assert!(off < 0.03, "{}: {found} not {expected}", id.slug());
+            }
+        }
+        // Without its tool the same cell has no point that belongs to the edge.
+        let bare = load("tip-bare", |d| {
+            d["scene"] = serde_json::to_value(&cell.spec().scene).expect("written");
+        });
+        let started = run_scenario_with(&bare, &preset_in(&bare, LINE), RunOptions::default());
+        let error = started.expect_err("no tool").to_string();
+        assert!(error.contains("the wrist camera is"), "{error}");
+    }
+}
+
+/// A tool turned about its own axis turns the arm and stays on the edge.
+#[test]
+fn a_turned_tool_turns_the_arm() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let straight = with_tool("tip-straight", 0.0, 0.385);
+    let turned = with_turned_tool("tip-quarter", [0.0, 0.0, 0.385], [0.0, 0.0, half, half]);
+    let logs = [&straight, &turned].map(|cell| run(cell, &preset_in(cell, LINE)));
+    let [a, b] = [&logs[0], &logs[1]].map(errors);
+    for (a, b) in a.into_iter().zip(b) {
+        assert!((a - b).abs() < 1e-3, "{a} and {b}");
+    }
+    let [a, b] = [&logs[0], &logs[1]].map(|log| log.steps[100].true_world_se3_tcp);
+    let quarter = Rotation3::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2);
+    let off = (a.rotation.inverse() * b.rotation * quarter).angle();
+    assert!(off < 1e-3, "{off}");
+}
+
+/// The gap is that of the scenario, and a tip that is lower than the program thinks touches the
+/// part.
+#[test]
+fn a_tip_that_touches_the_part_fails_the_run() {
+    let cell = with_tool("tip-touch", 0.0, 0.385);
+    let mut cfg = preset_in(&cell, LINE);
+    let touched = |cfg: &ScenarioConfig| {
+        let summary = run(&cell, cfg).summary;
+        let texts = &summary.failure_reasons;
+        texts.iter().any(|t| t.contains("touches the part")) && !summary.success
+    };
+    for (gap_mm, down_mm, expected) in [(5.0, 4.9, false), (5.0, 5.1, true), (8.0, 5.1, false)] {
+        cfg.tool_gap_mm = Some(gap_mm);
+        cfg.tool_error_mm_deg = Some([0.0, 0.0, down_mm, 0.0, 0.0, 0.0]);
+        assert_eq!(touched(&cfg), expected, "{down_mm} of {gap_mm} mm");
+    }
+}
+
+/// The uncertainty of the tool is one more constant error at the tip. If it is not known, no
+/// number stands for it.
+#[test]
+fn the_sigma_at_the_tip_has_the_tool_in_it() {
+    let id = ScenarioId::E0LineFollowDisturbance;
+    let of_tool = |name: &str, sigma: serde_json::Value| {
+        let with = with_tool(name, 0.0, 0.385);
+        let cell = load(name, |d| {
+            d["tools"] = serde_json::to_value(&with.spec().tools).expect("written");
+            d["uncertainty"]["tools"] = json!({ "torch": sigma });
+        });
+        run(&cell, &preset_in(&cell, id))
+    };
+    let known = json!({"position_sigma_mm": 3.0, "rotation_sigma_deg": 2.0});
+    let (known, unknown) = (
+        of_tool("tip-sigma", known),
+        of_tool("tip-no-sigma", json!(null)),
+    );
+    let (a, b) = (
+        &known.steps[100].observation,
+        &unknown.steps[100].observation,
+    );
+    let (mm, deg) = (a.sigma_lat_mm.unwrap(), a.sigma_yaw_deg.unwrap());
+    let at_tip = (a.tip_sigma_lat_mm.unwrap(), a.tip_sigma_yaw_deg.unwrap());
+    assert!((at_tip.0.powi(2) - mm.powi(2) - 9.0).abs() < 1e-9);
+    assert!((at_tip.1.powi(2) - deg.powi(2) - 4.0).abs() < 1e-9);
+    assert_eq!((b.sigma_lat_mm, b.sigma_yaw_deg), (Some(mm), Some(deg)));
+    assert_eq!((b.tip_sigma_lat_mm, b.tip_sigma_yaw_deg), (None, None));
+    // It is not in the check of the camera against the truth.
+    assert_eq!(known.summary.nees_mean, unknown.summary.nees_mean);
+    let coverage = |log: &ExperimentLog| log.summary.uncertainty_coverage_95_pct;
+    assert_eq!(coverage(&known), coverage(&unknown));
+}
+
+/// The tilt is that of the true tip against its travel. Seen along the travel, `+Y` of the tip
+/// points right and `+Z` down: with a pitch the upper end leans back, and with a roll to the right.
+/// How the camera or the arm is turned does not matter.
+#[test]
+fn the_tilt_is_that_of_the_true_tip_along_its_travel() {
+    let camera_turned = |name: &str, deg: f64| {
+        load(name, |d| {
+            let half = 0.5 * deg.to_radians();
+            let cameras = d["scene"]["cameras"].as_array_mut().expect("cameras");
+            let wrist = cameras.iter_mut().find(|c| c["id"] == "cam_eih");
+            let mount = &mut wrist.expect("a wrist camera")["parent_se3_self"];
+            mount["rotation"] = json!([0.0, 0.0, half.sin(), half.cos()]);
+            d["tools"] = json!([{
+                "id": "torch",
+                "parent_se3_self": {"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [0.0, 0.0, 0.385]},
+            }]);
+            d["uncertainty"]["tools"] = json!({"torch": null});
+        })
+    };
+    let half_turn = [0.0, 0.0, 1.0, 0.0];
+    for (what, cell) in [
+        ("straight", with_tool("tilt-straight", 0.0, 0.385)),
+        (
+            "camera turned by 120 deg",
+            camera_turned("tilt-camera", 120.0),
+        ),
+        (
+            "camera turned by 180 deg",
+            camera_turned("tilt-half", 180.0),
+        ),
+        (
+            "tool turned by 180 deg",
+            with_turned_tool("tilt-tool", [0.0, 0.0, 0.385], half_turn),
+        ),
+    ] {
+        for id in [LINE, ScenarioId::E0LineFollowDisturbance] {
+            let mut cfg = preset_in(&cell, id);
+            cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 0.0, 4.0, 0.0]);
+            let pitched = run(&cell, &cfg).summary;
+            cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 0.0, 0.0]);
+            let rolled = run(&cell, &cfg).summary;
+            for (summary, along, across) in [(pitched, -4.0, 0.0), (rolled, 0.0, -3.0)] {
+                let found = [
+                    summary.final_tilt_along_deg,
+                    summary.final_tilt_across_deg,
+                    summary.tilt_rms_deg,
+                ];
+                let found = found.map(|deg| deg.expect("a contour run"));
+                let expected = [along, across, f64::hypot(along, across)];
+                let close = found.iter().zip(expected).all(|(f, e)| (f - e).abs() < 0.1);
+                assert!(close, "{what}, {}: {found:?} not {expected:?}", id.slug());
+            }
+        }
+    }
+}
+
+/// The limit of the tilt judges the tip. Without a tool a log has none of the fields of a tip.
+#[test]
+fn a_tip_that_leans_fails_the_limit_of_the_tilt() {
+    let cell = with_tool("tip-lean", 0.0, 0.385);
+    let mut cfg = preset_in(&cell, LINE);
+    assert!(run(&cell, &cfg).summary.success);
+    cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
+    let summary = run(&cell, &cfg).summary;
+    // cos(3 deg) cos(4 deg) = cos(4.999 deg)
+    assert!((summary.tilt_rms_deg.unwrap() - 4.999).abs() < 0.02);
+    assert!((summary.tilt_max_deg.unwrap() - 4.999).abs() < 0.02);
+    let reasons = summary.failure_reasons;
+    assert!(
+        matches!(&reasons[..], [only] if only.starts_with("tilt_rms_deg")),
+        "{reasons:?}"
+    );
+    let plain = run(Cell::built_in(), &ScenarioConfig::preset(LINE));
+    let plain = serde_json::to_string(&plain).expect("written");
+    assert!(!plain.contains("\"tip_sigma"));
+}
+
+/// A run that loses the edge says that it was looking in the right place.
+#[test]
+fn a_stop_says_where_the_edge_was_expected() {
+    let cell = with_tool("tip-lost", 0.0, 0.385);
+    let mut cfg = preset_in(&cell, CONTOUR);
+    cfg.duration_s = 1.6;
+    cfg.render_occlusion_window = Some((0.3, 1.6));
+    let log = run(&cell, &cfg);
+    let last = log.steps.last().expect("steps");
+    assert_eq!(last.command.status, ControllerStatus::Stopped);
+    let why = last.command.reason.as_deref().expect("a reason");
+    assert!(why.contains("without usable observation"), "{why}");
+    // The point under the tip is at the centre of the image.
+    assert!(why.contains("expected at (160, 120) px, inside"), "{why}");
+}

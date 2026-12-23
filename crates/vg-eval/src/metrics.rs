@@ -1002,6 +1002,8 @@ mod tests {
                 observed_lateral_mm: Some(0.0),
                 sigma_lat_mm: Some(sig_mm),
                 sigma_yaw_deg: Some(sig_deg),
+                tip_sigma_lat_mm: None,
+                tip_sigma_yaw_deg: None,
                 perception_lat_err_mm: Some(err_mm),
                 perception_yaw_err_deg: Some(err_deg),
                 is_predicted: false,

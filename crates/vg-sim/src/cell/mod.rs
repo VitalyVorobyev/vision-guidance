@@ -39,6 +39,7 @@ use crate::workcell::ExternalCameraOverride;
 pub use built_in::{BUILT_IN_CELL_JSON, BUILT_IN_ROBOT_JSON};
 pub use folder::CellFolder;
 pub use tool::{TipView, ToolSpec, ToolUncertainties, ToolUncertainty};
+pub use validate::pixel_in_view;
 
 /// The format this version reads and writes.
 pub const CELL_FORMAT: &str = "vg-cell/1";

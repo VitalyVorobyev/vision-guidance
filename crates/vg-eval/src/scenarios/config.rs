@@ -570,10 +570,9 @@ impl ScenarioConfig {
             .unwrap_or(DEFAULT_STANDOFF_M)
     }
 
-    /// Height of the camera above the target or the edge at its goal (m).
-    pub(crate) fn camera_goal_height_m(&self) -> f64 {
+    /// Height of the camera above the target of a set-point run (m).
+    pub(crate) fn set_point_height_m(&self) -> f64 {
         self.set_point_height_m
-            .filter(|_| self.controller.guidance_law().is_some())
             .unwrap_or_else(|| self.contour_standoff_m())
     }
 
