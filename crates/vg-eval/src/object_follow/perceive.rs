@@ -202,6 +202,7 @@ impl ObjectFollowMode<'_> {
                 misses: c.misses,
             })
             .collect();
+        self.search_refusal = det.refusal;
         self.detect_evidence = Some(ObjectDetectEvidence {
             candidates,
             choice_log10_odds: det.choice_log10_odds,

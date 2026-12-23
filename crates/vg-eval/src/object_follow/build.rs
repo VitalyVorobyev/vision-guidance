@@ -159,6 +159,7 @@ impl<'a> ObjectFollowMode<'a> {
             detection_this_step: false,
             search_blind: false,
             detect_evidence: None,
+            search_refusal: None,
             candidate_outlines: Vec::new(),
             frames: FollowFrameCounts::default(),
             lock_time_s: None,

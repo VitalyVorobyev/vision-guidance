@@ -22,8 +22,8 @@ use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectPoseObservation,
-    ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
+    AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectDetectRefusal,
+    ObjectPoseObservation, ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
 };
 
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
@@ -128,6 +128,8 @@ pub struct ObjectFollowController {
     goal_symmetry: Option<usize>,
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
+    /// Why the last search named no pose. It is added to the reason while no track has started.
+    search_refusal: Option<ObjectDetectRefusal>,
     stopped: Option<Halt>,
     time: TimeGuard,
     info: ObjectFollowStepInfo,
@@ -146,6 +148,7 @@ impl ObjectFollowController {
             last_seq: None,
             goal_symmetry: None,
             acquiring_since_s: None,
+            search_refusal: None,
             stopped: None,
             time: TimeGuard::new(),
             info: ObjectFollowStepInfo::default(),
@@ -158,9 +161,16 @@ impl ObjectFollowController {
         self.last_seq = None;
         self.goal_symmetry = None;
         self.acquiring_since_s = None;
+        self.search_refusal = None;
         self.stopped = None;
         self.time.restart();
         self.info = ObjectFollowStepInfo::default();
+    }
+
+    /// Why the last search named no pose, or `None` if it did not refuse one. While no track has
+    /// started, the reason of the hold and of the stop names it.
+    pub const fn explain_search(&mut self, refusal: Option<ObjectDetectRefusal>) {
+        self.search_refusal = refusal;
     }
 
     /// The object filter.
@@ -266,17 +276,25 @@ impl ObjectFollowController {
             self.goal_symmetry = None;
         }
         let Some(last_update) = self.filter.last_update_s() else {
+            // The cause of a stop follows from refused time stamps only, not from a refused search.
+            let cause = if refused.is_some() {
+                StopCause::ClockFault
+            } else {
+                StopCause::AcquisitionTimeout
+            };
+            let why = refused.or_else(|| {
+                let refusal = self.search_refusal?;
+                Some(format!("ambiguous, {}", refusal.describe()))
+            });
             let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
             if waited > self.cfg.max_dropout_s {
                 let mut reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
-                let mut cause = StopCause::AcquisitionTimeout;
-                if let Some(r) = refused {
-                    reason = format!("{reason}: {r}");
-                    cause = StopCause::ClockFault;
+                if let Some(w) = why {
+                    reason = format!("{reason}: {w}");
                 }
                 return self.stop(dof, cause, reason);
             }
-            let reason = refused.map_or_else(
+            let reason = why.map_or_else(
                 || "acquiring object".to_owned(),
                 |r| format!("acquiring object: {r}"),
             );
