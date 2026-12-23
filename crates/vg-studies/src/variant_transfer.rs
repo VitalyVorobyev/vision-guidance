@@ -1566,7 +1566,7 @@ fn proposal_provenance(
     Ok((license, mean.clamp(0.0, 1.0) as f32))
 }
 
-/// Build a closed-loop UR5e `G6` teach-and-repeat [`ScenarioConfig`] driven by the transferred
+/// Build a closed-loop `G6` teach-and-repeat [`ScenarioConfig`] driven by the transferred
 /// & snapped 16-point contour from an L4 variant scene and method (`POST /api/learned/l4/run-guidance`).
 pub fn build_g6_run_config_for_l4_scene(
     dataset_dir: &Path,
@@ -1628,7 +1628,7 @@ pub fn build_g6_run_config_for_l4_scene(
         closed: true,
     };
 
-    // Match the Studio cell geometry cleanly so the UR5e traces the variant contour in 3D.
+    // Match the Studio cell geometry cleanly so the robot traces the variant contour in 3D.
     let spec = variant.spec;
     let avg_web = 0.5 * (spec.web_x_mm + spec.web_y_mm);
     let mut cfg = ScenarioConfig::preset(ScenarioId::E4EyeInHandContourFollow);

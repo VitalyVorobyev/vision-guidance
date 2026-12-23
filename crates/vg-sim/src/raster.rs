@@ -62,7 +62,7 @@ pub enum Shading {
     /// depend on it.
     Flat,
     /// Shared SI radiometric + Fresnel/polarization BRDF + DoF + EMVA 1288 renderer
-    /// backed by `calib-light-physics` (`F24`) with optional UR5e arm occlusion/shadows (`F16`).
+    /// backed by `calib-light-physics` (`F24`) with optional robot arm occlusion/shadows (`F16`).
     Photometric,
 }
 
@@ -815,7 +815,7 @@ fn sample_layered_lit_intensity(
 }
 
 /// Render a deterministic `u8` grayscale frame with optional linear camera motion blur
-/// over `exposure_s` (`motion_blur_samples > 1`) and optional UR5e arm capsules (`F16`).
+/// over `exposure_s` (`motion_blur_samples > 1`) and optional robot arm capsules (`F16`).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn render_planar_image_with_occluders(

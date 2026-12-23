@@ -87,7 +87,7 @@ enum Command {
     Bench(bench::BenchArgs),
     /// Replay a PNG dataset manifest (ingestion format for tier B, C or R images).
     ReplayDataset(replay_dataset::ReplayDatasetArgs),
-    /// Export exact workcell geometry, UR5e link poses, camera intrinsics/distortion, and
+    /// Export exact workcell geometry, robot link poses, camera intrinsics/distortion, and
     /// matched Tier B reference datasets (`Lit` & `Photometric`) for offline Blender Cycles rendering (`R2` / `T6`).
     ExportBlender(export_blender::ExportBlenderArgs),
     /// Export L4 Tier C variant-transfer specification (`scenes.json`, `blender_spec.json`, `ground_truth.json`).

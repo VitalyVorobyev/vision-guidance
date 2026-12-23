@@ -431,13 +431,13 @@ impl Default for TimingPerturbations {
 /// relative to `AssumedCalibration`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationMismatch {
-    /// True hand-eye offset along tool0 X relative to assumed (mm).
+    /// True hand-eye offset along the tool link's X relative to assumed (mm).
     pub eih_dx_mm: f64,
-    /// True hand-eye offset along tool0 Y relative to assumed (mm).
+    /// True hand-eye offset along the tool link's Y relative to assumed (mm).
     pub eih_dy_mm: f64,
-    /// True hand-eye offset along tool0 Z relative to assumed (mm).
+    /// True hand-eye offset along the tool link's Z relative to assumed (mm).
     pub eih_dz_mm: f64,
-    /// True hand-eye yaw offset around tool0 Z relative to assumed (deg).
+    /// True hand-eye yaw offset around the tool link's Z relative to assumed (deg).
     pub eih_dyaw_deg: f64,
     /// True hand-eye tilt relative to assumed: rotation vector about the camera's X and Y
     /// (deg), applied after the yaw.

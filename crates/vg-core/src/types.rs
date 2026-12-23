@@ -53,11 +53,11 @@ impl FidelityTier {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
 pub enum CameraId {
-    /// Camera mounted on the robot flange (`ur5e/tool0`).
+    /// Camera mounted on the robot's tool link.
     EyeInHand,
-    /// Left camera of the robot-mounted stereo rig (`ur5e/tool0`).
+    /// Left camera of the robot-mounted stereo rig, on the robot's tool link.
     EyeInHandLeft,
-    /// Right camera of the robot-mounted stereo rig (`ur5e/tool0`).
+    /// Right camera of the robot-mounted stereo rig, on the robot's tool link.
     EyeInHandRight,
     /// Fixed overhead workcell camera in `world`.
     External,
@@ -515,7 +515,7 @@ fn default_stereo_vergence_sigma_deg() -> f64 {
 /// Calibrated two-camera stereo rig bundle (left/right intrinsics, mount poses, and `left_se3_right`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StereoRigCalibration {
-    /// Left camera calibration (`parent_se3_camera` in rig's parent frame: `ur5e/tool0` or `world`).
+    /// Left camera calibration (`parent_se3_camera` in rig's parent frame: the robot's tool link or `world`).
     pub left: CameraCalibration,
     /// Right camera calibration (`parent_se3_camera` in rig's parent frame).
     pub right: CameraCalibration,
@@ -544,7 +544,7 @@ pub struct CameraCalibration {
     pub params: CameraParams,
     /// Image resolution `[width, height]`.
     pub resolution: [u32; 2],
-    /// Pose of camera in its parent frame (`ur5e/tool0` for eye-in-hand, `world` for external).
+    /// Pose of camera in its parent frame (the robot's tool link for eye-in-hand, `world` for external).
     pub parent_se3_camera: Isometry3<f64>,
 }
 

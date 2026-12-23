@@ -92,7 +92,7 @@ pub struct ObjectFollowTask {
     pub symmetry: Vec<Isometry3<f64>>,
     /// Model points (object frame) that must stay in view, for the FOV governor.
     pub fov_points_obj_m: Vec<Vector3<f64>>,
-    /// Assumed pose of the controlled frame in tool0. `None` (the default) controls the
+    /// Assumed pose of the controlled frame in the tool link. `None` (the default) controls the
     /// eye-in-hand camera mount, exactly as before. `Some` controls that frame instead (for
     /// example the tool tip while a static camera observes the object); the wrist-view FOV
     /// governor is then off, since it protects the wrist camera view.

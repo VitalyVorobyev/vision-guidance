@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 const PACKAGE_MARKER: &str = "assets/vision-guidance-release.json";
 
 /// A data file that every package and every checkout has.
-const DATA_FILE: &str = "assets/robots/ur5e/robot.json";
+const DATA_FILE: &str = "assets/priors/e2_textured_prior.json";
 
 /// Root of the source checkout this binary was compiled in. A release is built with
 /// `VG_PACKAGED` set and knows no checkout.
