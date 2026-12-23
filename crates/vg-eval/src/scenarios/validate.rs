@@ -137,7 +137,7 @@ impl ScenarioConfig {
         {
             errors.push("part_tilt_deg angles must be finite and within [-35, 35] deg".to_owned());
         }
-        if runner_kind(self) == RunnerKind::Analytical
+        if self.part_lies_flat()
             && (self.part_elevation_mm != 0.0 || self.part_tilt_deg != [0.0; 2])
         {
             errors.push(

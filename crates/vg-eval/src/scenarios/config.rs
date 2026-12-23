@@ -507,6 +507,12 @@ impl ScenarioConfig {
         self.custom_scene.is_none() && runner_kind(self) == RunnerKind::Image
     }
 
+    /// Whether the part always lies flat on the table, so that a height or a tilt is refused.
+    #[must_use]
+    pub fn part_lies_flat(&self) -> bool {
+        runner_kind(self) == RunnerKind::Analytical
+    }
+
     /// Whether the eye-in-hand camera is occluded or loses its frames in a scheduled window.
     #[must_use]
     pub fn has_outage(&self) -> bool {

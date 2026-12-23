@@ -343,6 +343,13 @@ it("the shading of a 3D part is one its renderer has", async () => {
   expect(page.textContent).not.toContain("Flat 2-level");
 });
 
+it("a raised part can be put back on the table after a change to a run without images", async () => {
+  await open("scene", { ...contour, fidelity: "analytical", part_elevation_mm: 60 });
+  expect(page.textContent).toContain("Elevation (mm)");
+  await open("scene", { ...contour, fidelity: "analytical" });
+  expect(page.textContent).not.toContain("Elevation (mm)");
+});
+
 describe("the form offers nothing that the scenario's runner never reads", () => {
   const CONTOUR_FOLLOWER = /^(contour\.(?!safety\.|dls\.)|controller$|external_prior_mode)/;
   const NO_IMAGE = /^(render\.|render_occlusion_window|stereo_)/;

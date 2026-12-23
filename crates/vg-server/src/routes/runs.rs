@@ -325,6 +325,19 @@ mod request_compat_tests {
         }
     }
 
+    /// The Studio offers the height and the tilt of the part by these values.
+    #[test]
+    fn a_scenario_that_refuses_a_raised_or_tilted_part_has_no_such_setting() {
+        for d in list_scenarios() {
+            let settings = ScenarioSettings::of(&ScenarioConfig::preset(d.id));
+            let accepts = |fields| config(d.id, fields).is_some();
+            let raised = accepts(serde_json::json!({"part_elevation_mm": 10.0}));
+            assert_eq!(settings.part_elevation_mm.is_some(), raised, "{}", d.slug);
+            let tilted = accepts(serde_json::json!({"part_tilt_deg": [0.0, 5.0]}));
+            assert_eq!(settings.part_tilt_deg.is_some(), tilted, "{}", d.slug);
+        }
+    }
+
     /// An override changes what it names and leaves the rest of the step to the scenario.
     #[test]
     fn a_step_keeps_what_the_request_does_not_name() {
