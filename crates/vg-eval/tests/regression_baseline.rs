@@ -10,8 +10,7 @@ use vg_eval::{RegressionReport, ScenarioConfig, ScenarioId, list_scenarios, run_
 
 /// Presets that show a failure on purpose.
 const FAIL_BY_DESIGN: [ScenarioId; 3] = [
-    // Laser-plane error that nothing corrects: stand-off bias, and a steady turn away from the
-    // seam until the stripe is lost.
+    // Laser-plane error that nothing corrects: the tool holds the seam, 16 mm too far away.
     ScenarioId::E5LaserCalibMismatch,
     // Default PBVS law under a hand-eye error; the Monte Carlo case shows the laws that pass.
     ScenarioId::G1PoseReachCalibMismatch,
@@ -55,7 +54,7 @@ const KNOWN_DEFECTS: [KnownDefect; 3] = [
     },
     KnownDefect {
         id: ScenarioId::E5VariableGapAdaptiveSpeed,
-        exceeded: &[exceeded("yaw_rms_deg", 7.004, 4.5)],
+        exceeded: &[exceeded("yaw_rms_deg", 7.042, 4.5)],
         cause: "the first 14 mm of seam get the camera's x axis as their direction, not marked \
                 as unknown, and the tool, 18 mm behind the stripe, steers by those samples until \
                 about 1.1 s while the seam turns by 16 degrees",
@@ -63,8 +62,8 @@ const KNOWN_DEFECTS: [KnownDefect; 3] = [
     KnownDefect {
         id: ScenarioId::E5SpatterAndMovingSeam,
         exceeded: &[
-            exceeded("cross_track_rms_mm", 3.051, 1.65),
-            exceeded("yaw_rms_deg", 8.473, 3.5),
+            exceeded("cross_track_rms_mm", 2.966, 1.65),
+            exceeded("yaw_rms_deg", 8.636, 3.5),
         ],
         cause: "the seam heading is fitted to history points that are fixed in the world while \
                 the seam moves sideways, which turns the fitted line away from the seam",
