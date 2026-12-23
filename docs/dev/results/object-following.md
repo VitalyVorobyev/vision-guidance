@@ -34,29 +34,29 @@ Gates and error sizes were committed before the run: [`honest-robustness-preregi
 - **Servo lag:** 35 ms time constant, two steps of command delay, 0.15 mrad joint noise.
 - **Robot error** (one sigma per axis, from the two arms in [real-robot.md](real-robot.md)): KUKA 0.57 mrad per joint, 0.56 mm and 0.51 mrad hand-eye. DS8 1.20 mrad, 2.1 mm and 1.08 mrad.
 
-*Measured with the earlier scoring: the NEES counts every control step, not [each camera frame once](#nees-once-per-camera-frame-2026-12-22-tier-b).*
+Measured again on 2026-12-23, because the NEES now counts [each camera frame once](#nees-once-per-camera-frame-2026-12-22-tier-b). All follow and estimate errors and all gate results are the same as in the first run.
 
 | Arm | Dome: follow RMS | Dome: estimate RMS | Dome: NEES | Housing: follow RMS | Housing: estimate RMS | Housing: NEES |
 |---|---:|---:|---:|---:|---:|---:|
-| ideal | 0.230 mm / 0.24° | 0.141 mm / 0.15° | 0.59 | 0.221 mm / 0.20° | 0.159 mm / 0.06° | 0.22 |
-| latency | 0.251 / 0.35 | 0.139 / 0.15 | 0.17 | 0.229 / 0.33 | 0.158 / 0.06 | 0.07 |
-| servo lag | 0.351 / 0.41 | 0.201 / 0.16 | 0.72 | 0.395 / 0.37 | 0.220 / 0.06 | 0.30 |
-| robot error, KUKA | 0.230 / 0.24 | 1.188 / 0.17 | 6.68 | 0.222 / 0.20 | 1.242 / 0.11 | 5.70 |
-| robot error, DS8 | 0.232 / 0.24 | 3.667 / 0.24 | 56.3 | 0.224 / 0.20 | 3.747 / 0.20 | 48.9 |
-| all, KUKA | 0.380 / 0.54 | 1.208 / 0.18 | 2.29 | 0.415 / 0.50 | 1.264 / 0.12 | 2.04 |
-| **all, DS8** | **0.383 / 0.54** | **3.673 / 0.25** | **19.3** | **0.418 / 0.50** | **3.756 / 0.21** | **17.2** |
-| all, DS8, no feedforward | 7.611 / 3.91 | 3.673 / 0.26 | 19.3 | 5.551 / 5.56 | 3.750 / 0.22 | 17.3 |
+| ideal | 0.230 mm / 0.24° | 0.141 mm / 0.15° | 0.89 | 0.221 mm / 0.20° | 0.159 mm / 0.06° | 0.32 |
+| latency | 0.251 / 0.35 | 0.139 / 0.15 | 0.24 | 0.229 / 0.33 | 0.158 / 0.06 | 0.09 |
+| servo lag | 0.351 / 0.41 | 0.201 / 0.16 | 1.04 | 0.395 / 0.37 | 0.220 / 0.06 | 0.41 |
+| robot error, KUKA | 0.230 / 0.24 | 1.188 / 0.17 | 9.58 | 0.222 / 0.20 | 1.242 / 0.11 | 8.08 |
+| robot error, DS8 | 0.232 / 0.24 | 3.667 / 0.24 | 80.0 | 0.224 / 0.20 | 3.747 / 0.20 | 69.1 |
+| all, KUKA | 0.380 / 0.54 | 1.208 / 0.18 | 3.13 | 0.415 / 0.50 | 1.264 / 0.12 | 2.75 |
+| **all, DS8** | **0.383 / 0.54** | **3.673 / 0.25** | **26.3** | **0.418 / 0.50** | **3.756 / 0.21** | **23.3** |
+| all, DS8, no feedforward | 7.611 / 3.91 | 3.673 / 0.26 | 26.3 | 5.551 / 5.56 | 3.750 / 0.22 | 23.3 |
 
 | Gate (per part, 20 trials) | Dome | Housing |
 |---|---|---|
 | G1 follow within 1.0 mm / 0.6° in ≥ 18, KUKA and DS8 | **pass**, 20 and 20; largest 0.44 mm / 0.55° | **pass**, 20 and 20; largest 0.50 mm / 0.51° |
 | G2 feedforward better in ≥ 16 (DS8) | **pass**, 20 | **pass**, 20 |
 | G3 estimate within 0.8 mm in ≥ 18 (DS8) | **fail**, 0 | **fail**, 0 |
-| G4 mean NEES < 12 (DS8) | **fail**, 19.3 | **fail**, 17.2 |
+| G4 mean NEES < 12 (DS8) | **fail**, 26.3 | **fail**, 23.3 |
 | G5 no stop, always locked on, all eight arms | **pass** | **pass** |
 
 - **Following survives real robot errors.** The camera measures the part relative to itself, so a constant robot or hand-eye error cancels. Servo lag costs the most. All errors together raise the follow error from 0.22–0.23 mm to 0.38–0.42 mm. Rotation comes close to its limit: 0.54° on average against 0.6°.
-- **The part's position in the robot's frame does not survive them.** It is off by 1.2 mm (KUKA) and 3.7 mm (DS8). For KUKA the filter's covariance still covers the error. For DS8 its variance is about three times too small (`F46`). Do not use this estimate to send the robot to the part without looking, or to hand the pose to another robot.
+- **The part's position in the robot's frame does not survive them.** It is off by 1.2 mm (KUKA) and 3.7 mm (DS8). With all errors together the filter's covariance covers the error for KUKA (mean NEES 3.1 and 2.8; 6 is consistent), and for DS8 its variance is about four times too small (26.3 and 23.3, `F46`). With ideal timing the prediction adds less variance, and then it is too small for KUKA as well (9.6 and 8.1). The first run, which counted every control step, gave 6.7 and 5.7 there and 19.3 and 17.2 for DS8 with all errors. Do not use this estimate to send the robot to the part without looking, or to hand the pose to another robot.
 - The prediction was right on every point except one: G1 was expected to be at risk for the dome, and it holds.
 - **Not tested:** motion blur (no G7 preset renders it), errors that depend on load or temperature, lens errors, and a clock error between camera and robot.
 
