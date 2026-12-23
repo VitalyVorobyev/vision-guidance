@@ -104,11 +104,14 @@ The offset is positive, so the normal points from the sheet towards the camera. 
 
 ## Uncertainty
 
-Every number is one standard deviation between 0 and 100. There is one block for each calibrated item: `table` always, the others exactly when the cell has the item. A block may be `null`, which means that the uncertainty is not known. It is never replaced by a number.
+Every number is one standard deviation between 0 and 100. There is one block for each calibrated item: `robot` and `table` always, the others exactly when the cell has the item. A block may be `null`, which means that the uncertainty is not known. It is never replaced by a number.
 
 | Field | Unit | Meaning |
 |---|---|---|
 | `uncertainty.pixel_noise_floor_px` | px | Smallest error of an edge or feature position in the image. Cannot be `null` |
+| `uncertainty.robot.position_sigma_mm` | mm | Constant error of the robot's flange position, from joint zeros and kinematics, for each axis |
+| `uncertainty.robot.rotation_sigma_deg` | deg | Constant error of the flange's rotation, about each axis |
+| `uncertainty.robot.joint_repeatability_deg` | deg | Noise of each joint angle that is new in every image |
 | `uncertainty.table.height_sigma_mm` | mm | Height of the work plane |
 | `uncertainty.wrist_camera.position_sigma_mm` | mm | Position on the tool link, for each axis |
 | `uncertainty.wrist_camera.rotation_sigma_deg` | deg | Rotation on the tool link, about each axis |
@@ -159,8 +162,8 @@ Light, tabletop and floor, for the rendered images. The part's material and the 
 A file can be valid and still describe a cell that the simulator cannot run. It then says which field is the reason:
 
 - It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
-- It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the laser plane only.
+- It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
-- These values must be those of the built-in cell: the robot and its id, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the laser plane.
+- These values must be those of the built-in cell: the robot and its id, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
 
 The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.

@@ -139,6 +139,7 @@
   "laser_plane": { "normal": [-0.8191520442889918, 0.0, -0.573576436351046], "offset_m": 0.21549648952006795 },
   "uncertainty": {
     "pixel_noise_floor_px": 0.15,
+    "robot": null,
     "table": { "height_sigma_mm": 0.2 },
     "wrist_camera": { "position_sigma_mm": 0.15, "rotation_sigma_deg": 0.05, "focal_sigma_px": 0.0, "principal_sigma_px": 0.0 },
     "external_camera": { "position_sigma_mm": 0.3, "rotation_sigma_deg": 0.02, "focal_sigma_px": 0.0, "principal_sigma_px": 0.0 },

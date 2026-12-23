@@ -970,7 +970,7 @@ fn a_missing_uncertainty_is_rejected() {
         "missing field `uncertainty`",
         remove("", "uncertainty"),
     );
-    for field in ["pixel_noise_floor_px", "table"] {
+    for field in ["pixel_noise_floor_px", "robot", "table"] {
         rejects(
             "uncertainty",
             &format!("missing field `{field}`"),
@@ -1006,6 +1006,62 @@ fn a_missing_uncertainty_is_rejected() {
         "missing field `normal_sigma_deg`",
         set("/uncertainty/laser_plane", one),
     );
+}
+
+/// The error of the robot itself: valid numbers for its block.
+fn robot_sigma() -> Value {
+    json!({
+        "position_sigma_mm": 0.2,
+        "rotation_sigma_deg": 0.03,
+        "joint_repeatability_deg": 0.004,
+    })
+}
+
+/// The block may hold three numbers or be `null`. Each number is required and has its range,
+/// and what the file says is what the type holds.
+#[test]
+fn the_robots_own_error_is_stated_completely_or_not_known() {
+    let with = |value: Value| {
+        let mut document = bench();
+        document["uncertainty"]["robot"] = value;
+        CellSpec::from_json(&document.to_string())
+            .unwrap()
+            .uncertainty
+            .robot
+    };
+    assert_eq!(with(Value::Null), None);
+    let expected = RobotUncertainty {
+        position_sigma_mm: 0.2,
+        rotation_sigma_deg: 0.03,
+        joint_repeatability_deg: 0.004,
+    };
+    assert_eq!(with(robot_sigma()), Some(expected));
+    for (field, unit) in [
+        ("position_sigma_mm", "mm"),
+        ("rotation_sigma_deg", "deg"),
+        ("joint_repeatability_deg", "deg"),
+    ] {
+        let path = format!("uncertainty.robot.{field}");
+        let edited = |value: Option<Value>| {
+            let mut block = robot_sigma();
+            let map = block.as_object_mut().unwrap();
+            map.remove(field).unwrap();
+            if let Some(value) = value {
+                map.insert(field.to_owned(), value);
+            }
+            move |d: &mut Value| d["uncertainty"]["robot"] = block
+        };
+        rejects(
+            "uncertainty.robot",
+            &format!("missing field `{field}`"),
+            edited(None),
+        );
+        let range = format!("between 0 and 100 {unit}");
+        rejects(&path, &range, edited(Some(json!(-0.1))));
+        rejects(&path, &range, edited(Some(json!(100.5))));
+        rejects(&path, "null", edited(Some(Value::Null)));
+        assert!(problems(edited(Some(json!(0.0)))).is_empty(), "{path}");
+    }
 }
 
 /// `null` says "not known". The file may say it, and it stays `null` when it is written again.
@@ -1065,6 +1121,7 @@ fn the_built_in_cell_states_its_uncertainties() {
     }));
     let expected = CellUncertainty {
         pixel_noise_floor_px: 0.15,
+        robot: None,
         table: Some(TableUncertainty {
             height_sigma_mm: 0.20,
         }),
@@ -1096,6 +1153,7 @@ fn a_value_that_nothing_reads_yet_is_refused_by_name() {
     assert!(unsupported_by_the_simulator(|_| {}).is_empty());
     let laser_sigma = json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
     for (at, path, value) in [
+        ("/uncertainty/robot", "uncertainty.robot", robot_sigma()),
         (
             "/scene/robots/0/initial_q/0",
             "scene.robots[0].initial_q",
@@ -1641,6 +1699,7 @@ fn every_value_of_the_other_cell_differs_from_the_built_in_cell() {
         "uncertainty.external_camera.position_sigma_mm",
         "uncertainty.external_camera.rotation_sigma_deg",
         "uncertainty.laser_plane",
+        "uncertainty.robot",
         "roles.robot",
     ];
     let list = |document: &Value| {
@@ -1865,6 +1924,7 @@ fn the_book_lists_every_field_of_the_format() {
     let mut document = other_cell().0;
     document["uncertainty"]["laser_plane"] =
         json!({"offset_sigma_mm": 0.1, "normal_sigma_deg": 0.05});
+    document["uncertainty"]["robot"] = robot_sigma();
     let laser = &mut document["scene"]["lasers"][0];
     laser["waist_distance_m"] = json!(0.3);
     laser["power_w"] = json!(0.01);

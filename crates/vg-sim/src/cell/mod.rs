@@ -141,6 +141,9 @@ fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 pub struct CellUncertainty {
     /// Smallest error of an edge or feature position in the image (px).
     pub pixel_noise_floor_px: f64,
+    /// The robot itself. Always required; `None` is `null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub robot: Option<RobotUncertainty>,
     /// The table frame. Always required; `None` is `null`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub table: Option<TableUncertainty>,
@@ -179,6 +182,19 @@ pub struct CellUncertainty {
         deserialize_with = "stated"
     )]
     pub laser_plane: Stated<LaserPlaneUncertainty>,
+}
+
+/// One-sigma error of the robot itself, apart from any sensor.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RobotUncertainty {
+    /// Constant error of the flange position, from joint zeros and kinematics, for each axis
+    /// (mm).
+    pub position_sigma_mm: f64,
+    /// Constant error of the flange rotation, about each axis (deg).
+    pub rotation_sigma_deg: f64,
+    /// Noise of each joint angle that is new in every image (deg).
+    pub joint_repeatability_deg: f64,
 }
 
 /// One-sigma uncertainty of the table frame.
@@ -662,7 +678,7 @@ impl Cell {
     /// - an uncertainty that perception needs is `null`, or the two cameras differ in the
     ///   uncertainty of their lenses, for which there is one value;
     /// - the robot, its home pose, the arm capsules, the pedestal, or the uncertainty of the
-    ///   external camera's pose or of the laser plane differ from the built-in cell: nothing
+    ///   robot, of the external camera's pose or of the laser plane differ from the built-in cell: nothing
     ///   reads these fields yet.
     pub fn assumed_calibration(&self) -> Result<CalibrationSet> {
         support::check_supported(self).map_err(SimError::UnsupportedCell)?;
