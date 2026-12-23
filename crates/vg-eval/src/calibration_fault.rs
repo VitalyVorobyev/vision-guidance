@@ -1,12 +1,14 @@
 //! Whether a calibration fault reported by a watchdog exists in the simulated cell.
 //!
-//! A watchdog claims that two sensors disagree in the image by more than its limit. The same
-//! disagreement is computed here without noise, from the true and the assumed calibration.
+//! A watchdog claims that two sensors disagree in the image by more than its limit. The error of
+//! the calibration is computed here in the image as well, without noise, from the true and the
+//! assumed calibration. Joint errors do not count: they are not errors of the calibration.
 
 use anyhow::Result;
 use nalgebra::{Isometry3, Point2, Point3, Vector2, Vector3};
-use vg_core::{CalibrationBridge, CalibrationSet, CameraCalibration, RunSummary};
-use vg_perception::CalibratedStereoPair;
+use vg_core::{
+    CalibrationBridge, CalibrationSet, CameraCalibration, RunSummary, StereoRigCalibration,
+};
 use vg_sim::Surface3D;
 
 /// Why a report at a disagreement above `limit_px` is a false alarm, or `None` if the
@@ -88,42 +90,53 @@ pub(crate) fn stripe_disagreement_px(
     Ok(median(distances.collect()))
 }
 
-/// Median epipolar residual (px) of the assumed wrist stereo rig over the points of the part
-/// that both eyes see.
-pub(crate) fn epipolar_disagreement_px(
+/// Largest shift (px) of a part point in the right eye between the true and the assumed stereo
+/// rig. `points_left_m` are points in the frame of the true left eye; those it sees count.
+///
+/// Every parameter of the rig moves the point, also vergence and baseline, which leave it on its
+/// epipolar line. Infinite if only one of the two rigs can project a point, `None` without a
+/// point.
+pub(crate) fn right_eye_shift_px(
     truth: &CalibrationSet,
     assumed: &CalibrationSet,
-    points_world_m: impl Iterator<Item = Point3<f64>>,
-    [true_world_se3_left, true_world_se3_right]: [&Isometry3<f64>; 2],
-) -> Result<Option<f64>> {
-    let (Some(true_rig), Some(assumed_rig)) = (&truth.stereo_eih, &assumed.stereo_eih) else {
-        return Ok(None);
-    };
-    let pair = CalibratedStereoPair::from_rig(assumed_rig, 1.0)?;
-    let mut residuals = Vec::new();
-    for p in points_world_m {
-        if let (Some(l), Some(r)) = (
-            project(&true_rig.left, true_world_se3_left, &p),
-            project(&true_rig.right, true_world_se3_right, &p),
-        ) && let Ok(q) = pair.triangulate_pixel_pair([l.x, l.y], [r.x, r.y])
-        {
-            residuals.push(q.epipolar_err_px);
-        }
-    }
-    Ok(median(residuals))
+    points_left_m: impl Iterator<Item = Point3<f64>>,
+) -> Option<f64> {
+    let (true_rig, assumed_rig) = (truth.stereo_eih.as_ref()?, assumed.stereo_eih.as_ref()?);
+    let origin = Isometry3::identity();
+    points_left_m
+        .filter(|p| project(&true_rig.left, &origin, p).is_some())
+        .filter_map(|p| {
+            let right =
+                |rig: &StereoRigCalibration| project_unbounded(&rig.right, &rig.left_se3_right, &p);
+            match (right(true_rig), right(assumed_rig)) {
+                (Some(a), Some(b)) => Some((a - b).norm()),
+                (None, None) => None,
+                _ => Some(f64::INFINITY),
+            }
+        })
+        .reduce(f64::max)
 }
 
-/// Pixel of a world point in `camera` at `world_se3_camera`, if it lies in the image.
+/// Pixel of a point in `camera` at `se3_camera`, if it lies in the image.
 fn project(
     camera: &CameraCalibration,
-    world_se3_camera: &Isometry3<f64>,
+    se3_camera: &Isometry3<f64>,
     p: &Point3<f64>,
 ) -> Option<Point2<f64>> {
-    let p = world_se3_camera.inverse_transform_point(p);
-    let model = CalibrationBridge::to_calib_camera(&camera.params).ok()?;
     let [w, h] = camera.resolution.map(f64::from);
-    let inside = |px: &Point2<f64>| (0.0..w).contains(&px.x) && (0.0..h).contains(&px.y);
-    model.project_point(&p).filter(|px| p.z > 0.0 && inside(px))
+    project_unbounded(camera, se3_camera, p)
+        .filter(|px| (0.0..w).contains(&px.x) && (0.0..h).contains(&px.y))
+}
+
+/// Pixel of a point in front of `camera` at `se3_camera`, also outside the image.
+fn project_unbounded(
+    camera: &CameraCalibration,
+    se3_camera: &Isometry3<f64>,
+    p: &Point3<f64>,
+) -> Option<Point2<f64>> {
+    let p = se3_camera.inverse_transform_point(p);
+    let model = CalibrationBridge::to_calib_camera(&camera.params).ok()?;
+    model.project_point(&p).filter(|_| p.z > 0.0)
 }
 
 fn median(mut values: Vec<f64>) -> Option<f64> {
@@ -136,6 +149,7 @@ mod tests {
     use super::*;
     use crate::laser_runner::{initial_wrist_camera_pose, surface_for_scenario};
     use crate::{ScenarioConfig, ScenarioId};
+    use nalgebra::UnitQuaternion;
     use vg_sim::{
         CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch, Workcell,
     };
@@ -189,27 +203,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_eyes_disagree_only_with_a_wrong_rig() {
+    /// Shift in the right eye for a rig that is off by `error`.
+    fn shift_px(error: StereoCalibrationMismatch) -> f64 {
         let cell = Workcell::new(&Default::default()).unwrap();
         let base = cell.assumed_calibration().inner();
-        let residual = |pitch_deg: f64| {
-            let error = StereoCalibrationMismatch {
-                eih_pitch_deg: pitch_deg,
-                ..Default::default()
-            };
-            let truth = error.apply_to_true(base);
-            let left = Isometry3::identity();
-            let right = truth.stereo_eih.as_ref().unwrap().left_se3_right;
-            let points = (-5..=5).map(|i| Point3::new(0.01 * f64::from(i), 0.01, 0.35));
-            epipolar_disagreement_px(&truth, base, points, [&left, &right])
-                .unwrap()
-                .unwrap()
+        let points = (-5..=5).map(|i| Point3::new(0.01 * f64::from(i), 0.01, 0.35));
+        right_eye_shift_px(&error.apply_to_true(base), base, points).unwrap()
+    }
+
+    #[test]
+    fn every_rig_error_moves_the_part_in_the_right_eye() {
+        const EXACT: StereoCalibrationMismatch = StereoCalibrationMismatch {
+            eih_baseline_mm: 0.0,
+            eih_vergence_deg: 0.0,
+            eih_pitch_deg: 0.0,
+            eih_roll_deg: 0.0,
+            ext_baseline_mm: 0.0,
+            ext_vergence_deg: 0.0,
+            ext_pitch_deg: 0.0,
+            ext_roll_deg: 0.0,
         };
-        assert!(residual(0.0) < 1e-6);
-        let (small, large) = (residual(0.02), residual(2.5));
-        println!("wrist rig: {small:.3} px at 0.02 deg, {large:.1} px at 2.5 deg");
-        assert!(small > 0.05 && large > 10.0 * small);
+        let limit_px = vg_perception::StereoWatchdogConfig::default().epipolar_threshold_px;
+        let exact = shift_px(EXACT);
+        assert!(false_alarm(Some(exact), limit_px).is_some(), "{exact}");
+        for error in [
+            StereoCalibrationMismatch {
+                eih_vergence_deg: 5.0,
+                ..EXACT
+            },
+            StereoCalibrationMismatch {
+                eih_baseline_mm: 10.0,
+                ..EXACT
+            },
+            StereoCalibrationMismatch {
+                eih_pitch_deg: 15.0,
+                ..EXACT
+            },
+            StereoCalibrationMismatch {
+                eih_roll_deg: 2.0,
+                ..EXACT
+            },
+        ] {
+            let px = shift_px(error);
+            println!("{error:?}: {px:.1} px");
+            assert_eq!(false_alarm(Some(px), limit_px), None, "{error:?}: {px}");
+        }
+        let small = shift_px(StereoCalibrationMismatch {
+            eih_vergence_deg: 0.01,
+            ..EXACT
+        });
+        assert!(false_alarm(Some(small), limit_px).is_some(), "{small}");
+    }
+
+    #[test]
+    fn a_point_that_only_one_rig_can_project_is_a_fault() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let base = cell.assumed_calibration().inner();
+        let mut truth = base.clone();
+        let rig = truth.stereo_eih.as_mut().unwrap();
+        rig.left_se3_right.rotation *= UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 3.0);
+        let point = std::iter::once(Point3::new(0.0, 0.0, 0.35));
+        let px = right_eye_shift_px(&truth, base, point);
+        assert_eq!(px, Some(f64::INFINITY));
+        assert_eq!(false_alarm(px, 0.6), None);
     }
 
     #[test]
