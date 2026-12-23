@@ -27,7 +27,7 @@ import {
   sigmaNorms,
   type PhaseSpan,
 } from "../lib/objectFollow";
-import type { RunResponse } from "../types/api";
+import type { ShownRun } from "../types/api";
 import { ChartCard, type RefLine, type VRule } from "./ChartCard";
 import { StageTimeCard, hasStageTiming } from "./StageTimeCard";
 
@@ -120,7 +120,7 @@ function TrackStateStrip({
   );
 }
 
-export function TrackingErrorPlot({ run }: { run: RunResponse }) {
+export function TrackingErrorPlot({ run }: { run: ShownRun }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
   const setPlaying = useGuidanceStore((s) => s.setPlaying);

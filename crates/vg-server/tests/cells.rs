@@ -65,9 +65,22 @@ impl Scratch {
         self.write(&format!("cells/{name}.json"), &cell.to_string());
     }
 
+    fn state(&self) -> AppState {
+        AppState::new().with_cell_folder(CellFolder::open(&self.0).unwrap())
+    }
+
     fn app(&self) -> Router {
-        let folder = CellFolder::open(&self.0).unwrap();
-        build_router(AppState::new().with_cell_folder(folder), None)
+        build_router(self.state(), None)
+    }
+
+    /// What the page of a server started with `log` opens with.
+    async fn saved_run(&self, log: &Value) -> Value {
+        let log = vg_core::ExperimentLog::from_json(&log.to_string()).unwrap();
+        let mut state = self.state();
+        let why = state.open_log(log);
+        let run = ok(&build_router(state, None), "/api/saved-run", None).await;
+        assert_eq!(run["no_scene"].as_str(), why.as_deref());
+        run
     }
 
     /// The same cell, read by the test itself.
@@ -646,4 +659,68 @@ async fn a_preset_is_fitted_to_the_tool_of_the_cell() {
     let body = json!({ "scenario": "e0_pbvs_converge", "cell": id });
     let run = ok(&app, "/api/run", Some(body)).await;
     assert_eq!(run["log"]["tool"], "torch");
+}
+
+/// A saved run is drawn in the cell that made it, by content, and in no other.
+#[tokio::test]
+async fn a_saved_log_is_drawn_in_its_own_cell_or_not_at_all() {
+    let scratch = Scratch::new("log");
+    let app = scratch.app();
+    let cell = id_of(&app, NAME).await;
+    let body = json!({ "scenario": SCENARIO, "cell": cell });
+    let run = ok(&app, "/api/run", Some(body)).await;
+    let log = &run["log"];
+
+    let same = scratch.saved_run(log).await;
+    assert_eq!(same["cell"]["id"], cell);
+    assert_eq!(same["link_frames"], run["link_frames"]);
+    assert!(off_by(&same, &scratch.workcell(), 5) < 1e-6);
+
+    // The same content under another name.
+    let file = |name: &str| scratch.0.join(format!("cells/{name}.json"));
+    std::fs::rename(file(NAME), file("renamed")).unwrap();
+    let renamed = scratch.saved_run(log).await;
+    assert_eq!(renamed["cell"]["id"]["name"], "renamed");
+    assert_eq!(renamed["link_frames"], run["link_frames"]);
+
+    // No such content: the log is shown, and nothing is drawn.
+    let steps = log["steps"].as_array().unwrap().len();
+    std::fs::remove_file(file("renamed")).unwrap();
+    let missing = scratch.saved_run(log).await;
+    scratch.cell(NAME, |c| c["floor_z_m"] = json!(-0.9));
+    let changed = scratch.saved_run(log).await;
+    for (run, text) in [
+        (missing, "This server has no such cell"),
+        (changed, "has another content"),
+    ] {
+        let why = run["no_scene"].as_str().unwrap();
+        assert!(why.contains(text) && why.contains(NAME), "{why}");
+        assert!(
+            why.contains(cell["content_hash"].as_str().unwrap()),
+            "{why}"
+        );
+        assert_eq!(run["log"]["steps"].as_array().unwrap().len(), steps);
+        for drawn in ["cell", "link_frames", "external_camera_pose", "workpiece"] {
+            assert!(run.get(drawn).is_none(), "{drawn}");
+        }
+    }
+}
+
+/// A log is a file from elsewhere: the name of its cell is no path.
+#[tokio::test]
+async fn the_cell_of_a_saved_log_is_never_read_outside_the_folder() {
+    let scratch = Scratch::new("log-outside");
+    let app = scratch.app();
+    let body = json!({ "scenario": SCENARIO });
+    let mut log = ok(&app, "/api/run", Some(body)).await["log"].clone();
+    let outside = scratch.outside();
+    for name in [
+        "../../secret".to_owned(),
+        outside.join("secret").display().to_string(),
+    ] {
+        log["cell"] = json!({ "name": name, "content_hash": "0".repeat(16) });
+        let run = scratch.saved_run(&log).await;
+        assert!(run["no_scene"].as_str().unwrap().contains("no such cell"));
+        assert!(!run.to_string().contains(SECRET));
+    }
 }

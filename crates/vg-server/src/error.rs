@@ -145,18 +145,29 @@ where
     }
 }
 
+/// `config.dt_s: invalid type: string "a", expected f64 at line 1 column 90`, after axum's own
+/// words: the field path is useful, the position in the compacted body is not.
+fn unusable_field(text: &str) -> &str {
+    let detail = text.split_once(": ").map_or(text, |(_, d)| d);
+    detail.rsplit_once(" at line ").map_or(detail, |(d, _)| d)
+}
+
+/// Read `value`; the error names the field, as for a request.
+pub(crate) fn read_json<T: DeserializeOwned>(value: &serde_json::Value) -> Result<T, String> {
+    Json::<T>::from_bytes(value.to_string().as_bytes())
+        .map(|Json(read)| read)
+        .map_err(|e| unusable_field(&e.body_text()).to_owned())
+}
+
 impl From<JsonRejection> for ApiError {
     fn from(rejection: JsonRejection) -> Self {
         let status = rejection.status();
         let text = rejection.body_text();
         let error = match &rejection {
-            // `config.dt_s: invalid type: string "a", expected f64 at line 1 column 90`: the
-            // field path is useful, the position in the compacted body is not.
-            JsonRejection::JsonDataError(_) => {
-                let detail = text.split_once(": ").map_or(text.as_str(), |(_, d)| d);
-                let detail = detail.rsplit_once(" at line ").map_or(detail, |(d, _)| d);
-                format!("the request has a missing or unusable field: {detail}")
-            }
+            JsonRejection::JsonDataError(_) => format!(
+                "the request has a missing or unusable field: {}",
+                unusable_field(&text)
+            ),
             _ => text,
         };
         Self {

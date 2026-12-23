@@ -340,6 +340,15 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         border_rays_z1(&true_cal.external.params, true_cal.external.resolution)?;
 
     let stereo_rig = stereo_rig_wire(&cached.cell, cached.cfg.stereo_rig);
+    let mut run_notes = cell_notes(cached.cell.cell(), &cached.cfg);
+    if cached.log.cell.is_none() {
+        // Logs name their cell since there are others than the built-in one.
+        run_notes.mismatch.push(
+            "The log does not name the cell it was made in. The views show the built-in cell, \
+             which may have changed since then."
+                .to_owned(),
+        );
+    }
 
     Ok(RunResponse {
         run_id,
@@ -359,7 +368,7 @@ pub(crate) fn to_run_response(run_id: String, cached: &CachedRun) -> Result<RunR
         workpiece,
         surface_mesh,
         cell: cell_wire(cached),
-        cell_notes: cell_notes(cached.cell.cell(), &cached.cfg),
+        cell_notes: run_notes,
         stereo_rig,
     })
 }

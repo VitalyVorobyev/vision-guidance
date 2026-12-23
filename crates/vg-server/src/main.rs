@@ -63,7 +63,8 @@ struct Args {
     /// (defaults to `VG_ML_URL` env var or `http://127.0.0.1:8765`).
     #[arg(long)]
     ml_url: Option<String>,
-    /// Optional saved ExperimentLog JSON to preload as `replay-0`.
+    /// Saved run (ExperimentLog JSON) that the Studio opens with, in the cell that made it. That
+    /// cell has to be the built-in one or in the cell folder; without it only the log is shown.
     #[arg(long)]
     log: Option<PathBuf>,
 }
@@ -106,13 +107,15 @@ async fn main() -> Result<()> {
         state = state.with_l4_priors_dir(dir);
     }
     if let Some(log_path) = args.log {
-        let raw = fs::read_to_string(&log_path)?;
-        let parsed = ExperimentLog::from_json(&raw)?;
-        if let Some(note) = vg_server::foreign_cell_note(&parsed) {
-            warn!("{}: {note}", log_path.display());
+        let path = log_path.display();
+        let raw = fs::read_to_string(&log_path)
+            .with_context(|| format!("--log {path} cannot be read"))?;
+        let log = ExperimentLog::from_json(&raw)
+            .with_context(|| format!("--log {path} is not the log of a run"))?;
+        info!("the Studio opens with the run of {path}");
+        if let Some(why) = state.open_log(log) {
+            warn!("only the log of this run is shown. {why}");
         }
-        let id = state.preload_log(parsed)?;
-        info!("preloaded {} as {id}", log_path.display());
     }
 
     let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;

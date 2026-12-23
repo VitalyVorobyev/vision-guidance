@@ -7,6 +7,7 @@
 //! | `cells` | the built-in cell and the checked cells of the cell folder |
 //! | `guard` | host and origin check, file and job limits |
 //! | `state` | [`AppState`], the run store and the per-run frame cache |
+//! | `saved_log` | the saved run that the server was started with |
 //! | `scene` | cell, rig, link-frame and workpiece geometry for the Studio; run responses |
 //! | `render` | per-step frame images (captured or re-rendered), PNG encoding |
 //! | `routes::*` | handlers: `runs`, `live` (SSE live runs), `pose_reach`, `compare_sweep`, `learned`, `l4`, `mapmaker`, `workpieces`, `cells` (list, robot, meshes, textures) |
@@ -19,6 +20,7 @@ mod glb;
 mod guard;
 mod render;
 mod routes;
+mod saved_log;
 mod scene;
 mod state;
 mod wire;
@@ -34,14 +36,15 @@ use tower_http::trace::TraceLayer;
 pub use cells::MAX_LISTED_CELLS;
 pub use error::ApiError;
 pub use guard::{MAX_ADMITTED_JOBS, MAX_CONCURRENT_JOBS, MAX_CONFIG_FILE_BYTES};
-pub use state::{AppState, foreign_cell_note};
+pub use state::AppState;
 pub use wire::{
     CellInfo, CellList, CellQuery, CellState, CellWire, CompareRequest, CompareResponse,
     ConfigPayloadRequest, EstimatorMode, FrameQuery, FrameResponse, FrameSource, LINK_POSE_STRIDE,
-    LightWire, LinkFrames, OutlineWire, PartWire, PedestalWire, PoseReachCompareRequest,
+    LightWire, LinkFrames, LoggedRun, OutlineWire, PartWire, PedestalWire, PoseReachCompareRequest,
     PoseReachCompareResponse, PoseReachCompareRow, PoseReachMonteCarloRequest,
-    PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest, RunResponse, StereoFrameQuery,
-    StereoFrameResponse, StereoRigWire, SurfaceMeshWire, SweepRequest, TableWire, WorkpieceWire,
+    PreviewSceneResponse, RobotInfo, RobotVisualInfo, RunRequest, RunResponse, SavedRun,
+    StereoFrameQuery, StereoFrameResponse, StereoRigWire, SurfaceMeshWire, SweepRequest, TableWire,
+    WorkpieceWire,
 };
 
 use routes::{
@@ -60,7 +63,7 @@ use routes::{
     pose_reach::{pose_reach_compare_handler, pose_reach_monte_carlo_handler},
     runs::{
         frame_handler, health, preview_scene_handler, read_config_handler, run_config_handler,
-        run_handler, run_response_handler, scenario_config_handler, scenarios,
+        run_handler, run_response_handler, saved_run_handler, scenario_config_handler, scenarios,
         stereo_frame_handler,
     },
     workpieces::{workpiece_asset_handler, workpieces_handler},
@@ -130,6 +133,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/api/live", post(start_live_handler))
         .route("/api/live/{live_id}", delete(cancel_live_handler))
         .route("/api/live/{live_id}/events", get(live_events_handler))
+        .route("/api/saved-run", get(saved_run_handler))
         .route("/api/runs/{run_id}", get(run_response_handler))
         .route("/api/read-config", post(read_config_handler))
         .route("/api/preview-scene", post(preview_scene_handler))

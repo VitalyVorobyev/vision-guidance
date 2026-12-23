@@ -4,7 +4,7 @@
  * over the views. Pure; the server stays the source of truth for what a run contains.
  */
 
-import type { RunResponse, ScenarioConfig, ScenarioDescriptor } from "../types/api";
+import type { ShownRun, ScenarioConfig, ScenarioDescriptor } from "../types/api";
 
 /**
  * `contour`: E0-E4/E6 contour following; `laser`: E5 triangulation; `pose_reach`: G1;
@@ -56,9 +56,12 @@ export function configFamily(cfg: Pick<ScenarioConfig, "id" | "pose_reach" | "ob
 }
 
 /** Family of a computed run, from what the server put in it. */
-export function runFamily(run: RunResponse | null | undefined): RunFamily {
+export function runFamily(run: ShownRun | null | undefined): RunFamily {
   if (run == null) return "contour";
-  if (run.object_follow != null || run.object_asset != null) return "object_follow";
+  // A saved run has no reports, and one that is not drawn has only its log.
+  const cfg: Partial<ScenarioConfig> | null = run.log.config;
+  if (run.object_follow != null || run.object_asset != null || cfg?.object_follow != null) return "object_follow";
   if (run.pose_reach != null) return "pose_reach";
-  return run.surface_mesh != null || run.log.scenario_id.startsWith("e5_") ? "laser" : "contour";
+  if (run.surface_mesh != null || run.log.scenario_id.startsWith("e5_")) return "laser";
+  return cfg?.pose_reach != null ? "pose_reach" : "contour";
 }
