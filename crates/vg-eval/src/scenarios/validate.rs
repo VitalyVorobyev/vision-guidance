@@ -387,6 +387,29 @@ impl ScenarioConfig {
                 errors.push(format!("{name} must be finite and > 0"));
             }
         }
+        let follow = self.object_follow.as_ref().map(|of| of.gates);
+        for (name, val, max) in [
+            ("gate.min_progress_frac", self.gate.min_progress_frac, 1.0),
+            (
+                "gate.min_watchdog_evaluated_frac",
+                self.gate.min_watchdog_evaluated_frac,
+                1.0,
+            ),
+            (
+                "object_follow.gates.max_lost_frame_frac",
+                follow.and_then(|g| g.max_lost_frame_frac),
+                1.0,
+            ),
+            (
+                "object_follow.gates.min_coverage_95_pct",
+                follow.and_then(|g| g.min_coverage_95_pct),
+                100.0,
+            ),
+        ] {
+            if val.is_some_and(|v| !(0.0..=max).contains(&v)) {
+                errors.push(format!("{name} must be within [0, {max}]"));
+            }
+        }
         if errors.is_empty() {
             Ok(())
         } else {
