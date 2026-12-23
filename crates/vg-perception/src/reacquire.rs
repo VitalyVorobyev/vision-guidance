@@ -239,6 +239,7 @@ pub fn shift_curve_table_mm(curve: &Curve, delta_mm: [f32; 2]) -> Result<Curve> 
 }
 
 /// Hierarchical Tier 1 (`track_local_edge`) -> Tier 2 (`corr::displacement` + wide search).
+/// `near` as in [`track_local_edge`].
 #[allow(clippy::too_many_arguments)]
 pub fn track_hierarchical_edge(
     curr_image: &Image<u8>,
@@ -247,6 +248,7 @@ pub fn track_hierarchical_edge(
     assumed_world_se3_cam_at_capture: &Isometry3<f64>,
     active_prior_table_mm: &Curve,
     hint_s_mm: f64,
+    near: Option<&Point3<f64>>,
     cfg: &LocalTrackerConfig,
 ) -> Result<HierarchicalTrackOutcome> {
     let tier1 = track_local_edge(
@@ -255,6 +257,7 @@ pub fn track_hierarchical_edge(
         assumed_world_se3_cam_at_capture,
         active_prior_table_mm,
         hint_s_mm,
+        near,
         cfg,
     )?;
     if tier1.status.is_usable() {
@@ -325,6 +328,7 @@ pub fn track_hierarchical_edge(
         assumed_world_se3_cam_at_capture,
         test_curve,
         hint_s_mm,
+        near,
         &wide_cfg,
     )?;
 
@@ -344,12 +348,15 @@ pub fn track_hierarchical_edge(
 }
 
 /// Geometric Consistency Gate verifying a slow Tier-3 `GlobalPoseProposal`
-/// against the live eye-in-hand camera image before updating tracker state.
+/// against the live eye-in-hand camera image before updating tracker state. `near` is the point
+/// (world, m) that has to be close to the proposed contour, as in [`track_local_edge`]; without it,
+/// that is the camera.
 pub fn verify_global_proposal(
     eih_image: &Image<u8>,
     assumed: &AssumedCalibration,
     assumed_world_se3_cam_at_capture: &Isometry3<f64>,
     proposal: &GlobalPoseProposal,
+    near: Option<&Point3<f64>>,
     cfg: &ReacquireConfig,
 ) -> Result<GlobalVerifyOutcome> {
     if proposal.score < cfg.min_shape_score {
@@ -361,17 +368,16 @@ pub fn verify_global_proposal(
         });
     }
 
-    let cam_in_table = assumed.inner().world_se3_table.inverse() * assumed_world_se3_cam_at_capture;
-    let cam_xy_mm = Point2f::new(
-        m_to_mm(cam_in_table.translation.vector.x) as f32,
-        m_to_mm(cam_in_table.translation.vector.y) as f32,
-    );
-    let nearest = proposal.proposed_contour_table_mm.nearest(cam_xy_mm, 2.0)?;
-    let jump_mm = f64::from((cam_xy_mm - nearest.point).norm());
+    let camera = Point3::from(assumed_world_se3_cam_at_capture.translation.vector);
+    let (what, from) = near.map_or(("camera", &camera), |tip| ("tip", tip));
+    let in_table = assumed.inner().world_se3_table.inverse() * from;
+    let from_mm = Point2f::new(m_to_mm(in_table.x) as f32, m_to_mm(in_table.y) as f32);
+    let nearest = proposal.proposed_contour_table_mm.nearest(from_mm, 2.0)?;
+    let jump_mm = f64::from((from_mm - nearest.point).norm());
     if jump_mm > cfg.gate_max_jump_mm {
         return Ok(GlobalVerifyOutcome::Rejected {
             reason: format!(
-                "proposed contour {:.1} mm from camera exceeds gate_max_jump {:.1} mm",
+                "proposed contour {:.1} mm from {what} exceeds gate_max_jump {:.1} mm",
                 jump_mm, cfg.gate_max_jump_mm
             ),
         });
@@ -390,6 +396,7 @@ pub fn verify_global_proposal(
         assumed_world_se3_cam_at_capture,
         &proposal.proposed_contour_table_mm,
         f64::from(nearest.s),
+        near,
         &gate_cfg,
     )?;
 

@@ -326,6 +326,7 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
             &frame.assumed_world_se3_camera,
             &prior_curve,
             hint_s_mm,
+            None,
             &tracker_cfg,
         )?;
         hint_s_mm = outcome.updated_s_mm;

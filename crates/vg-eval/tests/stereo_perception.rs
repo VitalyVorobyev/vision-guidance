@@ -261,6 +261,7 @@ impl PlateUnderPair {
                 &assumed.world_se3_table,
                 &self.prior_curve,
                 0.0,
+                None,
                 &assumed.uncertainty,
             )
             .expect("stereo edge tracking")

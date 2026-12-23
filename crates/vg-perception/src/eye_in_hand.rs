@@ -122,6 +122,9 @@ pub(crate) struct CameraEdgeTrack {
 /// Track the local boundary segment visible in an eye-in-hand grayscale `image`
 /// around `hint_s_mm` of `prior_table_mm`.
 ///
+/// `near` is the point (world, m) whose nearest edge point is measured: the tip of the tool, as the
+/// robot program knows it. Without it, that is the point that the camera looks at.
+///
 /// Uses **only** `assumed` calibration and `assumed_world_se3_cam_at_capture`!
 pub fn track_local_edge(
     image: &Image<u8>,
@@ -129,6 +132,7 @@ pub fn track_local_edge(
     assumed_world_se3_cam_at_capture: &nalgebra::Isometry3<f64>,
     prior_table_mm: &Curve,
     hint_s_mm: f64,
+    near: Option<&Point3<f64>>,
     cfg: &LocalTrackerConfig,
 ) -> Result<LocalTrackOutcome> {
     let cal = assumed.inner();
@@ -140,6 +144,7 @@ pub fn track_local_edge(
         &cal.uncertainty,
         prior_table_mm,
         hint_s_mm,
+        near,
         cfg,
     )?
     .outcome)
@@ -154,6 +159,7 @@ pub(crate) fn track_edge_on_plane(
     uncertainty: &CalibrationUncertainty,
     prior_plane_mm: &Curve,
     hint_s_mm: f64,
+    near: Option<&Point3<f64>>,
     cfg: &LocalTrackerConfig,
 ) -> Result<CameraEdgeTrack> {
     let w = image.width() as u32;
@@ -179,6 +185,8 @@ pub(crate) fn track_edge_on_plane(
 
     let mut prior_px: Vec<Point2f> = Vec::with_capacity(n_pts);
     let mut prior_inward_px: Vec<Point2f> = Vec::with_capacity(n_pts);
+    // Points in view before the middle of the window.
+    let mut before_middle = 0_usize;
 
     for i in 0..=n_pts {
         let s_raw = hint_s_mm - cfg.window_half_len_mm
@@ -209,6 +217,7 @@ pub(crate) fn track_edge_on_plane(
             && px.y <= f64::from(h) - cfg.margin_px
         {
             prior_px.push(Point2f::new(px.x as f32, px.y as f32));
+            before_middle += usize::from(2 * i < n_pts);
             // Project a point 2 mm into the bright part interior to verify image polarity.
             let p_in_m = Point3::new(
                 mm_to_m(f64::from(cp.point.x + 2.0 * inward_sign * cp.normal.x)),
@@ -382,22 +391,25 @@ pub(crate) fn track_edge_on_plane(
 
     let cam_in_plane = world_se3_plane.inverse() * assumed_world_se3_cam_at_capture;
     let cam_z_in_plane = cam_in_plane.rotation * Vector3::z();
-    let fallback_cam_xy = Point2f::new(
+    let below_camera = Point2f::new(
         m_to_mm(cam_in_plane.translation.vector.x) as f32,
         m_to_mm(cam_in_plane.translation.vector.y) as f32,
     );
-    let cam_xy_mm = if cam_z_in_plane.z > -0.999998 {
+    let focus_xy_mm = if let Some(near) = near {
+        let p = world_se3_plane.inverse() * near;
+        Point2f::new(m_to_mm(p.x) as f32, m_to_mm(p.y) as f32)
+    } else if cam_z_in_plane.z > -0.999998 {
         pixel_to_plane(
             &vm_cam,
             &vm_pose,
             &Plane3::xy(),
             Point2f::new(w as f32 * 0.5, h as f32 * 0.5),
         )
-        .unwrap_or(fallback_cam_xy)
+        .unwrap_or(below_camera)
     } else {
-        fallback_cam_xy
+        below_camera
     };
-    let nearest = metric_local.nearest(cam_xy_mm, 2.0)?;
+    let nearest = metric_local.nearest(focus_xy_mm, 2.0)?;
     let cp = metric_local.at(nearest.s).unwrap_or_else(|| {
         metric_local
             .at(metric_local.length() * 0.5)
@@ -406,7 +418,14 @@ pub(crate) fn track_edge_on_plane(
 
     // Curvature estimate via Curve::frames on the local segment.
     let frames = metric_local.frames(6.0)?;
-    let mid_frame_idx = frames.curvature.len() / 2;
+    // The middle of the window is where the last image had the edge point. If the image cuts the
+    // window on one side, it is not the middle of the visible part.
+    let mid_frame_idx = if near.is_some() {
+        let n = frames.curvature.len();
+        (n * (2 * before_middle + 1) / (2 * prior_px.len())).min(n.saturating_sub(1))
+    } else {
+        frames.curvature.len() / 2
+    };
     let curvature_inv_mm = f64::from(frames.curvature.get(mid_frame_idx).copied().unwrap_or(0.0));
 
     let edge_world_m = world_se3_plane
@@ -423,8 +442,8 @@ pub(crate) fn track_edge_on_plane(
 
     let focus_world_m = world_se3_plane
         * Point3::new(
-            mm_to_m(f64::from(cam_xy_mm.x)),
-            mm_to_m(f64::from(cam_xy_mm.y)),
+            mm_to_m(f64::from(focus_xy_mm.x)),
+            mm_to_m(f64::from(focus_xy_mm.y)),
             0.0,
         );
     let delta_mm = [
@@ -661,8 +680,10 @@ mod tests {
             ..LocalTrackerConfig::default()
         };
 
-        let out0 = track_local_edge(&img, &assumed_zero_z, &cam_pose, &prior, 78.0, &cfg).unwrap();
-        let outz = track_local_edge(&img, &assumed_with_z, &cam_pose, &prior, 78.0, &cfg).unwrap();
+        let out0 =
+            track_local_edge(&img, &assumed_zero_z, &cam_pose, &prior, 78.0, None, &cfg).unwrap();
+        let outz =
+            track_local_edge(&img, &assumed_with_z, &cam_pose, &prior, 78.0, None, &cfg).unwrap();
         let c0 = out0.observation.unwrap().covariance.unwrap();
         let cz = outz.observation.unwrap().covariance.unwrap();
 

@@ -338,6 +338,7 @@ impl ImageRun<'_> {
             &self.raw.board_se3_cam,
             side.outline,
             side.hint_s_mm,
+            None,
             &self.config,
         )?;
         let (ObservationStatus::Valid, Some(obs)) = (out.status, out.observation) else {

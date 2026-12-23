@@ -958,6 +958,7 @@ impl ImageMode {
             &self.active_world_se3_plane,
             self.active_prior_curve.as_ref().expect("checked some"),
             self.hint_s_mm,
+            None,
             &cell.assumed_calibration().inner().uncertainty,
         )?;
         if let Some(updated_plane) = st_tracker.last_plane_world() {
@@ -1069,6 +1070,7 @@ impl ImageMode {
                 &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
+                None,
                 &tracker_cfg,
             )?;
             if hier.tier2_recovered {
@@ -1088,6 +1090,7 @@ impl ImageMode {
                 &s.assumed_cam_cap,
                 self.active_prior_curve.as_ref().expect("checked some"),
                 self.hint_s_mm,
+                None,
                 &tracker_cfg,
             )?
         };
@@ -1146,6 +1149,7 @@ impl ImageMode {
             k.cell.assumed_calibration(),
             &cur_cam_pose,
             &prop,
+            None,
             &self.reacq_cfg,
         )? {
             GlobalVerifyOutcome::Accepted {

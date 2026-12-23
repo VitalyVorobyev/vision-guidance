@@ -145,7 +145,8 @@ impl StereoEdgeTracker {
         self.last_plane_world.as_ref()
     }
 
-    /// Track the local boundary in synchronized `img_left` / `img_right` wrist stereo images.
+    /// Track the local boundary in synchronized `img_left` / `img_right` wrist stereo images. Both
+    /// eyes measure the edge point nearest to `near`, as in [`crate::track_local_edge`].
     ///
     /// Two eyes that see the edge in different places are never fused: the outcome is `Ambiguous`.
     /// Where the baseline runs across the edge, a wrong plane height has the same effect as two
@@ -167,6 +168,7 @@ impl StereoEdgeTracker {
         world_se3_table: &Isometry3<f64>,
         prior_plane_mm: &Curve,
         hint_s_mm: f64,
+        near: Option<&Point3<f64>>,
         uncertainty: &CalibrationUncertainty,
     ) -> Result<StereoEdgeTrackOutcome> {
         let from_s_mm = self.last_s_mm.replace(hint_s_mm).unwrap_or(hint_s_mm);
@@ -185,6 +187,7 @@ impl StereoEdgeTracker {
                     uncertainty,
                     prior_plane_mm,
                     hint_s_mm,
+                    near,
                     &self.cfg.local,
                 )
             };
