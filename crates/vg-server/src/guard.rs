@@ -5,12 +5,13 @@
 //! to have open: a foreign page can send requests to `127.0.0.1`, and with DNS rebinding it can
 //! make them look same-origin. So the API checks the `Host` and `Origin` of every request and
 //! sends no CORS headers. The web page checks the `Host` only: a link on another site may open it.
+//! What the page itself may load is stated in [`CONTENT_SECURITY_POLICY`].
 
 use std::path::{Component, Path};
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
@@ -18,6 +19,18 @@ use vg_eval::object_scene::ProposalSource;
 use vg_eval::{CancelFlag, ExternalPriorMode, InstallRoot, ScenarioConfig, install_root};
 
 use crate::error::ApiError;
+
+/// What the web page may load: only what this server sends. The page draws files that a user may
+/// have got from somebody else, so this holds even if a check of such a file misses something.
+///
+/// Beyond the server's own files:
+/// - `data:` images are the camera images, which come inside the JSON answers;
+/// - `blob:` addresses are made by the page. The 3D view reads the textures inside a mesh through
+///   one, with `fetch` or, in some browsers, as an image;
+/// - inline styles are written by the dialogs, which stop the page from scrolling.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
+     style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; \
+     connect-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Host names a request may be addressed to and come from, whatever the port.
 pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
@@ -102,6 +115,15 @@ pub(crate) async fn known_host(
         Some(why) => forbidden(why),
         None => next.run(req).await,
     }
+}
+
+/// Middleware: every answer carries the policy, because a browser can open any of them as a page.
+pub(crate) async fn content_security_policy(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
+    response
 }
 
 fn forbidden(why: &str) -> Response {
