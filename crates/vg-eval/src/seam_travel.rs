@@ -2,13 +2,13 @@
 
 use vg_sim::Surface3D;
 
-/// Travel of a tool along a seam, from the start of the path or from where the tool set out,
-/// whichever is further along. So neither the approach to the start nor a lead at the outset
-/// counts.
+/// Travel of a tool along a seam from the lowest position it has been at, but not from before the
+/// start of the path. So neither the approach to the start nor a lead at the outset counts, and a
+/// tool that goes back first is credited with what it then covers.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SeamTravel {
     path_start_u: f64,
-    origin_u: Option<f64>,
+    lowest_u: f64,
 }
 
 impl SeamTravel {
@@ -16,16 +16,18 @@ impl SeamTravel {
     pub(crate) const fn new(path_start_u: f64) -> Self {
         Self {
             path_start_u,
-            origin_u: None,
+            lowest_u: f64::INFINITY,
         }
     }
 
-    /// Seam length from the origin to the seam point closest to the tool (metres); negative
-    /// behind the origin. The tool position is given in the frame `surface` is drawn in.
+    /// Seam length from the lowest position to the seam point closest to the tool (metres);
+    /// negative before the start of the path. The tool position is given in the frame `surface`
+    /// is drawn in, so travel is relative to the panel: a panel that moves under a tool that
+    /// stands still makes travel.
     pub(crate) fn advance_to(&mut self, surface: &Surface3D, tool_m: [f64; 3]) -> f64 {
         let u = surface.nearest_seam_parameter(tool_m);
-        let origin_u = *self.origin_u.get_or_insert(u.max(self.path_start_u));
-        surface.seam_length_m(origin_u, u)
+        self.lowest_u = self.lowest_u.min(u).max(self.path_start_u);
+        surface.seam_length_m(self.lowest_u, u)
     }
 }
 
@@ -50,8 +52,15 @@ mod tests {
         [0, 1, 2].map(|i| f.point_world_m[i] + 0.005 * f.normal_world[i])
     }
 
+    /// Travel at the last of `positions` on a path that starts at -55 mm.
+    fn travel_over(s: &Surface3D, positions: &[f64]) -> f64 {
+        let mut t = SeamTravel::new(-0.055);
+        let travel = positions.iter().map(|&u| t.advance_to(s, above(s, u)));
+        travel.last().unwrap()
+    }
+
     #[test]
-    fn travel_is_counted_from_the_start_of_the_path_or_of_the_tool() {
+    fn travel_is_counted_from_the_lowest_position_on_the_path() {
         let s = cylinder();
         // (first tool position, last tool position, travel), all along the seam (m).
         for (first, last, travel) in [
@@ -62,13 +71,16 @@ mod tests {
             // A tool that sets out ahead of the start has not covered what lies behind it.
             (0.005, 0.045, 0.040),
             // Moving backwards is no progress.
-            (0.005, -0.030, -0.035),
+            (0.005, -0.030, 0.0),
         ] {
-            let mut t = SeamTravel::new(-0.055);
-            t.advance_to(&s, above(&s, first));
-            let got = t.advance_to(&s, above(&s, last));
+            let got = travel_over(&s, &[first, last]);
             assert!((got - travel).abs() < 1e-5, "{first} to {last}: {got}");
         }
+        // A tool that sets out ahead and goes back first covers the seam from there.
+        let got = travel_over(&s, &[0.010, -0.050, 0.045]);
+        assert!((got - 0.095).abs() < 1e-5, "{got}");
+        let got = travel_over(&s, &[0.010, -0.080, 0.045]);
+        assert!((got - 0.100).abs() < 1e-5, "{got}");
     }
 
     #[test]
