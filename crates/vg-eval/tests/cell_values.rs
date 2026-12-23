@@ -767,3 +767,62 @@ fn every_preset_is_free_of_the_values_that_it_is_said_not_to_use() {
     let differ = differ.into_inner().unwrap();
     assert!(differ.is_empty(), "{differ:?}");
 }
+
+/// The scenarios whose first steps depend on the direction of the cell in the world. Robot,
+/// cameras, table and part turn together, so nothing should change. The panel of a laser run lies
+/// along the axes of the world, the external camera takes the end of a line with the larger world
+/// `x` as its end, and the grid on which a part is searched has fixed directions.
+const DEPEND_ON_THE_WORLD_AXES: [&str; 18] = [
+    "e1_external_line_open_loop",
+    "e5_blind_search_and_lock",
+    "e5_cross_sensor_calib_watchdog",
+    "e5_curved_surface_seam",
+    "e5_fillet_corner_laser",
+    "e5_lap_joint_laser",
+    "e5_laser_calib_mismatch",
+    "e5_overhead_guided_laser_lock",
+    "e5_spatter_and_moving_seam",
+    "e5_tilted_plane_laser",
+    "e5_variable_gap_adaptive_speed",
+    "g7_dome_conveyor_wobble",
+    "g7_dome_fast_motion",
+    "g7_housing_turntable",
+    "g7_housing_turntable_photometric",
+    "g7_occlusion_reacquire",
+    "g7_snowflake_turntable_tilt",
+    "g8_static_guide",
+];
+
+/// Largest difference (mm or deg) of the true errors in the first four steps. Later, rounding
+/// can change which edge points pass a threshold.
+fn difference_at_the_start(a: &ExperimentLog, b: &ExperimentLog) -> f64 {
+    let numbers = |log: &ExperimentLog| -> Vec<f64> {
+        let errors = log.steps.iter().take(4).map(|s| json!(s.error));
+        let fields = errors.flat_map(|e| e.as_object().expect("fields").clone());
+        fields.filter_map(|(_, v)| v.as_f64()).collect()
+    };
+    let (a, b) = (numbers(a), numbers(b));
+    assert!(!a.is_empty() && a.len() == b.len());
+    let differences = a.iter().zip(&b).map(|(x, y)| (x - y).abs());
+    differences.fold(0.0, f64::max)
+}
+
+#[test]
+#[ignore = "runs the start of every preset; use --release and --ignored"]
+fn only_the_known_scenarios_depend_on_the_direction_of_the_cell() {
+    let turned = [37.0_f64, 180.0].map(|deg| home_turned_to(deg.to_radians()));
+    let ids: Vec<_> = list_scenarios().into_iter().map(|d| d.id).collect();
+    let differ = Mutex::new(BTreeSet::new());
+    on_all_cores(&ids, |&id| {
+        let cfg = short(id, 0.2);
+        let straight = run(Cell::built_in(), &cfg).expect("runs");
+        let there = turned.each_ref().map(|cell| run(cell, &cfg).expect("runs"));
+        let by = there.map(|log| difference_at_the_start(&straight, &log));
+        println!("{} {:.1e} {:.1e}", id.slug(), by[0], by[1]);
+        if by.iter().any(|&d| d > 1e-4) {
+            differ.lock().unwrap().insert(id.slug());
+        }
+    });
+    let known = BTreeSet::from(DEPEND_ON_THE_WORLD_AXES);
+    assert_eq!(differ.into_inner().unwrap(), known);
+}
