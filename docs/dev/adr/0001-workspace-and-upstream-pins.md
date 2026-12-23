@@ -47,3 +47,8 @@
 
 - `calib-light-physics` is pinned at `cd2021c17f36f0de75ac37cc30b711ae79738819` (`main`, version 0.3.1; there is no release tag with the corrected physics yet).
 - `etendue` moves from the tag `v0.4.0` to `d95ad1969dca7343c630cc89bbf65b7cc28abab4`, the revision that `calib-light` uses. Cargo would otherwise build two copies of `etendue`. No golden hash outside the photometric presets changed. Return to a tag when both have one.
+
+## Amendment (2026-12-23, repaired line detector)
+
+- `vision-metrology` is pinned at exactly `0.4.2`. It repairs `LsdDetector`, which skipped most line candidates.
+- One of the 52 golden log hashes changed: `e1_external_line_open_loop`, the only user of the detector. Numbers are in [`results/contour.md`](../results/contour.md#e1-with-the-repaired-line-detector-2026-12-23-tier-b).

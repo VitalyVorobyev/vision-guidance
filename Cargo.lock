@@ -2087,9 +2087,9 @@ dependencies = [
 
 [[package]]
 name = "vision-metrology"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36147b4cc4103ec5c44e6eb95c0acb002baf7b183e93d3609a23bdca07c58a66"
+checksum = "555d693757f989df6e2e169df256bf5fdbd2890d654922d2e412f1c6e7a02401"
 dependencies = [
  "corrmatch",
  "libm",
@@ -2101,9 +2101,9 @@ dependencies = [
 
 [[package]]
 name = "vm-primitives"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3df8ef3b2dbc5d6a4e19a7275350ea742348ee1bd34b5565105fa1e5fce7775"
+checksum = "d5d94d897542ba244012718eb4463c49b188be923d655dd2e9713fb95eb575e2"
 dependencies = [
  "multiversion",
  "nalgebra",

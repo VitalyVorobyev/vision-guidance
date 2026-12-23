@@ -8,7 +8,7 @@ What the pinned upstream revisions lack for this workspace, and how each gap is 
 |---|---|---|
 | `etendue-core`, `-kinematics`, `-scene` | Git `d95ad19`: 51 commits after the tag `v0.4.0`, not a tag | 0.4.0 |
 | `calib-light-physics` | Git `cd2021c`, version 0.3.1, not a tag | no tag has the corrected physics |
-| `vision-metrology` | crates.io `=0.4.1` | 0.4.2 |
+| `vision-metrology` | crates.io `=0.4.2` | 0.4.2 |
 | `vision-calibration-core` | 1.5.0, through `etendue_core::calibration` | 1.5.0 |
 | `@vitavision/*` (`lab-ui`) | npm, versions in [`web/package.json`](../../web/package.json) | not checked |
 
