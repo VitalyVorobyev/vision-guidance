@@ -13,16 +13,28 @@ The task is not explicit either. `runner_kind` infers it from a scenario ID, fro
 ## Decision
 
 1. **Two files with separate jobs.** The *cell file* says what the system is told about the cell. The *scenario* says what happens in it: task, part, motion, timing, seed, gate, and how the truth deviates from the cell file. A cell file holds assumed values only, so it cannot leak a true one. The simulator derives the true scene from it by applying the scenario's deviations.
-2. **Format `vg-cell/1`**, JSON, unknown fields rejected:
+2. **Format `vg-cell/1`**, JSON. The reference for users is [the book's page](../../../book/src/cell-file.md); a test compares its fields with the type. The parts:
    - `calibration_version`: a label of the calibration, which every run log repeats;
    - `scene`: an `etendue` `SceneSpec`, unchanged, so that `etendue` can open it;
-   - `roles`: which scene items are the robot, tool link, table, wrist camera, external camera, wrist and external stereo pair, and laser. Robot, tool and table are required. The others are optional;
-   - `laser_plane` and `uncertainty`: calibration results. A scene can hold a laser's pose, but not the plane as it was calibrated. The plane is what guidance uses; a laser in the scene is only drawn, and validation rejects a file in which the two disagree. `laser_plane` is optional. Every uncertainty is required, and a stereo pair needs the one-sigma errors of its baseline and vergence: an unknown uncertainty must not read as a small one;
+   - `roles`: which scene items are the robot, table, wrist camera, external camera, wrist and external stereo pair, and laser. Robot and table are required. The wrist sensors are fixed to the tool link of the robot's manifest, so the file does not repeat that link. A tool centre point will be a field of its own when tools are added;
+   - `laser_plane`: the calibrated plane `normal · X + offset_m = 0` in the wrist camera's frame, optional. A scene can hold a laser's pose, but not the plane as it was calibrated. The plane is what guidance uses; a laser in the scene is only drawn, and validation rejects a file in which the two disagree;
+   - `uncertainty`: one block of one-sigma values for each calibrated item (table, wrist camera, external camera, both stereo pairs, laser plane), named like its role, and the smallest pixel error. A block is required exactly when the item exists. It may be `null`: not known. No number ever replaces a `null`, and a program that needs the number refuses the cell;
    - `arm_capsules`: pairs of links with a radius, for shadows and later for collision checks. `etendue`'s robot manifest rejects extra fields, so they are kept here;
-   - `appearance`, table size, floor height and pedestal size.
+   - `appearance` (light, tabletop, floor), table size, floor height and pedestal size. The part's material and the exposure belong to the scenario and the renderer.
 
-   This version also requires: exactly one robot, with its base at the world origin; as `tool`, the tool link of the robot's manifest; a level table, fixed to the world and above the floor; at most one role per camera; the right camera of a pair on the `+X` side of the left one. Sizes, resolutions, sample counts and list lengths have upper limits, because they decide how much memory a run needs: a table size written in millimetres would ask for terabytes. Each rejection names the field.
-3. **Missing means missing.** A task that needs a role the cell lacks is rejected by validation with the name of the role. Nothing is filled in with a default camera or laser. `CalibrationSet` still holds a wrist camera, an external camera and a laser plane in every case, so for now `Workcell::from_cell` refuses a cell that lacks one of them, by name.
+   **The format starts strict**, because allowing more later breaks nobody's file, and allowing less does:
+   - Unknown fields are refused, and so is everything in the scene that nothing uses: lights, targets, parts, enclosures, rig layouts, camera optics, and cameras or lasers without a role.
+   - A cell has exactly one robot, with its base at the world origin, and at most one laser plane. This is a decision for version 1.
+   - Items hang on frames, rigs, the robot's links or the world, never on a camera or a laser. A deviation moves cameras and lasers, and an item below one would have two true poses.
+   - The table is level, fixed to the world and above the floor. A camera has at most one role and sees the centre of the table, a wrist camera from the home position; this finds most rotations with swapped numbers. The right camera of a pair is on the `+X` side of the left one.
+   - Every number has a range, because a slip in the unit would otherwise ask for terabytes. A cell can ask for at most 256 MB for the table's texture and 4 GB for the camera rays.
+   - Numbers with a unit carry it in their name, except in the `etendue` part. Rotations are quaternions `x, y, z, w`. `etendue` accepts a length within 1e-9 of 1; a cell file may be off by 1e-6 and is then normalised.
+3. **Missing means missing.** A task that needs a role the cell lacks is rejected by validation with the name of the role. Nothing is filled in with a default camera or laser. The format allows more than the simulator can use today, so `Workcell::from_cell` refuses, by name, a valid cell
+   - without a wrist camera, an external camera or a laser plane, which `CalibrationSet` holds in every case;
+   - with `null` for an uncertainty that perception computes with, or with different focal or principal point uncertainties for the two cameras, for which `CalibrationSet` has one value;
+   - with another value than the built-in cell in a field that nothing reads yet: the robot, home position, arm capsules and pedestal (until step 2), the external camera's position and rotation uncertainty (until step 3), and the laser plane's uncertainty.
+
+   The built-in cell states 0.3 mm and 0.02 deg for the external camera, the default of the static-camera scenarios, and `null` for the laser plane, whose uncertainty nobody has measured or modelled.
 4. **An explicit `task` in the scenario**: planar contour, seam, pose reach or part following. `id` becomes a free label. Behaviour now tied to an ID (open-loop E1, the E2 suite, the E5 surfaces) becomes a field. The registry stays as the list of shipped presets.
 5. **Files are found relative to the cell file.** Shipped cells are also embedded, because the browser build has no file system. The server reads cells only from one folder chosen at start and refuses paths that leave it.
 6. **The built-in cell becomes `assets/cells/ur5e-bench.json`** and is loaded like any other. `Workcell::from_cell` takes a cell and the deviations. The `Workcell::new*` constructors call it with the built-in cell and go away in step 2, except what `force_grazing_incidence` needs (7).
@@ -36,14 +48,14 @@ Each step is one pull request.
 |---|---|---|
 | 1 | Cell type, loader, validation, the built-in cell as a file, written from the assumed calibration | A test with every deviation set shows that neither the cell nor the assumed calibration changes. Another compares every calibration and frame with the constants before they are deleted. Regression and golden hashes unchanged. |
 | 2 | Replace the remaining constants: capsules, link list, home pose, pedestal and table size; `Workcell::new*` removed | Hashes unchanged; no robot name in non-test code outside the assets |
-| 3 | `task` field; ID-dependent behaviour becomes fields; `force_grazing_incidence` becomes a cell; unknown scenario fields rejected | Hashes unchanged apart from the renamed configuration fields, shown by comparing the logs without the configuration |
+| 3 | `task` field; ID-dependent behaviour becomes fields; the external camera's uncertainty is read from the cell and not from the scenario; `force_grazing_incidence` becomes a cell; unknown scenario fields rejected | Hashes unchanged apart from the renamed configuration fields, shown by comparing the logs without the configuration |
 | 4 | ABB IRB 1200 cell with different cameras | Pose reach, contour and part following pass gates written down before the first run |
 
 ## Consequences
 
 - The scene format has one owner, `etendue`. A change there needs a new `vg-cell` version only if it breaks existing files.
 - Poses are written as translation and quaternion, which is poor for hand editing. The Editor shows millimetres and degrees.
-- **Last digit on Linux.** The table position is the same on macOS and Linux, because its forward kinematics uses the Rust `libm`. The one stored number that the two systems compute differently is the rotation of the ceiling stereo pair, in its last digit, and one file cannot match both. Measured on macOS with the digits of Linux: no preset changes its golden hash. Contour following (E4) with only the ceiling pair, which is not a preset, moves by up to 1.4 µm, and by up to 2.8 µm with calibration errors, because the rendered image amplifies the difference.
+- **Last digit on Linux.** The table position is the same on macOS and Linux, because its forward kinematics uses the Rust `libm`. The one stored number that the two systems compute differently is the rotation of the ceiling stereo pair, in its last digit, and one file cannot match both. Measured on macOS with the digits of Linux: no preset changes its golden hash. Contour following (E4) with only the ceiling pair, which is not a preset, moves by up to 1.4 µm, and by up to 2.8 µm with calibration errors, because the rendered image amplifies the difference; its joints move by up to 4.7e-5 rad.
 - **Not checked.** Controllers and the resolver use the robot model's joint count, but only a six-joint arm has run. Other joint counts are out of scope here.
 
 ## Alternatives
