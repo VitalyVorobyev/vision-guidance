@@ -85,6 +85,10 @@ Where the numbers come from:
 - **T59, part of the window outside the image.** The angle is measured on 63 % of the length, so its noise doubles. The middle of the visible part is up to 15 mm from the tip, which adds 15 mm x 0.5 deg x 0.25 = 0.03 mm.
 - **Glare.** How it moves with the camera is not calculated. In `e4_specular_glare` the spots shine straight up with a width of 3 deg, so at 59 mm beside they are nearly gone and the run must not be worse.
 
+### The tool stands perpendicular
+
+In M and N the camera is tilted by 9 deg. Without a tool the run points the camera straight down, so the tool leans by 9 deg. With a tool the tip stands perpendicular to the part, whatever the camera does. So in **every cell and every preset** the RMS of the lean over all steps of the run is at most **0.02 deg** above that of the tool link in the reference, which is at most 0.02 deg with the UR5e and at most 0.05 deg with the ABB. What remains there is the arm that follows its commands late. 0.02 deg is the bound for angles of section 3 as well.
+
 A camera beside the tool is worse by physics if the hand-eye calibration is wrong. The point under the tip is seen under an angle, and a wrong turn of the camera moves it. Among the presets only `e0_calibration_mismatch` has such an error, 3 mm along the camera's `Y` and 1.5 deg about its axis. With `l` for the distance beside, the steady cross-track error is `3 cos(1.5 deg) + l (1 - cos(1.5 deg))`:
 
 | Cell | Steady cross-track error (mm) | Steady yaw error (deg) |
