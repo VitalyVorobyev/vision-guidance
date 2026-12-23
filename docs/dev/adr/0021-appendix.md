@@ -24,11 +24,12 @@ For a perturbed frame F with rotation `R` (F in the base) and object origin `t` 
 
 - **Robot, joint form (G):** column i is `[aᵢ × (p − oᵢ); aᵢ]`, with joint axis `aᵢ`, a point `oᵢ` on it and object origin `p`, all in the base. Use the joint form or the flange form, never both.
 - **Intrinsics:** `[δp; δθ] = −W (AᵀA)⁻¹ Aᵀ B δK`. `A` and `B` are the weighted Jacobians of the image residuals by object pose (about the object origin, camera axes) and by camera parameters, at the last fused frame. `W` rotates both blocks from camera to base axes.
+- **Laser plane** `n · X + o = 0` in the camera frame, for step 5: a seam point `p` on the ray `d` moves by `−d (δo + p · δn) / (n · d)`.
 - With several sources, `H` is the row of these blocks and `Σ_cal` the joint matrix, so that correlations between hand-eye and camera parameters (up to 0.70 on DS8) count.
 
 The simulator's `CalibrationMismatch` takes the hand-eye offset along the tool axes and the tilt about the camera axes. A drawn `(r, τ)` is converted to these fields before a run.
 
-All rows except intrinsics were checked against a numeric derivative of the full chain, with a rotated hand-eye and an off-axis part. The largest difference was 1.3e-10.
+All pose rows were checked against a numeric derivative of the full chain, with a rotated hand-eye and an off-axis part. The largest difference was 1.3e-10. The intrinsics row agrees with a refit of the pose within 0.5 % for a change of 2 px.
 
 ## Why NEES is 17 to 19
 
@@ -99,11 +100,11 @@ For each view, hand-eye and board pose were re-estimated from the other views wi
 
 | Path | Where the sigma enters | Where it is used |
 |---|---|---|
-| Moving part | `se3_filter.rs`, `measurement_noise` | gain, NIS gate, re-initialisation |
+| Moving part | `se3_filter.rs`, `measurement_noise` | gain, NIS gate, re-initialisation. The tracker covariance enters about the camera origin at two places: `perceive.rs` (tracking) and `survey.rs` (survey frame) |
 | Laser seam | `laser3d.rs`, `sigma_total_mm` | `surface3d.rs`, `too_uncertain`: only while tracking, not during lock or pull-in (`H73`) |
 | Edge tracker | `eye_in_hand.rs`, `cal_var_lat_mm2` | log, NEES, overlay; `estimator.rs` reads `measurement_sigma_*` and falls back to the total yaw variance only if the measurement part is zero |
 | Simulated edge | `observer.rs`, `cal_var_lat` | as the edge tracker |
-| Stereo edge | both eyes' totals | `edge_tracker.rs`, `eyes_agree`; a disagreement is `Ambiguous` |
+| Stereo edge | both eyes' totals, baseline and vergence sigma | `edge_tracker.rs`, `eyes_agree`: a disagreement is `Ambiguous`; it also sets the step of the plane height (0.5, 1 or 0) and whether the height is confirmed |
 | Part pose | `part_pose.rs`, `cal_var_xy_mm2` | nowhere outside its tests |
 | Static camera | `static_camera.rs`, `systematic_covariance` | `static_cam.rs`, score only |
 
