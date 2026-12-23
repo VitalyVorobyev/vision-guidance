@@ -6,7 +6,7 @@ use vg_eval::{
     RunOptions, ScenarioConfig, ScenarioId, cell_notes, preset_in, run_scenario_with,
     scenario_workcell,
 };
-use vg_sim::{BUILT_IN_CELL_JSON, Cell};
+use vg_sim::{BUILT_IN_CELL_JSON, Cell, SimError};
 
 /// Read a cell file from a folder of its own, beside the robot of the built-in cell.
 fn load(name: &str, edit: impl FnOnce(&mut Value)) -> Cell {
@@ -37,12 +37,15 @@ fn with_tool(name: &str, x_m: f64, z_m: f64) -> Cell {
     })
 }
 
-/// Why `cfg` does not start in `cell`.
+/// Why `cfg` does not start in `cell`. The type of the error puts the fault in the input.
 #[track_caller]
 fn refusal(cell: &Cell, cfg: &ScenarioConfig) -> String {
     match scenario_workcell(cell, cfg) {
         Ok(_) => panic!("{} starts", cfg.id.slug()),
-        Err(error) => format!("{error:#}"),
+        Err(error) => match error.downcast_ref() {
+            Some(SimError::InvalidConfig(why)) => why.clone(),
+            _ => panic!("not a refusal of the input: {error:#}"),
+        },
     }
 }
 
