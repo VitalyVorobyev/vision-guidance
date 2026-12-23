@@ -400,6 +400,8 @@ fn run_image(
             stereo_ext: None,
             world_se3_table: Isometry3::identity(),
             uncertainty: cal.marginal_uncertainty(cam)?,
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: None,
             version: "calibration-rs".to_owned(),
         }),

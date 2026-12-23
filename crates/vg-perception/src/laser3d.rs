@@ -1195,6 +1195,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: Isometry3::translation(0.45, 0.0, 0.0),
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: Some(LaserPlaneCalibration::default()),
             version: "test-v1".to_owned(),
         })

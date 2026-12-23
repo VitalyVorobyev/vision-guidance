@@ -253,6 +253,7 @@ impl Workcell {
     }
 
     fn assemble(cell: Cell, assumed: CalibrationSet, truth: CalibrationSet) -> Result<Self> {
+        assumed.check_exact_against(&truth)?;
         let scene = true_scene(cell.spec(), &assumed, &truth);
         scene.validate()?;
         let robot = cell.robot();

@@ -429,6 +429,8 @@ mod tests {
             stereo_ext: None,
             world_se3_table: world_se3_part,
             uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: None,
             version: "test".to_owned(),
         });

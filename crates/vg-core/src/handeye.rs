@@ -5,12 +5,17 @@
 //! correlation. In a hand-eye calibration that loses the main point, because hand-eye and board
 //! pose trade off against each other: each can be uncertain by centimetres while everything
 //! measured through both is certain to a fraction of a millimetre.
-//! [`HandEyeCalibration::propagate`] uses the joint covariance.
+//! [`HandEyeCalibration::propagate`] uses the joint covariance, and
+//! [`HandEyeCalibration::cell_covariance`] restates it for the cameras of a cell.
 
 use etendue_core::calibration::{CameraParams, DistortionParams, ParameterCovariance, Uncertainty};
-use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3, Vector6};
+use nalgebra::{DMatrix, Isometry3, Matrix6, Translation3, UnitQuaternion, Vector3, Vector6};
 use serde::Deserialize;
 
+use crate::calibration_covariance::{
+    CalibrationCovariance, MIN_ROBOT_VIEWS, Observer, POSE_AXES, RobotUncertainty,
+    flange_from_corrections, flange_from_sigmas, lens_parameters,
+};
 use crate::error::{CoreError, Result};
 use crate::frames::m_to_mm;
 use crate::types::{CalibrationUncertainty, CameraCalibration, StereoRigCalibration};
@@ -37,6 +42,9 @@ pub struct HandEyeCalibration {
     /// Error of the pose the robot reports, one sigma per axis in the gripper frame:
     /// rotation (rad) and translation (m).
     pub robot_sigma: Option<(f64, f64)>,
+    /// Correction of every reported robot pose, `corrected = reported · Exp(δ)`, axes as in
+    /// [`perturb_right`]. Empty when the calibration trusted the robot.
+    pub robot_corrections: Vec<Vector6<f64>>,
     /// Joint covariance of cameras, rig, hand-eye and board pose.
     pub covariance: Option<ParameterCovariance>,
 }
@@ -70,6 +78,8 @@ struct HandEye {
 #[derive(Deserialize)]
 struct RobotRefinement {
     corrected_base_se3_gripper: Vec<Isometry3<f64>>,
+    #[serde(default)]
+    deltas: Vec<Vector6<f64>>,
     sigma: Option<RobotSigma>,
 }
 
@@ -90,6 +100,17 @@ pub fn perturb_right(pose: &Isometry3<f64>, delta: &Vector6<f64>) -> Isometry3<f
         Translation3::from(trans + 0.5 * rot.cross(&trans)),
         UnitQuaternion::from_scaled_axis(rot),
     )
+}
+
+/// `T · Exp(δ) · T⁻¹ = Exp(Ad(T) · δ)` for `δ` as in [`perturb_right`].
+fn adjoint(pose: &Isometry3<f64>) -> Matrix6<f64> {
+    let r = pose.rotation.to_rotation_matrix();
+    let mut ad = Matrix6::zeros();
+    ad.fixed_view_mut::<3, 3>(0, 0).copy_from(r.matrix());
+    ad.fixed_view_mut::<3, 3>(3, 3).copy_from(r.matrix());
+    ad.fixed_view_mut::<3, 3>(3, 0)
+        .copy_from(&(pose.translation.vector.cross_matrix() * r.matrix()));
+    ad
 }
 
 impl HandEyeCalibration {
@@ -131,10 +152,12 @@ impl HandEyeCalibration {
                 return Err(bad("covariance does not match its labels".to_owned()));
             }
         }
-        let (corrected_base_se3_gripper, robot_sigma) =
-            e.robot_refinement.map_or((Vec::new(), None), |r| {
+        let (corrected_base_se3_gripper, robot_corrections, robot_sigma) = e
+            .robot_refinement
+            .map_or((Vec::new(), Vec::new(), None), |r| {
                 (
                     r.corrected_base_se3_gripper,
+                    r.deltas,
                     r.sigma.map(|s| (s.rot_sigma, s.trans_sigma)),
                 )
             });
@@ -145,6 +168,7 @@ impl HandEyeCalibration {
             base_se3_target,
             corrected_base_se3_gripper,
             robot_sigma,
+            robot_corrections,
             covariance,
         })
     }
@@ -235,6 +259,139 @@ impl HandEyeCalibration {
         })
     }
 
+    /// Error of the reported robot pose: the second moment of the corrections with at least
+    /// [`MIN_ROBOT_VIEWS`] views, else the stated sigmas. `None` when the export has neither.
+    ///
+    /// # Errors
+    /// A correction or sigma that is not a valid number.
+    pub fn robot_uncertainty(&self) -> Result<Option<RobotUncertainty>> {
+        let systematic = if self.robot_corrections.len() >= MIN_ROBOT_VIEWS {
+            flange_from_corrections(&self.robot_corrections)
+        } else if let Some((rot, trans)) = self.robot_sigma {
+            flange_from_sigmas(rot, trans)?
+        } else {
+            return Ok(None);
+        };
+        RobotUncertainty::new(Some(systematic), None).map(Some)
+    }
+
+    /// The covariance of the cameras in the roles they have in a cell, and of the board, with
+    /// all correlations.
+    ///
+    /// The export states the hand-eye pose and each camera's rig pose. A cell has one pose per
+    /// camera, [`Self::gripper_se3_cam`], so the two are combined here. Parameters that the
+    /// calibration held fixed are listed in [`CalibrationCovariance::conditional_on`]. Camera 0
+    /// defines the rig frame, so its rig pose has no error.
+    ///
+    /// # Errors
+    /// No covariance, an unknown camera, a role twice, or a role off the robot.
+    pub fn cell_covariance(&self, roles: &[(usize, Observer)]) -> Result<CalibrationCovariance> {
+        let cov = self.covariance.as_ref().ok_or_else(|| {
+            CoreError::MissingUncertainty("the export has no covariance".to_owned())
+        })?;
+        let single = self.cameras.len() == 1;
+        let hand_eye = if single {
+            "gripper_se3_cam"
+        } else {
+            "gripper_se3_rig"
+        };
+        let column = |label: &str| cov.labels.iter().position(|l| l == label);
+        let pose = |name: &str| -> Option<Vec<usize>> {
+            POSE_AXES
+                .iter()
+                .map(|a| column(&format!("{name}.{a}")))
+                .collect()
+        };
+        // Every parameter of the cell is a linear combination of exported ones.
+        let mut labels: Vec<String> = Vec::new();
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
+
+        for &(cam, observer) in roles {
+            let (Some(params), Some(cam_se3_rig)) =
+                (self.cameras.get(cam), self.cam_se3_rig.get(cam))
+            else {
+                return Err(CoreError::Calibration(format!("no camera {cam}")));
+            };
+            if observer == Observer::ExternalCamera {
+                return Err(CoreError::Calibration(
+                    "a hand-eye calibration has no external camera".to_owned(),
+                ));
+            }
+            let role = observer.camera_label();
+            let rig = format!("cam{cam}.cam_se3_rig");
+            let defines_rig = cam == 0 && *cam_se3_rig == Isometry3::identity();
+            let rig_columns = pose(&rig);
+            let pose_labels = POSE_AXES.map(|a| format!("{role}.pose.{a}"));
+            match pose(hand_eye) {
+                Some(hand) if rig_columns.is_some() || defines_rig => {
+                    // Exp(ξ) of the hand-eye and Exp(η) of the rig pose move the camera on the
+                    // gripper by Ad(cam_se3_rig) · (ξ − η).
+                    let ad = adjoint(cam_se3_rig);
+                    for (i, label) in pose_labels.into_iter().enumerate() {
+                        let signed = [(1.0, Some(&hand)), (-1.0, rig_columns.as_ref())];
+                        rows.push(
+                            signed
+                                .into_iter()
+                                .filter_map(|(sign, c)| Some((sign, c?)))
+                                .flat_map(|(sign, c)| {
+                                    c.iter().enumerate().map(move |(k, &j)| (j, sign, k))
+                                })
+                                .map(|(j, sign, k)| (j, sign * ad[(i, k)]))
+                                .collect(),
+                        );
+                        labels.push(label);
+                    }
+                }
+                _ if cov.fixed.contains(&rig) || cov.fixed.iter().any(|f| f == hand_eye) => {
+                    held.extend(pose_labels);
+                }
+                _ => {}
+            }
+            for name in lens_parameters(params)? {
+                let exported = if single {
+                    (*name).to_owned()
+                } else {
+                    format!("cam{cam}.{name}")
+                };
+                let label = format!("{role}.{name}");
+                if let Some(j) = column(&exported) {
+                    labels.push(label);
+                    rows.push(vec![(j, 1.0)]);
+                } else if cov.fixed.contains(&exported) {
+                    held.push(label);
+                }
+            }
+        }
+        let board = POSE_AXES.map(|a| format!("board.pose.{a}"));
+        if let Some(columns) = pose("base_se3_target") {
+            labels.extend(board);
+            rows.extend(columns.into_iter().map(|j| vec![(j, 1.0)]));
+        } else if cov.fixed.iter().any(|f| f == "base_se3_target") {
+            held.extend(board);
+        }
+
+        let (n, m) = (rows.len(), cov.labels.len());
+        let mut map = DMatrix::<f64>::zeros(n, m);
+        for (i, row) in rows.iter().enumerate() {
+            for &(j, v) in row {
+                map[(i, j)] += v;
+            }
+        }
+        let exported = DMatrix::from_fn(m, m, |i, j| {
+            0.5 * (cov.covariance[i][j] + cov.covariance[j][i])
+        });
+        let full = &map * exported * map.transpose();
+        let matrix = (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| 0.5 * (full[(i, j)] + full[(j, i)]))
+                    .collect()
+            })
+            .collect();
+        CalibrationCovariance::new(labels, matrix, held, cov.view_scatter)
+    }
+
     /// The calibration with the parameter `label` of the covariance changed by `delta`.
     fn with_parameter(&self, label: &str, delta: f64) -> Result<Self> {
         let unknown = || CoreError::Calibration(format!("unknown parameter `{label}`"));
@@ -323,6 +480,7 @@ impl HandEyeCalibration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calibration_covariance::{FlangeBasis, RobotError};
 
     fn export(cov: &str) -> String {
         format!(
@@ -426,5 +584,150 @@ mod tests {
             assert!(h.marginal_uncertainty(0).is_err(), "{cov}");
             assert!(h.stereo(0, 0, [1000, 800]).is_err(), "{cov}");
         }
+    }
+
+    fn ds8() -> HandEyeCalibration {
+        HandEyeCalibration::from_json(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/real/ds8/calibration.json"
+        )))
+        .unwrap()
+    }
+
+    /// The covariance for the cell is the export's, restated: the variance of any sum of cell
+    /// parameters equals the one propagated numerically through the export.
+    #[test]
+    fn the_cell_covariance_equals_numeric_propagation_through_the_export() {
+        let h = ds8();
+        for cam in 0..h.cameras.len() {
+            let c = h.cell_covariance(&[(cam, Observer::WristCamera)]).unwrap();
+            let nominal = h.gripper_se3_cam(cam);
+            let value = |calibration: &HandEyeCalibration, label: &str| {
+                let name = label.rsplit('.').next().unwrap();
+                if label.contains(".pose.") {
+                    let (t, zero) = if label.starts_with("board") {
+                        (calibration.base_se3_target, h.base_se3_target)
+                    } else {
+                        (calibration.gripper_se3_cam(cam), nominal)
+                    };
+                    let moved = zero.inverse() * t;
+                    let (r, t) = (moved.rotation.scaled_axis(), moved.translation.vector);
+                    let i = POSE_AXES.iter().position(|a| *a == name).unwrap();
+                    if i < 3 { r[i] } else { t[i - 3] }
+                } else {
+                    let i = &calibration.cameras[cam].intrinsics;
+                    let DistortionParams::BrownConrady5 { params: d } =
+                        &calibration.cameras[cam].distortion
+                    else {
+                        panic!("distortion model");
+                    };
+                    match name {
+                        "fx" => i.fx,
+                        "fy" => i.fy,
+                        "cx" => i.cx,
+                        "cy" => i.cy,
+                        "k1" => d.k1,
+                        "k2" => d.k2,
+                        "p1" => d.p1,
+                        "p2" => d.p2,
+                        _ => panic!("{name}"),
+                    }
+                }
+            };
+            let labels = c.labels();
+            assert_eq!(labels.len(), 6 + 8 + 6, "{labels:?}");
+            // Every variance, and every covariance through the variance of a scaled sum.
+            for (i, a) in labels.iter().enumerate() {
+                for (j, b) in labels.iter().enumerate().take(i + 1) {
+                    let (sa, sb) = (c.matrix()[i][i].sqrt(), c.matrix()[j][j].sqrt());
+                    let want = h
+                        .propagate(|x| Ok(value(x, a) / sa + value(x, b) / sb))
+                        .unwrap();
+                    let got = 2.0 + 2.0 * c.matrix()[i][j] / (sa * sb);
+                    assert!(
+                        (got - want).abs() < 1e-4,
+                        "cam {cam} {a}, {b}: {got} {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_import_names_what_the_export_held_fixed_and_keeps_its_scale() {
+        let h = ds8();
+        let c = h
+            .cell_covariance(&[
+                (1, Observer::WristStereoLeft),
+                (2, Observer::WristStereoRight),
+            ])
+            .unwrap();
+        assert_eq!(
+            c.conditional_on(),
+            ["wrist_stereo.left.k3", "wrist_stereo.right.k3"]
+        );
+        assert!(c.assumed_exact().is_empty());
+        assert!((c.view_scatter().unwrap() - 52.976).abs() < 1e-3);
+        // The hand-eye error is common to both cameras.
+        let tx = |side: &str| {
+            let label = format!("wrist_stereo.{side}.pose.tx");
+            c.labels().iter().position(|l| *l == label).unwrap()
+        };
+        let (l, r) = (tx("left"), tx("right"));
+        let rho = c.matrix()[l][r] / (c.matrix()[l][l] * c.matrix()[r][r]).sqrt();
+        assert!(rho > 0.9, "{rho}");
+
+        assert!(h.cell_covariance(&[(3, Observer::WristCamera)]).is_err());
+        assert!(h.cell_covariance(&[(0, Observer::ExternalCamera)]).is_err());
+        let twice = [(0, Observer::WristCamera), (1, Observer::WristCamera)];
+        assert!(h.cell_covariance(&twice).is_err());
+
+        // A rig pose that was held fixed is unknown; only camera 0 defines the rig.
+        let mut fixed = h.clone();
+        let cov = fixed.covariance.as_mut().unwrap();
+        let keep: Vec<usize> = (0..cov.labels.len())
+            .filter(|&i| !cov.labels[i].starts_with("cam1.cam_se3_rig"))
+            .collect();
+        cov.labels = keep.iter().map(|&i| cov.labels[i].clone()).collect();
+        cov.covariance = keep
+            .iter()
+            .map(|&i| keep.iter().map(|&j| cov.covariance[i][j]).collect())
+            .collect();
+        cov.fixed.push("cam1.cam_se3_rig".to_owned());
+        let of = |cam| {
+            let c = fixed
+                .cell_covariance(&[(cam, Observer::WristCamera)])
+                .unwrap();
+            c.conditional_on()
+                .iter()
+                .filter(|l| l.contains(".pose."))
+                .count()
+        };
+        assert_eq!((of(0), of(1)), (0, 6));
+    }
+
+    #[test]
+    fn the_robot_error_is_the_second_moment_of_the_corrections() {
+        let mut h = ds8();
+        let of = |h: &HandEyeCalibration| match h.robot_uncertainty().unwrap().unwrap().systematic()
+        {
+            Some(RobotError::Flange { matrix, basis }) => (matrix.clone(), *basis),
+            other => panic!("{other:?}"),
+        };
+        let (m, basis) = of(&h);
+        assert_eq!(basis, FlangeBasis::Corrections { views: 33 });
+        let want = h.robot_corrections.iter().map(|d| d[4] * d[0]).sum::<f64>() / 33.0;
+        assert!((m[4][0] - want).abs() < 1e-18 && want != 0.0);
+        // The corrections are the poses the export corrected.
+        assert_eq!(h.corrected_base_se3_gripper.len(), 33);
+
+        // Too few views for a matrix: the stated sigmas.
+        h.robot_corrections.truncate(MIN_ROBOT_VIEWS - 1);
+        let (m, basis) = of(&h);
+        assert_eq!(basis, FlangeBasis::StatedSigmas);
+        let (rot, trans) = h.robot_sigma.unwrap();
+        assert_eq!((m[0][0], m[5][5], m[0][5]), (rot * rot, trans * trans, 0.0));
+        h.robot_sigma = None;
+        assert_eq!(h.robot_uncertainty().unwrap(), None);
     }
 }

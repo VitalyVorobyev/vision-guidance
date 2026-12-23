@@ -659,6 +659,8 @@ mod tests {
                 external: cam_cal.clone(),
                 stereo_eih: None,
                 stereo_ext: None,
+                calibration_covariance: None,
+                robot_uncertainty: None,
                 laser_plane: None,
                 world_se3_table: Isometry3::identity(),
                 uncertainty: CalibrationUncertainty {

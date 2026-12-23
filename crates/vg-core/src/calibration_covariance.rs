@@ -1,0 +1,1190 @@
+//! Uncertainty of a cell's calibration with all correlations, and what an observer makes of it
+//! (ADR 0021).
+//!
+//! [`CalibrationCovariance`] is one matrix over labelled parameters: metres, radians and
+//! pixels. A label names the parameter by its role in the cell:
+//!
+//! | Label | Parameter |
+//! |---|---|
+//! | `<camera>.pose.{rx,ry,rz,tx,ty,tz}` | pose of the camera in its parent (flange or world) |
+//! | `<camera>.{fx,fy,cx,cy,k1,k2,k3,p1,p2}` | lens and sensor |
+//! | `board.pose.{rx,…,tz}` | calibration board in the robot base |
+//!
+//! `<camera>` is `wrist_camera`, `external_camera`, `wrist_stereo.left` or
+//! `wrist_stereo.right`. A pose error acts on the right: `true = assumed · Exp(r, t)`
+//! ([`crate::perturb_right`]). The label defines a parameter's meaning, never its position.
+//!
+//! What is not known stays an error and never counts as zero.
+
+use nalgebra::{Const, DMatrix, Dyn, Matrix6, OMatrix, SMatrix, SVector, Vector6};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::frames::mm_to_m;
+use crate::types::{CalibrationSet, CameraCalibration};
+use etendue_core::calibration::{CameraParams, DistortionParams, SensorParams};
+
+/// Axes of a pose error, in the order of [`crate::perturb_right`].
+pub const POSE_AXES: [&str; 6] = ["rx", "ry", "rz", "tx", "ty", "tz"];
+const LENS: [&str; 9] = ["fx", "fy", "cx", "cy", "k1", "k2", "k3", "p1", "p2"];
+const CAMERAS: [&str; 4] = [
+    "wrist_camera",
+    "external_camera",
+    "wrist_stereo.left",
+    "wrist_stereo.right",
+];
+
+/// One observer per camera label.
+const CAMERA_OBSERVERS: [Observer; 4] = [
+    Observer::WristCamera,
+    Observer::ExternalCamera,
+    Observer::WristStereoLeft,
+    Observer::WristStereoRight,
+];
+
+/// Smallest number of calibration views a robot covariance is estimated from. Below it the
+/// stated sigmas are used.
+pub const MIN_ROBOT_VIEWS: usize = 20;
+
+/// Asymmetry and negative eigenvalues up to this size are rounding, on a matrix scaled to unit
+/// variances.
+const ROUNDING: f64 = 1e-9;
+
+/// Effect of a source's parameters (columns) on a quantity with `N` components.
+pub type Jacobian<const N: usize> = OMatrix<f64, Const<N>, Dyn>;
+
+/// A sensor that measures in the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observer {
+    /// Camera on the flange.
+    WristCamera,
+    /// Camera fixed in the world.
+    ExternalCamera,
+    /// Left camera of the stereo pair on the flange.
+    WristStereoLeft,
+    /// Right camera of the stereo pair on the flange.
+    WristStereoRight,
+    /// Laser line seen by the wrist camera.
+    WristLaser,
+}
+
+/// A source of constant error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Pose of the camera in its parent, columns as [`POSE_AXES`].
+    CameraPose,
+    /// Lens and sensor, columns as [`lens_parameters`].
+    Lens,
+    /// The laser plane in the camera frame.
+    LaserPlane,
+    /// The robot, columns as [`RobotError`] says.
+    Robot,
+}
+
+impl Observer {
+    /// Label prefix of the observer's camera.
+    #[must_use]
+    pub const fn camera_label(self) -> &'static str {
+        match self {
+            Self::WristCamera | Self::WristLaser => CAMERAS[0],
+            Self::ExternalCamera => CAMERAS[1],
+            Self::WristStereoLeft => CAMERAS[2],
+            Self::WristStereoRight => CAMERAS[3],
+        }
+    }
+
+    /// Everything a measurement of this observer depends on.
+    #[must_use]
+    pub const fn sources(self) -> &'static [Source] {
+        match self {
+            Self::ExternalCamera => &[Source::CameraPose, Source::Lens],
+            Self::WristCamera | Self::WristStereoLeft | Self::WristStereoRight => {
+                &[Source::CameraPose, Source::Lens, Source::Robot]
+            }
+            Self::WristLaser => &[
+                Source::CameraPose,
+                Source::Lens,
+                Source::LaserPlane,
+                Source::Robot,
+            ],
+        }
+    }
+}
+
+/// Names of the lens parameters of a camera model, in the column order of [`Source::Lens`].
+///
+/// # Errors
+/// A model whose parameters have no labels.
+pub fn lens_parameters(params: &CameraParams) -> Result<&'static [&'static str]> {
+    let unsupported = |what: &str| {
+        Err(CoreError::Calibration(format!(
+            "no uncertainty labels for {what}"
+        )))
+    };
+    if !matches!(params.sensor, SensorParams::Identity) {
+        return unsupported("a tilted sensor");
+    }
+    match params.distortion {
+        DistortionParams::None => Ok(&LENS[..4]),
+        DistortionParams::BrownConrady5 { .. } => Ok(&LENS),
+        _ => unsupported("this distortion model"),
+    }
+}
+
+/// Value of a lens parameter of [`lens_parameters`].
+fn lens_value(params: &CameraParams, name: &str) -> Option<f64> {
+    let i = &params.intrinsics;
+    let DistortionParams::BrownConrady5 { params: d } = &params.distortion else {
+        let k = LENS[..4].iter().position(|l| *l == name)?;
+        return Some([i.fx, i.fy, i.cx, i.cy][k]);
+    };
+    let k = LENS.iter().position(|l| *l == name)?;
+    Some([i.fx, i.fy, i.cx, i.cy, d.k1, d.k2, d.k3, d.p1, d.p2][k])
+}
+
+/// Covariance of the constant calibration errors of a cell.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Fields", into = "Fields")]
+pub struct CalibrationCovariance(Fields);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fields {
+    labels: Vec<String>,
+    /// One row per label.
+    matrix: Vec<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conditional_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assumed_exact: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view_scatter: Option<f64>,
+}
+
+impl From<CalibrationCovariance> for Fields {
+    fn from(c: CalibrationCovariance) -> Self {
+        c.0
+    }
+}
+
+impl TryFrom<Fields> for CalibrationCovariance {
+    type Error = CoreError;
+
+    fn try_from(f: Fields) -> Result<Self> {
+        let named = [&f.labels, &f.conditional_on, &f.assumed_exact];
+        for label in named.into_iter().flatten() {
+            if !is_label(label) {
+                return Err(bad(format!("unknown parameter `{label}`")));
+            }
+        }
+        for list in named {
+            if let Some(l) = first_duplicate(list) {
+                return Err(bad(format!("`{l}` is listed twice")));
+            }
+        }
+        for held in f.conditional_on.iter().chain(&f.assumed_exact) {
+            if f.labels.contains(held) {
+                return Err(bad(format!(
+                    "`{held}` has an uncertainty and is also named as fixed or exact"
+                )));
+            }
+        }
+        if f.matrix.len() != f.labels.len() {
+            return Err(bad("the matrix does not match its labels"));
+        }
+        covariance_matrix(&f.matrix, |i| f.labels[i].clone())?;
+        if f.view_scatter.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
+            return Err(bad("the view scatter is not a positive number"));
+        }
+        Ok(Self(f))
+    }
+}
+
+fn bad(why: impl Into<String>) -> CoreError {
+    CoreError::Calibration(why.into())
+}
+
+fn is_label(label: &str) -> bool {
+    if let Some(axis) = label.strip_prefix("board.pose.") {
+        return POSE_AXES.contains(&axis);
+    }
+    CAMERAS
+        .iter()
+        .filter_map(|c| label.strip_prefix(c)?.strip_prefix('.'))
+        .any(|name| match name.strip_prefix("pose.") {
+            Some(axis) => POSE_AXES.contains(&axis),
+            None => LENS.contains(&name),
+        })
+}
+
+fn first_duplicate(list: &[String]) -> Option<&String> {
+    let mut sorted: Vec<&String> = list.iter().collect();
+    sorted.sort_unstable();
+    sorted.windows(2).find(|w| w[0] == w[1]).map(|w| w[0])
+}
+
+/// `rows` as a matrix, if it can be a covariance: square, finite, symmetric and without a
+/// negative eigenvalue.
+fn covariance_matrix(rows: &[Vec<f64>], name: impl Fn(usize) -> String) -> Result<DMatrix<f64>> {
+    let n = rows.len();
+    if rows.iter().any(|r| r.len() != n) {
+        return Err(bad("the covariance is not square"));
+    }
+    let m = DMatrix::from_fn(n, n, |i, j| rows[i][j]);
+    if n == 0 {
+        return Ok(m);
+    }
+    if m.iter().any(|v| !v.is_finite()) {
+        return Err(bad("the covariance holds a value that is not a number"));
+    }
+    if let Some(i) = (0..n).find(|&i| m[(i, i)] < 0.0) {
+        return Err(bad(format!("`{}` has a negative variance", name(i))));
+    }
+    let scale = |i: usize, j: usize| (m[(i, i)] * m[(j, j)]).sqrt();
+    for i in 0..n {
+        for j in 0..i {
+            let (a, b) = (m[(i, j)], m[(j, i)]);
+            if (a - b).abs() > ROUNDING * scale(i, j) {
+                return Err(bad(format!(
+                    "the covariance is not symmetric at `{}`, `{}`",
+                    name(i),
+                    name(j)
+                )));
+            }
+        }
+    }
+    // A zero variance has only zero covariances here: the symmetric part below would not
+    // notice one.
+    let correlation = DMatrix::from_fn(n, n, |i, j| {
+        let s = scale(i, j);
+        if s > 0.0 {
+            0.5 * (m[(i, j)] + m[(j, i)]) / s
+        } else {
+            m[(i, j)]
+        }
+    });
+    if (0..n).any(|i| (0..n).any(|j| scale(i, j) == 0.0 && m[(i, j)] != 0.0))
+        || correlation
+            .symmetric_eigenvalues()
+            .iter()
+            .any(|&e| e < -ROUNDING * n as f64)
+    {
+        return Err(bad("the covariance has a negative eigenvalue"));
+    }
+    Ok(m)
+}
+
+impl CalibrationCovariance {
+    /// A covariance over `labels`, one row per label.
+    ///
+    /// `conditional_on` names the parameters the calibration held fixed: their uncertainty is
+    /// **not known**. `view_scatter` is the factor the calibration already multiplied the
+    /// matrix with because its views disagreed; it is recorded, not undone.
+    ///
+    /// # Errors
+    /// An unknown or repeated label, or a matrix that is not a covariance.
+    pub fn new(
+        labels: Vec<String>,
+        matrix: Vec<Vec<f64>>,
+        conditional_on: Vec<String>,
+        view_scatter: Option<f64>,
+    ) -> Result<Self> {
+        Fields {
+            labels,
+            matrix,
+            conditional_on,
+            view_scatter,
+            ..Fields::default()
+        }
+        .try_into()
+    }
+
+    /// A covariance from stated sigmas of parameters that are independent of each other.
+    ///
+    /// # Errors
+    /// An unknown or repeated label, or a negative sigma.
+    pub fn independent(sigmas: impl IntoIterator<Item = (String, f64)>) -> Result<Self> {
+        let (labels, sigmas): (Vec<String>, Vec<f64>) = sigmas.into_iter().unzip();
+        if let Some(i) = sigmas.iter().position(|s| !(s.is_finite() && *s >= 0.0)) {
+            return Err(bad(format!("the sigma of `{}` is invalid", labels[i])));
+        }
+        let n = sigmas.len();
+        let mut matrix = vec![vec![0.0; n]; n];
+        for (i, sigma) in sigmas.iter().enumerate() {
+            matrix[i][i] = sigma.powi(2);
+        }
+        Self::new(labels, matrix, Vec::new(), None)
+    }
+
+    /// Labels of the parameters with an uncertainty, in the order of [`Self::matrix`].
+    #[must_use]
+    pub fn labels(&self) -> &[String] {
+        &self.0.labels
+    }
+
+    /// The covariance, one row per label.
+    #[must_use]
+    pub fn matrix(&self) -> &[Vec<f64>] {
+        &self.0.matrix
+    }
+
+    /// Parameters the calibration held fixed. Their uncertainty is not known.
+    #[must_use]
+    pub fn conditional_on(&self) -> &[String] {
+        &self.0.conditional_on
+    }
+
+    /// Parameters taken as exact by [`CalibrationSet::assume_exact`].
+    #[must_use]
+    pub fn assumed_exact(&self) -> &[String] {
+        &self.0.assumed_exact
+    }
+
+    /// Factor by which the calibration enlarged the matrix because its views disagreed.
+    #[must_use]
+    pub const fn view_scatter(&self) -> Option<f64> {
+        self.0.view_scatter
+    }
+
+    /// Row of a parameter with an uncertainty; `None` for one that counts as exact.
+    fn row(&self, label: &str) -> std::result::Result<Option<usize>, String> {
+        if let Some(i) = self.0.labels.iter().position(|l| l == label) {
+            return Ok((self.0.matrix[i][i] > 0.0).then_some(i));
+        }
+        let listed = |list: &[String]| list.iter().any(|l| l == label);
+        if listed(&self.0.assumed_exact) {
+            Ok(None)
+        } else if listed(&self.0.conditional_on) {
+            Err(format!("{label} was held fixed"))
+        } else {
+            Err(format!("{label} is not stated"))
+        }
+    }
+}
+
+/// Error of the robot that stays while the robot stays near one pose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
+pub enum RobotError {
+    /// Error of the reported flange pose, acting on its right, axes as [`POSE_AXES`].
+    Flange {
+        /// Covariance, one row per axis.
+        matrix: Vec<Vec<f64>>,
+        /// Where the matrix comes from.
+        basis: FlangeBasis,
+    },
+    /// Independent zero errors of the joints (rad), from the base up. The Jacobian maps joint
+    /// angles.
+    Joints {
+        /// One sigma per joint.
+        sigma_rad: Vec<f64>,
+    },
+}
+
+/// Origin of a flange covariance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlangeBasis {
+    /// One stated sigma for the position and one for the rotation; no correlation.
+    StatedSigmas,
+    /// Second moment about zero of the corrections a calibration made to the reported poses.
+    Corrections {
+        /// Number of corrected views.
+        views: usize,
+    },
+}
+
+/// What is known about the robot's own errors.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RobotFields", into = "RobotFields")]
+pub struct RobotUncertainty(RobotFields);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RobotFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    systematic: Option<RobotError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeatability_rad: Option<f64>,
+}
+
+impl From<RobotUncertainty> for RobotFields {
+    fn from(r: RobotUncertainty) -> Self {
+        r.0
+    }
+}
+
+impl TryFrom<RobotFields> for RobotUncertainty {
+    type Error = CoreError;
+
+    fn try_from(f: RobotFields) -> Result<Self> {
+        let valid = |s: f64| s.is_finite() && s >= 0.0;
+        match &f.systematic {
+            Some(RobotError::Flange { matrix, .. }) => {
+                if matrix.len() != 6 {
+                    return Err(bad("the flange covariance is not 6 × 6"));
+                }
+                covariance_matrix(matrix, |i| format!("robot.flange.{}", POSE_AXES[i]))?;
+            }
+            Some(RobotError::Joints { sigma_rad }) if !sigma_rad.iter().all(|s| valid(*s)) => {
+                return Err(bad("a joint sigma is invalid"));
+            }
+            _ => {}
+        }
+        if f.repeatability_rad.is_some_and(|s| !valid(s)) {
+            return Err(bad("the joint repeatability is invalid"));
+        }
+        Ok(Self(f))
+    }
+}
+
+impl RobotUncertainty {
+    /// A systematic error and the joint repeatability (rad), as far as they are known.
+    ///
+    /// # Errors
+    /// A matrix that is not a covariance, or a negative sigma.
+    pub fn new(systematic: Option<RobotError>, repeatability_rad: Option<f64>) -> Result<Self> {
+        RobotFields {
+            systematic,
+            repeatability_rad,
+        }
+        .try_into()
+    }
+
+    /// From one sigma per axis of the flange position and rotation and of the joint
+    /// repeatability, in the units a cell file states them in.
+    ///
+    /// # Errors
+    /// A negative sigma.
+    pub fn from_sigmas(
+        position_sigma_mm: f64,
+        rotation_sigma_deg: f64,
+        joint_repeatability_deg: f64,
+    ) -> Result<Self> {
+        let flange =
+            flange_from_sigmas(rotation_sigma_deg.to_radians(), mm_to_m(position_sigma_mm))?;
+        Self::new(Some(flange), Some(joint_repeatability_deg.to_radians()))
+    }
+
+    /// The error that stays while the robot stays near one pose; `None` when not known.
+    #[must_use]
+    pub const fn systematic(&self) -> Option<&RobotError> {
+        self.0.systematic.as_ref()
+    }
+
+    /// One-sigma joint repeatability (rad), new in every frame; `None` when not known.
+    #[must_use]
+    pub const fn repeatability_rad(&self) -> Option<f64> {
+        self.0.repeatability_rad
+    }
+}
+
+/// Independent flange errors with one sigma for the rotation (rad) and one for the position (m).
+pub(crate) fn flange_from_sigmas(rotation_rad: f64, position_m: f64) -> Result<RobotError> {
+    if ![rotation_rad, position_m].iter().all(|s| *s >= 0.0) {
+        return Err(bad("a robot sigma is invalid"));
+    }
+    let sigma = |i: usize| if i < 3 { rotation_rad } else { position_m };
+    Ok(RobotError::Flange {
+        matrix: rows(&Matrix6::from_fn(|i, j| {
+            if i == j { sigma(i).powi(2) } else { 0.0 }
+        })),
+        basis: FlangeBasis::StatedSigmas,
+    })
+}
+
+/// Flange error from the corrections a calibration made to the reported poses. The mean is not
+/// subtracted: an error common to all views is an error.
+pub(crate) fn flange_from_corrections(deltas: &[Vector6<f64>]) -> RobotError {
+    let sum: Matrix6<f64> = deltas.iter().map(|d| d * d.transpose()).sum();
+    RobotError::Flange {
+        matrix: rows(&(sum / deltas.len() as f64)),
+        basis: FlangeBasis::Corrections {
+            views: deltas.len(),
+        },
+    }
+}
+
+fn rows(m: &Matrix6<f64>) -> Vec<Vec<f64>> {
+    m.row_iter().map(|r| r.iter().copied().collect()).collect()
+}
+
+impl RobotError {
+    /// The covariance and the names of its axes.
+    fn covariance(&self) -> (DMatrix<f64>, Vec<String>) {
+        match self {
+            Self::Flange { matrix, .. } => (
+                DMatrix::from_fn(6, 6, |i, j| matrix[i][j]),
+                POSE_AXES.map(|a| format!("robot.flange.{a}")).to_vec(),
+            ),
+            Self::Joints { sigma_rad } => {
+                let n = sigma_rad.len();
+                let variance = nalgebra::DVector::from_fn(n, |i, _| sigma_rad[i].powi(2));
+                (
+                    DMatrix::from_diagonal(&variance),
+                    (1..=n).map(|k| format!("robot.joint{k}")).collect(),
+                )
+            }
+        }
+    }
+}
+
+/// Covariance of a measured quantity due to the constant errors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstantError<const N: usize> {
+    /// The covariance.
+    pub covariance: SMatrix<f64, N, N>,
+    /// Parameters the covariance takes as exact, sorted: those of
+    /// [`CalibrationSet::assume_exact`] and those with a stated sigma of zero. Everything
+    /// reported from the covariance has to repeat them.
+    pub conditional_on: Vec<String>,
+}
+
+/// An observer and the effect of each of its error sources on the measured quantity.
+type Part<'a, const N: usize> = (f64, Observer, &'a dyn Fn(Source) -> Jacobian<N>);
+
+impl CalibrationSet {
+    fn camera_of(&self, observer: Observer) -> Result<&CameraCalibration> {
+        let pair = self.stereo_eih.as_ref();
+        match observer {
+            Observer::WristCamera | Observer::WristLaser => Some(&self.eye_in_hand),
+            Observer::ExternalCamera => Some(&self.external),
+            Observer::WristStereoLeft => pair.map(|p| &p.left),
+            Observer::WristStereoRight => pair.map(|p| &p.right),
+        }
+        .ok_or_else(|| bad(format!("the cell has no {}", observer.camera_label())))
+    }
+
+    /// Whether `label` is a parameter of a camera this cell has.
+    fn has_parameter(&self, label: &str) -> Result<bool> {
+        for observer in CAMERA_OBSERVERS {
+            let name = label
+                .strip_prefix(observer.camera_label())
+                .and_then(|l| l.strip_prefix('.'));
+            let (Some(name), Ok(camera)) = (name, self.camera_of(observer)) else {
+                continue;
+            };
+            return Ok(match name.strip_prefix("pose.") {
+                Some(axis) => POSE_AXES.contains(&axis),
+                None => lens_parameters(&camera.params)?.contains(&name),
+            });
+        }
+        Ok(false)
+    }
+
+    /// Take single parameters as exact although their uncertainty is not known, for example
+    /// `wrist_camera.k3`. Every [`ConstantError`] that rests on one names it.
+    ///
+    /// # Errors
+    /// No calibration covariance, a name that is not a parameter of a camera of this cell, one
+    /// that has a stated uncertainty, or one named twice.
+    pub fn assume_exact(&mut self, names: &[&str]) -> Result<()> {
+        for name in names {
+            if !self.has_parameter(name)? {
+                return Err(bad(format!("`{name}` is not a parameter of this cell")));
+            }
+        }
+        let mut fields = self
+            .calibration_covariance
+            .clone()
+            .ok_or_else(|| CoreError::MissingUncertainty("no calibration covariance".to_owned()))?
+            .0;
+        fields
+            .assumed_exact
+            .extend(names.iter().map(|n| (*n).to_owned()));
+        self.calibration_covariance = Some(fields.try_into()?);
+        Ok(())
+    }
+
+    /// Check in a simulation that the parameters this assumed calibration takes as exact have
+    /// the same value in `truth`.
+    ///
+    /// # Errors
+    /// Names a parameter with a simulated error.
+    pub fn check_exact_against(&self, truth: &Self) -> Result<()> {
+        let names = self
+            .calibration_covariance
+            .iter()
+            .flat_map(CalibrationCovariance::assumed_exact);
+        for name in names {
+            let same = CAMERA_OBSERVERS.into_iter().any(|o| {
+                let parameter = name
+                    .strip_prefix(o.camera_label())
+                    .and_then(|l| l.strip_prefix('.'));
+                let (Some(parameter), Ok(a), Ok(t)) =
+                    (parameter, self.camera_of(o), truth.camera_of(o))
+                else {
+                    return false;
+                };
+                match parameter.strip_prefix("pose.") {
+                    Some(axis) => {
+                        let error = a.parent_se3_camera.inverse() * t.parent_se3_camera;
+                        let (r, p) = (error.rotation.scaled_axis(), error.translation.vector);
+                        let k = POSE_AXES.iter().position(|x| *x == axis);
+                        k.is_some_and(|k| if k < 3 { r[k] } else { p[k - 3] }.abs() < 1e-12)
+                    }
+                    None => {
+                        let value = lens_value(&a.params, parameter);
+                        value.is_some() && value == lens_value(&t.params, parameter)
+                    }
+                }
+            });
+            if !same {
+                return Err(bad(format!(
+                    "`{name}` is taken as exact but the simulated truth differs"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Covariance the constant errors give a quantity measured by `observer`. `effect` is the
+    /// Jacobian of that quantity for each of [`Observer::sources`].
+    ///
+    /// # Errors
+    /// [`CoreError::MissingUncertainty`] names the parameters without an uncertainty. Another
+    /// error: the cell has no such camera, or a Jacobian has the wrong number of columns.
+    pub fn covariance_seen_by<const N: usize>(
+        &self,
+        observer: Observer,
+        effect: impl Fn(Source) -> Jacobian<N>,
+    ) -> Result<ConstantError<N>> {
+        self.constant_error(&[(1.0, observer, &effect)])
+    }
+
+    /// The same for the difference `a − b` of what two observers measure. An error both share,
+    /// such as the robot's, cancels as far as the two effects agree.
+    ///
+    /// # Errors
+    /// As [`Self::covariance_seen_by`].
+    pub fn covariance_of_difference<const N: usize>(
+        &self,
+        a: (Observer, impl Fn(Source) -> Jacobian<N>),
+        b: (Observer, impl Fn(Source) -> Jacobian<N>),
+    ) -> Result<ConstantError<N>> {
+        self.constant_error(&[(1.0, a.0, &a.1), (-1.0, b.0, &b.1)])
+    }
+
+    fn constant_error<const N: usize>(&self, parts: &[Part<N>]) -> Result<ConstantError<N>> {
+        let mut missing = Vec::new();
+        let mut exact = Vec::new();
+        let mut columns: Vec<(usize, SVector<f64, N>)> = Vec::new();
+        let mut robot: Option<Jacobian<N>> = None;
+        let calibration = self.calibration_covariance.as_ref();
+        if let Some(c) = calibration {
+            for name in c.assumed_exact() {
+                if !self.has_parameter(name)? {
+                    return Err(bad(format!("`{name}` is not a parameter of this cell")));
+                }
+            }
+        }
+        for &(sign, observer, effect) in parts {
+            let params = &self.camera_of(observer)?.params;
+            let camera = observer.camera_label();
+            for &source in observer.sources() {
+                let labels: Vec<String> = match source {
+                    Source::CameraPose => POSE_AXES.map(|a| format!("{camera}.pose.{a}")).to_vec(),
+                    Source::Lens => lens_parameters(params)?
+                        .iter()
+                        .map(|p| format!("{camera}.{p}"))
+                        .collect(),
+                    Source::LaserPlane => {
+                        missing.push("the laser plane has no uncertainty model".to_owned());
+                        continue;
+                    }
+                    Source::Robot => {
+                        let g = effect(source) * sign;
+                        robot = Some(match robot {
+                            None => g,
+                            Some(sum) if sum.ncols() == g.ncols() => sum + g,
+                            Some(_) => return Err(bad("two robot Jacobians differ in size")),
+                        });
+                        continue;
+                    }
+                };
+                let Some(calibration) = calibration else {
+                    missing.push("no calibration covariance".to_owned());
+                    continue;
+                };
+                let j = effect(source);
+                expect_columns(&j, labels.len(), &format!("{camera} {source:?}"))?;
+                for (label, column) in labels.into_iter().zip(j.column_iter()) {
+                    match calibration.row(&label) {
+                        Ok(Some(row)) => columns.push((row, column * sign)),
+                        Ok(None) => exact.push(label),
+                        Err(why) => missing.push(why),
+                    }
+                }
+            }
+        }
+
+        let mut covariance = SMatrix::zeros();
+        if let Some(c) = calibration {
+            for (i, a) in &columns {
+                for (j, b) in &columns {
+                    covariance += a * b.transpose() * c.matrix()[*i][*j];
+                }
+            }
+        }
+        if let Some(g) = robot {
+            match self
+                .robot_uncertainty
+                .as_ref()
+                .and_then(RobotUncertainty::systematic)
+            {
+                None => missing.push("the robot's systematic error is not stated".to_owned()),
+                Some(r) => {
+                    let (m, names) = r.covariance();
+                    expect_columns(&g, names.len(), "robot")?;
+                    covariance += &g * &m * g.transpose();
+                    let zero = names.into_iter().enumerate();
+                    exact.extend(zero.filter(|(i, _)| m[(*i, *i)] == 0.0).map(|(_, n)| n));
+                }
+            }
+        }
+        if !missing.is_empty() {
+            missing.sort_unstable();
+            missing.dedup();
+            return Err(CoreError::MissingUncertainty(missing.join(", ")));
+        }
+        exact.sort_unstable();
+        exact.dedup();
+        Ok(ConstantError {
+            covariance,
+            conditional_on: exact,
+        })
+    }
+}
+
+fn expect_columns<const N: usize>(j: &Jacobian<N>, want: usize, what: &str) -> Result<()> {
+    if j.ncols() == want {
+        return Ok(());
+    }
+    Err(bad(format!(
+        "{what}: the Jacobian has {} columns instead of {want}",
+        j.ncols()
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{CalibrationUncertainty, StereoRigCalibration};
+    use nalgebra::{Isometry3, Point3, Vector3};
+
+    fn camera(distortion: &str) -> CameraCalibration {
+        let params = format!(
+            r#"{{"projection":{{"type":"pinhole"}},"distortion":{distortion},
+                "sensor":{{"type":"identity"}},
+                "intrinsics":{{"fx":1000.0,"fy":1000.0,"cx":500.0,"cy":400.0}}}}"#
+        );
+        CameraCalibration {
+            params: serde_json::from_str(&params).unwrap(),
+            resolution: [1000, 800],
+            parent_se3_camera: Isometry3::new(
+                Vector3::new(0.05, -0.02, 0.08),
+                Vector3::new(0.3, -0.5, 1.1),
+            ),
+        }
+    }
+
+    /// A cell whose cameras have only the four pinhole parameters.
+    fn cell(covariance: Option<CalibrationCovariance>) -> CalibrationSet {
+        let pinhole = camera(r#"{"type":"none"}"#);
+        CalibrationSet {
+            eye_in_hand: pinhole.clone(),
+            external: pinhole.clone(),
+            stereo_eih: Some(StereoRigCalibration {
+                left: pinhole.clone(),
+                right: pinhole,
+                left_se3_right: Isometry3::translation(0.1, 0.0, 0.0),
+                baseline_sigma_mm: 0.05,
+                vergence_sigma_deg: 0.02,
+            }),
+            stereo_ext: None,
+            world_se3_table: Isometry3::identity(),
+            uncertainty: CalibrationUncertainty::default(),
+            calibration_covariance: covariance,
+            robot_uncertainty: None,
+            laser_plane: None,
+            version: "test".to_owned(),
+        }
+    }
+
+    fn parameters(camera: &str, lens: &[&str]) -> Vec<String> {
+        let pose = POSE_AXES.iter().map(|a| format!("{camera}.pose.{a}"));
+        pose.chain(lens.iter().map(|p| format!("{camera}.{p}")))
+            .collect()
+    }
+
+    /// Unequal sigmas for the pose and the pinhole parameters of `camera`.
+    fn sigmas(camera: &str) -> Vec<(String, f64)> {
+        let s = [1e-3, 2e-3, 3e-3, 4e-4, 5e-4, 6e-4, 0.7, 0.8, 0.9, 1.0];
+        parameters(camera, &LENS[..4]).into_iter().zip(s).collect()
+    }
+
+    /// Position of a point at `p` in the camera, as a function of the camera's parameters.
+    fn position_effect(
+        world_se3_cam: Isometry3<f64>,
+        p: Point3<f64>,
+    ) -> impl Fn(Source) -> Jacobian<3> {
+        move |source| match source {
+            Source::CameraPose => Jacobian::from_fn_generic(Const, Dyn(6), |i, k| {
+                let mut d = Vector6::zeros();
+                d[k] = 1e-6;
+                let moved = |d| crate::perturb_right(&world_se3_cam, &d) * p;
+                (moved(d) - moved(-d))[i] / 2e-6
+            }),
+            // Any effect of the right shape.
+            Source::Lens => {
+                Jacobian::from_fn_generic(Const, Dyn(4), |i, k| 1e-4 * (1 + i + 2 * k) as f64)
+            }
+            Source::Robot => {
+                Jacobian::from_fn_generic(Const, Dyn(6), |i, k| f64::from(u8::from(i + 3 == k)))
+            }
+            Source::LaserPlane => Jacobian::zeros_generic(Const, Dyn(3)),
+        }
+    }
+
+    fn error<T: std::fmt::Debug>(r: Result<T>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn order_and_units_follow_the_labels() {
+        // Rotation about the camera's y and shift along its x, correlated by -0.5.
+        let build = |order: &[usize]| {
+            let all = sigmas("external_camera");
+            let labels: Vec<String> = order.iter().map(|&i| all[i].0.clone()).collect();
+            let cov = |i: usize, j: usize| match (i, j) {
+                _ if i == j => all[i].1 * all[i].1,
+                (1, 3) | (3, 1) => -0.5 * all[1].1 * all[3].1,
+                _ => 0.0,
+            };
+            let matrix = order
+                .iter()
+                .map(|&i| order.iter().map(|&j| cov(i, j)).collect())
+                .collect();
+            cell(Some(
+                CalibrationCovariance::new(labels, matrix, Vec::new(), None).unwrap(),
+            ))
+        };
+        // Only the pose counts; the part lies on the optical axis, 0.5 m away.
+        let effect = |s: Source| {
+            let mut j = position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5))(s);
+            if s == Source::Lens {
+                j.fill(0.0);
+            }
+            j
+        };
+        let want_xx = 4e-4_f64.powi(2) + (0.5 * 2e-3_f64).powi(2) - 0.5 * 2e-3 * 4e-4;
+        let want_yy = 5e-4_f64.powi(2) + (0.5 * 1e-3_f64).powi(2);
+        for order in [
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [9, 3, 1, 0, 7, 5, 4, 8, 2, 6],
+        ] {
+            let seen = build(&order)
+                .covariance_seen_by(Observer::ExternalCamera, effect)
+                .unwrap();
+            let c = seen.covariance;
+            assert!((c[(0, 0)] - want_xx).abs() < 1e-6 * want_xx, "{c}");
+            assert!((c[(1, 1)] - want_yy).abs() < 1e-6 * want_yy, "{c}");
+            assert!((c[(2, 2)] - 6e-4_f64.powi(2)).abs() < 1e-12, "{c}");
+            assert!(seen.conditional_on.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_matrix_that_is_no_covariance_is_refused() {
+        let two = || vec!["board.pose.tx".to_owned(), "board.pose.ty".to_owned()];
+        let new = |l: Vec<String>, m: &[[f64; 2]]| {
+            let m = m.iter().map(|r| r.to_vec()).collect();
+            CalibrationCovariance::new(l, m, Vec::new(), None)
+        };
+        assert!(new(two(), &[[1.0, 0.5], [0.5, 1.0]]).is_ok());
+        for (matrix, why) in [
+            ([[1.0, 0.5], [0.4, 1.0]], "not symmetric"),
+            ([[1.0, 1.1], [1.1, 1.0]], "negative eigenvalue"),
+            ([[0.0, 0.1], [0.1, 1.0]], "negative eigenvalue"),
+            ([[-1.0, 0.0], [0.0, 1.0]], "negative variance"),
+            ([[f64::NAN, 0.0], [0.0, 1.0]], "not a number"),
+        ] {
+            let e = error(new(two(), &matrix));
+            assert!(e.contains(why), "{e} instead of {why}");
+        }
+        assert!(error(new(two(), &[[1.0, 0.0]])).contains("does not match"));
+        let twice = vec!["board.pose.tx".to_owned(); 2];
+        assert!(error(new(twice, &[[1.0, 0.0], [0.0, 1.0]])).contains("twice"));
+        for name in [
+            "board.fx",
+            "wrist_camera.pose.x",
+            "laser_plane.offset",
+            "wrist_camera",
+        ] {
+            let e = error(CalibrationCovariance::independent([(name.to_owned(), 1.0)]));
+            assert!(e.contains("unknown parameter"), "{name}: {e}");
+        }
+        // Stated and held fixed at once.
+        let both =
+            CalibrationCovariance::new(two(), vec![vec![1.0, 0.0], vec![0.0, 1.0]], two(), None);
+        assert!(error(both).contains("also named"));
+        assert!(CalibrationCovariance::independent([("board.pose.tx".to_owned(), -1.0)]).is_err());
+    }
+
+    #[test]
+    fn what_is_not_known_is_an_error_and_not_zero() {
+        let effect = || position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5));
+        let missing = |set: &CalibrationSet, observer| {
+            let e = set.covariance_seen_by(observer, effect()).unwrap_err();
+            assert!(matches!(e, CoreError::MissingUncertainty(_)), "{e}");
+            e.to_string()
+        };
+        // The default single sigmas are not read.
+        let none = cell(None);
+        assert!(missing(&none, Observer::ExternalCamera).contains("no calibration covariance"));
+
+        // Held fixed, not mentioned, and a source without a statement.
+        let mut stated = sigmas("wrist_camera");
+        stated.truncate(8);
+        let c = CalibrationCovariance::independent(stated).unwrap();
+        let held = vec!["wrist_camera.cx".to_owned()];
+        let c = CalibrationCovariance::new(c.labels().to_vec(), c.matrix().to_vec(), held, None);
+        let mut set = cell(Some(c.unwrap()));
+        let e = missing(&set, Observer::WristCamera);
+        for why in [
+            "wrist_camera.cx was held fixed",
+            "wrist_camera.cy is not stated",
+            "robot's systematic error is not stated",
+        ] {
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(missing(&set, Observer::ExternalCamera).contains("external_camera.pose.rx"));
+        // Only the repeatability of the robot is known.
+        set.robot_uncertainty = Some(RobotUncertainty::new(None, Some(1e-4)).unwrap());
+        assert!(missing(&set, Observer::WristCamera).contains("robot's systematic"));
+        assert!(missing(&set, Observer::WristLaser).contains("laser plane"));
+    }
+
+    #[test]
+    fn an_exact_parameter_is_named_by_whoever_accepts_it_and_by_every_result() {
+        let mut stated = sigmas("external_camera");
+        assert_eq!(stated.pop().unwrap().0, "external_camera.cy");
+        stated[8].1 = 0.0;
+        let mut set = cell(Some(CalibrationCovariance::independent(stated).unwrap()));
+        let seen = |set: &CalibrationSet| {
+            set.covariance_seen_by(
+                Observer::ExternalCamera,
+                position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5)),
+            )
+        };
+        assert!(seen(&set).is_err());
+        for (name, why) in [
+            ("external_camera.k3", "not a parameter"),
+            ("external_camera", "not a parameter"),
+            ("external_camera.*", "not a parameter"),
+            ("board.pose.tx", "not a parameter"),
+            ("external_camera.fx", "also named"),
+            ("external_camera.cx", "also named"),
+        ] {
+            let e = error(set.assume_exact(&[name]));
+            assert!(e.contains(why), "{name}: {e}");
+        }
+        set.assume_exact(&["external_camera.cy"]).unwrap();
+        assert!(error(set.assume_exact(&["external_camera.cy"])).contains("twice"));
+        // The stated sigma of zero is repeated as well.
+        let names = seen(&set).unwrap().conditional_on;
+        assert_eq!(names, ["external_camera.cx", "external_camera.cy"]);
+
+        // A list read from a file is checked against the cell.
+        let mut json = serde_json::to_value(&set).unwrap();
+        json["calibration_covariance"]["assumed_exact"] = serde_json::json!(["external_camera.k1"]);
+        let from_file: CalibrationSet = serde_json::from_value(json).unwrap();
+        assert!(error(seen(&from_file)).contains("not a parameter"));
+        assert!(cell(None).assume_exact(&["external_camera.cy"]).is_err());
+    }
+
+    #[test]
+    fn an_exact_parameter_may_not_have_a_simulated_error() {
+        let mut assumed = cell(Some(CalibrationCovariance::independent([]).unwrap()));
+        assumed.external = camera(
+            r#"{"type":"brown_conrady5","k1":-0.2,"k2":0.1,"k3":0.0,"p1":0.0,"p2":0.0,"iters":8}"#,
+        );
+        let mut truth = assumed.clone();
+        let names = [
+            "external_camera.k3",
+            "external_camera.pose.ty",
+            "wrist_camera.fx",
+        ];
+        assumed.assume_exact(&names).unwrap();
+        assumed.check_exact_against(&truth).unwrap();
+        // Errors in parameters that are not on the list are what the covariance is for.
+        truth.external.parent_se3_camera *= Isometry3::translation(1e-3, 0.0, 0.0);
+        let DistortionParams::BrownConrady5 { params } = &mut truth.external.params.distortion
+        else {
+            panic!("distortion model");
+        };
+        params.k1 = -0.21;
+        assumed.check_exact_against(&truth).unwrap();
+        type Fault = fn(&mut CalibrationSet);
+        let planted: [(&str, Fault); 3] = [
+            (names[0], |t| {
+                if let DistortionParams::BrownConrady5 { params } =
+                    &mut t.external.params.distortion
+                {
+                    params.k3 = 0.01;
+                }
+            }),
+            (names[1], |t| {
+                t.external.parent_se3_camera *= Isometry3::translation(0.0, 1e-4, 0.0);
+            }),
+            (names[2], |t| t.eye_in_hand.params.intrinsics.fx += 0.5),
+        ];
+        for (name, plant) in planted {
+            let mut wrong = truth.clone();
+            plant(&mut wrong);
+            let e = error(assumed.check_exact_against(&wrong));
+            assert!(e.contains(name), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_jacobian_of_the_wrong_size_is_refused() {
+        let mut set = cell(Some(
+            CalibrationCovariance::independent(sigmas("wrist_camera")).unwrap(),
+        ));
+        let joints = RobotError::Joints {
+            sigma_rad: vec![1e-3; 7],
+        };
+        set.robot_uncertainty = Some(RobotUncertainty::new(Some(joints), None).unwrap());
+        let effect = |lens: usize, robot: usize| {
+            move |s: Source| {
+                let n = match s {
+                    Source::CameraPose => 6,
+                    Source::Lens => lens,
+                    Source::LaserPlane => 3,
+                    Source::Robot => robot,
+                };
+                Jacobian::<1>::from_element_generic(Const, Dyn(n), 1.0)
+            }
+        };
+        let seen = |lens, robot| set.covariance_seen_by(Observer::WristCamera, effect(lens, robot));
+        assert!(error(seen(9, 7)).contains("9 columns instead of 4"));
+        assert!(error(seen(4, 6)).contains("6 columns instead of 7"));
+        let camera: f64 = sigmas("wrist_camera").iter().map(|s| s.1 * s.1).sum();
+        let got = seen(4, 7).unwrap().covariance[0];
+        assert!((got - camera - 7e-6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_shared_error_cancels_in_the_difference_of_two_observers() {
+        let mut both = sigmas("wrist_stereo.left");
+        both.extend(sigmas("wrist_stereo.right"));
+        let independent = CalibrationCovariance::independent(both.clone()).unwrap();
+        // The same errors in both cameras.
+        let n = both.len();
+        let matrix = (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| {
+                        if i % 10 == j % 10 {
+                            both[i].1 * both[j].1
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let labels = independent.labels().to_vec();
+        let shared = CalibrationCovariance::new(labels, matrix, Vec::new(), None).unwrap();
+        let effect = || position_effect(Isometry3::identity(), Point3::new(0.1, 0.0, 0.5));
+        let trace = |c: &CalibrationCovariance, difference: bool| {
+            let mut set = cell(Some(c.clone()));
+            set.robot_uncertainty = Some(RobotUncertainty::from_sigmas(2.0, 0.1, 0.01).unwrap());
+            let (l, r) = (Observer::WristStereoLeft, Observer::WristStereoRight);
+            if difference {
+                set.covariance_of_difference((l, effect()), (r, effect()))
+            } else {
+                set.covariance_seen_by(l, effect())
+            }
+            .unwrap()
+            .covariance
+            .trace()
+        };
+        // One camera carries the robot's 2 mm per axis, the difference does not.
+        let robot = 3.0 * 0.002_f64.powi(2);
+        let one = trace(&independent, false) - robot;
+        assert!(one > 0.0);
+        assert!((trace(&independent, true) - 2.0 * one).abs() < 1e-9 * one);
+        assert!(trace(&shared, true).abs() < 1e-9 * one);
+    }
+
+    #[test]
+    fn the_robot_sigmas_of_a_cell_file_are_kept() {
+        let r = RobotUncertainty::from_sigmas(0.2, 0.03, 0.004).unwrap();
+        let Some(RobotError::Flange { matrix, basis }) = r.systematic() else {
+            panic!("{r:?}");
+        };
+        assert_eq!(*basis, FlangeBasis::StatedSigmas);
+        for (i, row) in matrix.iter().enumerate() {
+            let sigma = row[i].sqrt();
+            let (got, want) = if i < 3 {
+                (sigma.to_degrees(), 0.03)
+            } else {
+                (1e3 * sigma, 0.2)
+            };
+            assert!((got - want).abs() < 1e-12, "axis {i}: {got}");
+            assert!((0..6).all(|j| i == j || row[j] == 0.0));
+        }
+        let repeatability = r.repeatability_rad().unwrap().to_degrees();
+        assert!((repeatability - 0.004).abs() < 1e-15);
+        for bad in [
+            [-0.1, 0.0, 0.0],
+            [0.0, -0.1, 0.0],
+            [0.0, 0.0, -0.1],
+            [f64::NAN, 0.0, 0.0],
+        ] {
+            assert!(
+                RobotUncertainty::from_sigmas(bad[0], bad[1], bad[2]).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_keeps_every_field_and_older_files_stay_the_same() {
+        let c = CalibrationCovariance::new(
+            vec!["board.pose.tx".to_owned(), "external_camera.fx".to_owned()],
+            vec![vec![0.1, 0.03], vec![0.03, 0.7]],
+            vec![
+                "external_camera.fy".to_owned(),
+                "external_camera.cx".to_owned(),
+            ],
+            Some(52.976_339_303_205_194),
+        )
+        .unwrap();
+        let mut set = cell(Some(c));
+        set.assume_exact(&["external_camera.cx"]).unwrap();
+        set.robot_uncertainty = Some(
+            RobotUncertainty::new(
+                Some(flange_from_corrections(&[Vector6::new(
+                    1e-3, 2e-3, -1e-3, 0.1, 0.2, 0.3,
+                )])),
+                Some(1.5e-4),
+            )
+            .unwrap(),
+        );
+        let text = serde_json::to_string(&set).unwrap();
+        let back: CalibrationSet = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.calibration_covariance, set.calibration_covariance);
+        assert_eq!(back.robot_uncertainty, set.robot_uncertainty);
+
+        // A file cannot bypass the checks.
+        assert!(serde_json::from_str::<CalibrationSet>(&text.replace("0.7", "-0.7")).is_err());
+        assert!(serde_json::from_str::<CalibrationSet>(&text.replace("0.00015", "-1.0")).is_err());
+
+        // A set without them has no new key, so its logs and their hashes do not change.
+        let plain = serde_json::to_string(&cell(None)).unwrap();
+        assert!(!plain.contains("covariance") && !plain.contains("robot_uncertainty"));
+    }
+}

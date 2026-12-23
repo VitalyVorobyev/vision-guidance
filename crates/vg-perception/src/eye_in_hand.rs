@@ -597,6 +597,8 @@ mod tests {
                 table_z_sigma_mm,
                 ..CalibrationUncertainty::default()
             },
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: None,
             version: "test".to_owned(),
         })

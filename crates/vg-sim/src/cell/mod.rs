@@ -718,6 +718,8 @@ impl Cell {
                 focal_sigma_px: wrist.focal_sigma_px,
                 principal_sigma_px: wrist.principal_sigma_px,
             },
+            calibration_covariance: None,
+            robot_uncertainty: None,
             laser_plane: spec.laser_plane.map(|plane| LaserPlaneCalibration {
                 normal_cam: plane.normal,
                 offset_m: plane.offset_m,

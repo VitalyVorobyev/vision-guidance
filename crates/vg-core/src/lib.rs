@@ -2,6 +2,7 @@
 //! deterministic RNG, and experiment log schema for `vision-guidance`.
 
 pub mod bridge;
+pub mod calibration_covariance;
 pub mod error;
 pub mod frames;
 pub mod handeye;
@@ -19,6 +20,10 @@ pub mod types;
 pub mod workpiece;
 
 pub use bridge::CalibrationBridge;
+pub use calibration_covariance::{
+    CalibrationCovariance, ConstantError, FlangeBasis, Jacobian, Observer, RobotError,
+    RobotUncertainty, Source,
+};
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};
 pub use handeye::{HandEyeCalibration, perturb_right};
