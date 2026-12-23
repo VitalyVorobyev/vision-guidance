@@ -86,7 +86,7 @@ Memory 1.2 frames (gain 0.83). Position (3 values) / 6 values, at the scored ste
 
 ## Expected of the baseline
 
-The baseline ran with the gate study as it was before a rebase; that commit (`8049267`) is on no branch. The commit that holds this table gives the same numbers: an independent review repeated 14 of the runs on it, and they agree to 6 digits. In a pilot run every run scored at least 99 % of its frames and none stopped.
+The baseline ran with the gate study as it was before a rebase; that commit (`8049267`) is on no branch. An independent review repeated 14 of the 720 runs, from 6 of the 11 cells, on a later version of the branch (`39cca23`), before its last rebase; they agree to 6 digits. The last rebase changed no motion hash of the presets. In a pilot run every run scored at least 99 % of its frames and none stopped.
 
 The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of studies that pass:
 
@@ -204,9 +204,9 @@ The expected values use the declared sizes of the errors. With the errors that e
 | N4 | 26 | 21.8 | 22.7 | 21.8 |
 | N5 | 4.8 | 4.7 | 4.9 | 4.6 |
 
-- "Review" was computed by an independent reviewer and lies within 2.2 % of the measured mean in every cell. "Second" is a separate computation. It takes the covariance of the filter from 20 older scenes and not from the scored runs, and lies 1 to 6 % above.
+- "Review" was computed by an independent reviewer and lies within 2.3 % of the measured mean in every cell. "Second" is a separate computation. It takes the covariance of the filter from 20 older scenes and not from the scored runs, and lies 1 to 6 % above, mostly in the depth part. The older scenes probably state a slightly smaller depth sigma; the two covariances were not compared.
 - Run by run, model and measurement correlate with 0.94 to 0.998, in both.
-- The draws have a mean square of 0.98 (joints), 1.02 (shifts) and 0.88 (turns); 1 is expected. The NEES is lower because of the depth: the shifts along the optical axis have a mean square of 0.83, and there the filter states its smallest sigma, so they count most.
+- The draws have a mean square of 0.98 (joints), 1.02 (shifts) and 0.88 (turns); 1 is expected. The low NEES of N1 and N5 comes mainly from the depth, which makes 56 to 63 % of it: the shifts along the optical axis have a mean square of 0.83. In N2 the depth makes about half. In N4 it makes only 9 %; that cell is low because the turns about the two lateral axes have mean squares of 0.75 and 0.91.
 
 ## Limits of this evidence
 

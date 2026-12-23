@@ -127,7 +127,7 @@ N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 
 - a constant error below about 0.5 mm or 0.25° that comes from neither calibration nor robot. It stays below the limits of N9;
 - such an error of any size on a part or motion that the cells do not contain, such as the snowflake (`H82`, [below](#consequences));
 - a rotation sigma that is too large. A filter with 1° or even 10° of extra rotation sigma passes N1 to N5 and N9 as often as the right one (99 %). A lower limit on the six values would not be sharp, because the floors are wider than the tracker's real error. T4 finds it;
-- a covariance that is right at the scored step and wrong at the steps between two frames. T4 and T5 find it;
+- a covariance that is right at the scored step and wrong at the steps between two frames. T4 will find it from step 4 on. T5 finds only a sigma that shrinks, not one that stays constant;
 - a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
 
 **Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it, and neither is a run that never finds the part (`H88`) or locks onto a wrong pose (`H89`): the baseline had both ([appendix](0021-appendix.md#baseline-on-the-old-filter)), and one such run leaves a gate undecided or failed ([order](#order-and-seeds)). The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
