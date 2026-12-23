@@ -1,6 +1,7 @@
 //! Deterministic headless experiment runner, independent ground-truth evaluator,
 //! and parameter sweeps for `vision-guidance`.
 
+mod calibration_fault;
 mod contour_travel;
 pub mod frame_sink;
 pub mod golden;

@@ -513,6 +513,28 @@ fn e5_cross_sensor_watchdog_catches_mismatch_and_ignores_nominal_cell() {
         ["no watchdog reported a calibration fault"]
     );
 
+    // A limit below the noise of the image reports a fault that does not exist. That stop is a
+    // false alarm, with or without a gate that waits for a fault. The same holds for an error of
+    // the calibration that is too small to cause a disagreement above the limit.
+    let preset = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
+    for (share_of_error, limit_px, expect_calibration_fault, reason) in [
+        (0.0, 0.3, true, "disagreement of 0.00 px, limit 0.30 px"),
+        (0.0, 0.3, false, "disagreement of 0.00 px, limit 0.30 px"),
+        (0.05, 0.4, true, "px, limit 0.40 px"),
+    ] {
+        let mut cfg = preset.clone();
+        cfg.laser_mismatch.normal_tilt_deg *= share_of_error;
+        cfg.laser_mismatch.offset_mm *= share_of_error;
+        cfg.laser.control.watchdog_max_residual_px = limit_px;
+        cfg.gate.expect_calibration_fault = expect_calibration_fault;
+        let summary = run_laser_scenario(&cfg).unwrap().log.summary;
+        println!("E5 false alarm: {:?}", summary.failure_reasons);
+        assert!(!summary.success);
+        assert_eq!(summary.failure_reasons.len(), 1);
+        assert!(summary.failure_reasons[0].starts_with("false alarm: "));
+        assert!(summary.failure_reasons[0].ends_with(reason));
+    }
+
     // Negative control: nominal tilted plane with OverheadWatchdog enabled must NOT false-trip.
     let mut nom_cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);
     nom_cfg.laser.sensor_mode = LaserSensorMode::OverheadWatchdog;

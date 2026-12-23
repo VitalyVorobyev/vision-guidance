@@ -18,9 +18,9 @@ use vg_core::{
 use vg_perception::{
     ContourDiagnostics, ContourExtractConfig, GlobalContourModel, GlobalPoseProposal,
     GlobalVerifyOutcome, LocalTrackerConfig, PartPoseConfig, ReacquireConfig, StereoEdgeConfig,
-    StereoEdgeTracker, StereoPartPoseConfig, acquire_stereo_contour, build_global_contour_model,
-    extract_line_lsd, extract_unknown_contour, find_global_proposal, shift_curve_table_mm,
-    track_hierarchical_edge, track_local_edge, verify_global_proposal,
+    StereoEdgeTracker, StereoPartPoseConfig, StereoWatchdogConfig, acquire_stereo_contour,
+    build_global_contour_model, extract_line_lsd, extract_unknown_contour, find_global_proposal,
+    shift_curve_table_mm, track_hierarchical_edge, track_local_edge, verify_global_proposal,
 };
 use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
 use vg_sim::{
@@ -30,6 +30,7 @@ use vg_sim::{
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
 
+use crate::calibration_fault::{epipolar_disagreement_px, fail_on, false_alarm};
 use crate::contour_travel::ContourTravel;
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::hybrid_eval::acquire_external_contour_for_mode;
@@ -639,6 +640,8 @@ struct ImageMode {
     last_eih_usable: bool,
     stop_event_emitted: bool,
     wd_fault_emitted: bool,
+    /// Why the fault that the stereo watchdog reported does not exist.
+    false_alarm: Option<String>,
     reacq_cfg: ReacquireConfig,
     stereo_edge_tracker: Option<StereoEdgeTracker>,
     hint_s_mm: f64,
@@ -777,6 +780,7 @@ impl ImageMode {
             last_eih_usable: true,
             stop_event_emitted: false,
             wd_fault_emitted: false,
+            false_alarm: None,
             reacq_cfg: ReacquireConfig::default(),
             stereo_edge_tracker,
             hint_s_mm: 0.0,
@@ -953,6 +957,22 @@ impl ImageMode {
             self.contour_ctrl.latch_stop(fault_detail.clone());
             if !self.wd_fault_emitted {
                 self.wd_fault_emitted = true;
+                let outline = self.scene_shape.primary.outline_mm(0.1);
+                let noise_free_px = epipolar_disagreement_px(
+                    cell.true_calibration().inner(),
+                    cell.assumed_calibration().inner(),
+                    outline
+                        .outer
+                        .iter()
+                        .chain(outline.holes.iter().flatten())
+                        .map(|p| {
+                            render.true_world_se3_obj
+                                * Point3::new(mm_to_m(p[0]), mm_to_m(p[1]), 0.0)
+                        }),
+                    [&true_left, &true_right],
+                )?;
+                let limit_px = StereoWatchdogConfig::default().epipolar_threshold_px;
+                self.false_alarm = false_alarm(noise_free_px, limit_px);
                 self.recovery_event = Some(RecoveryEvent {
                     kind: RecoveryEventKind::CrossSensorCalibrationFault,
                     detail: fault_detail,
@@ -1437,6 +1457,7 @@ impl LoopMode for ImageMode {
         let cfg = k.cfg;
         let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
         summary.prior_provenance = self.prior_provenance;
+        fail_on(self.false_alarm, &mut summary);
 
         if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
             let suite = run_e2_contour_suite(cfg.seed)?;

@@ -23,6 +23,7 @@ use vg_sim::{
 };
 use vision_metrology::Image;
 
+use crate::calibration_fault::{fail_on, false_alarm, stripe_disagreement_px};
 use crate::frame_sink::{EihFrameSink, RunOptions};
 use crate::metrics::summarize_run;
 use crate::scenarios::{LaserSensorMode, ScenarioConfig, ScenarioId};
@@ -208,6 +209,8 @@ struct LaserMode {
     total_spatter_rejected: usize,
     consecutive_wd_faults: usize,
     watchdog_tripped: bool,
+    /// Why the fault that the watchdog reported does not exist.
+    false_alarm: Option<String>,
     seam_lock_emitted: bool,
     p0_raw: Vector3<f64>,
     t0_raw: Vector3<f64>,
@@ -281,6 +284,7 @@ impl LaserMode {
             total_spatter_rejected: 0,
             consecutive_wd_faults: 0,
             watchdog_tripped: false,
+            false_alarm: None,
             seam_lock_emitted: false,
             p0_raw: Vector3::from_row_slice(&f0_raw.point_world_m),
             t0_raw: Vector3::from_row_slice(&f0_raw.tangent_world),
@@ -455,6 +459,15 @@ impl LaserMode {
                 && !self.watchdog_tripped
             {
                 self.watchdog_tripped = true;
+                let noise_free_px = stripe_disagreement_px(
+                    cell.true_calibration().inner(),
+                    cell.assumed_calibration().inner(),
+                    &self.surface,
+                    &self.world_se3_surface_delta,
+                    &(self.world_se3_surface_delta * cam_in_unmoved),
+                )?;
+                self.false_alarm =
+                    false_alarm(noise_free_px, self.surf_cfg.watchdog_max_residual_px);
                 let reason = format!(
                     "cross-sensor stripe residual {:.2} px > {:.2} px",
                     wd.residual_px, self.surf_cfg.watchdog_max_residual_px
@@ -772,6 +785,7 @@ impl LoopMode for LaserMode {
                 .failure_reasons
                 .push(format!("normal_flip_count={normal_flip_count} > 0"));
         }
+        fail_on(self.false_alarm, &mut summary);
         let log = k.experiment_log(steps, summary, self.planned_path_world_m)?;
         Ok(E5RunDiagnostics {
             log,

@@ -1,0 +1,222 @@
+//! Whether a calibration fault reported by a watchdog exists in the simulated cell.
+//!
+//! A watchdog claims that two sensors disagree in the image by more than its limit. The same
+//! disagreement is computed here without noise, from the true and the assumed calibration.
+
+use anyhow::Result;
+use nalgebra::{Isometry3, Point2, Point3, Vector2, Vector3};
+use vg_core::{CalibrationBridge, CalibrationSet, CameraCalibration, RunSummary};
+use vg_perception::CalibratedStereoPair;
+use vg_sim::Surface3D;
+
+/// Why a report at a disagreement above `limit_px` is a false alarm, or `None` if the
+/// disagreement without noise is above it too.
+pub(crate) fn false_alarm(noise_free_px: Option<f64>, limit_px: f64) -> Option<String> {
+    match noise_free_px {
+        Some(px) if px > limit_px => None,
+        Some(px) => Some(format!(
+            "false alarm: the calibration causes a disagreement of {px:.2} px, limit {limit_px:.2} px"
+        )),
+        None => Some("a reported calibration fault could not be checked".to_owned()),
+    }
+}
+
+/// Fail a run with a false alarm.
+pub(crate) fn fail_on(false_alarm: Option<String>, summary: &mut RunSummary) {
+    if let Some(reason) = false_alarm {
+        summary.success = false;
+        summary.failure_reasons.push(reason);
+    }
+}
+
+/// Median distance (px) between the laser stripe in the overhead image and where the wrist laser
+/// puts it there. As in the watchdog, it is taken across the stripe.
+///
+/// `surface` is given in the frame it is drawn in, which `world_se3_drawn` moves to its place.
+pub(crate) fn stripe_disagreement_px(
+    truth: &CalibrationSet,
+    assumed: &CalibrationSet,
+    surface: &Surface3D,
+    world_se3_drawn: &Isometry3<f64>,
+    true_world_se3_cam: &Isometry3<f64>,
+) -> Result<Option<f64>> {
+    let (Some(true_sheet), Some(assumed_sheet)) = (&truth.laser_plane, &assumed.laser_plane) else {
+        return Ok(None);
+    };
+    let wrist = CalibrationBridge::to_calib_camera(&assumed.eye_in_hand.params)?;
+    let sheet_normal = Vector3::from(assumed_sheet.normal_cam);
+    let assumed_world_se3_cam = true_world_se3_cam
+        * truth.eye_in_hand.parent_se3_camera.inverse()
+        * assumed.eye_in_hand.parent_se3_camera;
+
+    let drawn_se3_cam = world_se3_drawn.inverse() * true_world_se3_cam;
+    let (mut seen, mut predicted) = (Vec::new(), Vec::new());
+    for p in surface.intersect_laser_sheet(&drawn_se3_cam, true_sheet, 200) {
+        let p = world_se3_drawn * p;
+        let Some(px) = project(&truth.eye_in_hand, true_world_se3_cam, &p) else {
+            continue;
+        };
+        seen.extend(project(
+            &truth.external,
+            &truth.external.parent_se3_camera,
+            &p,
+        ));
+        let ray = wrist.backproject_pixel(&px).direction;
+        let depth = -assumed_sheet.offset_m / sheet_normal.dot(&ray);
+        if depth > 0.0 {
+            let p = assumed_world_se3_cam * Point3::from(ray * depth);
+            predicted.extend(project(
+                &assumed.external,
+                &assumed.external.parent_se3_camera,
+                &p,
+            ));
+        }
+    }
+    let (Some(first), Some(last)) = (seen.first(), seen.last()) else {
+        return Ok(None);
+    };
+    let along = (last - first).normalize();
+    let across = Vector2::new(-along.y, along.x);
+    let distances = predicted.iter().filter_map(|p| {
+        let crossings = seen.windows(2).filter_map(|s| {
+            let (a, b) = (along.dot(&(s[0] - p)), along.dot(&(s[1] - p)));
+            let t = if a == b { 0.0 } else { a / (a - b) };
+            (a * b <= 0.0).then(|| across.dot(&(s[0].lerp(&s[1], t) - p)).abs())
+        });
+        crossings.min_by(f64::total_cmp)
+    });
+    Ok(median(distances.collect()))
+}
+
+/// Median epipolar residual (px) of the assumed wrist stereo rig over the points of the part
+/// that both eyes see.
+pub(crate) fn epipolar_disagreement_px(
+    truth: &CalibrationSet,
+    assumed: &CalibrationSet,
+    points_world_m: impl Iterator<Item = Point3<f64>>,
+    [true_world_se3_left, true_world_se3_right]: [&Isometry3<f64>; 2],
+) -> Result<Option<f64>> {
+    let (Some(true_rig), Some(assumed_rig)) = (&truth.stereo_eih, &assumed.stereo_eih) else {
+        return Ok(None);
+    };
+    let pair = CalibratedStereoPair::from_rig(assumed_rig, 1.0)?;
+    let mut residuals = Vec::new();
+    for p in points_world_m {
+        if let (Some(l), Some(r)) = (
+            project(&true_rig.left, true_world_se3_left, &p),
+            project(&true_rig.right, true_world_se3_right, &p),
+        ) && let Ok(q) = pair.triangulate_pixel_pair([l.x, l.y], [r.x, r.y])
+        {
+            residuals.push(q.epipolar_err_px);
+        }
+    }
+    Ok(median(residuals))
+}
+
+/// Pixel of a world point in `camera` at `world_se3_camera`, if it lies in the image.
+fn project(
+    camera: &CameraCalibration,
+    world_se3_camera: &Isometry3<f64>,
+    p: &Point3<f64>,
+) -> Option<Point2<f64>> {
+    let p = world_se3_camera.inverse_transform_point(p);
+    let model = CalibrationBridge::to_calib_camera(&camera.params).ok()?;
+    let [w, h] = camera.resolution.map(f64::from);
+    let inside = |px: &Point2<f64>| (0.0..w).contains(&px.x) && (0.0..h).contains(&px.y);
+    model.project_point(&p).filter(|px| p.z > 0.0 && inside(px))
+}
+
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::laser_runner::{initial_wrist_camera_pose, surface_for_scenario};
+    use crate::{ScenarioConfig, ScenarioId};
+    use vg_sim::{
+        CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch, Workcell,
+    };
+
+    /// Disagreement (px) of the watchdog preset at its start, with `truth` made from the assumed
+    /// calibration.
+    fn stripe_px(truth: impl Fn(&CalibrationSet) -> CalibrationSet) -> f64 {
+        let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let base = cell.assumed_calibration().inner();
+        let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
+        let cam = initial_wrist_camera_pose(&cfg, &surface);
+        // A panel that moved together with the camera.
+        let moved = Isometry3::translation(0.01, -0.02, 0.0);
+        stripe_disagreement_px(&truth(base), base, &surface, &moved, &(moved * cam))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_stripe_disagrees_only_with_a_wrong_calibration() {
+        assert!(stripe_px(CalibrationSet::clone) < 1e-6);
+
+        let preset = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog).laser_mismatch;
+        let sheet = |scale: f64| {
+            let error = LaserCalibrationMismatch {
+                normal_tilt_deg: scale * preset.normal_tilt_deg,
+                offset_mm: scale * preset.offset_mm,
+                ..preset
+            };
+            stripe_px(|base| error.apply_to_set(base))
+        };
+        let (full, tenth) = (sheet(1.0), sheet(0.1));
+        println!("laser sheet of the preset: {full:.3} px, a tenth of its error: {tenth:.3} px");
+        assert!((4.0..7.0).contains(&full), "{full}");
+        assert!((0.07..0.13).contains(&(tenth / full)), "{tenth}");
+
+        // An error of the hand-eye calibration, and one of the overhead camera.
+        for error in [
+            CalibrationMismatch {
+                eih_dx_mm: 2.0,
+                ..Default::default()
+            },
+            CalibrationMismatch {
+                ext_d_mm: [2.0, 2.0, 0.0],
+                ..Default::default()
+            },
+        ] {
+            let px = stripe_px(|base| error.apply_to_true(base));
+            assert!(px > 0.5, "{error:?}: {px}");
+        }
+    }
+
+    #[test]
+    fn the_eyes_disagree_only_with_a_wrong_rig() {
+        let cell = Workcell::new(&Default::default()).unwrap();
+        let base = cell.assumed_calibration().inner();
+        let residual = |pitch_deg: f64| {
+            let error = StereoCalibrationMismatch {
+                eih_pitch_deg: pitch_deg,
+                ..Default::default()
+            };
+            let truth = error.apply_to_true(base);
+            let left = Isometry3::identity();
+            let right = truth.stereo_eih.as_ref().unwrap().left_se3_right;
+            let points = (-5..=5).map(|i| Point3::new(0.01 * f64::from(i), 0.01, 0.35));
+            epipolar_disagreement_px(&truth, base, points, [&left, &right])
+                .unwrap()
+                .unwrap()
+        };
+        assert!(residual(0.0) < 1e-6);
+        let (small, large) = (residual(0.02), residual(2.5));
+        println!("wrist rig: {small:.3} px at 0.02 deg, {large:.1} px at 2.5 deg");
+        assert!(small > 0.05 && large > 10.0 * small);
+    }
+
+    #[test]
+    fn a_disagreement_within_the_limit_is_a_false_alarm() {
+        assert_eq!(false_alarm(Some(3.1), 3.0), None);
+        assert!(false_alarm(Some(3.0), 3.0).is_some());
+        assert!(false_alarm(Some(0.0), 0.0).is_some());
+        assert!(false_alarm(None, 3.0).is_some());
+    }
+}
