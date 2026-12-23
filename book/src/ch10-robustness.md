@@ -330,6 +330,12 @@ What the experiment teaches:
   0.701 mm to 0.031 mm (30 of 30 seeds), and with a new part, pose and glare per seed from
   0.298 mm to 0.064 mm (30 of 30; tier B, `vg-cli study stereo-glare`). The 0.298 mm is the
   mean of 27 runs, because three runs with a single camera have no score.
+- **Two eyes can check each other, but not everything.** If one camera of the pair is turned up or
+  down, its image shifts across the baseline, and the two edges no longer fit together. The
+  follower stops when this *pitch check* fails on three image pairs in a row; it notices 0.1°,
+  which moves the tool by more than 1 mm. Where the edge runs across the baseline, the shift slides
+  along the edge and nobody can see it. Then the answer is "not checked", which is not the same as
+  "in order".
 
 ## In the Studio
 
@@ -361,6 +367,10 @@ What the experiment teaches:
   appearance of the part (lighting, partial occlusion in the overhead view) is not
   tested.
 - **No method moves the camera to a better view.**
+- **A stereo pair cannot see most errors of its own calibration.** If the cameras are turned
+  towards each other a little more than believed, or stand closer together, the images still
+  fit, and the part only seems to lie at another height: 1° of such a turn gives 27 mm. Only a
+  regular check on a target of known size finds this. Under glare even the pitch is not checked.
 - **Glare is detected by a threshold on saturated pixels.** A highlight below
   saturation that still shifts the edge is not detected, and the reported covariance
   does not reflect the bias (chapter 9).
