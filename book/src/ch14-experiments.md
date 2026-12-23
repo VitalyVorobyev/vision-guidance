@@ -530,22 +530,23 @@ stand-off and both angles, and requires 40 % of the seam.
 
 | Scenario | Seed | Cross-track RMS (mm) | Stand-off RMS (mm) | Normal RMS (°) | Yaw RMS (°) | Gate (mm, mm, °) |
 |---|---:|---:|---:|---:|---:|---|
-| `e5_tilted_plane_laser` | 501 | 0.011 | 0.037 | 0.01 | 0.05 | 0.60, 0.60, 2.5 |
-| `e5_curved_surface_seam` | 502 | 0.021 | 0.067 | 3.64 | 0.28 | 1.0, 1.0, 3.5: **fails** |
-| `e5_laser_calib_mismatch` | 503 | 3.180 | 17.996 | 0.20 | 47.97 | 6.0, 1.0, 6.0: **fails** |
-| `e5_lap_joint_laser` | 506 | 0.042 | 0.042 | 0.02 | 0.10 | 0.75, 0.75, 2.5 |
-| `e5_fillet_corner_laser` | 507 | 0.013 | 0.015 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
-| `e5_variable_gap_adaptive_speed` | 508 | 1.302 | 0.054 | 0.02 | 7.00 | 1.60, 0.95, 4.5: **fails** |
+| `e5_tilted_plane_laser` | 501 | 0.009 | 0.037 | 0.01 | 0.02 | 0.60, 0.60, 2.5 |
+| `e5_curved_surface_seam` | 502 | 0.014 | 0.064 | 3.64 | 0.03 | 1.0, 1.0, 3.5: **fails** |
+| `e5_laser_calib_mismatch` | 503 | 0.053 | 14.868 | 0.25 | 0.02 | 6.0, 1.0, 6.0: **fails** |
+| `e5_lap_joint_laser` | 506 | 0.007 | 0.028 | 0.03 | 0.02 | 0.75, 0.75, 2.5 |
+| `e5_fillet_corner_laser` | 507 | 0.008 | 0.014 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
+| `e5_variable_gap_adaptive_speed` | 508 | 1.281 | 0.047 | 0.02 | 7.04 | 1.60, 0.95, 4.5: **fails** |
 | `e5_blind_search_and_lock` | 509 | 0.695 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
-| `e5_overhead_guided_laser_lock` | 510 | 0.114 | 0.032 | 0.11 | 0.28 | 0.90, 0.90, 3.5 |
-| `e5_spatter_and_moving_seam` | 512 | 3.051 | 0.556 | 1.23 | 8.47 | 1.65, 1.0, 3.5: **fails** |
+| `e5_overhead_guided_laser_lock` | 510 | 0.113 | 0.032 | 0.11 | 0.24 | 0.90, 0.90, 3.5 |
+| `e5_spatter_and_moving_seam` | 512 | 2.966 | 0.535 | 1.24 | 8.64 | 1.65, 1.0, 3.5: **fails** |
 
 **Tier B, one run each** of 3 to 5 s. Command: `vg-cli run <scenario>`. Chapter 7 describes
 the scenarios.
 
 - **`e5_laser_calib_mismatch` fails on purpose.** The true laser plane is tilted by 1.5° and
-  shifted by 2.2 mm from the assumed one. The loop cannot see the error, and the reported
-  uncertainty does not contain it (NEES 575 where 1 would be consistent).
+  shifted by 2.2 mm from the assumed one. The tool holds the seam but settles 16.0 mm
+  from the intended stand-off (14.9 mm RMS with the start, limit 1.0 mm). The loop cannot see the error, and the reported
+  uncertainty does not contain it (NEES 564 where 1 would be consistent).
 - **The curved seam fails its limit on the normal, 3.64° of 3.5°.** The tool does
   not turn for the first second, because the first 14 mm of seam get the camera's $x$ axis as
   their direction; there the tilt grows to 6.4°. Later it lags by 2.4 to 2.8°, because the
