@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H96, C40, F71.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H97, C41, F72.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -27,18 +27,17 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H88 | The cold start refuses the right pose of the dome in 2 of 60 new scenes, and the run stops. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
-| H84 | A stereo contour run passes with a height error of 27 mm. | eval | ✱ | [#249](https://github.com/VitalyVorobyev/vision-guidance/issues/249) |
 | H86 | Laser seam runs score the camera instead of the tool. | eval | ✱ | [#254](https://github.com/VitalyVorobyev/vision-guidance/issues/254) |
 | H87 | Planar runs do not report the tilt of the tool. | eval | ✱ | [#255](https://github.com/VitalyVorobyev/vision-guidance/issues/255) |
 | H91 | The seam follower leans on a curved panel: 3.6° at the point where the tool touches the seam. | control | ✱ | [#261](https://github.com/VitalyVorobyev/vision-guidance/issues/261) |
 | H93 | Some presets pass only with their own seed; the share of passes over seeds is unknown. | eval | ✱ | [#263](https://github.com/VitalyVorobyev/vision-guidance/issues/263) |
 | H94 | A run passes with a joint at its limit. | eval | ✱ | [#264](https://github.com/VitalyVorobyev/vision-guidance/issues/264) |
-| H76 | Progress of the open-loop pose run is a position, not travel. A replay with object truth passes at 0 % coverage. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H76 | Open-loop runs report full coverage although they use no observation, a sudden shift of the part counts as progress, and some render settings are ignored in silence. | eval | ✱ | [#227](https://github.com/VitalyVorobyev/vision-guidance/issues/227) |
+| H96 | A stop preset passes with a stop for any reason. | eval | ✱ | [#271](https://github.com/VitalyVorobyev/vision-guidance/issues/271) |
 | H80 | The line run (E1) follows either of two equal edges, and the score accepts both. | perception |  | [#237](https://github.com/VitalyVorobyev/vision-guidance/issues/237) |
 | H77 | Small gaps in logging and tests after the safety fixes. | control | ✱ | [#229](https://github.com/VitalyVorobyev/vision-guidance/issues/229) |
 | H78 | Stereo can lock on two parallel edges at a false height, and a missing covariance gets a default. Close before a real camera is connected. | perception | ✱ | [#231](https://github.com/VitalyVorobyev/vision-guidance/issues/231) |
 | C33 | Documents and comments state current facts. | docs |  | [#207](https://github.com/VitalyVorobyev/vision-guidance/issues/207) |
-| C39 | Separate the hash of the motion from the hash of the summary. | ci |  | [#256](https://github.com/VitalyVorobyev/vision-guidance/issues/256) |
 | C34 | First tagged release with Studio binaries. | ci |  | [#209](https://github.com/VitalyVorobyev/vision-guidance/issues/209) |
 | C35 | Adopt etendue 0.5.0 and current lab-ui. | upstream | ✱ | [#210](https://github.com/VitalyVorobyev/vision-guidance/issues/210) |
 
@@ -53,6 +52,8 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
 | F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 with other cameras ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). With the cameras of the UR5e cell it [runs](dev/results/other-robots.md). | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F69 | Load a cell file in the Studio. | studio |  | [#251](https://github.com/VitalyVorobyev/vision-guidance/issues/251) |
+| F71 | Open a saved run in its own cell. | web |  | [#268](https://github.com/VitalyVorobyev/vision-guidance/issues/268) |
+| C40 | Content-Security-Policy for the Studio. | server |  | [#269](https://github.com/VitalyVorobyev/vision-guidance/issues/269) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
 | F68 | State the pose and lens uncertainty of a stereo pair in the cell file. | core |  | [#242](https://github.com/VitalyVorobyev/vision-guidance/issues/242) |
 | F55 | Editor generated from the configuration schema. | web |  | [#195](https://github.com/VitalyVorobyev/vision-guidance/issues/195) |
