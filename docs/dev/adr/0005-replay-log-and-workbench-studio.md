@@ -42,3 +42,10 @@
 - **Assets are not in the repository.** The meshes are built by `etendue` (`tools/robot-assets/build.py`, pinned upstream commits) and copied by `scripts/fetch-robot-meshes.sh` into the git-ignored `assets/robots/ur5e/meshes/`. The conversion pipeline is not duplicated here. Licence: BSD-3-Clause (`assets/robots/ur5e/LICENSE`; evidence in `robot.json`).
 - **Truth boundary.** The link poses are visualisation of the simulated robot and are sent only to the page. Nothing in `vg-perception` or `vg-control` reads them (invariant 1 is unaffected).
 - **Degradation.** The page draws the primitive arm when `meshes_available` is false, a mesh fails to load, `link_frames` is absent or malformed, or the view cannot keep 25 frames per second with the meshes; it states the reason and, where it helps, the setup command.
+
+## Amendment (cells in the Studio)
+
+- **A request names a cell by name and content hash** (`cell` in the body; absent means the built-in one). The server takes the name only from the files it has listed and never makes it into a path. It reads and checks a cell once, keeps it under its hash and runs what it checked. A hash that it does not have is refused with 422, so a run never uses other content than the page showed.
+- **What belongs to a cell lies under its address**, `/api/cells/{name}/{content_hash}/`: `robot`, `robot/assets/{*path}` and `textures/{table,part}.png`. They replace `/api/robot/assets` and `/api/cell/textures`. `GET /api/robot` still describes the built-in robot, and `meshes_hint` replaces `setup_command`. `GET /api/cells` reads the folder again.
+- **Meshes** are sent only after a check: a complete glTF binary file of at most 64 MB without a reference to another file or address, because a page would load what a mesh refers to.
+- **Not for all cells**: the sweeps, the Monte Carlo trials and the learned studies refuse a cell. A saved log is still shown in the built-in cell.

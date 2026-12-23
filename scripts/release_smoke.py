@@ -142,6 +142,12 @@ def check_server(server: Server, version: str, files: set[str]) -> None:
         check(mesh[:4] == b"glTF", f"{visual['mesh']} ({len(mesh)} bytes)")
     check(b"Redistribution" in server.get(robot["assets_url"] + "LICENSE"), "the robot's licence")
 
+    cells = server.json("/api/cells")["cells"]
+    ready = {c["name"] for c in cells if c["state"] == "ready"}
+    packed = {Path(f).stem for f in files if f.startswith("assets/cells/")}
+    problems = [f"{c['name']}: {p}" for c in cells for p in c["problems"]]
+    check(packed and ready == packed, f"cells to choose from: {sorted(ready)} {problems or ''}")
+
     for slug in WORKPIECES:
         if f"assets/workpieces/{slug}/{slug}.glb" not in files:
             print(f"--    left out: workpiece mesh {slug}")

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -33,9 +34,8 @@ REPOSITORY = "https://github.com/VitalyVorobyev/vision-guidance"
 # What `vg-server` reads at run time. Everything else under `assets/` is for tests, studies
 # and authoring, or is compiled into the executable.
 OWN_ASSETS = [
-    "robots/ur5e/LICENSE",
-    "robots/ur5e/robot.json",
-    "robots/ur5e/robot.urdf",
+    # With the robots that these cells name (`robot_files`).
+    "cells/*.json",
     "workpieces/bead_snowflake/*.glb",
     "workpieces/dome_fixture/*.glb",
     "workpieces/turned_housing/*.glb",
@@ -51,6 +51,8 @@ MODEL_RESULTS = [
     "datasets/l4_variant_tier_c/*.json",
     "datasets/l4_variant_tier_c/frames/*.png",
 ]
+# The cell that the executable holds; the server lists the others of `assets/cells`.
+BUILT_IN_CELL = "ur5e-bench.json"
 # The file that `vg_eval::install` recognises a package by. Nothing else may write it.
 MARKER = "assets/vision-guidance-release.json"
 # Each group with its text for `licenses/`. Remove the line of a group, or of one workpiece
@@ -148,10 +150,45 @@ def release_notes(changelog: str, version: str, tag: str | None) -> str:
     return notes + "\n"
 
 
-def copy_assets(root: Path, out: Path) -> None:
-    """Copy the files of the `GROUPS` that git tracks, and the built robot meshes.
+def robot_files(root: Path, tracked: set[Path], notice: str) -> list[Path]:
+    """The files of every robot that a tracked cell of `assets/cells` names: manifest, URDF,
+    licence and meshes.
 
-    Every pattern must match, and every link of the robot needs its mesh.
+    The licence text `notice` must name the folder of each robot. The robot of the built-in cell
+    needs all its meshes, which are built and not in git. Of another robot only the meshes in
+    git are packed; without them the Studio draws a simplified arm.
+    """
+    files = []
+    for cell in sorted(tracked.intersection((root / "assets/cells").glob("*.json"))):
+        named = json.loads(cell.read_text("utf-8"))["scene"]["robots"][0]["manifest"]
+        manifest = Path(os.path.normpath(cell.parent / named))
+        folder = manifest.parent
+        shown = folder.relative_to(root).as_posix()
+        if f"`{shown}`" not in notice:
+            raise ReleaseError(f"scripts/release/data.md does not name `{shown}` and its licence")
+        robot = json.loads(manifest.read_text("utf-8"))
+        needed = [manifest, Path(os.path.normpath(folder / robot["urdf"])), folder / "LICENSE"]
+        for file in needed:
+            if file not in tracked:
+                raise ReleaseError(f"{file.relative_to(root).as_posix()} is not in git")
+        meshes = [folder / visual["mesh"] for visual in robot["visuals"]]
+        if cell.name == BUILT_IN_CELL:
+            for mesh in meshes:
+                if not mesh.is_file() or mesh.stat().st_size == 0:
+                    raise ReleaseError(
+                        f"{mesh.relative_to(root).as_posix()} is missing; "
+                        "run scripts/fetch-robot-meshes.sh"
+                    )
+        else:
+            meshes = [mesh for mesh in meshes if mesh in tracked]
+        files += needed + meshes
+    return files
+
+
+def copy_assets(root: Path, out: Path, notice: str) -> None:
+    """Copy the files of the `GROUPS` that git tracks, and the robots of the cells.
+
+    Every pattern must match.
     """
     listed = subprocess.run(
         ["git", "ls-files", "-z", "assets"], cwd=root, capture_output=True, text=True, check=True
@@ -163,12 +200,7 @@ def copy_assets(root: Path, out: Path) -> None:
         if not matches:
             raise ReleaseError(f"assets/{pattern} matches no file in git")
         files += matches
-    robot = root / "assets/robots/ur5e"
-    for visual in json.loads((robot / "robot.json").read_text("utf-8"))["visuals"]:
-        mesh = robot / visual["mesh"]
-        if not mesh.is_file() or mesh.stat().st_size == 0:
-            raise ReleaseError(f"{visual['mesh']} is missing; run scripts/fetch-robot-meshes.sh")
-        files.append(mesh)
+    files += robot_files(root, tracked, notice)
     for file in files:
         target = out / file.relative_to(root)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +232,7 @@ def build_content(root: Path, out: Path, rust_licenses: Path) -> None:
     shutil.copytree(
         dist, out / "web", ignore=shutil.ignore_patterns("*.map", "THIRD-PARTY-LICENSES.md")
     )
-    copy_assets(root, out)
+    copy_assets(root, out, (TEXTS / "data.md").read_text("utf-8"))
     version = workspace_version(root)
     (out / MARKER).write_text(json.dumps({"vision-guidance": version}) + "\n", "utf-8")
     licenses = out / "licenses"
