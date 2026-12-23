@@ -86,7 +86,7 @@ Memory 1.2 frames (gain 0.83). Position (3 values) / 6 values, at the scored ste
 
 ## Expected of the baseline
 
-The baseline runs on commit `8049267`, seeds 63000, four runs at a time. A rebase changes that number, so the content counts: `git rev-parse <commit>:crates` gives `3c9c6e08ff29`, and `Cargo.lock` `b5fbf47e79f7`. In a pilot run on it every run scored at least 99 % of its frames and none stopped.
+The baseline ran with the gate study as it was before a rebase; that commit (`8049267`) is on no branch. The commit that holds this table gives the same numbers: an independent review repeated 14 of the runs on it, and they agree to 6 digits. In a pilot run every run scored at least 99 % of its frames and none stopped.
 
 The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of studies that pass:
 
@@ -148,17 +148,19 @@ The laser limit compares the norm of the three sigmas, which is 1.89 times the s
 
 ## Baseline on the old filter
 
-`vg-cli nees-gate baseline`, 720 runs, seeds from 63000, commit 8049267, 2026-12-23. The follower reports its filter's covariance only, so N1, N2, N4, N5 and N9 are scored on that. "Expected" is the linear model for this filter. Mean NEES, 95 % interval over seeds.
+`vg-cli nees-gate baseline`, 720 runs, seeds from 63000, 2026-12-23. The follower reports its filter's covariance only, so N1, N2, N4, N5 and N9 are scored on that. "Expected" is the linear model for this filter. Mean NEES, 95 % interval over seeds. The baseline is no verdict on the gate.
+
+Where runs are missing the table gives the interval of the runs that have a score and, as "at least", the one with 0 for the missing runs. The latter decides. The rule that such a check can fail was added after the baseline ([ADR](0021-constant-calibration-error.md#checks)).
 
 | Check | Cell | Expected | Measured | Verdict |
 |---|---|---:|---:|---|
-| N1 position | KUKA, dome | 7.0 | 5.7 [4.4, 7.1], 59 runs | undecided |
+| N1 position | KUKA, dome | 7.0 | 5.7 [4.4, 7.1], 59 runs; at least [4.3, 7.0] | fail |
 | N1 position | KUKA, housing | 6.5 | 5.3 [4.1, 6.7] | fail |
-| N1 position | DS8, dome | 74 | 63 [50, 77], 58 runs | undecided |
+| N1 position | DS8, dome | 74 | 63 [50, 77], 58 runs; at least [48, 75] | fail |
 | N1 position | DS8, housing | 67 | 56 [44, 69] | fail |
 | N2 position | KUKA, dome | 2.4 | 2.0 [1.6, 2.5] | pass |
 | N2 position | KUKA, housing | 2.3 | 2.0 [1.6, 2.4] | pass |
-| N2 position | DS8, dome | 25 | 22 [17, 26], 59 runs | undecided |
+| N2 position | DS8, dome | 25 | 22 [17, 26], 59 runs; at least [17, 26] | fail |
 | N2 position | DS8, housing | 23 | 20 [16, 24] | fail |
 | N4 position | hand-eye 5 mrad | 26 | 22 [17, 27] | fail |
 | N4 six values | hand-eye 5 mrad | 46 | 39 [31, 47] | fail |
@@ -174,9 +176,37 @@ The laser limit compares the norm of the three sigmas, which is 1.89 times the s
 
 N3, and N5 without correlations, have no value before step 3.
 
-- **The model holds.** Once the runs named below are left out, every interval of N1, N2, N4, N5 and N6 contains its expected value, except the six values of N5, which end at 12.8 where 13 was expected. N1, N2 and N4 lie 13 to 19 % below the expectation together, because the cells share their random draws: this is one deviation, not eight. Only the dome's N9 is above its expected value (0.21 and 1.00 against 0.17 and 0.82), far below the limit.
-- **Four dome runs never find the part** and stop: seed 363922 in three of the four cells, seed 395598 in one. Their cells are undecided.
-- **One run follows a wrong pose to the end** (N5, seed 981604): the estimated rotation is 95° off, the follower reports no fault and does not stop. The position NEES of that run is 2.6 and looks normal; only N9 with six values and the scenario's own limits show it.
+**Runs left out.** The command leaves out none; the numbers beside "runs" and "without one run" come from a script outside the repository, with one rule: a run without a score is left out, and so is a run whose N9 with six values is above 100.
+
+| Text | Seeds left out |
+|---|---|
+| 59 runs, KUKA, dome | 363922 (stopped, no score) |
+| 58 runs, DS8, dome | 363922, 395598 (stopped, no score) |
+| 59 runs, DS8, dome, with latency | 363922 (stopped, no score) |
+| without one run, N5 | 981604 (wrong pose, N9 143,386) |
+
+- **The model holds.** Once the runs named below are left out, every interval of N1, N2, N4, N5 and N6 contains its expected value, except the six values of N5, which end at 12.8 where 13 was expected. N1, N2 and N4 lie 13 to 19 % below the expectation together. This is one deviation, not eight: the cells share their random draws, and the [errors that were drawn](#the-baseline-with-the-errors-that-were-drawn) explain it. Only the dome's N9 is above its expected value (0.21 and 1.00 against 0.17 and 0.82), far below the limit.
+- **Four dome runs never find the part** and stop (`H88`): seed 363922 in three of the four cells, seed 395598 in one. Checks that do not fail without them are undecided.
+- **One run follows a wrong pose to the end** (`H89`; N5, seed 981604): the estimated rotation is 95° off, the follower reports no fault and does not stop. The position NEES of that run is 2.6 and looks normal; only N9 with six values and the scenario's own limits show it.
+
+- **The first frame can be scored late.** If the steady window opens while a frame is in use, that frame is scored at the first step of the window: 60 ms old instead of 30 or 40 for seed 86757. This is one frame of 240, in 61 of the 240 runs with latency.
+
+### The baseline with the errors that were drawn
+
+The expected values use the declared sizes of the errors. With the errors that each run really drew, the same linear model gives the measured means. Position, runs of the table above:
+
+| Cell | Declared sizes | Drawn errors, review | Drawn errors, second | Measured |
+|---|---:|---:|---:|---:|
+| KUKA, dome / housing | 7.0 / 6.5 | 5.7 / 5.3 | 5.9 / 5.5 | 5.7 / 5.3 |
+| DS8, dome / housing | 74 / 67 | 63 / 56 | 66 / 58 | 63 / 56 |
+| KUKA with latency, dome / housing | 2.4 / 2.3 | 2.0 / 2.0 | 2.1 / 2.0 | 2.0 / 2.0 |
+| DS8 with latency, dome / housing | 25 / 23 | 22 / 20 | 22 / 20 | 22 / 20 |
+| N4 | 26 | 21.8 | 22.7 | 21.8 |
+| N5 | 4.8 | 4.7 | 4.9 | 4.6 |
+
+- "Review" was computed by an independent reviewer and lies within 2.2 % of the measured mean in every cell. "Second" is a separate computation. It takes the covariance of the filter from 20 older scenes and not from the scored runs, and lies 1 to 6 % above.
+- Run by run, model and measurement correlate with 0.94 to 0.998, in both.
+- The draws have a mean square of 0.98 (joints), 1.02 (shifts) and 0.88 (turns); 1 is expected. The NEES is lower because of the depth: the shifts along the optical axis have a mean square of 0.83, and there the filter states its smallest sigma, so they count most.
 
 ## Limits of this evidence
 

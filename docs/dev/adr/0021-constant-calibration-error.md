@@ -93,12 +93,14 @@ A is chosen: B gives the same result at a higher cost. C needs deliberate camera
 - **T1.** Perturb the real workcell chain by each parameter and compare the reported `C = Σ_abs − Σ_filter` with `J Σ Jᵀ`. All 36 entries must agree within 0.1 % of `√(Cᵢᵢ Cⱼⱼ)`. `Σ` is **one** joint matrix over hand-eye, rig, external camera and intrinsics, read from a labelled file, with unequal sigmas and correlations inside and between the sources; the robot term is added to it. Each source gives at least a tenth of the variance. The camera is rotated and has turned 30° since the capture, and the part is off the axis. Step 5 adds the laser plane.
 - **T2.** The noise given to the filter equals the tracker covariance about the object origin plus the declared joint noise, for all three sources of a pose: wrist tracking, survey and static camera.
 - **T3.** Any missing source makes `Σ_abs` missing.
+- **T4** (step 4). The position and rotation sigmas of `Σ_filter` agree with a reference within 1 %, **in both directions**, at the update and after predictions of 10, 20, 30 and 40 ms. The reference is a separate computation from the noise of T2 and the filter's process noise. The gate does not see a rotation sigma that is too large.
+- **T5.** Between two frames no reported sigma shrinks, with and without latency. It runs on `Σ_filter` now and also on `Σ_abs` from step 3 on.
 
 **Statistical** (tier B, 60 new scenes per cell, 120 for N5): mean NEES of a run, with a 95 % bootstrap interval over **seeds**.
 
-**Scored steps:** the first control step after a camera frame has arrived, once per frame, in the steady window. A frame that the filter rejects is scored too. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms. Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
+**Scored steps:** the first control step after a camera frame has arrived, once per frame, in the steady window. A frame that the filter rejects is scored too. Scored is the pose the controller uses at that step, so with ideal timing the frame is 0 ms old, with latency 30 or 40 ms ([one frame per run can be older](0021-appendix.md#baseline-on-the-old-filter)). Later steps of the same frame only predict and are not scored. The static camera is scored once per run, at the last frame that shows the part. The mean NEES of every study and preset with a moving 3D part counts the same steps.
 
-**Undecided cells.** A cell is undecided, and the gate does not pass, if in any run the controller stopped, there is no score, or fewer than 90 % of the camera frames in the steady window were scored. The window counts up to the planned end of the run, so lost images count as missing. The window starts after the lock, so it must also hold at least 80 % of the frames of a run that locks on its first image: 192 of 240 in every wrist-camera cell. The pilot's runs have 239 or 240. Without this rule a run whose images end early passes as a normal one: 15 of 240 frames gave a NEES of 0.25. The report gives the smallest share of each cell.
+**Undecided cells.** A run is missing if the controller stopped, there is no score, or fewer than 90 % of the camera frames in the steady window were scored. A check with a missing run cannot pass. It **fails** if its interval is above the upper limit even when every missing run counts as 0: a NEES is never negative, so the missing runs cannot help. Otherwise it is undecided. The window counts up to the planned end of the run, so lost images count as missing. The window starts after the lock, so it must also hold at least 80 % of the frames of a run that locks on its first image: 192 of 240 in every wrist-camera cell. The pilot's runs have 239 or 240. Without this rule a run whose images end early passes as a normal one: 15 of 240 frames gave a NEES of 0.25. The report gives the smallest share of each cell.
 
 Inside [1.2, 5.0] the declared variance is at most about 1.7 times too small and 2.5 times too large.
 
@@ -124,9 +126,11 @@ N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 
 
 - a constant error below about 0.5 mm or 0.25° that comes from neither calibration nor robot. It stays below the limits of N9;
 - such an error of any size on a part or motion that the cells do not contain, such as the snowflake (`H82`, [below](#consequences));
+- a rotation sigma that is too large. A filter with 1° or even 10° of extra rotation sigma passes N1 to N5 and N9 as often as the right one (99 %). A lower limit on the six values would not be sharp, because the floors are wider than the tracker's real error. T4 finds it;
+- a covariance that is right at the scored step and wrong at the steps between two frames. T4 and T5 find it;
 - a wrong model of an error that is not drawn: intrinsics, laser plane, rig.
 
-**Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it, and neither is a run that never finds the part or locks onto a wrong pose: the baseline had both ([appendix](0021-appendix.md#baseline-on-the-old-filter)), and one such run leaves a gate undecided or failed. The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
+**Probability that a right implementation passes N1 to N6 and N9:** about 98 % (simulated, with the tracker covariance and remaining errors of today's runs). N7 and N8 are not in it, and neither is a run that never finds the part (`H88`) or locks onto a wrong pose (`H89`): the baseline had both ([appendix](0021-appendix.md#baseline-on-the-old-filter)), and one such run leaves a gate undecided or failed ([order](#order-and-seeds)). The chances that single checks fail add up to 1.9 %, whether they are independent or not: N6 0.9 %, the four cells of N2 0.7 %, N1 0.1 %, N4 and N5 0.1 %, N3 and N9 below 0.1 %.
 
 | Planted fault | Caught by | Passes N1, N2, N4, N5 at most (simulated) |
 |---|---|---:|
@@ -146,6 +150,7 @@ N9 depends on T2. If the 0.3 mm and 0.2° stay in the filter, 0.5 mm gives only 
 | Pose of now instead of the capture | **T1 only** | not simulated |
 | `F35` not fixed | T2, sometimes N2 | 23 % |
 | 0.3 mm / 0.2° kept | **T2 only** | 88 % |
+| Rotation sigma too large by 1° or 10° | **T4 only** | 99 % |
 | Missing uncertainty read as zero | **T3 only** | not simulated |
 
 In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices the smallest pose fault was off by 7 %, and the pose of now by 1.3 % after a turn of only 1°. One 6×6 matrix per source would not show a missing rig inverse or a dropped correlation between sources at all.
@@ -160,7 +165,15 @@ In Python the right formulas pass T1 at 2e-10. Over 200 random joint matrices th
 
 No accepted range became wider.
 
-**Seeds.** Pilot, three runs per cell, decides no check: base 61000. Baseline on the old filter: base 63000. Gate: 65000, run with steps 3 and 4. After a failed gate and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera. Limits stay fixed. `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the baseline seeds once the follower reports more than its filter's covariance. It refuses the gate seeds before that, and as long as any check has no score in a pilot run (today N5 without correlations). Cost: 720 runs of 3 to 15 s per pass.
+**Changed after the baseline.** A check that fails even with 0 for its missing runs is a failure and no longer undecided. This turns three checks of the baseline into failures and never helps a check to pass.
+
+### Order and seeds
+
+- The gate runs only after `H88` (the cold start refuses the right pose and the run stops) and `H89` (it accepts a wrong pose) are fixed. It runs with steps 3 and 4.
+- Pilot, three runs per cell, decides no check: base 61000. Baseline on the old filter: base 63000. Gate: 65000. After a gate that did not pass and its fix: 66000, then 67000. Stride 7919; consecutive for the static camera.
+- An undecided gate uses up its seeds like a failed one. A run that never locks is not replaced by another.
+- **Chance of a decision.** In the baseline 2 of 60 dome scenes stopped. At that rate 13 % of the studies have no stop in 60 new scenes, and 34 % have such a study in at least one of three seed sets. Two stops are a rough rate; the rate measured after the fix of `H88` replaces it here. If a right filter then has less than a 90 % chance of a decision, the gate does not start before this section is decided again.
+- `vg-cli nees-gate` holds limits, seeds and run counts as constants. It refuses the baseline seeds once the follower reports more than its filter's covariance. It refuses the gate seeds before that, and as long as any check has no score in a pilot run (today N5 without correlations). It prints one verdict for the gate and returns an error if a check failed or is undecided. Pilot and baseline are no verdict and return success. Cost: 720 runs of 3 to 15 s per pass.
 
 ## Steps
 
@@ -168,8 +181,8 @@ No accepted range became wider.
 |---|---|
 | 1. Labelled covariance type, import, robot 6×6 | DS8 and KUKA consistency in `real-robot.md` |
 | 2. Gate study, run once on the old filter | nothing; records the baseline |
-| 3. `Σ_abs` in follower and static camera; T1, T3 | reported covariance, NEES, and the golden hashes, which contain it. Joints and commands are compared directly and must be **bit-exact** |
-| 4. Object-origin covariance for wrist tracking and survey, 0.3 mm / 0.2° removed; T2, then the gate | motion, hashes and NEES of all wrist 3D presets; the NEES of each is reported before and after |
+| 3. `Σ_abs` in follower and static camera; T1, T3, T5 on `Σ_abs` | reported covariance, NEES, and the golden hashes, which contain it. Joints and commands are compared directly and must be **bit-exact** |
+| 4. Object-origin covariance for wrist tracking and survey, 0.3 mm / 0.2° removed; T2, T4, then the gate | motion, hashes and NEES of all wrist 3D presets; the NEES of each is reported before and after |
 | 5. Labelled covariance in edge, part-pose, stereo and laser paths, each with T1 | only runs that declare a labelled covariance; for stereo also the measured height |
 
 Results are published after step 4 only.
