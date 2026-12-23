@@ -190,9 +190,12 @@ const APPROACH_DWELL_S: f64 = 0.3;
 
 /// Shortest chord through two seam samples whose direction counts as measured (m).
 ///
-/// A sample is up to 0.07 mm off across the seam (1 sigma), which turns the chord by
-/// sqrt(2) * 0.07 / 14 = 0.4 degrees. The neighbour of a sample is 1.6 mm away at 20 Hz and
-/// 32 mm/s, where the same noise gives 3.5 degrees, and next to it while the arm is at rest.
+/// The same span as the chord of the profile tracker, so that both have a measured direction after
+/// the same travel; it is not tuned. On a clean image a sample is up to 0.07 mm off across the seam
+/// (1 sigma), which turns the chord by sqrt(2) * 0.07 / 14 = 0.4 degrees (1 sigma, so 1.1 degrees
+/// in the worst of 300 chords). With spatter it is 0.26 mm and 1.5 degrees. The neighbour of a
+/// sample is 1.6 mm away at 20 Hz and 32 mm/s, where 0.07 mm gives 3.5 degrees, and next to it
+/// while the arm is at rest.
 const DIRECTION_BASELINE_M: f64 = 0.014;
 
 /// 6-DOF closed-loop 3D surface/seam follower with causal lookahead seam buffering,
@@ -683,7 +686,12 @@ impl Surface3dController {
 
     /// Direction of the seam at `pt`, a point between the samples `seg` and `seg + 1`: that of
     /// the chord over at least [`DIRECTION_BASELINE_M`] of samples around it, on the side of
-    /// `supplied`. Returns `supplied` itself while there are too few samples for such a chord.
+    /// `supplied`.
+    ///
+    /// Returns `supplied` itself while there are too few samples for such a chord, and also where
+    /// `pt` is within 5 to 7 mm of the newest sample, because the chord starts at most one sample
+    /// more than half its length behind `pt`. Before the first sample this is not called: there the
+    /// follower steers by the direction supplied with that sample.
     fn measured_direction(
         &self,
         seg: usize,
@@ -1166,8 +1174,9 @@ mod tests {
 
     #[test]
     fn on_a_curved_seam_the_direction_does_not_lag() {
-        // A seam with a radius of 180 mm, seen every 1.6 mm. The direction that comes with each
-        // sample is that of the seam 9 mm earlier (2.9 degrees), as from a tracker that looks back.
+        // Guards against following the supplied direction alone. A seam with a radius of 180 mm,
+        // seen every 1.6 mm. The direction that comes with each sample is that of the seam 9 mm
+        // earlier (2.9 degrees), as from a tracker that looks back.
         let (radius_m, step_m) = (0.18, 0.0016);
         let heading = |s_m: f64| {
             let (sin, cos) = (s_m / radius_m).sin_cos();
