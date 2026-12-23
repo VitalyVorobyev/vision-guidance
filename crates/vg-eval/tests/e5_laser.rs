@@ -1,8 +1,8 @@
-use vg_core::{CalibrationBridge, ControllerStatus, RecoveryEventKind, StereoRigMode};
+use vg_core::{CalibrationBridge, ControllerStatus, RecoveryEventKind, StereoRigMode, StopCause};
 use vg_eval::{
-    AcceptanceGate, CapturedEihFrame, E5RunDiagnostics, LaserSensorMode, RunOptions,
-    ScenarioConfig, ScenarioId, run_laser_scenario, run_laser_scenario_with, run_scenario,
-    surface_for_scenario, with_editable_fields,
+    AcceptanceGate, CapturedEihFrame, LaserSensorMode, RunOptions, ScenarioConfig, ScenarioId,
+    run_laser_scenario, run_laser_scenario_with, run_scenario, surface_for_scenario,
+    with_editable_fields,
 };
 use vg_sim::{Surface3D, Workcell};
 
@@ -55,9 +55,7 @@ fn e5_tilted_plane_and_curved_seam_achieve_submillimetre_tracking_with_zero_norm
         sc.laser.normal_rms_deg.unwrap(),
         curved.normal_flip_count
     );
-    // The tool lags behind the turning normal (`KNOWN_DEFECTS` in `regression_baseline.rs`).
-    assert_eq!(sc.failure_reasons.len(), 1, "{:?}", sc.failure_reasons);
-    assert!(sc.failure_reasons[0].starts_with("normal_rms_deg"));
+    assert!(sc.success, "{:?}", sc.failure_reasons);
     assert!(
         curved.surface_pos_3d_rms_mm <= 1.0,
         "expected <= 1.0 mm 3D RMS on curved seam, got {:.3}",
@@ -240,11 +238,20 @@ fn e5_calib_mismatch_degrades_observable_accuracy_and_grazing_ray_latches_stop()
         "expected standoff_rms_mm failure reason, got {:?}",
         mismatched.log.summary.failure_reasons
     );
+    // The tool climbs so far at the start that the stripe hardly moves along the seam.
+    let stop = mismatched
+        .log
+        .steps
+        .iter()
+        .find(|s| s.command.status == ControllerStatus::Stopped)
+        .expect("a stop");
+    let reason = stop.command.reason.as_deref().unwrap_or_default();
     assert!(
-        mismatched.log.summary.nees_mean.unwrap_or(0.0) > 10.0,
-        "expected mismatched laser calib to spike NEES, got {:?}",
-        mismatched.log.summary.nees_mean
+        reason.starts_with("the direction of the seam is not known after"),
+        "{reason}"
     );
+    assert!(stop.sim_time_s < 1.0, "{} s", stop.sim_time_s);
+    assert_eq!(stop.command.stop_cause, Some(StopCause::DirectionUnknown));
 
     let grazing = run_laser_scenario(&ScenarioConfig::preset(ScenarioId::E5GrazingRayGuard))
         .expect("e5 grazing");
@@ -306,34 +313,23 @@ fn e5_honors_occlusion_window_and_workpiece_step_shift() {
     );
 }
 
-/// The seam heading of the follower lags in this run (`KNOWN_DEFECTS` in
-/// `regression_baseline.rs`): the position, the stand-off and the normal keep their limits, only
-/// the rotation about the normal does not.
-fn assert_only_the_rotation_exceeds_its_limit(id: ScenarioId, diag: &E5RunDiagnostics) {
-    let s = &diag.log.summary;
-    let gate = ScenarioConfig::preset(id).gate;
-    let slug = id.slug();
-    let max = |limit: Option<f64>| limit.unwrap_or_else(|| panic!("{slug} has the limit"));
-    let (max_ct, max_so) = (
-        max(gate.max_cross_track_rms_mm),
-        max(gate.max_standoff_rms_mm),
-    );
-    assert!(s.cross_track_rms_mm.unwrap() <= max_ct, "{slug}: {s:?}");
-    assert!(s.standoff_rms_mm.unwrap() <= max_so, "{slug}: {s:?}");
+/// Three quarters of the laser-plane error of the preset: no stop, 11.8 mm too far away at the end.
+#[test]
+fn an_error_of_the_laser_plane_that_does_not_stop_the_run_shows_in_the_nees() {
+    let mut cfg = ScenarioConfig::preset(ScenarioId::E5LaserCalibMismatch);
+    cfg.laser_mismatch.normal_tilt_deg *= 0.75;
+    cfg.laser_mismatch.offset_mm *= 0.75;
+    let log = run_laser_scenario(&cfg).unwrap().log;
     assert!(
-        diag.surface_pos_3d_rms_mm <= max_ct.hypot(max_so),
-        "{slug}: 3D RMS {:.3} mm",
-        diag.surface_pos_3d_rms_mm
+        log.steps
+            .iter()
+            .all(|s| s.command.status != ControllerStatus::Stopped)
     );
-    assert!(
-        s.laser.normal_rms_deg.unwrap() <= max(gate.max_normal_rms_deg),
-        "{slug}: {s:?}"
-    );
-    assert!(
-        s.yaw_rms_deg.unwrap() > max(gate.max_yaw_rms_deg),
-        "{slug}: {s:?}"
-    );
-    assert_eq!(s.failure_reasons.len(), 1, "{:?}", s.failure_reasons);
+    let end = log.steps.last().unwrap().error.standoff_mm.unwrap();
+    assert!((end - 11.83).abs() < 0.3, "{end} mm");
+    // A consistent uncertainty has a mean of 1.
+    let nees = log.summary.nees_mean.expect("seam points");
+    assert!(nees > 10.0, "NEES {nees}");
 }
 
 #[test]
@@ -355,16 +351,12 @@ fn e5_lap_fillet_and_variable_gap_adaptive_speed_track_with_lookahead() {
             s.laser.normal_rms_deg.unwrap(),
             diag.normal_flip_count
         );
-        if id == ScenarioId::E5VariableGapAdaptiveSpeed {
-            assert_only_the_rotation_exceeds_its_limit(id, &diag);
-        } else {
-            assert!(
-                s.success,
-                "{} failed: reasons={:?}",
-                id.slug(),
-                s.failure_reasons
-            );
-        }
+        assert!(
+            s.success,
+            "{} failed: reasons={:?}",
+            id.slug(),
+            s.failure_reasons
+        );
         assert_eq!(diag.normal_flip_count, 0, "{} flipped normal", id.slug());
     }
 

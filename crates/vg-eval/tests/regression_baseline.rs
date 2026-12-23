@@ -10,7 +10,8 @@ use vg_eval::{RegressionReport, ScenarioConfig, ScenarioId, list_scenarios, run_
 
 /// Presets that show a failure on purpose.
 const FAIL_BY_DESIGN: [ScenarioId; 3] = [
-    // Laser-plane error that nothing corrects: the tool holds the seam, 16 mm too far away.
+    // Laser-plane error that nothing corrects: the tool climbs by 13 mm, and the run stops because
+    // the direction of the seam does not become known.
     ScenarioId::E5LaserCalibMismatch,
     // Default PBVS law under a hand-eye error; the Monte Carlo case shows the laws that pass.
     ScenarioId::G1PoseReachCalibMismatch,
@@ -43,32 +44,15 @@ const fn exceeded(metric: &'static str, recorded: f64, limit: f64) -> Exceeded {
 }
 
 /// Unlike [`FAIL_BY_DESIGN`] these should pass. Remove an entry when its preset does.
-const KNOWN_DEFECTS: [KnownDefect; 3] = [
-    KnownDefect {
-        id: ScenarioId::E5CurvedSurfaceSeam,
-        exceeded: &[exceeded("normal_rms_deg", 3.642, 3.5)],
-        cause: "for the first 14 mm the camera's x axis stands in for the seam direction, not \
-                marked as unknown, so the tool does not turn with the panel until 1.0 s; after \
-                that it turns too late, because the normal comes from the seam already passed and \
-                there is no feedforward for it",
-    },
-    KnownDefect {
-        id: ScenarioId::E5VariableGapAdaptiveSpeed,
-        exceeded: &[exceeded("yaw_rms_deg", 7.042, 4.5)],
-        cause: "the first 14 mm of seam get the camera's x axis as their direction, not marked \
-                as unknown, and the tool, 18 mm behind the stripe, steers by those samples until \
-                about 1.1 s while the seam turns by 16 degrees",
-    },
-    KnownDefect {
-        id: ScenarioId::E5SpatterAndMovingSeam,
-        exceeded: &[
-            exceeded("cross_track_rms_mm", 2.966, 1.65),
-            exceeded("yaw_rms_deg", 8.636, 3.5),
-        ],
-        cause: "the seam heading is fitted to history points that are fixed in the world while \
+const KNOWN_DEFECTS: [KnownDefect; 1] = [KnownDefect {
+    id: ScenarioId::E5SpatterAndMovingSeam,
+    exceeded: &[
+        exceeded("cross_track_rms_mm", 2.361, 1.65),
+        exceeded("yaw_rms_deg", 7.291, 3.5),
+    ],
+    cause: "the seam heading is fitted to history points that are fixed in the world while \
                 the seam moves sideways, which turns the fitted line away from the seam",
-    },
-];
+}];
 
 /// Platforms whose golden hashes must be recorded: development and CI.
 const PLATFORMS: [&str; 2] = ["aarch64-macos", "x86_64-linux"];
