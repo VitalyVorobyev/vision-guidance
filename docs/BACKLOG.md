@@ -28,6 +28,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H104 | Two gaps of the cold start with a second part, found by reading and not measured. | perception | ✱ | [#286](https://github.com/VitalyVorobyev/vision-guidance/issues/286) |
 | H105 | The robot moves again after a hold when an image without the edge arrives (long prediction, slow camera). | control | ✱ | [#296](https://github.com/VitalyVorobyev/vision-guidance/issues/296) |
 | H106 | The preset with a hidden joint error passes wherever the tool is. | eval |  | [#297](https://github.com/VitalyVorobyev/vision-guidance/issues/297) |
+| H108 | The edge tracker loses a moving edge with a longer lens, because its search window is fixed in pixels. | perception | ✱ | [#300](https://github.com/VitalyVorobyev/vision-guidance/issues/300) |
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |

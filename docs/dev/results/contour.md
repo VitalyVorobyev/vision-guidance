@@ -299,7 +299,7 @@ The two presets that lose the view on the way limited no error of the tool: `e0_
 | `e0_lost_observation_stop` | 1.6 mm | 1.5° | `e0_line_follow_disturbance` |
 | `e4_occlusion_hold_stop` | 1.0 mm | 3.5° | `e4_eye_in_hand_contour_follow` |
 
-**Known before the limits were set:** `e4_photometric_metallic_glare` has a cross-track RMS of 2.92 mm, `e5_cross_sensor_calib_watchdog` a stand-off error of 4.4 mm, and in the ABB cell three E4 presets that limit no error, `e4_occlusion_hold_stop` among them, are 25 to 27 mm off and `e0_lost_observation_stop` 59 mm. The whole-run RMS of the two presets in the built-in cell is in the tables above. The values before the event had not been read.
+**Known before the limits were set:** `e4_photometric_metallic_glare` has a cross-track RMS of 2.92 mm, `e5_cross_sensor_calib_watchdog` a stand-off error of 4.4 mm, and in the ABB cell with other cameras, where the wrist camera is 59 mm beside the tool, three E4 presets that limit no error, `e4_occlusion_hold_stop` among them, are 25 to 27 mm off and `e0_lost_observation_stop` 59 mm. The whole-run RMS of the two presets in the built-in cell is in the tables above. The values before the event had not been read.
 
 Fewer than five control steps before the event are not judged but count as not measured. The start pose of `e0_lost_observation_stop` lies on the line, so a robot that stands still has no error either. This preset therefore also needs a progress of 20 %: at 45 mm/s the tool covers 36 mm of the 160 mm line until 0.8 s, a share of 0.225, and a tenth of that is left for the start.
 
@@ -330,7 +330,7 @@ The rules were checked with runs of `e0_lost_observation_stop`: random camera ra
 | `e0_lost_observation_stop` (seed 105) | 0.004 mm | 0.02° | 0.50 s | 0.61 mm |
 | `e4_occlusion_hold_stop` (seed 403) | 0.193 mm | 2.93° | 0.52 s | 0.65 mm |
 
-Both pass, and also in the ABB cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). A hand-eye error of 3 mm fails the first one. The robot brakes at the first step without an observation, in the hold, not at the stop.
+Both pass, and also in the ABB cell with the cameras of the built-in cell (0.013 mm and 0.02°, 0.190 mm and 2.92°). A hand-eye error of 3 mm fails the first one. The robot brakes at the first step without an observation, in the hold, not at the stop.
 
 The named reason also showed that one condition was met for the wrong reason: `e5_cross_sensor_calib_watchdog` with the right calibration and lost frames stopped for the lost frames, and its gate took that as the stop that it expects. Only the missing calibration fault failed the run. Now the reason fails it too.
 
