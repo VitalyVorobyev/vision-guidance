@@ -202,7 +202,7 @@ impl Default for ObjectTrackerConfig {
             detect_refine_top: 5,
             verify_spacing_px: 2.0,
             verify_tolerance_px: 1.5,
-            min_choice_log10_odds: 3.0,
+            min_choice_log10_odds: 2.0,
             detect_hidden_lines: false,
         }
     }
@@ -330,12 +330,11 @@ pub struct ObjectDetectOutcome {
     pub best_misses: usize,
     /// The same count for the best distinct runner-up.
     pub runner_up_misses: Option<usize>,
-    /// log10 of the odds of the best pose against the distinct pose closest to it in support, from
-    /// the edges that tell the two apart. `None` without a distinct pose.
+    /// log10 of the odds of the best pose against its closest rival, from the edges that tell the
+    /// two apart. 0 if a second such part lies beside it. `None` without a rival.
     pub choice_log10_odds: Option<f64>,
-    /// The best pose does not track cleanly, does not beat every other one by
-    /// [`ObjectTrackerConfig::min_choice_log10_odds`], or the edges that set it apart are missing
-    /// in the image.
+    /// The best pose does not track cleanly, or does not beat every other one by
+    /// [`ObjectTrackerConfig::min_choice_log10_odds`].
     pub ambiguous: bool,
     /// Chamfer hypotheses evaluated.
     pub hypotheses: usize,

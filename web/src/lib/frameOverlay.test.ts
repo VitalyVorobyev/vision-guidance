@@ -109,7 +109,7 @@ describe("G7 detection candidates", () => {
   const ev = (ambiguous: boolean): ObjectDetectEvidence => ({
     candidates: [],
     choice_log10_odds: 1,
-    min_choice_log10_odds: 3,
+    min_choice_log10_odds: 2,
     ambiguous,
     hypotheses: 100,
   });

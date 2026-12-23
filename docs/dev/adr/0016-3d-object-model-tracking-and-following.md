@@ -262,14 +262,21 @@ the choice. For the best pose against each other one, the detector uses only the
 the two has and the other does not (none within twice the verification tolerance, 3 px). It
 compares two cases: the pose is right and each of these edges has support in the image with
 probability 0.7, or it is wrong and has support by chance with 0.25. Neighbouring samples gain and
-lose support together, so four count as one. The best pose is accepted if, against every other one,
+lose support together, so four count as one. The best pose is accepted if the odds for it are at
+least 100 to 1 against every other pose that overlaps it. Few telling edges cannot reach these odds,
+so the result is then ambiguous. One set of numbers serves all parts. Poses that are equal under the
+declared symmetry are no rivals. A part that looks symmetric but does not declare it is refused.
 
-- its own telling edges are more likely with the pose there than without it, and
-- the odds for it against the other one are at least 1000 to 1.
+**Two equal parts.** A pose beside the best one, farther away than twice the bounding radius, does
+not exclude it. If 65 % of its edges have support, a second such part lies in the image and the
+result is ambiguous. In 200 cluttered scenes a second part had at least 75 %, a place without one at
+most 55 %.
 
-Few telling edges cannot reach these odds, so the result is then ambiguous. One set of numbers
-serves all parts. Poses that are equal under the declared symmetry are no rivals. A part that looks
-symmetric but does not declare it is refused.
+**What the odds are not.** They are no probability in clutter: other parts' edges give support more
+often than 0.25, and a place without a part reached 10^7 for itself. The limit is set by the view in
+which it decides, the snowflake partly outside the image. In 900 such scenes the 65 wrong poses that
+tracked cleanly had odds of at most 10^0.3; 269 of the 322 right ones had more than that, 221 more
+than 100 to 1. In the other scenes the additional starts leave no wrong pose for this test to find.
 
 Measured on the telling edges of renders (tier B):
 
