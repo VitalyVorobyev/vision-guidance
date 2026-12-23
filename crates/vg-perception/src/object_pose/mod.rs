@@ -24,7 +24,7 @@
 //!   and verified, and a 2° instead of 10° distinctness rule for the ambiguity verdict. Models
 //!   without these fields are handled exactly as before.
 
-use nalgebra::{Isometry3, Matrix6};
+use nalgebra::{Isometry3, Matrix6, Rotation2, Vector2};
 use serde::{Deserialize, Serialize};
 use vg_core::{CameraCalibration, ObjectModel, ObjectTrackState, Occluders};
 use vision_metrology::Image;
@@ -257,8 +257,22 @@ pub struct SupportPlaneHint {
     pub world_z_m: f64,
     /// Centre of the search area on the support plane (world x, y; m).
     pub search_center_m: [f64; 2],
-    /// Half extents of the search area (m).
+    /// Half extents of the search area along its own axes (m).
     pub search_half_extent_m: [f64; 2],
+    /// Direction of the area's first axis from the world's `+X` (rad), for example that of the
+    /// table. The yaw hypotheses start there, too.
+    pub axes_yaw_rad: f64,
+}
+
+impl SupportPlaneHint {
+    /// Whether the world point `(x, y)` (m) lies in the search area.
+    #[must_use]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        let axes = Rotation2::new(self.axes_yaw_rad);
+        let from_centre = Vector2::new(x, y) - Vector2::from(self.search_center_m);
+        let d = axes.inverse_transform_vector(&from_centre);
+        d.x.abs() <= self.search_half_extent_m[0] && d.y.abs() <= self.search_half_extent_m[1]
+    }
 }
 
 /// Most hypotheses a detection reports in [`ObjectDetectOutcome::candidates`].

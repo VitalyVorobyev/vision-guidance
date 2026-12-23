@@ -94,7 +94,7 @@ pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<
 pub fn with_editable_fields(cell: &Cell, mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
     if cfg.id.is_e5_laser() && cfg.surface_3d.is_none() {
         let cell = scenario_workcell(cell, &cfg)?;
-        cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.table_centre_world_m()));
+        cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.nominal_world_se3_table()));
     }
     Ok(cfg)
 }
@@ -112,12 +112,7 @@ pub fn resolve_initial_scene(
     let mut ik_warning = None;
 
     if cfg.id.is_e5_laser() {
-        let surf = surface_for_scenario(cfg, cell.table_centre_world_m());
-        let origin = surf.origin_world_m();
-        let panel_delta_0 = panel_base_delta_iso(cfg, origin)
-            * Isometry3::translation(origin[0], origin[1], origin[2])
-            * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0)
-            * Isometry3::translation(-origin[0], -origin[1], -origin[2]);
+        let surf = surface_for_scenario(cfg, cell.nominal_world_se3_table());
         let desired_cam_start = initial_wrist_camera_pose(cfg, &surf);
         let base_se3_tool0 =
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
@@ -131,8 +126,9 @@ pub fn resolve_initial_scene(
                 cell.home_q().to_vec()
             }
         };
-        let world_se3_object =
-            panel_delta_0 * Isometry3::translation(origin[0], origin[1], origin[2]);
+        let world_se3_object = panel_base_delta_iso(cfg, &surf)
+            * surf.world_se3_origin()
+            * cfg.object_motion.table_se3_object(&Pose2D::identity(), 0.0);
         return InitialSceneState {
             q0,
             world_se3_object,

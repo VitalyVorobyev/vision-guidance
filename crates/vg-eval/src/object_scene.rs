@@ -768,6 +768,7 @@ pub fn survey_hint(cfg: &ScenarioConfig, assumed: &AssumedCalibration) -> Result
         world_z_m: t.z,
         search_center_m: [t.x, t.y],
         search_half_extent_m: half,
+        axes_yaw_rad: station.rotation.euler_angles().2,
     })
 }
 
@@ -925,11 +926,13 @@ pub fn teach_appearance(
         .context("scenario has no object-follow specification")?;
     let frame = render_teach_frame(cfg, cell, model, teach)?;
     let assumed = cell.assumed_calibration();
-    let station = assumed_station(cfg, assumed)?.translation.vector;
+    let world_se3_station = assumed_station(cfg, assumed)?;
+    let station = world_se3_station.translation.vector;
     let hint = SupportPlaneHint {
         world_z_m: station.z,
         search_center_m: [station.x, station.y],
         search_half_extent_m: [0.04, 0.04],
+        axes_yaw_rad: world_se3_station.rotation.euler_angles().2,
     };
     let det = detect_object_pose(
         &frame.image,

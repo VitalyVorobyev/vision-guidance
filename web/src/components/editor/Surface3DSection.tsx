@@ -14,6 +14,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
       </Section>
     );
   }
+  const turn = surf.yaw_deg === undefined ? {} : { yaw_deg: surf.yaw_deg };
   const setSurface = (next: Surface3D) => update((c) => ({ ...c, surface_3d: next }));
   const laserCfg = defaultLaserConfig(draft);
   const updateLaser = (fn: (prev: LaserRunConfig) => LaserRunConfig) =>
@@ -38,6 +39,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
               setSurface({
                 kind,
                 origin_world_m: surf.origin_world_m,
+                ...turn,
                 tilt_x_deg: 9,
                 tilt_y_deg: -10,
                 seam_half_length_m: surf.seam_half_length_m,
@@ -48,6 +50,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
               setSurface({
                 kind,
                 origin_world_m: surf.origin_world_m,
+                ...turn,
                 radius_m: 0.28,
                 roll_deg: 8,
                 seam_half_length_m: surf.seam_half_length_m,
@@ -58,6 +61,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
               setSurface({
                 kind,
                 origin_world_m: surf.origin_world_m,
+                ...turn,
                 tilt_x_deg: 7,
                 tilt_y_deg: -8,
                 seam_half_length_m: surf.seam_half_length_m,
@@ -67,6 +71,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
               setSurface({
                 kind,
                 origin_world_m: surf.origin_world_m,
+                ...turn,
                 tilt_x_deg: 6,
                 tilt_y_deg: -7,
                 seam_half_length_m: surf.seam_half_length_m,
@@ -76,6 +81,7 @@ export function Surface3DSection({ draft, update }: SectionProps) {
               setSurface({
                 kind,
                 origin_world_m: surf.origin_world_m,
+                ...turn,
                 tilt_x_deg: 6,
                 tilt_y_deg: -8,
                 seam_half_length_m: surf.seam_half_length_m,

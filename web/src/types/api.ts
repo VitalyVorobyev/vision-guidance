@@ -1373,6 +1373,8 @@ export type Surface3D =
   | {
       kind: "tilted_plane_seam";
       origin_world_m: [number, number, number];
+      /** Turn about the vertical; absent means 0. */
+      yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
       seam_half_length_m: number;
@@ -1382,6 +1384,8 @@ export type Surface3D =
   | {
       kind: "cylindrical_fillet_seam";
       origin_world_m: [number, number, number];
+      /** Turn about the vertical; absent means 0. */
+      yaw_deg?: number;
       radius_m: number;
       roll_deg: number;
       seam_half_length_m: number;
@@ -1391,6 +1395,8 @@ export type Surface3D =
   | {
       kind: "lap_joint_seam";
       origin_world_m: [number, number, number];
+      /** Turn about the vertical; absent means 0. */
+      yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
       seam_half_length_m: number;
@@ -1399,6 +1405,8 @@ export type Surface3D =
   | {
       kind: "fillet_corner_seam";
       origin_world_m: [number, number, number];
+      /** Turn about the vertical; absent means 0. */
+      yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
       seam_half_length_m: number;
@@ -1407,6 +1415,8 @@ export type Surface3D =
   | {
       kind: "curved_variable_gap_seam";
       origin_world_m: [number, number, number];
+      /** Turn about the vertical; absent means 0. */
+      yaw_deg?: number;
       tilt_x_deg: number;
       tilt_y_deg: number;
       seam_half_length_m: number;

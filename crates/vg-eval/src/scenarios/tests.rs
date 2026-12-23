@@ -150,6 +150,7 @@ fn validation_rejects_bad_intervals_bounds_and_surface() {
     bad.render_occlusion_window = Some((1.5, 1.0));
     bad.surface_3d = Some(Surface3D::CylindricalFilletSeam {
         origin_world_m: [0.5, 0.0, 0.02],
+        yaw_deg: 0.0,
         radius_m: 0.005,
         roll_deg: 5.0,
         seam_half_length_m: 0.1,
@@ -264,6 +265,7 @@ fn custom_surface_3d_round_trips_in_scenario_config() {
     cfg.custom_title = Some("Custom steep bevel".to_owned());
     cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [0.52, -0.02, 0.02],
+        yaw_deg: 0.0,
         tilt_x_deg: 14.0,
         tilt_y_deg: -6.0,
         seam_half_length_m: 0.12,

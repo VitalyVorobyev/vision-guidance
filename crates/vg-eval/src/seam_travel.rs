@@ -38,6 +38,7 @@ mod tests {
     fn cylinder() -> Surface3D {
         Surface3D::CylindricalFilletSeam {
             origin_world_m: [0.6, 0.0, 0.1],
+            yaw_deg: 0.0,
             radius_m: 0.15,
             roll_deg: 5.0,
             seam_half_length_m: 0.10,

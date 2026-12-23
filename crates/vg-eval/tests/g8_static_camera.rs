@@ -283,6 +283,7 @@ fn masked_detection_ignores_a_plate_over_the_part() {
         world_z_m: (table * nalgebra::Point3::new(0.0, 0.0, 0.014)).z,
         search_center_m: [aim.x, aim.y],
         search_half_extent_m: [0.07, 0.07],
+        axes_yaw_rad: 0.0,
     };
     let masked =
         detect_object_pose_masked_in(&img, &cal, model, &world_se3_cam, &hint, &tracker, &mask)

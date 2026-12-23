@@ -353,6 +353,7 @@ fn g3_ceiling_stereo_guides_overhead_laser_lock_on_elevated_panel() {
     cfg.stereo_rig = StereoRigMode::CeilingStereo;
     cfg.surface_3d = Some(Surface3D::TiltedPlaneSeam {
         origin_world_m: [table[0], table[1], table[2] + 0.080],
+        yaw_deg: 0.0,
         tilt_x_deg: 9.0,
         tilt_y_deg: -10.0,
         seam_half_length_m: 0.14,

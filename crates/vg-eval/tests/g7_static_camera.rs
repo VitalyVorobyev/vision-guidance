@@ -154,6 +154,7 @@ fn detector_in_cold_start_on_an_oblique_static_camera() {
             world_z_m: obj.translation.vector.z,
             search_center_m: [centre.x, centre.y],
             search_half_extent_m: [0.03, 0.03],
+            axes_yaw_rad: 0.0,
         };
         let det = detect_object_pose_in(&img, &s.camera, model, &cam, &hint, &cfg).unwrap();
         let Some(best) = det.best.as_ref() else {

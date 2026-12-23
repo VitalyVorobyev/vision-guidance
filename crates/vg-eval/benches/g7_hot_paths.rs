@@ -335,6 +335,7 @@ fn bench_detect(c: &mut Criterion) {
             world_z_m: obj.translation.vector.z,
             search_center_m: [centre.x, centre.y],
             search_half_extent_m: [0.03, 0.03],
+            axes_yaw_rad: 0.0,
         };
         group.bench_function(format!("{name}_cold"), |b| {
             b.iter(|| {

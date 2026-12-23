@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use nalgebra::Isometry3;
 use vg_core::{DeterministicRng, OverlaySnapshot2D, StereoRigMode};
 use vg_sim::{
     Cell, RenderConfig, Workcell, arm_capsules_for, render_laser_stripe_image_with_hazards,
@@ -185,8 +184,7 @@ pub(crate) fn re_render_frame(
             .map_err(ApiError::internal)?
         }
     } else if let Some(ref surf) = cached.surface_3d {
-        let origin = surf.origin_world_m();
-        let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+        let world_se3_origin = surf.world_se3_origin();
         let world_se3_delta = step.true_world_se3_object * world_se3_origin.inverse();
         let delta_inv = world_se3_delta.inverse();
         let noise_dn = cached.cfg.render.noise_std_dn;

@@ -35,20 +35,20 @@ use crate::wall_clock::WallClock;
 use crate::workcell::scenario_workcell;
 
 /// Construct the [`Surface3D`] for an E5 scenario: honors an explicit `cfg.surface_3d`
-/// override when provided, otherwise constructs the preset surface anchored on the worktable.
+/// override when provided, otherwise constructs the preset surface on the table, along its axes.
 #[must_use]
-pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]) -> Surface3D {
+pub fn surface_for_scenario(cfg: &ScenarioConfig, world_se3_table: &Isometry3<f64>) -> Surface3D {
     if let Some(surf) = &cfg.surface_3d {
         return surf.clone();
     }
-    let origin = [
-        table_centre_world_m[0],
-        table_centre_world_m[1],
-        table_centre_world_m[2] + 0.015,
-    ];
+    let centre = world_se3_table.translation;
+    let origin = [centre.x, centre.y, centre.z + 0.015];
+    // A table is level, so its turn about the vertical is its whole rotation.
+    let yaw_deg = world_se3_table.rotation.euler_angles().2.to_degrees();
     match cfg.id {
         ScenarioId::E5CurvedSurfaceSeam => Surface3D::CylindricalFilletSeam {
             origin_world_m: origin,
+            yaw_deg,
             radius_m: 0.28,
             roll_deg: 8.0,
             seam_half_length_m: 0.14,
@@ -57,6 +57,7 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
         },
         ScenarioId::E5LapJointLaser => Surface3D::LapJointSeam {
             origin_world_m: origin,
+            yaw_deg,
             tilt_x_deg: 7.0,
             tilt_y_deg: -8.0,
             seam_half_length_m: 0.14,
@@ -64,6 +65,7 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
         },
         ScenarioId::E5FilletCornerLaser => Surface3D::FilletCornerSeam {
             origin_world_m: origin,
+            yaw_deg,
             tilt_x_deg: 6.0,
             tilt_y_deg: -7.0,
             seam_half_length_m: 0.14,
@@ -71,6 +73,7 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
         },
         ScenarioId::E5VariableGapAdaptiveSpeed => Surface3D::CurvedVariableGapSeam {
             origin_world_m: origin,
+            yaw_deg,
             tilt_x_deg: 6.0,
             tilt_y_deg: -8.0,
             seam_half_length_m: 0.14,
@@ -83,6 +86,7 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
         },
         _ => Surface3D::TiltedPlaneSeam {
             origin_world_m: origin,
+            yaw_deg,
             tilt_x_deg: 9.0,
             tilt_y_deg: -10.0,
             seam_half_length_m: 0.14,
@@ -92,11 +96,11 @@ pub fn surface_for_scenario(cfg: &ScenarioConfig, table_centre_world_m: [f64; 3]
     }
 }
 
-/// Rigid SE(3) panel base shift around `origin` from `cfg.laser.panel_pose_offset_mm_deg`.
+/// Rigid SE(3) panel base shift from `cfg.laser.panel_pose_offset_mm_deg`, in the panel's frame.
 #[must_use]
-pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, origin: [f64; 3]) -> Isometry3<f64> {
+pub(crate) fn panel_base_delta_iso(cfg: &ScenarioConfig, surface: &Surface3D) -> Isometry3<f64> {
     let [dx_mm, dy_mm, dyaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
-    let world_se3_origin = Isometry3::translation(origin[0], origin[1], origin[2]);
+    let world_se3_origin = surface.world_se3_origin();
     let local = Pose2D::from_mm_deg(dx_mm, dy_mm, dyaw_deg).to_isometry();
     world_se3_origin * local * world_se3_origin.inverse()
 }
@@ -237,10 +241,8 @@ const TOTAL_TRAVEL_SPAN_M: f64 = 0.11;
 impl LaserMode {
     /// Mode and start configuration `q0` (inverse kinematics of the initial wrist pose).
     fn new(cfg: &ScenarioConfig, cell: &Workcell) -> Result<(Self, Vec<f64>)> {
-        let surface = surface_for_scenario(cfg, cell.table_centre_world_m());
-        let surf_origin = surface.origin_world_m();
-        let world_se3_surf_origin =
-            Isometry3::translation(surf_origin[0], surf_origin[1], surf_origin[2]);
+        let surface = surface_for_scenario(cfg, cell.nominal_world_se3_table());
+        let world_se3_surf_origin = surface.world_se3_origin();
         let [off_x_mm, off_y_mm, off_yaw_deg] = cfg.laser.panel_pose_offset_mm_deg;
         let panel_offset_local = Pose2D::from_mm_deg(off_x_mm, off_y_mm, off_yaw_deg).to_isometry();
 
@@ -359,6 +361,7 @@ impl LaserMode {
                 &img_r,
                 assumed_stereo_ext,
                 &assumed_ext_left,
+                cell.nominal_world_se3_table(),
             )?
             .map(|p| {
                 let mut n = Vector3::from_row_slice(&p.normal_world).normalize();

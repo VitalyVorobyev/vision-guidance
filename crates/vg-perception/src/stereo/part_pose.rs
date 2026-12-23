@@ -379,12 +379,14 @@ pub(super) fn extract_panel_boundary_curve(image: &Image<u8>) -> Option<Curve> {
 }
 
 /// Localize a shifted/elevated/tilted 3D panel seam from passive overhead stereo images
-/// (`G3`, without hardcoded nominal panel elevation).
+/// (`G3`, without hardcoded nominal panel elevation). The seam runs towards the `+X` of
+/// `assumed_world_se3_table`.
 pub fn localize_surface_from_stereo_overhead(
     img_left: &Image<u8>,
     img_right: &Image<u8>,
     rig: &StereoRigCalibration,
     assumed_world_se3_left: &Isometry3<f64>,
+    assumed_world_se3_table: &Isometry3<f64>,
 ) -> Result<Option<StereoOverheadSeamPrior>> {
     let Some(curve_l) = extract_panel_boundary_curve(img_left) else {
         return Ok(None);
@@ -445,8 +447,7 @@ pub fn localize_surface_from_stereo_overhead(
 
     let world_se3_plane = assumed_world_se3_left * fit.left_se3_plane;
     let mut tangent_w = world_se3_plane.rotation * Vector3::new(axis_plane[0], axis_plane[1], 0.0);
-    // Canonicalize travel direction along +X_world.
-    if tangent_w.x < 0.0 {
+    if tangent_w.dot(&(assumed_world_se3_table.rotation * Vector3::x())) < 0.0 {
         tangent_w = -tangent_w;
         axis_plane[0] = -axis_plane[0];
         axis_plane[1] = -axis_plane[1];
