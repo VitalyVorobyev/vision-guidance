@@ -14,8 +14,8 @@ use super::{CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, StereoRole, an
 
 /// Largest deviation of a laser plane normal's length from 1.
 const UNIT_NORMAL_TOLERANCE: f64 = 1e-6;
-/// Largest angle (deg) and distance (mm) between the calibrated light sheet and the laser that
-/// is drawn. Below both, the two describe one laser written with fewer digits.
+/// Largest angle (deg) and distance (mm) between the calibrated light sheet and the laser in the
+/// scene. Below both, the two describe one laser written with fewer digits.
 const SHEET_TOLERANCE_DEG: f64 = 0.05;
 const SHEET_TOLERANCE_MM: f64 = 0.1;
 
@@ -52,6 +52,8 @@ const MAX_LIST_LEN: usize = 256;
 
 const UNUSED: &str = "not used by vg-cell/1; remove it";
 const NO_ROLE: &str = "it has no role, so it is not used by vg-cell/1; remove it";
+const CARRIES_NOTHING: &str =
+    "no camera, laser or table hangs on it, so it is not used by vg-cell/1; remove it";
 
 /// Collects problems, so that one reading of a file shows them all.
 #[derive(Default)]
@@ -280,6 +282,32 @@ fn check_items_without_role(spec: &CellSpec, issues: &mut Issues) {
     for (i, laser) in spec.scene.lasers.iter().enumerate() {
         let path = format!("scene.lasers[{i}]");
         issues.require(used.contains(&&laser.id), path, NO_ROLE);
+    }
+
+    // The table and every parent of a sensor or of the table. A sensor without a role counts,
+    // because it has its own problem above.
+    let scene = &spec.scene;
+    let mut carries: Vec<&str> = Vec::new();
+    let sensors = scene
+        .mounted()
+        .filter(|m| !matches!(m.kind, "frames" | "rigs"));
+    let ends = sensors
+        .map(|m| m.parent.as_str())
+        .chain([roles.table.as_str()]);
+    for end in ends {
+        let mut next = Some(end);
+        while let Some(item) = scene.mounted().find(|m| Some(m.id) == next) {
+            if carries.contains(&item.id) {
+                break;
+            }
+            carries.push(item.id);
+            next = Some(item.parent.as_str());
+        }
+    }
+    for item in scene.mounted() {
+        let path = format!("scene.{}[{}]", item.kind, item.index);
+        let used = !matches!(item.kind, "frames" | "rigs") || carries.contains(&item.id);
+        issues.require(used, path, CARRIES_NOTHING);
     }
 }
 
@@ -528,9 +556,17 @@ fn check_view(
         }
     };
     if let Err(why) = seen {
+        // `anchor` of a wrist camera depends on the home position.
+        let home = if path.starts_with("roles.wrist") {
+            ", the robot's initial_q"
+        } else {
+            ""
+        };
         let message = format!(
-            "`{}` must see the centre of the table, but {why}; is its rotation written as x, y, z, w?",
-            camera.id
+            "`{}` must see the centre of the table, but {why}; the cause can be the pose of the \
+             camera (is its rotation written as x, y, z, w?){home} or the pose of the table \
+             frame `{}`",
+            camera.id, spec.roles.table
         );
         issues.push(path, message);
     }
