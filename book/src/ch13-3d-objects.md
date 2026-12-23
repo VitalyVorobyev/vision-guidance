@@ -76,7 +76,8 @@ height.
 
 **Bring the whole part into view before the start.** With less than 75 % of the part's visible
 edges in the image the detector hardly ever starts, because the edges that are left can fit a wrong
-pose. The hold then says "the best pose does not fit clearly".
+pose. The hold then says "part of the
+piece is outside the image".
 
 **The score.** Take the edge image of the frame (gradient magnitude above a floor, thinned by
 non-maximum suppression) and split its edge pixels into four orientation bins of $45^{\circ}$
@@ -502,20 +503,20 @@ Measured follow errors at the workpiece, **tier B, one seed each** (preset seeds
 | Scenario | Motion | Follow RMS | NEES (ideal 6) |
 |---|---|---|---:|
 | `g7_dome_conveyor_wobble` | 15 mm/s, 6°/s, 4° wobble, 3 mm heave | 0.213 mm / 0.231° | 0.81 |
-| `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.580 mm / 0.493° | 7.66 |
+| `g7_snowflake_turntable_tilt` | 20°/s turntable, 8° wobble | 0.570 mm / 0.481° | 7.55 |
 | `g7_occlusion_reacquire` | 60 % of the image covered for 0.6 s | 0.527 mm / 0.286° | 1.59 |
 | `g7_dome_fast_motion` | 60 mm/s, 30°/s | 0.401 mm / 0.207° | 1.69 |
-| `g7_housing_turntable` | imported mesh, 10 mm/s, 10°/s, 4° wobble, 0.45 m | 0.208 mm / 0.198° | 0.33 |
-| `g7_clutter_proposals` | cluttered table, simulated labelled proposal | 0.58 mm / 0.16° | 1.05 |
+| `g7_housing_turntable` | imported mesh, 10 mm/s, 10°/s, 4° wobble, 0.45 m | 0.206 mm / 0.199° | 0.33 |
+| `g7_clutter_proposals` | cluttered table, simulated labelled proposal | 0.55 mm / 0.17° | 1.04 |
 | `g7_clutter_learned` | cluttered table, frozen SAM 2.1 + DINOv3 proposal | 0.75 mm / 0.22° | 1.58 |
-| `g7_clutter_classical` | cluttered table, classical search only | 173.6 mm / 35.8° (the wrong part) | — |
+| `g7_clutter_classical` | cluttered table, classical search only | no start: two equal parts | — |
 
 In the occlusion preset the occluder hides the part for 18 lost frames; the controller
 coasts at most 0.62 s, the part is re-acquired on the first clear frame, and no false
-lock occurs. The classical clutter preset **fails its gate on purpose**: in this seed
-the search picks the brighter twin and the robot follows the wrong part with a
-confident pose. It is kept as a negative result, like the calibration-mismatch case of
-chapter 5. Other seeds of that preset are ambiguous and hold at the survey pose. Each
+lock occurs. The classical clutter preset **fails its gate on purpose**: the
+search finds the target and its brighter twin, refuses to choose, and the robot holds at
+the survey pose and stops after 1 s. It is kept as a negative result, like the
+calibration-mismatch case of chapter 5. Each
 row is a single seed, an illustration of a mechanism, not a statistic.
 
 **With the errors of a real robot.** These presets have no latency, servo lag or
@@ -704,8 +705,8 @@ labelled **Detect · Track · Follow** names the phase and its evidence. What to
 - **`g7_housing_turntable`.** A part imported from a mesh: its smooth outline is an
   occluding contour that moves over the surface as it turns.
 - **`g7_clutter_classical`, `g7_clutter_proposals`, `g7_clutter_learned`.** Run the
-  classical one and its `Understand` cell and the verdict chip say `wrong part` (this
-  seed); the proposals one says `right part`; the learned one shows the proposal
+  classical one: its `Understand` cell says `two equal parts`, and the robot does not
+  move; the proposals one says `right part`; the learned one shows the proposal
   outlines with their labels, the model, its version and its licence, and the measured
   proposer time. The wrist survey frame is held until the result arrives plus 1 s. The
   verdict chip uses truth for scoring only.
@@ -795,9 +796,9 @@ workpiece identity, mesh-derived models, model tolerance and weak yaw),
    the learned preset's lock-on. Which assumption of the filter does a 1.7 s old
    measurement stretch?
 8. Run `vg-cli run g7_clutter_classical --seed 776` and read the log's `scene` record.
-   Which hypothesis won, how many were tried, and how many misses separate the
-   runner-up? Which stage would have to change to avoid the wrong part: the search,
-   the verifier or the identity check?
+   Which hypotheses are listed, how many were tried, and why was none accepted? Which
+   stage would have to change to start on the right part: the search, the verifier or
+   the identity check?
 9. Using (13.6), compute the position error a 0.02° camera rotation causes at 0.85 m and
    at 0.32 m. Why does the static camera need the calibration term in its reported
    covariance while the G7 wrist camera, re-observing the part at 0.32 m, mostly does
