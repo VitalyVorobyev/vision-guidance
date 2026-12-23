@@ -74,7 +74,7 @@ Memory 1.2 frames (gain 0.83). Position (3 values) / 6 values, at the scored ste
 - The tracker covariance is that of today's runs, moved to the object origin: 0.25 mm and 0.10 to 0.12°, close to its floor.
 - The 6-value NEES stays below 6 because the floors are wider than the tracker's real error. For the same reason N4, N5 and N9 have only an upper limit for it.
 - **N5 needs 120 scenes.** Its 6-value NEES is expected at 5.4, close to the limit of 7. With 60 scenes a right implementation fails in 5 % of the studies, with 120 in 0.1 %.
-- **N2 has the lower limit too.** A right implementation stays above it in at least 99.5 % of the studies, and "calibration added twice" fails it where N1 often passes it (4 % against 40 to 54 %).
+- **N2 has the lower limit too.** A right implementation stays above it in at least 99 % of the studies, and "calibration added twice" fails it where N1 often passes it (4 % against 40 to 54 %).
 
 **Static camera (N6).** The camera is 0.85 m away and its declared pose error is 0.3 mm and 0.02° per axis:
 
