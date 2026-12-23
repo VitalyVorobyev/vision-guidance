@@ -8,8 +8,10 @@ use clap::Args;
 use vg_control::GuidanceLawKind;
 use vg_core::{WorkpieceLibrary, WorkpieceRef};
 use vg_eval::{
-    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach, run_scenario_with,
+    RunOptions, ScenarioConfig, ScenarioId, ScenarioOverrides, run_pose_reach_with,
+    run_scenario_with,
 };
+use vg_sim::Cell;
 
 use crate::args::{
     ControllerArg, StereoArg, Switch, parse_law, parse_scenario, parse_tilt_deg, parse_workpiece,
@@ -24,6 +26,9 @@ pub struct RunArgs {
     /// Run an explicit ScenarioConfig JSON file exported from the Studio Editor or `export-config`.
     #[arg(long)]
     pub config: Option<PathBuf>,
+    /// Cell file (`vg-cell/1`) to run the scenario in (default: the built-in cell).
+    #[arg(long)]
+    pub cell: Option<PathBuf>,
     /// Override deterministic RNG seed.
     #[arg(long)]
     pub seed: Option<u64>,
@@ -62,6 +67,10 @@ pub struct RunArgs {
 }
 
 pub fn run(args: RunArgs) -> Result<()> {
+    let cell = match &args.cell {
+        Some(path) => Cell::load(path)?,
+        None => Cell::built_in().clone(),
+    };
     let mut cfg = if let Some(path) = &args.config {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config `{}`", path.display()))?;
@@ -97,13 +106,13 @@ pub fn run(args: RunArgs) -> Result<()> {
     .apply(&mut cfg)?;
     let workpieces = WorkpieceLibrary::from_dir_or_env(args.workpiece_dir);
     let log = if pose_reach {
-        let outcome = run_pose_reach(&cfg)?;
+        let outcome = run_pose_reach_with(&cell, &cfg, RunOptions::default())?;
         print_summary(&outcome.log);
         print_pose_reach(&outcome.report);
         outcome.log
     } else {
         let log = run_scenario_with(
-            vg_sim::Cell::built_in(),
+            &cell,
             &cfg,
             RunOptions::default().with_workpieces(&workpieces),
         )?;
