@@ -678,6 +678,8 @@ function GoalCard({ run }: { run: RunResponse }) {
   const { laser } = familyFlags(runFamily(run));
   const ok = pose ? pose.metrics.success : run.object_follow ? run.object_follow.failure_reasons.length === 0 && sum.success : sum.success;
   const gates = gatesOf(run);
+  // A stereo run that had to stop, and did so on its way to the height, passes without one.
+  const heightJudged = !(gates.finalStandoffMm != null && sum.height_approach_s == null && sum.success);
   const lastStep = run.log.steps[run.log.steps.length - 1];
 
   const goalTip = [
@@ -745,7 +747,7 @@ function GoalCard({ run }: { run: RunResponse }) {
                     measured={sum.standoff_rms_mm}
                     limit={gates.standoffRmsMm}
                     unit="mm"
-                    pass={within(sum.standoff_rms_mm, gates.standoffRmsMm)}
+                    pass={heightJudged ? within(sum.standoff_rms_mm, gates.standoffRmsMm) : null}
                   />
                 )}
                 {gates.finalStandoffMm != null && (
@@ -754,11 +756,22 @@ function GoalCard({ run }: { run: RunResponse }) {
                     measured={sum.final_standoff_mm}
                     limit={gates.finalStandoffMm}
                     unit="mm"
-                    pass={within(
-                      sum.final_standoff_mm != null ? Math.abs(sum.final_standoff_mm) : undefined,
-                      gates.finalStandoffMm,
-                    )}
+                    pass={
+                      heightJudged
+                        ? within(
+                            sum.final_standoff_mm != null ? Math.abs(sum.final_standoff_mm) : undefined,
+                            gates.finalStandoffMm,
+                          )
+                        : null
+                    }
                   />
+                )}
+                {!heightJudged && (
+                  <tr>
+                    <td colSpan={4} className="py-0.5 text-fg-muted">
+                      The run stopped as intended before the tool was at height, so the height is not judged.
+                    </td>
+                  </tr>
                 )}
                 {sum.height_approach_mm != null && sum.height_approach_s != null && (
                   <tr>

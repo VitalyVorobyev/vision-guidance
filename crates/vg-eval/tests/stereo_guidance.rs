@@ -246,6 +246,28 @@ fn g2_a_raised_part_passes_once_the_tool_is_at_height() {
     assert!(!s.success);
 }
 
+/// The view is blocked before the tool can be at the height of a raised part. The task of this run
+/// is to stop, and it does.
+#[test]
+fn g2_a_run_that_has_to_stop_needs_no_height_it_cannot_reach() {
+    for (elevation_mm, at_height) in [(0.0, true), (10.0, false)] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::E4OcclusionHoldStop);
+        cfg.stereo_rig = StereoRigMode::WristStereo;
+        cfg.part_elevation_mm = elevation_mm;
+        let s = run_scenario(&cfg).expect("blocked view").summary;
+        assert!(s.success, "{elevation_mm} mm: {:?}", s.failure_reasons);
+        assert_eq!(
+            s.height_approach_s.is_some(),
+            at_height,
+            "{elevation_mm} mm"
+        );
+        // The same run with another task: the stop is a failure.
+        cfg.gate.expect_stopped = false;
+        let s = run_scenario(&cfg).expect("blocked view").summary;
+        assert!(!s.success, "{elevation_mm} mm");
+    }
+}
+
 /// Without a limit of the cross-track error the height still has one.
 #[test]
 fn g2_a_gate_without_a_cross_track_limit_keeps_the_height_limit() {
