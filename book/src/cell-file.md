@@ -18,6 +18,7 @@ The button *Cell* in the header lists the cells of one folder. A run, a live run
 - The link meshes are not part of the hash, because they change only the picture. A robot without meshes is drawn as a simplified arm, and so is one with a mesh that the server does not pass on. A mesh must be a glTF binary file (`.glb`) of at most 64 MB and at most 30 million numbers (vertices, normals, indices and so on). It must not have a field `uri`, not even one with the data inside.
 - A URDF has at most 256 links and 10,000 elements, and 64 elements inside each other.
 - A run, a comparison or a study ends in the server when you close the page or start a newer one in its place. The server finishes the step that it computes, which can take some seconds with the static camera.
+- A run that can need more than 4 GB for its camera images and pixel rays is refused before it starts. The message names the size and what to reduce: the duration, the image rate, the resolution of the cameras or, for part following, `object_follow.eih_scale`.
 - After a reload the page is in the built-in cell again.
 - Large images need memory: one run took 1.0 GB with images of 3200 × 2400 pixels and 1.65 GB with 4096 × 3072 (measured). The server computes at most two runs at the same time, keeps up to six more waiting and refuses others with a message. A comparison or a Monte Carlo study counts as one run, but a Monte Carlo study uses all processor cores. Live runs have their own limit of two.
 

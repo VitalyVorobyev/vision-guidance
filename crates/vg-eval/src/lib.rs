@@ -9,6 +9,7 @@ pub mod hybrid_eval;
 pub mod image_runner;
 pub mod install;
 pub mod laser_runner;
+mod memory;
 pub mod metrics;
 pub mod object_follow;
 pub mod object_scene;
@@ -40,6 +41,7 @@ pub use install::{InstallRoot, install_root, resolve_prior_path};
 pub use laser_runner::{
     E5RunDiagnostics, run_laser_scenario, run_laser_scenario_with, surface_for_scenario,
 };
+pub use memory::{RunMemory, run_memory};
 pub use metrics::{
     ComparisonReport, SweepPoint, compare_logs, summarize_run, wilson_interval_95,
     wilson_lower_95_one_sided,

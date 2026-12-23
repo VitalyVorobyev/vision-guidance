@@ -300,6 +300,19 @@ impl RayCache {
                 .sum::<usize>()
     }
 
+    /// What [`Self::heap_bytes`] is at most for a camera of this resolution, with one set of
+    /// `supersample` × `supersample` sub-pixel rays or none.
+    #[must_use]
+    pub fn max_heap_bytes(resolution: [u32; 2], supersample: Option<usize>) -> u64 {
+        let sub = supersample.map_or(0, |n| {
+            let n = n.clamp(1, MAX_SUPERSAMPLE) as u64;
+            let tiles = resolution.map(|r| r.div_ceil(SUBPIXEL_TILE_PX as u32));
+            pixels(resolution) * n * n * size_of::<[f64; 2]>() as u64
+                + pixels(tiles) * size_of::<[f64; 4]>() as u64
+        });
+        pixels(resolution) * size_of::<[f64; 3]>() as u64 + sub
+    }
+
     /// Image width in pixels.
     #[must_use]
     pub const fn width(&self) -> usize {

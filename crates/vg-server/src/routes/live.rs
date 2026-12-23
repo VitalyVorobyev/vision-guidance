@@ -83,7 +83,7 @@ pub(crate) async fn start_live_handler(
         LiveRequest::Run(r) => (build_config_from_request(&r)?, r.cell),
     };
     let cell = state.cell(cell).await?;
-    check_config(&state, &cfg)?;
+    check_config(&state, &cell.cell, &cfg)?;
     if cfg.pose_reach.is_some() {
         return Err(ApiError::bad_request(
             "live mode does not support pose-reach (G1) scenarios: their scene needs the seeded \

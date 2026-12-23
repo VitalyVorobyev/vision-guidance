@@ -12,7 +12,7 @@ use vg_core::{
 use vg_eval::{
     CancelFlag, CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
-    run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
+    run_memory, run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{Cell, CellFolder, PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -22,7 +22,7 @@ use crate::error::ApiError;
 use crate::guard::{JobGate, LOOPBACK_HOSTS, check_config_files};
 use crate::scene::to_run_response;
 use crate::wire::{FrameSource, RunResponse};
-use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS};
+use crate::{MAX_CACHED_RUN_BYTES, MAX_CACHED_RUNS, MAX_RUN_BYTES};
 
 /// `dir` in the unpacked release or the source checkout.
 fn installed(dir: &str) -> Arc<PathBuf> {
@@ -548,9 +548,14 @@ pub(crate) fn build_cached_run(
     })
 }
 
-/// Reject a configuration that names a file the server does not open for a client, or a
-/// workpiece it cannot resolve: a configuration error (400), not a failed run.
-pub(crate) fn check_config(state: &AppState, cfg: &ScenarioConfig) -> Result<(), ApiError> {
+/// Reject a configuration that names a file the server does not open for a client or a
+/// workpiece it cannot resolve, or whose run in `cell` needs too much memory: a configuration
+/// error (400), not a failed run.
+pub(crate) fn check_config(
+    state: &AppState,
+    cell: &Cell,
+    cfg: &ScenarioConfig,
+) -> Result<(), ApiError> {
     check_config_files(cfg)?;
     if let Some(spec) = &cfg.object_follow {
         state
@@ -558,7 +563,31 @@ pub(crate) fn check_config(state: &AppState, cfg: &ScenarioConfig) -> Result<(),
             .model(&spec.asset)
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
     }
-    Ok(())
+    check_memory(cell, cfg)
+}
+
+fn check_memory(cell: &Cell, cfg: &ScenarioConfig) -> Result<(), ApiError> {
+    let needed = run_memory(cell, cfg).map_err(|e| ApiError::from_run(&e))?;
+    if needed.total() <= MAX_RUN_BYTES {
+        return Ok(());
+    }
+    let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+    // Rounded up, so that a refused run never seems to be as large as the limit.
+    let total = (gb(needed.total()) * 10.0).ceil() / 10.0;
+    let scale = cfg.object_follow.as_ref();
+    let scale = scale.map_or_else(String::new, |f| {
+        format!(", object_follow.eih_scale (now {})", f.eih_scale)
+    });
+    Err(ApiError::bad_request(format!(
+        "this run can need {total:.1} GB of memory for camera images ({:.1} GB) and pixel rays \
+         ({:.1} GB); at most {:.1} GB are allowed. Reduce duration_s (now {}), timing.camera_fps \
+         (now {}){scale} or the resolution of the cameras in the cell file",
+        gb(needed.images),
+        gb(needed.rays),
+        gb(MAX_RUN_BYTES),
+        cfg.duration_s,
+        cfg.timing.camera_fps,
+    )))
 }
 
 /// [`run_and_cache`] for a request: `cancel` stops it when the client has gone away.
@@ -580,7 +609,7 @@ pub(crate) fn run_and_cache(
     cfg: ScenarioConfig,
     step_sink: &mut dyn StepSink,
 ) -> Result<(String, Arc<CachedRun>), RunFailure> {
-    check_config(state, &cfg).map_err(RunFailure::Api)?;
+    check_config(state, cell, &cfg).map_err(RunFailure::Api)?;
     let workpieces = Arc::clone(&state.workpieces);
     // Passive sink: records the exact eye-in-hand images the tracker processes.
     let mut eih_frames: Vec<CapturedEihFrame> = Vec::new();

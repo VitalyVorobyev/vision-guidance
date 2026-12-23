@@ -77,6 +77,16 @@ pub const MAX_CACHED_RUNS: usize = 8;
 /// images have been looked at.
 pub const MAX_CACHED_RUN_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
+/// Largest [`vg_eval::RunMemory`] of a run that is started (bytes). A default run of part
+/// following in a cell with a wrist camera of 1920 x 1200 pixels needs 3.4 GB.
+///
+/// The worst case of all places together is about 22 GB: [`MAX_CONCURRENT_JOBS`] runs and two
+/// live runs of this size, a kept run of this size (the last one stays, whatever
+/// [`MAX_CACHED_RUN_BYTES`] says), and the rays of two previews with the largest cameras that a
+/// cell can have (1.2 GB each). To this come the working memory and the logs, which the bound
+/// leaves out.
+pub const MAX_RUN_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 /// Largest number of Monte Carlo trials per law variant on a tier A pose-reach scenario.
 pub const MAX_MC_TRIALS_TIER_A: usize = 500;
 
