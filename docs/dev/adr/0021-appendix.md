@@ -31,60 +31,76 @@ The simulator's `CalibrationMismatch` takes the hand-eye offset along the assume
 
 All pose rows were checked against a numeric derivative of the full chain, with a rotated hand-eye and an off-axis part. The largest difference was 1.3e-10. The intrinsics row agrees with a refit of the pose within 0.5 % for a change of 2 px.
 
-## Why NEES is 17 to 19
+## Why NEES is 23 to 26
 
-Dome, 0.32 m, lateral / depth, one sigma:
+Values at the [scored step](0021-constant-calibration-error.md#checks): the frame is 0 ms old with ideal timing, 30 (62 %) or 40 ms with latency. Dome, camera 0.34 m from the object origin, lateral / depth, one sigma:
 
-- One measurement: floor 0.25 mm, lever 0.1° · 320 mm = 0.56 mm (lateral only, `F35`), extra 0.3 mm. Together 0.68 / 0.39 mm.
-- The filter gain is 0.62 / 0.71, so averaging leaves 0.53 / 0.33 mm. Prediction over 48 ms (latency and frame age) widens it to 1.04 / 0.79 mm.
+- One measurement: floor 0.25 mm, lever 0.1° · 340 mm = 0.60 mm (lateral only, `F35`), the edge fit's own covariance, extra 0.3 mm. Together 0.84 / 0.41 mm.
+- The filter leaves 0.62 / 0.33 mm at the capture. Prediction widens it to 0.92 / 0.58 mm after 30 ms and 1.04 / 0.69 mm after 40 ms.
 - Actual DS8 error: 2.1 mm hand-eye, 0.35 mm from its rotation, 0.7 and 0.54 mm from the joints. Together 2.30 / 2.21 mm.
-- 2 · (2.30 / 1.04)² + (2.21 / 0.79)² ≈ 18.
+- 2 · (2.30 / 0.92)² + (2.21 / 0.58)² ≈ 27 after 30 ms, 20 after 40 ms, together 24. Rotation adds about 2.
 
-The same with full 6×6 matrices and the Jacobian of the UR5e. KUKA and DS8 use the same draws, scaled.
+**Prediction against measurement.** The expected value uses the covariance the runs report, the geometry of the 20 scenes and the **declared sizes** of the errors, not their drawn values. The rest of the error comes from the same scenes without robot errors. Nothing is fitted.
 
-| NEES expected (95 % range of a 20-seed mean) / measured | Dome | Housing |
+| Mean NEES expected (95 % range of a 20-seed mean) / measured | Dome | Housing |
 |---|---:|---:|
-| KUKA, ideal timing | 6.0 (4.1–8.3) / 6.7 | 4.5 (3.0–6.3) / 5.7 |
-| DS8, ideal timing | 58 (39–82) / 56.3 | 47 (31–68) / 48.9 |
-| KUKA, latency and lag | 2.1 (1.4–2.8) / 2.3 | 1.6 (1.1–2.2) / 2.0 |
-| DS8, latency and lag | 20 (13–28) / 19.3 | 17 (11–24) / 17.2 |
+| KUKA, ideal timing | 8.7 (6.0–12.1) / 9.6 | 7.6 (5.0–10.8) / 8.1 |
+| DS8, ideal timing | 82 (53–117) / 80.0 | 73 (46–107) / 69.1 |
+| KUKA, latency and lag | 2.8 (1.9–3.8) / 3.1 | 2.5 (1.7–3.5) / 2.8 |
+| DS8, latency and lag | 27 (18–38) / 26.3 | 24 (16–35) / 23.3 |
 
-One unfiltered measurement would give about 55 for DS8.
+All eight are inside. That is weak evidence, because the ranges are wide and the cells are not independent: both arms, both timings and both parts use the same random draws.
 
-- **Frame age.** NEES falls while a frame ages, because prediction widens the covariance: from 90 to 32 between 0 and 30 ms after a capture (DS8, dome, ideal timing). A mean over a run mixes these ages.
+**Is anything else in the error?** This is a decomposition, not a second confirmation of the prediction: it uses the errors that were drawn. The simulator knows the true and the assumed camera pose at each capture, and so the error that a perfect measurement would have. Without it, the scored NEES is 0.90 (dome) and 0.32 (housing) with ideal timing, as in the runs without robot errors (0.89 and 0.32). These two parts have no further bias or lag that matters here. The linear error model with the drawn values reproduces the eight means within 4 %. KUKA lies above its expected values because the 120 joint errors drawn for the 20 scenes have a mean square of 1.30 instead of 1, and joints matter more for KUKA.
+
+**An earlier comparison** agreed as well (expected 17 to 20, measured 17.2 and 19.3 for DS8 with latency), but both sides were means over all control steps. It confirms nothing about the scored steps. Its model also took only the floor as tracker covariance and left out the edge fit.
+
+- **Frame age.** The scored value falls while a frame ages, because prediction widens the covariance: for DS8 on the dome from 80 at the capture to 26 after 30 to 40 ms.
 - **Averaging.** How far the covariance shrinks depends on the filter's process noise, not on whether the part moves. With low process noise, as for the static camera, it shrinks with the memory, and averaging becomes the main cause.
-- **`F35`.** At 0.32 m the camera-origin form triples the lateral variance and hides part of the bias. Fixing it without decision 2 would raise the reported NEES.
+- **`F35`.** At 0.32 m the camera-origin form makes the lateral variance more than four times as large and hides part of the bias. Fixing it without decision 2 would raise the reported NEES.
 
 ## Expected after step 4
 
-Memory 1.3 frames (gain 0.79). Position (3 values) / 6 values:
+Memory 1.2 frames (gain 0.83). Position (3 values) / 6 values, at the scored step:
 
 | | Dome | Housing |
 |---|---:|---:|
-| KUKA, ideal timing | 2.5 / 3.9 | 2.5 / 3.0 |
-| DS8, ideal timing | 2.9 / 4.8 | 2.9 / 4.2 |
-| KUKA, latency and lag | 1.6 / 1.9 | 1.6 / 1.7 |
-| DS8, latency and lag | 2.8 / 3.3 | 2.8 / 3.1 |
+| KUKA, ideal timing | 2.8 / 4.9 | 2.8 / 3.6 |
+| DS8, ideal timing | 3.0 / 5.6 | 3.0 / 4.7 |
+| KUKA, latency and lag | 2.0 / 2.5 | 2.1 / 2.2 |
+| DS8, latency and lag | 2.9 / 3.7 | 2.9 / 3.4 |
+| Without the drawn error, on `Σ_filter` (N9) | 0.40 / 2.4 | 0.47 / 0.8 |
 
-The 6-value NEES stays below 6 because the floors are wider than the tracker's real error. For the same reason N4 and N5 have only an upper limit for it.
+- The tracker covariance is that of today's runs, moved to the object origin: 0.25 mm and 0.10 to 0.12°, close to its floor.
+- The 6-value NEES stays below 6 because the floors are wider than the tracker's real error. For the same reason N4, N5 and N9 have only an upper limit for it.
+- **N5 needs 120 scenes.** Its 6-value NEES is expected at 5.4, close to the limit of 7. With 60 scenes a right implementation fails in 5 % of the studies, with 120 in 0.1 %.
+- **N2 has the lower limit too.** A right implementation stays above it in at least 99.5 % of the studies, and "calibration added twice" fails it where N1 often passes it (4 % against 40 to 54 %).
+
+**Static camera (N6).** The camera is 0.85 m away and its declared pose error is 0.3 mm and 0.02° per axis:
+
+- Constant part per axis: lateral √(0.3² + 0.30²) = 0.42 mm, depth 0.30 mm. Filter: 0.09 mm per axis (from the pilot's filter NEES and position error).
+- Expected from the constant part: 2 · 0.42² / (0.42² + 0.09²) + 0.30² / (0.30² + 0.09²) = 2.8. The tracker's own error adds 0.42, measured in 50 runs without a calibration error. Together **3.2**.
+- The 95 % range of a 50-run mean is 2.6 to 4.0. The [published study](../results/static-camera.md) measured 2.91.
+- The pilot's 4.3 is a mean of 3 runs, for which the range is 1.0 to 6.9; 21 % of such means are higher. Its first run drew a shift of −0.79 mm along one axis, 2.6 sigma, and scores 5.9. From the drawn errors and without correlation to the tracker's error, the three runs should give 5.9, 4.0 and 3.3; measured are 5.9, 3.2 and 3.8.
+- A right implementation passes in 99.1 % of the studies.
 
 ## Expected of the baseline
 
-The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of 60-seed studies that pass:
+The old filter reports no calibration covariance, so N1, N2, N4 and N5 score the covariance of the filter alone. Same linear model, position / 6 values. The last column is the simulated share of studies that pass:
 
 | | Expected | Passes |
 |---|---:|---:|
-| N1 KUKA, dome | 5.1 / 6.0 | 5 % |
-| N1 KUKA, housing | 3.9 / 4.5 | 66 % |
-| N1 DS8, dome | 54 / 58 | 0 % |
-| N1 DS8, housing | 44 / 47 | 0 % |
-| N2 KUKA, dome and housing | 1.8 / 2.1 and 1.5 / 1.6 | 100 % |
-| N2 DS8, dome and housing | 19 / 20 and 16 / 17 | 0 % |
-| N4 | 19 / 30 | 0 % |
-| N5 | 3.4 / 8.3 | position 91 %, 6 values 0 % |
+| N1 KUKA, dome and housing | 7.0 / 8.7 and 6.5 / 7.5 | 0 % |
+| N1 DS8, dome and housing | 74 / 82 and 67 / 73 | 0 % |
+| N2 KUKA, dome and housing | 2.4 / 2.8 and 2.3 / 2.6 | 100 % |
+| N2 DS8, dome and housing | 25 / 27 and 23 / 24 | 0 % |
+| N4 | 26 / 46 | 0 % |
+| N5 | 4.8 / 13 | position 10 %, 6 values 0 % |
+| N9, dome and housing | 0.17 / 0.82 and 0.22 / 0.33 | 100 % |
 
 - N3, and N5 with single sigmas, change the calibration part only. They have no value here.
 - N6 already scores filter plus calibration covariance, and is expected to pass.
+- The pilot (3 runs per cell) is inside the 95 % range of a 3-run mean in every cell.
 
 ## Memory of the filter
 
