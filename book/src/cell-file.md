@@ -4,7 +4,7 @@ A cell file describes a robot cell as the guidance system knows it: the robot, t
 
 The file holds the values that the system is *told*. How the real cell deviates from them belongs to the scenario, never to the cell file.
 
-A Rust program loads a file with `vg_sim::Cell::load` and simulates it with `vg_sim::Workcell::from_cell`. The Studio and the command line use the built-in cell.
+`cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. A Rust program loads a file with `vg_sim::Cell::load` and simulates it with `vg_sim::Workcell::from_cell`. The Studio and the scenarios use the built-in cell.
 
 ## Rules
 
@@ -28,7 +28,9 @@ A Rust program loads a file with `vg_sim::Cell::load` and simulates it with `vg_
 
 ## Scene
 
-The world frame is the base of the robot. Items may hang on frames and rigs, but not on a camera or a laser. Other kinds of `etendue` items (`lights`, `ambient`, `targets`, `parts`, `enclosures`), a rig's `layout`, a camera's `optics` and a robot's `reflectance` are not used and therefore refused, and so are cameras and lasers without a role.
+The world frame is the base of the robot. Items may hang on frames and rigs, but not on a camera or a laser. Other kinds of `etendue` items (`lights`, `ambient`, `targets`, `parts`, `enclosures`), a rig's `layout`, a camera's `optics` and a robot's `reflectance` are not used and therefore refused, and so are cameras and lasers without a role, and frames and rigs that carry no camera, laser or table.
+
+The robot is described by two files: a `robot.json` (the manifest) and the URDF that it names, found relative to it. The [robots of `etendue`](https://github.com/VitalyVorobyev/etendue/tree/main/assets/robots) are examples: UR5e, ABB IRB 1200 and igus ReBeL. For another robot, take the URDF from its manufacturer and write a `robot.json` like these.
 
 | Field | Unit | Meaning | Allowed |
 |---|---|---|---|
@@ -60,9 +62,9 @@ The world frame is the base of the robot. Items may hang on frames and rigs, but
 | `scene.cameras[].params.distortion.k3` | | Radial coefficient | -100 to 100 |
 | `scene.cameras[].params.distortion.p1` | | Tangential coefficient | -100 to 100 |
 | `scene.cameras[].params.distortion.p2` | | Tangential coefficient | -100 to 100 |
-| `scene.cameras[].params.distortion.iters` | | Most steps when a pixel is undistorted; 0 means 20 | 0 to 100 |
+| `scene.cameras[].params.distortion.iters` | | Most steps when a pixel is undistorted; 0 means 20. The simulator, stereo and most control laws use it. The edge trackers of a single camera use `vision-metrology`, which has a fixed number of steps | 0 to 100 |
 | `scene.cameras[].params.sensor.type` | | Sensor tilt | `"identity"` (none) |
-| `scene.lasers[].id` | | Name of the laser. A laser in the scene is only drawn; guidance uses `laser_plane` | |
+| `scene.lasers[].id` | | Name of the laser. Nothing draws or reads a laser in the scene yet; guidance uses `laser_plane` | |
 | `scene.lasers[].parent` | | What it is fixed to | as for a frame |
 | `scene.lasers[].parent_se3_self` | m | Pose in its parent. The light sheet is the laser's own plane `x = 0` | within 0.05 deg and 0.1 mm of `laser_plane` |
 | `scene.lasers[].fan_half_angle` | rad | Half the opening angle of the sheet | between 0 and π/2 |
@@ -87,7 +89,7 @@ The roles say what guidance uses each item for. A role that is absent means that
 | `roles.wrist_stereo.right` | Right camera of that pair | on the `+X` side of the left one |
 | `roles.external_stereo.left` | Left camera of the fixed pair (optional) | fixed to the world |
 | `roles.external_stereo.right` | Right camera of that pair | on the `+X` side of the left one |
-| `roles.laser` | The laser that is drawn for `laser_plane` (optional) | fixed to the robot's tool link |
+| `roles.laser` | The laser of `laser_plane` (optional). The simulator refuses it until something draws it | fixed to the robot's tool link |
 
 ## Laser plane
 
@@ -105,6 +107,10 @@ The offset is positive, so the normal points from the sheet towards the camera. 
 ## Uncertainty
 
 Every number is one standard deviation between 0 and 100. There is one block for each calibrated item: `robot` and `table` always, the others exactly when the cell has the item. A block may be `null`, which means that the uncertainty is not known. It is never replaced by a number.
+
+`joint_noise_sigma_deg` is not the repeatability of a data sheet: that (ISO 9283) is a distance at the flange in mm, a different quantity.
+
+For a stereo pair the file states only the baseline and the vergence. How well the pair's pose on its mount and the lenses of its cameras are known cannot be stated yet, and counts as not known.
 
 | Field | Unit | Meaning |
 |---|---|---|
@@ -162,8 +168,10 @@ Light, tabletop and floor, for the rendered images. The part's material and the 
 A file can be valid and still describe a cell that the simulator cannot run. It then says which field is the reason:
 
 - It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
+- It cannot use a laser in the scene (`scene.lasers`, `roles.laser`). Without them the laser plane alone is enough.
+- It runs only the robot `ur5e` so far. Another robot is valid in the file and follows later.
 - It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
-- These values must be those of the built-in cell: the robot and its id, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
+- These values must be those of the built-in cell: the id of the robot, `initial_q`, `arm_capsules`, `pedestal_size_m`, the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
 
 The limits on sizes and image resolutions bound the memory of a run: at most 256 MB for the texture of the tabletop and 4 GB for the camera rays, or 1.3 GB with the usual 2 × 2 samples per pixel.
