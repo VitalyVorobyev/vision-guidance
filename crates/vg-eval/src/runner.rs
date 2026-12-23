@@ -58,41 +58,69 @@ fn setpoint_target_points_m() -> Vec<[f64; 3]> {
     ]
 }
 
-fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> Result<Vec<f64>> {
-    solve_camera_ik(
-        cell,
-        desired_world_se3_cam,
-        &cell
-            .true_calibration()
-            .inner()
-            .eye_in_hand
-            .parent_se3_camera,
-        cell.home_q(),
-        "failed to solve initial IK pose for scenario",
+/// Pose at `height_m` above the part that points straight down at it.
+fn straight_down(height_m: f64) -> Isometry3<f64> {
+    Isometry3::from_parts(
+        Translation3::new(0.0, 0.0, height_m),
+        UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
     )
 }
 
-/// Pose of the wrist camera in the part at the goal of a planar run: straight above the target of
-/// a set point, or where it is when the point that a contour run guides is above the edge.
-fn object_se3_cam_goal(cell: &Workcell, cfg: &ScenarioConfig) -> Isometry3<f64> {
-    let straight_down = |height_m: f64| {
-        Isometry3::from_parts(
-            Translation3::new(0.0, 0.0, height_m),
-            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI),
-        )
+/// Pose of the wrist camera in the part at the goal of a planar run without a tool: straight above
+/// the target of a set point or above the edge.
+fn object_se3_cam_goal(cfg: &ScenarioConfig) -> Isometry3<f64> {
+    straight_down(if cfg.controller.guidance_law().is_some() {
+        cfg.set_point_height_m()
+    } else {
+        cfg.contour_standoff_m()
+    })
+}
+
+/// Joints at which a planar run starts. `object_on` gives the pose of the part for a pose of the
+/// table.
+///
+/// With a tool, the tip starts where the robot program has the edge: it knows the declared table
+/// and the declared tool. Without one, the true wrist camera starts at its goal.
+fn initial_q(
+    cell: &Workcell,
+    cfg: &ScenarioConfig,
+    object_on: impl Fn(&Isometry3<f64>) -> Isometry3<f64>,
+) -> Result<Vec<f64>> {
+    let offset = Isometry3::from_parts(
+        Translation3::new(
+            mm_to_m(cfg.initial_offset_mm_deg[0]),
+            mm_to_m(cfg.initial_offset_mm_deg[1]),
+            mm_to_m(cfg.initial_offset_mm_deg[2]),
+        ),
+        UnitQuaternion::from_axis_angle(
+            &Vector3::z_axis(),
+            cfg.initial_offset_mm_deg[3].to_radians(),
+        ),
+    );
+    let [assumed, truth] = [
+        cell.assumed_calibration().inner(),
+        cell.true_calibration().inner(),
+    ];
+    let (start, tool0_se3_point) = match guided_point(cell.cell(), cfg) {
+        GuidedPoint::Tip {
+            tool0_se3_tip,
+            gap_m,
+        } => (
+            object_on(&assumed.world_se3_table) * offset * straight_down(gap_m),
+            tool0_se3_tip,
+        ),
+        GuidedPoint::Camera { .. } => (
+            object_on(&truth.world_se3_table) * offset * object_se3_cam_goal(cfg),
+            truth.eye_in_hand.parent_se3_camera,
+        ),
     };
-    if cfg.controller.guidance_law().is_some() {
-        return straight_down(cfg.set_point_height_m());
-    }
-    let point = guided_point(cell.cell(), cfg);
-    let goal = straight_down(point.height_m());
-    match point {
-        GuidedPoint::Camera { .. } => goal,
-        GuidedPoint::Tip { tool0_se3_tip, .. } => {
-            let assumed = cell.assumed_calibration().inner();
-            goal * tool0_se3_tip.inverse() * assumed.eye_in_hand.parent_se3_camera
-        }
-    }
+    solve_camera_ik(
+        cell,
+        &start,
+        &tool0_se3_point,
+        cell.home_q(),
+        "failed to solve initial IK pose for scenario",
+    )
 }
 
 /// Initial `t = 0` workcell scene geometry and joint configuration for preview or startup.
@@ -210,25 +238,15 @@ pub fn resolve_initial_scene(
         };
     }
 
-    let world_se3_object = true_cal.world_se3_table
-        * part_plane
-        * cfg
-            .object_motion
-            .table_se3_object(&cfg.initial_object_pose, 0.0);
-    let object_se3_cam_goal = object_se3_cam_goal(cell, cfg);
-    let initial_cam_offset = Isometry3::from_parts(
-        Translation3::new(
-            mm_to_m(cfg.initial_offset_mm_deg[0]),
-            mm_to_m(cfg.initial_offset_mm_deg[1]),
-            mm_to_m(cfg.initial_offset_mm_deg[2]),
-        ),
-        UnitQuaternion::from_axis_angle(
-            &Vector3::z_axis(),
-            cfg.initial_offset_mm_deg[3].to_radians(),
-        ),
-    );
-    let desired_cam = world_se3_object * initial_cam_offset * object_se3_cam_goal;
-    let q0 = match solve_initial_q(cell, &desired_cam) {
+    let object_on = |world_se3_table: &Isometry3<f64>| {
+        world_se3_table
+            * part_plane
+            * cfg
+                .object_motion
+                .table_se3_object(&cfg.initial_object_pose, 0.0)
+    };
+    let world_se3_object = object_on(&true_cal.world_se3_table);
+    let q0 = match initial_q(cell, cfg, object_on) {
         Ok(q) => q,
         Err(err) => {
             ik_warning = Some(format!("Start pose IK fell back to home: {err}"));
@@ -415,22 +433,9 @@ impl AnalyticalMode {
         let initial_world_se3_obj =
             cell.true_calibration().inner().world_se3_table * initial_table_se3_obj;
 
-        let object_se3_cam_goal = object_se3_cam_goal(cell, cfg);
+        let object_se3_cam_goal = object_se3_cam_goal(cfg);
 
-        let initial_cam_offset = Isometry3::from_parts(
-            Translation3::new(
-                mm_to_m(cfg.initial_offset_mm_deg[0]),
-                mm_to_m(cfg.initial_offset_mm_deg[1]),
-                mm_to_m(cfg.initial_offset_mm_deg[2]),
-            ),
-            UnitQuaternion::from_axis_angle(
-                &Vector3::z_axis(),
-                cfg.initial_offset_mm_deg[3].to_radians(),
-            ),
-        );
-        let initial_world_se3_cam =
-            initial_world_se3_obj * initial_cam_offset * object_se3_cam_goal;
-        let q0 = solve_initial_q(cell, &initial_world_se3_cam)?;
+        let q0 = initial_q(cell, cfg, |table| table * initial_table_se3_obj)?;
 
         let target_pts = setpoint_target_points_m();
         let goal_pixels = if cfg.controller.guidance_law().is_some() {
