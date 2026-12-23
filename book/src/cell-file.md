@@ -6,7 +6,7 @@ The file holds the values that the system is *told*. How the real cell deviates 
 
 `cargo run -p vg-cli -- cell my-cell.json` checks a file: it prints the first errors, or `valid` and whether the simulator can run the cell. `cargo run --release -p vg-cli -- run g1_pose_reach_nominal --cell my-cell.json` runs a scenario in it. It first says what does not fit: a value of the scenario that belongs to another cell, an uncertainty that the file states and this run does not use, and a camera of the scenario that takes the place of the cell's. Part following takes its wrist images at a multiple of the resolution that the file states (`object_follow.eih_scale`, 2 in the scenarios that come with the program), and says so too. Then it lists all values of the file that the run does not use. It names a value of a camera or a rig by its role, such as `roles.wrist_camera.resolution`, and a name stands for everything below it. The log of a run names the cell and a hash of its content. The path of a file, its layout, comments in the URDF and the way a number is written do not change the hash. `export-config <scenario> --cell my-cell.json` writes a scenario for this cell; the panel of a laser scenario is stated in the world and therefore fits one cell. A Rust program loads a file with `vg_sim::Cell::load` and gives it to a runner of `vg_eval`.
 
-**A camera that does not look along the tool.** Contour and seam following bring the *camera* to the edge, not the tool. If the camera is not on the axis of the tool link, the tool runs beside the edge by up to about that distance, depending on the direction of the edge. If the camera is tilted, the tool leans, and the score does not show it. If the camera is turned about its own axis, contour following turns the tool against the edge by that angle. The program says which of the three applies, and by how much, both for a cell file and for a run, from a tenth of the run's limits on. The scored error can be smaller than the distance, because it is measured to the nearest edge. The cell file cannot state a tool yet.
+**A camera that does not look along the tool.** Contour and seam following bring the *camera* to the edge, not the tool. If the camera is not on the axis of the tool link, the tool runs beside the edge by up to about that distance, depending on the direction of the edge. If the camera is tilted, the tool leans, and the score does not show it. If the camera is turned about its own axis, contour following turns the tool against the edge by that angle. The program says which of the three applies, and by how much, both for a cell file and for a run, from a tenth of the run's limits on. The scored error can be smaller than the distance, because it is measured to the nearest edge.
 
 ## In the Studio
 
@@ -122,6 +122,29 @@ The offset is positive, so the normal points from the sheet towards the camera. 
 | `laser_plane.normal` | | Unit normal in the wrist camera's frame | length 1 to within 1e-6 |
 | `laser_plane.offset_m` | m | Offset, the distance of the sheet from the camera's centre | more than 0, at most 10 |
 
+## Tool
+
+Optional. The tip is the point where the process happens, for a torch the end of the wire and not of the nozzle. Without a tool, contour and seam following bring the camera to the edge, see "A camera that does not look along the tool".
+
+| Field | Unit | Meaning | Allowed |
+|---|---|---|---|
+| `tools[].id` | | Name of the tool; the list has at most one. The run log repeats it | letters, digits, `_` and `-` |
+| `tools[].parent_se3_self` | m | Pose of the tip in the robot's tool link. `+Z` points out of the tool, `+X` in the direction of travel | a pose |
+
+A robot controller gives the tip in millimetres and with its own kind of angles. Divide the position by 1000. For the rotation `x, y, z, w`:
+
+- **ABB** shows a quaternion `q1, q2, q3, q4`, which starts with `w`. Write `q2, q3, q4, q1`.
+- **Universal Robots** shows a rotation vector. With its length `a` in radians and its direction `u`, write `u · sin(a/2)` and then `cos(a/2)`.
+- **Three angles** `roll, pitch, yaw` about the fixed axes x, y and z, in this order (KUKA: `C, B, A`). With `cr = cos(roll/2)`, `sr = sin(roll/2)` and so on:
+  - `x = sr·cp·cy − cr·sp·sy`
+  - `y = cr·sp·cy + sr·cp·sy`
+  - `z = cr·cp·sy − sr·sp·cy`
+  - `w = cr·cp·cy + sr·sp·sy`
+
+`vg-cli cell` prints the tool in millimetres and degrees, for comparison with the controller. The tool link of the URDF may be turned against the flange of the controller, so compare one displayed pose of the robot as well.
+
+In a cell with a tool, a contour or seam scenario needs `tool_gap_mm`, the distance from the tip to the part. The stand-off and the look-ahead then come from the tool, so a scenario that states them is refused. The start check also refuses a run whose camera does not see its point, or whose laser line is not ahead of the tip. **No controller steers the tip yet**, so contour and seam runs in a cell with a tool are refused after this check. The other tasks run and do not use the tool.
+
 ## Uncertainty
 
 Every number is one standard deviation between 0 and 100. There is one block for each calibrated item: `robot` and `table` always, the others exactly when the cell has the item. A block may be `null`, which means that the uncertainty is not known. It is never replaced by a number.
@@ -153,6 +176,8 @@ For a stereo pair the file states only the baseline and the vergence. How well t
 | `uncertainty.external_stereo.vergence_sigma_deg` | deg | Angle between the two cameras |
 | `uncertainty.laser_plane.offset_sigma_mm` | mm | Offset of the light sheet |
 | `uncertainty.laser_plane.normal_sigma_deg` | deg | Direction of its normal |
+| `uncertainty.tools.<id>.position_sigma_mm` | mm | Position of the tip on the tool link, for each axis: the residual that the controller reports |
+| `uncertainty.tools.<id>.rotation_sigma_deg` | deg | Rotation of the tip on the tool link, about each axis |
 | `uncertainty.assumed_exact` | | Names of camera parameters taken as exact although their uncertainty is not known (optional) |
 
 ## Robot arm
@@ -191,7 +216,7 @@ A file can be valid and still describe a cell that the simulator cannot run. It 
 - It needs a wrist camera and an external camera. The stereo pairs and the laser plane are optional.
 - It cannot use a laser in the scene (`scene.lasers`, `roles.laser`). Without them the laser plane alone is enough.
 - Two robots have been checked: the UR5e and, in [`assets/cells/irb1200-bench.json`](https://github.com/VitalyVorobyev/vision-guidance/blob/main/assets/cells/irb1200-bench.json), an ABB IRB 1200. The table of the ABB cell is turned by 180° about the robot's base, because joint 1 of this robot turns by only ±170°; without the turn contour and part following fail. The [results](https://github.com/VitalyVorobyev/vision-guidance/blob/main/docs/dev/results/other-robots.md) say what passes. The robot's files are not in the repository: `python3 scripts/fetch_robot.py abb_irb1200_5_90` copies them. Another robot is accepted, but no result with one has been checked.
-- It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot and the laser plane.
+- It needs numbers for the uncertainty of the table, the cameras and the stereo pairs. A `null` is accepted for the robot, the laser plane and the tool.
 - `focal_sigma_px` and `principal_sigma_px` must be the same for the wrist camera and the external camera.
 - These values must be those of the built-in cell: the position and rotation uncertainty of the external camera, and `null` for the uncertainty of the robot and of the laser plane.
 - The scenario `e5_grazing_ray_guard` has a laser plane of its own, which fits the built-in cell. It needs the `laser_plane` of that cell.

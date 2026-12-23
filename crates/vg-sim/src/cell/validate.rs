@@ -1,5 +1,6 @@
 //! The rules a cell file must satisfy. Each problem is reported with the path of its field.
 
+use etendue_core::calibration::CameraParams;
 use etendue_scene::{
     CameraSpec, FrameGraph, FrameRef, Issue, LaserSpec, ParsedFrameRef, SceneSpec,
     UNIT_QUATERNION_TOLERANCE, ValidationError,
@@ -11,7 +12,8 @@ use vg_core::CalibrationBridge;
 use crate::raster::{MAX_CELL_PIXELS, pixels};
 
 use super::{
-    CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, MANIFEST_FIELD, StereoRole, anchored_pose,
+    CELL_FORMAT, Cell, CellSpec, Checked, LightPanelSpec, MANIFEST_FIELD, StereoRole,
+    anchored_pose, tool,
 };
 
 /// Largest deviation of a laser plane normal's length from 1.
@@ -35,7 +37,7 @@ const LIGHT_SIDE_M: [f64; 2] = [0.01, 20.0];
 /// Radius of an arm capsule (m).
 const CAPSULE_RADIUS_M: [f64; 2] = [0.001, 1.0];
 /// Coordinate of any position (m). A value in millimetres is outside.
-const COORDINATE_M: [f64; 2] = [-10.0, 10.0];
+pub(super) const COORDINATE_M: [f64; 2] = [-10.0, 10.0];
 /// Focal length (px).
 const FOCAL_PX: [f64; 2] = [10.0, 100_000.0];
 /// Distortion coefficient.
@@ -89,7 +91,7 @@ impl Issues {
     }
 
     /// `min <= value <= max`; `unit` may be empty.
-    fn range(&mut self, path: &str, value: f64, [min, max]: [f64; 2], unit: &str) {
+    pub(super) fn range(&mut self, path: &str, value: f64, [min, max]: [f64; 2], unit: &str) {
         let space = if unit.is_empty() { "" } else { " " };
         let message = format!("must be between {min} and {max}{space}{unit}, got {value}");
         self.require((min..=max).contains(&value), path, message);
@@ -171,6 +173,12 @@ pub(super) fn check_unknown_fields(document: &Value, spec: &CellSpec) -> Checked
     }
     let mut issues = Issues::default();
     let read = written(spec);
+    let tools = |document: &Value| document["tools"].as_array().cloned();
+    let (given, known) = (tools(document), tools(&read));
+    let pairs = given.iter().flatten().zip(known.iter().flatten());
+    for (i, (given, read)) in pairs.enumerate() {
+        walk(given, read, &format!("tools[{i}]"), &mut issues);
+    }
     for list in ["frames", "robots", "rigs", "cameras", "lasers"] {
         let items = |document: &Value| document["scene"][list].as_array().cloned();
         let (given, read) = (items(document), items(&read));
@@ -195,7 +203,10 @@ fn written(spec: &CellSpec) -> Value {
 fn check_values(value: &Value, path: &str, issues: &mut Issues) {
     match value {
         // A whole block may be `null`: its uncertainty is not known.
-        Value::Null if path.starts_with("uncertainty.") && path.matches('.').count() == 1 => {
+        Value::Null
+            if path.starts_with("uncertainty.") && path.matches('.').count() == 1
+                || path.starts_with("uncertainty.tools.") && path.matches('.').count() == 2 =>
+        {
             let number = path == "uncertainty.pixel_noise_floor_px";
             issues.require(!number, path, "must be a finite number");
         }
@@ -225,6 +236,7 @@ fn check_values(value: &Value, path: &str, issues: &mut Issues) {
 pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_format(Some(&Value::String(spec.format.clone())))?;
     let mut issues = Issues::default();
+    tool::check_ids(spec, &mut issues);
     check_values(&written(spec), "", &mut issues);
     check_unused_items(&spec.scene, &mut issues);
     issues.finish()?;
@@ -243,6 +255,7 @@ pub(super) fn check_spec(spec: &CellSpec) -> Checked<()> {
     check_table(spec, &mut issues);
     check_cameras(spec, &mut issues);
     check_laser(spec, &mut issues);
+    tool::check_tools(spec, &mut issues);
     check_uncertainty(spec, &mut issues);
     check_assumed_exact(spec, &mut issues);
     check_numbers(spec, &mut issues);
@@ -579,6 +592,39 @@ fn check_views(
     }
 }
 
+/// The pixel at which a camera sees `point`, given in its own frame. The pixel must be at least
+/// `margin_px` from the edge of the image.
+///
+/// # Errors
+/// Why the camera does not see the point there.
+pub(super) fn pixel_in_view(
+    params: &CameraParams,
+    [w, h]: [u32; 2],
+    point: &Point3<f64>,
+    margin_px: f64,
+) -> Result<[f64; 2], String> {
+    let model = params.build().map_err(|e| e.to_string())?;
+    let px = model
+        .project_point(point)
+        .ok_or_else(|| "it is behind the camera".to_owned())?;
+    let inside = |at: f64, size: u32| (margin_px..=f64::from(size - 1) - margin_px).contains(&at);
+    if !inside(px.x, w) || !inside(px.y, h) {
+        let mut text = format!("it is at ({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
+        if margin_px > 0.0 {
+            text += &format!(" less {margin_px:.0} px on each side");
+        }
+        return Err(text);
+    }
+    if model.backproject_pixel(&px).direction.angle(&point.coords) > 1e-3 {
+        // Strong distortion folds points from outside the view into the image.
+        let angle = point.coords.angle(&Vector3::z()).to_degrees();
+        return Err(format!(
+            "it is {angle:.0} deg off its axis, where the distortion model no longer holds"
+        ));
+    }
+    Ok([px.x, px.y])
+}
+
 /// `camera` must see the centre of the table: in front of it and inside the image. `anchor` is
 /// the pose in the world of the link that the camera hangs on.
 fn check_view(
@@ -588,7 +634,7 @@ fn check_view(
     anchor: &Isometry3<f64>,
     issues: &mut Issues,
 ) {
-    let (Some((_, camera_pose)), Some((_, world_se3_table)), Ok(model)) = (
+    let (Some((_, camera_pose)), Some((_, world_se3_table)), Ok(_)) = (
         anchored_pose(&spec.scene, &camera.id),
         anchored_pose(&spec.scene, &spec.roles.table),
         camera.params.build(),
@@ -597,28 +643,7 @@ fn check_view(
     };
     let centre = Point3::from(world_se3_table.translation.vector);
     let p = (anchor * camera_pose).inverse() * centre;
-    let [w, h] = camera.resolution;
-    let seen = match model.project_point(&p) {
-        None => Err("it is behind the camera".to_owned()),
-        Some(px) => {
-            let ray = model.backproject_pixel(&px).direction;
-            let inside = (0.0..=f64::from(w - 1)).contains(&px.x)
-                && (0.0..=f64::from(h - 1)).contains(&px.y);
-            if !inside {
-                let at = format!("({:.0}, {:.0}) px, outside {w} x {h}", px.x, px.y);
-                Err(format!("it is at {at}"))
-            } else if ray.angle(&p.coords) > 1e-3 {
-                // Strong distortion folds points from outside the view into the image.
-                let angle = p.coords.angle(&Vector3::z()).to_degrees();
-                Err(format!(
-                    "it is {angle:.0} deg off its axis, where the distortion model no longer holds"
-                ))
-            } else {
-                Ok(())
-            }
-        }
-    };
-    if let Err(why) = seen {
+    if let Err(why) = pixel_in_view(&camera.params, camera.resolution, &p, 0.0) {
         // `anchor` of a wrist camera depends on the home position.
         let home = if path.starts_with("roles.wrist") {
             ", the robot's initial_q"
