@@ -151,7 +151,7 @@ fn a_run_starts_with_the_stated_tip_at_the_edge() {
             first.error.cross_track_mm.expect("a contour run"),
             first.error.standoff_mm.expect("a contour run"),
             first.error.yaw_deg.expect("a contour run"),
-            first.laser.normal_err_deg.expect("a run with a tool"),
+            first.error.tilt_deg().expect("a contour run"),
         ];
         (
             errors,
@@ -282,8 +282,9 @@ fn the_tilt_is_that_of_the_true_tip_along_its_travel() {
             with_turned_tool("tilt-tool", [0.0, 0.0, 0.385], half_turn),
         ),
     ] {
-        for id in [LINE, ScenarioId::E0LineFollowDisturbance] {
+        for id in [LINE, ScenarioId::E0LineFollowDisturbance, CONTOUR] {
             let mut cfg = preset_in(&cell, id);
+            cfg.duration_s = cfg.duration_s.min(0.5);
             cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 0.0, 4.0, 0.0]);
             let pitched = run(&cell, &cfg).summary;
             cfg.tool_error_mm_deg = Some([0.0, 0.0, 0.0, 3.0, 0.0, 0.0]);
