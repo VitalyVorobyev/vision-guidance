@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use nalgebra::{Isometry3, Point3, Translation3, Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_control::{
-    ContourFollowerController, OpenLoopPathController, desired_downward_camera_rotation,
+    ContourFollowerController, GuidedPoint, OpenLoopPathController,
+    desired_downward_camera_rotation,
 };
 use vg_core::frames::{m_to_mm, mm_to_m, wrap_angle_rad};
 use vg_core::{
@@ -378,7 +379,7 @@ fn acquire_path(
             wps.push([
                 line.start_world_m[0] + u * (line.end_world_m[0] - line.start_world_m[0]),
                 line.start_world_m[1] + u * (line.end_world_m[1] - line.start_world_m[1]),
-                table_z_m + cfg.contour.camera_standoff_m(),
+                table_z_m + cfg.contour_standoff_m(),
             ]);
             tans.push(line.tangent_world);
         }
@@ -457,7 +458,7 @@ fn acquire_path(
                 &acq.prior_plane_mm
             },
             &world_se3_plane,
-            n_dir * cfg.contour.camera_standoff_m(),
+            n_dir * cfg.contour_standoff_m(),
         )?;
         return Ok(PathAcquisition {
             ext_img,
@@ -489,7 +490,7 @@ fn acquire_path(
             &acq.prior_table_mm
         },
         &assumed_table,
-        cfg.contour.camera_standoff_m(),
+        cfg.contour_standoff_m(),
     )?;
     Ok(PathAcquisition {
         ext_img,
@@ -699,7 +700,7 @@ impl ImageMode {
         let planned_path_world_m: Vec<[f64; 3]> = acq
             .waypoints_world_m
             .iter()
-            .map(|w| [w[0], w[1], w[2] - cfg.contour.camera_standoff_m()])
+            .map(|w| [w[0], w[1], w[2] - cfg.contour_standoff_m()])
             .collect();
 
         // Place camera at start of extracted path via IK.
@@ -756,6 +757,9 @@ impl ImageMode {
             });
         let path_start_tangent = acq.tangents_world[0];
 
+        let camera = GuidedPoint::Camera {
+            standoff_m: cfg.contour_standoff_m(),
+        };
         let mode = Self {
             part_plane,
             scene_shape: Rc::new(scene_shape),
@@ -764,9 +768,10 @@ impl ImageMode {
             assumed_ext_cam,
             assumed_table: assumed.inner().world_se3_table,
             active_world_se3_plane: acq.world_se3_plane,
-            contour_ctrl: ContourFollowerController::new(cfg.contour),
+            contour_ctrl: ContourFollowerController::new(cfg.contour, camera),
             open_loop_ctrl: OpenLoopPathController::new(
                 cfg.contour,
+                camera,
                 acq.waypoints_world_m,
                 acq.tangents_world,
             ),

@@ -15,7 +15,9 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use nalgebra::Isometry3;
 use serde::{Deserialize, Serialize};
-use vg_control::{ContourControlConfig, ContourFollowerController};
+use vg_control::{
+    ContourControlConfig, ContourFollowerController, DEFAULT_STANDOFF_M, GuidedPoint,
+};
 use vg_core::frames::m_to_mm;
 use vg_core::{
     AssumedCalibration, CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier,
@@ -289,7 +291,11 @@ pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<Experimen
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
     let assumed = AssumedCalibration::new(manifest.assumed_calibration.clone());
     let robot = cell.robot();
-    let mut ctrl = ContourFollowerController::new(manifest.contour_control);
+    let standoff_m = manifest.contour_control.desired_standoff_m;
+    let camera = GuidedPoint::Camera {
+        standoff_m: standoff_m.unwrap_or(DEFAULT_STANDOFF_M),
+    };
+    let mut ctrl = ContourFollowerController::new(manifest.contour_control, camera);
 
     let prior_pts: Vec<Point2f> = manifest
         .initial_prior_table_mm

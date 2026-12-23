@@ -17,8 +17,8 @@ pub mod surface3d;
 pub mod target_estimator;
 
 pub use contour::{
-    ContourControlConfig, ContourFollowerController, OpenLoopPathController,
-    desired_downward_camera_rotation,
+    ContourControlConfig, ContourFollowerController, DEFAULT_STANDOFF_M, GuidedPoint,
+    OpenLoopPathController, desired_downward_camera_rotation,
 };
 pub use error::{ControlError, Result};
 pub use estimator::{EdgeFilterConfig, EdgeStateEstimator, EstimatedEdgeState};

@@ -7,7 +7,8 @@
 use serde::de::{Error as _, IntoDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use vg_control::{
-    ContourControlConfig, GuidanceLawKind, IbvsConfig, PbvsConfig, Surface3dControlConfig,
+    ContourControlConfig, DEFAULT_STANDOFF_M, GuidanceLawKind, IbvsConfig, PbvsConfig,
+    Surface3dControlConfig,
 };
 use vg_core::frames::mm_to_m;
 use vg_core::{FidelityTier, Pose2D, StereoRigMode, StopCause};
@@ -554,18 +555,26 @@ impl ScenarioConfig {
     #[must_use]
     pub fn preset(id: ScenarioId) -> Self {
         let mut cfg = (id.spec().preset)();
-        let (contour, laser) = (&mut cfg.contour, &mut cfg.laser.control);
-        contour.desired_standoff_m = Some(contour.camera_standoff_m());
+        cfg.contour.desired_standoff_m = Some(cfg.contour_standoff_m());
+        let laser = &mut cfg.laser.control;
         laser.desired_standoff_m = Some(laser.camera_standoff_m());
         laser.tool_lookahead_m = Some(laser.lookahead_m());
         cfg
+    }
+
+    /// Height of the camera above the edge in a contour run without a tool (m).
+    #[must_use]
+    pub fn contour_standoff_m(&self) -> f64 {
+        self.contour
+            .desired_standoff_m
+            .unwrap_or(DEFAULT_STANDOFF_M)
     }
 
     /// Height of the camera above the target or the edge at its goal (m).
     pub(crate) fn camera_goal_height_m(&self) -> f64 {
         self.set_point_height_m
             .filter(|_| self.controller.guidance_law().is_some())
-            .unwrap_or_else(|| self.contour.camera_standoff_m())
+            .unwrap_or_else(|| self.contour_standoff_m())
     }
 
     /// Physical transform from nominal `table` frame into the workpiece's elevated/tilted supporting plane.

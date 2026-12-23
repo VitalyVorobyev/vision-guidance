@@ -101,7 +101,7 @@ fn an_absent_standoff_stays_absent_and_means_the_default() {
     }
     let cfg: ScenarioConfig = serde_json::from_value(json.clone()).expect("fields are optional");
     assert_eq!(serde_json::to_value(&cfg).expect("config is written"), json);
-    assert_eq!(cfg.contour.camera_standoff_m(), 0.35);
+    assert_eq!(cfg.contour_standoff_m(), 0.35);
     assert_eq!(cfg.laser.control.camera_standoff_m(), 0.35);
     assert_eq!(cfg.laser.control.lookahead_m(), 0.0);
 }
