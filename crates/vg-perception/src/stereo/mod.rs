@@ -453,6 +453,7 @@ mod tests {
                     &self.assumed_plane,
                     &prior,
                     self.hint_s_mm,
+                    None,
                     &vg_core::CalibrationUncertainty::default(),
                 )
                 .unwrap()
