@@ -72,9 +72,14 @@ def scenes(preset, seed0, count):
         still["object_motion"].update(vx_mm_s=0.0, vy_mm_s=0.0, omega_deg_s=0.0)
         yield "still, spatter", cfg["seed"], still
 
-        cfg, rng = draw("e5_tilted_plane_laser", 3000, tilt_x_deg=12, tilt_y_deg=12)
-        cfg["laser"]["panel_pose_offset_mm_deg"] = [rng.uniform(-a, a) for a in (4, 4, 6)]
-        yield "misplaced panel", cfg["seed"], cfg
+        for kind, slug, offset in (
+            ("misplaced panel", "e5_tilted_plane_laser", 3000),
+            ("misplaced lap joint", "e5_lap_joint_laser", 5000),
+            ("misplaced fillet", "e5_fillet_corner_laser", 6000),
+        ):
+            cfg, rng = draw(slug, offset, tilt_x_deg=12, tilt_y_deg=12)
+            cfg["laser"]["panel_pose_offset_mm_deg"] = [rng.uniform(-a, a) for a in (4, 4, 6)]
+            yield kind, cfg["seed"], cfg
 
         cfg, rng = draw("e5_blind_search_and_lock", 4000, tilt_x_deg=10, tilt_y_deg=10)
         offset = [0.0, rng.uniform(-90, 90), rng.uniform(-8, 10), rng.uniform(-8, 8)]
