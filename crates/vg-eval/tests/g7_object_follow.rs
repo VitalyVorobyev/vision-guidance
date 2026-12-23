@@ -72,6 +72,12 @@ fn a_run_does_not_start_on_a_part_partly_outside_the_image() {
         }
     }
     assert!(detections > 3, "{detections}");
+    // The hold says why it does not start.
+    let reason = log.steps.last().unwrap().command.reason.as_deref();
+    assert_eq!(
+        reason,
+        Some("acquiring object: ambiguous, the best pose does not fit clearly")
+    );
 }
 
 /// The filter covariance is judged once per camera frame, on six degrees of freedom, and the

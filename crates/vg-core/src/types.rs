@@ -951,6 +951,18 @@ pub enum ObjectDetectRefusal {
     SecondPart,
 }
 
+impl ObjectDetectRefusal {
+    /// The reason in words, for the reason of a hold.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::FitUnclear => "the best pose does not fit clearly",
+            Self::PosesTie => "another pose fits about as well",
+            Self::SecondPart => "a second part of the same shape lies beside this one",
+        }
+    }
+}
+
 /// Evidence of one cold-start detection: what the detector weighed and how it decided.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ObjectDetectEvidence {

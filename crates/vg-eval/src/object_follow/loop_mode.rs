@@ -8,7 +8,7 @@ use nalgebra::{Isometry3, Point3, Vector3, Vector6};
 use vg_control::{Se3Estimate, Se3UpdateOutcome};
 use vg_core::{
     CalibrationBridge, CameraCalibration, CameraId, ControllerStatus, NeesScale, ObjectModel,
-    ObjectPoseStep, ObservationStatus, RobotCommand, StepRecord, TaskError,
+    ObjectPoseStep, ObservationEnvelope, ObservationStatus, RobotCommand, StepRecord, TaskError,
 };
 use vg_sim::workcell::ResolvedCellPoses;
 
@@ -83,6 +83,11 @@ impl LoopMode for ObjectFollowMode<'_> {
 
     fn deliver(&mut self, _k: &mut LoopKernel<'_>, s: &StepCtx) -> Result<()> {
         self.channel.poll(s.t_sim);
+        let ambiguous = |env: &ObservationEnvelope<_>| env.status == ObservationStatus::Ambiguous;
+        let refusal = self
+            .search_refusal
+            .filter(|_| self.channel.latest().is_some_and(ambiguous));
+        self.controller.explain_search(refusal);
         // The understand result arrives like any observation; its arrival ends the stage.
         if let Some(sc) = self.scene.as_mut()
             && let Stage::Understanding(attempt, t_cap) = sc.stage
