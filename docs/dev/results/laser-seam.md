@@ -196,3 +196,35 @@ Two places still use the direction that the tracker supplies: where there is les
 - The curved panels with 180 and 280 mm fail by their tilt, which does not change: 5.89° and 3.64° in the median.
 - The rotation RMS grows in 85 of the 622 runs: in 27 by more than 0.05° and in 6 by more than 0.2°. The three largest, 1.3°, 1.1° and 0.7°, are two scenes with a moving seam and spatter; their cross-track RMS falls from 4.4, 5.3 and 4.2 mm to 2.7, 2.7 and 2.2 mm. No cross-track, stand-off or tilt error grows by more than 0.06 mm or 0.06°.
 - With the direction of the tracker in place of the chord, 7 of the 30 runs with the UR5e and a radius of 180 mm reach stand-off errors of 1.4 to 6.8 mm. Before, all are at 0.11 mm (code not kept).
+
+## The fillet corner of a turned tool (2026-12-23, tier B)
+
+The laser sheet is inclined by 35°. A point that lies a height *h* below the surface is lit *h* · tan 35° further along the camera's x axis, and with the tool turned against the seam a part of that lies across the seam. The fits dropped it. Off to the side, on images without noise (unit tests):
+
+| Joint | Tool turned by 6° | by 15° | Now |
+|---|---:|---:|---|
+| Fillet corner of 100°, flanks of up to 60 mm | 3.2 mm | 7.0 mm | below 0.1 mm from the first frame |
+| Lap joint, 4 mm | below 0.1 mm | below 0.1 mm (exact points) | not changed |
+| V-groove, 3.5 mm deep | 0.28 mm | 0.59 mm | not changed |
+
+- **The fillet corner is measured directly**, so its correction needs no direction of the seam.
+- **On a lap joint at +15° the step folds the stripe back by one image row**, and one lit point hides the other: 0.43 mm to the side.
+- **The groove is not corrected yet.** Its correction needs the direction of the seam. A trial took the direction from the tracker, whose history held the corrected points: point and direction fed each other. Up to 4.8 mm of depth, the deepest groove of the presets and scenes, the point got better. With a panel turned by 3°, the point error (RMS, UR5e) went from 0.112 to 0.126 mm at a depth of 10 mm, from 0.195 to 0.955 mm at 15 mm and from 0.327 to 4.297 mm at 20 mm. A scenario may ask for 30 mm. The correction needs a direction that does not depend on it (H75).
+
+`scripts/seam_scenes.py`, 360 scenes and 11 presets in each cell, before / after. Only runs with a fillet change:
+
+| | UR5e | ABB |
+|---|---:|---:|
+| Runs that pass, of 371 | 191 / 194 | 192 / 195 |
+| Misplaced fillets that pass, of 30 (new scenes, seeds 76000 to 76029) | 4 / 7 | 4 / 7 |
+
+| Misplaced fillet, UR5e, median (worst) | Before | After |
+|---|---:|---:|
+| Error of the measured point, first 14 mm, RMS (mm) | 2.419 (3.809) | 0.004 (0.005) |
+| The same, later (mm) | 2.240 (2.858) | 0.005 (0.006) |
+| Cross-track RMS (mm) | 2.09 (3.13) | 1.25 (2.35) |
+| Rotation RMS (deg) | 3.56 (5.13) | 2.70 (3.94) |
+
+- 76002, 76014 and 76029 pass now, in both cells. No run fails that passed before.
+- The misplaced lap joint (new scenes, seeds 75000 to 75029) passes in 13 of 30 runs, before and after.
+- **Most misplaced fillets still fail.** Their measured point is right now; the start of the run is not (H75).

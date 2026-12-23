@@ -534,7 +534,7 @@ stand-off and both angles, and requires 40 % of the seam.
 | `e5_curved_surface_seam` | 502 | 0.014 | 0.064 | 3.64 | 0.03 | 1.0, 1.0, 3.5: **fails** |
 | `e5_laser_calib_mismatch` | 503 | 0.053 | 14.868 | 0.25 | 0.02 | 6.0, 1.0, 6.0: **fails** |
 | `e5_lap_joint_laser` | 506 | 0.007 | 0.028 | 0.03 | 0.02 | 0.75, 0.75, 2.5 |
-| `e5_fillet_corner_laser` | 507 | 0.008 | 0.014 | 0.01 | 0.01 | 0.85, 0.85, 3.0 |
+| `e5_fillet_corner_laser` | 507 | 0.007 | 0.014 | 0.00 | 0.02 | 0.85, 0.85, 3.0 |
 | `e5_variable_gap_adaptive_speed` | 508 | 1.281 | 0.047 | 0.02 | 7.04 | 1.60, 0.95, 4.5: **fails** |
 | `e5_blind_search_and_lock` | 509 | 0.695 | 0.089 | 0.07 | 2.48 | 0.80, 0.80, 3.0 |
 | `e5_overhead_guided_laser_lock` | 510 | 0.113 | 0.032 | 0.11 | 0.24 | 0.90, 0.90, 3.5 |
