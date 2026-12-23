@@ -55,7 +55,8 @@ that say what was simulated.
      - solves with IRLS Gauss–Newton on SE(3), Huber then Tukey weights;
      - covariance `κ·σ̂²·(JᵀWJ)⁻¹` (`κ = 4`, calibrated by Monte Carlo NEES, not by hand),
        plus an object-centred accuracy floor (0.25 mm, 0.1°) for the remaining shadow bias;
-     - `Degraded` below a 0.6 inlier ratio or above a 0.5 px residual; `Lost` below 0.35.
+     - `Degraded` below a 0.6 inlier ratio, above a 0.5 px residual or with less than 0.75 of the
+       model's visible edges in the image; `Lost` below 0.35 or with less than 0.5 of them.
    - an oriented-chamfer cold-start detector on the task-known support plane:
      - the top hypotheses are refined by the tracker;
      - a near-cyclic model (the snowflake) also has every near-symmetric copy of the best
@@ -222,12 +223,12 @@ farther than 0.5 mm from every chain when the part turns by ±5° about +Z. A bo
 revolution scores 0. Below 0.35 the detector treats the yaw as weakly pinned, which changes
 two things:
 
-- It refines yaw-turned copies of its best pose (±3° to ±12°), the way it already tests the
-  near-symmetric copies of a near-cyclic model.
+- It turns its best pose through the whole circle in 2° steps, compares the model's edges with
+  the image's, and refines the 8 best yaws.
 - It counts poses more than 2° apart as distinct, instead of 10°.
 
-A competing yaw a few degrees off then either loses on unexplained edges or makes the result
-ambiguous; it is never hidden. This was the failure mode of `turned_housing`: 13 of 50 cold
+A competing yaw then either loses on unexplained edges or makes the result ambiguous; it is
+never hidden. This was the failure mode of `turned_housing`: 13 of 50 cold
 starts were confidently wrong, all by 2–11° in yaw.
 
 The analytic built-ins have neither field and run bit-identically.
@@ -245,3 +246,52 @@ used `search_radius_px · 0.5^pass`, floored at `refine_radius_px` (default 4 px
 and 5 px**. The code is unchanged; the text above is kept as written and corrected here.
 ADR 0018 scales these radii with the image scale on a static camera
 (`ObjectTrackerConfig::for_image_scale`); G7 does not.
+
+## Amendment (2026-12-23): which pose a cold start accepts
+
+**More starts.** The tracker finds the right pose from any start near it, but the search gives only
+five. Three kinds of start are added at the best pose: the copies of a near-cyclic model, the 8
+best yaws of a weak-yaw model, and the place on the support plane at which the model's edges lie
+closest to the image's. Without the last one the dome could settle one plate thickness (4 mm) too
+high. A start only adds a candidate. The pose with the fewest unsupported edge samples still wins,
+so a wrong plane height costs that start and nothing else.
+
+**Which edges decide.** The candidates share most of their edges, and shared edges say nothing about
+the choice. For the best pose against each other one, the detector uses only the edges that one of
+the two has and the other does not (none within twice the verification tolerance, 3 px). It
+compares two cases: the pose is right and each of these edges has support in the image with
+probability 0.7, or it is wrong and has support by chance with 0.25. Neighbouring samples gain and
+lose support together, so four count as one. The best pose is accepted if, against every other one,
+
+- its own telling edges are more likely with the pose there than without it, and
+- the odds for it against the other one are at least 1000 to 1.
+
+Few telling edges cannot reach these odds, so the result is then ambiguous. One set of numbers
+serves all parts. Poses that are equal under the declared symmetry are no rivals. A part that looks
+symmetric but does not declare it is refused.
+
+Measured on the telling edges of renders (tier B):
+
+| Part | Support, right pose | Support, its rivals | Scatter against independent samples |
+|---|---:|---:|---:|
+| `turned_housing` | 0.73 | 0.02 | 3.5 times |
+| `bead_snowflake` | 0.90 | 0.00 | 1.6 times |
+| `dome_fixture` | 0.72 | 0.12 | 5.7 times |
+
+**How much must be in the image.** The inlier ratio counts only samples inside the image; an edge
+outside it is not missing. Edges that are left can all fit while the pose is wrong, so the share of
+the model's visible edges in the image has limits of its own. Of 700 dome renders
+with placements up to 110 mm off the station, these passed the ratio (0.6) and the residual (0.5 px):
+
+| Share in the image | Poses | More than 1.5 mm or 1° off | Largest error |
+|---|---:|---:|---:|
+| 0.4 to 0.5 | 116 | 70 | 27 mm |
+| 0.5 to 0.6 | 72 | 28 | 3.3 mm |
+| 0.6 to 0.7 | 59 | 16 | 4.6 mm |
+| 0.75 and more | 108 | 0 | 0.9 mm |
+
+The other two parts need less: with 0.55 in the image none of their 493 poses was off. The dome sets
+the limits: `Degraded` below 0.75, `Lost` below 0.5, where the run already calls the part out of view.
+
+**Open.** 16 % of the dome's samples lie on the circle where the dome meets its plate. The image
+shows no edge there, so a right pose of the dome has an inlier ratio of about 0.77.
