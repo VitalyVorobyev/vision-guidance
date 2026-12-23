@@ -91,6 +91,7 @@ pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
             unread(value == used, &format!("{path}.{name}"), used.to_string());
         }
     }
+    unread(u.robot.is_none(), "uncertainty.robot", "null".to_owned());
     unread(
         !matches!(u.laser_plane, Some(Some(_))),
         "uncertainty.laser_plane",
