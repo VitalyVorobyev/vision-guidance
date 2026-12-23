@@ -197,8 +197,8 @@ pub struct ReplayDatasetManifest {
     /// Contour controller settings.
     #[serde(default)]
     pub contour_control: ContourControlConfig,
-    /// Acceptance gate applied to the replay summary. A replay measures no yaw and no progress,
-    /// so a limit on either of them fails.
+    /// Acceptance gate applied to the replay summary. A replay measures no yaw, no progress
+    /// and no final position, so a limit on any of them fails.
     #[serde(default = "default_replay_gate")]
     pub gate: AcceptanceGate,
     /// Ordered sequence of captured camera frames.
