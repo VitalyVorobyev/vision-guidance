@@ -75,6 +75,10 @@ What replay is and is not:
   nothing. The next frame is whatever was recorded. Replay tests perception and the
   computation of commands. It cannot test whether those commands would have kept the
   camera on the edge.
+- **It measures only the cross-track error.** Stand-off, orientation, final position and
+  progress are absent from the log, and a limit on one of them fails. In a recording
+  without the true object pose, the error is the tracker's own reading, and a frame in
+  which nothing was tracked has none.
 - **One step per frame.** The controller is called once per image, at the arrival
   time; the 100 Hz control steps between frames are not reproduced.
 - **Only the planar contour task** with the local edge tracker. No pose-reach, no

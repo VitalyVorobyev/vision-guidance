@@ -18,7 +18,10 @@ fn hidden_joint_bias_produces_uncompensated_offset() {
     clean_cfg.actuator.joint_bias_rad = Vec::new();
     let clean = run_scenario(&clean_cfg).unwrap();
 
-    assert!(biased.summary.cross_track_rms_mm > clean.summary.cross_track_rms_mm + 2.0);
+    assert!(
+        biased.summary.cross_track_rms_mm.unwrap()
+            > clean.summary.cross_track_rms_mm.unwrap() + 2.0
+    );
 }
 
 /// The arm that shadows the part in the wrist image stands where the joints truly are, not

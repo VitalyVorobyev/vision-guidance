@@ -33,7 +33,7 @@ pub fn run(args: ReplayDatasetArgs) -> Result<()> {
         let fmt_opt = |o: Option<f64>| o.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.3}"));
         let fmt_delta = |o: Option<f64>| o.map_or_else(|| "n/a".to_owned(), |v| format!("{v:+.3}"));
         println!(
-            "Replay comparison ({:?} -> {:?}, N={}): coverage {:.1}% -> {:.1}% | mean_perc_err={} -> {} mm (delta={} mm) | ct_rms {:.3} -> {:.3} mm",
+            "Replay comparison ({:?} -> {:?}, N={}): coverage {:.1}% -> {:.1}% | mean_perc_err={} -> {} mm (delta={} mm) | ct_rms {} -> {} mm",
             cmp.baseline_fidelity,
             cmp.candidate_fidelity,
             cmp.frames,
@@ -42,8 +42,8 @@ pub fn run(args: ReplayDatasetArgs) -> Result<()> {
             fmt_opt(cmp.baseline_mean_perc_err_mm),
             fmt_opt(cmp.candidate_mean_perc_err_mm),
             fmt_delta(cmp.perc_err_delta_mm),
-            cmp.baseline_ct_rms_mm,
-            cmp.candidate_ct_rms_mm,
+            fmt_opt(cmp.baseline_ct_rms_mm),
+            fmt_opt(cmp.candidate_ct_rms_mm),
         );
     }
     if let Some(path) = args.out {

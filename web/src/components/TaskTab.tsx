@@ -111,10 +111,10 @@ function LiveValue({
             <Badge tone={ctrlTone(step.command.status)}>{step.command.status}</Badge>
             <span className={mono}>
               {pose
-                ? `${step.error.pose_pos_mm.toFixed(2)} mm · ${fmtV(step.error.pose_rot_deg)}°`
+                ? `${fmtV(step.error.pose_pos_mm)} mm · ${fmtV(step.error.pose_rot_deg)}°`
                 : laser
-                  ? `ct ${step.error.cross_track_mm.toFixed(2)} · so ${fmtV(step.error.standoff_mm)} mm${step.commanded_feed_mm_s != null ? ` · v ${step.commanded_feed_mm_s.toFixed(1)} mm/s` : ""}`
-                  : `ct ${step.error.cross_track_mm.toFixed(2)} mm`}
+                  ? `ct ${fmtV(step.error.cross_track_mm)} · so ${fmtV(step.error.standoff_mm)} mm${step.commanded_feed_mm_s != null ? ` · v ${step.commanded_feed_mm_s.toFixed(1)} mm/s` : ""}`
+                  : `ct ${fmtV(step.error.cross_track_mm)} mm`}
             </span>
           </span>
           {step.command.reason && (
@@ -270,6 +270,10 @@ function PipelineStrip({
   );
 }
 
+/** Verdict of an upper limit: none without a limit, failed without a measured value. */
+const within = (v: number | undefined, limit: number | undefined) =>
+  limit == null ? null : v != null && v <= limit;
+
 function GateRow({
   label,
   measured,
@@ -281,7 +285,8 @@ function GateRow({
   hint,
 }: {
   label: string;
-  measured: number;
+  /** Absent when the run did not measure it. */
+  measured: number | undefined;
   limit?: number | undefined;
   unit: string;
   pass: boolean | null;
@@ -291,7 +296,7 @@ function GateRow({
   /** Tooltip on the label. */
   hint?: string | undefined;
 }) {
-  const frac = limit != null && limit > 0 && !higherIsBetter ? Math.min(1, Math.abs(measured) / limit) : null;
+  const frac = measured != null && limit != null && limit > 0 && !higherIsBetter ? Math.min(1, Math.abs(measured) / limit) : null;
   const barColor =
     pass === false
       ? "bg-rose-500"
@@ -310,7 +315,9 @@ function GateRow({
         )}
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg">
-        {Number.isFinite(measured) ? measured.toFixed(digits ?? (unit === "%" ? 1 : 2)) : "—"} {unit}
+        {measured == null
+          ? "not measured"
+          : `${Number.isFinite(measured) ? measured.toFixed(digits ?? (unit === "%" ? 1 : 2)) : "—"} ${unit}`}
       </td>
       <td className="py-1 pr-2 text-right font-mono text-fg-muted">
         {limit != null ? `${higherIsBetter ? "≥" : "≤"} ${limit} ${unit}` : "—"}
@@ -726,48 +733,42 @@ function GoalCard({ run }: { run: RunResponse }) {
                   measured={sum.cross_track_rms_mm}
                   limit={gates.crossTrackRmsMm}
                   unit="mm"
-                  pass={
-                    gates.crossTrackRmsMm != null
-                      ? sum.cross_track_rms_mm <= gates.crossTrackRmsMm
-                      : null
-                  }
+                  pass={within(sum.cross_track_rms_mm, gates.crossTrackRmsMm)}
                 />
-                {laser && sum.standoff_rms_mm != null && (
+                {((laser && sum.standoff_rms_mm != null) || gates.standoffRmsMm != null) && (
                   <GateRow
                     label="Standoff RMS"
                     measured={sum.standoff_rms_mm}
                     limit={gates.standoffRmsMm}
                     unit="mm"
-                    pass={
-                      gates.standoffRmsMm != null ? sum.standoff_rms_mm <= gates.standoffRmsMm : null
-                    }
+                    pass={within(sum.standoff_rms_mm, gates.standoffRmsMm)}
                   />
                 )}
-                {laser && sum.normal_rms_deg != null && (
+                {(sum.normal_rms_deg != null || gates.normalRmsDeg != null) && (
                   <GateRow
                     label="Normal error RMS"
                     measured={sum.normal_rms_deg}
                     limit={gates.normalRmsDeg}
                     unit="°"
-                    pass={gates.normalRmsDeg != null ? sum.normal_rms_deg <= gates.normalRmsDeg : null}
+                    pass={within(sum.normal_rms_deg, gates.normalRmsDeg)}
                   />
                 )}
-                {sum.yaw_rms_deg != null && (
+                {(sum.yaw_rms_deg != null || gates.yawRmsDeg != null) && (
                   <GateRow
                     label={laser ? "Rotation about normal RMS" : "Yaw RMS"}
                     measured={sum.yaw_rms_deg}
                     limit={gates.yawRmsDeg}
                     unit="°"
-                    pass={gates.yawRmsDeg != null ? sum.yaw_rms_deg <= gates.yawRmsDeg : null}
+                    pass={within(sum.yaw_rms_deg, gates.yawRmsDeg)}
                   />
                 )}
-                {gates.finalPosMm != null && lastStep && (
+                {gates.finalPosMm != null && (
                   <GateRow
                     label="Final position"
-                    measured={lastStep.error.pose_pos_mm}
+                    measured={lastStep?.error.pose_pos_mm}
                     limit={gates.finalPosMm}
                     unit="mm"
-                    pass={lastStep.error.pose_pos_mm <= gates.finalPosMm}
+                    pass={within(lastStep?.error.pose_pos_mm, gates.finalPosMm)}
                   />
                 )}
                 <GateRow

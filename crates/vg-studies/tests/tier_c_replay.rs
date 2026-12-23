@@ -44,9 +44,9 @@ fn tier_c_blender_cycles_fixture_replays_and_compares_with_tier_b() {
         tier_c_log.summary.tracking_coverage_pct
     );
     assert!(
-        tier_c_log.summary.cross_track_rms_mm < 1.0,
+        tier_c_log.summary.cross_track_rms_mm.unwrap() < 1.0,
         "expected cross_track_rms < 1.0 mm, got {:.4}",
-        tier_c_log.summary.cross_track_rms_mm
+        tier_c_log.summary.cross_track_rms_mm.unwrap()
     );
 
     let tmp_dir = std::env::temp_dir().join(format!("vg_tier_c_cmp_{}", std::process::id()));

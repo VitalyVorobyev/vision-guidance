@@ -15,7 +15,7 @@ fn contour_covariance_is_calibrated_on_nominal_and_small_mismatch() {
         nom_log.summary.uncertainty_frame_count,
         nom_log.summary.yaw_coverage_95_pct.unwrap_or(0.0),
         nom_log.summary.joint_coverage_95_pct.unwrap_or(0.0),
-        nom_log.summary.cross_track_rms_mm
+        nom_log.summary.cross_track_rms_mm.unwrap()
     );
     assert!(nom_log.summary.uncertainty_frame_count > 0);
     assert!(nom_log.summary.uncertainty_coverage_95_ci_pct.is_some());
@@ -54,7 +54,7 @@ fn glare_covariance_is_well_calibrated_without_overconfidence() {
         .expect("Lat Cov95 populated");
     eprintln!(
         "E4 specular_glare T1: nees={glare_nees:.3} lat_cov95={glare_cov95:.1}% ct_rms={:.3}mm",
-        glare_log.summary.cross_track_rms_mm
+        glare_log.summary.cross_track_rms_mm.unwrap()
     );
     assert!(
         glare_nees <= 1.2,

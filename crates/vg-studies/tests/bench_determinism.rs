@@ -11,8 +11,8 @@ fn benchmark_suite_runs_across_all_tiers_deterministically() {
     for (a, b) in r1.entries.iter().zip(&r2.entries) {
         assert_eq!(a.scenario_id, b.scenario_id);
         assert_eq!(
-            a.mean_cross_track_rms_mm.to_bits(),
-            b.mean_cross_track_rms_mm.to_bits()
+            a.mean_cross_track_rms_mm.map(f64::to_bits),
+            b.mean_cross_track_rms_mm.map(f64::to_bits)
         );
         assert!(a.mean_jerk_rms_rad_s3.is_finite());
     }

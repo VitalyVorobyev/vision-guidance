@@ -45,7 +45,7 @@ fn short_run_locks_on_and_follows() {
     let op = last.object_pose.as_ref().expect("object-follow record");
     assert!(op.est_pos_err_mm.unwrap() < 1.5, "{op:?}");
     assert!(
-        last.error.pose_pos_mm < log.steps[0].error.pose_pos_mm,
+        last.error.pose_pos_mm.unwrap() < log.steps[0].error.pose_pos_mm.unwrap(),
         "follow error shrinks"
     );
 }

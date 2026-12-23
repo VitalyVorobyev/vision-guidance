@@ -592,11 +592,11 @@ impl LaserMode {
         let progress_frac = (travelled_m / TOTAL_TRAVEL_SPAN_M).clamp(0.0, 1.0);
 
         let error = TaskError {
-            cross_track_mm,
+            cross_track_mm: Some(cross_track_mm),
             along_track_mm,
             standoff_mm: Some(standoff_mm),
             yaw_deg: Some(yaw_deg),
-            pose_pos_mm: pos_3d_mm,
+            pose_pos_mm: Some(pos_3d_mm),
             pose_rot_deg: Some(pose_rot_deg),
             progress_frac: Some(progress_frac),
         };
@@ -785,6 +785,7 @@ impl LoopMode for LaserMode {
         let mut summary = summarize_run(&steps, k.total_wall_ms(), &cfg.gate);
         let surface_pos_3d_rms_mm = summary
             .cross_track_rms_mm
+            .unwrap_or(f64::NAN)
             .hypot(summary.standoff_rms_mm.unwrap_or(f64::NAN));
         let normal_flip_count = self.normal_flip_count;
         if !cfg.gate.expect_stopped && normal_flip_count > 0 {

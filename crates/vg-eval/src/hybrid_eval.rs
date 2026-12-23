@@ -497,11 +497,12 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
     let frozen_log = run_scenario(&frozen_cfg)?;
 
     let cmp = compare_logs(&coarse_log, &hybrid_log);
-    let improvement = cmp.cross_track_improvement_factor;
+    let improvement = cmp.cross_track_improvement_factor.unwrap_or(0.0);
     // 3.0x until ADR 0012 (flat model 3.09x, lit model 2.88x on this one scene).
+    let within = |rms: Option<f64>| rms.is_some_and(|v| v <= 0.55);
     let success = improvement >= 2.5
-        && hybrid_log.summary.cross_track_rms_mm <= 0.55
-        && frozen_log.summary.cross_track_rms_mm <= 0.55
+        && within(hybrid_log.summary.cross_track_rms_mm)
+        && within(frozen_log.summary.cross_track_rms_mm)
         && cluttered_hybrid_rms <= 0.55;
 
     let cases = vec![
@@ -524,24 +525,24 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
         E2HybridAblationCase {
             strategy: "coarse_mask_only".to_owned(),
             initial_acq_rms_mm: None,
-            run_cross_track_rms_mm: Some(coarse_log.summary.cross_track_rms_mm),
-            run_cross_track_max_mm: Some(coarse_log.summary.cross_track_max_mm),
+            run_cross_track_rms_mm: coarse_log.summary.cross_track_rms_mm,
+            run_cross_track_max_mm: coarse_log.summary.cross_track_max_mm,
             provenance: coarse_log.summary.prior_provenance.clone(),
             diagnostics: None,
         },
         E2HybridAblationCase {
             strategy: "hybrid_subpixel".to_owned(),
             initial_acq_rms_mm: None,
-            run_cross_track_rms_mm: Some(hybrid_log.summary.cross_track_rms_mm),
-            run_cross_track_max_mm: Some(hybrid_log.summary.cross_track_max_mm),
+            run_cross_track_rms_mm: hybrid_log.summary.cross_track_rms_mm,
+            run_cross_track_max_mm: hybrid_log.summary.cross_track_max_mm,
             provenance: hybrid_log.summary.prior_provenance.clone(),
             diagnostics: None,
         },
         E2HybridAblationCase {
             strategy: "frozen_json_hybrid".to_owned(),
             initial_acq_rms_mm: None,
-            run_cross_track_rms_mm: Some(frozen_log.summary.cross_track_rms_mm),
-            run_cross_track_max_mm: Some(frozen_log.summary.cross_track_max_mm),
+            run_cross_track_rms_mm: frozen_log.summary.cross_track_rms_mm,
+            run_cross_track_max_mm: frozen_log.summary.cross_track_max_mm,
             provenance: frozen_log.summary.prior_provenance.clone(),
             diagnostics: None,
         },

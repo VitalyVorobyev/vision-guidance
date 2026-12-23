@@ -14,8 +14,8 @@ fn e0_runs_are_bit_deterministic_for_identical_seed() {
             assert_eq!(qa.to_bits(), qb.to_bits());
         }
         assert_eq!(
-            sa.error.cross_track_mm.to_bits(),
-            sb.error.cross_track_mm.to_bits()
+            sa.error.cross_track_mm.unwrap().to_bits(),
+            sb.error.cross_track_mm.unwrap().to_bits()
         );
         assert_eq!(sa.command.status, sb.command.status);
     }
@@ -31,9 +31,9 @@ fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
         pbvs_log.summary.failure_reasons
     );
     assert!(
-        pbvs_last.error.pose_pos_mm < 0.5,
+        pbvs_last.error.pose_pos_mm.unwrap() < 0.5,
         "PBVS final pos err {} mm",
-        pbvs_last.error.pose_pos_mm
+        pbvs_last.error.pose_pos_mm.unwrap()
     );
     assert!(
         pbvs_last.error.pose_rot_deg.unwrap() < 0.5,
@@ -49,9 +49,9 @@ fn e0_pbvs_and_ibvs_converge_below_half_mm_and_half_deg() {
         ibvs_log.summary.failure_reasons
     );
     assert!(
-        ibvs_last.error.pose_pos_mm < 0.5,
+        ibvs_last.error.pose_pos_mm.unwrap() < 0.5,
         "IBVS final pos err {} mm",
-        ibvs_last.error.pose_pos_mm
+        ibvs_last.error.pose_pos_mm.unwrap()
     );
     assert!(
         ibvs_last.error.pose_rot_deg.unwrap() < 0.5,
@@ -76,11 +76,11 @@ fn e0_closed_loop_beats_open_loop_under_step_disturbance() {
         closed_log.summary.failure_reasons
     );
     assert!(
-        cmp.cross_track_improvement_factor > 3.3,
+        cmp.cross_track_improvement_factor.unwrap() > 3.3,
         "expected >70% RMS reduction (>3.3x), got {:.2}x (open={:.3}mm, closed={:.3}mm)",
-        cmp.cross_track_improvement_factor,
-        open_log.summary.cross_track_rms_mm,
-        closed_log.summary.cross_track_rms_mm
+        cmp.cross_track_improvement_factor.unwrap(),
+        open_log.summary.cross_track_rms_mm.unwrap(),
+        closed_log.summary.cross_track_rms_mm.unwrap()
     );
 }
 
@@ -97,13 +97,15 @@ fn e0_delayed_observation_shifts_transient_without_diverging() {
 
     assert!(log80.summary.mean_latency_ms > 70.0);
     assert!(
-        (log80.summary.cross_track_rms_mm - log0.summary.cross_track_rms_mm).abs() > 0.05,
+        (log80.summary.cross_track_rms_mm.unwrap() - log0.summary.cross_track_rms_mm.unwrap())
+            .abs()
+            > 0.05,
         "expected measurable transient shift from 80 ms delay"
     );
     assert!(
-        log80.summary.cross_track_rms_mm < 2.5,
+        log80.summary.cross_track_rms_mm.unwrap() < 2.5,
         "delayed controller diverged: {} mm",
-        log80.summary.cross_track_rms_mm
+        log80.summary.cross_track_rms_mm.unwrap()
     );
 }
 
@@ -146,9 +148,9 @@ fn e0_calibration_mismatch_produces_measurable_bias() {
     let last = log.steps.last().unwrap();
     // 3 mm hand-eye Y offset should manifest as ~3 mm steady-state cross-track bias.
     assert!(
-        (last.error.cross_track_mm.abs() - 3.0).abs() < 0.75,
+        (last.error.cross_track_mm.unwrap().abs() - 3.0).abs() < 0.75,
         "expected ~3 mm steady-state bias, got {} mm",
-        last.error.cross_track_mm
+        last.error.cross_track_mm.unwrap()
     );
     assert!(
         (last.error.yaw_deg.unwrap().abs() - 1.5).abs() < 0.5,

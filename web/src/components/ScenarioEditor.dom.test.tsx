@@ -56,6 +56,7 @@ const { ScenarioEditor } = await import("./ScenarioEditor");
 const { ComparePanel } = await import("./ComparePanel");
 const { SweepPanel } = await import("./SweepPanel");
 const { SetupTab } = await import("./SettingsTabs");
+const { TaskTab } = await import("./TaskTab");
 const { RangeField } = await import("./editor/shared");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -390,6 +391,35 @@ describe("a laser configuration that limits only the rotation", () => {
       useEditorStore.getState().updateDraft((c) => ({ ...c, gate: { ...c.gate, max_normal_rms_deg: 4.5 } })),
     );
     expect(page.textContent).not.toContain(note);
+  });
+});
+
+describe("the result of a run", () => {
+  /** Name, value and limit of the gate rows of a planar run with this gate and summary. */
+  async function rows(gate: object, change: (run: RunResponse) => void) {
+    const run = structuredClone(e4) as unknown as RunResponse;
+    Object.assign((run.log.config as unknown as ScenarioConfig).gate, gate);
+    change(run);
+    await act(async () => useGuidanceStore.setState({ runData: run }));
+    await show(<TaskTab />);
+    const table = [...page.querySelectorAll("table")].find((t) => t.textContent!.includes("Cross-track RMS"))!;
+    const texts = [...table.querySelectorAll("tr")].map((r) =>
+      [...r.querySelectorAll("td")].slice(0, 3).map((c) => c.textContent),
+    );
+    await act(async () => useGuidanceStore.setState({ runData: null }));
+    return texts;
+  }
+
+  it("shows a limit whose value was not measured", async () => {
+    const limits = { max_cross_track_rms_mm: 1, max_standoff_rms_mm: 2, max_final_pos_mm: 3 };
+    const shown = await rows(limits, (run) => {
+      delete run.log.summary.cross_track_rms_mm;
+      delete run.log.summary.standoff_rms_mm;
+      for (const s of run.log.steps) delete s.error.pose_pos_mm;
+    });
+    expect(shown).toContainEqual(["Cross-track RMS", "not measured", "≤ 1 mm"]);
+    expect(shown).toContainEqual(["Standoff RMS", "not measured", "≤ 2 mm"]);
+    expect(shown).toContainEqual(["Final position", "not measured", "≤ 3 mm"]);
   });
 });
 

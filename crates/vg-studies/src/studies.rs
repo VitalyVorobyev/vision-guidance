@@ -476,7 +476,7 @@ pub(crate) fn eval_trial(cfg: &ScenarioConfig) -> Result<TrialAgg> {
         .map_or(0, |pct| ((pct / 100.0) * n_frames as f64).round() as usize);
     Ok(TrialAgg {
         passed: s.success,
-        ct_rms: s.cross_track_rms_mm,
+        ct_rms: s.cross_track_rms_mm.unwrap_or(f64::INFINITY),
         yaw_rms: s.yaw_rms_deg.unwrap_or(f64::INFINITY),
         progress: s.final_progress_frac,
         hold_frac: s.hold_fraction,

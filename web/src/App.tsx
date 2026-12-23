@@ -167,7 +167,7 @@ export function App() {
     { label: "Gate", value: summary ? (summary.success ? "pass" : "fail") : undefined },
     {
       label: "CT RMS",
-      value: summary ? `${summary.cross_track_rms_mm.toFixed(3)} mm` : undefined,
+      value: summary?.cross_track_rms_mm != null ? `${summary.cross_track_rms_mm.toFixed(3)} mm` : undefined,
     },
     {
       label: "Yaw RMS",

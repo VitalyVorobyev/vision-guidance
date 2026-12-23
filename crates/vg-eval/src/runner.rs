@@ -453,14 +453,14 @@ impl AnalyticalMode {
                 Vector2::new(desired_yaw_dir.x, desired_yaw_dir.y),
             );
             TaskError {
-                cross_track_mm: ct_mm,
+                cross_track_mm: Some(ct_mm),
                 along_track_mm: m_to_mm(cam_err.translation.vector.x),
                 standoff_mm: Some(m_to_mm(
                     (poses.world_se3_cam_eih.translation.vector.z - table_z_m)
                         - cfg.contour.desired_standoff_m,
                 )),
                 yaw_deg: Some(yaw_deg),
-                pose_pos_mm: pos_mm,
+                pose_pos_mm: Some(pos_mm),
                 pose_rot_deg: Some(rot_deg),
                 progress_frac: Some(if command.status == ControllerStatus::Converged {
                     1.0
@@ -480,11 +480,11 @@ impl AnalyticalMode {
             );
             let progress_frac = ((tcp_in_obj.translation.vector.x + 0.08) / 0.16).clamp(0.0, 1.0);
             TaskError {
-                cross_track_mm: ct_mm,
+                cross_track_mm: Some(ct_mm),
                 along_track_mm: m_to_mm(tcp_in_obj.translation.vector.x),
                 standoff_mm: Some(standoff_mm),
                 yaw_deg: Some(yaw_deg),
-                pose_pos_mm: ct_mm.hypot(standoff_mm),
+                pose_pos_mm: Some(ct_mm.hypot(standoff_mm)),
                 pose_rot_deg: Some(yaw_deg.abs()),
                 progress_frac: Some(progress_frac),
             }

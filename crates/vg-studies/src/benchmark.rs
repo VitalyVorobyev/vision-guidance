@@ -63,9 +63,11 @@ pub struct BenchmarkEntry {
     /// Deterministic seeds executed.
     pub seeds: Vec<u64>,
     /// Mean cross-track RMS across seeds (mm).
-    pub mean_cross_track_rms_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_cross_track_rms_mm: Option<f64>,
     /// Worst-seed peak cross-track error (mm).
-    pub worst_cross_track_max_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst_cross_track_max_mm: Option<f64>,
     /// Mean yaw RMS across the seeds with a yaw error (deg).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_yaw_rms_deg: Option<f64>,
@@ -94,6 +96,11 @@ pub struct BenchmarkReport {
     pub entries: Vec<BenchmarkEntry>,
 }
 
+/// Mean of the seeds that have a value.
+fn mean(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+}
+
 /// Execute multi-seed Monte Carlo evaluation over the requested `tier`.
 pub fn run_benchmark_suite(
     tier: BenchmarkTier,
@@ -107,8 +114,8 @@ pub fn run_benchmark_suite(
     for (entry_tier, id) in specs {
         let base_cfg = ScenarioConfig::preset(id);
         let mut seeds = Vec::with_capacity(n);
-        let mut ct_rms_sum = 0.0;
-        let mut worst_max = 0.0_f64;
+        let mut ct_rms = Vec::new();
+        let mut ct_max = Vec::new();
         let mut yaw_rms = Vec::new();
         let mut jerk_sum = 0.0;
         let mut cov_sum = 0.0;
@@ -123,8 +130,8 @@ pub fn run_benchmark_suite(
             cfg.seed = seed;
             let log = run_scenario(&cfg)?;
             let s = &log.summary;
-            ct_rms_sum += s.cross_track_rms_mm;
-            worst_max = worst_max.max(s.cross_track_max_mm);
+            ct_rms.extend(s.cross_track_rms_mm);
+            ct_max.extend(s.cross_track_max_mm);
             yaw_rms.extend(s.yaw_rms_deg);
             jerk_sum += s.control_jerk_rms_rad_s3;
             cov_sum += s.tracking_coverage_pct;
@@ -141,10 +148,9 @@ pub fn run_benchmark_suite(
             scenario_id: id.slug().to_owned(),
             fidelity: base_cfg.fidelity,
             seeds,
-            mean_cross_track_rms_mm: ct_rms_sum * inv_n,
-            worst_cross_track_max_mm: worst_max,
-            mean_yaw_rms_deg: (!yaw_rms.is_empty())
-                .then(|| yaw_rms.iter().sum::<f64>() / yaw_rms.len() as f64),
+            mean_cross_track_rms_mm: mean(&ct_rms),
+            worst_cross_track_max_mm: ct_max.iter().copied().reduce(f64::max),
+            mean_yaw_rms_deg: mean(&yaw_rms),
             mean_jerk_rms_rad_s3: jerk_sum * inv_n,
             mean_coverage_pct: cov_sum * inv_n,
             total_recoveries,
@@ -167,17 +173,17 @@ pub fn format_benchmark_markdown(report: &BenchmarkReport) -> String {
     let mut out = String::from(
         "| Tier | Scenario | Fidelity | Seeds | Mean CT RMS (mm) | Worst Max (mm) | Mean Yaw RMS (deg) | Mean Jerk (rad/s^3) | Coverage | Recoveries | Pass Rate | Wall (ms) |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
+    let opt = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
     for e in &report.entries {
         out.push_str(&format!(
-            "| `{:?}` | `{}` | `{:?}` | {} | {:.3} | {:.3} | {} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
+            "| `{:?}` | `{}` | `{:?}` | {} | {} | {} | {} | {:.2} | {:.1}% | {} | {:.0}% | {:.1} |\n",
             e.tier,
             e.scenario_id,
             e.fidelity,
             e.num_seeds_display(),
-            e.mean_cross_track_rms_mm,
-            e.worst_cross_track_max_mm,
-            e.mean_yaw_rms_deg
-                .map_or_else(|| "—".to_owned(), |v| format!("{v:.3}")),
+            opt(e.mean_cross_track_rms_mm),
+            opt(e.worst_cross_track_max_mm),
+            opt(e.mean_yaw_rms_deg),
             e.mean_jerk_rms_rad_s3,
             e.mean_coverage_pct,
             e.total_recoveries,

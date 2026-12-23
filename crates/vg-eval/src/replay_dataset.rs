@@ -101,8 +101,10 @@ pub struct ReplayComparisonSummary {
     pub candidate_max_perc_err_mm: Option<f64>,
     pub baseline_mean_quality: f64,
     pub candidate_mean_quality: f64,
-    pub baseline_ct_rms_mm: f64,
-    pub candidate_ct_rms_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_ct_rms_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_ct_rms_mm: Option<f64>,
 }
 
 /// Summarize per-frame perception accuracy, coverage, quality, and deltas across two replay logs.
@@ -345,28 +347,30 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
             });
             (
                 TaskError {
-                    cross_track_mm: ct,
+                    cross_track_mm: Some(ct),
                     along_track_mm: hint_s_mm,
                     standoff_mm: None,
                     yaw_deg: None,
-                    pose_pos_mm: ct.abs(),
+                    pose_pos_mm: None,
                     pose_rot_deg: None,
                     progress_frac: None,
                 },
                 obs_perc_err,
             )
         } else {
+            // Without object truth the tracker's own reading is the error; a lost frame has none.
             let lat = outcome
                 .observation
                 .as_ref()
-                .map_or(0.0, |o| o.lateral_error_mm);
+                .filter(|_| outcome.status.is_usable())
+                .map(|o| o.lateral_error_mm);
             (
                 TaskError {
                     cross_track_mm: lat,
                     along_track_mm: hint_s_mm,
                     standoff_mm: None,
                     yaw_deg: None,
-                    pose_pos_mm: lat.abs(),
+                    pose_pos_mm: None,
                     pose_rot_deg: None,
                     progress_frac: None,
                 },

@@ -10,7 +10,7 @@ fn e1_external_lsd_line_open_loop_succeeds() {
         "E1 failed: {:?}",
         log.summary.failure_reasons
     );
-    assert!(log.summary.cross_track_rms_mm < 0.5);
+    assert!(log.summary.cross_track_rms_mm.unwrap() < 0.5);
     assert_eq!(
         log.steps.last().unwrap().command.status,
         ControllerStatus::Converged,
@@ -81,9 +81,9 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
         e4_closed.summary.failure_reasons
     );
     assert!(
-        e4_closed.summary.cross_track_rms_mm < 1.0,
+        e4_closed.summary.cross_track_rms_mm.unwrap() < 1.0,
         "E4 cross-track RMS {} mm >= 1.0 mm",
-        e4_closed.summary.cross_track_rms_mm
+        e4_closed.summary.cross_track_rms_mm.unwrap()
     );
     assert!(
         e4_closed.summary.yaw_rms_deg.unwrap() < 3.5,
@@ -93,11 +93,11 @@ fn e4_eye_in_hand_contour_follow_beats_open_loop_under_disturbance() {
 
     let cmp = compare_logs(&e4_open, &e4_closed);
     assert!(
-        cmp.cross_track_improvement_factor > 2.5,
+        cmp.cross_track_improvement_factor.unwrap() > 2.5,
         "expected E4 closed-loop to substantially beat open-loop under disturbance, got {:.2}x (open={:.3}mm, closed={:.3}mm)",
-        cmp.cross_track_improvement_factor,
-        e4_open.summary.cross_track_rms_mm,
-        e4_closed.summary.cross_track_rms_mm
+        cmp.cross_track_improvement_factor.unwrap(),
+        e4_open.summary.cross_track_rms_mm.unwrap(),
+        e4_closed.summary.cross_track_rms_mm.unwrap()
     );
 }
 

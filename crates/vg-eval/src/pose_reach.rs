@@ -1249,11 +1249,11 @@ impl LoopMode for PoseReachMode<'_> {
         let x_axis = cam_err.rotation * Vector3::x();
         let tol = &self.spec.tolerance;
         let error = TaskError {
-            cross_track_mm: m_to_mm(cam_err.translation.vector.y),
+            cross_track_mm: Some(m_to_mm(cam_err.translation.vector.y)),
             along_track_mm: m_to_mm(cam_err.translation.vector.x),
             standoff_mm: Some(-m_to_mm(cam_err.translation.vector.z)),
             yaw_deg: Some(x_axis.y.atan2(x_axis.x).to_degrees()),
-            pose_pos_mm: pos_mm,
+            pose_pos_mm: Some(pos_mm),
             pose_rot_deg: Some(rot_deg),
             progress_frac: Some(if pos_mm <= tol.pos_mm && rot_deg <= tol.rot_deg {
                 1.0
@@ -1307,7 +1307,7 @@ impl LoopMode for PoseReachMode<'_> {
             detection: detection_stats(&self.detections),
             metrics,
             time_s: steps.iter().map(|s| s.sim_time_s).collect(),
-            pos_err_mm: steps.iter().map(|s| s.error.pose_pos_mm).collect(),
+            pos_err_mm: steps.iter().filter_map(|s| s.error.pose_pos_mm).collect(),
             rot_err_deg: steps.iter().filter_map(|s| s.error.pose_rot_deg).collect(),
         };
         let log = k.experiment_log(steps, summary, Vec::new())?;
@@ -1349,8 +1349,10 @@ fn score_run(
 ) -> PoseReachMetrics {
     // An error that was not measured is not within any tolerance.
     let errors = |s: &StepRecord| {
-        let rot_deg = s.error.pose_rot_deg.unwrap_or(f64::INFINITY);
-        (s.error.pose_pos_mm, rot_deg)
+        (
+            s.error.pose_pos_mm.unwrap_or(f64::INFINITY),
+            s.error.pose_rot_deg.unwrap_or(f64::INFINITY),
+        )
     };
     let within = |s: &StepRecord| {
         let (pos_mm, rot_deg) = errors(s);
@@ -1415,7 +1417,7 @@ fn score_run(
         success: failure_reasons.is_empty(),
         time_to_converge_s: settled,
         path_length_mm: m_to_mm(path_m),
-        start_distance_mm: steps.first().map_or(0.0, |s| s.error.pose_pos_mm),
+        start_distance_mm: steps.first().map_or(0.0, |s| errors(s).0),
         peak_speed_mm_s: m_to_mm(peak_m_s),
         fov_exit: fov_exit_steps > 0,
         fov_exit_steps,

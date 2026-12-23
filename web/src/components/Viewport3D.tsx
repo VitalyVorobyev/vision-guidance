@@ -45,6 +45,11 @@ function statusHex(status: ControllerStatus): string {
   return "#10b981";
 }
 
+/** Value with its sign, or a dash for an error that was not measured. */
+function signed(mm: number | null | undefined): string {
+  return mm == null ? "—" : `${mm >= 0 ? "+" : "−"}${Math.abs(mm).toFixed(2)}`;
+}
+
 /** Controller status and error of the current step (DOM only). */
 function StepStatus({ run }: { run: RunResponse }) {
   const stepIndex = useGuidanceStore((s) => s.stepIndex);
@@ -58,24 +63,18 @@ function StepStatus({ run }: { run: RunResponse }) {
       />
       {run.pose_reach ? (
         <span>
-          to goal {step.error.pose_pos_mm.toFixed(2)} mm · {step.error.pose_rot_deg?.toFixed(2) ?? "—"}° ·{" "}
+          to goal {step.error.pose_pos_mm?.toFixed(2) ?? "—"} mm · {step.error.pose_rot_deg?.toFixed(2) ?? "—"}° ·{" "}
           {step.command.status}
         </span>
       ) : familyFlags(runFamily(run)).laser ? (
         <span>
-          ct {step.error.cross_track_mm >= 0 ? "+" : "−"}
-          {Math.abs(step.error.cross_track_mm).toFixed(2)} mm · standoff{" "}
-          {step.error.standoff_mm == null
-            ? "—"
-            : `${step.error.standoff_mm >= 0 ? "+" : "−"}${Math.abs(step.error.standoff_mm).toFixed(2)}`}{" "}
-          mm
+          ct {signed(step.error.cross_track_mm)} mm · standoff {signed(step.error.standoff_mm)} mm
           {step.normal_err_deg != null && <> · normal {step.normal_err_deg.toFixed(2)}°</>} ·{" "}
           {step.command.status}
         </span>
       ) : (
         <span>
-          error {step.error.cross_track_mm >= 0 ? "+" : "−"}
-          {Math.abs(step.error.cross_track_mm).toFixed(2)} mm
+          error {signed(step.error.cross_track_mm)} mm
           {step.error.yaw_deg != null && (
             <>
               {" "}

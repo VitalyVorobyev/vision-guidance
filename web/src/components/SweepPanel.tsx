@@ -20,7 +20,7 @@ export function SweepPanel() {
     return [
       {
         name: "Cross-Track RMS (mm)",
-        points: sweepData.map((p) => ({ x: p.param_value, y: p.cross_track_rms_mm })),
+        points: sweepData.map((p) => ({ x: p.param_value, y: p.cross_track_rms_mm ?? NaN })),
       },
       {
         name: "Yaw RMS (deg)",
@@ -36,13 +36,13 @@ export function SweepPanel() {
         key: "ct",
         header: "CT RMS (mm)",
         numeric: true,
-        cell: (r) => r.cross_track_rms_mm.toFixed(3),
+        cell: (r) => r.cross_track_rms_mm?.toFixed(3) ?? "—",
       },
       {
         key: "max",
         header: "CT Max (mm)",
         numeric: true,
-        cell: (r) => r.cross_track_max_mm.toFixed(3),
+        cell: (r) => r.cross_track_max_mm?.toFixed(3) ?? "—",
       },
       { key: "yaw", header: "Yaw RMS (°)", numeric: true, cell: (r) => r.yaw_rms_deg?.toFixed(3) ?? "—" },
       {
@@ -84,7 +84,7 @@ export function SweepPanel() {
         key: "ct",
         header: "True CT (mm)",
         numeric: true,
-        cell: (r) => r.error.cross_track_mm.toFixed(3),
+        cell: (r) => r.error.cross_track_mm?.toFixed(3) ?? "—",
       },
       {
         key: "obs_lat",
