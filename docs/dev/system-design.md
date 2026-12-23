@@ -232,3 +232,4 @@ Ground truth enters this study only inside `vg-studies` / `vg-eval`: scene gener
 - [ADR 0020](adr/0020-cell-file-and-task-type.md): a cell file for robot, cameras and table, and an explicit task type in the scenario.
 - [ADR 0021](adr/0021-constant-calibration-error.md): a constant calibration error is reported beside the pose filter, with one covariance convention and a gate for it.
 - [ADR 0022](adr/0022-tool-point.md): the cell file states the tool, and contour and seam runs steer and score its tip.
+- [ADR 0023](adr/0023-one-profile-one-measurement.md): the laser tracker measures one profile without a history; the follower holds the history and the direction of the seam.
