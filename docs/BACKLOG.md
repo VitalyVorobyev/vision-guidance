@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H100, C41, F73.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H101, C41, F74.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -15,7 +15,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H44 | `TargetPoseFilter` accepts any jump above its reset threshold whole, and its smoothing depends on the frame rate. | control | ✱ | [#142](https://github.com/VitalyVorobyev/vision-guidance/issues/142) |
 | H45 | Tier-2 recovery counts the camera's own motion as part motion. | perception | ✱ | [#143](https://github.com/VitalyVorobyev/vision-guidance/issues/143) |
 | H46 | The chamfer cold start and `occluders.rs` project without lens distortion: about 5 px near the image edge at k1 = −0.12. | perception | ✱ | [#144](https://github.com/VitalyVorobyev/vision-guidance/issues/144) |
-| H47 | Seam look-ahead takes its tangent from two adjacent raw samples instead of the smoothed tangent. | control | ✱ | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
+| H47 | The seam follower takes its direction from two neighbouring raw samples, even 0.05 mm apart. The tool can turn away from the seam. | control | ✱ | [#145](https://github.com/VitalyVorobyev/vision-guidance/issues/145) |
 | H48 | IBVS with its default damping reports `Converged` 13–16 mm from the goal after a pure 6° tilt. The G1 presets override the default. | control | ✱ | [#146](https://github.com/VitalyVorobyev/vision-guidance/issues/146) |
 | H49 | Small defects: a rank-1 fallback covariance in the object tracker, an improper rotation in `pbvs.rs`, an invented 8 mm width for fillet joints, and PBVS, IBVS and hybrid holds that never escalate. | control | ✱ | [#147](https://github.com/VitalyVorobyev/vision-guidance/issues/147) |
 | H69 | Staleness hysteresis (0.02 s) is narrower than one camera period (0.04 s), so tracking and hold may alternate at a constant delay near the limit. Not yet seen in a run. | control | ✱ | [#217](https://github.com/VitalyVorobyev/vision-guidance/issues/217) |
@@ -48,12 +48,14 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H98 | Contour following guides the camera, not the tool. With the camera beside the tool, runs are off by 26 to 59 mm. The cell file needs a tool point. | control | ✱ | [#276](https://github.com/VitalyVorobyev/vision-guidance/issues/276) |
 | H92 | The laser panel, the end of the E1 line and the grid of the part search follow the world axes, not the table. | sim | ✱ | [#262](https://github.com/VitalyVorobyev/vision-guidance/issues/262) |
 | H97 | The overhead localisation drops a panel that the image border cuts, and does not say so. | perception | ✱ | [#273](https://github.com/VitalyVorobyev/vision-guidance/issues/273) |
+| H100 | Frozen prior and proposal files belong to the overhead camera of the built-in cell and do not say so. | eval | ✱ | [#281](https://github.com/VitalyVorobyev/vision-guidance/issues/281) |
 | H95 | A run in the server has no memory limit and does not stop when its page is closed. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
 | F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 with other cameras ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). With the cameras of the UR5e cell it [runs](dev/results/other-robots.md). | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F69 | Load a cell file in the Studio. | studio |  | [#251](https://github.com/VitalyVorobyev/vision-guidance/issues/251) |
+| F73 | Move a laser panel to its place when the cell changes. | web |  | [#280](https://github.com/VitalyVorobyev/vision-guidance/issues/280) |
 | F71 | Open a saved run in its own cell. | web |  | [#268](https://github.com/VitalyVorobyev/vision-guidance/issues/268) |
 | C40 | Content-Security-Policy for the Studio. | server |  | [#269](https://github.com/VitalyVorobyev/vision-guidance/issues/269) |
 | F67 | Draw the laser of a cell file. | sim |  | [#241](https://github.com/VitalyVorobyev/vision-guidance/issues/241) |
