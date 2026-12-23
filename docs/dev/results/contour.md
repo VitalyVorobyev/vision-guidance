@@ -318,7 +318,7 @@ Fewer than five control steps before the event are not judged but count as not m
 
 In `e4_photometric_metallic_glare` and `e5_grazing_ray_guard` the scene hides the edge from the first frame on (`view_lost_from_start`), so the event is at 0 s and the stop has to come at 0.50 to 0.51 s. Both stop at 0.50 s. A robot that follows a false edge for some time and then stops fails.
 
-Some scenarios of a user do not determine the time: random losses, a camera with a wrong clock, frames that arrive too late, or a controller with rules of its own for a lost view. Then only the reason of the stop is judged. The success criteria and the summary (`stop_not_judged`) say why.
+Some scenarios of a user do not determine the time: random losses, a camera with a wrong clock, frames that arrive too late, a camera so slow that the robot stops between two images, or a controller with rules of its own for a lost view. Then only the reason of the stop is judged. The success criteria and the summary (`stop_not_judged`) say why.
 
 The rules were checked in more than 250 runs with random camera rates (3 to 60 images/s), delays, limits, speeds and accelerations. Every run passes, and every run of a robot whose dropout limit is three control steps too long fails.
 
