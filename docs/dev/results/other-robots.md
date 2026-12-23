@@ -19,7 +19,7 @@ The manipulability at home is 0.0761 (UR5e: 0.0820), so [ADR 0020](../adr/0020-c
 
 ### All 52 presets
 
-Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 45 pass, 7 fail, none is refused. Five of the seven fail with the UR5e as well: `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `e5_variable_gap_adaptive_speed`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The other two:
+Each preset ran once with `--cell`, with no change to a preset, limit or gain (aarch64-macos): 44 pass, 8 fail, none is refused. Six of the eight fail with the UR5e as well: `e5_curved_surface_seam`, `e5_laser_calib_mismatch`, `e5_spatter_and_moving_seam`, `e5_variable_gap_adaptive_speed`, `g1_pose_reach_calib_mismatch` and `g7_clutter_classical`. The other two:
 
 | Preset | Gate | UR5e | ABB |
 |---|---|---|---|
