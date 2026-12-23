@@ -22,7 +22,7 @@ pub mod workpiece;
 pub use bridge::CalibrationBridge;
 pub use calibration_covariance::{
     CalibrationCovariance, ConstantError, FlangeBasis, Jacobian, Observer, RobotError,
-    RobotUncertainty, Source,
+    RobotUncertainty, Source, point_effect, pose_effect,
 };
 pub use error::{CoreError, Result};
 pub use frames::{Pose2D, cross_track_and_yaw_error, m_to_mm, mm_to_m, wrap_angle_rad};

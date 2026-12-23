@@ -16,7 +16,9 @@
 //!
 //! What is not known stays an error and never counts as zero.
 
-use nalgebra::{Const, DMatrix, Dyn, Matrix6, OMatrix, SMatrix, SVector, Vector6};
+use nalgebra::{
+    Const, DMatrix, Dyn, Isometry3, Matrix6, OMatrix, Point3, SMatrix, SVector, Vector6,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
@@ -580,6 +582,30 @@ pub struct ConstantError<const N: usize> {
 /// An observer and the effect of each of its error sources on the measured quantity.
 type Part<'a, const N: usize> = (f64, Observer, &'a dyn Fn(Source) -> Jacobian<N>);
 
+/// Effect on a point of an error of the frame it is measured in, `true = base_se3_frame ·
+/// Exp(r, t)`: columns `rx, ry, rz, tx, ty, tz`, rows the point's `x, y, z` in the base (m).
+///
+/// The frame is the camera for [`Source::CameraPose`] and the flange for [`Source::Flange`].
+#[must_use]
+pub fn point_effect(base_se3_frame: &Isometry3<f64>, base_p_point: &Point3<f64>) -> Jacobian<3> {
+    let all = pose_effect(base_se3_frame, base_p_point);
+    Jacobian::from_fn_generic(Const, Dyn(6), |i, k| all[(i, k)])
+}
+
+/// [`point_effect`] on an object's pose, `[δp; δθ]` in the base: `δp` of its origin at
+/// `base_p_origin`, then its rotation (rad) about the axes of the base.
+#[must_use]
+pub fn pose_effect(base_se3_frame: &Isometry3<f64>, base_p_origin: &Point3<f64>) -> Jacobian<6> {
+    let r = base_se3_frame.rotation.to_rotation_matrix().into_inner();
+    let lever = (base_se3_frame.inverse() * base_p_origin).coords;
+    let mut j = Jacobian::zeros_generic(Const, Dyn(6));
+    j.fixed_view_mut::<3, 3>(0, 0)
+        .copy_from(&(-r * lever.cross_matrix()));
+    j.fixed_view_mut::<3, 3>(0, 3).copy_from(&r);
+    j.fixed_view_mut::<3, 3>(3, 0).copy_from(&r);
+    j
+}
+
 impl CalibrationSet {
     fn camera_of(&self, observer: Observer) -> Result<&CameraCalibration> {
         let pair = self.stereo_eih.as_ref();
@@ -824,7 +850,7 @@ fn checked_effect<const N: usize>(
 mod tests {
     use super::*;
     use crate::types::{CalibrationUncertainty, StereoRigCalibration};
-    use nalgebra::{Isometry3, Point3, Vector3};
+    use nalgebra::Vector3;
 
     fn camera(distortion: &str) -> CameraCalibration {
         let params = format!(
@@ -883,12 +909,7 @@ mod tests {
         p: Point3<f64>,
     ) -> impl Fn(Source) -> Jacobian<3> {
         move |source| match source {
-            Source::CameraPose => Jacobian::from_fn_generic(Const, Dyn(6), |i, k| {
-                let mut d = Vector6::zeros();
-                d[k] = 1e-6;
-                let moved = |d| crate::perturb_right(&world_se3_cam, &d) * p;
-                (moved(d) - moved(-d))[i] / 2e-6
-            }),
+            Source::CameraPose => point_effect(&world_se3_cam, &(world_se3_cam * p)),
             // Any effect of the right shape.
             Source::Lens => {
                 Jacobian::from_fn_generic(Const, Dyn(4), |i, k| 1e-4 * (1 + i + 2 * k) as f64)
@@ -902,6 +923,33 @@ mod tests {
 
     fn error<T: std::fmt::Debug>(r: Result<T>) -> String {
         r.unwrap_err().to_string()
+    }
+
+    /// Against finite differences of the moved frame, for a turned frame and an object that is
+    /// off its axis.
+    #[test]
+    fn the_effect_of_a_frame_error_matches_finite_differences() {
+        let frame = Isometry3::new(Vector3::new(0.4, -0.2, 0.9), Vector3::new(0.7, -1.9, 0.4));
+        let frame_se3_object = Isometry3::new(
+            Vector3::new(0.03, -0.08, 0.45),
+            Vector3::new(2.0, 0.3, -0.5),
+        );
+        let object = frame * frame_se3_object;
+        let origin = Point3::from(object.translation.vector);
+        let (pose, point) = (pose_effect(&frame, &origin), point_effect(&frame, &origin));
+        for k in 0..6 {
+            let mut d = Vector6::zeros();
+            d[k] = 1e-6;
+            let at = |d| crate::perturb_right(&frame, &d) * frame_se3_object;
+            let (hi, lo) = (at(d), at(-d));
+            let dp = (hi.translation.vector - lo.translation.vector) / 2e-6;
+            let dr = (hi.rotation * lo.rotation.inverse()).scaled_axis() / 2e-6;
+            for i in 0..3 {
+                assert!((pose[(i, k)] - dp[i]).abs() < 1e-8, "{pose}");
+                assert!((pose[(i + 3, k)] - dr[i]).abs() < 1e-8, "{pose}");
+                assert_eq!(point[(i, k)], pose[(i, k)]);
+            }
+        }
     }
 
     #[test]

@@ -936,7 +936,7 @@ mod tests {
     #[test]
     fn stated_sigmas_as_a_labelled_covariance_give_the_same_matrix() {
         use nalgebra::{Const, Dyn};
-        use vg_core::{CalibrationCovariance, Jacobian, Observer, Source};
+        use vg_core::{CalibrationCovariance, Jacobian, Observer, Source, pose_effect};
         let spec = StaticCameraSpec::default();
         let cell = Workcell::new_with_external(
             &CalibrationMismatch::default(),
@@ -962,18 +962,9 @@ mod tests {
         let lens: Vec<&str> = lens.iter().map(String::as_str).collect();
         set.assume_exact(&lens).unwrap();
 
-        // Object pose error `[δp; δθ]` (world) of a true camera at `assumed · Exp(r, t)`.
-        let r = camera.rotation.to_rotation_matrix().into_inner();
-        let lever = (object - camera.translation.vector).coords.cross_matrix();
         let seen = set
             .covariance_seen_by(Observer::ExternalCamera, |source| match source {
-                Source::CameraPose => {
-                    let mut h = Jacobian::<6>::zeros_generic(Const, Dyn(6));
-                    h.view_mut((0, 0), (3, 3)).copy_from(&(-lever * r));
-                    h.view_mut((0, 3), (3, 3)).copy_from(&r);
-                    h.view_mut((3, 0), (3, 3)).copy_from(&r);
-                    h
-                }
+                Source::CameraPose => pose_effect(&camera, &object),
                 Source::Lens => Jacobian::zeros_generic(Const, Dyn(9)),
                 _ => unreachable!("a static camera has no {source:?}"),
             })
