@@ -2,7 +2,7 @@
 
 Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions that need an experiment first are in [`OPEN-PROBLEMS.md`](OPEN-PROBLEMS.md).
 
-- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H105, C41, F74.
+- **H** defect, **C** chore, **F** missing capability. IDs are never reused. Next free: H105, C41, F75.
 - **✱** means that the change moves a measured result: re-measure it in the same pull request.
 - Every row has a GitHub issue with the same ID in its title. The issue holds the details and the test of done.
 - When an item is finished, delete its row, close the issue and add a line to [`CHANGELOG.md`](../CHANGELOG.md). To find a closed ID: `gh issue list --state all --search "H42 in:title"`, or `git log -S"| H42 |" -- docs/BACKLOG.md`.
@@ -25,7 +25,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H89 | The follower of a moving part can start with a wrong pose and report nothing: 22 of 3,000 housing scenes, 5 of them by 5° to 173°. | perception | ✱ | [#257](https://github.com/VitalyVorobyev/vision-guidance/issues/257) |
 | H88 | The cold start refuses the right pose of the dome in 2 of 60 new scenes, and the run stops. | perception | ✱ | [#258](https://github.com/VitalyVorobyev/vision-guidance/issues/258) |
 | H102 | In clutter, the first pose of a part is off by 1.3° in the median, against 0.2° without. | perception | ✱ | [#284](https://github.com/VitalyVorobyev/vision-guidance/issues/284) |
-| H103 | The measured point of a V-groove is off to the side when the tool is turned (0.26 mm at 6°). | perception | ✱ | [#285](https://github.com/VitalyVorobyev/vision-guidance/issues/285) |
+| H103 | With the tool turned against the seam, the measured point is off to the side: at 6° by 0.26 mm for a V-groove and 2.95 mm for a fillet. | perception | ✱ | [#285](https://github.com/VitalyVorobyev/vision-guidance/issues/285) |
 | H104 | Two gaps of the cold start with a second part, found by reading and not measured. | perception | ✱ | [#286](https://github.com/VitalyVorobyev/vision-guidance/issues/286) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
 | H90 | Wrist stereo loses the height on a straight edge along its baseline, and ignores a height change of more than 50 mm. | perception | ✱ | [#260](https://github.com/VitalyVorobyev/vision-guidance/issues/260) |
@@ -53,6 +53,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H95 | A run in the server has no memory limit: many large camera images can fill the memory. | server |  | [#266](https://github.com/VitalyVorobyev/vision-guidance/issues/266) |
 | H66 | Misspelled or irrelevant configuration fields are ignored. | eval |  | [#191](https://github.com/VitalyVorobyev/vision-guidance/issues/191) |
 | H101 | The Studio shows runs that its button cannot repeat, and settings that have no effect. | web |  | [#282](https://github.com/VitalyVorobyev/vision-guidance/issues/282) |
+| F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
 | F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 with other cameras ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). With the cameras of the UR5e cell it [runs](dev/results/other-robots.md). | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
