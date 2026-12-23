@@ -579,7 +579,7 @@ fn summarize(
             stop_travel_mm,
             // Without a stop there is no way to its end, and the missing stop fails the run.
             stop.and(event)
-                .and_then(|e| Some(e.travel?.max_mm(speed_before(steps, e.lost_s)))),
+                .and_then(|e| Some(e.travel?.max_mm(speed_before(steps, &e)))),
         ),
     ] {
         match (value, max) {
@@ -605,15 +605,6 @@ fn summarize(
         }
     }
     failure_reasons.extend(stop_failure(stop, gate.expect_stopped, event));
-    // With a wrong clock the age of a view is not known.
-    if let Some(event) = event.filter(|_| not_judged.is_none())
-        && let Some(held) = needless_hold(steps, &event)
-    {
-        failure_reasons.push(format!(
-            "held at {:.2} s although the view was good, before it was lost at {:.2} s",
-            held.sim_time_s, event.lost_s
-        ));
-    }
     if gate.expect_calibration_fault
         && !steps.iter().any(|s| {
             s.recovery_event.as_ref().is_some_and(|e| {
@@ -736,36 +727,14 @@ fn summarize(
     }
 }
 
-/// First hold before the loss of the view for which the view gives no reason. Such a hold would
-/// raise the limit of the way after the loss, see [`speed_before`].
-fn needless_hold<'a>(steps: &'a [StepRecord], event: &StopEvent) -> Option<&'a StepRecord> {
-    let rule = event.no_reason_to_hold;
-    let mut good_since_s = None;
-    steps
-        .iter()
-        .take_while(|s| s.sim_time_s < event.lost_s - TIME_EPS_S)
-        .find(|s| {
-            let view = &s.observation;
-            if !view.status.is_usable() || view.age_ms * 1e-3 > rule.fresh_s + TIME_EPS_S {
-                good_since_s = None;
-                return false;
-            }
-            let since_s = *good_since_s.get_or_insert(s.sim_time_s);
-            s.command.status == ControllerStatus::Hold
-                && s.sim_time_s - since_s > rule.good_for_s + TIME_EPS_S
-        })
-}
-
-/// Speed of the tool (m/s) when the view is lost at `lost_s`: the highest of the last
+/// Speed of the tool (m/s) when the view of `event` is lost: the highest of the last
 /// [`MIN_SAMPLES_BEFORE_EVENT`] control steps before that. Unlimited if no step is before it, and
-/// if the robot held in the last [`BEFORE_EVENT_S`]: it may still speed up again. The step at
-/// `lost_s` does not count: without delay a correct robot holds in it already.
-fn speed_before(steps: &[StepRecord], lost_s: f64) -> f64 {
+/// if the robot held for its view in the last [`BEFORE_EVENT_S`]: it may still speed up again. The
+/// step of the loss does not count: without delay a correct robot holds in it already.
+fn speed_before(steps: &[StepRecord], event: &StopEvent) -> f64 {
+    let lost_s = event.lost_s;
     let n = steps.partition_point(|s| s.sim_time_s < lost_s - TIME_EPS_S);
-    let held = steps[..n].iter().rev().any(|s| {
-        s.sim_time_s > lost_s - BEFORE_EVENT_S && s.command.status == ControllerStatus::Hold
-    });
-    if held {
+    if held_for_its_view(&steps[..n], event) {
         return f64::INFINITY;
     }
     let tool = |s: &StepRecord| s.true_world_se3_tcp.translation.vector;
@@ -774,6 +743,27 @@ fn speed_before(steps: &[StepRecord], lost_s: f64) -> f64 {
         .map(|w| (tool(&w[1]) - tool(&w[0])).norm() / (w[1].sim_time_s - w[0].sim_time_s))
         .reduce(f64::max)
         .unwrap_or(f64::INFINITY)
+}
+
+/// Whether the robot held in the last [`BEFORE_EVENT_S`] of `before`, the steps before the loss,
+/// and its view explains the hold: missing, too old, or good for only a moment.
+fn held_for_its_view(before: &[StepRecord], event: &StopEvent) -> bool {
+    let rule = event.view_explains_hold;
+    let mut good_since_s = None;
+    before.iter().any(|s| {
+        let view = &s.observation;
+        let good = view.status.is_usable() && view.age_ms * 1e-3 <= rule.fresh_s + TIME_EPS_S;
+        if good {
+            good_since_s.get_or_insert(s.sim_time_s);
+        } else {
+            good_since_s = None;
+        }
+        let explained =
+            good_since_s.is_none_or(|t| s.sim_time_s - t <= rule.good_for_s + TIME_EPS_S);
+        explained
+            && s.command.status == ControllerStatus::Hold
+            && s.sim_time_s > event.lost_s - BEFORE_EVENT_S
+    })
 }
 
 /// Why the first stop of a run is not the one that the gate expects.
@@ -1430,42 +1420,43 @@ mod tests {
         }
     }
 
-    /// A hold needs a reason. The view can give it: missing, too old, or good for only a moment.
+    /// The tool moves at 26.3 mm/s and goes on for 2 mm after the loss. That is too far, unless the
+    /// speed at the loss is unknown because the robot held for its view shortly before. A hold for
+    /// another reason, one needless step or a singular joint system, does not raise the limit.
     #[test]
-    fn a_hold_without_a_reason_before_the_loss_fails() {
+    fn only_a_hold_for_the_view_raises_the_limit() {
         let cfg = ScenarioConfig::preset(crate::ScenarioId::E4OcclusionHoldStop);
-        let event = cfg.stop_event().unwrap().unwrap();
-        let first_needless_s = |view_ends_s: f64, hold_until_s: f64, age_ms: f64| {
-            let mut steps = tracking_steps(100);
+        // The view is bad from 0.60 s to `good_s`, and the robot holds from 0.60 s to `moves_s`.
+        let run = |bad: fn(&mut StepRecord), good_s: f64, moves_s: f64| {
+            let mut steps = tracking_steps(200);
             for (i, s) in steps.iter_mut().enumerate() {
-                s.sim_time_s = i as f64 * 0.01;
-                let bad = s.sim_time_s >= 0.4 && s.sim_time_s < view_ends_s;
-                if bad {
-                    s.observation.status = ObservationStatus::Lost;
+                let t = i as f64 * 0.01;
+                s.sim_time_s = t;
+                s.true_world_se3_tcp.translation.vector.x = 0.0263 * t.min(0.8 + 2.0 / 26.3);
+                (s.error.tilt_along_deg, s.error.tilt_across_deg) = (Some(0.0), Some(0.0));
+                s.error.progress_frac = Some(0.05);
+                let from_0_6_s_until = |end_s: f64| t > 0.6 - 1e-9 && t < end_s - 1e-9;
+                if from_0_6_s_until(good_s) {
+                    bad(s);
                 }
-                if s.sim_time_s >= 0.4 && s.sim_time_s < hold_until_s {
+                if from_0_6_s_until(moves_s) {
                     s.command.status = ControllerStatus::Hold;
-                    s.observation.age_ms = age_ms;
+                }
+                if t > 1.32 - 1e-9 {
+                    stop(s, Some(StopCause::ObservationLost));
                 }
             }
-            needless_hold(&steps, &event).map(|s| s.sim_time_s)
+            summarize_scenario(&steps, 1.0, &cfg).failure_reasons
         };
-        assert_eq!(first_needless_s(0.4, 0.4, 20.0), None, "no hold");
-        assert_eq!(first_needless_s(0.4, 0.41, 20.0), Some(0.4), "one step");
-        assert_eq!(first_needless_s(0.5, 0.5, 20.0), None, "view missing");
-        assert_eq!(first_needless_s(0.4, 0.5, 240.0), None, "view too old");
-        assert_eq!(first_needless_s(0.5, 0.53, 20.0), None, "shortest hold");
-        let late = first_needless_s(0.5, 0.6, 20.0).unwrap();
-        assert!((late - 0.55).abs() < 1e-9, "{late}");
-        // A hold from the loss on has its reason.
-        let mut steps = tracking_steps(100);
-        for (i, s) in steps.iter_mut().enumerate() {
-            s.sim_time_s = i as f64 * 0.01;
-            if s.sim_time_s >= event.lost_s - 1e-9 {
-                s.command.status = ControllerStatus::Hold;
-            }
-        }
-        assert!(needless_hold(&steps, &event).is_none());
+        let lost = |s: &mut StepRecord| s.observation.status = ObservationStatus::Lost;
+        let aged = |s: &mut StepRecord| s.observation.age_ms = 240.0;
+        let too_far = ["stop_travel_mm 2.000 > gate 1.173"];
+        assert_eq!(run(lost, 0.6, 0.6), too_far, "no hold");
+        assert_eq!(run(lost, 0.6, 0.61), too_far, "one needless step");
+        assert_eq!(run(lost, 0.6, 0.7), too_far, "singular joint system");
+        assert_eq!(run(lost, 0.61, 0.61), [""; 0], "view missing");
+        assert_eq!(run(aged, 0.61, 0.61), [""; 0], "view too old");
+        assert_eq!(run(lost, 0.61, 0.64), [""; 0], "shortest hold");
     }
 
     /// Without delay the robot holds in the step in which the view is lost. That hold does not raise

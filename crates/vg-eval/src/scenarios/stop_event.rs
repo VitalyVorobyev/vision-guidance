@@ -26,16 +26,16 @@ pub struct StopEvent {
     /// Limit of the way of the tool from the loss to standstill. Absent for a task without a
     /// commanded speed, for a part that moves and for a stop whose time is not judged.
     pub travel: Option<TravelLimit>,
-    /// When a robot has no reason to hold before the loss.
-    pub no_reason_to_hold: NoReasonToHold,
+    /// Which hold before the loss the view explains.
+    pub view_explains_hold: ViewExplainsHold,
 }
 
-/// A hold needs a reason: a view that is missing or old, or one that was until a moment ago.
+/// The view explains a hold while it is missing or too old, and for a moment after that.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NoReasonToHold {
+pub struct ViewExplainsHold {
     /// A view that is at most this old is fresh, also after a hold for an old one (s).
     pub fresh_s: f64,
-    /// Time for which a view has to be good before a hold must end (s).
+    /// Time for which the hold may go on after the view is good again (s).
     pub good_for_s: f64,
 }
 
@@ -231,7 +231,7 @@ impl ScenarioConfig {
                             + act.tau_servo_s,
                         braking_m_s2: TOOL_BRAKING_M_S2 * act.accel_scale,
                     }),
-                no_reason_to_hold: NoReasonToHold {
+                view_explains_hold: ViewExplainsHold {
                     fresh_s: safety.max_stale_s - safety.stale_clear_margin_s,
                     // One step, because rounding can decide about the last one.
                     good_for_s: safety.min_hold_s + dt_s,
