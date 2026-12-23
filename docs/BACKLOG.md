@@ -56,7 +56,7 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | F74 | Part following uses twice the resolution of the cell's camera: a camera of 1920 × 1200 needs up to 3.4 GB, and larger ones are refused. | sim |  | [#290](https://github.com/VitalyVorobyev/vision-guidance/issues/290) |
 | H70 | The Studio reports a failed save as a success, and a latency setting overrides the Delay and Jitter sliders without saying so. | web |  | [#218](https://github.com/VitalyVorobyev/vision-guidance/issues/218) |
 | H74 | The contour preview applies height, tilt or start offset where the run ignores them. | eval |  | [#225](https://github.com/VitalyVorobyev/vision-guidance/issues/225) |
-| F54 | Replace the closed list of scenarios by a task type, and run an ABB IRB 1200 with other cameras ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), steps 3 and 4). With the cameras of the UR5e cell it [runs](dev/results/other-robots.md). | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
+| F54 | Replace the closed list of scenarios by a task type ([ADR 0020](dev/adr/0020-cell-file-and-task-type.md), step 3). An ABB IRB 1200 [runs](dev/results/other-robots.md) with the cameras of the UR5e cell; with cameras of its own 26 of 52 presets pass. | sim |  | [#194](https://github.com/VitalyVorobyev/vision-guidance/issues/194) |
 | F73 | Move a laser panel to its place when the cell changes. | web |  | [#280](https://github.com/VitalyVorobyev/vision-guidance/issues/280) |
 | F71 | Open a saved run in its own cell. | web |  | [#268](https://github.com/VitalyVorobyev/vision-guidance/issues/268) |
 | C40 | Content-Security-Policy for the Studio. | server |  | [#269](https://github.com/VitalyVorobyev/vision-guidance/issues/269) |

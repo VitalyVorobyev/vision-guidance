@@ -10,6 +10,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **An ABB cell with other cameras (`F54`, step 4 of ADR 0020).** `assets/cells/irb1200-other-cameras.json` has cameras that a user could buy, with the wrist camera 59 mm beside the tool. No code was changed for it. 26 of the 52 presets pass, and 9 of these 26 do not hold for the tool. The main cause: contour following guides the camera and not the tool (`H98`). [The page](docs/dev/results/other-robots.md#the-abb-cell-with-other-cameras) names the cause of every failure.
 - **A gate names the reason of an expected stop (`H96`).** `expect_stopped` holds `observation_lost`, `calibration_fault` and so on instead of `true`; `true` is refused. `SafetyMonitor::check` returns a `Halt`, and `latch_stop` takes a `StopCause`. Logs state it as `stop_cause`.
 - **Runs that lose the view on purpose are judged by where the tool is (`H99`).** They have to stop at the right time, with a limit for the path error before the view is lost and for the way of the tool after it. If the time cannot be determined, `vg-cli` and the Studio say so next to the verdict.
 - **A wrist camera that is not on the tool axis is named (`H98`, step 1).** Contour and seam following guide the camera, not the tool. If the camera is beside the tool, tilted or turned, `vg-cli cell`, `vg-cli run` and the Studio say so, with the size and what it does to the tool. ADR 0022 decides how a cell file will state the tool point.
