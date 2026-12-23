@@ -4,20 +4,20 @@
 
 use std::collections::HashMap;
 
-use nalgebra::{Isometry3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use vg_core::{AssumedCalibration, CameraCalibration, ObjectModel, ObjectTrackState};
 use vision_metrology::Image;
 
 use super::covariance::{ModelTolerance, widen};
 use super::edges::{
-    expected_polarity, image_normal, search_normal, visible_samples_masked, with_polarity,
+    Sample, expected_polarity, image_normal, search_normal, visible_samples_masked, with_polarity,
 };
-use super::search::{ObjectSearchResult, detection_samples, oriented_distance};
+use super::search::{ObjectSearchResult, OrientedDistance, detection_samples, oriented_distance};
 use super::tracker::track_with_cam_masked;
 use super::{
     Cam, DETECT_CANDIDATES, DetectFrame, DetectHypothesis, ObjectDetectOutcome, ObjectTrackOutcome,
-    ObjectTrackerConfig, OcclusionMask, WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION,
-    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
+    ObjectTrackerConfig, OcclusionMask, PLANE_START_HALF_M, PLANE_START_STEP_M,
+    WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION, WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
 };
 use crate::error::Result;
 
@@ -110,33 +110,35 @@ fn log10_odds_apart(pose: &[EdgeSupport], other: &[EdgeSupport], apart_px: f64) 
     sum / SAMPLES_PER_INDEPENDENT_ONE
 }
 
-/// `pose` turned about the model's `+Z` to the [`WEAK_YAW_TURN_REFINED`] yaws of the whole turn
-/// at which the model's edges lie closest to image edges, best first. Hidden edges are not left
-/// out and predicted occluders are not masked: this only picks where the tracker starts.
-fn best_yaws(
-    img: &Image<u8>,
-    cam: &Cam,
-    model: &ObjectModel,
-    pose: &Isometry3<f64>,
-    cfg: &ObjectTrackerConfig,
-) -> Vec<Isometry3<f64>> {
-    let edges = oriented_distance(img, cfg.min_gradient * 1.5);
-    let samples = detection_samples(model, 2e-3);
-    let turned = |k: usize| {
-        let angle = std::f64::consts::TAU * k as f64 / f64::from(WEAK_YAW_TURN_STEPS);
-        pose * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), angle)
-    };
-    let mean_cost = |pose: &Isometry3<f64>| {
+/// The model's edge samples laid over the distance map of the image's edges. Hidden edges are not
+/// left out and predicted occluders are not masked: this only picks where the tracker starts.
+struct EdgeOverlay<'a> {
+    cam: &'a Cam,
+    edges: OrientedDistance,
+    samples: Vec<Sample>,
+}
+
+impl<'a> EdgeOverlay<'a> {
+    fn new(img: &Image<u8>, cam: &'a Cam, model: &ObjectModel, cfg: &ObjectTrackerConfig) -> Self {
+        Self {
+            cam,
+            edges: oriented_distance(img, cfg.min_gradient * 1.5),
+            samples: detection_samples(model, 2e-3),
+        }
+    }
+
+    /// Mean distance cost of the samples inside the image at `pose` (camera frame).
+    fn cost(&self, pose: &Isometry3<f64>) -> f64 {
         let (mut sum, mut n) = (0.0, 0);
-        for s in &samples {
+        for s in &self.samples {
             let xc = pose.transform_vector(&s.x_obj) + pose.translation.vector;
             let tc = pose.transform_vector(&s.tangent_obj);
             let ahead = xc + tc * (1e-3 / tc.norm().max(1e-12));
-            let (Some(u), Some(v)) = (cam.project(&xc), cam.project(&ahead)) else {
+            let (Some(u), Some(v)) = (self.cam.project(&xc), self.cam.project(&ahead)) else {
                 continue;
             };
-            if cam.inside(u, 3.0) {
-                sum += f64::from(edges.cost(u, (v[1] - u[1]).atan2(v[0] - u[0])));
+            if self.cam.inside(u, 3.0) {
+                sum += f64::from(self.edges.cost(u, (v[1] - u[1]).atan2(v[0] - u[0])));
                 n += 1;
             }
         }
@@ -145,15 +147,48 @@ fn best_yaws(
         } else {
             sum / f64::from(n)
         }
-    };
-    let n = WEAK_YAW_TURN_STEPS as usize;
-    let cost: Vec<f64> = (0..n).map(|k| mean_cost(&turned(k))).collect();
-    let mut minima: Vec<usize> = (0..n)
-        .filter(|&k| cost[k] <= cost[(k + 1) % n] && cost[k] <= cost[(k + n - 1) % n])
-        .collect();
-    minima.sort_by(|&a, &b| cost[a].total_cmp(&cost[b]));
-    minima.truncate(WEAK_YAW_TURN_REFINED);
-    minima.into_iter().map(turned).collect()
+    }
+
+    /// `pose` turned about the model's `+Z` to the [`WEAK_YAW_TURN_REFINED`] yaws of the whole turn
+    /// at which the model's edges lie closest to image edges, best first.
+    fn best_yaws(&self, pose: &Isometry3<f64>) -> Vec<Isometry3<f64>> {
+        let turned = |k: usize| {
+            let angle = std::f64::consts::TAU * k as f64 / f64::from(WEAK_YAW_TURN_STEPS);
+            pose * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), angle)
+        };
+        let n = WEAK_YAW_TURN_STEPS as usize;
+        let cost: Vec<f64> = (0..n).map(|k| self.cost(&turned(k))).collect();
+        let mut minima: Vec<usize> = (0..n)
+            .filter(|&k| cost[k] <= cost[(k + 1) % n] && cost[k] <= cost[(k + n - 1) % n])
+            .collect();
+        minima.sort_by(|&a, &b| cost[a].total_cmp(&cost[b]));
+        minima.truncate(WEAK_YAW_TURN_REFINED);
+        minima.into_iter().map(turned).collect()
+    }
+
+    /// `pose` moved to height `z_m` of the world, upright, to the place near it at which the
+    /// model's edges lie closest to image edges.
+    fn on_support_plane(
+        &self,
+        pose: &Isometry3<f64>,
+        z_m: f64,
+        world_se3_camera: &Isometry3<f64>,
+    ) -> Isometry3<f64> {
+        let camera_se3_world = world_se3_camera.inverse();
+        let at = world_se3_camera * pose;
+        let x = at.rotation * Vector3::x();
+        let upright = UnitQuaternion::from_axis_angle(&Vector3::z_axis(), x.y.atan2(x.x));
+        let n = (PLANE_START_HALF_M / PLANE_START_STEP_M).round() as i32;
+        (-n..=n)
+            .flat_map(|i| (-n..=n).map(move |j| [i, j].map(|k| f64::from(k) * PLANE_START_STEP_M)))
+            .map(|[dx, dy]| {
+                let place = Translation3::new(at.translation.x + dx, at.translation.y + dy, z_m);
+                let pose = camera_se3_world * Isometry3::from_parts(place, upright);
+                (self.cost(&pose), pose)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(*pose, |(_, pose)| pose)
+    }
 }
 
 /// The verification half of [`detect_object_pose`](super::detect_object_pose): refine every seed with the tracker,
@@ -302,6 +337,38 @@ pub(super) fn refine_and_verify(
         v.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.score().total_cmp(&a.0.score())));
     };
     rank(&mut refined);
+    // Refine from more places close to a good pose, and rank again.
+    let tight = ObjectTrackerConfig {
+        search_radius_px: cfg.refine_radius_px * 2.0,
+        ..*cfg
+    };
+    let mut refine_from =
+        |priors: Vec<Isometry3<f64>>, refined: &mut Vec<(ObjectTrackOutcome, usize)>| {
+            n_refined += priors.len();
+            for prior in priors {
+                let out = track(&prior, &tight, 2);
+                if out.occluded {
+                    n_occluded += 1;
+                } else {
+                    let misses = misses_of(&out.camera_se3_object);
+                    refined.push((out, misses));
+                }
+            }
+            rank(refined);
+        };
+    let overlay = EdgeOverlay::new(img, cam, model, cfg);
+    // The tracker can take one edge of the part for the one above it and settle one plate
+    // thickness off the support plane. A start on the plane adds the pose that rests on it, and
+    // the ranking decides: a wrong plane height costs this start, not the best pose.
+    if let (Some((best, _)), Some(seed)) = (refined.first(), search.seeds_world_se3_object.first())
+    {
+        let prior = overlay.on_support_plane(
+            &best.camera_se3_object,
+            seed.translation.z,
+            world_se3_camera,
+        );
+        refine_from(vec![prior], &mut refined);
+    }
     // A near-symmetric model (the snowflake's six arms) must have every near-symmetric copy of
     // the best pose tested explicitly: only the small symmetry-breaking feature tells them
     // apart, and the chamfer top-k need not contain the right one.
@@ -318,24 +385,12 @@ pub(super) fn refine_and_verify(
         )
     };
     if near_cyclic > 1
-        && let Some((best, _)) = refined.first().cloned()
+        && let Some((best, _)) = refined.first()
     {
-        let tight = ObjectTrackerConfig {
-            search_radius_px: cfg.refine_radius_px * 2.0,
-            ..*cfg
-        };
-        for k in 1..near_cyclic {
-            let prior = best.camera_se3_object * turn(k, near_cyclic);
-            let out = track(&prior, &tight, 2);
-            if out.occluded {
-                n_occluded += 1;
-            } else {
-                let misses = misses_of(&out.camera_se3_object);
-                refined.push((out, misses));
-            }
-            n_refined += 1;
-        }
-        rank(&mut refined);
+        let copies = (1..near_cyclic)
+            .map(|k| best.camera_se3_object * turn(k, near_cyclic))
+            .collect();
+        refine_from(copies, &mut refined);
     }
     // A part whose yaw only a few details pin (a near body of revolution: most edges slide
     // along themselves when it turns) converges to any wrong yaw as readily as to the right one,
@@ -344,22 +399,9 @@ pub(super) fn refine_and_verify(
     let weak_yaw = model
         .yaw_edge_fraction
         .is_some_and(|f| f < WEAK_YAW_EDGE_FRACTION);
-    if weak_yaw && let Some((best, _)) = refined.first().cloned() {
-        let tight = ObjectTrackerConfig {
-            search_radius_px: cfg.refine_radius_px * 2.0,
-            ..*cfg
-        };
-        for prior in best_yaws(img, cam, model, &best.camera_se3_object, cfg) {
-            let out = track(&prior, &tight, 2);
-            if out.occluded {
-                n_occluded += 1;
-            } else {
-                let misses = misses_of(&out.camera_se3_object);
-                refined.push((out, misses));
-            }
-            n_refined += 1;
-        }
-        rank(&mut refined);
+    if weak_yaw && let Some((best, _)) = refined.first() {
+        let yaws = overlay.best_yaws(&best.camera_se3_object);
+        refine_from(yaws, &mut refined);
     }
     refined.retain(|(o, _)| accept(o));
 
