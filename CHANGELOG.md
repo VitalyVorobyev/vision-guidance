@@ -10,6 +10,9 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Changed (critical review, 2026-12)
 
+- **Cell files (`F54`, step 1).** Robot, cameras, laser plane, table and calibration uncertainty of a cell come from one checked JSON file (`vg-cell/1`); the built-in cell is `assets/cells/ur5e-bench.json`, and the book explains every field. Nothing is guessed or ignored: what the simulator cannot use yet, such as another robot, is refused by name.
+- **`vg-cli cell <file>`** checks a cell file and says whether the simulator can run it.
+- **`vg-sim` API:** new `Cell`, `CellSpec` and `Workcell::from_cell`; the calibration constants and their builders are removed.
 - **vision-metrology 0.4.2.** Its repaired line detector is used by `e1_external_line_open_loop` only. In 90 paired runs, 9 failed before and none now. The preset itself: cross-track RMS 0.048 to 0.052 mm, 95th percentile 0.137 to 0.101 mm.
 - **Release archives (`C34`).** A tag `v<version>` builds one archive with the server, the Studio and its data for Linux, Windows and macOS, tests each without the sources, and publishes it. The commit must be on `main` with a green CI run. `vg-server` finds its data and the Studio next to the executable, stops at start-up when the data is missing, and has `--version`.
 - **Faster CI (`C32`).** The 35-minute release job is split into two regression and two whole-study jobs. Each preset runs once for its metrics and its golden log hash, tests run with cargo-nextest, and a pull request that changes only documents skips the Rust jobs. The required check "Rust check, clippy, test" now covers the whole simulation set. `vg-cli regress` gains `--shard K/N` and `--hashes`, and `--bless` also writes the golden hashes.
@@ -25,6 +28,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Fixed (critical review, 2026-12)
 
+- **Calibration deviations are applied in full or refused.** A laser plane deviation used to stop 20 mm from the camera, and a stereo deviation without that pair had no effect, both without a message.
 - **ML sidecar uses Pillow 13.** Pillow 11 has known vulnerabilities, some of them critical. New proposal exports can differ slightly from the stored ones, because Pillow 13 resizes images a little differently; each export records the version it was made with.
 - **Scores measure what they claim (`H60`–`H64`).** No limit was changed.
   - `final_progress_frac` is the true travel of the tool along the path; before, it was the tracker's own estimate.
