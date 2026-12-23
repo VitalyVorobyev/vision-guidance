@@ -86,6 +86,8 @@ export interface KnownFailure {
   as_is: string;
   /** For a run with changed values, which can fail for another reason. */
   changed: string;
+  /** About the scenario and not about a run: for a saved log and for another cell. */
+  scenario: string;
 }
 
 export interface ScenarioDescriptor {

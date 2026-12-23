@@ -42,6 +42,8 @@ function Tags({ sc, inverted = false }: { sc: ScenarioDescriptor; inverted?: boo
 
 function Preview({ sc }: { sc: ScenarioDescriptor }) {
   const robot = useRobotInfo(useCellStore((s) => s.selected));
+  // The reasons for a failure are known of the built-in cell only: its name while another is chosen.
+  const otherThan = useCellStore((s) => s.selected && s.list?.cells.find((c) => c.built_in)?.name);
   return (
     <div className="flex flex-col gap-3 text-[12px] leading-snug">
       <div>
@@ -59,7 +61,11 @@ function Preview({ sc }: { sc: ScenarioDescriptor }) {
         <p className="mt-0.5 line-clamp-4 text-fg">{sc.goal || sc.description}</p>
       </section>
 
-      {sc.known_failure && <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">{sc.known_failure.as_is}</p>}
+      {sc.known_failure && (
+        <p className="border-l-2 border-amber-500 pl-2 text-xs text-fg">
+          {otherThan ? `Cell ${otherThan}: ${sc.known_failure.scenario}` : sc.known_failure.as_is}
+        </p>
+      )}
 
       {sc.success_criteria && sc.success_criteria.length > 0 && (
         <section>

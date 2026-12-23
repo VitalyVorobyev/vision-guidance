@@ -109,6 +109,8 @@ interface GuidanceState {
   runExternal: (request: (signal: AbortSignal) => Promise<RunResponse>) => Promise<void>;
   /** What the page asked for to get the run `runId`, as `nextRun` gives it. See `staleReason`. */
   made: { runId: string; asked: string | ScenarioConfig } | null;
+  /** Id of the saved run that the server was started with. */
+  savedRunId: string | null;
   /** G7: follow statistics of this session's runs by scenario, seed and switches (`followKey`). */
   followHistory: Record<string, FollowRecord>;
 
@@ -389,6 +391,7 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
   changes: {},
 
   made: null,
+  savedRunId: null,
   changeSettings: (patch) =>
     set((s) => ({ changes: withChanges(s.changes, patch, settingsOf(s.scenarios, s.activeScenario)) })),
   resetSettings: (key) => set((s) => ({ changes: key ? withChanges(s.changes, { [key]: undefined }, undefined) : {} })),
@@ -736,8 +739,10 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       // The list says which cell is the built-in one.
       if (saved) await cells;
       if (!signal.aborted) {
-        if (saved) showWithItsSettings(saved);
-        else await get().runSimulation();
+        if (saved) {
+          set({ savedRunId: saved.run_id });
+          showWithItsSettings(saved);
+        } else await get().runSimulation();
       }
     } catch (err) {
       if (!signal.aborted) set({ running: false, error: { source: "studio", messages: errorMessages(err) } });
