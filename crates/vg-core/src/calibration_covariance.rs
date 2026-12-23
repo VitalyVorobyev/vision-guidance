@@ -338,6 +338,13 @@ impl CalibrationCovariance {
         self.0.view_scatter
     }
 
+    /// Parameters that count as exact: accepted as such, or stated with a sigma of zero.
+    fn exact(&self) -> impl Iterator<Item = &String> {
+        let zero = |(i, label): (usize, _)| (self.0.matrix[i][i] == 0.0).then_some(label);
+        let stated = self.0.labels.iter().enumerate().filter_map(zero);
+        self.0.assumed_exact.iter().chain(stated)
+    }
+
     /// Row of a parameter with an uncertainty; `None` for one that counts as exact.
     fn row(&self, label: &str) -> std::result::Result<Option<usize>, String> {
         if let Some(i) = self.0.labels.iter().position(|l| l == label) {
@@ -461,6 +468,43 @@ impl RobotUncertainty {
         Self::new(Some(flange), Some(joint_repeatability_deg.to_radians()))
     }
 
+    /// Check in a simulation that a robot stated without error has none. `joint_error_rad`
+    /// holds one simulated constant error per joint of the robot.
+    ///
+    /// # Errors
+    /// A joint with a sigma of zero and a simulated error, a flange with a sigma of zero on any
+    /// axis and any simulated error, or sigmas for another number of joints.
+    pub fn check_exact_against(&self, joint_error_rad: &[f64]) -> Result<()> {
+        let wrong = |what: String| {
+            Err(bad(format!(
+                "{what} counts as exact but the simulated robot has an error"
+            )))
+        };
+        match self.systematic() {
+            Some(RobotError::Joints { sigma_rad }) => {
+                if sigma_rad.len() != joint_error_rad.len() {
+                    return Err(bad(format!(
+                        "{} joint sigmas for a robot with {} joints",
+                        sigma_rad.len(),
+                        joint_error_rad.len()
+                    )));
+                }
+                let pairs = sigma_rad.iter().zip(joint_error_rad);
+                match pairs.into_iter().position(|(s, e)| *s == 0.0 && *e != 0.0) {
+                    Some(i) => wrong(format!("robot joint {}", i + 1)),
+                    None => Ok(()),
+                }
+            }
+            Some(RobotError::Flange { matrix, .. })
+                if (0..6).any(|i| matrix[i][i] == 0.0)
+                    && joint_error_rad.iter().any(|e| *e != 0.0) =>
+            {
+                wrong("an axis of the flange".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The error that stays while the robot stays near one pose; `None` when not known.
     #[must_use]
     pub const fn systematic(&self) -> Option<&RobotError> {
@@ -558,6 +602,20 @@ impl CalibrationSet {
         .ok_or_else(|| bad(format!("the cell has no {}", observer.camera_label())))
     }
 
+    /// The calibration covariance, if every parameter it names is one of a camera of this cell
+    /// or of the calibration board.
+    fn stated_covariance(&self) -> Result<Option<&CalibrationCovariance>> {
+        let Some(c) = &self.calibration_covariance else {
+            return Ok(None);
+        };
+        for name in [c.labels(), c.conditional_on(), c.assumed_exact()].concat() {
+            if !name.starts_with("board.") && !self.has_parameter(&name)? {
+                return Err(bad(format!("`{name}` is not a parameter of this cell")));
+            }
+        }
+        Ok(Some(c))
+    }
+
     /// Whether `label` is a parameter of a camera this cell has.
     fn has_parameter(&self, label: &str) -> Result<bool> {
         for observer in CAMERA_OBSERVERS {
@@ -599,17 +657,16 @@ impl CalibrationSet {
         Ok(())
     }
 
-    /// Check in a simulation that the parameters this assumed calibration takes as exact have
-    /// the same value in `truth`.
+    /// Check in a simulation that every camera parameter that counts as exact in this assumed
+    /// calibration, by [`Self::assume_exact`] or by a stated sigma of zero, has the same value
+    /// in `truth`. [`RobotUncertainty::check_exact_against`] does the same for the robot.
     ///
     /// # Errors
-    /// Names a parameter with a simulated error.
+    /// Names a parameter with a simulated error, or one that the cell does not have.
     pub fn check_exact_against(&self, truth: &Self) -> Result<()> {
-        let names = self
-            .calibration_covariance
-            .iter()
-            .flat_map(CalibrationCovariance::assumed_exact);
-        for name in names {
+        let stated = self.stated_covariance()?;
+        let exact = stated.into_iter().flat_map(CalibrationCovariance::exact);
+        for name in exact.filter(|n| !n.starts_with("board.")) {
             let same = CAMERA_OBSERVERS.into_iter().any(|o| {
                 let parameter = name
                     .strip_prefix(o.camera_label())
@@ -634,7 +691,7 @@ impl CalibrationSet {
             });
             if !same {
                 return Err(bad(format!(
-                    "`{name}` is taken as exact but the simulated truth differs"
+                    "`{name}` counts as exact but the simulated truth differs"
                 )));
             }
         }
@@ -682,14 +739,7 @@ impl CalibrationSet {
             .robot_uncertainty
             .as_ref()
             .and_then(RobotUncertainty::systematic);
-        let calibration = self.calibration_covariance.as_ref();
-        if let Some(c) = calibration {
-            for name in c.assumed_exact() {
-                if !self.has_parameter(name)? {
-                    return Err(bad(format!("`{name}` is not a parameter of this cell")));
-                }
-            }
-        }
+        let calibration = self.stated_covariance()?;
         for &(sign, observer, effect) in parts {
             let params = &self.camera_of(observer)?.params;
             let camera = observer.camera_label();
@@ -1017,7 +1067,14 @@ mod tests {
 
     #[test]
     fn an_exact_parameter_may_not_have_a_simulated_error() {
-        let mut assumed = cell(Some(CalibrationCovariance::independent([]).unwrap()));
+        // The board is not part of the cell: nothing to compare.
+        let zero = [
+            "external_camera.pose.rz",
+            "external_camera.fy",
+            "board.pose.tx",
+        ];
+        let stated = zero.map(|n| (n.to_owned(), 0.0));
+        let mut assumed = cell(Some(CalibrationCovariance::independent(stated).unwrap()));
         assumed.external = camera(
             r#"{"type":"brown_conrady5","k1":-0.2,"k2":0.1,"k3":0.0,"p1":0.0,"p2":0.0,"iters":8}"#,
         );
@@ -1026,6 +1083,7 @@ mod tests {
             "external_camera.k3",
             "external_camera.pose.ty",
             "wrist_camera.fx",
+            "external_camera.pose.rx",
         ];
         assumed.assume_exact(&names).unwrap();
         assumed.check_exact_against(&truth).unwrap();
@@ -1038,7 +1096,16 @@ mod tests {
         params.k1 = -0.21;
         assumed.check_exact_against(&truth).unwrap();
         type Fault = fn(&mut CalibrationSet);
-        let planted: [(&str, Fault); 3] = [
+        fn turn(axis: usize) -> Isometry3<f64> {
+            let mut r = Vector3::zeros();
+            r[axis] = 1e-4;
+            Isometry3::rotation(r)
+        }
+        // A turn about y is not on the list.
+        truth.external.parent_se3_camera *= turn(1);
+        assumed.check_exact_against(&truth).unwrap();
+        truth.external.parent_se3_camera *= turn(1).inverse();
+        let planted: [(&str, Fault); 6] = [
             (names[0], |t| {
                 if let DistortionParams::BrownConrady5 { params } =
                     &mut t.external.params.distortion
@@ -1050,6 +1117,9 @@ mod tests {
                 t.external.parent_se3_camera *= Isometry3::translation(0.0, 1e-4, 0.0);
             }),
             (names[2], |t| t.eye_in_hand.params.intrinsics.fx += 0.5),
+            (names[3], |t| t.external.parent_se3_camera *= turn(0)),
+            (zero[0], |t| t.external.parent_se3_camera *= turn(2)),
+            (zero[1], |t| t.external.params.intrinsics.fy += 20.0),
         ];
         for (name, plant) in planted {
             let mut wrong = truth.clone();
@@ -1057,6 +1127,57 @@ mod tests {
             let e = error(assumed.check_exact_against(&wrong));
             assert!(e.contains(name), "{e}");
         }
+    }
+
+    #[test]
+    fn a_robot_stated_without_error_may_not_have_a_simulated_one() {
+        let joints = |sigma: &[f64]| {
+            let sigma_rad = sigma.to_vec();
+            RobotUncertainty::new(Some(RobotError::Joints { sigma_rad }), None).unwrap()
+        };
+        let error_rad = [0.0, 1e-3];
+        joints(&[0.0, 1e-3])
+            .check_exact_against(&error_rad)
+            .unwrap();
+        let e = error(joints(&[1e-3, 0.0]).check_exact_against(&error_rad));
+        assert!(e.contains("joint 2"), "{e}");
+        joints(&[0.0, 0.0]).check_exact_against(&[0.0; 2]).unwrap();
+        let e = error(joints(&[1e-3; 6]).check_exact_against(&[0.0; 7]));
+        assert!(e.contains("6 joint sigmas for a robot with 7"), "{e}");
+
+        let flange = |mm, deg| RobotUncertainty::from_sigmas(mm, deg, 0.0).unwrap();
+        flange(1.0, 0.1).check_exact_against(&error_rad).unwrap();
+        assert!(flange(1.0, 0.0).check_exact_against(&error_rad).is_err());
+        flange(0.0, 0.0).check_exact_against(&[0.0; 2]).unwrap();
+        RobotUncertainty::default()
+            .check_exact_against(&error_rad)
+            .unwrap();
+    }
+
+    /// A statement about a parameter that no camera of the cell has cannot be used, so it must
+    /// not be dropped in silence.
+    #[test]
+    fn a_stated_parameter_that_the_cell_does_not_have_is_refused() {
+        let effect = || position_effect(Isometry3::identity(), Point3::new(0.0, 0.0, 0.5));
+        let with = |name: &str| {
+            let mut stated = sigmas("external_camera");
+            stated.push((name.to_owned(), 0.01));
+            cell(Some(CalibrationCovariance::independent(stated).unwrap()))
+        };
+        let check = |set: &CalibrationSet| {
+            let seen = set.covariance_seen_by(Observer::ExternalCamera, effect());
+            assert_eq!(seen.is_ok(), set.check_exact_against(set).is_ok());
+            seen
+        };
+        check(&with("board.pose.tx")).unwrap();
+        check(&with("wrist_camera.fx")).unwrap();
+        for name in ["external_camera.k1", "wrist_camera.p2"] {
+            assert!(error(check(&with(name))).contains("not a parameter"));
+        }
+        let mut no_stereo = with("wrist_stereo.left.fx");
+        check(&no_stereo).unwrap();
+        no_stereo.stereo_eih = None;
+        assert!(error(check(&no_stereo)).contains("not a parameter"));
     }
 
     #[test]
