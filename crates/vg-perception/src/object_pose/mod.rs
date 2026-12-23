@@ -20,8 +20,8 @@
 //!   added in quadrature to the `Degraded` residual threshold and to the verification
 //!   tolerance, and in the covariance floor (position, and orientation over the model's
 //!   radius). A model whose edges pin its yaw only weakly ([`ObjectModel::yaw_edge_fraction`]
-//!   below [`WEAK_YAW_EDGE_FRACTION`]) gets yaw-turned copies of its best detection refined
-//!   and verified, and a 2° instead of 10° distinctness rule for the ambiguity verdict. Models
+//!   below [`WEAK_YAW_EDGE_FRACTION`]) is turned through the whole circle at its best detection,
+//!   the best places are refined and verified, and it gets a 2° instead of 10° distinctness rule for the ambiguity verdict. Models
 //!   without these fields are handled exactly as before.
 
 use nalgebra::{Isometry3, Matrix6, Rotation2, Vector2};
@@ -279,13 +279,13 @@ impl SupportPlaneHint {
 pub const DETECT_CANDIDATES: usize = 4;
 
 /// A model whose [`ObjectModel::yaw_edge_fraction`] is below this has a weakly pinned yaw:
-/// the detector tests yaw-turned copies of its best pose and counts poses more than
+/// the detector turns its best pose through the whole circle and counts poses more than
 /// `WEAK_YAW_DISTINCT_DEG` apart as distinct.
 pub const WEAK_YAW_EDGE_FRACTION: f64 = 0.35;
-/// Yaw step of the weak-yaw sweep (deg); [`WEAK_YAW_SWEEP_STEPS`] steps each way reach ±12°,
-/// beyond half the chamfer search's default yaw step (15°).
-const WEAK_YAW_SWEEP_STEP_DEG: f64 = 3.0;
-const WEAK_YAW_SWEEP_STEPS: u32 = 4;
+/// Steps of the whole turn of a weak-yaw model (2° each), and how many of its best places the
+/// tracker refines.
+const WEAK_YAW_TURN_STEPS: u32 = 180;
+const WEAK_YAW_TURN_REFINED: usize = 8;
 /// Rotation (deg) beyond which two detections of a weak-yaw model are distinct.
 const WEAK_YAW_DISTINCT_DEG: f64 = 2.0;
 

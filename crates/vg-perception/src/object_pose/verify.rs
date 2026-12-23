@@ -10,12 +10,12 @@ use super::covariance::{ModelTolerance, widen};
 use super::edges::{
     expected_polarity, image_normal, search_normal, visible_samples_masked, with_polarity,
 };
-use super::search::ObjectSearchResult;
+use super::search::{ObjectSearchResult, detection_samples, oriented_distance};
 use super::tracker::track_with_cam_masked;
 use super::{
     Cam, DETECT_CANDIDATES, DetectFrame, DetectHypothesis, ObjectDetectOutcome, ObjectTrackOutcome,
     ObjectTrackerConfig, OcclusionMask, WEAK_YAW_DISTINCT_DEG, WEAK_YAW_EDGE_FRACTION,
-    WEAK_YAW_SWEEP_STEP_DEG, WEAK_YAW_SWEEP_STEPS,
+    WEAK_YAW_TURN_REFINED, WEAK_YAW_TURN_STEPS,
 };
 use crate::error::Result;
 
@@ -62,6 +62,52 @@ fn verify_misses_masked(
         }
     }
     (n, misses, n_masked)
+}
+
+/// `pose` turned about the model's `+Z` to the [`WEAK_YAW_TURN_REFINED`] yaws of the whole turn
+/// at which the model's edges lie closest to image edges, best first. Hidden edges are not left
+/// out and predicted occluders are not masked: this only picks where the tracker starts.
+fn best_yaws(
+    img: &Image<u8>,
+    cam: &Cam,
+    model: &ObjectModel,
+    pose: &Isometry3<f64>,
+    cfg: &ObjectTrackerConfig,
+) -> Vec<Isometry3<f64>> {
+    let edges = oriented_distance(img, cfg.min_gradient * 1.5);
+    let samples = detection_samples(model, 2e-3);
+    let turned = |k: usize| {
+        let angle = std::f64::consts::TAU * k as f64 / f64::from(WEAK_YAW_TURN_STEPS);
+        pose * UnitQuaternion::from_axis_angle(&Vector3::z_axis(), angle)
+    };
+    let mean_cost = |pose: &Isometry3<f64>| {
+        let (mut sum, mut n) = (0.0, 0);
+        for s in &samples {
+            let xc = pose.transform_vector(&s.x_obj) + pose.translation.vector;
+            let tc = pose.transform_vector(&s.tangent_obj);
+            let ahead = xc + tc * (1e-3 / tc.norm().max(1e-12));
+            let (Some(u), Some(v)) = (cam.project(&xc), cam.project(&ahead)) else {
+                continue;
+            };
+            if cam.inside(u, 3.0) {
+                sum += f64::from(edges.cost(u, (v[1] - u[1]).atan2(v[0] - u[0])));
+                n += 1;
+            }
+        }
+        if n == 0 {
+            f64::INFINITY
+        } else {
+            sum / f64::from(n)
+        }
+    };
+    let n = WEAK_YAW_TURN_STEPS as usize;
+    let cost: Vec<f64> = (0..n).map(|k| mean_cost(&turned(k))).collect();
+    let mut minima: Vec<usize> = (0..n)
+        .filter(|&k| cost[k] <= cost[(k + 1) % n] && cost[k] <= cost[(k + n - 1) % n])
+        .collect();
+    minima.sort_by(|&a, &b| cost[a].total_cmp(&cost[b]));
+    minima.truncate(WEAK_YAW_TURN_REFINED);
+    minima.into_iter().map(turned).collect()
 }
 
 /// The verification half of [`detect_object_pose`](super::detect_object_pose): refine every seed with the tracker,
@@ -240,9 +286,9 @@ pub(super) fn refine_and_verify(
         rank(&mut refined);
     }
     // A part whose yaw only a few details pin (a near body of revolution: most edges slide
-    // along themselves when it turns) converges to a wrong yaw a few degrees off as readily
-    // as to the right one, and the tracker's search radius does not reach the details. Test
-    // yaw-turned copies of the best pose explicitly, as for the near-symmetric copies above.
+    // along themselves when it turns) converges to any wrong yaw as readily as to the right one,
+    // and the tracker's search radius does not reach the details. Its position is right all the
+    // same, so the whole turn is tested there.
     let weak_yaw = model
         .yaw_edge_fraction
         .is_some_and(|f| f < WEAK_YAW_EDGE_FRACTION);
@@ -251,23 +297,15 @@ pub(super) fn refine_and_verify(
             search_radius_px: cfg.refine_radius_px * 2.0,
             ..*cfg
         };
-        for k in 1..=WEAK_YAW_SWEEP_STEPS {
-            for sign in [1.0, -1.0] {
-                let rot = UnitQuaternion::from_axis_angle(
-                    &Vector3::z_axis(),
-                    sign * f64::from(k) * WEAK_YAW_SWEEP_STEP_DEG.to_radians(),
-                );
-                let prior =
-                    best.camera_se3_object * Isometry3::from_parts(Translation3::identity(), rot);
-                let out = track(&prior, &tight, 2);
-                if out.occluded {
-                    n_occluded += 1;
-                } else {
-                    let misses = misses_of(&out.camera_se3_object);
-                    refined.push((out, misses));
-                }
-                n_refined += 1;
+        for prior in best_yaws(img, cam, model, &best.camera_se3_object, cfg) {
+            let out = track(&prior, &tight, 2);
+            if out.occluded {
+                n_occluded += 1;
+            } else {
+                let misses = misses_of(&out.camera_se3_object);
+                refined.push((out, misses));
             }
+            n_refined += 1;
         }
         rank(&mut refined);
     }

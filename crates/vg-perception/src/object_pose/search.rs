@@ -11,7 +11,7 @@ use super::occluders::OccluderDepthMap;
 use super::{Cam, DetectFrame, ObjectTrackerConfig, SupportPlaneHint};
 use crate::error::Result;
 
-struct OrientedDistance {
+pub(super) struct OrientedDistance {
     width: usize,
     height: usize,
     /// Truncated distance to the nearest edge pixel, per orientation bin (4 bins over 180°).
@@ -76,7 +76,7 @@ fn distance_transform(edges: &[bool], w: usize, h: usize) -> Vec<f32> {
     d
 }
 
-fn oriented_distance(img: &Image<u8>, min_grad: f64) -> OrientedDistance {
+pub(super) fn oriented_distance(img: &Image<u8>, min_grad: f64) -> OrientedDistance {
     let (w, h) = (img.width(), img.height());
     let d = img.data();
     let p = |x: usize, y: usize| f64::from(d[y * w + x]);
@@ -131,7 +131,7 @@ fn oriented_distance(img: &Image<u8>, min_grad: f64) -> OrientedDistance {
 }
 
 impl OrientedDistance {
-    fn cost(&self, u: [f64; 2], edge_angle: f64) -> f32 {
+    pub(super) fn cost(&self, u: [f64; 2], edge_angle: f64) -> f32 {
         if u[0] < 0.0
             || u[1] < 0.0
             || u[0] > (self.width - 1) as f64
@@ -148,7 +148,7 @@ impl OrientedDistance {
 }
 
 /// Top-surface edge samples (object frame) with their tangents, for chamfer scoring.
-fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
+pub(super) fn detection_samples(model: &ObjectModel, spacing_m: f64) -> Vec<Sample> {
     let mut out = Vec::new();
     for chain in &model.edges {
         for (a, b) in chain.segments() {
