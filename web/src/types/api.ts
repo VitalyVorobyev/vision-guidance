@@ -628,6 +628,8 @@ export interface ExperimentLog {
   fidelity: FidelityTier;
   seed: number;
   upstream_pins: string;
+  /** The cell of the run. Absent in logs of older versions. */
+  cell?: { name: string; content_hash: string };
   config: ScenarioConfig;
   steps: StepRecord[];
   summary: RunSummary;

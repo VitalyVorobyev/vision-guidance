@@ -32,7 +32,7 @@ use etendue_kinematics::IkOptions;
 use nalgebra::Isometry3;
 use vg_control::MAX_CAPTURE_LEAD_S;
 use vg_core::{
-    CalibrationSet, CameraId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt,
+    CalibrationSet, CameraId, CellId, DeterministicRng, ExperimentLog, FidelityTier, LaserStepExt,
     NeesScale, ObservationEnvelope, ObservationStatus, ObservationSummary, OverlaySnapshot2D,
     RecoveryEvent, RobotCommand, RunSummary, StageWallMs, StepRecord, TaskError, TimingStepExt,
 };
@@ -454,7 +454,13 @@ impl<'a> LoopKernel<'a> {
         summary: RunSummary,
         planned_path_world_m: Vec<[f64; 3]>,
     ) -> Result<ExperimentLog> {
-        scenario_log(self.cfg, steps, summary, planned_path_world_m)
+        scenario_log(
+            self.cell.cell(),
+            self.cfg,
+            steps,
+            summary,
+            planned_path_world_m,
+        )
     }
 }
 
@@ -613,16 +619,16 @@ pub(crate) fn assemble_step_record(c: StepCommon, e: StepExtras) -> StepRecord {
     }
 }
 
-/// The one place an [`ExperimentLog`] is put together.
+/// The one place an [`ExperimentLog`] is put together. It has no planned path.
 #[must_use]
 pub(crate) fn build_experiment_log(
     scenario_id: String,
     fidelity: FidelityTier,
     seed: u64,
+    cell: CellId,
     config: serde_json::Value,
     steps: Vec<StepRecord>,
     summary: RunSummary,
-    planned_path_world_m: Vec<[f64; 3]>,
 ) -> ExperimentLog {
     ExperimentLog {
         schema_version: ExperimentLog::SCHEMA_VERSION,
@@ -630,29 +636,35 @@ pub(crate) fn build_experiment_log(
         fidelity,
         seed,
         upstream_pins: UPSTREAM_PINS.to_owned(),
+        cell: Some(cell),
         config,
         steps,
         summary,
-        planned_path_world_m,
+        planned_path_world_m: Vec::new(),
     }
 }
 
-/// [`ExperimentLog`] of a scenario run, echoing `cfg`.
+/// [`ExperimentLog`] of a scenario run in `cell`, echoing `cfg`.
 pub(crate) fn scenario_log(
+    cell: &vg_sim::Cell,
     cfg: &ScenarioConfig,
     steps: Vec<StepRecord>,
     summary: RunSummary,
     planned_path_world_m: Vec<[f64; 3]>,
 ) -> Result<ExperimentLog> {
-    Ok(build_experiment_log(
+    let log = build_experiment_log(
         cfg.id.slug().to_owned(),
         cfg.fidelity,
         cfg.seed,
+        cell.id()?,
         serde_json::to_value(cfg)?,
         steps,
         summary,
+    );
+    Ok(ExperimentLog {
         planned_path_world_m,
-    ))
+        ..log
+    })
 }
 
 /// One runner's part of the closed loop. See the module docs for the call order.

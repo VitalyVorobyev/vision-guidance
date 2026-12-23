@@ -1,8 +1,8 @@
 //! Golden log hashes: a bit-exact fingerprint of every preset's seeded run.
 //!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
-//! the echoed input `config` and the `upstream_pins` string removed and a fixed schema version
-//! (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
+//! the echoed inputs `config` and `cell` and the `upstream_pins` string removed and a fixed schema
+//! version (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
 //! pins), plus the pose-reach report or the laser diagnostics. Floating-point results can differ between platforms (system
 //! `libm`), so [`GoldenHashes`] stores them per platform key (`<arch>-<os>`).
 //!
@@ -119,6 +119,7 @@ fn canonical<T: Serialize>(x: &T) -> Result<String> {
     let mut v = serde_json::to_value(x)?;
     if let Value::Object(map) = &mut v {
         map.remove("config");
+        map.remove("cell");
         map.remove("upstream_pins");
         // The recorded hashes hold a 1 here, so a new schema version alone changes no hash.
         if let Some(version) = map.get_mut("schema_version") {
@@ -240,10 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn only_wall_clock_config_and_pins_are_scrubbed() {
+    fn only_wall_clock_inputs_and_pins_are_scrubbed() {
         let log = |wall: f64, pins: &str, x: f64| {
             serde_json::json!({
-                "config": {"seed": wall}, "upstream_pins": pins,
+                "config": {"seed": wall}, "upstream_pins": pins, "cell": {"name": pins},
                 "steps": [{"wall_step_ms": wall, "stage_wall_ms": {"control": wall}, "x": x}],
             })
         };
