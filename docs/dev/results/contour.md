@@ -340,6 +340,18 @@ The named reason also showed that one condition was met for the wrong reason: `e
 
 **No limit, with the reason in the catalogue:** `e4_open_loop_baseline`, `e4_photometric_metallic_glare`, `e5_grazing_ray_guard`, `e5_cross_sensor_calib_watchdog` and `g8_static_guide_joint_error`.
 
+## Tilt of the tool in planar runs: the limit (2026-12-23, written before the values)
+
+A planar contour run reports one angle, the rotation about the normal of the part (yaw). `pose_rot_deg` is its magnitude there. A tool that leans is neither reported nor limited.
+
+**What is measured.** The goal orientation has the camera look straight down on the part, and the tool follows through the assumed hand-eye calibration, as for the height. The tilt is the angle between the true tool axis and its direction in that goal, seen from the true part. It has two signed parts: along the path (`tilt_along_deg`, the tool leans forwards or backwards) and across it (`tilt_across_deg`, it leans to the side).
+
+**What the task gives.** Every seam preset limits the error of the surface normal and the rotation about it with the same angle. A planar path is the same task on a flat part, so the tilt gets the limit of the yaw. Some planar presets have a wide yaw limit because glare or a cover disturbs the measured direction of the edge: 10° in `e4_specular_glare`, 6° in `e3_multirate_occlusion_recovery`, 4° in four others. The tilt does not come from the image, so this reason does not hold for it.
+
+**Limit: the RMS of the tilt over the whole run, both parts together, may not exceed the preset's yaw limit, and never 3.5°**, the yaw limit of `e4_eye_in_hand_contour_follow`, the plain task of the family. `e0_lost_observation_stop` and `e4_occlusion_hold_stop` have no yaw limit for the whole run and get that of their sister presets, 1.5° and 3.5°. The value at the end is reported and not limited. This is a rule carried over from the seam presets, not a tolerance of a process.
+
+**Known before the limit was set:** the controller turns the camera to look straight down, as far as the assumed calibration tells it, and the hand-eye errors of the presets have no tilt. Small values are therefore expected. No value had been read.
+
 ## True height of the tool: the limit (2026-12-23, written before the values)
 
 A contour run logs the true stand-off error of every step, and its RMS is in the summary. No planar preset limits either, so a run may end as a success at any height. No preset uses stereo: a stereo contour run is a preset with `stereo_rig` set, and it has that preset's limits.
