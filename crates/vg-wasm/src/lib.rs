@@ -143,6 +143,8 @@ export function poseReachRun(options?: PoseReachOptions): PoseReachRun;
 export function poseReachTrial(options?: PoseReachOptions): PoseReachTrial;
 /** `PoseReachOptions` of the `g1_pose_reach_reference` preset. */
 export function poseReachDefaults(): Required<PoseReachOptions>;
+/** `PoseReachOptions` of the `g1_pose_reach_wide_start` preset. */
+export function poseReachWideStart(): Required<PoseReachOptions>;
 /** The four guidance laws with their labels and descriptions. */
 export function guidanceLaws(): LawInfo[];
 /** Resolve one twist with `DlsVelocityResolver::resolve` along a joint sweep of the built-in robot. */
@@ -190,6 +192,12 @@ pub fn pose_reach_trial(options: JsValue) -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = poseReachDefaults, skip_typescript)]
 pub fn pose_reach_defaults() -> Result<JsValue, JsError> {
     to_js(&api::PoseReachOptions::default())
+}
+
+/// `poseReachWideStart()` — [`api::PoseReachOptions::wide_start`].
+#[wasm_bindgen(js_name = poseReachWideStart, skip_typescript)]
+pub fn pose_reach_wide_start() -> Result<JsValue, JsError> {
+    to_js(&api::PoseReachOptions::wide_start())
 }
 
 /// `guidanceLaws()` — see [`api::guidance_laws`].

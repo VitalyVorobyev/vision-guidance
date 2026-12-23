@@ -3,12 +3,11 @@
 // (`poseReachRun` / `poseReachTrial` of crates/vg-wasm). This file only draws.
 import { h, slider, fmt, lineChart, figure, onLayout, rafDebounce } from "./runtime.js";
 
-// Start box of the `g1_pose_reach_wide_start` preset (crates/vg-eval/src/scenarios.rs).
-const WIDE = { xy: 60, z: [-40, 120], yaw: 170, tilt: 12, duration: 8 };
 const BATCH_BASE_SEED = 1000; // as `vg-cli pose-reach-mc` (trial k uses seed 1000 + k)
 
 export function mount(root, wasm) {
   const defaults = wasm.poseReachDefaults();
+  const wideStart = wasm.poseReachWideStart();
   const laws = wasm.guidanceLaws();
   const lawClass = (slug) => `vg-law-${laws.findIndex((l) => l.slug === slug) + 1}`;
 
@@ -48,7 +47,7 @@ export function mount(root, wasm) {
     // unfiltered image-based laws (chapter 5, result 1) does not blur the calibration effect.
     { name: "Stand-off error 3 mm", set: { standoff: 3, noise: 0.05 } },
     { name: "Delay 120 ms", set: { delay: 120 } },
-    { name: "Wide start (large rotations)", set: { wide: true, xy: WIDE.xy, yaw: WIDE.yaw, duration: WIDE.duration, seed: 1004 } },
+    { name: "Wide start (large rotations)", set: { wide: true, xy: wideStart.start_xy_mm, yaw: wideStart.start_yaw_deg, duration: wideStart.duration_s, seed: 1004 } },
   ];
   function applyPreset(p) {
     noise.set(p.set.noise ?? defaults.pixel_noise_px);
@@ -86,7 +85,7 @@ export function mount(root, wasm) {
     h("div", { class: "vg-row", role: "group", "aria-label": "Presets" }, h("span", { class: "vg-label" }, "Presets:"), presets.map((p) => h("button", { type: "button", onclick: () => applyPreset(p) }, p.name))),
     h("div", { class: "vg-controls" }, noise.el, standoff.el, delay.el, startXy.el, startYaw.el, duration.el),
     h("div", { class: "vg-row" },
-      h("label", { class: "vg-check" }, wide, `Wide axial range and tilt (${WIDE.z[0]} … +${WIDE.z[1]} mm, ±${WIDE.tilt}°)`),
+      h("label", { class: "vg-check" }, wide, `Wide axial range and tilt (${wideStart.start_z_mm[0]} … +${wideStart.start_z_mm[1]} mm, ±${wideStart.start_tilt_deg}°)`),
       h("label", { class: "vg-check" }, "Seed ", seed), nextSeed),
     h("div", { class: "vg-row", role: "group", "aria-label": "Guidance laws" }, h("span", { class: "vg-label" }, "Laws:"), lawChecks.map((c) => c.el),
       h("label", { class: "vg-check", title: "Target pose filter with delay compensation between the measurement and the law (ignored by look-then-move)" }, filter, "Pose filter in the loop")),
@@ -109,9 +108,9 @@ export function mount(root, wasm) {
       handeye_yaw_deg: 0,
       delay_ms: delay.get(),
       start_xy_mm: startXy.get(),
-      start_z_mm: w ? WIDE.z : defaults.start_z_mm,
+      start_z_mm: w ? wideStart.start_z_mm : defaults.start_z_mm,
       start_yaw_deg: startYaw.get(),
-      start_tilt_deg: w ? WIDE.tilt : defaults.start_tilt_deg,
+      start_tilt_deg: w ? wideStart.start_tilt_deg : defaults.start_tilt_deg,
       duration_s: duration.get(),
       use_filter: filter.checked,
     };
@@ -366,7 +365,7 @@ export function mount(root, wasm) {
     const same = (a, b) => Math.abs(a - b) < 1e-9;
     const baseOnly = same(c.pixel_noise_px, d.pixel_noise_px) && same(c.handeye_error_mm[2], 0);
     const refBox = !wide.checked && same(c.start_xy_mm, d.start_xy_mm) && same(c.start_yaw_deg, d.start_yaw_deg) && same(c.duration_s, d.duration_s);
-    const wideBox = wide.checked && same(c.start_xy_mm, WIDE.xy) && same(c.start_yaw_deg, WIDE.yaw) && same(c.duration_s, WIDE.duration);
+    const wideBox = wide.checked && same(c.start_xy_mm, wideStart.start_xy_mm) && same(c.start_yaw_deg, wideStart.start_yaw_deg) && same(c.duration_s, wideStart.duration_s);
     const scenario = baseOnly && refBox ? "g1_pose_reach_reference" : baseOnly && wideBox ? "g1_pose_reach_wide_start" : null;
     const lines = [
       h("div", {}, "What runs: ", h("code", {}, "vg_eval::run_pose_reach_analytical"), ", the same Rust code as ", h("code", {}, "vg-cli"), ", compiled to WebAssembly; tier A (analytical observations: exact projections of the part's six corners plus pixel noise)."),

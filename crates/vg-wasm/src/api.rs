@@ -56,7 +56,18 @@ fn base_config() -> ScenarioConfig {
 
 impl Default for PoseReachOptions {
     fn default() -> Self {
-        let cfg = base_config();
+        Self::of(&base_config())
+    }
+}
+
+impl PoseReachOptions {
+    /// The conditions of the preset `g1_pose_reach_wide_start`, for the demo's wide start.
+    #[must_use]
+    pub fn wide_start() -> Self {
+        Self::of(&ScenarioConfig::preset(ScenarioId::G1PoseReachWideStart))
+    }
+
+    fn of(cfg: &ScenarioConfig) -> Self {
         let spec = cfg
             .pose_reach
             .as_ref()
@@ -77,9 +88,7 @@ impl Default for PoseReachOptions {
             duration_s: cfg.duration_s,
         }
     }
-}
 
-impl PoseReachOptions {
     /// The run-request knobs these options set on the base preset.
     #[must_use]
     pub fn overrides(&self) -> ScenarioOverrides {
