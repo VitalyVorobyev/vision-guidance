@@ -123,7 +123,7 @@ export type ScenarioList = ScenarioDescriptor[];
 
 /**
  * What a scenario has for the fields of a `RunRequest`, under the same names. `null`: the scenario
- * refuses the setting or, for a step of the part, moves the part in another way.
+ * refuses the setting, has no use for it or, for a step of the part, moves the part in another way.
  */
 export interface ScenarioSettings {
   seed: number;

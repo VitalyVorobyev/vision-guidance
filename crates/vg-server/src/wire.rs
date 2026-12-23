@@ -760,12 +760,12 @@ pub struct ScenarioEntry {
 /// The values of a scenario for the fields of a [`RunRequest`] that the Studio offers as
 /// settings, under the same names. Such a field with the value given here does not change the
 /// scenario, except that `delay_ms` replaces staged latencies. `null`: the scenario refuses the
-/// setting or, for a step of the part, moves the part in another way.
+/// setting, has no use for it or, for a step of the part, moves the part in another way.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ScenarioSettings {
     /// Random seed.
     pub seed: u64,
-    /// Workpiece of the planar scenarios.
+    /// Workpiece of the planar scenarios with images.
     pub shape_preset: Option<ShapePreset>,
     /// Controller mode.
     pub controller: Option<ControllerMode>,
@@ -833,7 +833,7 @@ impl ScenarioSettings {
         let planar = table && pose_reach.is_none() && !cfg.id.is_e5_laser();
         Self {
             seed: cfg.seed,
-            shape_preset: table.then_some(cfg.shape_preset),
+            shape_preset: cfg.draws_shape_preset().then_some(cfg.shape_preset),
             controller: table.then_some(cfg.controller),
             disturbance_mm: step.filter(|_| table).map(|s| s.0),
             disturbance_yaw_deg: step.filter(|_| table).map(|s| s.1),

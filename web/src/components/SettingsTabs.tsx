@@ -253,11 +253,9 @@ function ScenarioHeaderRow() {
 
 function WorkpieceGrid({
   value,
-  disabled,
   onChange,
 }: {
   value: ShapePreset | null;
-  disabled: boolean;
   onChange: (v: ShapePreset) => void;
 }) {
   const tabStop = radioTabStop(SHAPE_CHOICES, value ?? "");
@@ -272,7 +270,6 @@ function WorkpieceGrid({
             role="radio"
             aria-checked={active}
             tabIndex={opt.value === tabStop ? 0 : -1}
-            disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={`flex flex-col items-center gap-1 rounded-control border px-1.5 py-1.5 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-signal disabled:cursor-not-allowed disabled:opacity-45 ${
               active
@@ -514,11 +511,14 @@ export function SetupTab() {
             ) : !isPoseReach ? (
               <div>
                 <Field label="Target geometry">
-                  <WorkpieceGrid
-                    value={shapePreset}
-                    disabled={!isImageRun}
-                    onChange={(v) => changeSettings({ shape_preset: v })}
-                  />
+                  {own?.shape_preset === null || !isImageRun ? (
+                    <p className="text-[11px] text-fg-muted">A straight edge. A run without images has no other part.</p>
+                  ) : (
+                    <WorkpieceGrid
+                      value={shapePreset}
+                      onChange={(v) => changeSettings({ shape_preset: v })}
+                    />
+                  )}
                 </Field>
                 <ChangedMark name="shape_preset" />
               </div>

@@ -723,8 +723,9 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       // Initial scenarios fetch failure surfaces on first run.
     }
     if (opts?.scenario && get().scenarios.some((d) => d.slug === opts.scenario)) applyScenario(opts.scenario);
+    const own = settingsOf(get().scenarios, get().activeScenario);
     get().changeSettings({
-      ...(opts?.shape ? { shape_preset: opts.shape } : {}),
+      ...(opts?.shape && own?.shape_preset !== null ? { shape_preset: opts.shape } : {}),
       ...(opts?.seed != null ? { seed: opts.seed } : {}),
     });
     // A scenario in the address is asked for by name; else the server may have a saved run.

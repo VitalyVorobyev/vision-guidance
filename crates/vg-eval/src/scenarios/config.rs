@@ -19,6 +19,7 @@ use vg_sim::{
 use super::fmt_num;
 use super::id::ScenarioId;
 use crate::pose_reach::PoseReachSpec;
+use crate::runner::{RunnerKind, runner_kind};
 
 /// Laser triangulation sensor architecture used in E5 scenarios.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +490,12 @@ impl ScenarioConfig {
             Some(camera) if camera.guide => camera.gates.max_final_tool_mm.is_some(),
             Some(camera) => camera.gates.max_object_pos_mm.is_some(),
         }
+    }
+
+    /// Whether the workpiece of the run is the one of `shape_preset`.
+    #[must_use]
+    pub fn draws_shape_preset(&self) -> bool {
+        self.custom_scene.is_none() && runner_kind(self) == RunnerKind::Image
     }
 
     /// Whether the eye-in-hand camera is occluded or loses its frames in a scheduled window.
