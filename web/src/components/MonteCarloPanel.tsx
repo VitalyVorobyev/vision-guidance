@@ -6,6 +6,7 @@ import { usePoseReachStore, type McEstimator } from "../store/usePoseReachStore"
 import { basinPanels, expectedWaitS, failureModes, lawColour, trialLimit, type BasinPanel } from "../lib/poseReach";
 import type { McResponse, McSummary } from "../types/api";
 import { ChoiceGroup } from "./ChoiceGroup";
+import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import { LawToggles, ScenarioSelect, usePoseScenarios } from "./PoseReachControls";
 
 const W = 300;
@@ -225,6 +226,7 @@ function ElapsedTimer({ since }: { since: number | null }) {
 }
 
 export function MonteCarloPanel() {
+  const otherCell = useOtherCell();
   const st = usePoseReachStore();
   const scenarios = usePoseScenarios();
   const meta = scenarios.find((s) => s.slug === st.mcScenario) ?? scenarios[0];
@@ -305,8 +307,9 @@ export function MonteCarloPanel() {
           </Field>
         </div>
         <LawToggles laws={laws} selected={st.mcLaws} onChange={(v) => st.setMc({ mcLaws: v })} />
+        <BuiltInOnly what="A Monte Carlo study" />
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" onClick={() => void st.runMc()} disabled={st.mcLoading || st.mcLaws.length === 0}>
+          <Button size="sm" onClick={() => void st.runMc()} disabled={st.mcLoading || otherCell || st.mcLaws.length === 0}>
             {st.mcLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
             {st.mcLoading ? "Running…" : "Run Monte Carlo"}
           </Button>

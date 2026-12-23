@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { configNotes } from "../lib/readNotes";
 import { useEditorStore, type ConfigCheck, type EditorSection, buildCliCommand, slugifyTitle } from "../store/useEditorStore";
+import { useCellStore } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { EditorPreview3D } from "./EditorPreview3D";
+import { CellNotesCallout, CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { ControlSection } from "./editor/ControlSection";
 import { SceneSection } from "./editor/SceneSection";
@@ -87,6 +89,8 @@ export function ScenarioEditor() {
   const deleteSaved = useEditorStore((s) => s.deleteSaved);
   const requestPreview = useEditorStore((s) => s.requestPreview);
 
+  const cell = useCellStore((s) => s.selected);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedSavedId, setSelectedSavedId] = useState("");
 
@@ -136,7 +140,7 @@ export function ScenarioEditor() {
 
   const handleCopyCli = async () => {
     if (!current) return;
-    const cmd = buildCliCommand(current);
+    const cmd = buildCliCommand(current, cell?.name);
     await navigator.clipboard.writeText(cmd);
     toast({ title: "CLI command copied", description: cmd, tone: "info" });
   };
@@ -280,6 +284,8 @@ export function ScenarioEditor() {
         <ErrorCallout title="The run failed" messages={runError} className="m-2 shrink-0" />
       )}
 
+      <CellNotice className="m-2 shrink-0" />
+
       {/* Main split workspace */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-px bg-line lg:grid-cols-[480px_1fr]">
         {/* Left: Structured sections + Raw JSON */}
@@ -353,6 +359,9 @@ export function ScenarioEditor() {
                 className="mb-3"
               />
             )}
+            {preview && check.state === "valid" && (
+              <CellNotesCallout name={preview.cell.id.name} notes={preview.cell_notes} className="mb-3" />
+            )}
             {activeSection !== "json" && entry ? (
               entry.state === "reading" ? (
                 <p className="text-xs text-fg-muted">The server is reading the JSON text…</p>
@@ -423,7 +432,7 @@ export function ScenarioEditor() {
               <EditorPreview3D preview={preview} />
             ) : (
               <div className="grid h-full place-items-center text-xs text-fg-muted">
-                {check.state === "checking" ? "Rendering scene preview…" : "No scene preview"}
+                {check.state === "checking" && !loadError ? "Rendering scene preview…" : "No scene preview"}
               </div>
             )}
           </div>

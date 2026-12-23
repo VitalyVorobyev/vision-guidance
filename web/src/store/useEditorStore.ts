@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../api/client";
 import { ApiRequestError, errorMessages } from "../lib/apiError";
 import { readNotes } from "../lib/readNotes";
+import { checkSelectedCell, useCellStore } from "./useCellStore";
 import type { PreviewSceneResponse, ScenarioConfig } from "../types/api";
 
 export type EditorSection = "task" | "scene" | "sensors" | "control" | "json";
@@ -86,9 +87,16 @@ function cliStereoSlug(mode: ScenarioConfig["stereo_rig"]): string | null {
   }
 }
 
-export function buildCliCommand(cfg: ScenarioConfig): string {
+/** `text` as one word of a shell command. */
+function shellWord(text: string): string {
+  return /^[\w.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** `cell`: name of the cell file to run in; null for the built-in cell. */
+export function buildCliCommand(cfg: ScenarioConfig, cell: string | null = null): string {
   const filename = `${slugifyTitle(cfg.custom_title?.trim() || cfg.id)}.json`;
   const parts = [`cargo run --release -p vg-cli -- run --config ${filename}`];
+  if (cell != null) parts.push(`--cell ${shellWord(`${cell}.json`)}`);
   const stereo = cliStereoSlug(cfg.stereo_rig);
   if (stereo) parts.push(`--stereo ${stereo}`);
   if (cfg.part_elevation_mm != null && Math.abs(cfg.part_elevation_mm) > 1e-6) {
@@ -141,6 +149,10 @@ let checkTimer: ReturnType<typeof setTimeout> | null = null;
 let checkSeq = 0;
 /** Counts what the user did that decides the draft; a preset that arrives after a later one is dropped. */
 let sourceSeq = 0;
+/** The preset the draft was loaded from, and its text then: equal text means no edits yet. */
+let preset: { slug: string; text: string } | null = null;
+/** The preset that is loading. */
+let loadingSlug: string | null = null;
 
 /** Forget any pending or running check: its answer is about an older draft. */
 function supersedeCheck(): void {
@@ -173,13 +185,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   loadPreset: async (slug) => {
     const seq = ++sourceSeq;
+    loadingSlug = slug;
     set({ loadingConfig: true, loadError: null });
     try {
-      const cfg = await api.scenarioConfig(slug);
+      const cfg = await api.scenarioConfig(slug, useCellStore.getState().selected);
       if (seq !== sourceSeq) return;
+      preset = { slug, text: JSON.stringify(cfg, null, 2) };
       set({
         draft: cfg,
-        rawJson: JSON.stringify(cfg, null, 2),
+        rawJson: preset.text,
         entry: null,
         notes: [],
         loadingConfig: false,
@@ -188,6 +202,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } catch (err) {
       if (seq !== sourceSeq) return;
       set({ loadingConfig: false, loadError: { slug, messages: errorMessages(err) } });
+      checkSelectedCell();
     }
   },
 
@@ -231,7 +246,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     set({ entry: { state: "reading" } });
     try {
-      const draft = await api.readConfig(text);
+      const draft = await api.readConfig(text, useCellStore.getState().selected);
       if (seq !== checkSeq) return;
       set({ draft, entry: null, notes: readNotes(text, draft), loadError: null });
       await get().requestPreview();
@@ -239,6 +254,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (seq !== checkSeq) return;
       const refused = err instanceof ApiRequestError && err.refusesContent;
       set({ entry: { state: refused ? "refused" : "unavailable", messages: errorMessages(err) } });
+      checkSelectedCell();
     }
   },
 
@@ -285,13 +301,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const seq = checkSeq;
     set({ check: { state: "checking" } });
     try {
-      const preview = await api.previewScene(draft);
+      const preview = await api.previewScene(draft, useCellStore.getState().selected);
       if (seq !== checkSeq) return;
       set({ preview, check: { state: "valid" } });
     } catch (err) {
       if (seq !== checkSeq) return;
       const refused = err instanceof ApiRequestError && err.refusesContent;
       set({ check: { state: refused ? "invalid" : "unavailable", messages: errorMessages(err) } });
+      checkSelectedCell();
     }
   },
 }));
+
+/**
+ * Another cell was chosen. A preset without edits is loaded again, because the server writes its
+ * geometry for the cell; anything the user wrote stays and is only judged again.
+ */
+async function followCell(): Promise<void> {
+  const { draft, entry, rawJson, loadingConfig, loadError, loadPreset, readText, requestPreview } =
+    useEditorStore.getState();
+  const slug =
+    loadingConfig ? loadingSlug
+    : loadError ? loadError.slug
+    : draft && !entry && preset?.text === rawJson ? preset.slug
+    : null;
+  if (slug) {
+    supersedeCheck();
+    useEditorStore.setState({ check: { state: "checking" } });
+    await loadPreset(slug);
+    // Not loaded: the older draft is still there, and its verdict is about the previous cell.
+    if (!useEditorStore.getState().loadError) return;
+  }
+  if (entry) await readText();
+  else await requestPreview();
+}
+
+useCellStore.subscribe((s, prev) => {
+  if (s.selected !== prev.selected) void followCell();
+});

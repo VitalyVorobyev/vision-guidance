@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
+import { errorMessages } from "../lib/apiError";
+import { checkSelectedCell, useCellStore } from "./useCellStore";
 import type { McResponse, PoseCompareResponse } from "../types/api";
 
 export type McEstimator = "off" | "on" | "both";
@@ -12,7 +14,7 @@ interface PoseReachState {
   cmpSeedOverride: number | null;
   cmpData: PoseCompareResponse | null;
   cmpLoading: boolean;
-  cmpError: string | null;
+  cmpError: string[] | null;
   setCmp: (patch: Partial<Pick<PoseReachState, "cmpScenario" | "cmpLaws" | "cmpEstimator" | "cmpSeedOverride">>) => void;
   runCmp: () => Promise<void>;
 
@@ -34,6 +36,9 @@ interface PoseReachState {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Bumped by every comparison and by a change of the cell: an older answer is dropped. */
+let cmpSeq = 0;
+
 export const usePoseReachStore = create<PoseReachState>((set, get) => ({
   cmpScenario: "g1_pose_reach_calib_mismatch",
   cmpLaws: ["look_then_move", "pbvs", "ibvs", "hybrid_2_5d"],
@@ -45,6 +50,8 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
   setCmp: (patch) => set(patch),
   runCmp: async () => {
     const s = get();
+    const seq = ++cmpSeq;
+    const cell = useCellStore.getState().selected;
     set({ cmpLoading: true, cmpError: null });
     try {
       const data = await api.poseCompare({
@@ -52,10 +59,13 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
         laws: s.cmpLaws,
         use_estimator: s.cmpEstimator,
         ...(s.cmpSeedOverride != null ? { seed: s.cmpSeedOverride } : {}),
+        ...(cell ? { cell } : {}),
       });
-      set({ cmpData: data, cmpLoading: false });
+      if (seq === cmpSeq) set({ cmpData: data, cmpLoading: false });
     } catch (e) {
-      set({ cmpLoading: false, cmpError: msg(e) });
+      if (seq !== cmpSeq) return;
+      set({ cmpLoading: false, cmpError: errorMessages(e) });
+      checkSelectedCell();
     }
   },
 
@@ -86,3 +96,10 @@ export const usePoseReachStore = create<PoseReachState>((set, get) => ({
     }
   },
 }));
+
+// A comparison in the previous cell says nothing about the one chosen now.
+useCellStore.subscribe((s, prev) => {
+  if (s.selected === prev.selected) return;
+  cmpSeq++;
+  usePoseReachStore.setState({ cmpData: null, cmpError: null, cmpLoading: false });
+});

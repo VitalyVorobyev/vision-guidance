@@ -3,6 +3,7 @@ import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, Table, type Column } from "@vitavision/ui";
 import { Activity, RefreshCw } from "lucide-react";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import type { StepRecord, SweepPoint } from "../types/api";
 
@@ -13,6 +14,7 @@ export function SweepPanel() {
   const sweepError = useGuidanceStore((s) => s.sweepError);
   const runLatencySweep = useGuidanceStore((s) => s.runLatencySweep);
   const runData = useGuidanceStore((s) => s.runData);
+  const otherCell = useOtherCell();
   const setStepIndex = useGuidanceStore((s) => s.setStepIndex);
 
   const sweepSeries: Series[] = useMemo(() => {
@@ -115,12 +117,13 @@ export function SweepPanel() {
           <Activity className="size-4 text-signal" />
           <span>Latency Sweep ({activeScenario})</span>
         </div>
-        <Button size="sm" onClick={() => void runLatencySweep()} disabled={loadingSweep}>
+        <Button size="sm" onClick={() => void runLatencySweep()} disabled={loadingSweep || otherCell}>
           <RefreshCw className={`size-3.5 ${loadingSweep ? "animate-spin" : ""}`} />
           Run 0–120 ms Sweep
         </Button>
       </div>
 
+      <BuiltInOnly what="A sweep" />
       {sweepError && <ErrorCallout title="The sweep failed" messages={sweepError} />}
 
       {sweepData.length > 0 && (

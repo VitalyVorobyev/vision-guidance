@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Line } from "@react-three/drei";
 import { LineChart, type Series } from "@vitavision/charts";
-import { Badge, Button, Callout, NumberInput, Switch } from "@vitavision/ui";
+import { Badge, Button, NumberInput, Switch } from "@vitavision/ui";
 import { CameraFrustum, FrameAxes, SceneCanvas, SceneColorsProvider } from "@vitavision/three-react";
 import { Check, Pause, Play, RefreshCw, X } from "lucide-react";
+import { notesOfRuns } from "../lib/cells";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { CELL_CANVAS_PROPS, CellEnvironment, Workpiece } from "./cell/CellScene";
 import { usePoseReachStore } from "../store/usePoseReachStore";
 import { METRIC_ROWS, bestIndices, lawColour } from "../lib/poseReach";
 import type { PoseCompareResponse } from "../types/api";
 import { ChoiceGroup } from "./ChoiceGroup";
+import { CellNotesCallout } from "./CellMenu";
+import { ErrorCallout } from "./ErrorCallout";
 import { LawToggles, ScenarioSelect, usePoseScenarios } from "./PoseReachControls";
 
 const FLOOR = 1e-2;
@@ -398,11 +401,12 @@ export function LawComparePanel() {
           Pick 2 to 4 laws.{" "}
           {!canFilter && "The selected laws cannot use the target pose filter."}
         </p>
-        {st.cmpError && <Callout tone="error" title="Comparison failed">{st.cmpError}</Callout>}
+        {st.cmpError && <ErrorCallout title="The comparison failed" messages={st.cmpError} />}
       </div>
 
       {data ? (
         <>
+          <CellNotesCallout name={data.runs[0]?.log.cell?.name} notes={notesOfRuns(data.runs.map((r, i) => ({ name: rowName(data.rows[i]!), notes: r.cell_notes })))} />
           <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="h-[430px] overflow-hidden rounded-panel border border-line">
               <LawScene data={data} idx={idx} />

@@ -10,6 +10,8 @@ import {
   SceneColorsProvider,
 } from "@vitavision/three-react";
 import { CAMERA_FRAME, OBJECT_FRAME, TCP_FRAME, bakeRunFrames, fallbackHint, robotDrawing } from "../lib/robotScene";
+import { cellKey } from "../lib/cells";
+import { useCellStore, useMeshHealth, useRobotInfo } from "../store/useCellStore";
 import { useGuidanceStore } from "../store/useGuidanceStore";
 import { useViewStore } from "../store/useViewStore";
 import { familyFlags, runFamily } from "../lib/runFamily";
@@ -116,9 +118,9 @@ function PresentOrbit({ eye, target }: { eye: readonly number[]; target: readonl
 /** `bare`: the scene alone (no header, legend, hints or guides), for presentation and media. */
 export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
   const runData = useGuidanceStore((s) => s.runData);
-  const robotInfo = useGuidanceStore((s) => s.robotInfo);
-  const meshHealth = useGuidanceStore((s) => s.robotMeshHealth);
-  const setMeshHealth = useGuidanceStore((s) => s.setRobotMeshHealth);
+  const robotInfo = useRobotInfo(runData?.cell?.id);
+  const meshHealth = useMeshHealth(robotInfo);
+  const forceMeshes = useCellStore((s) => s.forceMeshes);
   const activeCamera = useGuidanceStore((s) => s.activeCamera);
   const setActiveCamera = useGuidanceStore((s) => s.setActiveCamera);
   const showGuides = useViewStore((s) => s.showGuides);
@@ -273,8 +275,9 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
         <div className="relative min-h-0 flex-1 bg-ground">
         <SceneCanvas
           // A new viewpoint is a new opening view (the orbit eye is read once).
-          // G7 frames each scenario's part, so a new G7 scenario is a new opening view too.
-          key={extView ? "external" : asset ? `g7:${runData.log.scenario_id}` : "orbit"}
+          // G7 frames each scenario's part, so a new G7 scenario is a new opening view too, and
+          // another cell has its table and cameras elsewhere.
+          key={`${cellKey(cell?.id)}:${extView ? "external" : asset ? `g7:${runData.log.scenario_id}` : "orbit"}`}
           className="h-full w-full"
           up={[0, 0, 1]}
           // Frame the whole cell: robot base (origin), the arm, the table and the workpiece.
@@ -304,7 +307,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
             {/* The external view matches the tier B image, which has no robot (ADR 0012), except
                 a static camera's (G8), which renders the arm. */}
             {(!extView || staticGuide) && drawing.kind === "meshes" && robotInfo && (
-              <RobotMeshes info={robotInfo} guardFrameRate={!meshHealth.forced} lit={cell != null} />
+              <RobotMeshes key={robotInfo.assets_url} info={robotInfo} guardFrameRate={!meshHealth.forced} lit={cell != null} />
             )}
 
             {/* True workpiece: the solid part (or 3D laser surface / outline) and its frame */}
@@ -454,7 +457,7 @@ export function Viewport3D({ bare = false }: { bare?: boolean } = {}) {
                 <button
                   type="button"
                   className="cursor-pointer underline underline-offset-2 hover:text-fg"
-                  onClick={() => setMeshHealth({ forced: true })}
+                  onClick={forceMeshes}
                 >
                   Show meshes anyway
                 </button>

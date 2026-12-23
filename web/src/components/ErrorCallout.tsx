@@ -14,7 +14,7 @@ export function ErrorCallout({
   /** `warning` when nothing failed but something could not be done. */
   tone?: "error" | "warning";
   actions?: ReactNode;
-  className?: string;
+  className?: string | undefined;
 }) {
   return (
     <Callout tone={tone} title={title} actions={actions} className={className}>

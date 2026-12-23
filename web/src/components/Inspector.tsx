@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Tabs } from "@vitavision/ui";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { CellNotice } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 import { MapMakerTab } from "./MapMakerTab";
 import { SetupTab } from "./SettingsTabs";
@@ -34,6 +35,7 @@ export function Inspector() {
         className="min-h-0 flex-1 overflow-y-auto p-2.5"
       >
         {error && <ErrorCallout title="The run failed" messages={error.messages} className="mb-3" />}
+        <CellNotice className="mb-3" />
         {tab === "live" ? <TaskTab /> : tab === "setup" ? <SetupTab /> : <MapMakerTab />}
       </div>
     </div>

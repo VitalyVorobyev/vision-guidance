@@ -143,6 +143,8 @@ describe("useEditorStore helpers", () => {
     expect(buildCliCommand(stereo)).toBe(
       "cargo run --release -p vg-cli -- run --config steep_v_groove_test.json --stereo wrist --elevation-mm 60 --tilt-deg 6,-4",
     );
+    expect(buildCliCommand(sampleConfig(), "bench-2")).toMatch(/ --cell bench-2\.json$/);
+    expect(buildCliCommand(sampleConfig(), "Bob's arm; rm x")).toMatch(/ --cell 'Bob'\\''s arm; rm x\.json'$/);
   });
 });
 

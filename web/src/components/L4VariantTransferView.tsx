@@ -11,6 +11,7 @@ import {
   type SplitFilter,
 } from "../lib/visionLab";
 import { useGuidanceStore } from "../store/useGuidanceStore";
+import { BuiltInOnly, useOtherCell } from "./CellMenu";
 import type {
   L4LayerSweepPoint,
   L4MethodInspection,
@@ -138,6 +139,7 @@ export function L4VariantTransferView() {
   const [showSnapped, setShowSnapped] = useState(true);
   const [showTruth, setShowTruth] = useState(true);
   const [loading, setLoading] = useState(false);
+  const otherCell = useOtherCell();
   const [runningG6, setRunningG6] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -522,13 +524,14 @@ export function L4VariantTransferView() {
               <Button
                 variant="primary"
                 onClick={() => void handleRunG6()}
-                disabled={runningG6 || activeRow.snapped_keypoints_px.length < 4}
+                disabled={runningG6 || otherCell || activeRow.snapped_keypoints_px.length < 4}
               >
                 <Play className="size-3.5" />
                 {runningG6 ? "Running G6…" : "Run G6 in Studio"}
               </Button>
             </div>
           )}
+          <BuiltInOnly what="A G6 run" className="mt-2" />
         </div>
 
         {catalog && <DevLayerSweepChart points={catalog.dev_layer_sweep} />}

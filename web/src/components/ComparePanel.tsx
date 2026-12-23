@@ -2,9 +2,11 @@ import { useMemo } from "react";
 import { LineChart, type Series } from "@vitavision/charts";
 import { Badge, Button, ReadoutStrip, Table, type Column } from "@vitavision/ui";
 import { GitCompare, RefreshCw } from "lucide-react";
+import { notesOfRuns } from "../lib/cells";
 import { useGuidanceStore, type ComparePresetId } from "../store/useGuidanceStore";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 import type { RunSummary } from "../types/api";
+import { CellNotesCallout } from "./CellMenu";
 import { ErrorCallout } from "./ErrorCallout";
 
 const COMPARE_PRESETS: ChoiceOption<ComparePresetId>[] = [
@@ -231,6 +233,13 @@ export function ComparePanel() {
 
       {compareData ? (
         <>
+          <CellNotesCallout
+            name={compareData.baseline.log.cell?.name}
+            notes={notesOfRuns([
+              { name: "Baseline", notes: compareData.baseline.cell_notes },
+              { name: "Candidate", notes: compareData.candidate.cell_notes },
+            ])}
+          />
           <ReadoutStrip
             items={[
               {

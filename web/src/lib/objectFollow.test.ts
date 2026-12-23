@@ -217,8 +217,8 @@ describe("feedforward comparison", () => {
       [2 * CAM_PATH_STRIDE, 0, 0.3],
     ]);
     expect(Object.keys(h)).toEqual([
-      followKey("g7_dome_conveyor_wobble", 771, true, true),
-      followKey("g7_dome_conveyor_wobble", 771, false, true),
+      followKey(undefined, "g7_dome_conveyor_wobble", 771, true, true),
+      followKey(undefined, "g7_dome_conveyor_wobble", 771, false, true),
     ]);
   });
 

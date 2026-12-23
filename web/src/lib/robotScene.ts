@@ -132,12 +132,12 @@ export type RobotDrawing =
   | { kind: "meshes" }
   | {
       kind: "primitives";
-      reason: "no_robot_info" | "meshes_missing" | "no_link_poses" | "load_failed" | "too_slow";
+      reason: "loading" | "no_robot_info" | "meshes_missing" | "no_link_poses" | "load_failed" | "too_slow";
     };
 
 /** What the view has learned about the meshes since the page loaded. */
 export interface MeshHealth {
-  /** Set when a mesh was offered by the server but did not load. */
+  /** Links whose mesh the server offered but which did not load. */
   loadError: string | null;
   /** Mean frame time (ms) measured when the view could not draw the meshes at an interactive rate. */
   slowFrameMs: number | null;
@@ -151,9 +151,14 @@ export const HEALTHY: MeshHealth = { loadError: null, slowFrameMs: null, forced:
 /**
  * Link meshes are drawn only when the server has all of them, the run carries a frame for
  * every meshed link, no load failed and the view keeps an interactive frame rate with them.
- * Anything else falls back to primitives.
+ * Anything else falls back to primitives. `info` is undefined while the robot is loading.
  */
-export function robotDrawing(info: RobotInfo | null, baked: BakedRun | null, health: MeshHealth = HEALTHY): RobotDrawing {
+export function robotDrawing(
+  info: RobotInfo | null | undefined,
+  baked: BakedRun | null,
+  health: MeshHealth = HEALTHY,
+): RobotDrawing {
+  if (info === undefined) return { kind: "primitives", reason: "loading" };
   if (!info) return { kind: "primitives", reason: "no_robot_info" };
   if (!info.meshes_available || info.visuals.length === 0) return { kind: "primitives", reason: "meshes_missing" };
   if (health.loadError) return { kind: "primitives", reason: "load_failed" };
@@ -167,19 +172,25 @@ export function robotDrawing(info: RobotInfo | null, baked: BakedRun | null, hea
 }
 
 /** One line for the viewer: why primitives are drawn and what to do about it. */
-export function fallbackHint(drawing: RobotDrawing, info: RobotInfo | null, health: MeshHealth = HEALTHY): string | null {
+export function fallbackHint(
+  drawing: RobotDrawing,
+  info: RobotInfo | null | undefined,
+  health: MeshHealth = HEALTHY,
+): string | null {
   if (drawing.kind === "meshes") return null;
   const robot = info?.name ?? "Robot";
   const hint = info ? ` ${info.meshes_hint}` : "";
   switch (drawing.reason) {
+    case "loading":
+      return null;
     case "meshes_missing":
-      return `${robot}: the meshes are not installed.${hint}`;
+      return `${robot}: the meshes are not available.${hint}`;
     case "load_failed":
-      return `${robot}: the meshes failed to load.${hint}`;
+      return `${robot}: the meshes of ${health.loadError ?? "some links"} did not load.${hint}`;
     case "too_slow":
       return `${robot}: the meshes draw too slowly here (${Math.round(health.slowFrameMs ?? 0)} ms per frame; no GPU acceleration?).`;
     case "no_robot_info":
-      return "This server does not serve robot meshes.";
+      return "The server did not describe the robot of this cell.";
     case "no_link_poses":
       return "This run carries no link poses for the robot meshes.";
   }
@@ -189,13 +200,13 @@ export function fallbackHint(drawing: RobotDrawing, info: RobotInfo | null, heal
  * Frame of the robot's tool link, which carries what the robot holds: the link's own frame when
  * the run has link poses, else the logged tool pose.
  */
-export function toolFrame(info: RobotInfo | null, baked: BakedRun): string {
+export function toolFrame(info: RobotInfo | null | undefined, baked: BakedRun): string {
   const link = info && baked.robotId === info.id ? `${info.id}/${info.tcp_link}` : null;
   return link !== null && baked.frames.includes(link) ? link : TCP_FRAME;
 }
 
 /** Label of a pipeline stage; the robot's stage says which robot it is. */
-export function stageLabel(stage: PipelineStageMeta, info: RobotInfo | null): string {
+export function stageLabel(stage: PipelineStageMeta, info: RobotInfo | null | undefined): string {
   return stage.stage === "robot" && info ? `${stage.label}: ${info.name}` : stage.label;
 }
 

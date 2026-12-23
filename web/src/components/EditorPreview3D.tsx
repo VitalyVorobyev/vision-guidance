@@ -16,7 +16,8 @@ import {
   bakePreviewFrames,
   robotDrawing,
 } from "../lib/robotScene";
-import { useGuidanceStore } from "../store/useGuidanceStore";
+import { cellKey } from "../lib/cells";
+import { useMeshHealth, useRobotInfo } from "../store/useCellStore";
 import type { PreviewSceneResponse } from "../types/api";
 import { RobotMeshes } from "./RobotArm";
 import { ObjectAssetMesh } from "./ObjectAssetMesh";
@@ -33,8 +34,8 @@ const STATIC_PLAYHEAD: PlayheadSource = { get: () => 0 };
 
 /** Live t = 0 3D preview of the edited workcell, robot start pose, and workpiece/surface. */
 export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) {
-  const robotInfo = useGuidanceStore((s) => s.robotInfo);
-  const meshHealth = useGuidanceStore((s) => s.robotMeshHealth);
+  const robotInfo = useRobotInfo(preview.cell.id);
+  const meshHealth = useMeshHealth(robotInfo);
 
   const baked = useMemo(() => bakePreviewFrames(preview), [preview]);
   const drawing = robotDrawing(robotInfo, baked, meshHealth);
@@ -55,6 +56,8 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
   return (
     <SceneColorsProvider colors={{}}>
       <SceneCanvas
+        // The opening view is read once, and another cell has its table elsewhere.
+        key={cellKey(preview.cell.id)}
         className="h-full w-full"
         up={[0, 0, 1]}
         eye={eye}
@@ -66,7 +69,7 @@ export function EditorPreview3D({ preview }: { preview: PreviewSceneResponse }) 
         <CellEnvironment cell={preview.cell} externalCamera={preview.external_camera_pose} />
         <FrameTree baked={baked} playhead={STATIC_PLAYHEAD}>
           {drawing.kind === "meshes" && robotInfo && (
-            <RobotMeshes info={robotInfo} guardFrameRate={false} lit={true} />
+            <RobotMeshes key={robotInfo.assets_url} info={robotInfo} guardFrameRate={false} lit={true} />
           )}
           <AtFrame name={OBJECT_FRAME}>
             <FrameAxes size={0.04} />
