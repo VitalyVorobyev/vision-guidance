@@ -45,6 +45,7 @@ The **Added** entries were written when each feature landed and are kept as hist
 
 ### Fixed (critical review, 2026-12)
 
+- **The corner of a fillet with a turned tool (`H103`).** The measured point was off to the side, by 3.2 mm with the tool turned by 6°. The fit now takes the inclination of the laser sheet into account. A V-groove still has a smaller error of this kind (0.28 mm at 6°).
 - **Memory limit of a run (`H95`).** The server refuses a run that can need more than 4 GB for camera images and pixel rays before it starts, and says what to reduce.
 - **A cell that is turned as a whole gives the same runs (`H92`).** The laser panel, the seam direction and the first search for a part follow the table; before, `e5_overhead_guided_laser_lock` failed at 37° and 90°. A panel that a scenario states itself has a new field `yaw_deg`. A run says when such a panel points away from the direction of travel.
 - **Direction of the laser seam (`H47`).** The follower took the direction from two neighbouring measured points, which could be 0.04 mm apart, so noise could turn the tool. It now uses at least 14 mm of seam. A still panel with spatter passes 30 of 30 new scenes (25 before); no scene or preset fails that passed before. The first points of a seam (`H75`) and three known defects stay open.
