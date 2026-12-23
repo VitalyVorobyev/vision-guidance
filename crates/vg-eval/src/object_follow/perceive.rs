@@ -202,16 +202,20 @@ impl ObjectFollowMode<'_> {
                 misses: c.misses,
             })
             .collect();
-        self.search_refusal = det.refusal;
-        self.detect_evidence = Some(ObjectDetectEvidence {
+        let evidence = ObjectDetectEvidence {
             candidates,
             choice_log10_odds: det.choice_log10_odds,
             min_choice_log10_odds: self.spec.tracker.min_choice_log10_odds,
             ambiguous: det.ambiguous(),
             other_place_support: det.other_place_support,
             refusal: det.refusal,
+            in_view_ratio: det.best.as_ref().map(|b| b.in_view_ratio),
             hypotheses: det.hypotheses,
-        });
+        };
+        let refusal = evidence.describe_refusal();
+        self.search_refusals
+            .extend(refusal.map(|text| (s.cap_stamp_s, text)));
+        self.detect_evidence = Some(evidence);
         self.candidate_outlines = det
             .candidates
             .iter()

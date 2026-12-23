@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use vg_control::{ObjectFollowConfig, ObjectFollowController};
 use vg_core::{
     CameraCalibration, CameraProjection, DeterministicRng, FidelityTier, ObjectDetectEvidence,
-    ObjectDetectRefusal, ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D,
-    Pose2D, StaticViewStep, WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
+    ObjectModel, ObjectPoseObservation, OverlayPolyline2D, OverlaySnapshot2D, Pose2D,
+    StaticViewStep, WorkpieceAssetId, WorkpieceLibrary, WorkpieceRef,
 };
 use vg_perception::ObjectTrackerConfig;
 use vg_sim::{
@@ -537,8 +537,9 @@ struct ObjectFollowMode<'a> {
     /// refinement occluded, [`ObjectDetectOutcome::all_refinements_occluded`](vg_perception::ObjectDetectOutcome::all_refinements_occluded)).
     search_blind: bool,
     detect_evidence: Option<ObjectDetectEvidence>,
-    /// Why the last search named no pose.
-    search_refusal: Option<ObjectDetectRefusal>,
+    /// Why a search named no pose, with the time stamp of its image. Oldest first; an entry stays
+    /// until a later observation is delivered.
+    search_refusals: Vec<(f64, String)>,
     candidate_outlines: Vec<OverlayPolyline2D>,
     // Accumulators.
     frames: FollowFrameCounts,

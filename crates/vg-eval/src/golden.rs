@@ -439,6 +439,7 @@ mod tests {
             other_place_support: Some(0.5),
             ambiguous: false,
             refusal: Some(ObjectDetectRefusal::FitUnclear),
+            in_view_ratio: Some(0.5),
             hypotheses: 9,
         };
         let step = StepRecord {

@@ -22,8 +22,8 @@ use etendue_kinematics::RobotModel;
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
-    AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectDetectRefusal,
-    ObjectPoseObservation, ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
+    AssumedCalibration, CalibrationBridge, ControllerStatus, ObjectPoseObservation,
+    ObjectTrackState, ObservationEnvelope, RobotCommand, StopCause,
 };
 
 use crate::governor::{FovGovernorConfig, FovReferenceGovernor};
@@ -128,8 +128,8 @@ pub struct ObjectFollowController {
     goal_symmetry: Option<usize>,
     /// Time of the first step while no measurement has started the track.
     acquiring_since_s: Option<f64>,
-    /// Why the last search named no pose. It is added to the reason while no track has started.
-    search_refusal: Option<ObjectDetectRefusal>,
+    /// Why the search in the latest image named no pose; part of the reason of a hold or stop.
+    search_refusal: Option<String>,
     stopped: Option<Halt>,
     time: TimeGuard,
     info: ObjectFollowStepInfo,
@@ -167,9 +167,9 @@ impl ObjectFollowController {
         self.info = ObjectFollowStepInfo::default();
     }
 
-    /// Why the last search named no pose, or `None` if it did not refuse one. While no track has
-    /// started, the reason of the hold and of the stop names it.
-    pub const fn explain_search(&mut self, refusal: Option<ObjectDetectRefusal>) {
+    /// Why the search in the latest image named no pose, or `None` if it did not refuse one. The
+    /// reason of a hold or stop names it, before the first track and after a lost one.
+    pub fn explain_search(&mut self, refusal: Option<String>) {
         self.search_refusal = refusal;
     }
 
@@ -275,52 +275,43 @@ impl ObjectFollowController {
             // A re-initialised track may be a different symmetric copy: choose again.
             self.goal_symmetry = None;
         }
+        // The reason of a hold or stop. A robot that still moves gives none for a refused search.
+        let why = refused.clone().or_else(|| {
+            let refusal = self.search_refusal.as_ref()?;
+            Some(format!("ambiguous, {refusal}"))
+        });
+        let because = |what: String| match &why {
+            Some(w) => format!("{what}: {w}"),
+            None => what,
+        };
+        // The cause of a stop follows from refused time stamps only, not from a refused search.
+        let clock = refused.is_some();
+        let stop_cause = |cause| if clock { StopCause::ClockFault } else { cause };
         let Some(last_update) = self.filter.last_update_s() else {
-            // The cause of a stop follows from refused time stamps only, not from a refused search.
-            let cause = if refused.is_some() {
-                StopCause::ClockFault
-            } else {
-                StopCause::AcquisitionTimeout
-            };
-            let why = refused.or_else(|| {
-                let refusal = self.search_refusal?;
-                Some(format!("ambiguous, {}", refusal.describe()))
-            });
             let waited = t_sim - *self.acquiring_since_s.get_or_insert(t_sim);
             if waited > self.cfg.max_dropout_s {
-                let mut reason = format!("object not acquired within {:.0} ms", waited * 1000.0);
-                if let Some(w) = why {
-                    reason = format!("{reason}: {w}");
-                }
-                return self.stop(dof, cause, reason);
+                let reason = because(format!(
+                    "object not acquired within {:.0} ms",
+                    waited * 1000.0
+                ));
+                return self.stop(dof, stop_cause(StopCause::AcquisitionTimeout), reason);
             }
-            let reason = why.map_or_else(
-                || "acquiring object".to_owned(),
-                |r| format!("acquiring object: {r}"),
-            );
+            let reason = because("acquiring object".to_owned());
             return Halt::hold(reason).into_command(dof);
         };
         // Negative only within the clock tolerance: later stamps are refused.
         let coast = (t_sim - last_update).max(0.0);
         self.info.coast_s = coast;
         if coast > self.cfg.max_dropout_s {
-            let reason = format!("object track lost for {:.0} ms", coast * 1000.0);
-            let cause = if refused.is_some() {
-                StopCause::ClockFault
-            } else {
-                StopCause::ObservationLost
-            };
-            return self.stop(dof, cause, reason);
+            let reason = because(format!("object track lost for {:.0} ms", coast * 1000.0));
+            return self.stop(dof, stop_cause(StopCause::ObservationLost), reason);
         }
         let Some(est) = self.filter.predict_to(t_sim + self.cfg.lookahead_s) else {
             return Halt::hold("acquiring object".to_owned()).into_command(dof);
         };
         self.info.estimate = Some(est);
         if coast > self.cfg.max_coast_s {
-            let reason = refused.map_or_else(
-                || "coasting limit reached".to_owned(),
-                |r| format!("coasting limit reached: {r}"),
-            );
+            let reason = because("coasting limit reached".to_owned());
             return Halt::hold(reason).into_command(dof);
         }
 
@@ -613,6 +604,81 @@ mod tests {
             ctl.step(1.2, &robot, &q, &assumed, Some(&env)).status,
             ControllerStatus::Stopped
         );
+    }
+
+    #[test]
+    fn a_refused_search_is_named_before_the_track_and_after_it() {
+        let (robot, assumed) = (robot(), assumed());
+        let q = vec![0.0, -1.57, 1.57, -1.57, -1.57, 0.0];
+        let mut ctl = ObjectFollowController::new(
+            ObjectFollowConfig::default(),
+            ObjectFollowTask {
+                object_se3_cam_goal: goal(),
+                symmetry: Vec::new(),
+                fov_points_obj_m: Vec::new(),
+                tool0_se3_controlled: None,
+            },
+        );
+        let cam = robot.tcp_pose(&q) * assumed.inner().eye_in_hand.parent_se3_camera;
+        let refused_at = |t: f64, seq: u64| ObservationEnvelope {
+            seq,
+            camera_id: CameraId::EyeInHand,
+            capture_time_s: t,
+            arrival_time_s: t,
+            frame_id: "cam_eih".to_owned(),
+            assumed_world_se3_camera_at_capture: cam,
+            quality: 0.0,
+            status: ObservationStatus::Ambiguous,
+            timings: ObservationTimings::default(),
+            payload: None,
+        };
+        let started_at = |t: f64, seq: u64| ObservationEnvelope {
+            quality: 1.0,
+            status: ObservationStatus::Valid,
+            payload: Some(ObjectPoseObservation {
+                object_id: WorkpieceAssetId::DomeFixture.into(),
+                camera_se3_object: goal().inverse(),
+                covariance: nalgebra::Matrix6::zeros(),
+                inlier_ratio: 1.0,
+                residual_px: 0.1,
+                n_samples: 200,
+                symmetry_index: 0,
+                track_state: ObjectTrackState::Tracked,
+            }),
+            ..refused_at(t, seq)
+        };
+        let mut step = |t: f64, env: &ObservationEnvelope<_>, refusal: Option<&str>| {
+            ctl.explain_search(refusal.map(str::to_owned));
+            let cmd = ctl.step(t, &robot, &q, &assumed, Some(env));
+            // A refused search is no clock fault.
+            let stopped = cmd.status == ControllerStatus::Stopped;
+            assert_eq!(
+                cmd.stop_cause,
+                stopped.then_some(StopCause::ObservationLost)
+            );
+            (cmd.status, cmd.reason.unwrap_or_default())
+        };
+        let tie = Some("another pose fits about as well");
+        let why = "ambiguous, another pose fits about as well";
+
+        let (status, reason) = step(0.0, &refused_at(0.0, 1), tie);
+        assert_eq!(status, ControllerStatus::Hold);
+        assert_eq!(reason, format!("acquiring object: {why}"));
+
+        let (status, _) = step(0.1, &started_at(0.1, 2), None);
+        assert!(status.is_following());
+
+        let (status, reason) = step(0.2, &refused_at(0.2, 3), tie);
+        assert!(status.is_following());
+        assert_eq!(reason, "");
+
+        let (status, reason) = step(0.6, &refused_at(0.6, 4), tie);
+        assert_eq!(status, ControllerStatus::Hold);
+        assert_eq!(reason, format!("coasting limit reached: {why}"));
+
+        let (status, reason) = step(1.2, &refused_at(1.2, 5), tie);
+        assert_eq!(status, ControllerStatus::Stopped);
+        assert_eq!(reason, format!("object track lost for 1100 ms: {why}"));
     }
 
     #[test]

@@ -940,8 +940,8 @@ pub struct ObjectDetectCandidate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectDetectRefusal {
-    /// The best hypothesis does not track cleanly, or too much of it is outside the image: look
-    /// from another place.
+    /// The best hypothesis does not track cleanly, or too much of it is outside the image
+    /// ([`ObjectDetectEvidence::in_view_ratio`]): look from another place.
     FitUnclear,
     /// Another pose of the same part fits the image about as well: show the features that tell the
     /// two apart.
@@ -985,8 +985,25 @@ pub struct ObjectDetectEvidence {
     /// Why there is no winner. `None` with a winner, and in logs that do not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<ObjectDetectRefusal>,
+    /// Share (0 to 1) of the best hypothesis' visible edges that lie inside the image. `None`
+    /// without a hypothesis, and in logs that do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_view_ratio: Option<f64>,
     /// Chamfer hypotheses searched.
     pub hypotheses: usize,
+}
+
+impl ObjectDetectEvidence {
+    /// Why there is no winner, in words, and whether part of the piece is outside the image, where
+    /// the edges can be that would decide. `None` without a [`Self::refusal`].
+    #[must_use]
+    pub fn describe_refusal(&self) -> Option<String> {
+        let mut text = self.refusal?.describe().to_owned();
+        if self.in_view_ratio.is_some_and(|share| share < 1.0) {
+            text += "; part of the piece is outside the image";
+        }
+        Some(text)
+    }
 }
 
 /// Per-step record of a G7 object-follow run (estimate side plus truth scoring).

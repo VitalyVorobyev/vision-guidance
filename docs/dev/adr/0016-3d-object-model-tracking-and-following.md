@@ -296,7 +296,9 @@ the job of the task.
 
 **Why a start is refused.** The log and the Studio name one of three reasons: the best pose does
 not fit clearly (`fit_unclear`, its state is `Degraded` or `Lost`), another pose fits as well
-(`poses_tie`), or there is a second part (`second_part`). While following, `Degraded` only lowers
+(`poses_tie`), or there is a second part (`second_part`). Beside each reason they say when part of the
+piece is outside the image (`in_view_ratio` below 1): the edges missing there may be the ones that tell
+two poses apart. While following, `Degraded` only lowers
 the trust in a frame; at the cold start it refuses the pose, because nothing else confirms it.
 
 **What the odds are not.** They are no probability in clutter: other parts' edges give support more

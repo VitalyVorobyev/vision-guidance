@@ -790,6 +790,7 @@ export default {
             ],
             "choice_log10_odds": 42.20568397804266,
             "hypotheses": 10584,
+            "in_view_ratio": 1.0,
             "min_choice_log10_odds": 2.0
           },
           "detection": true,
