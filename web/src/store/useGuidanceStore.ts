@@ -902,28 +902,8 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
       throw err;
     }
     if (signal.aborted) return;
-    const slug = data.log.scenario_id;
-    const meta = get().scenarios.find((d) => d.slug === slug);
-    frameScheduler.reset();
-    stereoScheduler.reset();
-    insetScheduler.reset();
-    set({
-      activeScenario: slug,
-      activeCustomConfig: null,
-      runData: data,
-      live: null,
-      stepIndex: 0,
-      playing: false,
-      running: false,
-      error: null,
-      frameData: null,
-      stereoFrameData: null,
-      insetFrame: null,
-      loadingFrame: false,
-      workspaceTab: "studio",
-      activeCamera: primaryCamera(slug, meta?.tags),
-    });
-    requestFrame();
+    showWithItsSettings(data);
+    set({ workspaceTab: "studio" });
   },
 
   stepIndex: 0,
@@ -1055,11 +1035,11 @@ export const useGuidanceStore = create<GuidanceState>((set, get) => ({
  * (`staleReason`). A comparison of the previous cell goes away.
  */
 useCellStore.subscribe((s, prev) => {
-  if (s.selected === prev.selected || cellOfShownRun) return;
+  if (s.selected === prev.selected) return;
   const { workspaceTab, runSimulation } = useGuidanceStore.getState();
   latestCompare.stop();
   useGuidanceStore.setState({ error: null, compareData: null, compareError: null, loadingCompare: false });
-  if (workspaceTab === "studio") void runSimulation();
+  if (workspaceTab === "studio" && !cellOfShownRun) void runSimulation();
 });
 
 /** What differs between the run on screen and the run that the page would start now. */
@@ -1068,9 +1048,8 @@ export type StaleReason = "scenario" | "saved" | "settings" | "cell";
 /**
  * Why the run on screen is not what a run would give now, or null if it is. The scenario, the seed
  * and the cell are those of its log. All other settings follow from what the page asked for to
- * get this run. A run that the page got in another way, as from the Vision Lab, is out of date: no
- * run with the settings on screen gives it. So is a saved run that the server cannot draw or
- * calls not repeatable.
+ * get this run, or from the configuration that it took over from the log. A saved run that the
+ * server cannot draw or calls not repeatable is out of date in any case.
  */
 export function staleReason(
   g: GuidanceState,

@@ -97,3 +97,21 @@ it("runs the default scenario without a saved run, and a scenario named in the a
   await open(logged({ no_scene: "x" }), "e0_pbvs_converge");
   expect(ran).toHaveLength(1);
 });
+
+it("repeats a run of the Vision Lab with the configuration of its log, in its cell", async () => {
+  const { page, stale, chosen } = await open(null);
+  const { useCellStore } = await import("./useCellStore");
+  page().setWorkspaceTab("vision");
+  useCellStore.getState().select(other);
+  ran.length = 0;
+
+  const run = logged({ cell: { id: builtIn } } as Partial<RunResponse>, builtIn);
+  await page().runExternal(async () => run as RunResponse);
+  expect(page()).toMatchObject({ runData: run, workspaceTab: "studio", running: false });
+  expect(chosen()).toBeNull();
+  expect(stale()).toBeNull();
+  expect(ran).toEqual([]);
+
+  await page().runSimulation();
+  expect(ran).toEqual([{ config, cell: null }]);
+});
