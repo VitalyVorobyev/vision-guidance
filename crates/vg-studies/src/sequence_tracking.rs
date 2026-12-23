@@ -20,8 +20,7 @@ use vg_core::{CameraCalibration, DeterministicRng};
 use vg_perception::{PartPoseConfig, measure_part_pose};
 use vg_perception::{extract_subpixel_edge_peaks, snap_transferred_keypoints};
 use vg_sim::{
-    CalibrationMismatch, GlareSpot, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell,
-    render_planar_image,
+    Cell, GlareSpot, RayCache, RenderConfig, SceneShapeSpec, Shading, Workcell, render_planar_image,
 };
 use vision_metrology::metric::plane_to_pixel;
 use vision_metrology::{Image, Point2f};
@@ -128,7 +127,7 @@ pub fn export_l3_occlusion_sequence(out_dir: &Path) -> Result<()> {
     let frames_dir = out_dir.join("frames");
     std::fs::create_dir_all(&frames_dir)?;
 
-    let cell = Workcell::new(&CalibrationMismatch::default())?;
+    let cell = Workcell::nominal(Cell::built_in())?;
     let mut cal_set = cell.assumed_calibration().inner().clone();
     // Use wider eye-in-hand standoff (`320x240`, fx=475) centered over the table so full L-bracket fits across motion.
     let res = [320_u32, 240_u32];
@@ -283,7 +282,7 @@ fn eval_classical_seq(
     dataset_dir: &Path,
     seq: &L3SequenceManifest,
 ) -> Result<Vec<L3FrameProposal>> {
-    let mut cal_set = Workcell::new(&CalibrationMismatch::default())?
+    let mut cal_set = Workcell::nominal(Cell::built_in())?
         .assumed_calibration()
         .inner()
         .clone();
@@ -341,7 +340,7 @@ fn score_method_proposals(
     gt: &L3GroundTruth,
     props: &[L3FrameProposal],
 ) -> Result<L3MethodSummary> {
-    let mut cal_set = Workcell::new(&CalibrationMismatch::default())?
+    let mut cal_set = Workcell::nominal(Cell::built_in())?
         .assumed_calibration()
         .inner()
         .clone();

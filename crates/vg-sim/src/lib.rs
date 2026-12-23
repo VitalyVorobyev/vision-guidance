@@ -57,6 +57,5 @@ pub use surface::{
     render_surface_stereo_view,
 };
 pub use workcell::{
-    CellDeviations, ExternalCameraOverride, FLOOR_Z_WORLD_M, LinkPose, PEDESTAL_SIZE_M,
-    TABLE_TOP_SIZE_M, UR5E_ROBOT_ID, Workcell, default_camera_params,
+    CellDeviations, ExternalCameraOverride, LinkPose, Workcell, default_camera_params,
 };

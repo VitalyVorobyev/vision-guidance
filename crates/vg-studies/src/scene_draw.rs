@@ -149,9 +149,10 @@ impl RobotErrorLevel {
     /// Draw this trial's error into `cfg`: constant joint offsets and a hand-eye error that the
     /// controller does not know.
     pub fn draw(&self, cfg: &mut ScenarioConfig) {
+        let joints = vg_sim::Cell::built_in().robot().dof();
         let mut rng = DeterministicRng::new(cfg.seed).fork(ROBOT_SALT);
         let mut n = |sigma: f64| rng.normal(0.0, sigma);
-        cfg.actuator.joint_bias_rad = (0..6).map(|_| n(self.joint_mrad * 1e-3)).collect();
+        cfg.actuator.joint_bias_rad = (0..joints).map(|_| n(self.joint_mrad * 1e-3)).collect();
         let t = Vector3::from_fn(|_, _| n(self.hand_eye_mm));
         let r = Vector3::from_fn(|_, _| n(self.hand_eye_mrad * 1e-3)).map(f64::to_degrees);
         cfg.calibration_mismatch = CalibrationMismatch {
@@ -192,7 +193,7 @@ pub fn apply_servo_lag(cfg: &mut ScenarioConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vg_eval::{ScenarioId, object_follow_workcell};
+    use vg_eval::{ScenarioId, scenario_workcell};
 
     fn preset(id: ScenarioId, seed: u64) -> ScenarioConfig {
         ScenarioConfig {
@@ -260,8 +261,8 @@ mod tests {
                 let mut c = preset(ScenarioId::G7DomeConveyorWobble, seed);
                 level.draw(&mut c);
                 c.validate().expect("valid");
-                let cell = object_follow_workcell(&c).unwrap();
-                let q = vg_sim::workcell::DEFAULT_INITIAL_Q;
+                let cell = scenario_workcell(vg_sim::Cell::built_in(), &c).unwrap();
+                let q = cell.home_q();
                 let true_q: Vec<f64> = q
                     .iter()
                     .zip(&c.actuator.joint_bias_rad)
@@ -274,7 +275,7 @@ mod tests {
                     truth.eye_in_hand.parent_se3_camera
                 );
                 // The flange, through the assumed hand-eye on both sides.
-                let d = cell.assumed_world_se3_cam_eih(&q).inverse()
+                let d = cell.assumed_world_se3_cam_eih(q).inverse()
                     * cell.assumed_world_se3_cam_eih(&true_q);
                 rot2 += d.rotation.scaled_axis().norm_squared() / 3.0;
                 pos2 += d.translation.vector.norm_squared() / 3.0;

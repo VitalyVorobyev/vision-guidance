@@ -1,7 +1,6 @@
 //! The simulated cell: the true scene and the true and assumed calibration, derived from a cell
 //! file ([`crate::cell`]) and a scenario's deviations.
 
-use std::f64::consts::FRAC_PI_2;
 use std::sync::{Arc, OnceLock};
 
 use etendue_core::calibration::{
@@ -21,21 +20,6 @@ use crate::disturbance::{
 use crate::error::{Result, SimError};
 use crate::lighting::CellRenderContext;
 use crate::raster::{MAX_CELL_PIXELS, pixels};
-
-/// Scene id of the robot: its link frames are named `"<id>/<link>"`.
-pub const UR5E_ROBOT_ID: &str = "ur5e";
-
-/// Size of the worktable top (metres, along table X and Y), centred on the table frame.
-/// Large enough that the external camera sees only tabletop (checked by a test).
-pub const TABLE_TOP_SIZE_M: [f64; 2] = [0.60, 0.50];
-/// World height of the floor (metres). The robot base (world `z = 0`) stands on a pedestal
-/// and the table is a workbench; both rise from this floor.
-pub const FLOOR_Z_WORLD_M: f64 = -0.75;
-/// Footprint of the robot pedestal (metres), centred under the robot base.
-pub const PEDESTAL_SIZE_M: [f64; 2] = [0.25, 0.25];
-
-/// Default UR5e joint posture: shoulder lifted, elbow bent, wrist pointing straight down.
-pub const DEFAULT_INITIAL_Q: [f64; 6] = [0.0, -FRAC_PI_2, FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.0];
 
 /// Named link pose in world coordinates (metres), used for 3D visualization.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,7 +199,7 @@ impl Workcell {
     ///   behind the camera or the right eye of a stereo pair on the other side of the left one,
     ///   or that belongs to a laser plane or stereo pair which the cell does not have; and for
     ///   `force_grazing_incidence`, which changes the assumed calibration and is therefore
-    ///   another cell, not a deviation.
+    ///   another cell, not a deviation ([`Self::with_known_laser_mounting`]).
     pub fn from_cell(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
         if deviations.laser.force_grazing_incidence {
             return Err(SimError::InvalidConfig(
@@ -289,77 +273,39 @@ impl Workcell {
         })
     }
 
-    /// The built-in cell ([`Cell::built_in`]) with errors of the camera mounting.
+    /// The simulated cell of `cell` without any deviation.
     ///
     /// # Errors
     /// As [`Self::from_cell`].
-    pub fn new(mismatch: &CalibrationMismatch) -> Result<Self> {
-        Self::new_with_laser(mismatch, &LaserCalibrationMismatch::default())
+    pub fn nominal(cell: &Cell) -> Result<Self> {
+        Self::from_cell(cell, &CellDeviations::default())
     }
 
-    /// [`Self::new`] with an error of the laser plane.
+    /// [`Self::from_cell`] with the laser in another mounting that the controller knows as well:
+    /// `deviations.laser` moves the assumed and the true light sheet, and the other deviations
+    /// move the true sensors.
     ///
     /// # Errors
     /// As [`Self::from_cell`].
-    pub fn new_with_laser(
-        mismatch: &CalibrationMismatch,
-        laser_mismatch: &LaserCalibrationMismatch,
-    ) -> Result<Self> {
-        Self::new_with_calibration(
-            mismatch,
-            laser_mismatch,
-            &StereoCalibrationMismatch::default(),
-        )
-    }
-
-    /// [`Self::new_with_laser`] with errors within the stereo pairs.
-    ///
-    /// # Errors
-    /// As [`Self::from_cell`].
-    pub fn new_with_calibration(
-        mismatch: &CalibrationMismatch,
-        laser_mismatch: &LaserCalibrationMismatch,
-        stereo_mismatch: &StereoCalibrationMismatch,
-    ) -> Result<Self> {
-        Self::new_with_external(mismatch, laser_mismatch, stereo_mismatch, None)
-    }
-
-    /// [`Self::new_with_calibration`] with the external camera of the built-in cell replaced by
-    /// `external` ([`Cell::with_external_camera`]). Everything else stays: no other item of a
-    /// cell may hang on a camera.
-    ///
-    /// # Errors
-    /// As [`Self::from_cell`], and when `external` is not a valid camera.
-    pub fn new_with_external(
-        mismatch: &CalibrationMismatch,
-        laser_mismatch: &LaserCalibrationMismatch,
-        stereo_mismatch: &StereoCalibrationMismatch,
-        external: Option<&ExternalCameraOverride>,
-    ) -> Result<Self> {
-        let mut cell = Cell::built_in().clone();
-        if let Some(external) = external {
-            cell = cell.with_external_camera(external)?;
-        }
-        let deviations = CellDeviations {
-            cameras: *mismatch,
-            laser: *laser_mismatch,
-            stereo: *stereo_mismatch,
-        };
-        if laser_mismatch.force_grazing_incidence {
-            deviations.check_finite()?;
-            // Another laser mounting, known to the controller as well.
-            let assumed = laser_mismatch.apply_to_set(&cell.assumed_calibration()?);
-            let truth = stereo_mismatch.apply_to_true(&mismatch.apply_to_true(&assumed));
-            deviations.check_stereo(&truth)?;
-            return Self::assemble(cell, assumed, truth);
-        }
-        Self::from_cell(&cell, &deviations)
+    pub fn with_known_laser_mounting(cell: &Cell, deviations: &CellDeviations) -> Result<Self> {
+        deviations.check_finite()?;
+        let assumed = deviations.laser.apply_to_set(&cell.assumed_calibration()?);
+        let truth = deviations.cameras.apply_to_true(&assumed);
+        let truth = deviations.stereo.apply_to_true(&truth);
+        deviations.check_stereo(&truth)?;
+        Self::assemble(cell.clone(), assumed, truth)
     }
 
     /// The cell file and robot this simulation was built from: assumed values only.
     #[must_use]
     pub const fn cell(&self) -> &Cell {
         &self.cell
+    }
+
+    /// Joint state at the start of a run (rad): the home pose of the cell file.
+    #[must_use]
+    pub fn home_q(&self) -> &[f64] {
+        self.cell.home_q()
     }
 
     /// The appearance: light, tabletop and floor of the cell, and the renderer's part material
@@ -593,7 +539,7 @@ mod tests {
             Vec::new(),
             None,
         );
-        let mut cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let mut cell = Workcell::nominal(Cell::built_in()).unwrap();
         let mut set = cell.assumed_cal.inner().clone();
         set.calibration_covariance = Some(covariance.unwrap());
         set.uncertainty.focal_sigma_px = 0.3;
@@ -609,9 +555,9 @@ mod tests {
     }
 
     #[test]
-    fn ur5e_workcell_resolves_downward_eih_over_table() {
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    fn the_built_in_cell_resolves_downward_eih_over_table() {
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
 
         // Eye-in-hand camera +Z optical axis should point downward (-Z_world).
         let optical_axis_world = poses.world_se3_cam_eih.rotation * Vector3::z();
@@ -634,10 +580,11 @@ mod tests {
     #[test]
     fn external_camera_sees_only_tabletop() {
         use nalgebra::Point2;
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let ext = &cell.true_calibration().inner().external;
         let model = vg_core::CalibrationBridge::to_calib_camera(&ext.params).unwrap();
         let ctx = cell.render_context();
+        let table_size_m = ctx.table_size_m();
         let table_se3_cam = ctx.world_se3_table().inverse() * ext.parent_se3_camera;
         let [w, h] = [f64::from(ext.resolution[0]), f64::from(ext.resolution[1])];
         let mut border = Vec::new();
@@ -652,8 +599,8 @@ mod tests {
             let o = table_se3_cam.translation.vector;
             let z = -ctx.thickness_m();
             let p = o + d * ((z - o.z) / d.z);
-            let margin_x = 0.5 * TABLE_TOP_SIZE_M[0] - p.x.abs();
-            let margin_y = 0.5 * TABLE_TOP_SIZE_M[1] - p.y.abs();
+            let margin_x = 0.5 * table_size_m[0] - p.x.abs();
+            let margin_y = 0.5 * table_size_m[1] - p.y.abs();
             assert!(
                 margin_x > 0.02 && margin_y > 0.02,
                 "pixel ({u}, {v}) meets the table at {p:?}"
@@ -665,31 +612,27 @@ mod tests {
     /// robot base.
     #[test]
     fn table_clears_the_pedestal() {
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let table_size_m = cell.cell().spec().table_size_m;
+        let pedestal = cell.cell().spec().pedestal_size_m;
         let c = cell.table_centre_world_m();
-        let table_x = [
-            c[0] - 0.5 * TABLE_TOP_SIZE_M[0],
-            c[0] + 0.5 * TABLE_TOP_SIZE_M[0],
-        ];
-        let table_y = [
-            c[1] - 0.5 * TABLE_TOP_SIZE_M[1],
-            c[1] + 0.5 * TABLE_TOP_SIZE_M[1],
-        ];
-        let ped_x = 0.5 * PEDESTAL_SIZE_M[0];
-        let ped_y = 0.5 * PEDESTAL_SIZE_M[1];
+        let table_x = [c[0] - 0.5 * table_size_m[0], c[0] + 0.5 * table_size_m[0]];
+        let table_y = [c[1] - 0.5 * table_size_m[1], c[1] + 0.5 * table_size_m[1]];
+        let ped_x = 0.5 * pedestal[0];
+        let ped_y = 0.5 * pedestal[1];
         let overlap_x = table_x[0] < ped_x && table_x[1] > -ped_x;
         let overlap_y = table_y[0] < ped_y && table_y[1] > -ped_y;
         assert!(!(overlap_x && overlap_y), "table {table_x:?} x {table_y:?}");
         assert!(
-            c[2] > 0.0 && c[2] - FLOOR_Z_WORLD_M > 0.5,
+            c[2] > 0.0 && c[2] - cell.cell().spec().floor_z_m > 0.5,
             "table centre {c:?}"
         );
     }
 
     #[test]
     fn stereo_rigs_converge_at_working_points_with_common_image_y() {
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let p_table = Point3::from(cell.table_centre_world_m());
 
         let eih_baseline = (poses.world_se3_cam_eih_stereo.unwrap().1.translation.vector
@@ -726,7 +669,7 @@ mod tests {
     #[test]
     fn ceiling_stereo_cameras_see_only_tabletop() {
         use nalgebra::Point2;
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let stereo_ext = cell
             .true_calibration()
             .inner()
@@ -734,6 +677,7 @@ mod tests {
             .as_ref()
             .expect("ceiling stereo rig");
         let ctx = cell.render_context();
+        let table_size_m = ctx.table_size_m();
         for cam in [&stereo_ext.left, &stereo_ext.right] {
             let model = vg_core::CalibrationBridge::to_calib_camera(&cam.params).unwrap();
             let table_se3_cam = ctx.world_se3_table().inverse() * cam.parent_se3_camera;
@@ -751,8 +695,8 @@ mod tests {
                     let o = table_se3_cam.translation.vector;
                     let p = o + d * ((-ctx.thickness_m() - o.z) / d.z);
                     assert!(
-                        0.5 * TABLE_TOP_SIZE_M[0] - p.x.abs() > 0.01
-                            && 0.5 * TABLE_TOP_SIZE_M[1] - p.y.abs() > 0.01,
+                        0.5 * table_size_m[0] - p.x.abs() > 0.01
+                            && 0.5 * table_size_m[1] - p.y.abs() > 0.01,
                         "ceiling stereo pixel ({u}, {v}) falls near table edge {p:?}"
                     );
                 }
@@ -773,8 +717,15 @@ mod tests {
             ext_vergence_deg: -0.5,
             ..Default::default()
         };
-        let cell = Workcell::new_with_calibration(&eih_err, &Default::default(), &stereo_err)
-            .expect("workcell with stereo mismatch");
+        let cell = Workcell::from_cell(
+            Cell::built_in(),
+            &CellDeviations {
+                cameras: eih_err,
+                stereo: stereo_err,
+                ..CellDeviations::default()
+            },
+        )
+        .expect("workcell with stereo mismatch");
         let assumed = cell.assumed_calibration().inner();
         let truth = cell.true_calibration().inner();
         let a_eih = assumed.stereo_eih.as_ref().unwrap();
@@ -782,7 +733,7 @@ mod tests {
         assert_relative_eq!(a_eih.baseline_m(), 0.080, epsilon = 1e-9);
         assert!(t_eih.baseline_m() > 0.080 + 0.0005);
         // True FrameGraph left/right poses match TruthCalibration::stereo_eih.
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let poses = cell.resolve_true_poses(cell.home_q());
         let rel_poses = poses.world_se3_cam_eih_stereo.unwrap().0.inverse()
             * poses.world_se3_cam_eih_stereo.unwrap().1;
         assert_relative_eq!(

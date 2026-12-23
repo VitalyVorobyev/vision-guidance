@@ -409,7 +409,7 @@ mod tests {
     use vision_metrology::Image;
 
     use super::capture_blind;
-    use crate::object_follow::object_follow_workcell;
+    use crate::scenario_workcell;
     use crate::{ScenarioConfig, ScenarioId};
 
     /// A re-search that finds the part only behind the predicted robot is a blind capture
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_search_blind_behind_the_robot_is_a_blind_capture() {
         let cfg = ScenarioConfig::preset(ScenarioId::G8StaticMeasure);
-        let cell = object_follow_workcell(&cfg).unwrap();
+        let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg).unwrap();
         let cal = cell.assumed_calibration().inner().external.clone();
         let world_se3_cam = cal.parent_se3_camera;
         let tracker = cfg.object_follow.as_ref().unwrap().tracker;

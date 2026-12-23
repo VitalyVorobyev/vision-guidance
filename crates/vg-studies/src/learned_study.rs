@@ -32,7 +32,6 @@ use vg_perception::{
     extract_unknown_contour, lift_coarse_prior_only,
 };
 use vg_sim::raster::GlareSpot;
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
     ObjectMotion, PartRenderStyle, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Shading,
     Workcell, render_planar_image,
@@ -253,8 +252,8 @@ struct Ctx {
 impl Ctx {
     fn new() -> Result<Self> {
         let cfg = ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation);
-        let cell = Workcell::new(&cfg.calibration_mismatch)?;
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = vg_eval::scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext_true = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
         let assumed_ext_cam = cell

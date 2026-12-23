@@ -2,9 +2,9 @@
 //! act on every runner (`H35`, `H37`).
 
 use vg_core::{ControllerStatus, ObservationStatus, Pose2D, WorkpieceLibrary};
-use vg_eval::object_follow::{object_follow_start_q, object_follow_workcell, run_object_follow};
+use vg_eval::object_follow::{object_follow_start_q, run_object_follow};
 use vg_eval::pose_reach::run_pose_reach;
-use vg_eval::{ScenarioConfig, ScenarioId, run_scenario};
+use vg_eval::{ScenarioConfig, ScenarioId, run_scenario, scenario_workcell};
 
 fn displaced_dome() -> (ScenarioConfig, ScenarioConfig) {
     let mut on_station = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
@@ -25,7 +25,7 @@ fn moving_only_the_true_part_does_not_change_what_the_run_is_told() {
     let q = |c: &ScenarioConfig| {
         object_follow_start_q(
             c,
-            &object_follow_workcell(c).unwrap(),
+            &scenario_workcell(vg_sim::Cell::built_in(), c).unwrap(),
             &WorkpieceLibrary::default(),
         )
         .unwrap()

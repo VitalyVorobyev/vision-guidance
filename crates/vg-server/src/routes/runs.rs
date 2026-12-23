@@ -53,7 +53,7 @@ pub(crate) async fn scenario_config_handler(
 ) -> Result<Json<ScenarioConfig>, ApiError> {
     let id = ScenarioId::from_slug(&slug)
         .ok_or_else(|| ApiError::not_found(format!("unknown scenario `{slug}`")))?;
-    let cfg = editable_preset(id).map_err(ApiError::internal)?;
+    let cfg = editable_preset(vg_sim::Cell::built_in(), id).map_err(ApiError::internal)?;
     Ok(Json(cfg))
 }
 
@@ -103,7 +103,8 @@ pub(crate) async fn run_response_handler(
 pub(crate) async fn read_config_handler(
     ApiJson(req): ApiJson<ConfigPayloadRequest>,
 ) -> Result<Json<ScenarioConfig>, ApiError> {
-    let cfg = with_editable_fields(req.config).map_err(ApiError::internal)?;
+    let cfg =
+        with_editable_fields(vg_sim::Cell::built_in(), req.config).map_err(ApiError::internal)?;
     Ok(Json(cfg))
 }
 

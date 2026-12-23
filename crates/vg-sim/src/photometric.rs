@@ -1193,34 +1193,35 @@ mod tests {
             }
         }
     }
+    use crate::cell::Cell;
     use crate::raster::Shading;
     use crate::shapes::PlanarShape;
-    use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};
+    use crate::workcell::Workcell;
 
     #[test]
     fn arm_capsules_only_for_photometric_renders_with_arm_occlusion_and_a_joint_state() {
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let mut cfg = RenderConfig {
             shading: Shading::Photometric,
             ..RenderConfig::default()
         };
         assert_eq!(
-            arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q),
-            arm_capsules(&cell, &DEFAULT_INITIAL_Q)
+            arm_capsules_for(&cell, &cfg, cell.home_q()),
+            arm_capsules(&cell, cell.home_q())
         );
-        assert!(!arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+        assert!(!arm_capsules_for(&cell, &cfg, cell.home_q()).is_empty());
         assert!(arm_capsules_for(&cell, &cfg, &[]).is_empty());
         cfg.photometric.enable_arm_occlusion = false;
-        assert!(arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+        assert!(arm_capsules_for(&cell, &cfg, cell.home_q()).is_empty());
         cfg.photometric.enable_arm_occlusion = true;
         cfg.shading = Shading::Lit;
-        assert!(arm_capsules_for(&cell, &cfg, &DEFAULT_INITIAL_Q).is_empty());
+        assert!(arm_capsules_for(&cell, &cfg, cell.home_q()).is_empty());
     }
 
     #[test]
     fn photometric_render_is_deterministic() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
@@ -1264,8 +1265,8 @@ mod tests {
 
     #[test]
     fn cross_polarization_suppresses_metallic_glare() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let eih = &cell.true_calibration().inner().eye_in_hand;
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
@@ -1336,13 +1337,13 @@ mod tests {
 
     #[test]
     fn ur5e_arm_capsules_cast_shadows_and_occlude_external_view() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
 
-        let capsules = arm_capsules(&cell, &DEFAULT_INITIAL_Q);
+        let capsules = arm_capsules(&cell, cell.home_q());
         assert!(
             capsules.len() >= 4,
             "expected 4 UR5e arm capsules, got {}",
@@ -1408,12 +1409,12 @@ mod tests {
 
     #[test]
     fn e4_eih_photometric_diagnostics_sanity() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let eih = &cell.true_calibration().inner().eye_in_hand;
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
-        let capsules = arm_capsules(&cell, &DEFAULT_INITIAL_Q);
+        let capsules = arm_capsules(&cell, cell.home_q());
 
         for pol in [
             PhotometricPolarization::Unpolarized,

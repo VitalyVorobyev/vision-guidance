@@ -1033,7 +1033,6 @@ fn render_surface_mesh_image(
 mod tests {
     use super::*;
     use crate::Workcell;
-    use crate::workcell::DEFAULT_INITIAL_Q;
 
     #[test]
     fn sample_mesh_captures_groove_depth_and_valid_indices() {
@@ -1065,7 +1064,7 @@ mod tests {
 
     #[test]
     fn overhead_surface_render_shows_panel_and_laser_stripe() {
-        let cell = Workcell::new(&crate::CalibrationMismatch::default()).expect("workcell");
+        let cell = Workcell::nominal(crate::Cell::built_in()).expect("workcell");
         let true_cal = cell.true_calibration().inner();
         let origin = cell.table_centre_world_m();
         let surf = Surface3D::TiltedPlaneSeam {
@@ -1102,7 +1101,7 @@ mod tests {
 
     #[test]
     fn lap_fillet_and_variable_gap_surfaces_intersect_and_mesh_cleanly() {
-        let cell = Workcell::new(&crate::CalibrationMismatch::default()).expect("workcell");
+        let cell = Workcell::nominal(crate::Cell::built_in()).expect("workcell");
         let true_cal = cell.true_calibration().inner();
         let origin = cell.table_centre_world_m();
 
@@ -1187,8 +1186,8 @@ mod tests {
 
     #[test]
     fn passive_surface_stereo_view_renders_deterministically_with_parallax() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(crate::Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
         let origin = cell.table_centre_world_m();
         let surf = Surface3D::TiltedPlaneSeam {

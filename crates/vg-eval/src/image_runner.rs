@@ -23,10 +23,10 @@ use vg_perception::{
     build_global_contour_model, extract_line_lsd, extract_unknown_contour, find_global_proposal,
     shift_curve_table_mm, track_hierarchical_edge, track_local_edge, verify_global_proposal,
 };
-use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
+use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    ArmCapsule, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations, Workcell,
-    arm_capsules_for, render_planar_image, render_planar_image_with_occluders,
+    ArmCapsule, Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, TimingPerturbations,
+    Workcell, arm_capsules_for, render_planar_image, render_planar_image_with_occluders,
 };
 use vision_metrology::curve::Curve;
 use vision_metrology::{Image, Point2f};
@@ -42,6 +42,7 @@ use crate::sim_loop::{
     run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 
 /// Per-shape summary inside the E2 unknown-contour benchmark suite.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -151,10 +152,10 @@ fn evaluate_curve_against_shape_mm(
 }
 
 /// Execute the E2 unknown planar contour benchmark suite (`Kidney`, `BracketL`,
-/// `PlateWithHole`, `Plate` + distractor) from tier B external images.
-pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
-    let cell = Workcell::new(&Default::default())?;
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+/// `PlateWithHole`, `Plate` + distractor) from tier B external images of `cell`.
+pub fn run_e2_contour_suite(cell: &Cell, seed: u64) -> Result<E2SuiteReport> {
+    let cell = Workcell::nominal(cell)?;
+    let poses = cell.resolve_true_poses(cell.home_q());
     let ext_true = &cell.true_calibration().inner().external;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let mut rng = DeterministicRng::new(seed);
@@ -275,16 +276,13 @@ pub fn run_e2_contour_suite(seed: u64) -> Result<E2SuiteReport> {
 /// `opts.frame_sink` receives every eye-in-hand image fed to the tracker (no effect on
 /// behaviour or results). Reached through `run_scenario`.
 pub(crate) fn run_image_scenario(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     opts: RunOptions<'_>,
 ) -> Result<ExperimentLog> {
     let frame_sink = opts.frame_sink;
     let run_clock = WallClock::start();
-    let cell = Workcell::new_with_calibration(
-        &cfg.calibration_mismatch,
-        &cfg.laser_mismatch,
-        &cfg.stereo_mismatch,
-    )?;
+    let cell = scenario_workcell(cell, cfg)?;
     let mut rng = DeterministicRng::new(cfg.seed);
     let (mode, q0) = ImageMode::new(cfg, &cell, &mut rng)?;
     run_loop(
@@ -351,7 +349,7 @@ fn acquire_path(
     rng: &mut DeterministicRng,
 ) -> Result<PathAcquisition> {
     let ext_true = &cell.true_calibration().inner().external;
-    let true_poses_init = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let true_poses_init = cell.resolve_true_poses(cell.home_q());
     let table_z_m = cell.table_centre_world_m()[2];
     let ext_render_cfg = external_render_config(cfg);
     let ext_img = render_planar_image(
@@ -672,7 +670,7 @@ impl ImageMode {
     ) -> Result<(Self, Vec<f64>)> {
         let part_plane = cfg.table_se3_part_plane();
         let caches = ImageCaches::build(cfg, cell)?;
-        let true_poses_init = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let true_poses_init = cell.resolve_true_poses(cell.home_q());
         let initial_world_se3_obj =
             true_poses_init.world_se3_table * part_plane * cfg.initial_object_pose.to_isometry();
         let scene_shape = scene_shape_for_config(cfg);
@@ -703,7 +701,7 @@ impl ImageMode {
             cell,
             &start_cam_pose,
             &assumed.inner().eye_in_hand.parent_se3_camera,
-            &DEFAULT_INITIAL_Q,
+            cell.home_q(),
             "IK failed for start contour pose",
         )?;
 
@@ -1466,7 +1464,7 @@ impl LoopMode for ImageMode {
         fail_on(self.false_alarm, &mut summary);
 
         if cfg.id == crate::ScenarioId::E2UnknownContourSuite {
-            let suite = run_e2_contour_suite(cfg.seed)?;
+            let suite = run_e2_contour_suite(k.cell.cell(), cfg.seed)?;
             if !suite.success {
                 summary.success = false;
                 summary

@@ -119,7 +119,12 @@ fn e5_renders_the_requested_image_noise() {
     cfg.render_occlusion_window = Some((0.0, 1.0));
     cfg.render.noise_std_dn = 6.0;
     let mut frames: Vec<CapturedEihFrame> = Vec::new();
-    run_laser_scenario_with(&cfg, RunOptions::with_frame_sink(&mut frames)).unwrap();
+    run_laser_scenario_with(
+        vg_sim::Cell::built_in(),
+        &cfg,
+        RunOptions::with_frame_sink(&mut frames),
+    )
+    .unwrap();
     let std = grey_std(&frames[0].image);
     assert!((std - 6.0).abs() < 0.2, "asked for 6 DN, rendered {std:.2}");
 
@@ -595,7 +600,7 @@ fn e5_run_is_the_same_with_its_surface_written_out() {
     let mut preset = ScenarioConfig::preset(ScenarioId::E5LapJointLaser);
     preset.duration_s = 0.4;
     assert!(preset.surface_3d.is_none());
-    let mut written_out = with_editable_fields(preset.clone()).unwrap();
+    let mut written_out = with_editable_fields(vg_sim::Cell::built_in(), preset.clone()).unwrap();
     assert!(written_out.surface_3d.is_some());
 
     let expected = simulated_result(&preset);
@@ -619,7 +624,7 @@ fn e5_run_is_the_same_with_its_surface_written_out() {
 fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
     let cfg = ScenarioConfig::preset(ScenarioId::E5CrossSensorCalibWatchdog);
     assert_eq!(cfg.gate.min_watchdog_evaluated_frac, Some(1.0));
-    let cell = Workcell::new(&Default::default()).unwrap();
+    let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let ext = &cell.true_calibration().inner().external;
     let camera = CalibrationBridge::to_calib_camera(&ext.params).unwrap();
     let surface = surface_for_scenario(&cfg, cell.table_centre_world_m());
@@ -649,7 +654,7 @@ fn the_overhead_camera_of_the_watchdog_preset_sees_the_whole_panel() {
 /// A watchdog that never sees the stripe does not stop the robot, but the log and the gate say so.
 #[test]
 fn a_watchdog_that_never_sees_the_stripe_is_reported() {
-    let table = Workcell::new(&Default::default())
+    let table = Workcell::nominal(vg_sim::Cell::built_in())
         .unwrap()
         .table_centre_world_m();
     let mut cfg = ScenarioConfig::preset(ScenarioId::E5TiltedPlaneLaser);

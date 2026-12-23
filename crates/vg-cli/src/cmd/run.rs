@@ -102,7 +102,11 @@ pub fn run(args: RunArgs) -> Result<()> {
         print_pose_reach(&outcome.report);
         outcome.log
     } else {
-        let log = run_scenario_with(&cfg, RunOptions::default().with_workpieces(&workpieces))?;
+        let log = run_scenario_with(
+            vg_sim::Cell::built_in(),
+            &cfg,
+            RunOptions::default().with_workpieces(&workpieces),
+        )?;
         print_summary(&log);
         log
     };

@@ -8,8 +8,7 @@ use super::{CameraUncertainty, Cell, Checked};
 /// Refuse a cell that lacks something the simulator needs, or that states a value which the
 /// simulator would not use.
 pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
-    let (spec, built_in) = (cell.spec(), Cell::built_in());
-    let bench = built_in.spec();
+    let (spec, bench) = (cell.spec(), Cell::built_in().spec());
     let mut issues = Issues::default();
 
     for (path, there) in [
@@ -44,16 +43,6 @@ pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
         );
     }
 
-    // The robot decides its home pose, arm and pedestal, so another one is a single reason.
-    let robot_known = cell.robot().id() == built_in.robot().id()
-        && cell.robot().links() == built_in.robot().links();
-    let message = format!(
-        "the simulator runs only the robot `{}` so far; another robot is valid in the file and \
-         follows later",
-        built_in.robot().id()
-    );
-    issues.require(robot_known, "scene.robots[0]", message);
-
     let mut unread = |same: bool, path: &str, value: String| {
         let message = format!(
             "must be {value}: the simulator does not read this field yet and uses the value of the \
@@ -61,29 +50,6 @@ pub(super) fn check_supported(cell: &Cell) -> Checked<()> {
         );
         issues.require(same, path, message);
     };
-    let (robot, bench_robot) = (&spec.scene.robots[0], &bench.scene.robots[0]);
-    if robot_known {
-        unread(
-            robot.id == bench_robot.id,
-            "scene.robots[0].id",
-            format!("`{}`", bench_robot.id),
-        );
-        unread(
-            robot.initial_q == bench_robot.initial_q,
-            "scene.robots[0].initial_q",
-            format!("{:?}", bench_robot.initial_q.as_deref().unwrap_or_default()),
-        );
-        unread(
-            spec.arm_capsules == bench.arm_capsules,
-            "arm_capsules",
-            "the list of the built-in cell".to_owned(),
-        );
-        unread(
-            spec.pedestal_size_m == bench.pedestal_size_m,
-            "pedestal_size_m",
-            format!("{:?}", bench.pedestal_size_m),
-        );
-    }
     if let (Some(Some(external)), Some(Some(known))) =
         (u.external_camera, bench.uncertainty.external_camera)
     {

@@ -11,6 +11,7 @@
 //!
 //! [ADR 0018]: ../../../docs/dev/adr/0018-static-camera-guidance-and-predicted-occlusion.md
 
+use anyhow::{Result, ensure};
 use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Translation3, UnitQuaternion, Vector3};
 use serde::{Deserialize, Serialize};
 use vg_core::{
@@ -160,7 +161,8 @@ pub struct StaticCameraSpec {
     pub ext_mismatch_mm: [f64; 3],
     /// ... and this rotation vector in its own frame (deg).
     pub ext_mismatch_deg: [f64; 3],
-    /// Parked start joints (rad); empty = [`G8_PARKED_Q`].
+    /// Start joints (rad); empty: the cell's home pose with the first joint turned by
+    /// [`PARKED_TURN_RAD`].
     pub start_q: Vec<f64>,
     /// Occluder prediction and masking.
     pub mask: OcclusionMaskSpec,
@@ -175,16 +177,10 @@ pub struct StaticCameraSpec {
     pub gates: StaticGates,
 }
 
-/// Parked joints of the G8 presets: the default posture turned 1.1 rad about the base, the
-/// tool 0.39 m above the table and clear of the static camera's view of the part.
-pub const G8_PARKED_Q: [f64; 6] = [
-    1.1,
-    -std::f64::consts::FRAC_PI_2,
-    std::f64::consts::FRAC_PI_2,
-    -std::f64::consts::FRAC_PI_2,
-    -std::f64::consts::FRAC_PI_2,
-    0.0,
-];
+/// How far the first joint is turned from the home pose while the robot is parked (rad). In the
+/// built-in cell the tool is then 0.39 m above the table and does not hide the part from the
+/// static camera.
+pub const PARKED_TURN_RAD: f64 = 1.1;
 
 impl Default for StaticCameraSpec {
     fn default() -> Self {
@@ -270,13 +266,21 @@ impl StaticCameraSpec {
     }
 
     /// Parked start joints.
-    #[must_use]
-    pub fn start_joints(&self) -> Vec<f64> {
+    ///
+    /// # Errors
+    /// `start_q` has another number of joints than the robot of `cell`.
+    pub fn start_joints(&self, cell: &Workcell) -> Result<Vec<f64>> {
         if self.start_q.is_empty() {
-            G8_PARKED_Q.to_vec()
-        } else {
-            self.start_q.clone()
+            let mut q = cell.home_q().to_vec();
+            q[0] += PARKED_TURN_RAD;
+            return Ok(q);
         }
+        let (given, dof) = (self.start_q.len(), cell.robot().dof());
+        ensure!(
+            given == dof,
+            "object_follow.static_camera.start_q has {given} joints, but the robot has {dof}"
+        );
+        Ok(self.start_q.clone())
     }
 
     /// Bounds check (messages for `ScenarioConfig::validate`).
@@ -333,10 +337,6 @@ impl StaticCameraSpec {
             self.ext_mismatch_mm.iter().all(|v| v.abs() <= 50.0)
                 && self.ext_mismatch_deg.iter().all(|v| v.abs() <= 5.0),
             "ext_mismatch within ±50 mm / ±5 deg",
-        );
-        check(
-            self.start_q.is_empty() || self.start_q.len() == 6,
-            "start_q needs 6 joints or none",
         );
         check(
             self.start_q
@@ -823,6 +823,8 @@ impl StaticGuideReport {
 
 #[cfg(test)]
 mod tests {
+    use vg_sim::{Cell, CellDeviations};
+
     use super::*;
 
     #[test]
@@ -893,13 +895,14 @@ mod tests {
             let mut s = spec.clone();
             s.ext_mismatch_mm = [0; 3].map(|_| rng.normal(0.0, s.ext_sigma_mm));
             s.ext_mismatch_deg = [0; 3].map(|_| rng.normal(0.0, s.ext_sigma_deg));
-            let cell = Workcell::new_with_external(
-                &s.calibration_mismatch(&CalibrationMismatch::default()),
-                &vg_sim::LaserCalibrationMismatch::default(),
-                &vg_sim::StereoCalibrationMismatch::default(),
-                Some(&s.external_override()),
-            )
-            .unwrap();
+            let cell = Cell::built_in()
+                .with_external_camera(&s.external_override())
+                .unwrap();
+            let deviations = CellDeviations {
+                cameras: s.calibration_mismatch(&CalibrationMismatch::default()),
+                ..CellDeviations::default()
+            };
+            let cell = Workcell::from_cell(&cell, &deviations).unwrap();
             let a = cell
                 .assumed_calibration()
                 .inner()
@@ -944,13 +947,10 @@ mod tests {
         use nalgebra::{Const, Dyn};
         use vg_core::{CalibrationCovariance, Jacobian, Observer, Source, pose_effect};
         let spec = StaticCameraSpec::default();
-        let cell = Workcell::new_with_external(
-            &CalibrationMismatch::default(),
-            &vg_sim::LaserCalibrationMismatch::default(),
-            &vg_sim::StereoCalibrationMismatch::default(),
-            Some(&spec.external_override()),
-        )
-        .unwrap();
+        let cell = Cell::built_in()
+            .with_external_camera(&spec.external_override())
+            .unwrap();
+        let cell = Workcell::nominal(&cell).unwrap();
         let mut set = cell.assumed_calibration().inner().clone();
         let camera = set.external.parent_se3_camera;
         let object = set.world_se3_table * Point3::from(spec.aim_mm.map(|v| v * 1e-3));

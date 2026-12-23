@@ -12,9 +12,10 @@ use vg_core::{
     CalibrationBridge, ControllerStatus, DeterministicRng, ExperimentLog, LocalEdgeObservation,
     PointSetObservation, RobotCommand, StepRecord, TaskError,
 };
-use vg_sim::workcell::{DEFAULT_INITIAL_Q, ResolvedCellPoses};
+use vg_sim::workcell::ResolvedCellPoses;
 use vg_sim::{
-    Workcell, observe_local_edge_mode_a, observe_point_set_mode_a, project_target_points_with_calib,
+    Cell, Workcell, observe_local_edge_mode_a, observe_point_set_mode_a,
+    project_target_points_with_calib,
 };
 
 use crate::frame_sink::{EihFrameSink, RunOptions, StepSink};
@@ -26,6 +27,7 @@ use crate::sim_loop::{
     Capture, LoopKernel, LoopMode, ObsChannel, StepCtx, StepExtras, run_loop, solve_camera_ik,
 };
 use crate::wall_clock::WallClock;
+use crate::workcell::scenario_workcell;
 use vg_core::Pose2D;
 use vg_sim::Surface3D;
 
@@ -63,7 +65,7 @@ fn solve_initial_q(cell: &Workcell, desired_world_se3_cam: &Isometry3<f64>) -> R
             .inner()
             .eye_in_hand
             .parent_se3_camera,
-        &DEFAULT_INITIAL_Q,
+        cell.home_q(),
         "failed to solve initial IK pose for scenario",
     )
 }
@@ -77,21 +79,21 @@ pub struct InitialSceneState {
     pub world_se3_object: Isometry3<f64>,
     /// Active 3D surface when `cfg.id.is_e5_laser()`.
     pub surface_3d: Option<Surface3D>,
-    /// Non-fatal warning if the start pose IK fell back to `DEFAULT_INITIAL_Q`.
+    /// Non-fatal warning if the start pose IK fell back to the cell's home pose.
     pub ik_warning: Option<String>,
 }
 
 /// Construct the canonical preset config for `id`, populating editable geometry fields
 /// such as `surface_3d` (E5 laser) so UI editors and CLI exports expose all tunable fields.
-pub fn editable_preset(id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
-    with_editable_fields(ScenarioConfig::preset(id))
+pub fn editable_preset(cell: &Cell, id: crate::scenarios::ScenarioId) -> Result<ScenarioConfig> {
+    with_editable_fields(cell, ScenarioConfig::preset(id))
 }
 
 /// `cfg` with the geometry its runner would otherwise choose written out: `surface_3d` of an
-/// E5 laser scenario that names none. The run is the same with and without it.
-pub fn with_editable_fields(mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
+/// E5 laser scenario that names none. The run in `cell` is the same with and without it.
+pub fn with_editable_fields(cell: &Cell, mut cfg: ScenarioConfig) -> Result<ScenarioConfig> {
     if cfg.id.is_e5_laser() && cfg.surface_3d.is_none() {
-        let cell = Workcell::new_with_laser(&cfg.calibration_mismatch, &cfg.laser_mismatch)?;
+        let cell = scenario_workcell(cell, &cfg)?;
         cfg.surface_3d = Some(surface_for_scenario(&cfg, cell.table_centre_world_m()));
     }
     Ok(cfg)
@@ -121,12 +123,12 @@ pub fn resolve_initial_scene(
             desired_cam_start * assumed_cal.eye_in_hand.parent_se3_camera.inverse();
         let q0 = match cell
             .robot()
-            .ik(&base_se3_tool0, &DEFAULT_INITIAL_Q, &IkOptions::default())
+            .ik(&base_se3_tool0, cell.home_q(), &IkOptions::default())
         {
             Ok(sol) => sol.q,
             Err(err) => {
                 ik_warning = Some(format!("Start pose IK fell back to home: {err}"));
-                DEFAULT_INITIAL_Q.to_vec()
+                cell.home_q().to_vec()
             }
         };
         let world_se3_object =
@@ -150,7 +152,7 @@ pub fn resolve_initial_scene(
                 ik_warning: None,
             },
             Err(err) => InitialSceneState {
-                q0: DEFAULT_INITIAL_Q.to_vec(),
+                q0: cell.home_q().to_vec(),
                 world_se3_object,
                 surface_3d: None,
                 ik_warning: Some(format!("Start pose IK fell back to home: {err}")),
@@ -177,7 +179,7 @@ pub fn resolve_initial_scene(
                 }
             }
             Err(err) => InitialSceneState {
-                q0: DEFAULT_INITIAL_Q.to_vec(),
+                q0: cell.home_q().to_vec(),
                 world_se3_object: true_cal.world_se3_table
                     * part_plane
                     * cfg.initial_object_pose.to_isometry(),
@@ -212,7 +214,7 @@ pub fn resolve_initial_scene(
         Ok(q) => q,
         Err(err) => {
             ik_warning = Some(format!("Start pose IK fell back to home: {err}"));
-            DEFAULT_INITIAL_Q.to_vec()
+            cell.home_q().to_vec()
         }
     };
     InitialSceneState {
@@ -254,30 +256,36 @@ pub fn runner_kind(cfg: &ScenarioConfig) -> RunnerKind {
     }
 }
 
-/// Run a deterministic simulation from `cfg` and return a complete [`ExperimentLog`].
+/// Run a deterministic simulation from `cfg` in the built-in cell and return a complete
+/// [`ExperimentLog`].
 pub fn run_scenario(cfg: &ScenarioConfig) -> Result<ExperimentLog> {
-    run_scenario_with(cfg, RunOptions::default())
+    run_scenario_with(Cell::built_in(), cfg, RunOptions::default())
 }
 
-/// Same as [`run_scenario`] with [`RunOptions`] (e.g. a passive frame sink).
-pub fn run_scenario_with(cfg: &ScenarioConfig, opts: RunOptions<'_>) -> Result<ExperimentLog> {
+/// Same as [`run_scenario`] in `cell` and with [`RunOptions`] (e.g. a passive frame sink).
+pub fn run_scenario_with(
+    cell: &Cell,
+    cfg: &ScenarioConfig,
+    opts: RunOptions<'_>,
+) -> Result<ExperimentLog> {
     match runner_kind(cfg) {
-        RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cfg, opts)?.log),
-        RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cfg, opts)?.log),
+        RunnerKind::Laser => Ok(crate::laser_runner::run_laser_scenario_with(cell, cfg, opts)?.log),
+        RunnerKind::PoseReach => Ok(crate::pose_reach::run_pose_reach_with(cell, cfg, opts)?.log),
         RunnerKind::ObjectFollow => {
-            Ok(crate::object_follow::run_object_follow_with(cfg, opts)?.log)
+            Ok(crate::object_follow::run_object_follow_with(cell, cfg, opts)?.log)
         }
-        RunnerKind::Image => crate::image_runner::run_image_scenario(cfg, opts),
-        RunnerKind::Analytical => run_analytical_scenario(cfg, opts.step_sink),
+        RunnerKind::Image => crate::image_runner::run_image_scenario(cell, cfg, opts),
+        RunnerKind::Analytical => run_analytical_scenario(cell, cfg, opts.step_sink),
     }
 }
 
 fn run_analytical_scenario(
+    cell: &Cell,
     cfg: &ScenarioConfig,
     step_sink: Option<&mut dyn StepSink>,
 ) -> Result<ExperimentLog> {
     let run_clock = WallClock::start();
-    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let cell = scenario_workcell(cell, cfg)?;
     let rng = DeterministicRng::new(cfg.seed);
     let (mode, q0) = AnalyticalMode::new(cfg, &cell)?;
     run_loop(
@@ -601,7 +609,7 @@ impl LoopMode for AnalyticalMode {
     }
 }
 
-/// Run a parameter sweep over observation delay (ms) on `base_cfg`.
+/// Run a parameter sweep over observation delay (ms) on `base_cfg` in the built-in cell.
 pub fn run_sweep(base_cfg: &ScenarioConfig, delays_ms: &[f64]) -> Result<Vec<SweepPoint>> {
     let mut points = Vec::with_capacity(delays_ms.len());
     for &delay_ms in delays_ms {

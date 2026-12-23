@@ -22,8 +22,7 @@ use vg_core::{
     ObservationEnvelope, ObservationSummary, ObservationTimings, TaskError,
 };
 use vg_perception::{LocalTrackerConfig, track_local_edge};
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
-use vg_sim::{PlanarShape, RayCache, Workcell, render_planar_image};
+use vg_sim::{Cell, PlanarShape, RayCache, render_planar_image};
 use vision_metrology::{Image, Point2f, curve::Curve};
 
 use crate::image_runner::{scene_shape_for_config, scene_shape_for_preset};
@@ -262,7 +261,7 @@ pub fn save_gray_png(path: &Path, img: &Image<u8>) -> Result<()> {
 ///
 /// Replay is open-loop with respect to the robot: commands are computed and logged but cannot
 /// change the recorded frames.
-pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
+pub fn run_replay_dataset(cell: &Cell, manifest_path: &Path) -> Result<ExperimentLog> {
     let run_start = Instant::now();
     let raw = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read manifest {}", manifest_path.display()))?;
@@ -273,8 +272,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
 
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
     let assumed = AssumedCalibration::new(manifest.assumed_calibration.clone());
-    let cell_for_robot = Workcell::new(&Default::default())?;
-    let robot = cell_for_robot.robot();
+    let robot = cell.robot();
     let mut ctrl = ContourFollowerController::new(manifest.contour_control);
 
     let prior_pts: Vec<Point2f> = manifest
@@ -313,7 +311,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
         let q = if frame.q_at_capture.len() == robot.dof() {
             frame.q_at_capture.clone()
         } else {
-            DEFAULT_INITIAL_Q.to_vec()
+            cell.home_q().to_vec()
         };
 
         let obs_env = ObservationEnvelope {
@@ -471,6 +469,7 @@ pub fn run_replay_dataset(manifest_path: &Path) -> Result<ExperimentLog> {
 /// The frames come from the tier B rasteriser, so the manifest is always tagged
 /// [`FidelityTier::SyntheticImage`]; this function cannot label synthetic frames as real.
 pub fn write_synthetic_replay_dataset(
+    cell: &Cell,
     out_dir: &Path,
     cfg: &ScenarioConfig,
     max_frames: usize,
@@ -478,8 +477,8 @@ pub fn write_synthetic_replay_dataset(
     let frames_dir = out_dir.join("frames");
     std::fs::create_dir_all(&frames_dir)?;
 
-    let log = crate::run_scenario(cfg)?;
-    let cell = Workcell::new(&cfg.calibration_mismatch)?;
+    let log = crate::run_scenario_with(cell, cfg, crate::RunOptions::default())?;
+    let cell = crate::scenario_workcell(cell, cfg)?;
     let eih = &cell.true_calibration().inner().eye_in_hand;
     let eih_cache = RayCache::build(&eih.params, eih.resolution)?;
     let scene_shape = scene_shape_for_config(cfg);
@@ -578,6 +577,8 @@ pub fn write_synthetic_replay_dataset(
 
 #[cfg(test)]
 mod tests {
+    use vg_sim::Workcell;
+
     use super::*;
 
     #[test]
@@ -586,10 +587,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join("frames")).unwrap();
 
-        let cell = Workcell::new(&Default::default()).unwrap();
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
         let eih = &cell.true_calibration().inner().eye_in_hand;
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let poses = cell.resolve_true_poses(cell.home_q());
         let obj_pose = cell.true_calibration().inner().world_se3_table;
         let shape = scene_shape_for_preset(ShapePreset::StraightEdge);
         let mut rng = DeterministicRng::new(9);
@@ -604,7 +605,7 @@ mod tests {
         );
         save_gray_png(&tmp.join("frames/f0.png"), &img).unwrap();
 
-        let assumed_cam = cell.assumed_world_se3_cam_eih(&DEFAULT_INITIAL_Q);
+        let assumed_cam = cell.assumed_world_se3_cam_eih(cell.home_q());
         let manifest = ReplayDatasetManifest {
             schema_version: 1,
             dataset_id: "unlabelled_test".to_owned(),
@@ -622,7 +623,7 @@ mod tests {
                 arrival_time_s: 0.01,
                 image_path: "frames/f0.png".to_owned(),
                 assumed_world_se3_camera: assumed_cam,
-                q_at_capture: DEFAULT_INITIAL_Q.to_vec(),
+                q_at_capture: cell.home_q().to_vec(),
                 optional_true_world_se3_object: None,
                 optional_true_world_se3_camera: None,
                 optional_true_world_se3_tcp: None,
@@ -631,7 +632,7 @@ mod tests {
         let mpath = tmp.join("manifest.json");
         std::fs::write(&mpath, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
 
-        let log = run_replay_dataset(&mpath).unwrap();
+        let log = run_replay_dataset(Cell::built_in(), &mpath).unwrap();
         let _ = std::fs::remove_dir_all(&tmp);
         let st = &log.steps[0];
         assert!(!st.has_ground_truth_poses);

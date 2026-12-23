@@ -842,14 +842,13 @@ pub(crate) fn run_loop<M: LoopMode>(
 #[cfg(test)]
 mod tests {
     use vg_core::{RobotError, RobotUncertainty};
-    use vg_sim::CalibrationMismatch;
 
     use super::*;
 
     /// One simulated joint error is given and the other five joints have none.
     #[test]
     fn a_run_refuses_a_joint_error_that_the_cell_states_as_zero() {
-        let cell = Workcell::new(&CalibrationMismatch::default()).unwrap();
+        let cell = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
         let mut assumed = cell.assumed_calibration().inner().clone();
         let limits = ActuatorLimits {
             joint_bias_rad: vec![1e-3],
@@ -904,10 +903,7 @@ mod tests {
 #[cfg(test)]
 mod deviation_tests {
     use nalgebra::Point3;
-    use vg_sim::{
-        CalibrationMismatch, Cell, CellDeviations, LaserCalibrationMismatch,
-        StereoCalibrationMismatch,
-    };
+    use vg_sim::{CalibrationMismatch, Cell, LaserCalibrationMismatch, StereoCalibrationMismatch};
 
     use super::*;
     use crate::scenarios::ScenarioId;
@@ -940,16 +936,9 @@ mod deviation_tests {
         cfg.timing.clock_drift_ppm = 50.0;
 
         let file = Cell::built_in();
-        let build = |cfg: &ScenarioConfig| {
-            let deviations = CellDeviations {
-                cameras: cfg.calibration_mismatch,
-                laser: cfg.laser_mismatch,
-                stereo: cfg.stereo_mismatch,
-            };
-            Workcell::from_cell(file, &deviations).unwrap()
-        };
+        let build = |cfg: &ScenarioConfig| crate::scenario_workcell(file, cfg).unwrap();
         let (cell, cell_nominal) = (build(&cfg), build(&nominal));
-        let q0 = vg_sim::workcell::DEFAULT_INITIAL_Q.to_vec();
+        let q0 = file.home_q().to_vec();
         let kernel = |cfg, cell| {
             LoopKernel::new(
                 cfg,

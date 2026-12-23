@@ -11,7 +11,7 @@ use vg_core::{ExperimentLog, OverlaySnapshot2D, StereoRigMode, WorkpieceLibrary}
 use vg_eval::{
     CapturedEihFrame, ObjectFollowReport, PoseReachReport, RunOptions, ScenarioConfig,
     ScenarioEvent, ScenarioId, StepSink, extract_external_overlay_for_run, install_root,
-    object_follow_workcell, run_object_follow_with, run_pose_reach_with, run_scenario_with,
+    run_object_follow_with, run_pose_reach_with, run_scenario_with, scenario_workcell,
     scene_shape_for_config, surface_for_scenario,
 };
 use vg_sim::{PlanarShape, RayCache, SceneShapeSpec, Surface3D, Workcell};
@@ -408,16 +408,8 @@ pub(crate) fn build_cached_run_with_report(
     reports: RunReports,
     workpieces: Arc<WorkpieceLibrary>,
 ) -> anyhow::Result<CachedRun> {
-    // Object following scales the wrist camera: draw and re-render with the run's cell.
-    let cell = if cfg.object_follow.is_some() {
-        object_follow_workcell(&cfg)?
-    } else {
-        Workcell::new_with_calibration(
-            &cfg.calibration_mismatch,
-            &cfg.laser_mismatch,
-            &cfg.stereo_mismatch,
-        )?
-    };
+    // Draw and re-render with the workcell of the run.
+    let cell = scenario_workcell(vg_sim::Cell::built_in(), &cfg)?;
     let true_cal = cell.true_calibration().inner();
     let eih = &true_cal.eye_in_hand;
     let ext = &true_cal.external;
@@ -464,7 +456,7 @@ pub(crate) fn build_cached_run_with_report(
         && cfg.pose_reach.is_none()
         && cfg.object_follow.is_none()
     {
-        extract_external_overlay_for_run(&cfg).ok()
+        extract_external_overlay_for_run(vg_sim::Cell::built_in(), &cfg).ok()
     } else {
         None
     };
@@ -529,15 +521,17 @@ pub(crate) fn run_and_cache(
         opts = opts.and_step_sink(sink);
     }
     let log = if cfg.pose_reach.is_some() {
-        let outcome = run_pose_reach_with(&cfg, opts).map_err(RunFailure::from_run)?;
+        let outcome = run_pose_reach_with(vg_sim::Cell::built_in(), &cfg, opts)
+            .map_err(RunFailure::from_run)?;
         reports.pose_reach = Some(outcome.report);
         outcome.log
     } else if cfg.object_follow.is_some() {
-        let outcome = run_object_follow_with(&cfg, opts).map_err(RunFailure::from_run)?;
+        let outcome = run_object_follow_with(vg_sim::Cell::built_in(), &cfg, opts)
+            .map_err(RunFailure::from_run)?;
         reports.object_follow = Some(outcome.report);
         outcome.log
     } else {
-        run_scenario_with(&cfg, opts).map_err(RunFailure::from_run)?
+        run_scenario_with(vg_sim::Cell::built_in(), &cfg, opts).map_err(RunFailure::from_run)?
     };
     let cached = Arc::new(
         build_cached_run_with_report(cfg, log, eih_frames, reports, workpieces)

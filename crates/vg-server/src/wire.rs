@@ -116,9 +116,10 @@ pub struct RunResponse {
     pub ext_border_rays_z1: Vec<f32>,
     /// Sampled ground-truth outer contour in object frame (mm) for 3D visualization.
     pub true_contour_obj_mm: Vec<[f32; 2]>,
-    /// Per-step UR5e kinematic joint positions `[[x, y, z]; 8]` in world metres.
+    /// Per-step origins `[x, y, z]` of the robot's links with a mesh and of its tool link, in
+    /// world metres.
     pub link_keyframes: Vec<Vec<[f32; 3]>>,
-    /// Per-step world pose of every UR5e link, for drawing the robot from its link meshes.
+    /// Per-step world pose of every robot link, for drawing the robot from its link meshes.
     pub link_frames: LinkFrames,
     /// Sim steps between eye-in-hand camera captures fed to the tracker
     /// (1 when the run has no image capture cadence, e.g. analytical or open-loop runs).
@@ -555,7 +556,7 @@ pub struct PreviewSceneResponse {
     pub eih_border_rays_z1: Vec<f32>,
     /// 4 corner rays `[dx/dz, dy/dz, 1.0]` for external camera frustum.
     pub ext_border_rays_z1: Vec<f32>,
-    /// Single-step UR5e link frames at `t = 0`.
+    /// Single-step link frames of the robot at `t = 0`.
     pub link_frames: LinkFrames,
     /// True object frame in world at `t = 0`.
     pub true_world_se3_object: Isometry3<f64>,

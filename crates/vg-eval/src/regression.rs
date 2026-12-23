@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use vg_sim::Cell;
+
 use crate::golden::{PlatformHashes, ScenarioRun};
 use crate::pose_reach::{LawVariant, run_pose_reach_monte_carlo};
 use crate::runner::UPSTREAM_PINS;
@@ -189,7 +191,7 @@ fn insert_opt(m: &mut BTreeMap<String, f64>, key: &str, v: Option<f64>) {
 /// Metrics of one preset run and its golden log hash.
 fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<(RegressionCase, String)> {
     let cfg = ScenarioConfig::preset(id);
-    let run = ScenarioRun::run(&cfg)?;
+    let run = ScenarioRun::run(Cell::built_in(), &cfg)?;
     let summary = &run.log().summary;
     let mut metrics = BTreeMap::new();
     let mut passed = summary.success;

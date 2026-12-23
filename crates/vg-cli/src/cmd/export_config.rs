@@ -20,7 +20,7 @@ pub struct ExportConfigArgs {
 }
 
 pub fn run(args: ExportConfigArgs) -> Result<()> {
-    let cfg = editable_preset(args.scenario)?;
+    let cfg = editable_preset(vg_sim::Cell::built_in(), args.scenario)?;
     let json = serde_json::to_string_pretty(&cfg)?;
     if let Some(path) = args.out {
         fs::write(&path, format!("{json}\n"))?;

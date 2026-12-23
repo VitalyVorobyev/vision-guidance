@@ -49,8 +49,7 @@ pub(crate) type CellTextures = Result<(Vec<u8>, Vec<u8>), String>;
 pub(crate) fn cell_texture_png(name: &str) -> Result<&'static [u8], ApiError> {
     static TEXTURES: std::sync::OnceLock<CellTextures> = std::sync::OnceLock::new();
     let textures = TEXTURES.get_or_init(|| {
-        let cell =
-            Workcell::new(&vg_sim::CalibrationMismatch::default()).map_err(|e| e.to_string())?;
+        let cell = Workcell::nominal(vg_sim::Cell::built_in()).map_err(|e| e.to_string())?;
         let ctx = cell.render_context();
         let table = ctx.table_albedo();
         let table_png =

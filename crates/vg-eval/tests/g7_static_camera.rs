@@ -36,7 +36,7 @@ struct Setup {
 fn setup() -> Setup {
     let params = default_camera_params(FOCAL_PX, RES);
     Setup {
-        wc: Workcell::new(&Default::default()).unwrap(),
+        wc: Workcell::nominal(vg_sim::Cell::built_in()).unwrap(),
         cache: RayCache::build(&params, RES).unwrap(),
         // The *assumed* static camera calibration; its `parent_se3_camera` is unused by the
         // perception entry points (the camera pose is passed separately).

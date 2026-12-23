@@ -4,7 +4,7 @@ use vg_eval::{
     scene_shape_for_config,
 };
 use vg_sim::{
-    PhotometricLightRig, RayCache, Workcell, arm_capsules_for, render_planar_image_with_occluders,
+    Cell, PhotometricLightRig, RayCache, arm_capsules_for, render_planar_image_with_occluders,
 };
 
 #[test]
@@ -36,10 +36,15 @@ fn the_rendered_arm_uses_the_true_joint_angles() {
     cfg.render.photometric.total_optical_power_w = 6.0;
     cfg.actuator.joint_bias_rad = vec![0.0, bias, -bias, 0.0, 0.0, 0.0];
     let mut frames: Vec<CapturedEihFrame> = Vec::new();
-    let log = run_scenario_with(&cfg, RunOptions::with_frame_sink(&mut frames)).unwrap();
+    let log = run_scenario_with(
+        Cell::built_in(),
+        &cfg,
+        RunOptions::with_frame_sink(&mut frames),
+    )
+    .unwrap();
     let step = &log.steps[frames[0].step_index];
 
-    let cell = Workcell::new(&cfg.calibration_mismatch).unwrap();
+    let cell = vg_eval::scenario_workcell(Cell::built_in(), &cfg).unwrap();
     let cam = &cell.true_calibration().inner().eye_in_hand;
     let cache = RayCache::build(&cam.params, cam.resolution).unwrap();
     let mean_diff = |q: &[f64]| {

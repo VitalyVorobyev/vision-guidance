@@ -20,7 +20,7 @@ fn e1_external_lsd_line_open_loop_succeeds() {
 
 #[test]
 fn e2_unknown_contour_suite_refines_subpixel_detects_holes_distractors_and_folds() {
-    let report = run_e2_contour_suite(202).unwrap();
+    let report = run_e2_contour_suite(vg_sim::Cell::built_in(), 202).unwrap();
     assert!(report.success, "E2 suite failed");
     assert_eq!(report.cases.len(), 4);
 

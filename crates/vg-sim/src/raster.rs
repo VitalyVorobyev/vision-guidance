@@ -1020,13 +1020,14 @@ pub fn render_planar_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cell::Cell;
     use crate::shapes::PlanarShape;
-    use crate::workcell::{DEFAULT_INITIAL_Q, Workcell};
+    use crate::workcell::Workcell;
 
     #[test]
     fn renders_high_contrast_kidney_image_deterministically() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
@@ -1060,8 +1061,8 @@ mod tests {
 
     #[test]
     fn texture_glare_and_motion_blur_render_deterministically() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let eih = &cell.true_calibration().inner().eye_in_hand;
         let cache = RayCache::build(&eih.params, eih.resolution).unwrap();
         let shape = SceneShapeSpec::single(PlanarShape::default_kidney());
@@ -1111,8 +1112,8 @@ mod tests {
 
     #[test]
     fn empty_distractor_styles_is_bit_identical_to_union_rendering() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
         let plate = PlanarShape::Plate {
@@ -1159,8 +1160,8 @@ mod tests {
     fn overlapping_parts_respect_z_order_and_grey_level() {
         use crate::shapes::PartRenderStyle;
 
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext = &cell.true_calibration().inner().external;
         let cache = RayCache::build(&ext.params, ext.resolution).unwrap();
 
@@ -1206,7 +1207,7 @@ mod tests {
             &cfg,
             &mut rng,
         );
-        // Primary sits centred under external camera at DEFAULT_INITIAL_Q; sample near overlap (x=+10 mm).
+        // Primary sits centred under external camera at the home pose; sample near overlap (x=+10 mm).
         let overlap_col = cache.width() / 2 + 13;
         let mid_row = cache.height() / 2;
         let px_front = img_front.data()[mid_row * cache.width() + overlap_col];
@@ -1223,8 +1224,8 @@ mod tests {
 
     #[test]
     fn elevated_tilted_part_produces_stereo_parallax_matching_3d_projection() {
-        let cell = Workcell::new(&Default::default()).unwrap();
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = Workcell::nominal(Cell::built_in()).unwrap();
+        let poses = cell.resolve_true_poses(cell.home_q());
         let stereo_eih = cell.true_calibration().inner().stereo_eih.as_ref().unwrap();
         let cache_l = RayCache::build(&stereo_eih.left.params, stereo_eih.left.resolution).unwrap();
         let cache_r =

@@ -1,5 +1,5 @@
-//! Scenario setup shared with the runner, the regression suite and the server: the workcell,
-//! the nominal model, the object's true pose, the starting joints and display re-renders of a
+//! Scenario setup shared with the runner, the regression suite and the server: the nominal
+//! model, the object's true pose, the starting joints and display re-renders of a
 //! logged frame.
 
 use std::sync::Arc;
@@ -7,7 +7,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use nalgebra::{Isometry3, Translation3, UnitQuaternion, Vector3};
 use vg_core::{DeterministicRng, ObjectModel, Pose2D, WorkpieceLibrary};
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
 use vg_sim::{
     MeshRenderConfig, ObjectMotion, RayCache, Workcell, render_mesh_scene, robot_occluders,
 };
@@ -19,33 +18,6 @@ use crate::object_scene::{
 use crate::scenarios::ScenarioConfig;
 use crate::sim_loop::solve_camera_ik;
 use crate::static_camera::StaticCameraSpec;
-
-/// The workcell an object-follow run uses: the scenario calibration with the wrist camera
-/// scaled to the spec's resolution. Viewers that re-render or draw the run's camera must use
-/// this cell, not the default one.
-///
-/// # Errors
-/// `cfg.object_follow` is unset, or the calibration or scale is invalid.
-pub fn object_follow_workcell(cfg: &ScenarioConfig) -> Result<Workcell> {
-    let spec = cfg
-        .object_follow
-        .as_ref()
-        .context("scenario has no object-follow specification")?;
-    let cell = match &spec.static_camera {
-        None => Workcell::new_with_calibration(
-            &cfg.calibration_mismatch,
-            &cfg.laser_mismatch,
-            &cfg.stereo_mismatch,
-        )?,
-        Some(sc) => Workcell::new_with_external(
-            &sc.calibration_mismatch(&cfg.calibration_mismatch),
-            &cfg.laser_mismatch,
-            &cfg.stereo_mismatch,
-            Some(&sc.external_override()),
-        )?,
-    };
-    Ok(cell.with_eye_in_hand_scale(spec.eih_scale)?)
-}
 
 /// The workpiece model of an object-follow scenario, resolved through `workpieces`.
 ///
@@ -197,7 +169,7 @@ pub(super) fn start_q_for_model(
         return survey_start_q(cfg, cell);
     }
     if let Some(sc) = &spec.static_camera {
-        return Ok(sc.start_joints());
+        return sc.start_joints(cell);
     }
     let [dx, dy, dz, roll] = spec.start_offset_mm_deg;
     let offset = Isometry3::from_parts(
@@ -216,7 +188,7 @@ pub(super) fn start_q_for_model(
         cell,
         &start_cam,
         &assumed.eye_in_hand.parent_se3_camera,
-        &DEFAULT_INITIAL_Q,
+        cell.home_q(),
         "object-follow start pose out of reach",
     )
 }

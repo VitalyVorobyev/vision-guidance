@@ -9,10 +9,8 @@ use super::*;
 use crate::disturbance::{
     CalibrationMismatch, LaserCalibrationMismatch, StereoCalibrationMismatch,
 };
-use crate::workcell::{
-    CellDeviations, DEFAULT_INITIAL_Q, ExternalCameraOverride, FLOOR_Z_WORLD_M, PEDESTAL_SIZE_M,
-    TABLE_TOP_SIZE_M, UR5E_ROBOT_ID, Workcell,
-};
+use crate::mesh_occluders::{HeldPlateSpec, OccluderSurface, robot_occluders};
+use crate::workcell::{CellDeviations, ExternalCameraOverride, Workcell};
 
 /// A joint state away from the home pose.
 const Q: [f64; 6] = [0.31, -1.42, 1.23, -1.71, -1.48, 0.27];
@@ -370,16 +368,10 @@ fn a_cell_file_survives_a_round_trip() {
     assert_eq!(serde_json::to_string(&again).unwrap(), text);
 }
 
-/// Some parts of the workspace still use these constants instead of the cell file.
+/// The renderer's own defaults are used where no cell is at hand.
 #[test]
-fn the_built_in_cell_file_agrees_with_the_remaining_constants() {
+fn the_built_in_cell_looks_like_the_defaults_of_the_renderer() {
     let spec = Cell::built_in().spec();
-    let robot = &spec.scene.robots[0];
-    assert_eq!(robot.id, UR5E_ROBOT_ID);
-    assert_eq!(robot.initial_q.as_deref().unwrap(), DEFAULT_INITIAL_Q);
-    assert_eq!(spec.table_size_m, TABLE_TOP_SIZE_M);
-    assert_eq!(spec.floor_z_m, FLOOR_Z_WORLD_M);
-    assert_eq!(spec.pedestal_size_m, PEDESTAL_SIZE_M);
     assert_eq!(spec.appearance.for_renderer(), CellAppearance::default());
 }
 
@@ -1303,14 +1295,6 @@ fn a_value_that_nothing_reads_yet_is_refused_by_name() {
     for (at, path, value) in [
         ("/uncertainty/robot", "uncertainty.robot", robot_sigma()),
         (
-            "/scene/robots/0/initial_q/0",
-            "scene.robots[0].initial_q",
-            json!(0.01),
-        ),
-        ("/arm_capsules/2/radius_m", "arm_capsules", json!(0.039)),
-        ("/arm_capsules", "arm_capsules", json!([])),
-        ("/pedestal_size_m/1", "pedestal_size_m", json!(0.26)),
-        (
             "/uncertainty/external_camera/position_sigma_mm",
             "uncertainty.external_camera.position_sigma_mm",
             json!(0.31),
@@ -1334,10 +1318,6 @@ fn a_value_that_nothing_reads_yet_is_refused_by_name() {
             "{found:?}"
         );
     }
-    let renamed = unsupported_by_the_simulator(|d| {
-        *d = serde_json::from_str(&d.to_string().replace("\"ur5e", "\"arm")).unwrap();
-    });
-    assert_eq!(renamed[0].path, "scene.robots[0].id", "{renamed:?}");
 }
 
 /// Nothing draws or reads a laser in the scene, so its values must not be accepted in silence.
@@ -1355,10 +1335,10 @@ fn a_laser_in_the_scene_is_refused_until_something_uses_it() {
     assert!(found[0].message.contains("nothing draws"), "{found:?}");
 }
 
-/// Everything else that differs with another robot follows from it, so there is one message. It
-/// does not ask for the name `ur5e`: the file is right, and the simulator is what is missing.
+/// What belongs to the robot may have any valid value: its names, its home pose, its capsules
+/// and its pedestal.
 #[test]
-fn another_robot_is_refused_with_one_message() {
+fn nothing_about_the_robot_must_be_as_in_the_built_in_cell() {
     let manifest = BUILT_IN_ROBOT_JSON.replacen("\"id\": \"ur5e\"", "\"id\": \"other\"", 1);
     assert_ne!(manifest, BUILT_IN_ROBOT_JSON);
     let manifest: RobotManifest = serde_json::from_str(&manifest).unwrap();
@@ -1369,16 +1349,9 @@ fn another_robot_is_refused_with_one_message() {
     document["pedestal_size_m"] = json!([0.3, 0.3]);
     let spec = CellSpec::from_json(&document.to_string()).unwrap();
     let cell = Cell::new("test", spec, manifest, built_in::ROBOT_URDF).unwrap();
-    let Err(SimError::UnsupportedCell(error)) =
-        Workcell::from_cell(&cell, &CellDeviations::default())
-    else {
-        panic!("not refused");
-    };
-    assert_eq!(error.issues.len(), 1, "{error}");
-    let found = &error.issues[0];
-    assert_eq!(found.path, "scene.robots[0]");
-    assert!(found.message.contains("another robot is valid"), "{found}");
-    assert!(!found.message.contains("must be"), "{found}");
+    let workcell = Workcell::nominal(&cell).unwrap();
+    assert_eq!(workcell.home_q()[0], 0.01);
+    assert!(crate::arm_capsules(&workcell, workcell.home_q()).is_empty());
 }
 
 /// No number takes the place of a `null`: the simulator says which one it needs.
@@ -1846,7 +1819,12 @@ fn a_stereo_deviation_is_applied_in_full_or_refused() {
         eih_baseline_mm: -200.0,
         ..StereoCalibrationMismatch::default()
     };
-    let error = Workcell::new_with_external(&Default::default(), &grazing, &swapped, None);
+    let deviations = CellDeviations {
+        laser: grazing,
+        stereo: swapped,
+        ..CellDeviations::default()
+    };
+    let error = Workcell::with_known_laser_mounting(bench, &deviations);
     let error = error.err().unwrap().to_string();
     assert!(error.contains("stereo_mismatch.eih_baseline_mm"), "{error}");
 }
@@ -1994,15 +1972,14 @@ fn every_value_of_the_other_cell_differs_from_the_built_in_cell() {
     let equal_by_rule = [
         "format",
         "scene.version",
-        // The robot and what nothing reads yet: another value is refused.
-        "scene.robots[0]",
-        "arm_capsules",
-        "pedestal_size_m",
+        // The robot stands at the origin of the world. Another robot has its own test.
+        "scene.robots[0].parent_se3_self",
+        "scene.robots[0].manifest",
+        // What nothing reads yet: another value is refused.
         "uncertainty.external_camera.position_sigma_mm",
         "uncertainty.external_camera.rotation_sigma_deg",
         "uncertainty.laser_plane",
         "uncertainty.robot",
-        "roles.robot",
     ];
     let list = |document: &Value| {
         let mut out = Vec::new();
@@ -2185,6 +2162,35 @@ fn every_value_of_a_cell_reaches_its_place_of_use() {
         d["uncertainty"]["assumed_exact"]
     );
     assert_eq!(assumed.robot_uncertainty, None);
+    // The arm: home pose, capsules and the tool link that a plate hangs on.
+    assert_eq!(workcell.home_q(), home);
+    let links = workcell.link_poses_world(&home);
+    let origin = |name: &Value| {
+        let link = links.iter().find(|l| name == &json!(l.name)).unwrap();
+        link.world_se3_link.translation.vector
+    };
+    let plate = HeldPlateSpec {
+        half_extents_m: [0.05, 0.04, 0.002],
+        tool0_se3_plate: Isometry3::translation(0.0, 0.01, 0.002),
+        surface: OccluderSurface::TARGET_PLATE,
+    };
+    let occluders = robot_occluders(&workcell, &home, Some(&plate));
+    let capsules = d["arm_capsules"].as_array().unwrap();
+    assert_eq!(occluders.capsules.len(), capsules.len());
+    for (used, given) in occluders.capsules.iter().zip(capsules) {
+        assert_eq!(json!(used.name), given["name"]);
+        assert_eq!(json!(used.radius_m), given["radius_m"]);
+        let (from, to) = (origin(&given["from_link"]), origin(&given["to_link"]));
+        // The capsule on the tool link ends at the flange, so it lacks one radius there.
+        let on_tool = given["from_link"] == "tool0";
+        let cut = f64::from(u8::from(on_tool)) * used.radius_m;
+        let start = from + (to - from).normalize() * cut;
+        let (a, b) = (used.a_world.coords, used.b_world.coords);
+        assert!((a - start).norm() < 1e-12, "{used:?}");
+        assert!((b - to).norm() < 1e-12, "{used:?}");
+    }
+    let held = occluders.held_box.unwrap().world_se3_box;
+    near(&held, &(tcp * plate.tool0_se3_plate), "plate");
 
     // What the renderer draws.
     let context = workcell.render_context();

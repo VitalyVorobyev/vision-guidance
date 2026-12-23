@@ -69,9 +69,15 @@ fn a_step_sink_sees_every_step_and_leaves_the_log_unchanged() {
         (ScenarioId::E0PbvsConverge, false),
     ] {
         let cfg = short(id, 0.4);
-        let plain = run_scenario_with(&cfg, RunOptions::default()).unwrap();
+        let plain =
+            run_scenario_with(vg_sim::Cell::built_in(), &cfg, RunOptions::default()).unwrap();
         let mut sink = Counter::default();
-        let live = run_scenario_with(&cfg, RunOptions::with_step_sink(&mut sink)).unwrap();
+        let live = run_scenario_with(
+            vg_sim::Cell::built_in(),
+            &cfg,
+            RunOptions::with_step_sink(&mut sink),
+        )
+        .unwrap();
         assert_eq!(canonical(&plain), canonical(&live), "{id:?}");
         assert_eq!(sink.steps, (0..live.steps.len()).collect::<Vec<_>>());
         assert_eq!(sink.images > 0, images, "{id:?}: images {}", sink.images);
@@ -112,7 +118,7 @@ fn watching_a_run_never_changes_it() {
         }),
     ];
     for (cfg, reached) in &late {
-        let log = run_scenario_with(cfg, RunOptions::default()).unwrap();
+        let log = run_scenario_with(vg_sim::Cell::built_in(), cfg, RunOptions::default()).unwrap();
         assert!(log.steps.iter().any(reached), "{:?} too short", cfg.id);
         cases.push(cfg.clone());
     }
@@ -133,17 +139,27 @@ fn watching_a_run_never_changes_it() {
     }
     let mut changed = Vec::new();
     for cfg in &cases {
-        let plain = canonical(&run_scenario_with(cfg, RunOptions::default()).unwrap());
+        let plain = canonical(
+            &run_scenario_with(vg_sim::Cell::built_in(), cfg, RunOptions::default()).unwrap(),
+        );
         let mut frames: Vec<CapturedEihFrame> = Vec::new();
         let mut steps = Counter::default();
         let runs = [
             (
                 "frame sink",
-                run_scenario_with(cfg, RunOptions::with_frame_sink(&mut frames)),
+                run_scenario_with(
+                    vg_sim::Cell::built_in(),
+                    cfg,
+                    RunOptions::with_frame_sink(&mut frames),
+                ),
             ),
             (
                 "step sink",
-                run_scenario_with(cfg, RunOptions::with_step_sink(&mut steps)),
+                run_scenario_with(
+                    vg_sim::Cell::built_in(),
+                    cfg,
+                    RunOptions::with_step_sink(&mut steps),
+                ),
             ),
         ];
         for (sink, log) in runs {
@@ -163,7 +179,12 @@ fn breaking_from_the_sink_cancels_the_run() {
             cancel_at: Some(3),
             ..Counter::default()
         };
-        let err = run_scenario_with(&cfg, RunOptions::with_step_sink(&mut sink)).unwrap_err();
+        let err = run_scenario_with(
+            vg_sim::Cell::built_in(),
+            &cfg,
+            RunOptions::with_step_sink(&mut sink),
+        )
+        .unwrap_err();
         assert!(err.downcast_ref::<RunCancelled>().is_some(), "{err}");
         assert_eq!(sink.steps, vec![0, 1, 2, 3], "no step after the break");
     }

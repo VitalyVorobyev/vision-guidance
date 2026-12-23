@@ -24,7 +24,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let params = default_camera_params(1040.0, [640, 480]);
-    let wc = Workcell::new(&Default::default()).unwrap();
+    let wc = Workcell::nominal(vg_sim::Cell::built_in()).unwrap();
     let mut assumed = wc.assumed_calibration().inner().clone();
     assumed.eye_in_hand = CameraCalibration {
         params: params.clone(),

@@ -20,14 +20,14 @@ use vg_perception::{
     JsonFilePriorProvider, PerceptionError, PriorProposal, RegionPriorProvider, TaskPrompt,
     extract_contour_from_prior, extract_unknown_contour, lift_coarse_prior_only,
 };
-use vg_sim::workcell::DEFAULT_INITIAL_Q;
-use vg_sim::{PlanarShape, RayCache, RenderConfig, SceneShapeSpec, Workcell, render_planar_image};
+use vg_sim::{Cell, PlanarShape, RayCache, RenderConfig, SceneShapeSpec, render_planar_image};
 use vision_metrology::Image;
 use vision_metrology::curve::Curve;
 
 use crate::install::resolve_prior_path;
 use crate::scenarios::{ExternalPriorMode, ScenarioConfig, ScenarioId};
-use crate::{compare_logs, run_scenario};
+use crate::workcell::scenario_workcell;
+use crate::{RunOptions, compare_logs, run_scenario_with};
 
 /// Provider label emitted by [`PerturbedMaskPriorProvider`].
 pub const TRUTH_PERTURBED_SIM_PROVIDER: &str = "truth_perturbed_sim";
@@ -410,15 +410,16 @@ pub fn e2_cluttered_scene_and_render(base: &RenderConfig) -> (SceneShapeSpec, Re
 /// All prior-based rows use the simulated truth-perturbed prior; the `frozen_json_hybrid`
 /// row replays the same prior from disk and is therefore numerically identical to
 /// `hybrid_subpixel` by construction.
-pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
+pub fn run_e2_hybrid_ablation(cell: &Cell, seed: u64) -> Result<E2HybridAblationReport> {
     let base_cfg = ScenarioConfig {
         seed,
         ..ScenarioConfig::preset(ScenarioId::E2HybridTexturedAblation)
     };
 
     // 1) Textured/cluttered scene Otsu stress test (background clutter distractors + high texture).
-    let cell = Workcell::new(&base_cfg.calibration_mismatch)?;
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let run = |cfg: &ScenarioConfig| run_scenario_with(cell, cfg, RunOptions::default());
+    let cell = scenario_workcell(cell, &base_cfg)?;
+    let poses = cell.resolve_true_poses(cell.home_q());
     let ext_true = &cell.true_calibration().inner().external;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let obj_pose = base_cfg.initial_object_pose;
@@ -484,17 +485,17 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
     // 2) Full trajectory comparison: CoarseMaskOnly vs HybridSubpixelFromPrior vs FrozenJsonPrior.
     let mut coarse_cfg = base_cfg.clone();
     coarse_cfg.external_prior_mode = ExternalPriorMode::CoarseMaskOnly;
-    let coarse_log = run_scenario(&coarse_cfg)?;
+    let coarse_log = run(&coarse_cfg)?;
 
     let mut hybrid_cfg = base_cfg.clone();
     hybrid_cfg.external_prior_mode = ExternalPriorMode::HybridSubpixelFromPrior;
-    let hybrid_log = run_scenario(&hybrid_cfg)?;
+    let hybrid_log = run(&hybrid_cfg)?;
 
     let mut frozen_cfg = base_cfg;
     frozen_cfg.external_prior_mode = ExternalPriorMode::FrozenJsonPrior {
         path: "assets/priors/e2_textured_prior.json".to_owned(),
     };
-    let frozen_log = run_scenario(&frozen_cfg)?;
+    let frozen_log = run(&frozen_cfg)?;
 
     let cmp = compare_logs(&coarse_log, &hybrid_log);
     let improvement = cmp.cross_track_improvement_factor.unwrap_or(0.0);
@@ -561,13 +562,13 @@ pub fn run_e2_hybrid_ablation(seed: u64) -> Result<E2HybridAblationReport> {
 /// The files are the simulated truth-perturbed prior (see
 /// `simulate_truth_perturbed_prior`) written to disk, labelled as such. They exist to
 /// exercise the frozen-file replay path deterministically; no model produced them.
-pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
+pub fn generate_frozen_prior_assets(cell: &Cell, out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
 
     let write_for = |scenario: ScenarioId, filename: &str| -> Result<()> {
         let cfg = ScenarioConfig::preset(scenario);
-        let cell = Workcell::new(&cfg.calibration_mismatch)?;
-        let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+        let cell = scenario_workcell(cell, &cfg)?;
+        let poses = cell.resolve_true_poses(cell.home_q());
         let ext_true = &cell.true_calibration().inner().external;
         let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
         let table_se3_obj = cfg.initial_object_pose.to_isometry();
@@ -613,10 +614,11 @@ pub fn generate_frozen_prior_assets(out_dir: &Path) -> Result<()> {
 
 /// Extract the initial 640×480 external-camera overlay snapshot for Studio UI display.
 pub fn extract_external_overlay_for_run(
+    cell: &Cell,
     cfg: &ScenarioConfig,
 ) -> Result<vg_core::OverlaySnapshot2D> {
-    let cell = Workcell::new(&cfg.calibration_mismatch)?;
-    let poses = cell.resolve_true_poses(&DEFAULT_INITIAL_Q);
+    let cell = scenario_workcell(cell, cfg)?;
+    let poses = cell.resolve_true_poses(cell.home_q());
     let ext_true = &cell.true_calibration().inner().external;
     let ext_cache = RayCache::build(&ext_true.params, ext_true.resolution)?;
     let table_se3_obj = cfg.initial_object_pose.to_isometry();

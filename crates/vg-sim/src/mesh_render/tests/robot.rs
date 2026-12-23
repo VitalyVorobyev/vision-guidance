@@ -12,10 +12,9 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// The external overhead camera of the default workcell (640 × 480) and its true pose.
 fn external_camera(wc: &Workcell) -> (CameraParams, Isometry3<f64>) {
     let ext = &wc.true_calibration().inner().external;
-    let q = crate::workcell::DEFAULT_INITIAL_Q;
     (
         ext.params.clone(),
-        wc.resolve_true_poses(&q).world_se3_cam_ext,
+        wc.resolve_true_poses(wc.home_q()).world_se3_cam_ext,
     )
 }
 
@@ -117,11 +116,7 @@ pub(super) fn arm_view() -> ArmView {
                 UnitQuaternion::from_axis_angle(&Vector3::z_axis(), yaw),
             )
     };
-    let robot = robot_occluders(
-        &wc,
-        &crate::workcell::DEFAULT_INITIAL_Q,
-        Some(&held_plate()),
-    );
+    let robot = robot_occluders(&wc, wc.home_q(), Some(&held_plate()));
     ArmView {
         cache: RayCache::build(&params, [640, 480]).unwrap(),
         camera: CalibrationBridge::to_calib_camera(&params).unwrap(),
