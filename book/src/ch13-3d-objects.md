@@ -307,9 +307,9 @@ deterministic; the measured wall time is logged beside it.
 
 **The classical baseline.** With no proposals, the stage runs the chamfer search of the
 previous sections over the whole survey footprint less a 20 mm margin (about
-$\pm 149\times\pm 107$ mm), the same 4 mm grid, 97,200 hypotheses, and refines the top 12
-instead of 5, since the region holds several objects. That takes 463 to 470 ms single
-thread (modelled latency 0.485 s). It is the honest, efficient classical arm, not a
+$\pm 149\times\pm 107$ mm), the same 4 mm grid, 97,200 hypotheses, and refines more seeds than
+a search around a known station, since the region holds several objects. The modelled
+latency is 0.52 s on average. It is the honest, efficient classical arm, not a
 straw man.
 
 ### The proposal plug point
@@ -347,8 +347,8 @@ parts there are nor what they are.
 With proposals configured the stage searches **only** inside them. This is a design
 choice that keeps a proposer's failures visible, and it has a measured cost: without a
 twin in view, a simulated proposer that misses 10 % of instances finds the target in
-178 of 200 scenes against 196 for the classical search (**tier B, N = 200**, paired sign
-test $p = 0.001$), because a missed target is never searched.
+178 of 200 scenes against 197 for the classical search (**tier B, N = 200**, paired sign
+test $p < 0.001$), because a missed target is never searched.
 
 ### The failure that geometry cannot fix
 
@@ -424,7 +424,9 @@ than the comparator's one-sided 95 % upper bound (1.3 % of 200, 2.7 scenes). Twe
 tests; a Holm correction is reported and would change nothing.
 
 **Result.** Held-out, found correct of 200 (**tier B, N = 200 per condition**, the Rust
-stage on a single thread):
+stage on a single thread). The study used the detector of commit `8c5ea21`, which still
+chose between two equal parts. The present one refuses, so its classical row would show
+ambiguous scenes in place of most wrong objects; the study has not been repeated with it:
 
 | Arm | brighter twin | twins dropped | marked twin | modelled latency |
 |---|---:|---:|---:|---:|
@@ -680,8 +682,8 @@ measurements, not simulated time (the book keeps the two apart, chapter 8).
 | Render, all cores (as the presets run) | 2.98 ms | 2.95 ms | 19.2 ms |
 
 A whole 10 s preset run (300 frames, including writing the log) takes 1.93 s for the dome
-and 1.69 s for the snowflake. The classical survey-wide search takes 463 to 470 ms
-single-thread; inside proposals it takes 60 to 70 ms. The tracker is a per-frame CPU
+and 1.69 s for the snowflake. The runs model the classical
+survey-wide search with 0.52 s and the search inside proposals with 0.07 s. The tracker is a per-frame CPU
 workload (a hidden-line raster, a few hundred one-dimensional searches and a $6\times 6$
 solve per iteration) that suits the intended embedded processor's budget on paper, **but
 it has not been profiled on that device**, as chapter 12 states for everything else.
@@ -777,8 +779,8 @@ workpiece identity, mesh-derived models, model tolerance and weak yaw),
    (\mathbf{x}\times\mathbf{J}^{\top}\mathbf{n})^{\top}\delta\boldsymbol\theta$.
 2. Count the hypotheses of the cold start for a $\pm 25$ mm window, and for the
    survey footprint $\pm 149\times\pm 107$ mm. Using 4.5 ms per 1000 hypotheses, what
-   share of the 0.485 s modelled latency is search and what share refinement
-   (12 refinements at 4 ms)?
+   share of the 0.513 s modelled latency is search and what share refinement
+   (19 refinements at 4 ms)?
 3. To first order, and ignoring the floor of equation (13.3), by what factor does the mean
    NEES change if $\kappa$ is set to 1? If 4.0 was measured for the dome at $\kappa = 4$,
    what would it have been at $\kappa = 1$, and what does that say about the covariance?

@@ -228,45 +228,45 @@ A cluttered G7 scene runs **Survey → Understand → Detect → Track → Follo
 
 **Survey reach.** A straight-down wrist camera reaches about 0.60 m above the station on the UR5e (0.65 m fails IK). At 0.55 m the frame covers about 338 × 254 mm of the support plane; the 600 × 500 mm table would need about 1.08 m. The survey covers the target region and its surroundings, **not the table** (`U2` partial, `F31`).
 
-**Classical baseline (`none`).** The oriented-chamfer detector of ADR 0016 over the whole survey footprint less a 20 mm margin (about ±149 × 107 mm), the same 4 mm / 15° grid (97,200 hypotheses), the top 12 refined by the model tracker, the same dense verifier and ambiguity gap (6 misses). Measured 463–470 ms per frame single-thread (release, development Mac). Modelled latency 0.485 s (`UnderstandCost`: 4.5 ms per 1000 hypotheses + 4 ms per refined hypothesis, calibrated to these wall times).
+**Classical baseline (`none`).** The oriented-chamfer detector of ADR 0016 over the whole survey footprint less a 20 mm margin (about ±149 × 107 mm), the same 4 mm / 15° grid (97,200 hypotheses), the best seeds refined by the model tracker and the same verdict on the odds between poses. Modelled latency 0.52 s (`UnderstandCost`: 4.5 ms per 1000 hypotheses + 4 ms per refined hypothesis, calibrated on the development Mac to the detector of commit `8c5ea21`, which took 463–470 ms per frame on one thread).
 
-**Simulated proposals.** Truth-derived boxes per instance (centre noise 6 px, inflation 15 %, label = instance label, latency 0.15 s, provenance `truth_perturbed_sim` / `n/a`), searched in their central half: about 9,500 hypotheses, 5 refined, 64–65 ms, modelled latency 0.213 s. **A labelled simulated proposer is an identity oracle by construction**: these rows say what a proposer of the stated miss / confusion / noise would buy, nothing about whether any model reaches it.
+**Simulated proposals.** Truth-derived boxes per instance (centre noise 6 px, inflation 15 %, label = instance label, latency 0.15 s, provenance `truth_perturbed_sim` / `n/a`), searched in their central half: about 9,500 hypotheses, modelled latency 0.217 s. **A labelled simulated proposer is an identity oracle by construction**: these rows say what a proposer of the stated miss / confusion / noise would buy, nothing about whether any model reaches it.
 
-`vg-cli g7-scene-study --scenes 200 --threads 1` (scenes 9100–9299 of `g7_clutter_classical`, one survey frame each, every arm on the same frame; right = within 5 mm / 5° of the target modulo symmetry, the survey frame's accuracy at 0.55 m; Wilson 95 % intervals; pose error and wall time Student-t 95 % CIs; paired exact sign test on found-correct against the classical arm). Tier B, release, single thread, 2026-12-08.
+`vg-cli g7-scene-study --scenes 200 --threads 1` (scenes 9100–9299 of `g7_clutter_classical`, one survey frame each, every arm on the same frame; right = within 5 mm / 5° of the target modulo symmetry, the survey frame's accuracy at 0.55 m; Wilson 95 % intervals; pose error Student-t 95 % CIs; paired exact sign test on found-correct against the classical arm). Tier B, release, aarch64-macos, 2026-12-23. The [confirmation](#cold-start-result-of-the-confirmation) measures the classical search on 600 other scenes with the same outcome.
 
 **With the twin** (193/200 scenes have the twin inside the searched area):
 
-| Arm | Found correct (95 % CI) | Wrong object | Ambiguous | Not found | Pose error of correct, mm / ° | Wall ms | Modelled latency s | vs classical (wins/losses, p) |
-|---|---|---|---|---|---|---:|---:|---|
-| classical (no proposals) | **4/200** [0.8, 5.0] % | **53/200** [20.9, 33.0] % | 143/200 | 0 | 0.58 [0.30, 0.85] / 1.46 [1.02, 1.91] (n = 4) | 470 | 0.485 | — |
-| sim nominal | **196/200** [95.0, 99.2] % | 0 | 4 | 0 | 0.98 [0.91, 1.04] / 1.34 [1.28, 1.39] | 65 | 0.213 | 192/0, p < 10⁻⁵⁰ |
-| sim miss 10 % | 177/200 [83.3, 92.2] % | 0 | 3 | 20 | 0.94 / 1.35 | 59 | 0.206 | 174/1 |
-| sim miss 30 % | 129/200 [57.7, 70.8] % | 0 | 1 | 70 | 0.95 / 1.35 | 42 | 0.191 | 126/1 |
-| sim confusion 10 % | 174/200 [81.6, 91.0] % | 0 | 6 | 20 | 0.97 / 1.34 | 59 | 0.207 | 170/0 |
-| sim confusion 30 % | 134/200 [60.2, 73.1] % | 3 | 18 | 45 | 0.96 / 1.32 | 50 | 0.198 | 131/1 |
-| sim centre noise 20 px | 198/200 [96.4, 99.7] % | 0 | 2 | 0 | 0.96 / 1.34 | 64 | 0.213 | 194/0 |
-| sim centre noise 40 px | 188/200 [89.8, 96.5] % | 0 (1 wrong pose) | 11 | 0 | 0.97 / 1.34 | 64 | 0.212 | 184/0 |
+| Arm | Found correct (95 % CI) | Wrong object | Ambiguous | Not found | Pose error of correct, mm / ° | Modelled latency s | vs classical (wins/losses, p) |
+|---|---|---:|---:|---:|---|---:|---|
+| classical (no proposals) | 9/200 [2.4, 8.3] % | 0 | 191 | 0 | 0.81 [0.51, 1.12] / 1.43 [1.24, 1.62] | 0.518 | — |
+| sim nominal | 198/200 [96.4, 99.7] % | 0 | 2 | 0 | 0.96 [0.89, 1.02] / 1.32 [1.26, 1.37] | 0.217 | 189/0, p < 0.001 |
+| sim miss 10 % | 179/200 [84.5, 93.0] % | 0 | 1 | 20 | 0.94 [0.88, 1.01] / 1.33 [1.28, 1.39] | 0.210 | 171/1, p < 0.001 |
+| sim miss 30 % | 129/200 [57.7, 70.8] % | 0 | 1 | 70 | 0.94 [0.86, 1.02] / 1.35 [1.28, 1.41] | 0.193 | 123/3, p < 0.001 |
+| sim confusion 10 % | 176/200 [82.8, 91.8] % | 0 | 4 | 20 | 0.95 [0.88, 1.02] / 1.31 [1.26, 1.37] | 0.210 | 167/0, p < 0.001 |
+| sim confusion 30 % | 137/200 [61.8, 74.5] % | 2 | 16 | 45 | 0.94 [0.86, 1.02] / 1.29 [1.23, 1.36] | 0.202 | 130/2, p < 0.001 |
+| sim centre noise 20 px | 200/200 [98.1, 100.0] % | 0 | 0 | 0 | 0.95 [0.89, 1.01] / 1.33 [1.28, 1.38] | 0.218 | 191/0, p < 0.001 |
+| sim centre noise 40 px | 196/200 [95.0, 99.2] % | 0 | 4 | 0 | 0.96 [0.89, 1.03] / 1.33 [1.27, 1.39] | 0.223 | 187/0, p < 0.001 |
 
-One-sided 95 % upper bound of the confidently-wrong rate: classical 31.9 %, nominal simulated 1.3 %.
+No arm accepts a wrong pose of the right part. One-sided 95 % upper bound of a rate of 0 in 200: 1.3 %.
 
 **Control: twins dropped** (`--drop-twins`, same scenes, the 0.85-scale dome and the snowflake remain):
 
-| Arm | Found correct (95 % CI) | Wrong object | Ambiguous | Not found | Pose error of correct, mm / ° | Wall ms | vs classical (wins/losses, p) |
-|---|---|---|---|---|---|---:|---|
-| classical (no proposals) | **196/200** [95.0, 99.2] % | 0 | 4 | 0 | 1.13 [1.06, 1.20] / 1.41 [1.33, 1.48] | 463 | — |
-| sim nominal | 199/200 [97.2, 99.9] % | 0 | 1 | 0 | 1.10 [1.03, 1.16] / 1.37 [1.31, 1.43] | 64 | 4/1, p = 0.375 |
-| sim miss 10 % | 178/200 [83.9, 92.6] % | 0 | 2 | 20 | 1.09 / 1.37 | 57 | 4/22, p = 0.001 |
-| sim miss 30 % | 128/200 | 0 | 2 | 70 | 1.11 / 1.38 | 41 | 1/69 |
-| sim confusion 10 % | 177/200 [83.3, 92.2] % | 0 | 1 | 22 | 1.09 / 1.36 | 57 | 4/23, p < 0.001 |
-| sim confusion 30 % | 140/200 | 0 | 13 | 47 | 1.10 / 1.36 | 47 | 3/59 |
-| sim centre noise 20 px | 198/200 | 0 (1 wrong pose) | 1 | 0 | 1.10 / 1.37 | 63 | 4/2, p = 0.688 |
-| sim centre noise 40 px | 187/200 | 0 (2 wrong pose) | 11 | 0 | 1.08 / 1.35 | 63 | 4/13, p = 0.049 |
+| Arm | Found correct (95 % CI) | Wrong object | Ambiguous | Not found | Pose error of correct, mm / ° | Modelled latency s | vs classical (wins/losses, p) |
+|---|---|---:|---:|---:|---|---:|---|
+| classical (no proposals) | 197/200 [95.7, 99.5] % | 0 | 3 | 0 | 1.10 [1.04, 1.17] / 1.37 [1.30, 1.43] | 0.529 | — |
+| sim nominal | 200/200 [98.1, 100.0] % | 0 | 0 | 0 | 1.08 [1.02, 1.14] / 1.35 [1.29, 1.41] | 0.217 | 3/0, p = 0.250 |
+| sim miss 10 % | 178/200 [83.9, 92.6] % | 0 | 2 | 20 | 1.08 [1.01, 1.14] / 1.36 [1.30, 1.43] | 0.210 | 3/22, p < 0.001 |
+| sim miss 30 % | 128/200 [57.1, 70.3] % | 0 | 2 | 70 | 1.10 [1.02, 1.18] / 1.38 [1.31, 1.46] | 0.193 | 1/70, p < 0.001 |
+| sim confusion 10 % | 178/200 [83.9, 92.6] % | 0 | 0 | 22 | 1.08 [1.01, 1.14] / 1.35 [1.28, 1.41] | 0.210 | 3/22, p < 0.001 |
+| sim confusion 30 % | 141/200 [63.8, 76.4] % | 0 | 12 | 47 | 1.08 [1.00, 1.15] / 1.34 [1.27, 1.41] | 0.200 | 2/58, p < 0.001 |
+| sim centre noise 20 px | 200/200 [98.1, 100.0] % | 0 | 0 | 0 | 1.09 [1.03, 1.16] / 1.36 [1.30, 1.42] | 0.218 | 3/0, p = 0.250 |
+| sim centre noise 40 px | 196/200 [95.0, 99.2] % | 0 | 4 | 0 | 1.08 [1.01, 1.14] / 1.34 [1.28, 1.40] | 0.223 | 3/4, p = 1.000 |
 
 What it shows:
 
-- **The classical search fails on identity, not on clutter.** Without a twin it is right on 196/200 (the size variant and the snowflake are rejected by verification); with a same-geometry twin of another finish in view it is right on 4/200, and confidently wrong on 53/200 because the brighter twin's edges win the chamfer score and pass the same verification. CAD-edge verification cannot reject a part with the target's geometry. In a 40-scene pilot with a **darker** twin (albedo × 0.55) the classical arm was right on 32/40 with 8 ambiguous and 0 wrong: the twin's finish decides between holding and following the wrong part. More hypotheses would not help; an appearance check after the pose would (`U4`, `F30`; added and measured in the identity study below). That check is the baseline a learned proposer must then beat.
-- **Without a twin, proposals buy speed, not correctness**: 199 vs 196 right (p = 0.375), 64 vs 463 ms, modelled latency 0.213 vs 0.485 s (lock-on 0.22 s vs 0.49 s in the presets). An **imperfect** proposer is *worse* than the classical search there (miss 10 %: 178 vs 196, p = 0.001), because a missed or mislabelled target is never searched: the stage has no classical fallback when every proposal fails (a design choice, listed as an open question).
-- **Pose error is unchanged by proposals**: the same refinement measures (1.10 vs 1.13 mm in the control; the with-twin classical 0.58 mm is n = 4). The pose error of the survey frame (about 1 mm / 1.4° at 0.55 m) is what the approach starts from; the tracker refines it to the ADR 0016 numbers once close.
+- **The classical search fails on identity, not on clutter.** Without a twin it is right on 197/200. With a twin of another finish in view it does not choose: 191/200 are ambiguous, none is the wrong object. The edges of the CAD model cannot tell two parts of the same geometry apart, and more hypotheses would not help; an appearance check after the pose does (`U4`, `F30`, the identity study below). That check is the baseline a learned proposer must beat.
+- **Without a twin, proposals buy speed, not correctness**: 200 vs 197 right (p = 0.25), modelled latency 0.217 vs 0.529 s. An **imperfect** proposer is *worse* than the classical search there (miss 10 %: 178 vs 197, p < 0.001), because a missed or mislabelled target is never searched: the stage has no classical fallback when every proposal fails (a design choice, listed as an open question).
+- **Pose error is unchanged by proposals**: the same refinement measures (1.08 vs 1.10 mm in the control; the with-twin classical 0.81 mm is n = 9). The pose error of the survey frame (about 1 mm / 1.4° at 0.55 m) is what the approach starts from; the tracker refines it to the ADR 0016 numbers once close.
 - **Frozen replay.** `assets/proposals/g7_clutter_sim.json` (scenes 9100–9102, written by `g7-scene-export --simulated-proposals`) replays to exactly the simulated source on those frames (test `frozen_replay_matches_the_simulated_source_it_was_written_from`); a frame with no entry gets no proposals.
 
 **Showcases** (preset seed 776, release, `vg-cli regress`): `g7_clutter_proposals` — the labelled proposal skips the twin, found correct (0.75 mm / 0.76° from the survey frame), result and lock-on at 0.23 s, follow RMS at the workpiece 0.55 mm / 0.17° (p95 1.16 mm), estimate 0.21 mm / 0.16°, gate pass. `g7_clutter_classical` — the classical search finds the target and its brighter twin, refuses to choose (`second_part`), and the robot holds and stops after 1 s, gate **fails by design**.
@@ -280,7 +280,7 @@ Pre-registered study: [`docs/research/g7-scene-identity-study.md`](../../researc
 - **Appearance check (`F30`)** — `vg_perception::appearance`: after the classical pose, per material the eroded region's mean intensity, interquartile spread and mean gradient against the teach image (log-ratio bounds 0.25 / 0.5 / 0.45, chosen on dev). Rejected poses are dropped before the ranking and ambiguity gap. Off by default (`SceneSpec.appearance`); modelled cost 2 ms per refined candidate (+24 ms per survey).
 - **Learned proposer (`F29`)** — `vg-ml-export-g7`: SAM 2.1 Hiera tiny instances (12 × 9 point grid), one-shot identity against the teach instance with DINOv3 ViT-S/16 or PE-Core-S/16, and an intensity-statistics control; target label for the best instance and any within 0.05; boxes; CPU float32; frozen held-out files in `assets/proposals/g7_identity/`.
 
-Held-out, found correct of 200 (`vg-cli g7-scene-study --design identity --split heldout --threads 1`, release, 2026-12-08):
+Held-out, found correct of 200 (`vg-cli g7-scene-study --design identity --split heldout --threads 1`, release, 2026-12-08, with the detector of commit `8c5ea21`; the present one took the wrong object in none of the 200 scenes of the study above):
 
 | Arm | brighter twin | twins dropped | marked twin (same mean, stripes) | modelled latency s |
 |---|---:|---:|---:|---:|
