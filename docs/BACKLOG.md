@@ -33,6 +33,9 @@ Open work only. Direction and gates are in [`ROADMAP.md`](ROADMAP.md); questions
 | H114 | A stop because the seam point is too uncertain does not show in the log how the uncertainty grew. After #310. | control |  | [#312](https://github.com/VitalyVorobyev/vision-guidance/issues/312) |
 | H115 | A run that never finds its part reports an error of 0 mm. | eval | ✱ | [#313](https://github.com/VitalyVorobyev/vision-guidance/issues/313) |
 | H116 | With a wrong camera clock the survey of a cluttered scene may never end. Found by reading, not reproduced. | eval |  | [#314](https://github.com/VitalyVorobyev/vision-guidance/issues/314) |
+| H118 | The measured direction of a curved edge jumps by up to 4.5°, and its stated uncertainty is wrong near the end of an arc. | perception | ✱ | [#317](https://github.com/VitalyVorobyev/vision-guidance/issues/317) |
+| H121 | Simulated edges are too sharp and sampled at pixel centres, so a measured edge swings by 0.12 mm. After H118. | sim | ✱ | [#320](https://github.com/VitalyVorobyev/vision-guidance/issues/320) |
+| H119 | A run that loses the edge does not say that the image is too dark. | perception |  | [#318](https://github.com/VitalyVorobyev/vision-guidance/issues/318) |
 | H111 | A log does not say which content its files had, nor which program wrote it. | core |  | [#305](https://github.com/VitalyVorobyev/vision-guidance/issues/305) |
 | H107 | Rare cases in which the scoring of a stop is off by a step or too generous. | eval |  | [#299](https://github.com/VitalyVorobyev/vision-guidance/issues/299) |
 | H85 | Glare moves the stereo height by up to 6.4 mm while both eyes agree. | perception | ✱ | [#253](https://github.com/VitalyVorobyev/vision-guidance/issues/253) |
