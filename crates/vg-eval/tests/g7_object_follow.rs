@@ -94,6 +94,33 @@ fn covariance_consistency_counts_each_frame_once_on_six_degrees_of_freedom() {
     }
 }
 
+/// Between two frames the filter only predicts, so what it reports must not become more certain.
+/// The NEES is scored at the first step of a frame and does not see the steps after it.
+#[test]
+fn the_reported_sigma_does_not_shrink_between_two_frames() {
+    for delay_s in [0.0, 0.03] {
+        let mut cfg = ScenarioConfig::preset(ScenarioId::G7DomeConveyorWobble);
+        cfg.duration_s = 0.8;
+        cfg.timing.delay_s = delay_s;
+        let log = run(&cfg).0;
+        let mut predicted = 0;
+        for pair in log.steps.windows(2) {
+            let sigma = |i: usize| pair[i].object_pose.as_ref()?.est_sigma_mm_deg;
+            let (Some(before), Some(after)) = (sigma(0), sigma(1)) else {
+                continue;
+            };
+            if pair[0].observation.seq != pair[1].observation.seq {
+                continue;
+            }
+            predicted += 1;
+            for (axis, (a, b)) in before.iter().zip(after).enumerate() {
+                assert!(b >= *a, "{} s, axis {axis}: {a} to {b}", pair[1].sim_time_s);
+            }
+        }
+        assert!(predicted > 40, "{predicted} steps without a new frame");
+    }
+}
+
 /// With an unknown hand-eye error, what is left of the estimate's error after the camera's part
 /// is that of the same run without the error. The robot's motion hardly depends on it.
 #[test]
