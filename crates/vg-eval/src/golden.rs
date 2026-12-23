@@ -434,9 +434,11 @@ mod tests {
                 inlier_ratio: 0.5,
                 misses: 3,
             }],
-            margin_misses: Some(4),
-            min_margin_misses: 2,
+            choice_log10_odds: Some(4.0),
+            min_choice_log10_odds: 2.0,
+            other_place_support: Some(0.5),
             ambiguous: false,
+            refusal: Some(ObjectDetectRefusal::FitUnclear),
             hypotheses: 9,
         };
         let step = StepRecord {
