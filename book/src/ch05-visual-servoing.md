@@ -553,9 +553,14 @@ reconstructed with the assumed calibration, and the law then faithfully servos t
 wrong features. The same component that rescued these laws in result 1 removes their
 advantage here.
 
-**This holds for a goal that was shown to the camera.** The goal here is a camera pose
-relative to the part, and the camera is scored. If the tool was in place when the goal was
-shown, the same mounting error is in both and cancels. A goal given in coordinates of the
+**This holds for this mounting error.** It has no tilt. If the camera is instead tilted by
+1° about its own $x$ axis, all laws fail: IBVS and the hybrid law end 5.26 mm and 1.0°
+from the goal, the same as PBVS (single runs, seed 703).
+
+**It also holds only for a goal that is a camera pose.** The camera is scored here. PBVS and
+look-then-move get the goal as numbers, the image-based laws as the image that belongs to
+it. If that image is taken with the tool in place, the same mounting error is in both and
+cancels. A goal given in coordinates of the
 part is a different task: the program places the tool through the assumed hand-eye
 transform, and the tool misses with every law. In the single runs below it misses by
 3.67 mm and 1.0° with IBVS and by 2.55 mm with PBVS. The run prints this error and does not score it.

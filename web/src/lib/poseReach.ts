@@ -1,4 +1,4 @@
-import type { McRecord, McSummary, PoseReachMetrics } from "../types/api";
+import type { McRecord, McSummary, PoseReachMetrics, RunSummary } from "../types/api";
 
 /**
  * One colour per guidance law, used everywhere (3D paths, curves, table headers, basin panels).
@@ -15,6 +15,16 @@ const FALLBACK = ["#ec4899", "#eab308", "#64748b", "#14b8a6"];
 
 export function lawColour(law: string, index = 0): string {
   return LAW_COLOURS[law] ?? FALLBACK[index % FALLBACK.length]!;
+}
+
+/** Which body had to reach the goal and the error of the tool; `null` for a run with another goal. */
+export function cameraGoalText(summary: RunSummary): string | null {
+  const { tool_miss_if_goal_from_part_mm: mm, tool_miss_if_goal_from_part_deg: deg } = summary;
+  if (mm == null || deg == null) return null;
+  return (
+    "The goal is a camera pose, so the camera is scored. For a goal given in part coordinates " +
+    `the tool would miss by ${mm.toFixed(2)} mm and ${deg.toFixed(2)}° (not scored).`
+  );
 }
 
 /** Law id plus estimator flag, e.g. a Monte Carlo variant key. */

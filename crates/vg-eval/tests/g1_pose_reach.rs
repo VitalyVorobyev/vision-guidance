@@ -423,10 +423,10 @@ fn g1_wide_start_box_exposes_the_basin_of_each_law() {
     );
 }
 
-/// The goal of a pose reach is shown to the camera. An image-based law brings the camera there in
-/// spite of a wrong hand-eye calibration. For a goal given in part coordinates the tool would miss
-/// by that calibration error, 3.9 mm and 1°, less the 0.33 mm by which the camera itself ends too
-/// close to the part. The summary says so and does not score it.
+/// The goal of a pose reach is a camera pose. An image-based law brings the camera there in spite
+/// of this hand-eye error, a shift and a yaw; it does not for a tilt. For a goal given in part
+/// coordinates the tool would miss by the calibration error, 3.9 mm and 1°, less the 0.33 mm by
+/// which the camera itself ends too close to the part. The summary says so and does not score it.
 #[test]
 fn g1_the_tool_misses_a_goal_in_part_coordinates_by_the_hand_eye_error() {
     let mut cfg = ScenarioConfig::preset(ScenarioId::G1PoseReachCalibMismatch);

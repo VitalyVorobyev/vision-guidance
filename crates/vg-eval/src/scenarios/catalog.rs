@@ -378,15 +378,13 @@ fn success_criteria_for(cfg: &ScenarioConfig) -> Vec<String> {
         ));
         out.push("The part stays measurable: no latched safe stop".to_owned());
     }
-    let goal_was_shown = match runner_kind(cfg) {
+    let goal_is_a_camera_pose = match runner_kind(cfg) {
         RunnerKind::PoseReach => true,
         RunnerKind::Analytical => cfg.controller.guidance_law().is_some(),
         RunnerKind::Image | RunnerKind::Laser | RunnerKind::ObjectFollow => false,
     };
-    if goal_was_shown {
-        out.push(
-            "The goal was shown to the camera, so the camera is scored and not the tool".to_owned(),
-        );
+    if goal_is_a_camera_pose {
+        out.push("The goal is a camera pose, so the camera is scored and not the tool".to_owned());
     }
     out.extend(cfg.id.spec().extra_criteria.iter().map(|c| (*c).to_owned()));
     if out.is_empty() {

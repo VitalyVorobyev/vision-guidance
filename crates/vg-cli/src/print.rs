@@ -124,7 +124,7 @@ pub fn print_summary(log: &ExperimentLog) {
     );
     if s.tool_miss_if_goal_from_part_mm.is_some() {
         println!(
-            "  the goal was shown to the camera; for a goal given in part coordinates the tool would miss by {} {} (not scored)",
+            "  the goal is a camera pose, and the camera is scored; for a goal given in part coordinates the tool would miss by {} {} (not scored)",
             measured(s.tool_miss_if_goal_from_part_mm, 3, "mm"),
             measured(s.tool_miss_if_goal_from_part_deg, 3, "deg")
         );
