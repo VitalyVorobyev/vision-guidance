@@ -8,6 +8,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use vg_eval::OverrideError;
+use vg_sim::SimError;
+
+use crate::cells::problems;
 
 /// Typed HTTP API error wrapper.
 pub struct ApiError {
@@ -39,6 +42,47 @@ impl ApiError {
             error: msg.into(),
             validation_errors: None,
         }
+    }
+
+    /// The request is well-formed, but its cell or its configuration cannot be run.
+    pub(crate) fn unprocessable(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            error: msg.into(),
+            validation_errors: None,
+        }
+    }
+
+    /// An error of the simulator: 422 with every problem when the cell or the configuration is
+    /// at fault, 500 otherwise.
+    pub(crate) fn from_sim(err: &SimError) -> Self {
+        match err {
+            SimError::Cell { file, .. } => {
+                Self::problems_of(&format!("the cell file {file} cannot be used"), err)
+            }
+            SimError::UnsupportedCell(_) => {
+                Self::problems_of("the simulator cannot run this cell", err)
+            }
+            SimError::InvalidConfig(_) | SimError::Unsupported(_) => {
+                Self::unprocessable(err.to_string())
+            }
+            _ => Self::internal(err),
+        }
+    }
+
+    fn problems_of(what: &str, err: &SimError) -> Self {
+        let problems = problems(err);
+        Self {
+            error: format!("{what}: {}", problems.join("; ")),
+            validation_errors: Some(problems),
+            ..Self::unprocessable("")
+        }
+    }
+
+    /// The error of a run; the status as [`Self::from_sim`].
+    pub(crate) fn from_run(err: &anyhow::Error) -> Self {
+        err.downcast_ref::<SimError>()
+            .map_or_else(|| Self::internal(format!("{err:#}")), Self::from_sim)
     }
 
     pub(crate) fn bad_gateway(msg: impl Into<String>) -> Self {

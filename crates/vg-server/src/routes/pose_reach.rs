@@ -34,6 +34,7 @@ pub(crate) async fn pose_reach_compare_handler(
         ));
     }
 
+    let cell = state.cell(req.run.cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move || -> Result<PoseReachCompareResponse, ApiError> {
@@ -45,7 +46,7 @@ pub(crate) async fn pose_reach_compare_handler(
                 if let Some(pr) = cfg.pose_reach.as_mut() {
                     pr.law = law;
                 }
-                let run = execute_and_cache(&state, cfg)?;
+                let run = execute_and_cache(&state, &cell.cell, cfg)?;
                 let report = run
                     .pose_reach
                     .as_ref()
@@ -76,6 +77,9 @@ pub(crate) async fn pose_reach_monte_carlo_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<PoseReachMonteCarloRequest>,
 ) -> Result<Json<MonteCarloReport>, ApiError> {
+    state
+        .cells
+        .require_built_in(req.run.cell.as_ref(), "A Monte Carlo study")?;
     let cfg = build_config_from_request(&req.run)?;
     if cfg.pose_reach.is_none() {
         return Err(ApiError::bad_request(format!(

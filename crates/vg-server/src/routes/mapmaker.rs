@@ -11,12 +11,7 @@ pub(crate) async fn mapmaker_handler(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Result<Json<MapMakerReport>, ApiError> {
-    let cached = state
-        .runs
-        .lock()
-        .expect("runs lock")
-        .get(&run_id)
-        .ok_or_else(|| ApiError::not_found(format!("unknown run_id `{run_id}`")))?;
+    let cached = state.cached_run(&run_id)?;
     let report = build_mapmaker_report(&cached.log);
     Ok(Json(report))
 }

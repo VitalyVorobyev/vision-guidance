@@ -621,8 +621,10 @@ async fn e1_run_sends_exact_workpiece_cell_and_planned_path() {
 #[tokio::test]
 async fn cell_textures_are_served_as_png_with_mean_128() {
     let app = build_router(AppState::new(), None);
+    let id = vg_sim::Cell::built_in().id();
+    let base = format!("/api/cells/{}/{}/textures", id.name, id.content_hash);
     for (name, w, h) in [("table.png", 1200, 1000), ("part.png", 512, 512)] {
-        let (status, body) = get_json(&app, &format!("/api/cell/textures/{name}")).await;
+        let (status, body) = get_json(&app, &format!("{base}/{name}")).await;
         assert_eq!(status, StatusCode::OK, "{name}");
         let decoder = png::Decoder::new(std::io::Cursor::new(body));
         let mut reader = decoder.read_info().unwrap();
@@ -636,7 +638,7 @@ async fn cell_textures_are_served_as_png_with_mean_128() {
             / info.buffer_size() as f64;
         assert!((mean - 128.0).abs() < 1.5, "{name} mean {mean}");
     }
-    let (status, _) = get_json(&app, "/api/cell/textures/nope.png").await;
+    let (status, _) = get_json(&app, &format!("{base}/nope.png")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 

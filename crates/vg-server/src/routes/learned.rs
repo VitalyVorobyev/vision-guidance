@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
+use vg_core::CellId;
 use vg_perception::{PriorProposal, TaskPrompt};
 use vg_sim::Shading;
 use vg_studies::{
@@ -47,6 +48,9 @@ pub(crate) struct RunLearnedGuidanceRequest {
     scene_id: String,
     method: Option<String>,
     proposal: Option<PriorProposal>,
+    /// The studies were made in the built-in cell; naming another one is an error.
+    #[serde(default)]
+    cell: Option<CellId>,
 }
 
 pub(crate) fn learned_study_spec(
@@ -187,6 +191,9 @@ pub(crate) async fn learned_run_guidance_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<RunLearnedGuidanceRequest>,
 ) -> Result<Json<RunResponse>, ApiError> {
+    state
+        .cells
+        .require_built_in(req.cell.as_ref(), "A learned study")?;
     let (study_id, _label, opts) = learned_study_spec(&req.study)?;
     let priors_dir = state.learned_priors_dir.join(study_id);
     let proposal = match req.proposal {
@@ -213,6 +220,8 @@ pub(crate) async fn learned_run_guidance_handler(
     .map_err(|e| ApiError::bad_request(e.to_string()))?;
 
     let jobs = state.jobs.clone();
-    let resp = jobs.run(move || execute_and_cache(&state, cfg)).await?;
+    let resp = jobs
+        .run(move || execute_and_cache(&state, &state.cells.built_in().cell, cfg))
+        .await?;
     Ok(Json(resp))
 }

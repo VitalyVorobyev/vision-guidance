@@ -290,6 +290,16 @@ impl RayCache {
         })
     }
 
+    /// Memory that the rays take (bytes). It grows when [`Self::subpixel_rays`] builds a set.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let sub = self.sub_rays.iter().filter_map(OnceLock::get);
+        size_of_val(self.rays_cam.as_slice())
+            + sub
+                .map(|s| size_of_val(s.rays.as_slice()) + size_of_val(s.tile_bounds.as_slice()))
+                .sum::<usize>()
+    }
+
     /// Image width in pixels.
     #[must_use]
     pub const fn width(&self) -> usize {

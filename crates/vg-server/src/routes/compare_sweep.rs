@@ -10,13 +10,19 @@ use vg_sim::{CalibrationMismatch, ObjectMotion};
 use crate::error::{ApiError, ApiJson};
 use crate::routes::runs::build_config_from_request;
 use crate::state::{AppState, execute_and_cache};
-use crate::wire::{CompareRequest, CompareResponse, SweepRequest};
+use crate::wire::{CompareRequest, CompareResponse, RunRequest, SweepRequest};
 use crate::{MAX_SWEEP_DELAY_MS, MAX_SWEEP_DELAYS};
 
 pub(crate) async fn compare_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<CompareRequest>,
 ) -> Result<Json<CompareResponse>, ApiError> {
+    let cell_of = |run: &Option<RunRequest>| run.as_ref().and_then(|r| r.cell.clone());
+    let named = req.preset.is_none();
+    let base_cell = cell_of(&req.baseline)
+        .filter(|_| named)
+        .or_else(|| req.cell.clone());
+    let cand_cell = cell_of(&req.candidate).filter(|_| named).or(req.cell);
     let (base_cfg, cand_cfg) = match req.preset.as_deref() {
         Some("e4_feedback_vs_open") => (
             ScenarioConfig::preset(ScenarioId::E4OpenLoopBaseline),
@@ -95,11 +101,13 @@ pub(crate) async fn compare_handler(
         }
     };
 
+    let base_cell = state.cell(base_cell).await?;
+    let cand_cell = state.cell(cand_cell).await?;
     let jobs = state.jobs.clone();
     let resp = jobs
         .run(move || -> Result<CompareResponse, ApiError> {
-            let baseline = execute_and_cache(&state, base_cfg)?;
-            let candidate = execute_and_cache(&state, cand_cfg)?;
+            let baseline = execute_and_cache(&state, &base_cell.cell, base_cfg)?;
+            let candidate = execute_and_cache(&state, &cand_cell.cell, cand_cfg)?;
             let comparison = compare_logs(&baseline.log, &candidate.log);
             Ok(CompareResponse {
                 baseline,
@@ -115,6 +123,9 @@ pub(crate) async fn sweep_handler(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<SweepRequest>,
 ) -> Result<Json<Vec<SweepPoint>>, ApiError> {
+    state
+        .cells
+        .require_built_in(req.cell.as_ref(), "The latency sweep")?;
     let id = ScenarioId::from_slug(&req.scenario)
         .ok_or_else(|| ApiError::bad_request(format!("unknown scenario `{}`", req.scenario)))?;
     let mut cfg = ScenarioConfig::preset(id);

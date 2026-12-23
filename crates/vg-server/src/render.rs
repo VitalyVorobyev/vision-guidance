@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use nalgebra::Isometry3;
 use vg_core::{DeterministicRng, OverlaySnapshot2D, StereoRigMode};
 use vg_sim::{
-    RenderConfig, Workcell, arm_capsules_for, render_laser_stripe_image_with_hazards,
+    Cell, RenderConfig, Workcell, arm_capsules_for, render_laser_stripe_image_with_hazards,
     render_planar_image_with_occluders, render_surface_overhead_image, render_surface_stereo_view,
 };
 
@@ -45,26 +45,17 @@ pub(crate) fn encode_albedo_png(
 /// Encoded `(table, part)` texture PNGs, or why they could not be built.
 pub(crate) type CellTextures = Result<(Vec<u8>, Vec<u8>), String>;
 
-/// The cell textures, encoded once per process (the appearance is fixed).
-pub(crate) fn cell_texture_png(name: &str) -> Result<&'static [u8], ApiError> {
-    static TEXTURES: std::sync::OnceLock<CellTextures> = std::sync::OnceLock::new();
-    let textures = TEXTURES.get_or_init(|| {
-        let cell = Workcell::nominal(vg_sim::Cell::built_in()).map_err(|e| e.to_string())?;
-        let ctx = cell.render_context();
-        let table = ctx.table_albedo();
-        let table_png =
-            encode_albedo_png(table.width(), table.height(), table.data()).map_err(|e| e.error)?;
-        let part = ctx.part_albedo_raster(PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM);
-        let part_png =
-            encode_albedo_png(PART_TEXTURE_PX, PART_TEXTURE_PX, &part).map_err(|e| e.error)?;
-        Ok((table_png, part_png))
-    });
-    let (table, part) = textures.as_ref().map_err(ApiError::internal)?;
-    match name {
-        "table.png" => Ok(table),
-        "part.png" => Ok(part),
-        other => Err(ApiError::not_found(format!("no cell texture `{other}`"))),
-    }
+/// The surface textures of `cell` without any deviation.
+pub(crate) fn encode_cell_textures(cell: &Cell) -> CellTextures {
+    let cell = Workcell::nominal(cell).map_err(|e| e.to_string())?;
+    let ctx = cell.render_context();
+    let table = ctx.table_albedo();
+    let table_png =
+        encode_albedo_png(table.width(), table.height(), table.data()).map_err(|e| e.error)?;
+    let part = ctx.part_albedo_raster(PART_TEXTURE_PX, PART_TEXTURE_TEXEL_MM);
+    let part_png =
+        encode_albedo_png(PART_TEXTURE_PX, PART_TEXTURE_PX, &part).map_err(|e| e.error)?;
+    Ok((table_png, part_png))
 }
 
 pub(crate) fn encode_gray_png_base64(
@@ -96,50 +87,47 @@ pub(crate) fn re_render_frame(
         .ok_or_else(|| ApiError::not_found(format!("step {step_index} out of range")))?;
     let true_cal = cached.cell.true_calibration().inner();
     let eih_inv = true_cal.eye_in_hand.parent_se3_camera.inverse();
-    let (cache, cam_pose, eye_cal) = match camera {
-        FrameCamera::Eih => (
-            &cached.eih_cache,
-            step.true_world_se3_cam,
-            &true_cal.eye_in_hand,
-        ),
-        FrameCamera::Ext => (
-            &cached.ext_cache,
-            true_cal.external.parent_se3_camera,
-            &true_cal.external,
-        ),
+    let mode = cached.cfg.stereo_rig;
+    let (cam_pose, eye_cal) = match camera {
+        FrameCamera::Eih => (step.true_world_se3_cam, &true_cal.eye_in_hand),
+        FrameCamera::Ext => (true_cal.external.parent_se3_camera, &true_cal.external),
         FrameCamera::EihLeft | FrameCamera::EihRight => {
             let rig = true_cal
                 .stereo_eih
                 .as_ref()
                 .ok_or_else(|| ApiError::bad_request("wrist stereo rig unavailable"))?;
-            let caches = cached.eih_stereo_caches.as_ref().ok_or_else(|| {
-                ApiError::bad_request("wrist stereo rig is not active for this run")
-            })?;
-            let (cache, eye) = if camera == FrameCamera::EihLeft {
-                (&caches.0, &rig.left)
+            if !matches!(mode, StereoRigMode::WristStereo | StereoRigMode::DualStereo) {
+                return Err(ApiError::bad_request(
+                    "wrist stereo rig is not active for this run",
+                ));
+            }
+            let eye = if camera == FrameCamera::EihLeft {
+                &rig.left
             } else {
-                (&caches.1, &rig.right)
+                &rig.right
             };
-            (
-                cache,
-                step.true_world_se3_cam * eih_inv * eye.parent_se3_camera,
-                eye,
-            )
+            let pose = step.true_world_se3_cam * eih_inv * eye.parent_se3_camera;
+            (pose, eye)
         }
         FrameCamera::ExtLeft | FrameCamera::ExtRight => {
             let rig = true_cal
                 .stereo_ext
                 .as_ref()
                 .ok_or_else(|| ApiError::bad_request("ceiling stereo rig unavailable"))?;
-            let caches = cached.ext_stereo_caches.as_ref().ok_or_else(|| {
-                ApiError::bad_request("ceiling stereo rig is not active for this run")
-            })?;
-            let (cache, eye) = if camera == FrameCamera::ExtLeft {
-                (&caches.0, &rig.left)
+            if !matches!(
+                mode,
+                StereoRigMode::CeilingStereo | StereoRigMode::DualStereo
+            ) {
+                return Err(ApiError::bad_request(
+                    "ceiling stereo rig is not active for this run",
+                ));
+            }
+            let eye = if camera == FrameCamera::ExtLeft {
+                &rig.left
             } else {
-                (&caches.1, &rig.right)
+                &rig.right
             };
-            (cache, eye.parent_se3_camera, eye)
+            (eye.parent_se3_camera, eye)
         }
     };
     let res = eye_cal.resolution;
@@ -188,7 +176,7 @@ pub(crate) fn re_render_frame(
                 &cached.cfg,
                 &cached.cell,
                 &cached.workpieces,
-                cache,
+                cached.rays(camera, eye_cal)?,
                 &cam_pose,
                 &step.true_world_se3_object,
                 static_cam.then_some(arm_q.as_slice()),
@@ -256,7 +244,7 @@ pub(crate) fn re_render_frame(
     } else {
         let arm_capsules = arm_capsules_for(&cached.cell, &render_cfg, &arm_q);
         render_planar_image_with_occluders(
-            cache,
+            cached.rays(camera, eye_cal)?,
             cached.cell.render_context(),
             &cam_pose,
             &step.true_world_se3_object,

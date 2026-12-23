@@ -55,6 +55,12 @@ fn manifest_meshes() -> Vec<(String, String)> {
         .collect()
 }
 
+/// URL prefix of the built-in robot's files.
+fn assets_url() -> String {
+    let id = Cell::built_in().id();
+    format!("/api/cells/{}/{}/robot/assets/", id.name, id.content_hash)
+}
+
 /// Stand-in mesh bytes: the server serves files as they are and never parses them.
 fn fake_glb(link: &str) -> Vec<u8> {
     format!("glTF-stand-in:{link}").into_bytes()
@@ -119,9 +125,11 @@ async fn robot_info_and_assets_are_served_when_the_meshes_are_present() {
     let info: Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
     assert_eq!(info["id"], "ur5e");
     assert_eq!(info["tcp_link"], "tool0");
-    assert_eq!(info["assets_url"], "/api/robot/assets/");
+    let base = assets_url();
+    assert_eq!(info["assets_url"], base);
     assert_eq!(info["meshes_available"], true);
-    assert_eq!(info["setup_command"], "scripts/fetch-robot-meshes.sh");
+    let hint = info["meshes_hint"].as_str().unwrap();
+    assert!(hint.contains("scripts/fetch-robot-meshes.sh"), "{hint}");
     assert_eq!(info["license"]["meshes"], "BSD-3-Clause");
     let visuals = info["visuals"].as_array().unwrap();
     assert_eq!(visuals.len(), manifest_meshes().len());
@@ -134,7 +142,7 @@ async fn robot_info_and_assets_are_served_when_the_meshes_are_present() {
 
     // A mesh: exact bytes, glTF content type, revalidated caching.
     let (link, mesh) = manifest_meshes().remove(2);
-    let uri = format!("/api/robot/assets/{mesh}");
+    let uri = format!("{base}{mesh}");
     let resp = get(&app, &uri, None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(header_str(&resp, header::CONTENT_TYPE), "model/gltf-binary");
@@ -151,11 +159,11 @@ async fn robot_info_and_assets_are_served_when_the_meshes_are_present() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     // The manifest (the one the kinematic model is built from) and the licence text.
-    let resp = get(&app, "/api/robot/assets/robot.json", None).await;
+    let resp = get(&app, &format!("{base}robot.json"), None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(header_str(&resp, header::CONTENT_TYPE), "application/json");
     assert_eq!(body_bytes(resp).await, BUILT_IN_ROBOT_JSON.as_bytes());
-    let resp = get(&app, "/api/robot/assets/LICENSE", None).await;
+    let resp = get(&app, &format!("{base}LICENSE"), None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(header_str(&resp, header::CONTENT_TYPE).starts_with("text/plain"));
     assert_eq!(body_bytes(resp).await, b"BSD 3-Clause stand-in");
@@ -178,8 +186,12 @@ async fn missing_meshes_are_reported_and_answer_404() {
     assert!(visuals[1..].iter().all(|v| v["available"] == false));
     assert!(visuals[1..].iter().all(|v| v["bytes"] == 0));
 
+    let hint = info["meshes_hint"].as_str().unwrap();
+    assert!(hint.contains("scripts/fetch-robot-meshes.sh"), "{hint}");
+
+    let base = assets_url();
     let (_, missing_mesh) = manifest_meshes().remove(1);
-    let resp = get(&app, &format!("/api/robot/assets/{missing_mesh}"), None).await;
+    let resp = get(&app, &format!("{base}{missing_mesh}"), None).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let err: Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
     assert!(
@@ -196,7 +208,7 @@ async fn missing_meshes_are_reported_and_answer_404() {
     let resp = get(&app, "/api/robot", None).await;
     let info: Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
     assert_eq!(info["meshes_available"], false);
-    let resp = get(&app, &format!("/api/robot/assets/{first_mesh}"), None).await;
+    let resp = get(&app, &format!("{base}{first_mesh}"), None).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
@@ -212,25 +224,26 @@ async fn asset_requests_cannot_reach_files_outside_the_manifest() {
     assets.write("ur5e/meshes/extra.glb", b"TOP-SECRET");
     let app = build_router(AppState::new().with_robot_assets_dir(assets.path()), None);
 
+    let base = assets_url();
     let first_mesh = manifest_meshes().remove(0).1;
     let secret_abs = assets.path().join("secret.txt");
     let attempts = [
-        "/api/robot/assets/../secret.txt".to_owned(),
-        "/api/robot/assets/..%2Fsecret.txt".to_owned(),
-        "/api/robot/assets/%2e%2e/secret.txt".to_owned(),
-        "/api/robot/assets/%2e%2e%2fsecret.txt".to_owned(),
-        "/api/robot/assets/meshes/../secret.txt".to_owned(),
-        "/api/robot/assets/meshes/..%2f..%2fsecret.txt".to_owned(),
-        "/api/robot/assets/meshes%2F..%2Fsecret.txt".to_owned(),
-        "/api/robot/assets/..\\secret.txt".to_owned(),
-        "/api/robot/assets/secret.txt".to_owned(),
-        "/api/robot/assets/meshes/extra.glb".to_owned(),
-        "/api/robot/assets/robot.urdf".to_owned(),
-        format!("/api/robot/assets/{first_mesh}/../../secret.txt"),
-        format!("/api/robot/assets/{first_mesh}%00.txt"),
-        format!("/api/robot/assets/{}", secret_abs.display()),
-        format!("/api/robot/assets//{}", secret_abs.display()),
-        "/api/robot/assets/".to_owned(),
+        format!("{base}../secret.txt"),
+        format!("{base}..%2Fsecret.txt"),
+        format!("{base}%2e%2e/secret.txt"),
+        format!("{base}%2e%2e%2fsecret.txt"),
+        format!("{base}meshes/../secret.txt"),
+        format!("{base}meshes/..%2f..%2fsecret.txt"),
+        format!("{base}meshes%2F..%2Fsecret.txt"),
+        format!("{base}..\\secret.txt"),
+        format!("{base}secret.txt"),
+        format!("{base}meshes/extra.glb"),
+        format!("{base}robot.urdf"),
+        format!("{base}{first_mesh}/../../secret.txt"),
+        format!("{base}{first_mesh}%00.txt"),
+        format!("{base}{}", secret_abs.display()),
+        format!("{base}/{}", secret_abs.display()),
+        base.clone(),
     ];
     for uri in attempts {
         let Ok(request) = Request::builder().uri(&uri).body(Body::empty()) else {
