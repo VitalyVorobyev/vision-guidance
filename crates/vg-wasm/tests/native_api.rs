@@ -54,7 +54,11 @@ fn run_matches_run_pose_reach_exactly() {
 
 #[test]
 fn the_analytical_runner_gives_the_same_run_or_refuses_the_tier() {
-    let hash = |run| ScenarioRun::PoseReach(Box::new(run)).golden_hash().unwrap();
+    let hash = |run| {
+        ScenarioRun::PoseReach(Box::new(run))
+            .golden_hashes()
+            .unwrap()
+    };
     let refusal = |cfg: &ScenarioConfig| {
         format!(
             "scenario `{}` is tier {}; this runner has only analytical observations (tier A)",

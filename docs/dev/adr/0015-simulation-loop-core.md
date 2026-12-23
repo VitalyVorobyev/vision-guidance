@@ -50,8 +50,10 @@ is quoted with its seed.
 5. **Golden-log guard.** `crates/vg-eval/tests/golden_logs.rs` (ignored by default; run
    with `--release --ignored`) hashes every preset's log (wall-clock fields zeroed, echoed
    config removed) plus the G1 report and the E5 diagnostics, per platform.
-   `vg-cli regress --check` compares the same hashes (`vg_eval::golden`). A hash may
-   change only in a commit that explains the behaviour change and re-measures the status
+   `vg-cli regress --check` compares the same hashes (`vg_eval::golden`). Each preset has
+   two: `motion` covers joints, commands, true poses and observations, `rest` covers errors,
+   uncertainties, summary and reports. A change of the scoring alone leaves `motion` as it is.
+   A hash may change only in a commit that explains the change and re-measures the status
    numbers.
 
 ## Consequences

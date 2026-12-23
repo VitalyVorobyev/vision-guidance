@@ -109,7 +109,8 @@ jobs:
           save-if: false # `whole-study` saves the cache; it builds every target
       # Every preset gate (Studio showcases and regression presets) plus fixed-seed pose-reach
       # Monte Carlo summaries, compared with crates/vg-eval/regression/baseline.json, and the
-      # bit-exact log hash of each preset run, compared with tests/golden/log_hashes.json.
+      # bit-exact log hashes of each preset run (its motion, and the rest of the log), compared
+      # with tests/golden/log_hashes.json.
       # Each case is in exactly one shard. When hashes differ, the measured ones are printed so
       # that the Linux values can be copied from here.
       # Re-bless with `cargo run --release -p vg-cli -- regress --bless` when a change is intended.

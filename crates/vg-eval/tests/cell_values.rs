@@ -10,7 +10,7 @@ use nalgebra::{Quaternion, Unit, UnitQuaternion, Vector3};
 use serde_json::{Number, Value, json};
 use vg_control::GuidanceLawKind;
 use vg_core::{ExperimentLog, FidelityTier, StereoRigMode};
-use vg_eval::golden::ScenarioRun;
+use vg_eval::golden::{RunHashes, ScenarioRun};
 use vg_eval::{
     ScenarioConfig, ScenarioId, cell_notes, editable_preset, list_scenarios, run_scenario_with,
     scenario_workcell,
@@ -183,9 +183,9 @@ fn the_pixel_noise_of_the_cell_reaches_the_laser_tracker() {
     assert!(after > 2.0 * before, "{before} mm, then {after} mm");
 }
 
-fn hash(cell: &Cell, cfg: &ScenarioConfig) -> String {
+fn hash(cell: &Cell, cfg: &ScenarioConfig) -> RunHashes {
     let run = ScenarioRun::run(cell, cfg).expect("runs");
-    run.golden_hash().expect("hash")
+    run.golden_hashes().expect("hash")
 }
 
 #[test]
@@ -712,7 +712,7 @@ fn check_every_number(folder: &str, runs: Vec<(ScenarioConfig, &str)>) {
         // One run for each value that is not named, and for the others only to find a wrong one.
         let runs = cells.iter().filter(|c| wrong || !c.is_named(note));
         on_all_cores(&runs.collect::<Vec<_>>(), |c| {
-            let run = ScenarioRun::run(&c.cell, &cfg).map(|r| r.golden_hash().expect("hash"));
+            let run = ScenarioRun::run(&c.cell, &cfg).map(|r| r.golden_hashes().expect("hash"));
             let problem = match (c.is_named(note), run) {
                 (false, Ok(after)) if after == before => "changes nothing and is not named",
                 (true, Ok(after)) if after != before => "is named and changes the run",

@@ -1,10 +1,16 @@
 //! Golden log hashes: a bit-exact fingerprint of every preset's seeded run.
 //!
+//! Each run has two hashes ([`RunHashes`]). The motion hash covers what the robot did and what it
+//! was told: joints, commands, true poses and observations ([`MOTION_FIELDS`]). The other covers
+//! the rest: errors, stated uncertainties, summary and reports. A change of the scoring alone
+//! therefore leaves the motion hash as it is.
+//!
 //! Hashed per preset: the canonical `ExperimentLog` JSON with host wall-clock fields zeroed and
 //! the echoed inputs `config` and `cell` and the `upstream_pins` string removed and a fixed schema
 //! version (a schema or version change is not a result change; `tests/upstream_pins.rs` checks the
-//! pins), plus the pose-reach report or the laser diagnostics. Floating-point results can differ between platforms (system
-//! `libm`), so [`GoldenHashes`] stores them per platform key (`<arch>-<os>`).
+//! pins), plus the pose-reach report or the laser diagnostics. Floating-point results can differ
+//! between platforms (system `libm`), so [`GoldenHashes`] stores them per platform key
+//! (`<arch>-<os>`).
 //!
 //! `vg-cli regress` hashes the runs it measures anyway; `tests/golden_logs.rs` hashes the
 //! presets on their own.
@@ -28,6 +34,56 @@ use crate::scenarios::ScenarioConfig;
 const WALL_KEYS: [&str; 3] = ["wall_step_ms", "total_wall_time_ms", "wall_time_ms"];
 /// Per-stage timing keys: removed (not zeroed) so hashes of logs without them are unchanged.
 const TIMING_KEYS: [&str; 3] = ["stage_wall_ms", "stage_wall_p50_ms", "stage_wall_p95_ms"];
+
+/// The fields of a step that make up the motion hash, as paths in its JSON. A new field of the log
+/// is in the other hash until it is added here. The stated uncertainties and the texts are left
+/// out: where they act on the robot, its commands change.
+pub const MOTION_FIELDS: [&str; 34] = [
+    "step",
+    "sim_time_s",
+    "q",
+    "q_dot",
+    "true_world_se3_tcp",
+    "true_world_se3_cam",
+    "true_world_se3_object",
+    "assumed_world_se3_tcp",
+    "assumed_world_se3_cam",
+    "actuator_saturated",
+    "command.joint_vel_rad_s",
+    "command.tcp_twist_base",
+    "command.status",
+    "observation.seq",
+    "observation.status",
+    "observation.age_ms",
+    "observation.quality",
+    "observation.observed_lateral_mm",
+    "observation.is_predicted",
+    "profile_3d_world_m",
+    "estimated_normal_world",
+    "groove_area_mm2",
+    "commanded_feed_mm_s",
+    "cross_sensor_residual_px",
+    "cross_sensor_unevaluated",
+    "object_pose.track_state",
+    "object_pose.detection",
+    "object_pose.est_world_se3_object",
+    "object_pose.goal_world_se3_cam",
+    "object_pose.update",
+    "object_pose.static_view.captured",
+    "object_pose.static_view.blind",
+    "object_pose.static_view.visible_fraction",
+    "object_pose.static_view.goal_world_se3_tool",
+];
+
+/// The two hashes of a run, 16 hexadecimal digits each.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunHashes {
+    /// Joints, commands, true poses and observations of every step ([`MOTION_FIELDS`]).
+    pub motion: String,
+    /// Everything else in the log, and the reports.
+    pub rest: String,
+}
 
 /// The full output of one scenario run, whichever runner it used.
 #[derive(Clone, Debug)]
@@ -74,27 +130,28 @@ impl ScenarioRun {
         }
     }
 
-    /// Golden hash of the run, 16 hexadecimal digits.
+    /// Golden hashes of the run.
     ///
     /// # Errors
     /// Returns an error if the output does not serialise.
-    pub fn golden_hash(&self) -> Result<String> {
-        let text = match self {
-            Self::PoseReach(out) => {
-                format!("{}|{}", canonical(&out.log)?, canonical(&out.report)?)
-            }
+    pub fn golden_hashes(&self) -> Result<RunHashes> {
+        let report = match self {
+            Self::PoseReach(out) => serde_json::to_string(&canonical(&out.report)?)?,
             Self::Laser(d) => format!(
-                "{}|{}|{}|{}|{:016x}",
-                canonical(&d.log)?,
+                "{}|{}|{}|{:016x}",
                 d.normal_flip_count,
                 d.total_grazing_rejected,
                 d.total_spatter_rejected,
                 d.surface_pos_3d_rms_mm.to_bits()
             ),
-            Self::ObjectFollow(out) => canonical(&out.log)?,
-            Self::Log(log) => canonical(log)?,
+            Self::ObjectFollow(_) | Self::Log(_) => String::new(),
         };
-        Ok(format!("{:016x}", fnv1a64(text.as_bytes())))
+        let mut log = canonical(self.log())?;
+        let motion = take_motion(&mut log)?;
+        Ok(RunHashes {
+            motion: hash(&serde_json::to_string(&motion)?),
+            rest: hash(&format!("{}|{report}", serde_json::to_string(&log)?)),
+        })
     }
 }
 
@@ -115,7 +172,35 @@ fn scrub(v: &mut Value) {
     }
 }
 
-fn canonical<T: Serialize>(x: &T) -> Result<String> {
+/// Take the value at the dotted `path` out of `v`.
+fn take(v: &mut Value, path: &str) -> Option<Value> {
+    match path.split_once('.') {
+        Some((key, rest)) => take(v.get_mut(key)?, rest),
+        None => v.as_object_mut()?.remove(path),
+    }
+}
+
+/// Take the [`MOTION_FIELDS`] of every step out of `log`, one object for each step.
+fn take_motion(log: &mut Value) -> Result<Vec<Value>> {
+    let steps = log["steps"].as_array_mut().context("a log has steps")?;
+    let motion: Vec<Value> = steps
+        .iter_mut()
+        .map(|step| {
+            MOTION_FIELDS
+                .iter()
+                .filter_map(|path| Some(((*path).to_owned(), take(step, path)?)))
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        })
+        .collect();
+    Ok(motion)
+}
+
+fn hash(text: &str) -> String {
+    format!("{:016x}", fnv1a64(text.as_bytes()))
+}
+
+fn canonical<T: Serialize>(x: &T) -> Result<Value> {
     let mut v = serde_json::to_value(x)?;
     if let Value::Object(map) = &mut v {
         map.remove("config");
@@ -127,11 +212,29 @@ fn canonical<T: Serialize>(x: &T) -> Result<String> {
         }
     }
     scrub(&mut v);
-    Ok(serde_json::to_string(&v)?)
+    Ok(v)
 }
 
 /// Hashes of one platform, keyed by scenario slug.
-pub type PlatformHashes = BTreeMap<String, String>;
+pub type PlatformHashes = BTreeMap<String, RunHashes>;
+
+impl RunHashes {
+    /// What changed from these recorded hashes to `new`.
+    fn change_to(&self, new: &Self) -> String {
+        let change = |what: &str, old: &str, new: &str| {
+            if old == new {
+                format!("{what} is the same")
+            } else {
+                format!("{what} {old} -> {new}")
+            }
+        };
+        format!(
+            "{}, {}",
+            change("motion", &self.motion, &new.motion),
+            change("rest", &self.rest, &new.rest)
+        )
+    }
+}
 
 /// Recorded golden hashes of every platform (`tests/golden/log_hashes.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,8 +283,8 @@ impl GoldenHashes {
         for (slug, h) in current {
             match expected.get(slug) {
                 Some(e) if e == h => {}
-                Some(e) => diffs.push(format!("{slug}: {e} -> {h}")),
-                None => diffs.push(format!("{slug}: new preset ({h})")),
+                Some(e) => diffs.push(format!("{slug}: {}", e.change_to(h))),
+                None => diffs.push(format!("{slug}: new preset")),
             }
         }
         for slug in expected.keys() {
@@ -200,7 +303,13 @@ mod tests {
     fn hashes(entries: &[(&str, &str)]) -> PlatformHashes {
         entries
             .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .map(|(k, v)| {
+                let hashes = RunHashes {
+                    motion: (*v).to_owned(),
+                    rest: "0".to_owned(),
+                };
+                ((*k).to_owned(), hashes)
+            })
             .collect()
     }
 
@@ -226,9 +335,48 @@ mod tests {
         let run = hashes(&[("a", "9"), ("b", "2"), ("d", "4")]);
         assert_eq!(
             golden.compare(&run, |_| true).unwrap(),
-            ["a: 1 -> 9", "d: new preset (4)", "c: absent from this run"]
+            [
+                "a: motion 1 -> 9, rest is the same",
+                "d: new preset",
+                "c: absent from this run"
+            ]
         );
         assert_eq!(golden.compare(&run, |s| s != "c").unwrap().len(), 2);
+    }
+
+    /// One value of a real log changed, first of the scoring, then of the motion.
+    #[test]
+    fn scoring_changes_the_rest_and_only_motion_changes_the_motion() {
+        let cfg = ScenarioConfig::preset(crate::ScenarioId::E0LostObservationStop);
+        let log = crate::run_scenario(&cfg).unwrap();
+        let hashes = |edit: &dyn Fn(&mut ExperimentLog)| {
+            let mut log = log.clone();
+            edit(&mut log);
+            ScenarioRun::Log(Box::new(log)).golden_hashes().unwrap()
+        };
+        let before = hashes(&|_| {});
+        let scoring: [&dyn Fn(&mut ExperimentLog); 4] = [
+            &|l| l.summary.final_standoff_mm = None,
+            &|l| l.steps[3].error.along_track_mm += 1e-9,
+            &|l| l.steps[3].observation.sigma_lat_mm = Some(1.0),
+            &|l| l.steps[3].command.reason = Some("other words".to_owned()),
+        ];
+        for (i, edit) in scoring.iter().enumerate() {
+            let after = hashes(edit);
+            assert_eq!(before.motion, after.motion, "scoring edit {i}");
+            assert_ne!(before.rest, after.rest, "scoring edit {i}");
+        }
+        let motion: [&dyn Fn(&mut ExperimentLog); 4] = [
+            &|l| l.steps[3].command.joint_vel_rad_s[0] += 1e-12,
+            &|l| l.steps[3].true_world_se3_tcp.translation.x += 1e-12,
+            &|l| l.steps[3].observation.quality += 1e-12,
+            &|l| l.steps[3].q[0] += 1e-12,
+        ];
+        for (i, edit) in motion.iter().enumerate() {
+            let after = hashes(edit);
+            assert_ne!(before.motion, after.motion, "motion edit {i}");
+            assert_eq!(before.rest, after.rest, "motion edit {i}");
+        }
     }
 
     #[test]

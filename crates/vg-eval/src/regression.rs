@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use vg_sim::Cell;
 
-use crate::golden::{PlatformHashes, ScenarioRun};
+use crate::golden::{PlatformHashes, RunHashes, ScenarioRun};
 use crate::pose_reach::{LawVariant, run_pose_reach_monte_carlo};
 use crate::runner::UPSTREAM_PINS;
 use crate::scenarios::{ScenarioCategory, ScenarioConfig, ScenarioId, list_scenarios};
@@ -91,7 +91,7 @@ impl RegressionOptions {
 pub struct RegressionRun {
     /// Measured cases.
     pub report: RegressionReport,
-    /// Golden log hash per preset (Monte Carlo cases have none).
+    /// Golden log hashes per preset (Monte Carlo cases have none).
     pub log_hashes: PlatformHashes,
 }
 
@@ -113,7 +113,7 @@ impl RegressionRun {
     }
 
     /// Take over the wall time of `again`, a second run of a case of this set.
-    fn take_wall_time(&mut self, again: &RegressionCase, hash: Option<&String>) -> Result<()> {
+    fn take_wall_time(&mut self, again: &RegressionCase, hash: Option<&RunHashes>) -> Result<()> {
         let id = &again.id;
         let first = self
             .report
@@ -188,8 +188,11 @@ fn insert_opt(m: &mut BTreeMap<String, f64>, key: &str, v: Option<f64>) {
     }
 }
 
-/// Metrics of one preset run and its golden log hash.
-fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<(RegressionCase, String)> {
+/// Metrics of one preset run and its golden log hashes.
+fn scenario_case(
+    id: ScenarioId,
+    category: ScenarioCategory,
+) -> Result<(RegressionCase, RunHashes)> {
     let cfg = ScenarioConfig::preset(id);
     let run = ScenarioRun::run(Cell::built_in(), &cfg)?;
     let summary = &run.log().summary;
@@ -262,7 +265,7 @@ fn scenario_case(id: ScenarioId, category: ScenarioCategory) -> Result<(Regressi
         wall_ms: summary.total_wall_time_ms,
         metrics,
     };
-    Ok((case, run.golden_hash()?))
+    Ok((case, run.golden_hashes()?))
 }
 
 /// Id prefix of the Monte Carlo cases (`mc:<scenario>`).
@@ -329,7 +332,7 @@ struct Job {
 
 impl Job {
     /// The measured case, with the golden log hash of a preset.
-    fn run(&self) -> Result<(RegressionCase, Option<String>)> {
+    fn run(&self) -> Result<(RegressionCase, Option<RunHashes>)> {
         if self.monte_carlo {
             return Ok((monte_carlo_case(self.scenario)?, None));
         }
@@ -605,7 +608,10 @@ mod tests {
     /// Measuring a slow case again must not hide what its first run found.
     #[test]
     fn a_second_run_only_replaces_the_wall_time() {
-        let hash = "00ff".to_owned();
+        let hash = RunHashes {
+            motion: "00ff".to_owned(),
+            rest: "1234".to_owned(),
+        };
         let first = RegressionRun {
             report: report(vec![
                 case("a", false, 0.5, 900.0),
@@ -623,7 +629,10 @@ mod tests {
             .unwrap();
         assert_eq!(run.report.cases[1].wall_ms, 4.0);
 
-        let other = "ffff".to_owned();
+        let other = RunHashes {
+            rest: "ffff".to_owned(),
+            ..hash.clone()
+        };
         for (what, again, hash) in [
             ("outcome", case("a", true, 0.5, 100.0), Some(&hash)),
             ("metric", case("a", false, 0.4, 100.0), Some(&hash)),
